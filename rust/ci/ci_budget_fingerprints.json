@@ -3,25 +3,25 @@
   "workflows": {
     "ci.yml": {
       "frontend": "bd4d8278fea3653d",
-      "guards": "cf7e8ec572040dd2",
+      "guards": "36363c3cba4b3bbe",
       "scope": "1838726fac699c97",
       "test": "6d3685c5e2e74096",
-      "test-lite-macos": "a30da3e21e210d73",
+      "test-lite-macos": "a28ca8788265c37e",
       "test-lite-windows": "99f1e9287cd4b6f2"
     },
     "codeql.yml": {
       "analyze": "d5d95baaa8592f21"
     },
     "rust.yml": {
-      "candidate": "f10a1c2e97ed30d3",
-      "candidate-harness": "94f7500db59b1142",
-      "daemon-image": "a8cb2b02f923763f",
+      "candidate": "91d7455f2eb9e503",
+      "candidate-harness": "3b1c5a81ce4b48d4",
+      "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
       "parity": "c428e1b1e849620d",
-      "parity-checks": "40d3542c66db518d",
+      "parity-checks": "90b42215b083e620",
       "parity-pool": "01797f659d40450f",
       "parity-windows": "f2a5a7104f953158",
-      "rust": "4fc3cdb55df15cb6",
+      "rust": "04b829206005a845",
       "scope": "db84d7439c22e9df"
     }
   }

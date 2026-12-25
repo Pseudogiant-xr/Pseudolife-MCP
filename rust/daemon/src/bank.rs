@@ -1,6 +1,7 @@
 //! Read-only hydration of a schema-55 bank into a resident matrix (spec S7).
 
 use crate::config::{MemoryConfig, StartupBandSpec};
+use crate::note_text::NoteText;
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -19,7 +20,7 @@ pub struct Entry {
     pub band: String,
     /// The band column as read, before seating.
     pub stored_band: String,
-    pub text: String,
+    pub text: NoteText,
     pub surprise: f32,
     /// psycopg's text-format REAL value, before a reader's float32 arithmetic.
     pub surprise_value: f64,
@@ -200,7 +201,7 @@ pub(crate) fn entry_from_row(
                 bands[0].clone()
             }
         },
-        text: r.get(2),
+        text: r.get::<_, String>(2).into(),
         surprise: surprise_value as f32,
         surprise_value,
         ts: {
@@ -502,7 +503,7 @@ mod startup_tests {
             embedding: vec![0.0; DIM],
             band: "old".into(),
             stored_band: "old".into(),
-            text: format!("entry {id}"),
+            text: format!("entry {id}").into(),
             surprise,
             surprise_value: f64::from(surprise),
             ts: 0.0,

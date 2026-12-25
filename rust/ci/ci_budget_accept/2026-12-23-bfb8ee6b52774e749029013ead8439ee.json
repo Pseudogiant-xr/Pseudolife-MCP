@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "40d3542c66db518d",
+  "fingerprint": "a233eda0156d4a9c",
+  "reason": "Two Linux shards gain tests; no Windows shard changes. ubuntu-latest / w1c-connect runs rust/cli_harness/test_kept_cases.py (236 tests, 35 to 65 s on a Linux dev box with a debug client): about 1.5 min more on a hosted runner, so near 8.3 against the measured 6.8, which the tool keeps until a batch run is measured. ubuntu-latest / cli-store gains the step Daemon clean-exit checks, with test_clean_exit_ci.py (3 tests, 37 to 45 s with a debug daemon) and test_scenario_fixtures.py (8 tests, 2 to 5 s); its estimate in ci_budget.json rises from 9.5 to 11.0. In all about 3 runner minutes: 268.7 becomes about 271.7 of 291."
+}

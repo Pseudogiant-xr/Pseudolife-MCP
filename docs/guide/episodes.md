@@ -48,10 +48,15 @@ reliably — without the agent having to remember:
      resumes) that session's root episode immediately — no longer lazily
      on first store — and sets it as the machine-scoped active-session
      pointer. The returned briefing text carries a one-line **handle
-     advertisement**: the episode id (truncated) plus the instruction to
+     advertisement**: the root episode's id (truncated; also while a
+     sub-episode is open) plus the instruction to
      pass `episode="<id>"` to every memory tool that accepts it — the
      concurrency-correct channel, so attribution stays right even when other
-     sessions are open. A
+     sessions are open. Every tool accepts it: a call that records an
+     episode uses the one it names, and any other call ignores it. On
+     `memory_forget` and `memory_consolidation_candidates`, `episode` selects
+     the notes to act on, so leave it out there unless that is what you
+     mean. A
      SessionEnd hook closes that session's episode and clears the pointer
      when the session ends. If a client crashes without firing SessionEnd,
      the pointer expires after `PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS`

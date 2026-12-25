@@ -376,7 +376,7 @@ NEXTEST_STEP = """\
 - name: Install pinned nextest in the runner temporary directory
   shell: pwsh
   run: |
-    Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $archive
+    curl --fail --location --output $archive 'https://get.nexte.st/0.9.146/windows'
     {check}
 """
 

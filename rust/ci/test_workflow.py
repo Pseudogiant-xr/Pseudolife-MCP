@@ -14,7 +14,8 @@ import sys
 import pytest
 import yaml
 
-from workflow_pins import parse_requirements, pinned_action, uses_action
+from workflow_pins import (DOWNLOADERS, LOOPBACK, _dialects, parse_requirements, pinned_action, scan,
+                           uses_action, workflow_parts)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -171,10 +172,11 @@ def test_default_feature_members_counts_implicit_path_members(tmp_path):
     write(tmp_path / "skipped/Cargo.toml", '[package]\nname = "skipped"\n[features]\ndefault = ["z"]\nz = []\n')
     # a's default is empty, so switching it off changes nothing.
     assert default_feature_members(tmp_path) == ["b", "c"]
-    # Today's workspace: the shim, the daemon and the implicit extractor
-    # fixtures crate; only the shim declares a default feature.
+    # Today's workspace: the shim, the daemon, the library they share and the
+    # implicit extractor fixtures crate; only the shim declares a default feature.
     names = sorted(manifest["package"]["name"] for manifest in workspace_manifests())
-    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-stdio"]
+    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-shared",
+                     "pseudolife-stdio"]
     assert default_feature_members() == ["pseudolife-stdio"]
 
 
@@ -853,6 +855,78 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
     check_executable_coverage(jobs)
+
+
+def pinned_downloads():
+    """(workflow, job, step, the command's words) of every download a run:
+    script makes from another host."""
+    found = []
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for script in workflow_parts(path.read_text(encoding="utf-8"))[1]:
+            for dialect in _dialects(script) or ():
+                if dialect == "python":
+                    continue
+                for command in scan(script.text, dialect):
+                    words = [word.text for word in command.words]
+                    if words and words[0].lower() in DOWNLOADERS and any(
+                            "://" in word and not LOOPBACK.match(word) for word in words):
+                        found.append((path.name, script.job, script.step, words))
+    return found
+
+
+def test_every_pinned_download_tries_again():
+    # One 504 from the server of the pinned test runner failed a whole Rust
+    # job before it compiled anything (issue #2563).
+    downloads = pinned_downloads()
+    assert {(name, job) for name, job, _, _ in downloads} == {
+        ("rust.yml", "rust"), ("rust.yml", "stress-build"), ("rust.yml", "stress")}
+    assert len(downloads) == 6  # Windows and Linux in each
+    for name, job, step, words in downloads:
+        options = dict(zip(words, words[1:]))
+        where = f"{name} {job} {step!r}"
+        assert words[0] == "curl" and "--fail" in words, where
+        # Without --retry-all-errors curl gives up at once on a refused
+        # connection; PowerShell's -MaximumRetryCount only covers HTTP errors.
+        assert int(options["--retry"]) >= 3 and "--retry-all-errors" in words, where
+        assert {"--connect-timeout", "--max-time", "--retry-max-time"} <= set(words), where
+
+
+# It rests on a real server and process, and curl's options mean the same on
+# both systems, so Windows' runners are not asked to prove it too.
+@pytest.mark.skipif(sys.platform == "win32", reason="curl's retry options are proved on Linux")
+def test_a_pinned_download_survives_a_short_outage(tmp_path):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    answers = []
+
+    class Outage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            answers.append(self.path)
+            if len(answers) == 1:
+                self.send_error(504)
+            elif len(answers) == 2:
+                self.close_connection = True  # no answer at all
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"archive")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Outage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        words = pinned_downloads()[0][3]
+        words[words.index("--retry-delay") + 1] = "1"  # the test need not wait out the real pauses
+        words[words.index("--output") + 1] = str(tmp_path / "archive")
+        words[-1] = f"http://127.0.0.1:{server.server_port}/archive"
+        result = subprocess.run([*words, "--noproxy", "*"], capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "archive").read_bytes() == b"archive" and len(answers) == 3
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_red_rust_job_reports_every_lint_and_test_failure():
@@ -2104,12 +2178,18 @@ function python {
         expected_terminals.append("rust/cli_harness/test_pair_terminal.py")
     if "maintainer_setup" in rows:
         expected_terminals.append("rust/cli_harness/test_maintainer_setup_terminal.py")
+    # The kept audit and backup cases run after them, in their own process.
+    kept = "rust/cli_harness/test_kept_cases.py"
+    run_kept = [call for call in terminals if kept in call]
+    assert len(run_kept) == int("maintainer_setup" in rows and not windows)
+    assert not run_kept or terminals[-1] is run_kept[0]
+    terminals = [call for call in terminals if kept not in call]
     assert [call[3] for call in terminals] == expected_terminals
     if "maintainer_setup" in rows:
         for required in ("test_operator_transport.py", "test_audit_stats.py",
                          "test_maintainer_setup_native.py", "test_audit_native.py"):
             assert f"rust/cli_harness/{required}" in terminals[-1]
-    calls = [call for call in calls if call not in terminals]
+    calls = [call for call in calls if call not in terminals + run_kept]
     # One golden pass over every row of the shard; no live pass since the
     # Python freeze (14 November 2026).
     assert len(calls) == 1
@@ -2119,17 +2199,36 @@ function python {
     assert call[call.index("--candidate") + 1] == "fixture-candidate"
 
 
-def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch):
+def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
+    step = steps[index["Daemon clean-exit checks"]]
+    for part in ("matrix.suite == 'cli-store'", "runner.os == 'Linux'", "steps.shard_setup.outcome == 'success'",
+                 "steps.cli_postgres.outcome == 'success'"):
+        assert part in step["if"]
+    assert index["shard_setup"] < index["cli_postgres"] < index["Daemon clean-exit checks"]
+    source = (ROOT / "rust/daemon/harness/test_clean_exit_ci.py").read_text(encoding="utf-8")
+    assert [name for name in step["env"]] == ["PL_CLEAN_EXIT_DAEMON"] and 'DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"' in source
+    # Its PostgreSQL also serves the harness's own database checks, which may not skip here.
+    assert ("python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py "
+            "rust/daemon/harness/test_scenario_fixtures.py ") in step["run"]
+    # The step's daemon is the one with the deliberate breaks compiled in.
+    build = next(s for s in workflow()["jobs"]["candidate-harness"]["steps"]
+                 if "-p pseudolife-daemon --bins --features mutants" in s.get("run", ""))
+    assert build
+
+
+@pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])
+def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch, path):
     changed = copy.deepcopy(workflow())
     job = changed["jobs"]["parity-checks"]
     step = next(s for s in job["steps"] if s.get("name") == "CLI W1-C golden harness")
-    path = "rust/cli_harness/test_audit_native.py"
     assert path in step["run"]
     step["run"] = step["run"].replace(path, "")
     suite = next(s["suite"] for s in job["strategy"]["matrix"]["include"]
                  if "'maintainer_setup'" in s.get("w1c_rows", ""))
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
-    with pytest.raises(AssertionError, match="test_audit_native.py"):
+    with pytest.raises(AssertionError):
         test_w1c_powershell_replays_every_row_of_its_shard(tmp_path, suite, False)
 
 
@@ -2321,6 +2420,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
         "${{ !cancelled() && (github.event_name == 'schedule' || "
         "(github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) "
         "&& (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') "
+        "&& inputs.selfhosted_runners != '[]' "
         "&& needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' "
         "&& needs.fixtures.result == 'success' }}")
     assert "pull_request" not in lane["if"] and "'push'" not in lane["if"]
@@ -2328,7 +2428,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
     trial = workflow()[True]["workflow_dispatch"]["inputs"]["selfhosted_runners"]
     assert trial["type"] == "string" and trial["required"] is False
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("inputs.selfhosted_runners") == 2
+    assert text.count("inputs.selfhosted_runners") == 3
 
 
 def test_both_lanes_upload_under_distinct_names():

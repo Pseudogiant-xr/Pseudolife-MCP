@@ -4,8 +4,8 @@
 //! oracle would reject, or would decode into a value this leaf does not carry
 //! (a lone surrogate, an integer past the 4,300-digit limit, a document deeper
 //! than [`MAX_DEPTH`]), is refused with a diagnostic before any transfer mutation.
+use crate::pytext::{json_float, json_str};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 /// CPython's default `sys.int_info.default_max_str_digits`.
 const MAX_INT_DIGITS: usize = 4300;
@@ -306,169 +306,6 @@ impl Parser<'_> {
     }
 }
 
-/// `float.__repr__` for a finite value; `nan`/`inf`/`-inf` otherwise.
-pub(super) fn float_repr(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value < 0.0 { "-inf" } else { "inf" }.into();
-    }
-    let mut out = String::new();
-    if value == 0.0 {
-        out.push_str(if value.is_sign_negative() {
-            "-0.0"
-        } else {
-            "0.0"
-        });
-        return out;
-    }
-    // CPython's shortest digits (ties to even), placed in repr's 'r'
-    // exponent window.
-    let (significant, power) = shortest_digits(value.abs());
-    let significant = significant.as_str();
-    if value.is_sign_negative() {
-        out.push('-');
-    }
-    if !(-4..16).contains(&power) {
-        out.push_str(&significant[..1]);
-        if significant.len() > 1 {
-            out.push('.');
-            out.push_str(&significant[1..]);
-        }
-        let _ = write!(
-            out,
-            "e{}{:02}",
-            if power < 0 { '-' } else { '+' },
-            power.abs()
-        );
-    } else {
-        let point = power + 1;
-        if point <= 0 {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', (-point) as usize));
-            out.push_str(significant);
-        } else if point as usize >= significant.len() {
-            out.push_str(significant);
-            out.extend(std::iter::repeat_n('0', point as usize - significant.len()));
-            out.push_str(".0");
-        } else {
-            out.push_str(&significant[..point as usize]);
-            out.push('.');
-            out.push_str(&significant[point as usize..]);
-        }
-    }
-    out
-}
-
-/// Mantissa digits and decimal exponent of `format!("{:e}")`.
-fn scientific(text: &str) -> (String, i32) {
-    let (mantissa, power) = text.split_once('e').unwrap_or((text, "0"));
-    (
-        mantissa.chars().filter(|c| *c != '.').collect(),
-        power.parse().unwrap_or(0),
-    )
-}
-
-/// The significant digits (no trailing zeros) and decimal exponent of
-/// CPython's repr of a positive finite `value` (David Gay's mode 0): the
-/// shortest digit string that reads back as `value` and, among those, the
-/// one nearest to it, an exact tie going to the even digit. Rust's shortest
-/// formatting fixes the digit count but may pick the other neighbour on a
-/// tie (`562949953421312.25` is `.2` in Python, `.3` in Rust); the digits
-/// here are the correctly rounded (half to even) prefix of the exact binary
-/// value whenever that prefix reads back, else Rust's own. Same algorithm
-/// as the pairing leaf's `pyjson::float_repr`, verified against the same
-/// CPython tables.
-fn shortest_digits(value: f64) -> (String, i32) {
-    let (rust, rust_exponent) = scientific(&format!("{value:e}"));
-    let rust = rust.trim_end_matches('0').to_owned();
-    let count = rust.len().max(1);
-    // Every binary64 has a finite decimal expansion of at most 767
-    // significant digits: this precision prints it exactly.
-    let (exact, exponent) = scientific(&format!("{value:.800e}"));
-    let exact = exact.as_bytes();
-    let mut kept: Vec<u8> = exact[..count].to_vec();
-    let rest = &exact[count..];
-    let up = match rest.first() {
-        Some(b'6'..=b'9') => true,
-        Some(b'5') => rest[1..].iter().any(|d| *d != b'0') || kept[count - 1] % 2 == 1,
-        _ => false,
-    };
-    let mut exponent = exponent;
-    if up {
-        let mut index = count;
-        loop {
-            if index == 0 {
-                kept.insert(0, b'1');
-                kept.pop();
-                exponent += 1;
-                break;
-            }
-            index -= 1;
-            if kept[index] == b'9' {
-                kept[index] = b'0';
-            } else {
-                kept[index] += 1;
-                break;
-            }
-        }
-    }
-    let nearest = String::from_utf8(kept).unwrap_or_default();
-    let candidate = format!("{}.{}e{exponent}", &nearest[..1], &nearest[1..]);
-    if candidate.parse::<f64>().ok() == Some(value) {
-        (nearest.trim_end_matches('0').to_owned(), exponent)
-    } else {
-        (rust, rust_exponent)
-    }
-}
-
-/// The `json` encoder's float spelling (`allow_nan=True`).
-pub(super) fn json_float(value: f64) -> String {
-    if value.is_nan() {
-        "NaN".into()
-    } else if value.is_infinite() {
-        if value < 0.0 { "-Infinity" } else { "Infinity" }.into()
-    } else {
-        float_repr(value)
-    }
-}
-
-pub(super) fn write_str(out: &mut String, text: &str, ascii: bool) {
-    out.push('"');
-    for value in text.chars() {
-        match value {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\u{0}'..='\u{1f}' => {
-                let _ = write!(out, "\\u{:04x}", value as u32);
-            }
-            '\u{20}'..='\u{7e}' => out.push(value),
-            value if !ascii => out.push(value),
-            value => {
-                let point = value as u32;
-                if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let point = point - 0x10000;
-                    let _ = write!(
-                        out,
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (point >> 10),
-                        0xdc00 + (point & 0x3ff)
-                    );
-                }
-            }
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(value, ensure_ascii=ascii, indent=indent)`.
 pub(super) fn dumps(value: &Value, ascii: bool, indent: Option<usize>) -> String {
     let mut out = String::new();
@@ -488,7 +325,7 @@ fn write(out: &mut String, value: &Value, ascii: bool, indent: Option<usize>, le
         Value::Bool(false) => out.push_str("false"),
         Value::Int(digits) => out.push_str(digits),
         Value::Float(value) => out.push_str(&json_float(*value)),
-        Value::Str(text) => write_str(out, text, ascii),
+        Value::Str(text) => json_str(out, text, ascii),
         Value::Array(items) if items.is_empty() => out.push_str("[]"),
         Value::Object(members) if members.is_empty() => out.push_str("{}"),
         Value::Array(items) => {
@@ -503,7 +340,7 @@ fn write(out: &mut String, value: &Value, ascii: bool, indent: Option<usize>, le
             out.push('{');
             for (index, (key, item)) in members.iter().enumerate() {
                 separator(out, index, indent, level);
-                write_str(out, key, ascii);
+                json_str(out, key, ascii);
                 out.push_str(": ");
                 write(out, item, ascii, indent, level + 1);
             }
@@ -549,57 +386,6 @@ pub(super) fn jsonb_unloadable(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn float_repr_matches_python_windows() {
-        for (value, spelled) in [
-            (150.0, "150.0"),
-            (1e-8, "1e-08"),
-            (0.0001, "0.0001"),
-            (0.00001, "1e-05"),
-            (1e15, "1000000000000000.0"),
-            (1e16, "1e+16"),
-            (-0.0, "-0.0"),
-            (0.1234567, "0.1234567"),
-            (-3.4028234663852886e38, "-3.4028234663852886e+38"),
-            (5e-324, "5e-324"),
-            (123456789.125, "123456789.125"),
-            (1.5e300, "1.5e+300"),
-            // 2^49 + 0.25: an exact tie at sixteen digits, even digit kept.
-            (562_949_953_421_312.0 + 0.25, "562949953421312.2"),
-        ] {
-            assert_eq!(float_repr(value), spelled);
-        }
-        assert_eq!(json_float(f64::NAN), "NaN");
-        assert_eq!(json_float(f64::NEG_INFINITY), "-Infinity");
-    }
-
-    /// CPython 3.11's repr of binary64 values whose exact decimal expansion
-    /// ties at the shortest length (the pairing leaf's table), plus master's
-    /// random and boundary table.
-    #[test]
-    fn float_repr_matches_cpython_tables() {
-        let mut wrong = Vec::new();
-        let mut checked = 0;
-        for table in [
-            include_str!("../pairing/float_repr_ties.tsv"),
-            include_str!("../../../tests/cli_audit_float_repr.tsv"),
-        ] {
-            for line in table
-                .lines()
-                .filter(|l| !l.starts_with('#') && !l.is_empty())
-            {
-                let (bits, expected) = line.split_once('\t').expect("bits TAB repr");
-                let value = f64::from_bits(u64::from_str_radix(bits, 16).unwrap());
-                checked += 1;
-                if float_repr(value) != expected {
-                    wrong.push(format!("{bits}: {} != {expected}", float_repr(value)));
-                }
-            }
-        }
-        assert!(checked > 7000, "{checked} rows");
-        assert!(wrong.is_empty(), "{} of {checked}: {wrong:?}", wrong.len());
-    }
 
     #[test]
     fn loads_keeps_python_dict_and_number_rules() {

@@ -8,6 +8,7 @@ use super::{Cred, Refusal, paths, url};
 use super::{
     DEFAULT_URL, DESKTOP_SERVER, FILE_KEY, NO_SPAWN_KEY, SERVER, STATE_KEY, TOKEN_KEY, URL_KEY,
 };
+use crate::cli::entries::json::{self, Part, Place};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Ctx {
@@ -262,14 +263,6 @@ pub(super) fn notes(env: &Dict, ctx: &Ctx, edits: &Edits, command: Option<&str>)
     found
 }
 
-fn is_shim(entry: &J) -> bool {
-    entry.as_dict().is_some_and(|entry| {
-        get_str(entry, "command").is_some()
-            && matches!(pyjson::get(entry, "type"), None | Some(J::Str(_)))
-            && pyjson::get(entry, "type").is_none_or(|kind| kind.as_str() == Some("stdio"))
-    })
-}
-
 fn register_command(client: &str, ctx: &Ctx) -> Result<String, Refusal> {
     let token = ctx.token_file.as_deref().unwrap_or("<token file>");
     let shim = ctx.shim()?;
@@ -366,13 +359,22 @@ pub(super) fn absent(client: &'static str, ctx: &Ctx) -> Result<Row, Refusal> {
     Ok(found)
 }
 
+/// The row for an entry that starts the shim, or the manual row for any
+/// other one.
+fn registration(ctx: &Ctx, client: &'static str, place: &Place, entry: &J) -> Result<Row, Refusal> {
+    match entry {
+        J::Dict(dict) if json::is_program(entry) => json_registration(ctx, client, place, dict),
+        _ => non_shim(client, &place.path, place.key(), entry),
+    }
+}
+
 fn json_registration(
     ctx: &Ctx,
     client: &'static str,
-    path: &Path,
-    key: &str,
+    place: &Place,
     entry: &Dict,
 ) -> Result<Row, Refusal> {
+    let (path, key) = (place.path.as_path(), place.key());
     let empty = Vec::new();
     let env = match raw(entry, "env") {
         None | Some(J::Null) => &empty,
@@ -400,7 +402,7 @@ fn json_registration(
     found.credential = Some(credential(&after(env, &edits))?);
     found.json = Some(JsonSpec {
         path: path.to_path_buf(),
-        pointer: vec!["mcpServers".into(), key.into(), "env".into()],
+        pointer: place.env_way(),
         edits,
     });
     Ok(found)
@@ -433,59 +435,44 @@ fn data_of(read: Read) -> (Option<Dict>, Option<String>) {
     }
 }
 
-fn servers_of(data: &Option<Dict>) -> Option<&Dict> {
-    data.as_ref()
-        .and_then(|data| pyjson::get(data, "mcpServers"))
-        .and_then(J::as_dict)
-}
-
 fn claude_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
-    let path = paths::claude_config()?;
-    let (data, error) = data_of(files::read_json(&path)?);
+    let place = json::claude_registration()?;
+    let path = &place.path;
+    let (data, error) = data_of(files::read_json(path)?);
     if let Some(error) = error {
         return Ok(vec![manual(
             "claude-code",
             "registration",
-            Some(&path),
-            Some(SERVER),
+            Some(path),
+            Some(place.key()),
             error,
         )?]);
     }
+    let data = data.unwrap_or_default();
     let mut rows = Vec::new();
-    if let Some(entry) = servers_of(&data).and_then(|servers| pyjson::get(servers, SERVER)) {
-        rows.push(match entry {
-            J::Dict(dict) if is_shim(entry) => {
-                json_registration(ctx, "claude-code", &path, SERVER, dict)?
-            }
-            _ => non_shim("claude-code", &path, SERVER, entry)?,
-        });
+    if let Some(entry) = place.within(&data) {
+        rows.push(registration(ctx, "claude-code", &place, entry)?);
     }
-    if let Some(projects) = data
-        .as_ref()
-        .and_then(|data| pyjson::get(data, "projects"))
-        .and_then(J::as_dict)
-    {
-        for (project, record) in projects {
-            let scoped = record
-                .as_dict()
-                .and_then(|record| pyjson::get(record, "mcpServers"))
-                .and_then(J::as_dict);
-            if scoped.is_some_and(|scoped| pyjson::has(scoped, SERVER)) {
-                rows.push(manual(
-                    "claude-code",
-                    "project",
-                    Some(&path),
-                    Some(&format!("projects[\"{project}\"].mcpServers.{SERVER}")),
-                    "a project-scoped registration: connect does not rewrite project scopes. Edit its env by hand, or remove it so the user-scope registration applies".to_owned(),
-                )?);
-            }
-        }
+    for scoped in json::claude_projects(path, &data) {
+        let Part::Project(project) = &scoped.part else {
+            continue;
+        };
+        rows.push(manual(
+            "claude-code",
+            "project",
+            Some(path),
+            Some(&format!("projects[\"{project}\"].mcpServers.{SERVER}")),
+            "a project-scoped registration: connect does not rewrite project scopes. Edit its env by hand, or remove it so the user-scope registration applies".to_owned(),
+        )?);
     }
     let cwd = std::env::current_dir().map_err(|_| Refusal("the current directory cannot be read; change to an accessible directory and re-run connect".into()))?;
     let cwd = paths::base(cwd.to_str().ok_or_else(|| Refusal("the current directory is not Unicode; change to a Unicode directory and re-run connect".into()))?)?;
     let local = cwd.join(".mcp.json");
     let (local_data, local_error) = data_of(files::read_json(&local)?);
-    let scoped = servers_of(&local_data).is_some_and(|scoped| pyjson::has(scoped, SERVER));
+    let scoped = local_data
+        .as_ref()
+        .and_then(|data| pyjson::get(data, "mcpServers")?.as_dict())
+        .is_some_and(|scoped| pyjson::has(scoped, SERVER));
     if local_error.is_some() || scoped {
         rows.push(manual(
             "claude-code",
@@ -509,14 +496,15 @@ fn claude_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 }
 
 fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
-    let path = paths::claude_settings()?;
+    let place = json::claude_settings()?;
+    let path = place.path.clone();
     let (data, error) = data_of(files::read_json(&path)?);
     if let Some(error) = error {
         return manual("claude-code", "settings", Some(&path), Some("env"), error);
     }
     let empty = Vec::new();
-    let env = match data.as_ref().and_then(|data| raw(data, "env")) {
-        None | Some(J::Null) => &empty,
+    let env = match data.as_ref().and_then(|data| place.within(data)) {
+        None => &empty,
         Some(J::Dict(env)) => env,
         Some(_) => {
             return manual(
@@ -548,7 +536,7 @@ fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
     found.credential = Some(credential(&after(env, &edits))?);
     found.json = Some(JsonSpec {
         path,
-        pointer: vec!["env".into()],
+        pointer: place.env_way(),
         edits,
     });
     Ok(found)
@@ -564,30 +552,24 @@ fn legacy_desktop_note() -> String {
 
 fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
     let mut rows = Vec::new();
-    for path in paths::desktop_configs()? {
-        let (data, error) = data_of(files::read_json(&path)?);
+    for [place, earlier] in json::claude_desktop()? {
+        let path = &place.path;
+        let (data, error) = data_of(files::read_json(path)?);
         if let Some(error) = error {
             rows.push(manual(
                 "claude-desktop",
                 "registration",
-                Some(&path),
-                Some(DESKTOP_SERVER),
+                Some(path),
+                Some(place.key()),
                 error,
             )?);
             continue;
         }
-        let Some(servers) = servers_of(&data) else {
-            continue;
-        };
-        if let Some(entry) = pyjson::get(servers, DESKTOP_SERVER) {
-            rows.push(match entry {
-                J::Dict(dict) if is_shim(entry) => {
-                    json_registration(ctx, "claude-desktop", &path, DESKTOP_SERVER, dict)?
-                }
-                _ => non_shim("claude-desktop", &path, DESKTOP_SERVER, entry)?,
-            });
+        let data = data.unwrap_or_default();
+        if let Some(entry) = place.within(&data) {
+            rows.push(registration(ctx, "claude-desktop", &place, entry)?);
         }
-        if let Some(legacy) = pyjson::get(servers, SERVER) {
+        if let Some(legacy) = earlier.within(&data) {
             let own = legacy
                 .as_dict()
                 .and_then(|legacy| pyjson::get(legacy, "env"))
@@ -596,8 +578,8 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
             rows.push(manual(
                 "claude-desktop",
                 "registration",
-                Some(&path),
-                Some(SERVER),
+                Some(path),
+                Some(earlier.key()),
                 if own {
                     legacy_desktop_note()
                 } else {
@@ -615,23 +597,21 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 }
 
 fn gemini_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
-    let path = paths::gemini_settings()?;
-    let (data, error) = data_of(files::read_json(&path)?);
+    let place = json::gemini()?;
+    let (data, error) = data_of(files::read_json(&place.path)?);
     if let Some(error) = error {
         return Ok(vec![manual(
             "gemini",
             "registration",
-            Some(&path),
-            Some(SERVER),
+            Some(&place.path),
+            Some(place.key()),
             error,
         )?]);
     }
-    let Some(entry) = servers_of(&data).and_then(|servers| pyjson::get(servers, SERVER)) else {
-        return Ok(vec![absent("gemini", ctx)?]);
-    };
-    Ok(vec![match entry {
-        J::Dict(dict) if is_shim(entry) => json_registration(ctx, "gemini", &path, SERVER, dict)?,
-        _ => non_shim("gemini", &path, SERVER, entry)?,
+    let data = data.unwrap_or_default();
+    Ok(vec![match place.within(&data) {
+        Some(entry) => registration(ctx, "gemini", &place, entry)?,
+        None => absent("gemini", ctx)?,
     }])
 }
 

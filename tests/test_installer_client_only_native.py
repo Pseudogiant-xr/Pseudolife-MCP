@@ -1018,6 +1018,7 @@ def test_codex_credentials_come_from_the_token_file_and_the_remote_url(bash, tmp
     assert proc.returncode == 0, proc.stderr
     helper = captured.read_text(encoding="utf-8")
     assert "--installer-token-stdin" in helper
+    assert f"--installer-token-from {shell.path(token)} " in helper
     assert f"--installer-daemon-url {REMOTE}" in helper
     assert f"STDIN={FIXTURE_TOKEN}" in helper
     assert "fixture-local-token" not in helper

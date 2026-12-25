@@ -153,7 +153,7 @@ def libtest(*passed, failed=(), code=0):
 
 
 class DatabaseTests(unittest.TestCase):
-    """The 42 database tests (#2504): a group passes only when exactly the
+    """The database tests (#2504): a group passes only when exactly the
     tests it names ran and passed."""
 
     def setUp(self):
@@ -195,48 +195,10 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.run_tests(outcome)[0]["accepted"])
 
-    def test_a_runnable_executable_is_left_alone(self):
-        with patch.object(Path, "chmod", side_effect=PermissionError(1, "not the owner")):
-            path = self.scratch / "shared"
-            path.write_bytes(b"")
-            os.chmod(path, 0o755)
-            self.assertTrue(self.run_tests(libtest("a::one", "a::two"), binary=path)[0]["accepted"])
-
-    @unittest.skipIf(os.name == "nt", "Windows has no right to run a file")
-    def test_a_downloaded_executable_becomes_runnable(self):
-        path = self.executable(mode=0o644)
-        self.assertTrue(self.run_tests(libtest("a::one", "a::two"), binary=path)[0]["accepted"])
-        self.assertTrue(os.access(path, os.X_OK))
-
-    @unittest.skipIf(os.name == "nt", "Windows has no right to run a file")
-    def test_an_executable_that_cannot_run_fails_only_its_own_group(self):
-        # The client's file belongs to another user; the daemon's is fine.
-        daemon, client = self.executable("daemon"), self.executable("client", mode=0o644)
-        chmod = Path.chmod
-
-        def refuse(path, mode, **kwargs):
-            if path == client:
-                raise PermissionError(1, "Operation not permitted")
-            chmod(path, mode, **kwargs)
-
-        def run(command, **kwargs):
-            tests = [word for word in command[1:] if "::" in word]
-            return libtest(*tests)
-
-        with patch.object(Path, "chmod", refuse), \
-                patch.object(database_tests.subprocess, "run", side_effect=run):
-            result, _ = self.run_all(run_tests=database_tests.run_tests, binaries=(daemon, client))
-        self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["client_tests"])
-        self.assertEqual(set(result), {"daemon_without_a_database", "client_without_a_database", "bank_created",
-                                       "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests",
-                                       "writer_tests"})
-        missing = self.scratch / "absent"
-        self.assertFalse(self.run_tests(libtest("a::one", "a::two"), binary=missing)[0]["accepted"])
-
-    def test_the_groups_hold_the_42_tests_once_each(self):
+    def test_the_groups_hold_the_51_tests_once_each(self):
         tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
-        self.assertEqual(len(tests), 42)
-        self.assertEqual(len(set(tests)), 42)
+        self.assertEqual(len(tests), 51)
+        self.assertEqual(len(set(tests)), 51)
 
     def run_all(self, binaries=(Path("daemon"), Path("client")), **broken):
         seen = []
@@ -299,6 +261,44 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(set(json.loads(self.output.read_text(encoding="utf-8"))),
                          {"daemon_without_a_database", "client_without_a_database", "bank_created", "bank_tests",
                           "client_tests", "role_tests", "empty_tests", "trace_tests"})
+
+    def test_a_runnable_executable_is_left_alone(self):
+        with patch.object(Path, "chmod", side_effect=PermissionError(1, "not the owner")):
+            path = self.scratch / "shared"
+            path.write_bytes(b"")
+            os.chmod(path, 0o755)
+            self.assertTrue(self.run_tests(libtest("a::one", "a::two"), binary=path)[0]["accepted"])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no right to run a file")
+    def test_a_downloaded_executable_becomes_runnable(self):
+        path = self.executable(mode=0o644)
+        self.assertTrue(self.run_tests(libtest("a::one", "a::two"), binary=path)[0]["accepted"])
+        self.assertTrue(os.access(path, os.X_OK))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no right to run a file")
+    def test_an_executable_that_cannot_run_fails_only_its_own_group(self):
+        # The client's file belongs to another user; the daemon's is fine.
+        daemon, client = self.executable("daemon"), self.executable("client", mode=0o644)
+        chmod = Path.chmod
+
+        def refuse(path, mode, **kwargs):
+            if path == client:
+                raise PermissionError(1, "Operation not permitted")
+            chmod(path, mode, **kwargs)
+
+        def run(command, **kwargs):
+            tests = [word for word in command[1:] if "::" in word]
+            return libtest(*tests)
+
+        with patch.object(Path, "chmod", refuse), \
+                patch.object(database_tests.subprocess, "run", side_effect=run):
+            result, _ = self.run_all(run_tests=database_tests.run_tests, binaries=(daemon, client))
+        self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["client_tests"])
+        self.assertEqual(set(result), {"daemon_without_a_database", "client_without_a_database", "bank_created",
+                                       "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests",
+                                       "writer_tests"})
+        missing = self.scratch / "absent"
+        self.assertFalse(self.run_tests(libtest("a::one", "a::two"), binary=missing)[0]["accepted"])
 
     def test_one_refused_group_fails_the_run(self):
         arguments = ["--rust-test-bin", "daemon", "--client-test-bin", "client", "--out", str(self.output)]

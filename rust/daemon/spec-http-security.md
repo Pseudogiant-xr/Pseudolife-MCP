@@ -37,8 +37,6 @@ durable-storage write parity.
 | security-encoding-priority | 1 | Conflicting map/singular candidates select the map principal |
 | security-terminal-byte | 1 | A UTF-8 token ending in a Latin-1 whitespace byte is preserved |
 | security-refusals | 4 | Entirely rejected maps and false trust values refuse before listening |
-| security-remote-open | 32 | Trusted remote-bind policy retains tokenless browser refusals |
-| security-remote-auth | 33 | Authenticated remote-bind policy retains credential admission |
 
 The ordinary 75-case corpus uses the default static release artifact. The
 same 75 cases exercise six source controls through the existing release
@@ -56,14 +54,11 @@ and Windows) hold them instead:
   daemon process over a socket: the closed configuration bound on 0.0.0.0,
   the open one on 127.0.0.1.
 
-Run by hand (`run.py live`), the two remote scenarios require a debug
-mutants build on each OS. The harness probes its capability before database
-allocation or either daemon launch. It then gives both daemons the configured remote policy host while
-forcing their actual listeners to 127.0.0.1. Default and release mutants
-artifacts have no bind override and refuse these scenarios before launch.
-Remote success evidence must come from this guarded fixture.
-These two policy fixtures are explicitly live-only; unfiltered golden replay
-skips them while retaining all five ordinary security scenarios and recordings.
+The two remote scenarios compared the daemon with the Python one and left the
+harness in December 2026. `trust-bind` still uses the loopback bind fixture: it
+gives the daemon a remote policy host while forcing the listener to 127.0.0.1,
+needs a debug mutants build, and refuses any other artifact before it creates a
+database or starts a daemon.
 
 HTTP scenarios retain the existing disposable-template allocation and
 unreachable loopback DSN. Equality of the untouched template databases is
@@ -96,7 +91,6 @@ difference and no scenario errors; a process failure or timeout is not a catch.
 - Durable principal snapshots, revocation, stale recovery, detailed
   authentication source and admission helper integration remain in
   PRINCIPALS-V53 and PR #688. Pairing writes are served behind `/api/pair`
-  (spec.md BK4; `run.py`'s `pairing` scenario). This layer does not duplicate
-  their implementation.
+  (spec.md BK4). This layer does not duplicate their implementation.
 - Bracket-malformed Origin refusal statuses are compared on both arms; no
   further CPython URL incidental compatibility is added.

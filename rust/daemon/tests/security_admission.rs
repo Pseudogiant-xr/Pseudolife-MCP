@@ -1,8 +1,8 @@
 //! The daemon process answering every request admission case of
 //! `security_admission/cases.rs` over a raw socket, Linux only, each
 //! configuration with an unreachable bank: the closed one (bearer) really
-//! bound on 0.0.0.0, as `security-remote-auth` configures it, and the open
-//! one (`PSEUDOLIFE_MCP_TRUST_BIND`) on 127.0.0.1.
+//! bound on 0.0.0.0, and the open one (`PSEUDOLIFE_MCP_TRUST_BIND`) on
+//! 127.0.0.1.
 //!
 //! The open configuration never gets a wildcard listener: tokenless, it
 //! would answer any LAN client that names a loopback Host, so the harness

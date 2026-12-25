@@ -444,6 +444,23 @@ pub fn wanted(home: &Path) -> bool {
     })
 }
 
+/// The user's own PseudoLife marketplace table, or `None`.
+fn user_table(home: &Path) -> Option<Value> {
+    let config = user_file(home)?;
+    serde_json::to_value(config.get("marketplaces")?.get(MARKETPLACE)?).ok()
+}
+
+/// The release tag the PseudoLife marketplace in `home` follows, when the
+/// update's pin set it or would move it: `None` for a marketplace that is
+/// not ours to pin ([`leave_reason`]) and for one on the default branch.
+/// Read from the user's `config.toml` alone; no Codex starts.
+pub fn pinned_release(home: &Path) -> Option<String> {
+    let table = user_table(home)?;
+    let reference = table.get("ref")?.as_str()?;
+    (is_release_ref(reference) && leave_reason(&table, reference).is_none())
+        .then(|| reference.to_owned())
+}
+
 /// The pin's outcome when the user's `config.toml` and Codex's files decide
 /// it, so Codex need not start: the marketplace is not ours to pin
 /// ([`LEFT`], whatever other layers say, since the pin writes only the user
@@ -453,8 +470,7 @@ pub fn settled(home: &Path, version: &str) -> Option<Value> {
     let Some(target) = release_ref(version) else {
         return Some(not_release(version));
     };
-    let config = user_file(home)?;
-    let table = serde_json::to_value(config.get("marketplaces")?.get(MARKETPLACE)?).ok()?;
+    let table = user_table(home)?;
     if let Some(reason) = leave_reason(&table, &target) {
         return Some(left(&target, &reason));
     }

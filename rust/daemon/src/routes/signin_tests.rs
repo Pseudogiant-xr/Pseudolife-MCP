@@ -110,10 +110,13 @@ fn app(rows: Vec<ConsoleSession>) -> Arc<App> {
 }
 
 async fn call(app: &Arc<App>, request: Request<Body>) -> (u16, HeaderMap, Vec<u8>) {
-    let response =
-        tokio::time::timeout(Duration::from_secs(30), handle(State(app.clone()), request))
-            .await
-            .expect("answered");
+    // Boxed: in a debug build each await of the bare request took 107 KB of
+    // the calling test's own stack, up to 2.7 MB in one test, and a test
+    // thread has 2 MB (measured on the Linux dev box, 24 December 2026).
+    let request = Box::pin(handle(State(app.clone()), request));
+    let response = tokio::time::timeout(Duration::from_secs(30), request)
+        .await
+        .expect("answered");
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
@@ -1226,3 +1229,8 @@ async fn db_a_revocation_the_client_abandons_still_signs_out() {
     drop(c);
     let _ = t.await;
 }
+
+// -- a second machine, and the browser it signs in --------------------------------
+
+#[path = "signin_tests/paired.rs"]
+mod paired;

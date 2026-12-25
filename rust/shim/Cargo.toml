@@ -12,6 +12,7 @@ default = ["codex-delivery"]
 codex-delivery = ["dep:tokio-tungstenite"]
 
 [dependencies]
+pseudolife-shared.workspace = true
 rmcp.workspace = true
 tokio.workspace = true
 reqwest.workspace = true

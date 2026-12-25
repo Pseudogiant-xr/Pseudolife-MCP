@@ -16,8 +16,10 @@
 //! PSEUDOLIFE_INSTALLER_TOKENS or stdin, never the command line, and are
 //! never printed. Reports are JSON on stdout (`board` prints its line);
 //! exit 1 means failed.
+use crate::bank_store::{self, OpenError, TokenFor};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
+use crate::cli::entries::json as entries;
 use crate::runtime::registrations;
 use crate::setup::codex::{self, SetupError};
 use serde_json::{Value, json};
@@ -167,7 +169,6 @@ pub(super) fn run(args: &[String]) -> u8 {
             "verify-token-file" => {
                 let url = options.need("daemon-url")?;
                 let path = Path::new(options.need("token-file")?);
-                let token = read_token(path);
                 match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -175,7 +176,7 @@ pub(super) fn run(args: &[String]) -> u8 {
                     Ok(runtime) => runtime.block_on(verify_token(
                         url,
                         path,
-                        token,
+                        |url| bank_store::open(url, path),
                         codex::verify_installer_credential,
                     )),
                     Err(_) => failed("The credential check could not start. Rerun the installer."),
@@ -417,10 +418,8 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
         Ok(data) => data,
         Err(report) => return Ok(report),
     };
-    let Some(J::Dict(servers)) = pyjson::get_mut(&mut data, "mcpServers") else {
-        return Ok(json!({"status": "absent", "backup": null}));
-    };
-    let Some(J::Dict(entry)) = pyjson::get_mut(servers, SERVER) else {
+    let place = entries::claude_registration_in(config.to_path_buf());
+    let Some(J::Dict(entry)) = place.within(&data) else {
         return Ok(json!({"status": "absent", "backup": null}));
     };
     // entry.get("type", "stdio") == "stdio": a key that is there but null
@@ -450,12 +449,9 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
     for (key, value) in additions {
         env_block.push((key, J::Str(value)));
     }
-    pyjson::set(entry, "env", J::Dict(env_block));
-    let backup = match files::backup(config) {
-        Ok(backup) => backup,
-        Err(error) => return Ok(fail_value(error)),
-    };
-    if let Err(error) = files::write_json(config, &data) {
+    let way = place.env_way();
+    let mut backup = None;
+    if let Err(error) = entries::save_env(config, &mut data, &way, env_block, true, &mut backup) {
         return Ok(fail_value(error));
     }
     Ok(json!({"status": "updated", "backup": backup}))
@@ -481,13 +477,8 @@ fn claude_settings_env(
         Some(_) => return failed("settings.json 'env' is not an object; fix it, then re-run"),
     };
     let existed = std::fs::symlink_metadata(settings).is_ok();
-    let backup = |path: &Path| -> Result<Option<String>, Value> {
-        if existed {
-            files::backup(path).map(Some).map_err(fail_value)
-        } else {
-            Ok(None)
-        }
-    };
+    let way = entries::claude_settings_in(settings.to_path_buf()).env_way();
+    let mut saved = None;
     if replace {
         let wanted = [(TOKEN_FILE_KEY, token_path), (DAEMON_URL_KEY, daemon_url)];
         let mut changed: Vec<&str> = wanted
@@ -499,15 +490,12 @@ fn claude_settings_env(
         if changed.is_empty() {
             return json!({"status": "unchanged", "backup": null, "changed": []});
         }
-        let saved = match backup(settings) {
-            Ok(saved) => saved,
-            Err(report) => return report,
-        };
         for (key, value) in wanted {
             pyjson::set(&mut env_block, key, J::Str(value.to_owned()));
         }
-        pyjson::set(&mut data, "env", J::Dict(env_block));
-        if let Err(error) = files::write_json(settings, &data) {
+        if let Err(error) =
+            entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
+        {
             return fail_value(error);
         }
         return json!({"status": "updated", "backup": saved, "changed": changed});
@@ -517,10 +505,6 @@ fn claude_settings_env(
     {
         return json!({"status": "kept", "backup": null});
     }
-    let saved = match backup(settings) {
-        Ok(saved) => saved,
-        Err(report) => return report,
-    };
     let url_set = pyjson::get(&env_block, DAEMON_URL_KEY).is_some_and(J::truthy);
     pyjson::set(
         &mut env_block,
@@ -534,8 +518,8 @@ fn claude_settings_env(
             J::Str(daemon_url.to_owned()),
         );
     }
-    pyjson::set(&mut data, "env", J::Dict(env_block));
-    if let Err(error) = files::write_json(settings, &data) {
+    if let Err(error) = entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
+    {
         return fail_value(error);
     }
     json!({"status": "updated", "backup": saved})
@@ -761,10 +745,14 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             .and_then(|()| crate::setup::files::sync_parent(&receipt))
             .map_err(|e| e.to_string())?;
     }
-    if let Err(error) = super::codex_config::retry_sharing(|| {
-        registrations::check_antigravity_recovery(config)?;
-        registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)
-    }) {
+    if let Err(error) = entries::exchange(
+        bank_store::App::Antigravity,
+        config,
+        before.as_deref().unwrap_or_default(),
+        &after,
+    )
+    .map_err(|stopped| stopped.why)
+    {
         // A late failure may have published the registration. Only undo a
         // new credential if the original config is still in place.
         if let Some(edit) = edit.as_mut()
@@ -819,8 +807,8 @@ fn gemini_guard(path: &Path) -> Value {
 async fn verify_token(
     url: &str,
     token_file: &Path,
-    token: Result<Option<String>, &'static str>,
-    probe: impl AsyncFnOnce(&str, &str) -> Result<(), SetupError>,
+    read: impl FnOnce(&str) -> Result<Option<TokenFor>, OpenError>,
+    probe: impl AsyncFnOnce(&TokenFor) -> Result<(), SetupError>,
 ) -> Value {
     let Ok(url) = crate::daemon_url::validate(url) else {
         return failed(
@@ -828,8 +816,8 @@ async fn verify_token(
         );
     };
     let path = token_file.display();
-    let token = match token {
-        Ok(Some(token)) if !token.starts_with('\u{feff}') => token,
+    let pair = match read(&url) {
+        Ok(Some(pair)) if !pair.token().starts_with('\u{feff}') => pair,
         Ok(Some(_)) => {
             return failed(format!(
                 "The client token file {path} starts with a UTF-8 byte-order mark. Write it without one and rerun the installer."
@@ -840,13 +828,15 @@ async fn verify_token(
                 "The client token file {path} holds no token. Supply a valid token file and rerun the installer."
             ));
         }
-        Err(reason) => {
+        // Its own text names the file, both addresses and the fix.
+        Err(OpenError::Elsewhere(refusal)) => return failed(refusal.to_string()),
+        Err(OpenError::Unusable(reason)) => {
             return failed(format!(
                 "The client token file {path} could not be used ({reason}). Repair it and rerun the installer."
             ));
         }
     };
-    match probe(&url, &token).await {
+    match probe(&pair).await {
         Ok(()) => json!({"status": "ready"}),
         Err(error) => {
             let mut report = failed(error.to_string());
@@ -861,14 +851,15 @@ async fn verify_token(
 // -- board --------------------------------------------------------------------
 
 fn board(daemon_url: &str, token_path: Option<&str>) -> String {
-    let token = match token_path {
-        Some(path) => match read_token(Path::new(path)) {
-            Ok(token) => token,
-            Err(_) => {
+    let pair = match token_path {
+        Some(path) => match bank_store::open(daemon_url, Path::new(path)) {
+            Ok(pair) => pair,
+            Err(OpenError::Elsewhere(refusal)) => return format!("off - {refusal}"),
+            Err(OpenError::Unusable(_)) => {
                 return "off - the client token file is missing, unsafe or malformed".to_owned();
             }
         },
-        None => env(SOURCE_ENV),
+        None => env(SOURCE_ENV).map(|token| bank_store::given(daemon_url, &token)),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -876,10 +867,7 @@ fn board(daemon_url: &str, token_path: Option<&str>) -> String {
     else {
         return "off - daemon unreachable".to_owned();
     };
-    runtime.block_on(crate::cli::connect::net::board_line(
-        daemon_url,
-        token.as_deref(),
-    ))
+    runtime.block_on(crate::cli::connect::net::board_line(pair.as_ref()))
 }
 
 #[cfg(test)]
@@ -962,9 +950,9 @@ mod tests {
     #[tokio::test]
     async fn installer_verification_reports_the_rejected_current_credential_without_exposing_it() {
         let token = "fixture-bearer";
-        let report = verify_token("https://daemon.example.com/", Path::new("current.token"), Ok(Some(token.to_owned())), async |url, sent| {
-            assert_eq!(url, "https://daemon.example.com");
-            assert!(sent == token);
+        let report = verify_token("https://daemon.example.com/", Path::new("current.token"), |url| Ok(Some(bank_store::given(url, token))), async |pair| {
+            assert_eq!(pair.url(), "https://daemon.example.com");
+            assert!(pair.token() == token);
             Err(crate::setup::codex::SetupError("The installer credential was not accepted by the configured daemon. Supply a token accepted by that daemon, then rerun the installer.")
                 .with_credential_check(codex::CredentialCheckFailure::Refused))
         }).await;
@@ -985,30 +973,35 @@ mod tests {
         let valid = verify_token(
             "https://daemon.example.com",
             path,
-            Ok(Some("fixture".into())),
-            async |_, _| Ok(()),
+            |url| Ok(Some(bank_store::given(url, "fixture"))),
+            async |_| Ok(()),
         )
         .await;
         assert_eq!(valid, json!({"status":"ready"}));
         let bad_origin = verify_token(
             "https://daemon.example.com/path",
             path,
-            Ok(Some("fixture".into())),
-            async |_, _| panic!("an invalid daemon origin reached the probe"),
+            |url| Ok(Some(bank_store::given(url, "fixture"))),
+            async |_| panic!("an invalid daemon origin reached the probe"),
         )
         .await;
         assert_eq!(bad_origin["status"], "failed");
         for (token, reason) in [
-            (
-                Ok(Some("\u{feff}synthetic-bearer".into())),
-                "byte-order mark",
-            ),
+            (Ok(Some("\u{feff}synthetic-bearer")), "byte-order mark"),
             (Ok(None), "holds no token"),
-            (Err("fixture read failure"), "fixture read failure"),
+            (
+                Err(OpenError::Unusable(crate::credentials::CredentialError(
+                    "fixture read failure",
+                ))),
+                "fixture read failure",
+            ),
         ] {
-            let report = verify_token("https://daemon.example.com", path, token, async |_, _| {
-                panic!("an invalid file token reached the probe")
-            })
+            let report = verify_token(
+                "https://daemon.example.com",
+                path,
+                |url| token.map(|token| token.map(|token| bank_store::given(url, token))),
+                async |_| panic!("an invalid file token reached the probe"),
+            )
             .await;
             assert_eq!(report["status"], "failed");
             let recovery = report["recovery"].as_str().unwrap();

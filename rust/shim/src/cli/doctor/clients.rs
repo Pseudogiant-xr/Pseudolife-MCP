@@ -82,15 +82,26 @@ fn toml_truthy(value: &toml::Value) -> Res<bool> {
 pub(super) type Overrides = Vec<(String, String)>;
 
 /// `registration_credentials(os.environ)`: the overrides to apply and the
-/// credential source label.
+/// credential source label. A login that is for another address than the
+/// shell names is not used; `left_out` gets one line for it.
 pub(super) fn registration_credentials(
     env: &Env,
     findings: &mut Vec<Finding>,
+    left_out: &mut Vec<String>,
 ) -> Res<(Overrides, Option<String>)> {
     if env.var("PSEUDOLIFE_MCP_TOKEN")?.is_some() || env.var("PSEUDOLIFE_MCP_TOKEN_FILE")?.is_some()
     {
         return Ok((Vec::new(), Some("environment".into())));
     }
+    saved_credentials(env, findings, left_out)
+}
+
+/// [`registration_credentials`] for a shell without a login of its own.
+fn saved_credentials(
+    env: &Env,
+    findings: &mut Vec<Finding>,
+    left_out: &mut Vec<String>,
+) -> Res<(Overrides, Option<String>)> {
     // Claude Code first: ~/.claude.json's mcpServers.
     let claude_result = (|| -> Res<Option<(Overrides, String)>> {
         let claude = claude_registration_path(env)?;
@@ -112,7 +123,10 @@ pub(super) fn registration_credentials(
                     .filter(|v| !v.is_empty())
                     .map(str::to_owned)
             };
-            if let Some(found) = credential_overrides(env, text_of)? {
+            // Claude Code gives its server its own environment too, so an
+            // entry that names no address is for the one named there.
+            if let Some(found) = credential_overrides(env, "Claude Code", None, text_of, left_out)?
+            {
                 return Ok(Some((
                     found,
                     format!("Claude Code registration ({claude})"),
@@ -130,13 +144,12 @@ pub(super) fn registration_credentials(
     let codex = codex_config_path(env)?;
     if let Some(text) = read_optional(&codex, "Codex config.toml")?
         && let Some(data) = toml_loads(&text).map_err(|cause| cause.at("Codex config.toml"))?
-        && let Some(block) = data
+        && let Some(server) = data
             .get("mcp_servers")
             .and_then(toml::Value::as_table)
             .and_then(|servers| servers.get(SERVER))
             .and_then(toml::Value::as_table)
-            .and_then(|server| server.get("env"))
-            .and_then(toml::Value::as_table)
+        && let Some(block) = server.get("env").and_then(toml::Value::as_table)
     {
         let text_of = |key: &str| {
             block
@@ -145,16 +158,33 @@ pub(super) fn registration_credentials(
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned)
         };
-        if let Some(found) = credential_overrides(env, text_of)? {
+        // Codex gives its server the entry's variables and those that
+        // `env_vars` forwards, so any other entry is for the default address.
+        let forwarded = server
+            .get("env_vars")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|names| {
+                // `"NAME"` or `{ name = "NAME" }`.
+                let name =
+                    |item: &toml::Value| item.get("name").unwrap_or(item).as_str() == Some(URL_KEY);
+                names.iter().any(name)
+            });
+        let unnamed = (!forwarded).then_some(crate::daemon_url::DEFAULT_URL);
+        if let Some(found) = credential_overrides(env, "Codex", unnamed, text_of, left_out)? {
             return Ok((found, Some(format!("Codex registration ({codex})"))));
         }
     }
     Ok((Vec::new(), None))
 }
 
+/// The login of `app`'s entry, if it has one for the address in use. An entry
+/// that names no address is for `unnamed`, or for the shell's without that.
 fn credential_overrides(
     env: &Env,
+    app: &str,
+    unnamed: Option<&str>,
     text_of: impl Fn(&str) -> Option<String>,
+    left_out: &mut Vec<String>,
 ) -> Res<Option<Vec<(String, String)>>> {
     let mut found: Vec<(String, String)> = TOKEN_KEYS
         .iter()
@@ -163,12 +193,31 @@ fn credential_overrides(
     if found.is_empty() {
         return Ok(None);
     }
-    if env.truthy(URL_KEY)?.is_none()
-        && let Some(url) = text_of(URL_KEY)
-    {
-        found.push((URL_KEY.to_owned(), url));
+    let entry = text_of(URL_KEY);
+    let Some(shell) = env.truthy(URL_KEY)? else {
+        found.extend(entry.map(|url| (URL_KEY.to_owned(), url)));
+        return Ok(Some(found));
+    };
+    let Some(own) = entry.as_deref().or(unnamed) else {
+        return Ok(Some(found));
+    };
+    if crate::bank_address::same(&shell, own) {
+        return Ok(Some(found));
     }
-    Ok(Some(found))
+    // What is no address is not shown: it could hold a password.
+    let shown = |url: &str| {
+        crate::daemon_url::validate(url).unwrap_or_else(|_| "something that is no address".into())
+    };
+    let entry = match entry {
+        Some(_) => "is for",
+        None => "names no address, which makes it one for",
+    };
+    left_out.push(format!(
+        "{app}'s login was not used: its entry {entry} {}, and {URL_KEY} in this shell names {}",
+        shown(own),
+        shown(&shell)
+    ));
+    Ok(None)
 }
 
 /// `_wake_state` with `effective` already resolved.
@@ -851,6 +900,117 @@ pub(super) fn tunnel_root(env: &Env) -> Res<String> {
 #[cfg(test)]
 mod native_tests {
     use super::*;
+
+    /// A saved login is used for the address of its own entry only, and what
+    /// is left out is named with both addresses.
+    #[test]
+    fn a_saved_login_goes_with_the_address_of_its_entry() {
+        let home = crate::bank_store::tests::Home::new();
+        let folder = home.0.to_str().unwrap().to_owned();
+        let claude = |entry: &str| {
+            std::fs::write(
+                home.0.join(".claude.json"),
+                format!(r#"{{"mcpServers":{{"pseudolife-memory":{{"env":{{{entry}}}}}}}}}"#),
+            )
+            .unwrap();
+        };
+        let codex = |entry: &str| {
+            std::fs::write(
+                home.0.join("config.toml"),
+                format!("[mcp_servers.pseudolife-memory.env]\n{entry}\n"),
+            )
+            .unwrap();
+        };
+        let ask = |shell: Option<&str>| {
+            let mut env = Env::default();
+            env.set("CLAUDE_CONFIG_DIR", folder.clone());
+            env.set("CODEX_HOME", folder.clone());
+            env.set(URL_KEY, shell.unwrap_or_default().to_owned());
+            let mut left_out = Vec::new();
+            let (found, source) = saved_credentials(&env, &mut Vec::new(), &mut left_out).unwrap();
+            let token = found
+                .iter()
+                .find(|(key, _)| TOKEN_KEYS.contains(&key.as_str()))
+                .map(|(_, value)| value.clone());
+            let app = source.map(|source| source.split(' ').next().unwrap().to_owned());
+            (token, app, left_out)
+        };
+        let some = |value: &str| Some(value.to_owned());
+        for key in TOKEN_KEYS {
+            codex("");
+            claude(&format!(
+                r#""{key}":"claudes","{URL_KEY}":"http://127.0.0.1:9000""#
+            ));
+            // The entry's own address, also in another spelling, or none.
+            for shell in [
+                None,
+                Some("http://127.0.0.1:9000"),
+                Some("HTTP://127.0.0.1:9000/"),
+            ] {
+                assert_eq!(
+                    ask(shell),
+                    (some("claudes"), some("Claude"), vec![]),
+                    "{shell:?}"
+                );
+            }
+            // Another one, and the same computer by another name.
+            for shell in ["https://bank.example.com", "http://localhost:9000"] {
+                let (token, app, left_out) = ask(Some(shell));
+                assert_eq!((token, app), (None, None), "{shell}");
+                assert_eq!(left_out.len(), 1, "{left_out:?}");
+                for part in ["Claude Code", "http://127.0.0.1:9000", shell, URL_KEY] {
+                    assert!(left_out[0].contains(part), "{part}: {left_out:?}");
+                }
+                assert!(!left_out[0].contains("claudes"));
+            }
+            // Codex's login may still be the right one.
+            codex(&format!(
+                "{key} = \"codexs\"\n{URL_KEY} = \"https://bank.example.com\""
+            ));
+            let (token, app, left_out) = ask(Some("https://bank.example.com:443"));
+            assert_eq!((token, app), (some("codexs"), some("Codex")));
+            assert_eq!(left_out.len(), 1);
+            // What is no address is another one too, and is not repeated.
+            for shell in [
+                "nonsense",
+                "http://x[::1]:9000",
+                "http://user:word@127.0.0.1:9000",
+            ] {
+                let (token, _, left_out) = ask(Some(shell));
+                assert_eq!((token, left_out.len()), (None, 2), "{shell}");
+                assert!(left_out[0].contains("something that is no address"));
+                assert!(!left_out[0].contains(shell), "{left_out:?}");
+            }
+            // An entry that names no address is for the one its app would
+            // take: Claude Code's environment names it, Codex's does not,
+            // unless the entry forwards the variable.
+            claude(&format!(r#""{key}":"claudes""#));
+            for shell in [None, Some("https://bank.example.com")] {
+                assert_eq!(ask(shell).0, some("claudes"), "{shell:?}");
+            }
+            claude("");
+            codex(&format!("{key} = \"codexs\""));
+            for shell in [None, Some(crate::daemon_url::DEFAULT_URL)] {
+                assert_eq!(ask(shell).0, some("codexs"), "{shell:?}");
+            }
+            let (token, _, left_out) = ask(Some("http://127.0.0.1:9000"));
+            assert_eq!((token, left_out.len()), (None, 1), "{left_out:?}");
+            assert!(left_out[0].contains("names no address"), "{left_out:?}");
+            for forwarded in [
+                format!("\"{URL_KEY}\""),
+                format!("{{ name = \"{URL_KEY}\" }}"),
+            ] {
+                std::fs::write(
+                    home.0.join("config.toml"),
+                    format!(
+                        "[mcp_servers.pseudolife-memory]\nenv_vars = [{forwarded}]\nenv = {{ {key} = \"codexs\" }}\n"
+                    ),
+                )
+                .unwrap();
+                assert_eq!(ask(Some("http://127.0.0.1:9000")).0, some("codexs"));
+            }
+        }
+    }
 
     #[test]
     fn native_home_tilde_expansion_uses_configured_home() {

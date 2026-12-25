@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "a8cb2b02f923763f",
+  "fingerprint": "5acda2fbcd455cda",
+  "reason": "#2548: the build step first takes the group and other modes off 22 checked-out files, and afterwards starts one container without network that looks for files its account cannot read. Both together took 0.8 to 1.7 s in three runs on a Linux dev box (24 December 2026). The image gains one stage of three COPYs and a chmod. Nothing else in the job changed."
+}

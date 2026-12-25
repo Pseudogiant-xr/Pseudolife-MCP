@@ -1,7 +1,7 @@
 //! `pseudolife-mcp briefing` reads the bearer from `PSEUDOLIFE_MCP_TOKEN_FILE`,
 //! the setting the installers write, not only from `PSEUDOLIFE_MCP_TOKEN`.
 mod auth_fixture;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -61,6 +61,7 @@ fn briefing(
         .env_clear()
         .env("PATH", "")
         .env("PSEUDOLIFE_MCP_NO_SPAWN", "1")
+        .env(PATIENT_PROBE.0, PATIENT_PROBE.1)
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("LOCALAPPDATA", home)

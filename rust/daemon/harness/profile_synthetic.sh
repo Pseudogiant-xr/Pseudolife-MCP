@@ -30,7 +30,8 @@ cell() {
     sudo -n nsenter -t "$pid" -n --setuid "$(id -u)" --setgid "$(id -g)" \
         env -i PATH=/usr/bin:/bin HOME="$PWD" PROFILE_WRITER="$writer" python3 -B \
         "$repo/rust/daemon/harness/profile_start.py" --bin "$repo/rust/target/release" \
-        --models "$MODELS" --runtime "$ORT_DYLIB_PATH" --runs "${RUNS:-8}" --mode "$1" > result.json
+        --models "$MODELS" --runtime "$ORT_DYLIB_PATH" --runs "${RUNS:-8}" --mode "$1" \
+        --reranker on > result.json
     cat result.json
     python3 -c 'import json, sys; sys.exit(bool(json.load(open("result.json")).get("failures")))' || failed=1
 }

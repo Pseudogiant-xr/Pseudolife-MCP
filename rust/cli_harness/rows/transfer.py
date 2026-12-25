@@ -171,7 +171,7 @@ def _seed_tricky(name: str) -> None:
 
 # Binary64 values whose shortest repr is an exact decimal tie: CPython keeps
 # the even digit (David Gay's mode 0), Rust's shortest formatting may not.
-# The first three are the ties in rust/shim/tests/cli_audit_float_repr.tsv
+# The first three are the ties in rust/shared/cli_audit_float_repr.tsv
 # that `format!("{:e}")` spelled with the odd digit; the last is 2**49 + 0.25.
 FLOAT_TIES = (float.fromhex("0x1.526daef896bc8p+46"),   # 93026504287663.12
               float.fromhex("0x1.c6bf526340002p+49"),   # 1000000000000000.2

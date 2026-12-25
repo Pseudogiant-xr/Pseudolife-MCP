@@ -26,7 +26,7 @@ pub(super) fn pin(runtime: &Runtime) -> Result<fs::File> {
 }
 
 /// [`pin`] that never waits: for a mode a hook runs under a time budget
-/// (`private-path-check`), a runtime an update holds is "no answer", not a
+/// (`private-path-check`, `token-address-check`), a runtime an update holds is "no answer", not a
 /// stall.
 pub(super) fn pin_now(runtime: &Runtime) -> Result<fs::File> {
     let file = usage_file(&runtime.usage_lock_path())?;
@@ -50,7 +50,12 @@ pub(super) fn try_shared(file: &fs::File) -> Result<()> {
 fn must_not_wait() -> bool {
     std::env::args_os()
         .nth(1)
-        .is_some_and(|mode| mode == "private-path-check")
+        .is_some_and(|mode| asked_by_a_hook(&mode))
+}
+
+/// The modes the plugin hooks ask while their own time budget runs.
+pub(super) fn asked_by_a_hook(mode: &std::ffi::OsStr) -> bool {
+    mode == "private-path-check" || mode == "token-address-check"
 }
 
 fn pin_for_mode(runtime: &Runtime) -> Result<fs::File> {

@@ -6,14 +6,8 @@
 pub fn cpython_reprs() -> Vec<(f64, String)> {
     let mut cases = Vec::new();
     for (table, rows) in [
-        (
-            include_str!("../shim/tests/cli_audit_float_repr.tsv"),
-            5_358,
-        ),
-        (
-            include_str!("../shim/src/cli/pairing/float_repr_ties.tsv"),
-            2_298,
-        ),
+        (include_str!("cli_audit_float_repr.tsv"), 5_358),
+        (include_str!("float_repr_ties.tsv"), 2_298),
         (include_str!("float_repr_powers.tsv"), 2_098),
     ] {
         let before = cases.len();

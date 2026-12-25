@@ -18,10 +18,12 @@
 //! more than 8192 encoded bytes raises at that print instead). connect's
 //! plan and JSON report are far smaller; a longer refused output is not
 //! modelled: this leaf still runs every step and exits 120.
+use crate::bank_store::{self, TokenFor};
+use crate::cli::entries::json;
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -41,6 +43,7 @@ pub(super) mod terminal;
 mod url;
 mod user_env;
 
+use crate::cli::entries::{DESKTOP_SERVER, FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use discover::{Ctx, Row};
 use pyjson::J;
 
@@ -74,6 +77,12 @@ pub(super) fn interactive() -> bool {
 #[derive(Debug)]
 pub(super) struct Refusal(String);
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Compatibility marker for the schedule module's unchanged interface.
 #[derive(Debug)]
 pub(super) struct Defer;
@@ -90,13 +99,8 @@ impl From<Defer> for Refusal {
     }
 }
 
-const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
-const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
-const TOKEN_KEY: &str = "PSEUDOLIFE_MCP_TOKEN";
 const NO_SPAWN_KEY: &str = "PSEUDOLIFE_MCP_NO_SPAWN";
 const STATE_KEY: &str = "PSEUDOLIFE_AGENT_STATE";
-const SERVER: &str = "pseudolife-memory";
-const DESKTOP_SERVER: &str = "pseudolife-desktop";
 const DEFAULT_URL: &str = "http://127.0.0.1:8765";
 /// The token file a pairing run names before the daemon names its principal.
 const PAIRED_TOKEN_FILE: &str = "~/.pseudolife-mcp/<principal>.token (name from the daemon)";
@@ -435,16 +439,16 @@ fn shown_credential(credential: &Cred, label: &str) -> String {
     }
 }
 
-/// `client_config.check_token_file`: the token, or the recovery text.
-fn check_token_file(value: &str) -> Result<String, String> {
-    let snapshot = crate::credentials::CredentialProvider::new(None, Some(value.into()))
-        .and_then(|provider| provider.snapshot())
-        .map_err(|error| error.0.to_owned())?;
-    let token = snapshot.token().unwrap_or_default().to_owned();
-    if token.starts_with('\u{feff}') {
+/// `client_config.check_token_file`: the token, paired with the address it is
+/// about to go to, or the recovery text.
+fn check_token_file(url: &str, value: &str) -> Result<TokenFor, String> {
+    let pair = bank_store::open(url, Path::new(value))
+        .map_err(|error| error.to_string())?
+        .unwrap_or_else(|| bank_store::given(url, ""));
+    if pair.token().starts_with('\u{feff}') {
         return Err("the file starts with a UTF-8 byte-order mark, which the shim would send as part of the token; write it without one".to_owned());
     }
-    Ok(token)
+    Ok(pair)
 }
 
 /// `connect_cli.verify`: `(results, warnings)` or the first refusal.
@@ -486,27 +490,28 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
     let mut warnings = Vec::new();
     for (credential, label) in credentials {
         let shown = shown_credential(&credential, &label);
-        let token = match &credential {
-            Cred::File(value) => {
-                Some(check_token_file(value).map_err(|recovery| format!("{shown}: {recovery}"))?)
-            }
+        let pair = match &credential {
+            Cred::File(value) => Some(
+                check_token_file(&ctx.url, value)
+                    .map_err(|recovery| format!("{shown}: {recovery}"))?,
+            ),
             Cred::Literal(value) => {
                 if crate::credentials::decode_token(value.as_bytes()).is_err() {
                     return Err(format!("{shown} is not a well-formed token"));
                 }
-                Some(value.clone())
+                Some(bank_store::given(&ctx.url, value))
             }
             Cred::None => None,
         };
-        if let Some(token) = &token {
-            net::verify_credential(&ctx.url, &shown, token).await?;
+        if let Some(pair) = &pair {
+            net::verify_credential(pair, &shown).await?;
         }
-        let tools = net::handshake(&ctx.url, &credential).await.map_err(|error| {
+        let tools = net::handshake(&ctx.url, &credential, pair.as_ref()).await.map_err(|error| {
             format!(
                 "the MCP handshake with {shown} failed ({error}); check the daemon's MCP access and compare daemon and shim versions"
             )
         })?;
-        let board = net::board_line(&ctx.url, token.as_deref()).await;
+        let board = net::board_line(pair.as_ref()).await;
         if !board.starts_with("on") {
             warnings.push(format!(
                 "the agent board for {shown}: {board}. Memory works without the board; {BOARD_HINT}"
@@ -595,32 +600,12 @@ fn apply_json(row: &mut Row, steps: &mut Vec<Step>) -> Result<(), WriteFailed> {
             Ok(files::Read::Missing) => Vec::new(),
             Err(_) => return Err(files::Fail::Name("ValueError")),
         };
-        let (last, parents) = pointer.split_last().expect("a pointer");
-        let mut node = &mut data;
-        for part in parents {
-            node = match pyjson::get_mut(node, part) {
-                Some(J::Dict(child)) => child,
-                Some(_) => return Err(files::Fail::Name("TypeError")),
-                None => return Err(files::Fail::Name("KeyError")),
-            };
-        }
-        let env = match node.iter().find(|(k, _)| k == last).map(|(_, v)| v) {
-            None | Some(J::Null) => Vec::new(),
-            Some(J::Dict(env)) => env.clone(),
-            Some(_) => {
-                return Err(files::Fail::Helper(format!(
-                    "{} is not a JSON object",
-                    pointer.join(".")
-                )));
-            }
-        };
-        pyjson::set(node, last, J::Dict(discover::after(&env, &edits)));
-        if steps[record].original.is_some() {
-            backup = Some(files::backup(&path)?);
-        } else {
-            created = true;
-        }
-        files::write_json(&path, &data)?;
+        let env = json::env_at(&mut data, &pointer)?;
+        let env = discover::after(&env, &edits);
+        let existed = steps[record].original.is_some();
+        // The settings are found by now, so only the write can still fail.
+        created = !existed;
+        json::save_env(&path, &mut data, &pointer, env, existed, &mut backup)?;
         steps[record].written = files::bytes(&path).ok().flatten();
         read_back(&path, &data)
     })();

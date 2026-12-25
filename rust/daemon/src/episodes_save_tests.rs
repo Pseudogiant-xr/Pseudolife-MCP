@@ -20,6 +20,9 @@ use crate::background::Duties;
 use crate::service::Ready;
 use crate::store::gate_tests::{Fixture, Who, fixture_dsn, open, open_at, try_call};
 
+#[path = "storable_route_tests.rs"]
+mod storable;
+
 /// No extraction model: a closed session starts no dream here.
 const YAML: &str = "memory:\n  dream:\n    enabled: false\n";
 
@@ -192,8 +195,6 @@ async fn loaded(side: &Side) -> super::EpisodeLog {
     let startup = crate::startup::StartupState::from_parts(
         Arc::new(rows),
         current,
-        Default::default(),
-        Default::default(),
         Default::default(),
         Default::default(),
     );

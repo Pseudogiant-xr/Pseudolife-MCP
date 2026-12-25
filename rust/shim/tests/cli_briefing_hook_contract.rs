@@ -126,6 +126,9 @@ fn scripted_hook_in(
         .env("LOCALAPPDATA", &home)
         .env("PSEUDOLIFE_DIGEST_DIR", &digest)
         .env("PSEUDOLIFE_MCP_DAEMON_URL", format!("http://{address}"))
+        // `auth_fixture::PATIENT_PROBE`, out of reach of this file, which
+        // forbids unsafe code: `briefing` gives its one health check 250 ms.
+        .env("PSEUDOLIFE_HOOK_PROBE_MS", "10000")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

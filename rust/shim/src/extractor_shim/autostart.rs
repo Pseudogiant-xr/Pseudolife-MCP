@@ -259,7 +259,9 @@ fn registration_images(
 }
 
 pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
-    if args.is_empty() || args.iter().any(|a| a == "--help") {
+    // Anywhere, and before anything is read: removal does not check its other
+    // words, so a help flag it passed over would cost a registered service.
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: pseudolife-mcp extractor-shim install-autostart claude|codex [--env-file PATH] [--repo PATH] [--name NAME] [--native-exe PATH] [--replace-sibling] [--startup-timeout SECONDS] [--task-logon-type Interactive|S4U] [shim settings]\nDefault config: ~/.pseudolife-mcp/extractor-shims.env. Settings include --cli, --model, --host, --port, --prompt-file, --health-ttl and --log. An explicit --repo reads that checkout's ops/.env. Without --native-exe the registration runs the stable pseudolife-mcp launcher when this client is installed, so it follows updates, and this executable otherwise (a checkout build). Registration requires systemd --user on Linux. On Windows it registers a task for this user only and needs no elevation; a task of the same name registered from an elevated PowerShell is never re-registered: when it already runs this action it is restarted with the new settings, otherwise nothing changes and the error names the one elevated command that removes it. S4U is an explicit local-only task principal for unattended hosts, and Windows lets only an elevated PowerShell register it."
         );
@@ -1376,6 +1378,28 @@ mod launcher_tests {
             registration_images(None, &newest, Some(&host.layout)),
             (newest.clone(), newest.clone())
         );
+    }
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::*;
+
+    /// Both spellings end before a setting is read or a registration is
+    /// looked for, whichever place the flag has.
+    #[test]
+    fn both_help_flags_answer_for_install_and_uninstall() {
+        for remove in [false, true] {
+            for args in [
+                &["--help"][..],
+                &["-h"],
+                &["claude", "--help"],
+                &["claude", "-h"],
+            ] {
+                let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+                assert!(install(&args, remove).is_ok(), "{args:?} remove={remove}");
+            }
+        }
     }
 }
 

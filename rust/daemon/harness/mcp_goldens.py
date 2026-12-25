@@ -1,14 +1,15 @@
-"""Distil an oracle recording into the committed CI goldens for the MCP surface.
+"""Distil a recording into the committed CI goldens for the MCP surface.
 
 usage: python mcp_goldens.py <record.json> <goldens/mcp.json>
 
-<record.json> is `mcp_compare.py record` output from the Python daemon (the
-harness environment, tokens configured). The goldens keep what the Rust unit
-tests can check without a daemon: the SHA-256 of each tier's tools/list
-result, every initialize result, the result object of each memory_toolset
-call in the `toolset` and `calls` cases, and each `tool_binding` refusal.
-Full list bytes live in src/mcp/tools.jsonl already, so the lists are stored
-as hashes.
+<record.json> is `mcp_compare.py record` output (the harness environment,
+tokens configured). It came from the Python daemon at first; on 24 December
+2026 a recording of this daemon gave the same file, byte for byte. The goldens
+keep what the Rust unit tests can check without a daemon: the SHA-256 of each
+tier's tools/list result, every initialize result, the result object of each
+memory_toolset call in the `toolset` and `calls` cases, and each `tool_binding`
+refusal. Full list bytes live in src/mcp/tools.jsonl already, so the lists are
+stored as hashes.
 """
 import hashlib
 import json

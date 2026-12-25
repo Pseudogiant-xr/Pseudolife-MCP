@@ -378,7 +378,7 @@ pub(crate) async fn admit(
     let mut entry = Entry {
         band: band0.clone(),
         stored_band: band0,
-        text: new.text.to_string(),
+        text: new.text.into(),
         surprise: overall as f32,
         surprise_value: overall,
         embedding: new.row.clone(),
@@ -506,7 +506,7 @@ pub(crate) async fn insert_entry_row(
              $8, $9, $10, $11, $12, 'pending') RETURNING id",
             &[
                 &e.band,
-                &e.text,
+                &e.text.as_str(),
                 row,
                 &e.surprise,
                 &e.ts,

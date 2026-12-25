@@ -272,7 +272,10 @@ const NO_BANK: &str = "no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the ban
 
 fn local_refusal() -> Option<u8> {
     let bank = crate::cli::retired::find_lite_bank(None)?;
-    Some(fail(crate::cli::retired::lite_bank_refusal(&bank)))
+    Some(fail(crate::cli::retired::found_lite_refusal(
+        &bank,
+        "telemetry report",
+    )))
 }
 
 /// A report is only ever written whole: from either source it must end in its
@@ -294,8 +297,8 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     };
     let arguments: Vec<OsString> = vec![
         "report".into(),
-        format!("--since={}", crate::cli::pyjson::float_repr(since)).into(),
-        format!("--until={}", crate::cli::pyjson::float_repr(until)).into(),
+        format!("--since={}", crate::pytext::float_repr(since)).into(),
+        format!("--until={}", crate::pytext::float_repr(until)).into(),
     ];
     let mut invocation = crate::pg::resolution::container_exec_for_engine(
         &docker,
@@ -312,6 +315,9 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     crate::stderrln!(
         "pseudolife-mcp telemetry: no bank in this shell; running it inside the pseudolife-mcp-daemon container"
     );
+    if let Some(note) = crate::cli::retired::containers_bank("telemetry report") {
+        crate::stderrln!("{note}");
+    }
     let child = tokio::process::Command::new(&invocation[0])
         .args(&invocation[1..])
         .stdin(Stdio::null())

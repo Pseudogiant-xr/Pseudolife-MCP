@@ -41,25 +41,6 @@ EXCEPTIONS = {
         'windows': {},
     },
     'w1a_selections': {},
-    'daemon_scenarios': {
-        'pairing': 'Live only (B5, W2F-PAIRING-HTTP): it redeems invites Python seeds on the '
-                   'template, so its codes and token hashes exist only for that run; the evidence '
-                   'is a Linux dev-box live run (D6/D11). Pairing refusals stay in CI through '
-                   'pair-budget, body-pair-budget and the security corpus, and the routes/pair.rs '
-                   'tests cover the two-slot gate, refunds and disconnect ownership on both OSes.',
-        'console-signin': 'Live only (B5, CONSOLE-SIGNIN): its sessions and sign-in codes carry the '
-                          'template clock, and the codes, session ids and expiries the routes mint are '
-                          'the run\'s own; the evidence is a Linux dev-box live run (D6/D11). The '
-                          'routes/signin.rs and console_sessions.rs unit tests cover the gate\'s '
-                          'session call sites, the operator allowlist, staleness and every refusal on '
-                          'both OSes.',
-        'console-passkey-signin': 'Live only (B5, blocker 8): each arm signs its own '
-                                  'daemon-issued challenges, and the sessions, nonces and '
-                                  "expiries are the run's own; the evidence is a local live run "
-                                  'cited in the PR (D6/D11). The routes/signin_passkey_tests.rs '
-                                  'unit tests cover every refusal before the bank, the 8 KiB '
-                                  'body, the issue cap and /health on both OSes.',
-    },
     'cli_case_selections': {
         'windows-backup-zero-retention-clock-race': {
             'platform': 'windows', 'mode': 'both', 'row': 'backup',
@@ -67,7 +48,7 @@ EXCEPTIONS = {
             'reason': 'CPython 3.11.9 Windows reference measurement (2026-10-12, GetSystemTimeAsFileTime, 0.015625s resolution): 300 zero-retention writes of 64 bytes kept 254/deleted 46; 300 writes of 1 MiB kept 229/deleted 71. Independent live/golden archives can cross different clock ticks even after the clock API repair (run 38221206535: live55/55, golden54/55). Linux zero retention stays live/record/golden; both OSes retain zero-option grammar/help, and mandatory native injected old/equal/new mtime and Windows same-tick API tests cover retention without normalizing observations.',
         },
     },
-    'audit_golden': 'Only the stable cases in audit_golden_cases.json replay across processes (29 measured on Linux 2026-10-11; 23 after #730 ported six deferral cases, whose successors are not yet measured for cross-process stability); the rest carry fresh IDs, hashes or redaction state. Every audit case runs live.',
+    'audit_golden': 'Only the stable cases in audit_golden_cases.json replay across processes (29 measured on Linux 2026-10-11; 23 after #730 ported six deferral cases, whose successors are not yet measured for cross-process stability); the rest carry fresh IDs, hashes or redaction state. rust/cli_harness/test_kept_cases.py runs these and 171 more, whose answers do not come from the client.',
 }
 
 DAEMON_CONTROLS = {

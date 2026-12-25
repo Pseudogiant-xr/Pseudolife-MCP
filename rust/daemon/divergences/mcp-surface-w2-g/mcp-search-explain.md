@@ -13,9 +13,8 @@ committed `harness/goldens/mcp-search-explain.json` without Python. The
 asserts that explain preserves the ordinary search's IDs, scores and order;
 `harness/mcp_search_baseline.py` compares four explain-false responses byte
 for byte against the unmodified daemon and compares final bank state.
-The live `w2d_search.py` explain scenario matches Python in all twelve
-cases and final bank state with the pinned oracle runtime. Real-model
-coverage remains in `w2d_search.py`'s `mcp-search-explain` and
-`mcp-search` scenarios, including reranking, cortex projection, original
-episode filters and subsequent access counts. This adapter does not change
+The `w2d_search.py` explain scenario matched Python in all twelve cases and
+final bank state with the pinned Python runtime in #1162 (November 2026),
+with the real model: reranking, cortex projection, original episode filters
+and subsequent access counts. That comparison cannot be run again. This adapter does not change
 the embedding, retrieval, ranking or extraction algorithms.

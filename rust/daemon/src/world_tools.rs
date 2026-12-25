@@ -106,6 +106,8 @@ struct SetArgs {
     confidence: f64,
     retrieved_at: Option<f64>,
     content_hash: Option<String>,
+    /// The call's `episode` handle, resolved under the write lock.
+    handle: Option<String>,
 }
 
 fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
@@ -122,6 +124,7 @@ fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> To
             confidence: float("confidence").unwrap_or(0.85),
             retrieved_at: float("retrieved_at"),
             content_hash: text_arg(a, "content_hash"),
+            handle: crate::episode_tools::handle_arg(a),
         };
         // Refused at the write boundary, before the service initializes.
         if !is_safe_source_url(&args.source_url) {
@@ -168,8 +171,12 @@ async fn world_write(
         source_doc_id: None,
     };
     let embedding = embed_write(ready, &args, false).await?;
-    let ws = ready.write.lock().await;
-    let (action, idx) = write_locked(svc, ready, &ws, caller, &writer, &args, embedding).await?;
+    let mut ws = ready.write.lock().await;
+    let stamp = ws
+        .attribute(ready.storage.client(), caller, a.handle.as_deref())
+        .await;
+    let (action, idx) =
+        write_locked(svc, ready, &ws, &stamp.caller, &writer, &args, embedding).await?;
     let snap = ready.world.snapshot();
     let policy = &svc.config.memory.search.stale_policy;
     let mut out = Map::new();
@@ -180,7 +187,10 @@ async fn world_write(
         crate::episodes::now(),
     ));
     drop(ws);
-    Ok(Value::Object(out))
+    Ok(crate::episode_tools::warned(
+        Value::Object(out),
+        stamp.warning,
+    ))
 }
 
 /// One `world_write` past its URL check, its arguments as Python passes
@@ -200,12 +210,19 @@ pub(crate) struct WorldWriteArgs<'a> {
 
 /// The embedding `service.world_write` stores with the fact, of
 /// `f"{entity} {attribute} {value}".strip()`. `held`: the caller already
-/// holds the write lock (`fact_set::embed_held`).
+/// holds the write lock (`fact_set::embed_held`). First its texts are checked.
 pub(crate) async fn embed_write(
     ready: &Ready,
     a: &WorldWriteArgs<'_>,
     held: bool,
 ) -> Result<Arc<[f32]>, ToolError> {
+    let others = [
+        ("value", a.value),
+        ("source_url", a.source_url),
+        ("source_quote", a.source_quote),
+        ("content_hash", a.content_hash.unwrap_or("")),
+    ];
+    crate::storable::slot(ready.storage.client(), a.entity, a.attribute, &others).await?;
     let text = py_strip(&format!("{} {} {}", a.entity, a.attribute, a.value)).to_string();
     if held {
         crate::fact_set::embed_held(ready, text).await
@@ -231,7 +248,7 @@ pub(crate) async fn write_locked(
     let hlc = ready.tick_hlc();
     let now = crate::episodes::now();
     let w = WorldWrite {
-        confidence: a.confidence,
+        confidence: crate::storable::confidence(a.confidence)?,
         source_url: a.source_url,
         source_quote: a.source_quote,
         freshness_class: a.freshness_class,

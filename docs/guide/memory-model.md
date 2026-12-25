@@ -361,15 +361,15 @@ fresh add, not an undo, and the full history (added, confirmed, removed,
 re-added) stays inspectable via `memory_history` / the store's
 `members(..., include_removed=True)` audit view.
 
-Members are never *contested* — there is no provenance-tier dispute path for
-a set the way there is for a scalar (see [Provenance
+Members are never *contested*: a second value landing on an
+already-populated set slot is just a second member, not a conflict to
+resolve. The slot itself can be, when a value is parked beside its members as
+a contender (see [Provenance
 contenders](#provenance-contenders--never-silently-overwrite-a-user-fact)
-below). A second value landing on an already-populated set slot is just a
-second member, not a conflict to resolve. (The one exception: an *add*
-against a slot that still holds a protected aggregate scalar — see
-[Conversion rules](#conversion-rules) below — parks as a scalar contender.
-Once a slot has actually converted to a set, this still holds: members
-themselves are never contested.) A set slot also caps at 100 concurrent
+below): an assistant-origin add to a set another origin built, or a scalar
+contender parked before the slot became a set. An *add* against a slot that
+still holds a protected aggregate scalar (see [Conversion
+rules](#conversion-rules) below) parks the same way. A set slot also caps at 100 concurrent
 members; further adds beyond the cap are dropped (`"member_capped"`, with a
 `note`; see [Tool errors and refusals](#tool-errors-and-refusals)) rather
 than silently applied or queued.
@@ -452,7 +452,11 @@ the same signal a scalar miss gives a caller — not as "found, zero members."
 `memory_search` and `cortex_search` surface a set slot's whole current
 membership as **one entry**, not one hit per member: `{"kind": "set",
 "value": "m1; m2 (2 members)", "members": [...], "score": <top member's
-score>, "contested": false, ...}`. The composed value lists whichever members
+score>, "contested": false, ...}`. While a value is parked at the slot,
+`contested` is `true` and the entry names it (`contender_value`,
+`contender_origin`). `memory_search` also gives the calls that add or
+discard it in `correct_with`; REST `/api/search` has no such hint for any
+fact. The composed value lists whichever members
 individually ranked highest first, then any current member that didn't rank
 on its own — so the full membership is always visible even when the query
 only matched one member by name. A set entry carries `last_confirmed`,
@@ -603,10 +607,12 @@ A shorter value, from the dream or from `memory_fact_set`, that repeats
 most of the current value's words counts as such an echo and keeps the
 current value. It does not count when it adds or drops a number (in digits
 or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, adds a quantifier, comparative, state,
+frequency or a measurement unit, says these in another order (2026-12-11 for
+2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
 tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
-other new value. The rule compares words, not their order, so a correction
-that only reorders the same words ("from Sydney to Melbourne") is still an
+other new value. A number the current value says twice and the new one once
+counts as dropped. The order of any other words is not compared, so a
+correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
 A write may only *supersede* a slot whose current value is backed by an
@@ -1154,7 +1160,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. Before 0.17.0 such an argument was dropped without a word
+accepted names. The one exception is the session handle `episode`: every
+tool takes it, listed in its schema or not
+([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1

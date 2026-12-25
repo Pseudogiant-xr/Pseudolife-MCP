@@ -162,8 +162,9 @@ fn user_environment(name: &str) -> Option<String> {
     }
 }
 
-fn credential(file: Option<String>, token: Option<String>) -> bool {
-    CredentialProvider::new(
+fn credential(url: &str, file: Option<String>, token: Option<String>) -> bool {
+    CredentialProvider::for_address(
+        url,
         if file.is_some() { None } else { token },
         file.map(PathBuf::from),
     )
@@ -231,8 +232,9 @@ fn environment_lines(client: bool, write: bool) -> Result<Vec<String>> {
     let mut token_file = std::env::var("PSEUDOLIFE_MCP_TOKEN_FILE")
         .ok()
         .filter(|s| !s.is_empty());
+    // Without a token file this is the literal token, which names no address.
     if token_file.is_none()
-        && let Some(token) = bearer()
+        && let Ok(Some(token)) = bearer("")
     {
         let path = seams::data_dir().join("unattended-update.token");
         if write {
@@ -671,7 +673,7 @@ fn schedule_for(
         )));
     }
     let argv = argv_for(&update.o.daemon_url)?;
-    if !client && !daemon_bearer_resolves() {
+    if !client && !daemon_bearer_resolves(&update.o.daemon_url) {
         no_bearer(update, cfg!(windows))?;
     }
     before_write()?;
@@ -686,10 +688,10 @@ fn schedule_for(
     Ok(())
 }
 
-/// A bearer the daemon schedule's run will find: the User-scope environment
+/// A bearer the daemon schedule's run will find for the daemon at `url`: the User-scope environment
 /// the Windows task inherits, or this shell's, whose token file the unit
 /// carries.
-fn daemon_bearer_resolves() -> bool {
+fn daemon_bearer_resolves(url: &str) -> bool {
     let file = if cfg!(windows) {
         user_environment("PSEUDOLIFE_MCP_TOKEN_FILE")
     } else {
@@ -700,7 +702,7 @@ fn daemon_bearer_resolves() -> bool {
     } else {
         std::env::var("PSEUDOLIFE_MCP_TOKEN").ok()
     };
-    credential(file, token)
+    credential(url, file, token)
 }
 
 /// Register the task or install the timer that runs `argv` daily at
