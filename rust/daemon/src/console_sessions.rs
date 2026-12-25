@@ -295,7 +295,7 @@ pub fn clean_label(value: &str) -> Option<String> {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if label.chars().count() > LABEL_MAX || !label.chars().all(crate::storage::py_printable) {
+    if label.chars().count() > LABEL_MAX || !label.chars().all(pseudolife_shared::py_repr::printable) {
         return None;
     }
     Some(label)

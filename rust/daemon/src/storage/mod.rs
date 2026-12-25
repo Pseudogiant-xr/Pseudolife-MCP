@@ -395,8 +395,8 @@ pub async fn connect(
     }
 }
 
-/// Python's `repr()` of a `str`, and `str.isprintable()` for one character.
-pub use pseudolife_shared::py_repr::{printable as py_printable, repr as py_repr};
+/// Python's `repr()` of a `str`.
+pub use pseudolife_shared::py_repr::repr as py_repr;
 
 /// `_describe_lease_holder`'s message (postgres.py:584-601), from the
 /// holders' `(pid, application_name)` rows and the bank name.
