@@ -315,6 +315,26 @@ const BASES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// Every row of both tables, as psycopg 3.3.4 has them: one line
+    /// `CODE Class` for each, `CODES` first.
+    #[test]
+    fn the_tables_are_psycopgs() {
+        let mut digest = Sha256::new();
+        for (code, class) in CODES.iter().chain(BASES) {
+            digest.update(format!("{code} {class}\n"));
+        }
+        let hex: String = digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "55413414de9d1b91d79105aeb1b118a1cd6edd62c94397f01baac37c872f69dc"
+        );
+    }
 
     /// Expected classes recorded from psycopg's own `_class_for_state`.
     #[test]
@@ -327,6 +347,7 @@ mod tests {
             ("57P04", "DatabaseDropped"),
             ("57P05", "IdleSessionTimeout"),
             ("55P03", "LockNotAvailable"),
+            ("42P01", "UndefinedTable"),
             ("57014", "QueryCanceled"),
             ("P0001", "RaiseException"),
             ("XX000", "InternalError_"),

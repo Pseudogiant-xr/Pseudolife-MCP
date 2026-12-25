@@ -32,7 +32,10 @@ OUTSIDE = re.compile(
     r"|(?<!#\[cfg\(test\)\] )#!?\[path\b")
 LITERAL = re.compile(r"""r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'|//[^\n]*|/\*.*?\*/""", re.S)
 GROUP = re.compile(r"([\w:]+)::\{([^{}]*)\}")
-TAKEN_IN = re.compile(r'(?:#!?\[path = |\binclude(?:_str|_bytes)?!\(\s*)"([^"]+)"')
+TAKEN_IN = re.compile(r'(?:#\[path = |\binclude(?:_str|_bytes)?!\(\s*)"([^"]+)"')
+# A path on a module with a body names a folder, where its modules are then
+# looked for. The library has none, and taken_in() does not follow one.
+MODULE_FOLDER = re.compile(r"#!\[path\b|#\[path\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\b(?:\([^)]*\))?\s*)?mod\s+\w+\s*\{")
 
 
 def outside(text):
@@ -97,6 +100,8 @@ def test_the_library_is_functions_and_tables():
 
 
 def test_the_library_and_its_tests_take_in_files_of_their_folder_only(tmp_path):
+    folders = [str(path) for path in LIBRARY.rglob("*.rs") if MODULE_FOLDER.search(path.read_text(encoding="utf-8"))]
+    assert folders == [], "give each module inside the braces its own file path instead of a folder"
     files = taken_in(LIBRARY.rglob("*.rs"))
     # Also the files beside src/, which tests, examples and a helper module are.
     assert (LIBRARY / "native_provision_tests.rs").resolve() in files
@@ -106,8 +111,11 @@ def test_the_library_and_its_tests_take_in_files_of_their_folder_only(tmp_path):
     (tmp_path / "lib.rs").write_text('#[cfg(test)]\n#[path = "cases.rs"]\nmod cases;', encoding="utf-8")
     (tmp_path / "cases.rs").write_text('const A: &str = include_str!(\n    "../shim/a.tsv");', encoding="utf-8")
     assert taken_in([tmp_path / "lib.rs"])[-1] == (tmp_path / "../shim/a.tsv").resolve()
-    (tmp_path / "inner.rs").write_text('mod a {\n    #![path = "cases.rs"]\n}', encoding="utf-8")
-    assert taken_in([tmp_path / "inner.rs"])[1] == (tmp_path / "cases.rs").resolve()
+    for text in ('mod a {\n    #![path = "../shim"]\n    mod b;\n}', '#[path = "../shim"]\nmod a {\n    mod b;\n}',
+                 '#[path = "../shim"]\n#[cfg(test)]\npub(crate) mod a { mod b; }'):
+        assert MODULE_FOLDER.search(text), text
+    for text in ('#[cfg(test)]\n#[path = "cases.rs"]\nmod cases;\nmod a { fn b() {} }', '#![forbid(unsafe_code)]'):
+        assert not MODULE_FOLDER.search(text), text
 
 
 def test_the_rule_refuses_what_it_names_and_not_its_neighbours():
