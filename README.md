@@ -1796,8 +1796,10 @@ take the conductor and coordinator roles.
   through this read.
 
 **Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open;
-`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set, or,
-outside `/api/coordination/*`, a browser that is signed in to the Console.
+`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set, or a
+browser that is signed in to the Console. The board's mailbox routes
+(`/api/coordination/*`), the hook routes (`/api/hook/*`), `/api/daemon-notice`
+and `/api/console/link` take the bearer only.
 The Console then shows a sign-in dialog: `pseudolife-mcp console` opens it
 signed in, and a token pasted under "Advanced" is stored in the browser.
 

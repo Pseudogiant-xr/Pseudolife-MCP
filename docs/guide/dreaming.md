@@ -88,12 +88,14 @@ own — no agent, no manual trigger. For the Docker stack, set these in
 ```dotenv
 # e.g. Ollama on this computer. The daemon runs in a container, where
 # localhost is the container and host.docker.internal is this computer.
+# With Docker Engine on Linux, Ollama must also listen beyond 127.0.0.1
+# (OLLAMA_HOST).
 PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:11434/v1
 PSEUDOLIFE_DREAM_MODEL=qwen2.5:7b
 # Hosted endpoints (Haiku, OpenRouter, ...):
 # PSEUDOLIFE_DREAM_API_KEY=sk-...
-# Raise for a slow CPU or a big model:
-# PSEUDOLIFE_DREAM_TIMEOUT_SECONDS=480
+# Raise for a slow CPU or a big model (the stack sets 480):
+# PSEUDOLIFE_DREAM_TIMEOUT_SECONDS=900
 # The extractor's output budget:
 # PSEUDOLIFE_DREAM_MAX_TOKENS=2048
 ```
@@ -2043,7 +2045,7 @@ doesn't yet expose MCP sampling — see
 [feature request #1785](https://github.com/anthropics/claude-code/issues/1785)),
 so near-duplicate cleanup is surfaced as clusters for Claude to consolidate
 deliberately. Both tools are in the `full` tier: if the client does not list
-them, call `memory_toolset(action="expand")` first.
+them, call `memory_toolset(action="expand")` until it reports `full`.
 
 ```python
 memory_consolidation_candidates(query="MCP transport choice", top_k=20)

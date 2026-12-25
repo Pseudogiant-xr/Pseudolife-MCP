@@ -71,7 +71,9 @@ docker start pseudolife-mcp-daemon
 ```
 
 Check `/health` as above, then update to the current release with
-`pseudolife-mcp update`.
+`pseudolife-mcp update`. An install from 0.15.0 or earlier has no such command:
+rerun the installer from an updated checkout first
+([One-time steps for older installs](../../README.md#one-time-steps-for-older-installs)).
 
 ## Rollback
 

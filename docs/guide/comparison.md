@@ -130,8 +130,9 @@ in a contender, not in `current`, when trust is low.
 Entity dedup is where an automatic graph quietly eats itself: fold
 `band.py` into `band` once and every fact attached to either becomes
 ambiguous. Merges of near-duplicates here are **proposals**, not actions.
-(Entities whose names consist of the same words are merged without review,
-unless you set `memory.deep_dream.auto_apply_safe: false`.) Proposals queue in
+(Entities whose names have the same words, compared by the letters a-z and
+digits alone, are merged without review, unless you set
+`memory.deep_dream.auto_apply_safe: false`.) Proposals queue in
 the **review queue** (the Console's Review view, or
 `memory_graph_review`), carry their evidence, and are subject to
 **merge vetoes** — name-shape rules that block a bad **fold direction** at

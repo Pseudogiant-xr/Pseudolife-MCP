@@ -617,6 +617,11 @@ run it there, with a DSN that the container can reach:
 docker exec -e PSEUDOLIFE_TEST_DATABASE_URL='postgresql://fixture@<host>:6543/postgres' pseudolife-mcp-daemon pseudolife-mcp doctor --disposable-proof
 ```
 
+The proof starts a second daemon in that container, with a second copy of the
+model, and the two share its memory limit (6 GB by default). Going over it
+restarts the daemon you use, so raise `PSEUDOLIFE_DAEMON_MEM_LIMIT` first, or
+run the proof when nobody works with the bank.
+
 The command creates a fresh tagged bank, starts the installed native daemon
 on it, and uses its real authenticated HTTP API and the adapter to enqueue,
 observe a hint or synthetic listener ring, receive and acknowledge, then
@@ -1383,7 +1388,7 @@ passkey signs the Console in with the same rights. A passkey can now get a
 bank bearer: see the [security posture](security-posture.md). Revoking a
 key signs out every browser it signed in.
 
-**Install and update do it for you.** A daemon-host install with a token
+**The installer does it for you.** A daemon-host install with a token
 ends by running `pseudolife-mcp console --unless-signed-in` (after the
 passkey offer, so the link is for the HTTPS address when you set one up):
 when a browser is signed in already, from the passkey setup or an earlier
@@ -4028,7 +4033,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   Every resident entry costs daemon RAM (a correction briefly holds a
   second copy of the bank), and search latency grows with the bank, since
-  the BM25 pool is rebuilt over every entry per query.
+  each query counts words over every entry.
 - **No NLI scorer.** The `cross-encoder/nli-deberta-v3-xsmall`
   contradiction model (~278 MB) is not wired in: the daemon reads no
   `memory.nli.*` setting and no daemon path constructs a scorer. The four-path
@@ -5683,9 +5688,23 @@ python -m venv '<venv>'
 **Documents from `document_ingest`** are in the bank since release 0.20.0;
 before that they lay in files beside it, which the Rust daemon does not read. If
 no release from 0.20.0 to 0.23.x has opened this bank yet, let the 0.23.x
-release open it once before step 1: start its daemon on the same data directory
-(`pseudolife-mcp serve`) and check that `document_search` finds one of your
-documents. That copies them into the bank, and the backup then carries them.
+release open it once before step 1. Stop the lite daemon first, then start that
+release's own daemon by its path, on this bank:
+
+```bash
+env -u PSEUDOLIFE_MCP_DATABASE_URL PSEUDOLIFE_MCP_DATA_DIR="<lite-data-dir>" \
+  "<venv>/bin/pseudolife-mcp" serve
+```
+
+```powershell
+# in a PowerShell window of its own, which you close afterwards
+Remove-Item Env:PSEUDOLIFE_MCP_DATABASE_URL -ErrorAction SilentlyContinue
+$env:PSEUDOLIFE_MCP_DATA_DIR = '<lite-data-dir>'
+& '<venv>\Scripts\pseudolife-mcp.exe' serve
+```
+
+Check that `document_search` finds one of your documents, then go on with step 1.
+The start copies the documents into the bank, and the backup then carries them.
 Without it they stay behind, and `pseudolife-mcp update` later refuses the
 moved bank.
 
@@ -5823,8 +5842,8 @@ carries them.
 
 After an import, new notes are numbered after every note that the imported
 lessons, facts, dated events and retired records name as a source, including
-notes that no longer exist, so a new note never takes the number of an old
-one.
+notes that no longer exist, so a new note never takes a number that one of them
+still names.
 
 Both commands need `PSEUDOLIFE_MCP_DATABASE_URL` (for the Docker tier that
 is `postgresql://pseudolife:<POSTGRES_PASSWORD from
