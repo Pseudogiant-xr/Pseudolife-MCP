@@ -1786,6 +1786,7 @@ dependencies = [
  "ort",
  "pdfium-render",
  "percent-encoding",
+ "pseudolife-shared",
  "regex",
  "reqwest",
  "rustls",
@@ -1805,12 +1806,22 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "yaml-rust2",
- "zip",
 ]
 
 [[package]]
 name = "pseudolife-extractor-fixtures"
 version = "0.1.0"
+
+[[package]]
+name = "pseudolife-shared"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
+ "unicode-casefold",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "pseudolife-stdio"
@@ -1831,6 +1842,7 @@ dependencies = [
  "percent-encoding",
  "process-wrap",
  "pseudolife-extractor-fixtures",
+ "pseudolife-shared",
  "regex",
  "regex-lite",
  "reqwest",

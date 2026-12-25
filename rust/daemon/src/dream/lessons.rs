@@ -511,12 +511,23 @@ pub async fn synthesize_lessons(
     let embedded: Result<Vec<_>, ToolError> = async {
         let mut embeddings = Vec::with_capacity(claims.len());
         for c in &claims {
+            let about = c.about.as_deref().unwrap_or("");
+            let others = [("lesson", c.lesson.as_str()), ("about", about)];
+            let db = ready.storage.client();
+            match crate::storable::slot(db, &c.task, &c.aspect, &others).await {
+                // This claim's error, not the batch's.
+                Err(e @ ToolError::Refused { .. }) => {
+                    embeddings.push(Err(format!("{e:?}")));
+                    continue;
+                }
+                checked => checked?,
+            }
             let text = crate::lesson_write::embed_text(&c.task, &c.aspect, &c.lesson);
             // The tokenizer refuses a reply's lone surrogate (a TypeError).
             if let Some(e) = super::extractor::embed_refused(&[&text]) {
                 return Err(internal(e));
             }
-            embeddings.push(crate::fact_set::embed(ready, text).await?);
+            embeddings.push(Ok(crate::fact_set::embed(ready, text).await?));
         }
         Ok(embeddings)
     }
@@ -614,6 +625,8 @@ pub async fn synthesize_lessons(
                 };
                 let (provenance, valid_time) = lineage(&sources, sid.is_none());
                 let landed: Result<bool, ToolError> = async {
+                    let emb = emb.as_ref().map_err(internal)?;
+                    let confidence = crate::storable::confidence(claim.confidence)?;
                     if dedup_thr != 0.0
                         && claim.aspect != "rule"
                         && duplicate(staged_ref, claim, emb, dedup_thr, &claims[index + 1..])?
@@ -639,7 +652,7 @@ pub async fn synthesize_lessons(
                                     about: claim.about.as_deref(),
                                     outcome: &claim.outcome,
                                     polarity: &claim.polarity,
-                                    confidence: if all_inferred { 0.4 } else { claim.confidence },
+                                    confidence: if all_inferred { 0.4 } else { confidence },
                                     origin: Some("agent"),
                                     provenance: &provenance,
                                     support: &[],

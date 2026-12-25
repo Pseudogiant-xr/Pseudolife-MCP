@@ -201,8 +201,9 @@ and v4 stay in the tree as the gates' pre arms; `sonnet_extractor_v3.md` is
 an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
-set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start), then restart the shim. For an autostart
+set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in the shim's settings file
+(`ops/.env` for an autostart that an installer made; the task and unit read it
+at every start), then restart the shim. For an autostart
 the native client registered, that is `systemctl --user restart` on Linux
 and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
 install-autostart` command the first line of that file's shim block names
@@ -470,7 +471,8 @@ judge's model). `pseudolife-mcp update` on the machine that runs the daemon
 is all Pseudolife needs: no setting to edit and no shim to restart, except
 where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
 for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+line says so and names the update. If the line stays after the update, the
+shim may [still run the old CLI](#after-an-update-of-the-codex-cli).
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -758,10 +760,7 @@ Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
 `gpt-6.2-sol` / `gpt-6.3-astra` live,
-exactly like the Claude presets. On Windows the shim
-finds the official installer's `codex.exe` on its own (the
-`%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
-on auto-update — the shim re-resolves the newest at every start).
+exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
@@ -778,6 +777,24 @@ pass.)
 No shim is required for any endpoint that already speaks
 `/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
 directly via the env triple in the previous sections.
+
+### After an update of the Codex CLI
+
+The shim looks for the Codex CLI once, when it starts, and keeps that path. An
+update that replaces the program in place needs nothing more. When the update
+put it in another folder, start the shim again; an autostart does that when
+you restart the computer and sign in. At its start the shim takes the first of
+these:
+
+1. the path it was given: `--cli`, then `PSEUDOLIFE_CODEX_SHIM_CLI` in its
+   settings file (`ops/.env` for an autostart that an installer made), then
+   `PSEUDOLIFE_SHIM_CODEX_CLI` in its environment. A Linux autostart writes the
+   path into the settings file. If the CLI has moved since, correct it there:
+   the shim does not start while the path names a missing program;
+2. a `codex` on `PATH`, even when a newer one is installed elsewhere;
+3. on Windows, the newest `codex.exe` under
+   `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
+   version in a folder of its own.
 
 ## Reasoning effort — the dreamer's thinking budget
 
@@ -805,9 +822,12 @@ Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
 flag for a pinned default without touching daemon config. A native
-autostart also reads it from `ops/.env`
+autostart also reads it from its settings file
 (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. That
+file is `ops/.env` for an autostart that an installer made. One you made with
+`install-autostart` reads the `--env-file` you gave, else the `ops/.env` of its
+`--repo`, else `~/.pseudolife-mcp/extractor-shims.env`. A
 request's value wins over the launch flag, and the launch flag over the
 default model's `high`.
 
@@ -880,6 +900,9 @@ daemon restart forgets them):
   `literal_exempt_confirmed` counts the adds the literal gate let through
   because they named a current list item exactly (only while
   `known_members_window` is above 0), reported the same way.
+  When a run could not store a claim or an event, its own result also has
+  `claims_not_stored`, how many, and `not_stored`, which names the field of
+  each one, and its note's id when it is known.
 
 The record is cleared by the guard that holds the flight, however the pass
 ends, so `running` never outlives the run. The Console's Observatory shows
@@ -1686,7 +1709,9 @@ the lines after it and the closing fence on a line of its own.
 - **In every mode:** the reading does not depend on the judge's mode, so
   `shadow` (the default for all three) refuses the same replies and records
   no verdicts.
-- **Where it shows:** only in the daemon log and in the queues, whose rows
+- **Where it shows:** in the dream status (`judge_failures`, with the fix as
+  `next_step`; after three sweeps in a row also as a reason for attention
+  and at session start), in the daemon log and in the queues, whose rows
   stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
   growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
   judge failed:` or `deep-dream curation judge failed:`, followed by an
@@ -1783,11 +1808,24 @@ Step C drains. It carries:
 - `pending` counts for the merge, junk and link queues;
 - the age of the oldest pending merge proposal (`oldest_merge_age_days`)
   and of the oldest one no judge has recorded a verdict on
-  (`oldest_unjudged_merge_age_days`);
+  (`oldest_unjudged_merge_age_days`), and of the oldest pending link and
+  junk proposal (`oldest_link_age_days`, `oldest_junk_age_days`);
 - the configured mode of every judge (`judges_enabled`, `judge_mode`,
   `link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
   `candidate_judge_mode`);
-- `attention: {needed, reasons}`;
+- `judge_failures`: for each judge (`merge`, `link`, `junk`, `curation`,
+  `candidate`) whose last sweep failed, how many sweeps in a row
+  (`consecutive`), the last error and when (`last_error`,
+  `last_error_at`), and for a refused reply what to change (`next_step`).
+  `last_error` is always one of the daemon's own phrases: an HTTP status, a
+  time-out, a connection that was refused, failed or closed early, or a
+  reply that was not only JSON; for anything else it points to the daemon
+  log. The error's full text is only in the daemon log. A second or third
+  opinion that fails counts for its judge, and `last_error` says which. A
+  sweep without an error clears it, and so does a daemon restart;
+- `attention: {needed, reasons, queues, seen}`, where `queues` names the
+  ones that wait too long or hold too much, and `seen` those among them
+  whose judge applies verdicts and has been through what is late;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -1848,26 +1886,34 @@ fails the status call (a failure is an `error` field). The store-curation
 listing is not counted: it is recomputed on demand and capped at
 `curation_top_k` per store, so it cannot pile up.
 
-**When attention is needed.** Attention covers the merge queue, the one
-that piled up; the junk and link counts are reported only. It is needed
-when either rule holds (0 disables either rule):
+**When attention is needed.** The merge, link and junk queues are each held
+to the same two rules, and the judges to a third. Attention is needed when
+any of them holds (`review_queue_alert_pending: 0` turns the first off,
+`review_queue_alert_age_days: 0` the second):
 
-- the pending merge queue reaches
-  `memory.deep_dream.review_queue_alert_pending` (default 500) in any mode;
-- at least `review_queue_alert_min_pending` (default 100) merges wait and
-  one of them has waited longer than `review_queue_alert_age_days` (default
-  14). The merge measured is the oldest pending merge while no judge applies
-  merge verdicts (`judge_mode` `off` or `shadow`, or
-  `judges_enabled: false`), or the oldest merge no judge has recorded a
-  verdict on in `auto-reject` / `auto`, which catches a judge that is
-  configured but not running.
+- a queue reaches `memory.deep_dream.review_queue_alert_pending` proposals
+  (default 500) in any mode;
+- at least `review_queue_alert_min_pending` (default 100) proposals wait in
+  a queue and one of them has waited longer than
+  `review_queue_alert_age_days` (default 14), whether or not a judge has
+  seen it. The reason says which it is: a judge that applies verdicts
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
+  judged it, because it does not run, fails, has not come to it yet, or
+  has to judge it again after its model or policy changed; one that has
+  seen it without settling it, so that it waits for a further opinion or a
+  person; or a judge that is `off` or in `shadow`;
+- a judge has failed three sweeps in a row. The reason carries its last
+  error.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
-naming the count, the oldest age, the merge judge's mode and the remedy
-(`/dream`, and the judge modes or the judge endpoint); the plugin's hook,
-which reports the session's start source, leaves it out on a resume or
-compaction.
+naming each waiting queue's count, oldest age and judge mode, each failing
+judge, and the remedy (`/dream`, and for a judge that is off, in `shadow` or
+behind, its mode or its endpoint); the plugin's hook, which reports the session's start source,
+leaves it out on a resume or compaction.
+
+Contested facts are not one of these queues: no judge settles them, and a
+search marks each one for `memory_fact_resolve`.
 
 The defaults come from the live bank: a triage settled the merge queue on
 2026-09-02, and by 2026-09-29 it held 1,016 pending proposals (the merge

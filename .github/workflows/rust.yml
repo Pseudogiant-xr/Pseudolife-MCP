@@ -27,7 +27,7 @@ on:
       # its runner is online but the watcher keeps it out of the variable, so
       # nightlies never route to it until one dispatched run has passed there.
       selfhosted_runners:
-        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS'
+        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS; [] starts none, empty takes that variable'
         type: string
         required: false
       # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
@@ -467,7 +467,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
       - name: Clippy
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         run: cargo clippy --locked --all-targets -j 4 -- -D warnings
@@ -484,7 +484,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_harness.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
       - name: Provision the pinned PDFium library for the PDF tests
         id: pdfium
         # It builds only pseudolife-daemon, so a default-feature compile
@@ -621,7 +621,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
@@ -637,6 +637,21 @@ jobs:
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
+      # A database test is #[ignore], so one that no script runs would never
+      # run and nobody would see it (#2557). This asks every program both
+      # Nextest steps built for its ignored tests: each must be run by a
+      # script of CI's or be listed with its reason
+      # (rust/daemon/harness/ignored_tests.py). The same file searches the
+      # Rust sources for test database names.
+      - name: Check no database test can go quiet
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.check_no_default.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PL_LIST_IGNORED_TESTS: '1'
+        run: |
+          python -m pytest -q rust/daemon/harness/test_quiet_tests.py
+          exit $LASTEXITCODE
       # The loopback bind override's absence from production builds is
       # asserted at the bind decision itself: daemon/tests/security_startup.rs
       # under Nextest above (a debug build, both OSes) and the release-artifact
@@ -818,7 +833,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       - name: Check Windows release client DLL imports
         if: runner.os == 'Windows'
         working-directory: .
@@ -923,7 +938,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}
@@ -1628,6 +1643,25 @@ jobs:
           if (-not $IsWindows) { chmod +x $candidate }
           python rust/daemon/harness/startup_ci.py --no-build --rust-test-bin $candidate --part 2 --out (Join-Path $env:RUNNER_TEMP 'daemon-startup-parity-part2.json')
           exit $LASTEXITCODE
+      # The daemon's and client's database tests (#2504), apart from the two
+      # parts so that a check there that fails, or hangs until its step's
+      # limit, cannot keep them from running (#2557). The job's 75 minutes
+      # hold the schema step's 10, both parts' 26 and still this step's
+      # usual one: 56 s for the first 42 on a Linux dev box (24 December
+      # 2026). A pytest file for the reason "Board database regressions"
+      # gives. Linux only: the tests end database sessions and wait on
+      # timeouts, so a Windows leg first needs 20 clean hosted runs (CLAUDE.md).
+      - name: Daemon and client database tests
+        if: ${{ !cancelled() && matrix.suite == 'cli-startup' && runner.os == 'Linux' && steps.startup_setup.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_DATABASE_TESTS_DAEMON: rust/target/storage-test/pseudolife-daemon-storage-test
+          PL_DATABASE_TESTS_CLIENT: rust/target/storage-test/pseudolife-stdio-lib-test
+          PL_DATABASE_TESTS_OUT: ${{ runner.temp }}/daemon-startup-parity-database-tests.json
+        run: |
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_database_tests_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-and-client-database-tests.xml')
+          exit $LASTEXITCODE
       - name: Retain daemon resident startup parity
         if: always() && matrix.suite == 'cli-startup'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1728,8 +1762,9 @@ jobs:
     # nightly still covers master). It stays off until the repository variable
     # PARITY_SELFHOSTED_RUNNERS lists the registered runners (JSON, such as
     # ["linux", "windows"]); a job for an unregistered label would queue for
-    # a day.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
+    # a day. A manual run that asks for [] skips it: GitHub fails a job whose
+    # matrix has an empty list.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && inputs.selfhosted_runners != '[]' && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
     name: Parity self-hosted / ${{ matrix.runner }} / ${{ matrix.suite }}
     needs: [scope, candidate, candidate-harness, fixtures]
     continue-on-error: true
@@ -2084,7 +2119,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       # No DLL-import guard here: the candidate job runs it on every tree a
       # batch or push builds, and a stress loop tests behaviour, not
       # packaging. The batch controller classifies only master's guard sites
@@ -2170,7 +2205,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}

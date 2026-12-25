@@ -566,7 +566,7 @@ document, page and text-page handle exactly once.
 Board label normalization follows the pinned Python 3.11 Unicode 14.0.0
 behavior: casefold, then NFC, with category-C inputs rejected. The pinned
 `unicode-casefold` crate uses Unicode 9.0.0; a full code-point probe found 129
-casefold differences. `shim/src/board/unicode14.rs` records those corrections
+casefold differences. `shared/src/unicode14.rs` records those corrections
 and the 701 category-C ranges, with dedicated normalization assertions.
 Wake-reason sanitization also uses the pinned Unicode 14 predicates: categories
 L* or N* for `str.isalnum`, and the Python whitespace set including U+001C–001F

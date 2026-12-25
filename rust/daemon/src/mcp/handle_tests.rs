@@ -275,12 +275,45 @@ async fn a_write_takes_the_handle_as_memory_store_does() {
         let root = ws.log.episodes.iter_mut().find(|e| e.id == root_b).unwrap();
         root.ended_at = Some(crate::episodes::now());
     }
-    let refused = json!({"entity": format!("session:{}", "0a".repeat(16)),
-                         "attribute": "handoff", "member": "alice"});
-    try_call(&f.app, "memory_set_add", with(refused, handle), none)
-        .await
-        .expect_err("a handoff slot holds no set");
-    assert!(closed().await, "a refused call leaves the session closed");
+    let session = format!("session:{}", "0a".repeat(16));
+    // Words no compressor shortens: too long for a list item.
+    let long: String = (0..900_u64)
+        .map(|i| format!("w{:x} ", i.wrapping_mul(0x9e37_79b9_7f4a_7c15)))
+        .collect();
+    let single = json!({"entity": "one value", "attribute": "uses", "value": long});
+    call_from(&f.app, "memory_fact_set", single, A).await;
+    for (tool, refused) in [
+        (
+            "memory_set_add",
+            json!({"entity": session, "attribute": "handoff", "member": "alice"}),
+        ),
+        (
+            "memory_set_add",
+            json!({"entity": "a", "attribute": "uses", "member": "b\0c"}),
+        ),
+        (
+            "memory_set_add",
+            json!({"entity": "one value", "attribute": "uses", "member": "x"}),
+        ),
+        (
+            "memory_fact_set",
+            json!({"entity": "a", "attribute": "is", "value": "b\0c"}),
+        ),
+        (
+            "memory_world_set",
+            json!({"entity": "a", "attribute": "is", "value": "b\0c"}),
+        ),
+        ("memory_store", json!({"text": "b\0c"})),
+        (
+            "memory_supersede",
+            json!({"old_text": "New memory_supersede control", "new_text": "b\0c"}),
+        ),
+    ] {
+        try_call(&f.app, tool, with(refused, handle), none)
+            .await
+            .expect_err("refused before the write");
+        assert!(closed().await, "a refused {tool} leaves the session closed");
+    }
     let out = call_from(
         &f.app,
         "memory_set_add",

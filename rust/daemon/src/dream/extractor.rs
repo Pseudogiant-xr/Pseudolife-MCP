@@ -151,48 +151,13 @@ pub fn embed_refused(texts: &[&str]) -> Option<&'static str> {
         .then_some(EMBED_REFUSED)
 }
 
-/// `repr(s)`: as `crate::storage::py_repr`, except that a lone-surrogate
-/// stand-in prints as Python prints the surrogate (`'\ud83d'`), so the
-/// `str()` of a coerced list or dict value is the ASCII text Python builds.
+/// `repr(s)`, where a lone-surrogate stand-in prints as Python prints the
+/// surrogate (`'\ud83d'`), so the `str()` of a coerced list or dict value is
+/// the ASCII text Python builds.
 pub(super) fn str_repr(s: &str) -> String {
-    if !s.chars().any(|c| lone_surrogate(c).is_some()) {
-        return crate::storage::py_repr(s);
-    }
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if lone_surrogate(c).is_some() => {
-                out.push_str(&format!("\\u{:04x}", lone_surrogate(c).unwrap_or(0)));
-            }
-            c if crate::storage::py_printable(c) => out.push(c),
-            c => {
-                let n = c as u32;
-                if n <= 0xff {
-                    out.push_str(&format!("\\x{n:02x}"));
-                } else if n <= 0xffff {
-                    out.push_str(&format!("\\u{n:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{n:08x}"));
-                }
-            }
-        }
-    }
-    out.push(quote);
-    out
+    pseudolife_shared::py_repr::repr_points(
+        s.chars().map(|c| lone_surrogate(c).unwrap_or(u32::from(c))),
+    )
 }
 
 fn py_repr(v: &Value) -> String {
@@ -2125,6 +2090,17 @@ pub(super) enum Reading {
     /// decodes but is not the whole reply is refused with an error; a cut
     /// that fails keeps its decode error.
     Whole,
+}
+
+/// The next step a judge's `error` ends with when its reply was refused
+/// ([`not_whole_next_step`]): the daemon's own sentence, not a part of the
+/// error's text, which can quote the endpoint.
+pub(super) fn refused_next_step(error: &str) -> Option<String> {
+    ["judge_merges", "judge_junk", "judge_slot_pairs"]
+        .into_iter()
+        .map(not_whole_next_step)
+        .find(|step| error.ends_with(step.as_str()))
+        .map(|step| step.trim_start_matches(". ").to_string())
 }
 
 /// A judge reply's content as `judge_request` reads it ([`read_reply`]

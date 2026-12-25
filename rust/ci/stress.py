@@ -34,8 +34,8 @@ A selection is one of:
                          lock. plan refuses an exact db_ test no profile covers
                          and a selection mixing profiles (no profile counts as
                          one). A whole-binary item names no exact test, so it
-                         gets no database: its db_ tests return early and count
-                         as run, which is why such tests are selected by name.
+                         gets no database and its db_ tests, which are
+                         #[ignore], do not run: select such tests by name.
   <node id> [<node id>]  pytest node ids, run with -ra and a junit report, with
                          the parity shards' candidate binaries in the env
   golden-row:<row>[/<case>] [golden-row:...]
@@ -74,9 +74,9 @@ iteration whose binaries are missing with the cause and the fix.
 
 An iteration passes only with evidence: a pytest or cargo run where every
 selected test ran and passed (a runtime skip is not evidence; nextest's
-default-excluded #[ignore] tests are not selected; a Rust test that returns early
-still counts as run, so a cargo row lists each test's seconds, and a database
-profile sets its tests' REQUIRED flag so a missing input panics instead), or
+default-excluded #[ignore] tests are not selected, save a database profile's,
+which panic when an input is missing; a Rust test that returns early still
+counts as run, so a cargo row lists each test's seconds), or
 a replay whose summary shows every selected row or scenario replayed at least
 one case and none differed (golden mode skips a live-only scenario and exits
 0, so its exit code alone is not evidence).
@@ -130,15 +130,15 @@ HARNESS = Path(__file__).resolve().parents[1] / "daemon" / "harness"
 # in `ort_env` when set. Adding one is one entry here.
 CARGO_DATABASE_PROFILES = {
     # PR #1332's read-only shadow refresh tests, as startup_ci.py's
-    # shadow_refresh runs them; REQUIRED makes a missing input panic.
+    # shadow_refresh runs them.
     "shadow-refresh": {
         "target": "pseudolife-daemon/bin/pseudolife-daemon",
-        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_"),
+        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::storable::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         # startup_ci.py's daemon test environment: no GPU, no model hub.
-        "env": {"PL_SHADOW_REFRESH_REQUIRED": "1", "CUDA_VISIBLE_DEVICES": "-1",
-                "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
+        "env": {"CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
         "fixture": {"env": "PL_SHADOW_EMBED_FIXTURE", "dimension": 1024},
         "ort_env": "ORT_DYLIB_PATH",
     },
@@ -418,8 +418,8 @@ def cargo_item(name: str) -> tuple[str, str, str | None]:
 
 def whole_binary_database_targets(names: list[str]) -> list[str]:
     """Whole-binary cargo items whose binary holds a profile's database
-    tests: those tests get no database there, return early and count as
-    run, so plan warns the dispatcher to name them instead."""
+    tests: those are #[ignore] and do not run there, so plan warns the
+    dispatcher to name them instead."""
     targets = {entry["target"] for entry in CARGO_DATABASE_PROFILES.values()}
     found = []
     for name in names:
@@ -432,7 +432,7 @@ def whole_binary_database_targets(names: list[str]) -> list[str]:
 def database_profile(names: list[str]) -> str | None:
     """The CARGO_DATABASE_PROFILES entry a cargo selection's tests need, or
     None; ValueError naming the fix for a db_ test no profile covers (it
-    would run without its database, return early and count as run) or for
+    would run without its database) or for
     items of different profiles, since one loop prepares one profile's
     database and runs it serially."""
     found = {}
@@ -444,8 +444,8 @@ def database_profile(names: list[str]) -> str | None:
         if profile is None and test and test.rpartition("::")[2].startswith("db_"):
             raise ValueError(f"cargo item {name!r} is a database test (db_) that no entry of "
                              "CARGO_DATABASE_PROFILES in rust/ci/stress.py covers, so it would run without "
-                             "its database and its early return would count as run; add a profile naming its "
-                             "target, test prefix and DSN variable, or select another test")
+                             "its database; add a profile naming its target, test prefix and DSN variable, or "
+                             "select another test")
         found[name] = profile
     profiles = dict.fromkeys(found.values())
     if len(profiles) > 1:
@@ -527,10 +527,13 @@ def command(kind: str, names: list[str], candidates: Path, scratch: Path,
         # database profile's tests share one bank and serialize on an
         # in-process mutex, which nextest's process per test cannot hold, so
         # they run one at a time (as startup_ci.py runs them, --test-threads=1).
-        threads = "1" if database_profile(names) else "4"
+        # They are #[ignore] too, so a run without a profile leaves them out.
+        profile = database_profile(names)
+        threads = "1" if profile else "4"
+        ignored = ["--run-ignored", "all"] if profile else []
         return ["cargo-nextest", "nextest", "run", "--archive-file", str(archive),
                 "--workspace-remap", workspace, "--extract-to", workspace, "--extract-overwrite",
-                "--profile", "stress", "--retries", "0", "--no-fail-fast", "--no-tests", "fail",
+                "--profile", "stress", "--retries", "0", "--no-fail-fast", "--no-tests", "fail", *ignored,
                 "--test-threads", threads, "-E", filterset(names)]
     if kind == "golden-row":
         # The parity shards' replay: python rust/cli_harness --row <row>
@@ -768,9 +771,8 @@ def plan(options) -> int:
     print(f"stress: candidate builds: {built or 'none'}" + (f" ({why})" if why else ""))
     if kind == "cargo":
         for name in whole_binary_database_targets(names):
-            print(f"stress: warning: {name!r} selects a whole binary that holds database tests; they get no "
-                  "database there and their early return counts as run, so name them as exact tests to "
-                  "stress them")
+            print(f"stress: warning: {name!r} selects a whole binary that holds database tests; they are "
+                  "#[ignore] and do not run there, so name them as exact tests to stress them")
     return 0
 
 

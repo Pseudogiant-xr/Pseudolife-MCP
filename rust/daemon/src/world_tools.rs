@@ -210,12 +210,19 @@ pub(crate) struct WorldWriteArgs<'a> {
 
 /// The embedding `service.world_write` stores with the fact, of
 /// `f"{entity} {attribute} {value}".strip()`. `held`: the caller already
-/// holds the write lock (`fact_set::embed_held`).
+/// holds the write lock (`fact_set::embed_held`). First its texts are checked.
 pub(crate) async fn embed_write(
     ready: &Ready,
     a: &WorldWriteArgs<'_>,
     held: bool,
 ) -> Result<Arc<[f32]>, ToolError> {
+    let others = [
+        ("value", a.value),
+        ("source_url", a.source_url),
+        ("source_quote", a.source_quote),
+        ("content_hash", a.content_hash.unwrap_or("")),
+    ];
+    crate::storable::slot(ready.storage.client(), a.entity, a.attribute, &others).await?;
     let text = py_strip(&format!("{} {} {}", a.entity, a.attribute, a.value)).to_string();
     if held {
         crate::fact_set::embed_held(ready, text).await
@@ -241,7 +248,7 @@ pub(crate) async fn write_locked(
     let hlc = ready.tick_hlc();
     let now = crate::episodes::now();
     let w = WorldWrite {
-        confidence: a.confidence,
+        confidence: crate::storable::confidence(a.confidence)?,
         source_url: a.source_url,
         source_quote: a.source_quote,
         freshness_class: a.freshness_class,
