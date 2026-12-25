@@ -4,9 +4,7 @@
 
 use std::ffi::OsString;
 
-// The daemon uses the tar path; the zip helpers serve other runtimes.
 #[path = "../../../shared/native_provision.rs"]
-#[allow(dead_code)]
 pub mod native_provision;
 
 pub mod pdf_text;

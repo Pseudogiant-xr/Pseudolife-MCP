@@ -21,9 +21,10 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from ..pg_create import create_from_default_template
+from ..pg_create import create_from_default_template, drop_libpq_redirects
 from ..run_names import RunNames
 
+drop_libpq_redirects()
 _NAME = re.compile(r"^pl_cf_[a-z0-9_]{1,40}$")
 NAMES = RunNames()
 _DATABASE_TURN_MARKER = Path.home() / ".pseudolife-mcp/locks/test-postgres.turn-enabled"

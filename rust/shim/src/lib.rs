@@ -5,6 +5,9 @@
 extern crate self as pseudolife_stdio;
 
 pub mod bank_address;
+#[cfg(test)]
+#[path = "../../shared/bank_for_tests.rs"]
+mod bank_for_tests;
 pub mod bank_store;
 pub mod board;
 pub mod cache;

@@ -643,6 +643,21 @@ jobs:
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
+      # A database test is #[ignore], so one that no script runs would never
+      # run and nobody would see it (#2557). This asks every program both
+      # Nextest steps built for its ignored tests: each must be run by a
+      # script of CI's or be listed with its reason
+      # (rust/daemon/harness/ignored_tests.py). The same file searches the
+      # Rust sources for test database names.
+      - name: Check no database test can go quiet
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.check_no_default.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PL_LIST_IGNORED_TESTS: '1'
+        run: |
+          python -m pytest -q rust/daemon/harness/test_quiet_tests.py
+          exit $LASTEXITCODE
       # The loopback bind override's absence from production builds is
       # asserted at the bind decision itself: daemon/tests/security_startup.rs
       # under Nextest above (a debug build, both OSes) and the release-artifact
@@ -1633,6 +1648,25 @@ jobs:
           $candidate = (Resolve-Path (Join-Path 'rust/target/storage-test' $testName)).Path
           if (-not $IsWindows) { chmod +x $candidate }
           python rust/daemon/harness/startup_ci.py --no-build --rust-test-bin $candidate --part 2 --out (Join-Path $env:RUNNER_TEMP 'daemon-startup-parity-part2.json')
+          exit $LASTEXITCODE
+      # The daemon's and client's database tests (#2504), apart from the two
+      # parts so that a check there that fails, or hangs until its step's
+      # limit, cannot keep them from running (#2557). The job's 75 minutes
+      # hold the schema step's 10, both parts' 26 and still this step's
+      # usual one: 56 s for the first 42 on a Linux dev box (24 December
+      # 2026). A pytest file for the reason "Board database regressions"
+      # gives. Linux only: the tests end database sessions and wait on
+      # timeouts, so a Windows leg first needs 20 clean hosted runs (CLAUDE.md).
+      - name: Daemon and client database tests
+        if: ${{ !cancelled() && matrix.suite == 'cli-startup' && runner.os == 'Linux' && steps.startup_setup.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_DATABASE_TESTS_DAEMON: rust/target/storage-test/pseudolife-daemon-storage-test
+          PL_DATABASE_TESTS_CLIENT: rust/target/storage-test/pseudolife-stdio-lib-test
+          PL_DATABASE_TESTS_OUT: ${{ runner.temp }}/daemon-startup-parity-database-tests.json
+        run: |
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_database_tests_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-and-client-database-tests.xml')
           exit $LASTEXITCODE
       - name: Retain daemon resident startup parity
         if: always() && matrix.suite == 'cli-startup'
