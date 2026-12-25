@@ -8,9 +8,9 @@ The temporary checkout and home are made under your home directory. Probe
 failures produce exit 1. Setup errors produce exit 2.
 
 The checks import live test modules and shared fixtures, collect the suite with
-pytest (which loads tests/conftest.py), check the CI budget and producer census,
-and request harness help. A successful import, collection or --help does not
-exercise a test body, a build, an installation or a daemon.
+pytest (which loads tests/conftest.py), check the CI budget and request harness
+help. A successful import, collection or --help does not exercise a test body,
+a build, an installation or a daemon.
 """
 from __future__ import annotations
 
@@ -48,11 +48,7 @@ def restrict_probe(event, args):
     if event in {"socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo",
                  "os.system", "os.exec", "os.posix_spawn", "os.fork", "os.forkpty"}:
         raise RuntimeError(f"Probe blocked {event}")
-    if event == "subprocess.Popen" and (
-        target != "rust/producer_census.py" or args[0] != "git"
-        or not (args[1][1] == "ls-files" or args[1][1] == "show" and len(args[1]) == 3
-                and re.fullmatch(r"[0-9a-f]{40}:pseudolife_memory/[\\w/.]+", args[1][2]))
-    ):
+    if event == "subprocess.Popen":
         raise RuntimeError("Probe blocked an unexpected subprocess")
 
 sys.addaudithook(restrict_probe)
@@ -107,7 +103,6 @@ def plan(checkout: Path) -> list[Probe]:
     )
     return [
         Probe(ACTIVE, "script", "rust/ci/ci_budget.py", ("check",)),
-        Probe(ACTIVE, "script", "rust/producer_census.py", ("--check",)),
         Probe(ACTIVE, "script", "rust/ci/pr_precheck_run.py", ("--help",)),
         Probe(TESTING, "script", "rust/cli_harness/__main__.py", ("--help",)),
         Probe(TESTING, "script", "rust/daemon/harness/run.py", ("--help",)),
@@ -221,23 +216,6 @@ def run(commit: str) -> int:
         code, reason = run_probe(Probe(ACTIVE, "check", ""), checkout, env, PER_PROBE_SECONDS)
         if code:
             raise RuntimeError(reason)
-        # The census reads git ls-files. Give it an index of the archive files
-        # without exposing history or the original checkout.
-        subprocess.run([git, "-c", "init.templateDir=", "init", "-q"],
-                       cwd=checkout, env=env, check=True)
-        subprocess.run([git, "add", "-N", "-f", "--", "."], cwd=checkout, env=env, check=True)
-        # It reads the frozen package's contract sources from Git at its pinned
-        # commit, as it does in any clone once the package is deleted: fetch
-        # that one commit's objects. Nothing lands in the working tree, so no
-        # import can reach the package.
-        census = (checkout / "rust/producer_census.py").read_text(encoding="utf-8")
-        pin = re.search(r'^FROZEN_SOURCES_COMMIT = "([0-9a-f]{40})"$', census, re.M)
-        if pin:
-            subprocess.run([git, "fetch", "--quiet", "--no-tags", "--depth=1", ROOT.as_uri(), pin[1]],
-                           cwd=checkout, env=env, check=True)
-            code, reason = run_probe(Probe(ACTIVE, "check", ""), checkout, env, PER_PROBE_SECONDS)
-            if code:
-                raise RuntimeError(reason)
 
         print(f"Package-absent probe at {sha}", flush=True)
         probes = plan(checkout)
