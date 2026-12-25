@@ -179,7 +179,9 @@ pub(crate) fn hard_violation_edges<'a>(
 /// `exact_duplicate_pairs`: `(from_id, into_id)` for token-set-identical
 /// displays (no concat artifacts), the lower-degree side folded into the
 /// higher (a tie folds the higher id into the lower), sorted. Grouping by
-/// token set visits exactly the pairs the all-pairs loop accepts.
+/// token set visits exactly the pairs the all-pairs loop accepts. The tokens
+/// are ASCII words, so `C` and `C++` or two names that share only a year are
+/// such a pair: [`split_duplicates`] says which may fold unasked.
 pub(crate) fn exact_duplicate_pairs(
     entities: &[Entity],
     deg: &BTreeMap<i64, usize>,
@@ -211,6 +213,57 @@ pub(crate) fn exact_duplicate_pairs(
     }
     pairs.sort_unstable();
     pairs
+}
+
+/// What the pairs of [`exact_duplicate_pairs`] are, in their order.
+pub(crate) struct Duplicates {
+    /// One name in two spellings: folded without a verdict.
+    pub same: Vec<(i64, i64)>,
+    /// The same words under different names: for the review queue.
+    pub unsure: Vec<(i64, i64)>,
+}
+
+/// Whether somebody said two entities are not one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Apart {
+    No,
+    /// Of a name one of them went by before it absorbed the other name's
+    /// owner, not of this pair: worth asking again, never folded unasked.
+    FormerName,
+    /// Of this pair: settled.
+    Pair,
+}
+
+/// Which `pairs` may fold with nobody asked: those whose displays are the
+/// same name (`same_name::key`). A settled pair is in neither list. No
+/// spelling of a name folds while any two of them are told apart, since
+/// folding both into a third would join them; those pairs are unsure.
+pub(crate) fn split_duplicates(
+    entities: &[Entity],
+    pairs: Vec<(i64, i64)>,
+    told_apart: impl Fn(i64, i64) -> Apart,
+) -> Duplicates {
+    let paired: HashSet<i64> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let keys: HashMap<i64, String> = entities
+        .iter()
+        .filter(|e| paired.contains(&e.id))
+        .map(|e| (e.id, crate::same_name::key(&e.display)))
+        .collect();
+    let judged: Vec<((i64, i64), Apart)> = pairs
+        .into_iter()
+        .map(|p| (p, told_apart(p.0, p.1)))
+        .collect();
+    let held: HashSet<&String> = judged
+        .iter()
+        .filter(|((a, b), apart)| *apart != Apart::No && keys[a] == keys[b])
+        .map(|((a, _), _)| &keys[a])
+        .collect();
+    let (same, unsure) = judged
+        .iter()
+        .filter(|(_, apart)| *apart != Apart::Pair)
+        .map(|(p, _)| *p)
+        .partition(|(a, b)| keys[a] == keys[b] && !held.contains(&keys[a]));
+    Duplicates { same, unsure }
 }
 
 // ── numpy / CPython numerics ─────────────────────────────────────────────

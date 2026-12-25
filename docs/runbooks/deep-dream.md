@@ -195,10 +195,12 @@ and the sweep tick read the unbounded service result. Review:
 
 - `rescored` — agent edges whose confidence will change.
 - `would_supersede` — hard type-violation edges to be auto-superseded.
-- `would_merge` — exact-duplicate entity pairs to be merged.
+- `would_merge` — exact-duplicate entity pairs to be merged: one name in two
+  spellings (step 2). Check these: a merge is not reversible.
 - `would_merge_propose` / `would_junk` — review-queue proposals; items flagged
   `already_proposed: true` will be skipped by apply (the dedupe indexes cover
-  any status, so rejected proposals are sticky).
+  any status, so rejected proposals are sticky). A `same-words` reason marks
+  two names with the same words that are not the same name (step 2).
 - `candidates` — semantic cross-session link candidates (src/dst + truncated
   context snippets; `snippets=false` omits them).
 - `merge_proposals` — pending near-duplicate merges (write-time dedup +
@@ -232,7 +234,15 @@ the in-daemon snapshot is now the enforced floor.
 Apply then re-scores agent edges and — **unless you have set
 `memory.deep_dream.auto_apply_safe: false`, it defaults to `true`, so this
 happens automatically and unreviewed** — supersedes violating edges and merges
-exact-duplicate entities. Those two halves are NOT equally reversible:
+exact-duplicate entities. An exact duplicate is one name in two spellings:
+letter case, quotation marks around words and which single separator joins
+two words (white space or one of `- _ / . :`) make no difference; every other
+sign, every letter of every script, the word order and a separator between
+two digits do (`rust/daemon/src/same_name.rs` has the whole rule). Names with
+the same words that differ in one of these go to the review queue with the
+reason `same-words`, for you to judge in step 3b. A pair dismissed or
+rejected before is never merged here. The two halves are NOT equally
+reversible:
 
 - **Supersession is reversible.** It is an `UPDATE edges SET superseded_at`
   (`rust/daemon/src/storage/graph.rs::supersede_edge`); the row survives and an explicit
@@ -247,8 +257,8 @@ exact-duplicate entities. Those two halves are NOT equally reversible:
   looked like beforehand, not as a restore path. Rolling back a bad merge
   means `ops/restore.ps1` from a backup.
 
-Set `memory.deep_dream.auto_apply_safe: false` if you want the merges to
-require a verdict instead. The review-queue proposals (`merge_proposed`,
+Set `memory.deep_dream.auto_apply_safe: false` if you want no merge without
+a verdict. The review-queue proposals (`merge_proposed`,
 `junk_proposed`) are populated either way — that half is non-destructive.
 
 ## 3. Step C — settle candidates (this session)
@@ -316,8 +326,10 @@ deletion — `would_junk` in the dry run, counted as `junk_proposed` on apply.
 On `apply=true`, a pending junk proposal whose entity carries **no edges
 and at most the one fact slot it was minted from** is auto-deleted
 (`junk_deleted` in the result, recorded as a `dream-auto` decision in
-`merge_decisions`; the pre-apply graph snapshot is the undo, and the node
-simply re-mints on next mention). Accepting a junk proposal also writes a
+`merge_decisions`). Links and facts are counted again in the deleting
+transaction, and an entity another one was merged into in the same pass is
+left for the next. The entity re-mints when it is mentioned again; what it
+held comes back only from a backup. Accepting a junk proposal also writes a
 durable tombstone in `merge_decisions`: if the same name re-mints and is
 re-flagged, it is auto-deleted with the **degree** half of that guard
 relaxed to the detector's own `junk_max_degree` bar — so an `apply=true`

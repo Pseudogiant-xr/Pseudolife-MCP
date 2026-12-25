@@ -1925,7 +1925,8 @@ A dry-run (default) returns a preview of what it would change:
 
 - re-scored edges;
 - hard type-violation edges queued for supersession;
-- exact-duplicate entity pairs queued for merging;
+- exact-duplicate entity pairs an apply merges (`would_merge`), and pairs it
+  files in the review queue instead (`would_merge_propose`);
 - semantic link *candidates* across sessions (each with truncated context
   snippets; items the apply path would dedupe are flagged
   `already_proposed`).
@@ -1935,8 +1936,8 @@ Adding `apply=True` does three things, in order:
 1. It dumps the five graph tables to a JSON forensic record under
    `data_dir/graph_snapshots/` (refusing with `snapshot_failed` if it
    can't).
-2. It commits the safe self-clean (re-score + supersede violations + merge
-   exact dups).
+2. It commits the self-clean (re-score + supersede violations + merge exact
+   duplicates + delete empty junk).
 3. It returns `candidates` for review.
 
 The agent then drives Step C in the same session (see the `/dream` flow in
@@ -1948,6 +1949,24 @@ The agent then drives Step C in the same session (see the `/dream` flow in
   accept/reject before anything reaches live edges;
 - record clearly-distinct pairs with
   `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+**What merges without a verdict.** With `memory.deep_dream.auto_apply_safe`
+on (the default), an apply merges two entities by itself only when they have
+the same name in two spellings: letter case, quotation marks around words,
+and which single separator joins two words (white space or one of
+`- _ / . :`) make no difference. `release 0.32.0` and `'Release-0.32.0'`
+merge. Every other sign, every letter of every script, the word order and a
+separator between two digits count, so `C` and `C++`, `Müller GmbH` and
+`Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
+but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
+queue with the reason `same-words`. A pair that was dismissed or rejected
+stays as it is. A merge deletes one of the two entities; only a backup
+brings it back.
+
+**What is deleted without a verdict.** An apply deletes an entity with a
+pending junk proposal when it holds next to nothing. It counts the links and
+facts again as it deletes, and leaves an entity alone in the pass that
+merged another into it.
 
 **After an entity merge.** Since 2026-12-11 every merge (an accepted
 proposal, the merge judge's accept, the exact-duplicate merge or the

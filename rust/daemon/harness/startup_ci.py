@@ -187,6 +187,13 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
     "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # What the deep dream merges on its own, what it queues instead, and what
+    # its junk delete leaves alone.
+    "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",
+    "dream::judge::merge_queue_tests::names::a_pair_told_apart_is_never_merged_by_itself",
+    "dream::judge::merge_queue_tests::names::two_spellings_of_one_name_merge_and_their_links_join",
+    "dream::judge::merge_queue_tests::names::an_entity_just_merged_into_is_not_deleted_as_junk",
+    "dream::judge::merge_queue_tests::names::a_junk_delete_counts_links_and_facts_again",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",

@@ -82,6 +82,7 @@ mod recall_mentions;
 mod recall_unicode14;
 mod release_check;
 mod routes;
+mod same_name;
 mod search;
 mod service;
 mod session_close;
