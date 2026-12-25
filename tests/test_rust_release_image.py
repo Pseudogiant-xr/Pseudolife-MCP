@@ -83,11 +83,15 @@ def assert_the_image_build_cannot_publish(job):
     """Before the approval the image may exist only inside this run."""
     assert job["permissions"] == {"contents": "read"}
     text = str(job)
-    for forbidden in ("secrets.", "github.token", "docker/login-action", "ghcr.io", "docker://",
+    # The registry is named once, for the provenance attestation's subject.
+    assert text.count("ghcr.io") == 1
+    assert ('echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}"'
+            in _step(job, "Record the image name and build time")["run"])
+    for forbidden in ("secrets.", "github.token", "docker/login-action", "docker://",
                       "docker push", "imagetools create", "release_image.py push", "push=true"):
         assert forbidden not in text, forbidden
     build = _step(job, "Build the Rust daemon image into an archive")["with"]
-    assert build["outputs"] == "type=oci,dest=${{ env.ARCHIVE }}"
+    assert build["outputs"] == "type=oci,dest=${{ env.ARCHIVE }},name=${{ env.IMAGE }}"
     assert not {"push", "load", "tags", "cache-to"} & build.keys()
 
 
@@ -147,7 +151,7 @@ def test_the_approved_image_is_the_archive_that_was_built(jobs):
                            '--digest "$DIGEST" --image "$IMAGE"')
     assert publish["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"} and push["id"] == "daemon"
     check = _step(build, "Check the archive holds the image the build reported")
-    assert check["run"] == 'python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST"'
+    assert check["run"] == 'python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"'
     assert check["env"] == {"DIGEST": "${{ steps.daemon.outputs.digest }}"}
 
 

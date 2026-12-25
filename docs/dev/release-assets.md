@@ -210,7 +210,8 @@ environment, because GitHub creates a missing environment unprotected and
 would admit the job unapproved. The image jobs wait for `approve`: `images`
 builds and publishes the PostgreSQL image, and `rust-image` publishes the
 archive `rust-image-build` made. `rust/ci/release_image.py` refuses an
-archive whose digest is not the one the build reported, copies it with every
+archive whose digest is not the one the build reported or whose provenance
+attestation does not name the image it publishes, copies it with every
 digest preserved (the image and its provenance attestation), and refuses
 unless the tag then names that digest, which the marker records. The
 `release-ready` job requires successful
