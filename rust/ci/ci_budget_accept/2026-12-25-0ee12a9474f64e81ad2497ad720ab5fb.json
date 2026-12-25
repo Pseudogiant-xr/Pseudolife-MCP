@@ -2,7 +2,7 @@
   "schema": 1,
   "workflow": "rust.yml",
   "job": "parity-checks",
-  "before": "a233eda0156d4a9c",
-  "fingerprint": "7c4bd95150730cd4",
+  "before": "5c93671196711665",
+  "fingerprint": "c2ef3b12874731f4",
   "reason": "rust/ci/parity_scope.py loses the branch that gave the deleted rust/producer-census.json no suite. Every other path selects the same shards."
 }
