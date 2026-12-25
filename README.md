@@ -1115,10 +1115,7 @@ the manual fallback is:
 
 **The first update from 0.15.0 or earlier** has no `pseudolife-mcp update`
 command (that shim answers "unknown mode", and that daemon never announces
-a release). Today's installer refuses a Docker host whose daemon is still the
-Python one, and no way for such a host is tested yet
-([#2667](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2667)). On a
-machine that only uses a bank:
+a release):
 
 1. From a checkout, `git pull`.
 2. Rerun the installer as you installed it, which installs the native

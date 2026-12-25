@@ -5703,8 +5703,9 @@ $env:PSEUDOLIFE_MCP_DATA_DIR = '<lite-data-dir>'
 & '<venv>\Scripts\pseudolife-mcp.exe' serve
 ```
 
-Open one client and check that `document_search` finds one of your documents,
-then go on with step 1.
+When `http://127.0.0.1:8765/health` answers with the 0.23.x `version`, open one
+client and check that `document_search` finds one of your documents, then go on
+with step 1.
 The start copies the documents into the bank, and the backup then carries them.
 Without it they stay behind, and `pseudolife-mcp update` later refuses the
 moved bank.
@@ -5878,12 +5879,9 @@ them; PyPI and the MCP Registry stay at 0.27.0, the last wheel.
 shim answers "unknown mode", and that daemon never checks for a release,
 so nothing announces it):
 
-- **A Docker host** is refused by today's installer while its daemon is the
-  Python one, and no way for it is tested yet
-  ([#2667](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2667)).
-- **A machine that only uses a bank, from a checkout:** `git pull`, then rerun
-  the installer as you installed it, which installs the native client
-  (`ops/update.sh` / `ops/update.ps1` refuse until it is there).
+- **From a checkout:** `git pull`, then rerun the installer as you
+  installed it, which installs the native client (`ops/update.sh` /
+  `ops/update.ps1` refuse until it is there).
 - **For a pipx or pip install:** run the installer, which installs the
   native client and moves the registrations to its launcher (PyPI has no
   package newer than 0.27.0).
