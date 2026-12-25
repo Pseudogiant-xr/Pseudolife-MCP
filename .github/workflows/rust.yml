@@ -27,7 +27,7 @@ on:
       # its runner is online but the watcher keeps it out of the variable, so
       # nightlies never route to it until one dispatched run has passed there.
       selfhosted_runners:
-        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS'
+        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS; [] starts none, empty takes that variable'
         type: string
         required: false
       # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
@@ -1734,8 +1734,9 @@ jobs:
     # nightly still covers master). It stays off until the repository variable
     # PARITY_SELFHOSTED_RUNNERS lists the registered runners (JSON, such as
     # ["linux", "windows"]); a job for an unregistered label would queue for
-    # a day.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
+    # a day. A manual run that asks for [] skips it: GitHub fails a job whose
+    # matrix has an empty list.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && inputs.selfhosted_runners != '[]' && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
     name: Parity self-hosted / ${{ matrix.runner }} / ${{ matrix.suite }}
     needs: [scope, candidate, candidate-harness, fixtures]
     continue-on-error: true

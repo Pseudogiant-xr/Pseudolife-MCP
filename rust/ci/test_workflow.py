@@ -2419,6 +2419,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
         "${{ !cancelled() && (github.event_name == 'schedule' || "
         "(github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) "
         "&& (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') "
+        "&& inputs.selfhosted_runners != '[]' "
         "&& needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' "
         "&& needs.fixtures.result == 'success' }}")
     assert "pull_request" not in lane["if"] and "'push'" not in lane["if"]
@@ -2426,7 +2427,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
     trial = workflow()[True]["workflow_dispatch"]["inputs"]["selfhosted_runners"]
     assert trial["type"] == "string" and trial["required"] is False
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("inputs.selfhosted_runners") == 2
+    assert text.count("inputs.selfhosted_runners") == 3
 
 
 def test_both_lanes_upload_under_distinct_names():
