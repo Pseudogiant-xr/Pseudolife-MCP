@@ -105,12 +105,9 @@ CI_FINGERPRINTS = "rust/ci/ci_budget_fingerprints.json"
 CI_ACCEPT = "rust/ci/ci_budget_accept"
 # The subject of the batch's one generated commit (see _regenerate_metadata).
 GENERATED_SUBJECT = "Regenerate CI metadata for this batch"
-# The producer census is no longer rebuilt or checked. A batch built before
-# that still carries its file under the old subject, and that master's
-# rust/ci/docs_scope.py still imports its script. These go with the files.
+# The producer census is no longer rebuilt or checked, but the batch that
+# lands this has a base whose rust/ci/docs_scope.py still imports its script.
 CENSUS = "rust/producer_census.py"
-CENSUS_JSON = "rust/producer-census.json"
-CENSUS_SUBJECT = "Regenerate producer census and CI metadata for this batch"
 # The Python tests under rust/ that the local full suite never collects
 # (pytest's testpaths is tests/) and that need no built Rust binary: the
 # pytest steps of rust.yml's `rust` job plus the eval parity shard's
@@ -2285,7 +2282,6 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
     freeze = _freeze_module(plan.base_sha, plan.merged, plan.head)
     members = {m.sha: m for m in plan.merged if m.number not in plan.contained}
     seen: set[str] = set()
-    generated = 0
     for commit in _out("rev-list", "--first-parent", "--reverse",
                        f"{plan.base_sha}..{plan.head}").split():
         parents = _out("rev-list", "--parents", "-n", "1", commit).split()[1:]
@@ -2303,8 +2299,8 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
                             "restore the label if the maintainer's exception stands")
             continue
         subject = _out("log", "-1", "--format=%s", commit)
-        if len(parents) == 1 and subject in (GENERATED_SUBJECT, CENSUS_SUBJECT) and generated == 0:
-            generated += 1
+        # The commit `build` made and recorded, whatever another one calls itself.
+        if len(parents) == 1 and commit == plan.generated_commit:
             frozen = _frozen_refusal(freeze, commit, ())
             if frozen:
                 return f"the generated commit {commit[:12]} changes the frozen package: {frozen}"
@@ -3301,7 +3297,7 @@ def _rust_check_cell(plan: Plan) -> str:
 AFTER_DROP_DOC = 'docs/dev/merge-batches.md, "After a drop"'
 # What the batch's own generated commit rewrites (_regenerate_budget): not a
 # member's change, so not compared.
-AFTER_DROP_GENERATED = (CENSUS_JSON, CI_FINGERPRINTS)
+AFTER_DROP_GENERATED = (CI_FINGERPRINTS,)
 AFTER_DROP_GENERATED_PREFIXES = (f"{CI_ACCEPT}/imported-",)
 # Dependency manifests and lock files, by file name.
 AFTER_DROP_MANIFESTS = frozenset({"pyproject.toml", "uv.lock", "setup.py", "setup.cfg",

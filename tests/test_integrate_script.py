@@ -5566,15 +5566,16 @@ def _lane_change(world) -> str:
     return sha
 
 
-@pytest.mark.parametrize("subject", [integrate.GENERATED_SUBJECT, integrate.CENSUS_SUBJECT])
+@pytest.mark.parametrize("subject", [integrate.GENERATED_SUBJECT, "Regenerate producer census and CI metadata for this batch"])
 def test_the_batch_commits_its_refreshed_metadata_once(world, capsys, monkeypatch, subject):
     # The second subject is what a batch built before the census was retired
-    # carries: that batch is the one that lands the retirement.
+    # carries: that batch is the one that lands the retirement. The commit is
+    # known by the ID the plan records, not by its subject.
     sha10 = _lane_change(world)
     with monkeypatch.context() as older_tool:
         older_tool.setattr(integrate, "GENERATED_SUBJECT", subject)
         assert _build() == 0, capsys.readouterr()
-    if subject == integrate.CENSUS_SUBJECT:   # and its plan names the commit so
+    if subject != integrate.GENERATED_SUBJECT:   # and its plan names the commit so
         saved = _plan_file(world)
         saved.write_text(saved.read_text(encoding="utf-8").replace('"generated_commit"', '"census_commit"'),
                          encoding="utf-8")
@@ -5590,6 +5591,19 @@ def test_the_batch_commits_its_refreshed_metadata_once(world, capsys, monkeypatc
     # The published batch still refuses a second commit under that subject.
     _git(world.work, "commit", "--allow-empty", "-qm", subject)
     plan = integrate.Plan.load(branch)
+    plan.head = _git(world.work, "rev-parse", "HEAD")
+    plan.save()
+    assert _open(world) == 2
+    assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
+
+
+def test_a_commit_the_build_did_not_make_is_refused_whatever_its_subject(world, capsys):
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    assert _build() == 0, capsys.readouterr()
+    (world.work / "slipped-in.txt").write_text("unreviewed\n", encoding="utf-8")
+    _git(world.work, "add", "slipped-in.txt")
+    _git(world.work, "commit", "-qm", integrate.GENERATED_SUBJECT)
+    plan = integrate.Plan.load(f"integrate/{DATE}-batch-1")
     plan.head = _git(world.work, "rev-parse", "HEAD")
     plan.save()
     assert _open(world) == 2
@@ -5622,7 +5636,7 @@ def test_current_metadata_adds_no_commit(world, capsys):
 def test_a_stale_producer_census_is_left_alone(world, capsys):
     # Nothing rebuilds or checks it any more, and nothing runs its script.
     world.advance_master({integrate.CENSUS: "raise SystemExit('the census script ran')\n",
-                          integrate.CENSUS_JSON: "{}\n"})
+                          "rust/producer-census.json": "{}\n"})
     world.gh.add(10, world.pr(10, {"ops/ten.sh": "10\n"}))
     assert _publish(world) == 0, capsys.readouterr()
     assert _own_commits(world.origin, f"integrate/{DATE}-batch-1") == []
@@ -5630,8 +5644,8 @@ def test_a_stale_producer_census_is_left_alone(world, capsys):
 
 def test_a_member_may_delete_the_producer_census(world, capsys):
     # The builder that rebuilt it dropped such a member.
-    world.advance_master({integrate.CENSUS: "CURRENCY_INPUTS = set()\n", integrate.CENSUS_JSON: "{}\n"})
-    for path in (integrate.CENSUS, integrate.CENSUS_JSON):
+    world.advance_master({integrate.CENSUS: "CURRENCY_INPUTS = set()\n", "rust/producer-census.json": "{}\n"})
+    for path in (integrate.CENSUS, "rust/producer-census.json"):
         (world.seed / path).unlink()
     sha = world.pr(10, {"ops/ten.sh": "10\n"})
     assert integrate.CENSUS not in _git(world.origin, "ls-tree", "-r", "--name-only", sha).splitlines()
@@ -8284,6 +8298,19 @@ def test_after_drop_refuses_a_file_the_dropped_and_a_remaining_member_share(worl
     assert _build("--after-drop", "900") == 2
 
     assert "dropped #11 and #12 both change README.md" in capsys.readouterr().err
+
+
+def test_after_drop_compares_what_members_change_in_the_producer_census(world, capsys):
+    # The batch no longer rewrites it, so an edit to it is a member's own.
+    census = "rust/producer-census.json"
+    world.advance_master({census: "a\n" * 9})
+    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
+                                11: {census: "b\n" + "a\n" * 8, "c.txt": "c\n"},
+                                12: {census: "a\n" * 8 + "b\n", "d.txt": "d\n"}})
+
+    assert _build("--after-drop", "900") == 2
+
+    assert f"dropped #11 and #12 both change {census}" in capsys.readouterr().err
 
 
 def test_after_drop_refuses_heads_that_differ_beyond_the_dropped_files(world, capsys):
