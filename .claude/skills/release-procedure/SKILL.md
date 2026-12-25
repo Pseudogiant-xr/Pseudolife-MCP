@@ -153,15 +153,16 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    (`release_version.py check --tag`), and checks that both native crate
    versions match, before anything builds (issue #185). The native jobs then
    build, verify and attach the five native CLI archives, the Compose bundle
-   and `SHA256SUMS` to the release. Only after that attachment succeeds does
-   the `approve` job ask for approval in the protected `release`
+   and `SHA256SUMS` to the release, while `rust-image-build` builds the Rust
+   daemon image into a workflow artifact. Only after that attachment and that
+   build succeed does the `approve` job ask for approval in the protected `release`
    environment: the maintainer approves a release whose archives are already
    public, and nothing after it publishes without that click. The approval
    releases the PostgreSQL and Rust daemon images (`images`, `rust-image`),
    and `release-ready` attaches `RELEASE-READY.json`, which native GitHub
    discovery waits for, only after the attachment, the approval and both
-   image jobs succeed. A failed native build or attachment stops the release
-   before the approval is asked for. The `release` environment must exist
+   image jobs succeed. A failed native build, attachment or Rust image build
+   stops the release before the approval is asked for. The `release` environment must exist
    with required reviewers, and deployments limited to release tags, before
    any run names it: GitHub creates a missing environment unprotected. The
    `approve` job's first step then fails it, because it refuses a run whose
@@ -191,7 +192,8 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    **Rust artifacts.** Every release publishes the separate
    `pseudolife-daemon-rust:<version>` image, downstream of the human-approved
    `approve` job (the native archives come before it); no repository
-   variable gates it. Since 0.23.0 the Rust daemon is the default Docker
+   variable gates it. The image itself is built before the approval, and
+   `rust-image` publishes those same bytes (`rust/ci/release_image.py`). Since 0.23.0 the Rust daemon is the default Docker
    engine: with the image published, install and
    release-mode `pseudolife-mcp update` select it and move a host still on
    the retired Python daemon to it (release mode refuses `--engine python`).

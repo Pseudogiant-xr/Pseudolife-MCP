@@ -28,13 +28,20 @@ no enclosing directory. POSIX executables have mode `0755`. The source
 binary is Cargo's `pseudolife-stdio`, built with its default features and
 renamed for installation. These binaries need no Python runtime.
 
-The Linux builds use Ubuntu 22.04 (glibc 2.35) on each architecture;
-macOS builds set a deployment target of 11.0. The Windows build uses MSVC
+The five builds run at the same time. The Linux builds use Ubuntu 22.04
+(glibc 2.35) on each architecture; macOS builds set a deployment target of
+11.0. Both Mac clients are built on Apple silicon, because the hosted Intel
+Mac takes 17 minutes for one build. The Windows build uses MSVC
 on the Windows 2022 runner and links the C runtime statically. The Windows
 client can start without the Microsoft Visual C++ Redistributable. The
 workflow checks the packaged Windows executable's normal and delay-load
 imports against the system DLL allowlist, then executes its `version`
-command. The other targets also run `version` on their native runners.
+command. For the Mac clients it checks the processor and the minimum macOS
+in the packaged executable (`rust/ci/macos_binary.py`), because an
+Apple-silicon Mac also runs an Intel client. Every target then runs
+`version` on its build runner, the Intel Mac client under Rosetta, and the
+`rust-assets-intel-mac` job runs that client once more on an Intel Mac
+before anything is attached.
 The runner labels follow [GitHub's hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 ## Checksums and compose bundle
@@ -191,12 +198,22 @@ because a skipped image job would leave the marker absent without failing
 the run. On a published release, `guards` checks the tag, every version
 field the cut writes and both native crate versions (`pyproject.toml` no
 longer carries a version and `server.json` is deleted). Then `rust-assets`,
-`rust-assets-bundle` and `rust-assets-publish` build, verify and attach the
-native assets. `approve` requires that attachment to succeed before the
+`rust-assets-intel-mac`, `rust-assets-bundle` and `rust-assets-publish`
+build, verify and attach the native assets. Beside them `rust-image-build`
+builds the Rust daemon image into an OCI archive, which waits as the
+workflow artifact `rust-daemon-image`: the job's token only reads the
+repository and it has no registry login. `approve` requires the attachment
+and that build to succeed before the
 protected `release` environment asks the maintainer for approval; the job
 fails unless the run's review history holds an approval of that
 environment, because GitHub creates a missing environment unprotected and
-would admit the job unapproved. The image jobs wait for `approve`. The `release-ready` job requires successful
+would admit the job unapproved. The image jobs wait for `approve`: `images`
+builds and publishes the PostgreSQL image, and `rust-image` publishes the
+archive `rust-image-build` made. `rust/ci/release_image.py` refuses an
+archive whose digest is not the one the build reported, copies it with every
+digest preserved (the image and its provenance attestation), and refuses
+unless the tag then names that digest, which the marker records. The
+`release-ready` job requires successful
 `rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.
 
@@ -234,7 +251,8 @@ provisions them there before its backup.
 
 To prove the matrix without publication, dispatch `release.yml` on the
 candidate branch. The native build and bundle jobs upload an Actions
-artifact named `native-release-complete`. The version-guard job, the
+artifact named `native-release-complete`, and the Rust daemon image is built
+into `rust-daemon-image`. The version-guard job, the
 approval and the publishers are skipped. The
 matrix still checks native crate versions. A release event builds the same
 archives after `guards` succeeds, then verifies the downloaded
@@ -247,8 +265,10 @@ any differing published bytes fail the job without replacement. Rerun the
 publication job with the same complete artifact after a partial upload.
 Re-running the failed jobs of a release run reruns only what failed and
 what waits for it: a failed target build rebuilds that target, then the
-bundle, the attachment (only missing assets) and the approval; a
-failure after the attachment leaves the assets in place. When the marker
+bundle, the attachment (only missing assets) and the approval; a failed
+image build runs again before the approval; a
+failure after the attachment leaves the assets in place, and a failed image
+push sends the same archive again. When the marker
 job is retried, it uses the successful jobs' image digests and verifies any
 existing marker byte for byte. It uploads the marker only if absent.
 A differing existing marker requires a maintainer decision before removal.

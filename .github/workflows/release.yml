@@ -2,14 +2,16 @@
 #
 # Trigger: publishing a GitHub release (a deliberate act, not a raw tag
 # push). The `guards` job checks the release tag against the release version
-# (rust/shim/Cargo.toml) and every field the version cut writes, then the
-# native jobs build, verify and attach the five native CLI archives, the
-# Compose bundle and SHA256SUMS to the release.
+# (rust/shim/Cargo.toml) and every field the version cut writes. Then
+# everything is built side by side: the native jobs build, verify and attach
+# the five native CLI archives, the Compose bundle and SHA256SUMS to the
+# release, and `rust-image-build` builds the Rust daemon image into a
+# workflow artifact, with no registry login.
 #
-# The `approve` job is the one human approval. It waits for that attachment,
-# then the protected `release` environment (Settings → Environments →
+# The `approve` job is the one human approval. It waits for that attachment
+# and that image, then the protected `release` environment (Settings → Environments →
 # Required reviewers, deployments limited to release tags) pauses it for the
-# maintainer. The image jobs wait for `approve`, and `release-ready` attaches
+# maintainer. The jobs that publish the images wait for `approve`, and `release-ready` attaches
 # RELEASE-READY.json, the marker native discovery reads, only after the
 # archives, the approval and both images have succeeded.
 #
@@ -23,7 +25,8 @@ name: Release
 on:
   release:
     types: [published]
-  # Build-only proof of the same five native targets; no publisher runs.
+  # Build-only proof of the same five native targets and the Rust daemon
+  # image; no publisher runs.
   workflow_dispatch:
 
 permissions:
@@ -55,11 +58,11 @@ jobs:
   approve:
     if: github.event_name == 'release'
     # The maintainer's one approval click. It comes after the archives and
-    # SHA256SUMS are attached, and every later publisher (both images, then
-    # the readiness marker) waits for it. The environment must exist with
+    # SHA256SUMS are attached and the Rust daemon image is built, and every
+    # later publisher (both images, then the readiness marker) waits for it. The environment must exist with
     # required reviewers before any run names it: GitHub creates a missing
     # environment unprotected, and the first step then fails this job.
-    needs: rust-assets-publish
+    needs: [rust-assets-publish, rust-image-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
@@ -180,30 +183,96 @@ jobs:
             fi
           done
 
+  # Built beside the native clients, before the approval, because it takes
+  # about eight minutes. Nothing leaves this run: the token only reads the
+  # repository, there is no registry login, and the image waits as a workflow
+  # artifact. `rust-image` publishes exactly these bytes after the approval.
+  rust-image-build:
+    needs: guards
+    # As rust-assets: the build-only dispatch, or a release past its guards.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.daemon.outputs.digest }}
+    env:
+      ARCHIVE: rust-daemon-image.tar
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Record the build time
+        run: echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build the Rust daemon image into an archive
+        id: daemon
+        # Cold, fresh BuildKit builder (no Cargo/layer cache), Linux dev box,
+        # 2026-11-02 at 5c680dfa: 266s including load. Bound the hosted build
+        # at 35m, leaving 10m of the job timeout for setup and the upload.
+        timeout-minutes: 35
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ops/Dockerfile.daemon-rust
+          platforms: linux/amd64
+          # An OCI archive holds the same index a push would send: the image
+          # and its provenance attestation, under the digest reported here.
+          outputs: type=oci,dest=${{ env.ARCHIVE }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            GIT_DIRTY=false
+            BUILD_TIME=${{ env.BUILD_TIME }}
+            BUILD_SOURCE=release
+
+      - name: Check the archive holds the image the build reported
+        env:
+          DIGEST: ${{ steps.daemon.outputs.digest }}
+        run: python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-daemon-image
+          path: ${{ env.ARCHIVE }}
+          # The layers are already compressed.
+          compression-level: 0
+          if-no-files-found: error
+
   # Every release publishes this image: since 0.23.0 install and update select
   # it by default on Docker hosts, and release-ready attaches the marker only
   # after it succeeds. No repository variable gates it, because an unset one
   # would skip the job, and with it the marker, without failing the run.
   rust-image:
     if: ${{ github.event_name == 'release' }}
-    needs: approve
+    needs: [approve, rust-image-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
     outputs:
       digest: ${{ steps.daemon.outputs.digest }}
+    env:
+      ARCHIVE: rust-daemon-image.tar
+      # What rust-image-build reported, which reaches this job apart from the
+      # archive itself.
+      DIGEST: ${{ needs.rust-image-build.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Resolve version and image name
+      - name: Resolve the image name
         run: |
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          echo "OWNER_LC=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
-          echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          OWNER_LC="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rust-daemon-image
+          # Outside the checkout, so nothing in the artifact can replace the
+          # script that checks it.
+          path: ${{ runner.temp }}/rust-daemon-image
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -211,28 +280,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push the Rust daemon image
+      - name: Push the image that was built and verify its tag
         id: daemon
-        # Cold, fresh BuildKit builder (no Cargo/layer cache), Linux dev box,
-        # 2026-11-02 at 5c680dfa: 266s including load. Bound the hosted build
-        # at 35m, leaving 10m of the job timeout for setup/login/inspection.
-        timeout-minutes: 35
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: ops/Dockerfile.daemon-rust
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            GIT_SHA=${{ github.sha }}
-            GIT_DIRTY=false
-            BUILD_TIME=${{ env.BUILD_TIME }}
-            BUILD_SOURCE=release
-          tags: |
-            ghcr.io/${{ env.OWNER_LC }}/pseudolife-daemon-rust:${{ env.VERSION }}
-
-      - name: Verify the pushed Rust image is pullable by digest
-        run: docker buildx imagetools inspect "ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}"
+        # Refuses an archive that is not DIGEST before anything is pushed, and
+        # a tag that does not name DIGEST after it.
+        run: python3 rust/ci/release_image.py push --archive "$RUNNER_TEMP/rust-daemon-image/$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"
 
   rust-assets:
     name: Native release / ${{ matrix.target }}
@@ -244,12 +296,13 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - {os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, binary: pseudolife-stdio}
           - {os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, binary: pseudolife-stdio}
-          - {os: macos-15-intel, target: x86_64-apple-darwin, binary: pseudolife-stdio}
+          # Built on Apple silicon, because the hosted Intel Mac takes 17
+          # minutes; rust-assets-intel-mac runs the result on an Intel Mac.
+          - {os: macos-15, target: x86_64-apple-darwin, binary: pseudolife-stdio}
           - {os: macos-15, target: aarch64-apple-darwin, binary: pseudolife-stdio}
           - {os: windows-2022, target: x86_64-pc-windows-msvc, binary: pseudolife-stdio.exe}
     runs-on: ${{ matrix.os }}
@@ -288,6 +341,35 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  rust-assets-intel-mac:
+    # The Intel Mac client is built on Apple silicon and runs there under
+    # Rosetta, so run the packaged binary once on a real Intel Mac. It runs
+    # beside the bundle job, and the attachment waits for it, because
+    # attached archives are never replaced.
+    name: Native release check / x86_64-apple-darwin on an Intel Mac
+    needs: rust-assets
+    if: ${{ !cancelled() && needs.rust-assets.result == 'success' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: native-release-binary-x86_64-apple-darwin
+          path: release-assets
+      - name: Execute the unpacked release binary on an Intel Mac
+        run: |
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::this runner is $(uname -m), not an Intel Mac"
+            exit 1
+          fi
+          python rust/ci/release_assets.py smoke --target x86_64-apple-darwin
+
   rust-assets-bundle:
     needs: rust-assets
     if: ${{ !cancelled() && needs.rust-assets.result == 'success' }}
@@ -320,8 +402,8 @@ jobs:
     # Attach the archives before the approval, so the maintainer approves a
     # release that already carries them. The release-ready job announces this
     # version to native discovery after the approval and the image jobs.
-    needs: [guards, rust-assets-bundle]
-    if: ${{ !cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' }}
+    needs: [guards, rust-assets-bundle, rust-assets-intel-mac]
+    if: ${{ !cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' && needs.rust-assets-intel-mac.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
