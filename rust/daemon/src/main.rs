@@ -94,6 +94,7 @@ mod shadow;
 mod slots;
 mod startup;
 mod static_files;
+mod storable;
 mod storage;
 #[cfg_attr(not(feature = "harness"), allow(dead_code))]
 mod store;

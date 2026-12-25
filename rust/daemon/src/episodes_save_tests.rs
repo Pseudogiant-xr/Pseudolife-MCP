@@ -20,6 +20,9 @@ use crate::background::Duties;
 use crate::service::Ready;
 use crate::store::gate_tests::{Fixture, Who, fixture_dsn, open, open_at, try_call};
 
+#[path = "storable_route_tests.rs"]
+mod storable;
+
 /// No extraction model: a closed session starts no dream here.
 const YAML: &str = "memory:\n  dream:\n    enabled: false\n";
 
