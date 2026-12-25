@@ -473,7 +473,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
       - name: Clippy
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         run: cargo clippy --locked --all-targets -j 4 -- -D warnings
@@ -490,7 +490,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_harness.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
       - name: Provision the pinned PDFium library for the PDF tests
         id: pdfium
         # It builds only pseudolife-daemon, so a default-feature compile
@@ -627,7 +627,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
@@ -824,7 +824,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       - name: Check Windows release client DLL imports
         if: runner.os == 'Windows'
         working-directory: .
@@ -929,7 +929,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}
@@ -2091,7 +2091,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       # No DLL-import guard here: the candidate job runs it on every tree a
       # batch or push builds, and a stress loop tests behaviour, not
       # packaging. The batch controller classifies only master's guard sites
@@ -2177,7 +2177,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}

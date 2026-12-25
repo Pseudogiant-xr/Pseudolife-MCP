@@ -170,10 +170,11 @@ def test_default_feature_members_counts_implicit_path_members(tmp_path):
     write(tmp_path / "skipped/Cargo.toml", '[package]\nname = "skipped"\n[features]\ndefault = ["z"]\nz = []\n')
     # a's default is empty, so switching it off changes nothing.
     assert default_feature_members(tmp_path) == ["b", "c"]
-    # Today's workspace: the shim, the daemon and the implicit extractor
-    # fixtures crate; only the shim declares a default feature.
+    # Today's workspace: the shim, the daemon, the library they share and the
+    # implicit extractor fixtures crate; only the shim declares a default feature.
     names = sorted(manifest["package"]["name"] for manifest in workspace_manifests())
-    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-stdio"]
+    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-shared",
+                     "pseudolife-stdio"]
     assert default_feature_members() == ["pseudolife-stdio"]
 
 

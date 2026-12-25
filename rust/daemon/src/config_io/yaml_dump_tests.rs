@@ -186,7 +186,7 @@ fn matches_pyyaml_byte_for_byte() {
 #[test]
 fn floats_follow_the_cpython_repr_table() {
     // CPython 3.11 `repr` of 5,358 finite doubles, rounding ties included.
-    let table = include_str!("../../../shim/tests/cli_audit_float_repr.tsv");
+    let table = include_str!("../../../shared/cli_audit_float_repr.tsv");
     let mut checked = 0;
     for line in table.lines().filter(|line| !line.starts_with('#')) {
         let (bits, repr) = line.split_once('\t').expect("bits TAB repr");

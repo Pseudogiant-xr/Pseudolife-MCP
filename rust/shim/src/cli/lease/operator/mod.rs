@@ -1,6 +1,7 @@
 //! Native offline operators. No agent HTTP or host Python storage bridge.
-pub(crate) mod secrets;
 pub mod store;
+
+pub(crate) use pseudolife_shared::secrets;
 
 use super::{args::Args, out, say};
 use crate::pg::{self, resolution};
