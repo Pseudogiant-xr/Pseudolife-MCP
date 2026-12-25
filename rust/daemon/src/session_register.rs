@@ -55,6 +55,9 @@ pub async fn episode_start_session(
     hint: Option<String>,
     reg: Registration<'_>,
 ) -> Result<Map<String, Value>, String> {
+    let (id, about) = (key.unwrap_or(""), hint.as_deref().unwrap_or(""));
+    crate::storable::text(&[("session_key", id), ("title", &title), ("hint", about)])
+        .map_err(|refused| refused.advice)?;
     let mut ws = ready.write.lock().await;
     let client = ready.storage.client();
     let existing = key.and_then(|k| ws.log.open_leaf_for(Some(k)));

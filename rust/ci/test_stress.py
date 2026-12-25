@@ -1088,7 +1088,8 @@ def test_plan_refuses_database_tests_mixed_with_tests_of_another_profile(tmp_pat
 def test_every_database_profile_names_its_setup():
     assert stress.CARGO_DATABASE_PROFILES["shadow-refresh"] == {
         "target": DAEMON_BIN,
-        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_"),
+        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::storable::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         "env": {"PL_SHADOW_REFRESH_REQUIRED": "1", "CUDA_VISIBLE_DEVICES": "-1",
