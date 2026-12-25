@@ -523,6 +523,17 @@ def test_dream_command_reads_the_review_queue_health_block():
     assert "`review_queue`" in text and "attention" in text
 
 
+def test_dream_command_names_no_undo_but_a_backup():
+    """Nothing in the daemon reads a graph snapshot back, so an agent that
+    takes it for an undo accepts merges and deletions too easily."""
+    text = " ".join(_read("plugin/commands/dream.md").split())
+    assert "undo artifact" not in text
+    assert "undo file" not in text
+    assert "only undo" not in text
+    assert "a merge or a junk deletion cannot be undone" in text
+    assert "`pseudolife-mcp backup`" in text
+
+
 def test_dream_command_asks_for_no_lesson_fold_the_tools_cannot_do():
     """No tool writes lesson text (lessons are distilled from outcomes, and
     the curation judge may pick a survivor but never author replacement

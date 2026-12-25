@@ -4,8 +4,9 @@ description: Run a judgment session over the Pseudolife memory bank — triage t
 Run a judgment session over the Pseudolife-MCP bank. The pipeline halves
 run themselves — the auto-sweep extracts facts through the configured
 extractor, and a need-based tick applies the deep dream's mechanical half
-(rescore, guarded junk deletes, scope stamping, proposal filing, analyzer
-duplicate filing, the unreachable-orphan sweep, snapshot-first). Since
+(rescore, merges of entities whose names consist of the same words, guarded
+junk deletes, scope stamping, proposal filing, analyzer duplicate filing, and
+the unreachable-orphan sweep where it is turned on). Since
 2026-09-02 the sweep also judges every queue itself (merge second opinion,
 link, junk, store-curation and candidate judges — each mode-gated, see
 `docs/runbooks/deep-dream.md` §0), so what this command meets is the
@@ -24,8 +25,8 @@ tool tier: if your client does not list them, call
      whether the mechanical pass is due. The tick normally handles this;
      if `recommended` is still true (tick disabled, or the daemon just
      restarted), run `memory_dream(action="deep", apply=true)` yourself —
-     the daemon snapshots the graph tables first (`snapshot` in the
-     response is the undo file); a `snapshot_failed` error means nothing
+     the daemon writes a record of the graph tables first (`snapshot` in
+     the response names the file); a `snapshot_failed` error means nothing
      was changed — investigate, don't retry blindly. Otherwise run
      `memory_dream(action="deep")` (dry-run) to fetch the queues with
      evidence snippets.
@@ -37,10 +38,11 @@ tool tier: if your client does not list them, call
      the last one ended. Don't start a dream while one runs: a second
      `run` is refused with `skipped: "dream_in_progress"`.
    - `review_queue` — pending merge / junk / link counts, the age of the
-     oldest pending merge, each judge's mode, and `attention: {needed,
-     reasons}`. When `attention.needed` is true, tell the user the reason
-     before triaging: a judge left in `shadow`/`off`, or one configured
-     but not running, keeps refilling the queue this session clears.
+     oldest of each, each judge's mode, `judge_failures`, and `attention:
+     {needed, reasons}`. When `attention.needed` is true, tell the user the
+     reasons before triaging: a judge left in `shadow`/`off`, one that does
+     not run, or one that keeps failing (`judge_failures` says with what,
+     and what to change) lets the queue this session clears fill up again.
      Its `judge_agreement` block scores every recorded judge vote
      against the human or agent decision that followed (per queue and
      opinion: `voted`, `agree`, `precision`; `agreed_two` and
@@ -76,6 +78,11 @@ tool tier: if your client does not list them, call
      never resurfaces and stops occupying a top-k slot.
    - **Unsure**: leave it — the pair stays visible in the Console's Review
      queue. Do not guess.
+   **Before steps 4 and 5:** a merge or a junk deletion cannot be undone.
+   Nothing reads the snapshot file back; only restoring a backup brings the
+   old state back, and with it everything else as it was then. Accept only
+   what the evidence settles, and before you accept many, ask the user
+   whether to run `pseudolife-mcp backup` first.
 4. Triage the returned `merge_proposals` (near-duplicate entities, mostly from
    the write-time dedup detector). Each carries per-side `display`, `etype`,
    `degree`, `scopes`, and `snippets`; accepting folds `from` into `into` as
@@ -93,9 +100,8 @@ tool tier: if your client does not list them, call
    (postgres vs postgres.py) is exactly why:
    - **Same referent** (naming-layer variants of one thing — file suffixes,
      abbreviations, display drift): `memory_graph_review(action="accept_merge",
-     proposal_id=...)`. The merge applies immediately (the graph snapshot from
-     step 1 is the undo artifact) and is logged to the recent-merges audit as
-     decided_by=agent.
+     proposal_id=...)`. The merge applies immediately, cannot be undone, and is
+     logged to the recent-merges audit as decided_by=agent.
    - **Distinct things**: `memory_graph_review(action="reject_entity",
      proposal_id=...)` AND `memory_graph_review(action="dismiss_pair",
      src=..., dst=...)` so the pair never re-proposes.
@@ -109,14 +115,13 @@ tool tier: if your client does not list them, call
    whose `entities` carry the `id` you need. Judge by the `reason`:
    - **Artifact** (`concat-artifact`, `list-artifact`, `compound-artifact`,
      `bare-number`, `status-word` …): `memory_graph_review(
-     action="accept_junk", proposal_id=...)`. This DELETES the entity — the
-     step-1 snapshot is the only undo.
+     action="accept_junk", proposal_id=...)`. This DELETES the entity for good.
    - **A real thing that merely looks thin** — short, weakly-connected names
      are often legitimate ("Go", "uv"):
      `memory_graph_review(action="reject_entity", proposal_id=...)`.
-   - **Unsure**: leave it pending for the Console's **Review** view. Junk deletion is the
-     one irreversible verdict in this flow — the step-1 snapshot is the
-     only undo (lesson/world forgets below are reversible; see step 6).
+   - **Unsure**: leave it pending for the Console's **Review** view. Merges and
+     junk deletions are the irreversible verdicts in this flow
+     (lesson/world forgets below are reversible; see step 6).
 6. Triage the returned `lesson_duplicates` / `world_duplicates` (cross-key
    near-duplicate slots in the lesson / world stores; listing-only — the
    dream never deletes them). Judge from the per-side values:
