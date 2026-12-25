@@ -20,7 +20,9 @@ swap. Two additional traps make an ad-hoc migration risky:
   partial bank.
 
 `ops/migrate-pg18.ps1` (pwsh 7+, runs on Windows / macOS / Linux) performs
-the full cutover with verification at every step. Do not hand-roll it.
+the full cutover and compares the row counts. Do not hand-roll it. Its last
+step, starting the daemon, fails today: see
+[The daemon does not start](#the-daemon-does-not-start).
 
 ## What the script does
 
@@ -37,8 +39,8 @@ the full cutover with verification at every step. Do not hand-roll it.
    `PSEUDOLIFE_BANK_VOLUME` at it, builds and starts `pseudolife-pg:18`.
 5. **Restore** — replays the cutover dump under `ON_ERROR_STOP`.
 6. **Verify** — table counts must match the quiesced counts **exactly**;
-   `schema_version` and pgvector are checked; the daemon is restarted and
-   health-polled.
+   `schema_version` and the pgvector version are printed. Then the script tries
+   to start the daemon and waits for its `/health`.
 
 ## Run it
 
@@ -56,6 +58,21 @@ curl -s http://127.0.0.1:8765/health   # status ok, db ok
 docker exec pseudolife-mcp-postgres psql -U pseudolife -d pseudolife_memory -t -c "SHOW server_version"
 ```
 
+## The daemon does not start
+
+The script ends with `ABORT: daemon did not report healthy — check its logs; the
+bank itself verified clean.` It asks Compose for the daemon image that
+`ops/docker-compose.yml` names, and nobody publishes that image any more. The
+bank is then on PostgreSQL 18, with its row counts compared. The daemon you had
+is only stopped; start it again:
+
+```bash
+docker start pseudolife-mcp-daemon
+```
+
+Check `/health` as above, then update to the current release with
+`pseudolife-mcp update`.
+
 ## Rollback
 
 At any point after the swap step:
@@ -63,7 +80,7 @@ At any point after the swap step:
 1. Stop the stack.
 2. Restore the previous `PSEUDOLIFE_BANK_VOLUME` in `ops/.env`.
 3. Check out the pre-PG18 compose/Dockerfile.
-4. Run `docker compose up -d`.
+4. Run `docker compose -f ops/docker-compose.yml up -d`.
 
 The PG 16 volume is never modified or deleted by the migration.
 

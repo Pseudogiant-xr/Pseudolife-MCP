@@ -81,14 +81,21 @@ prunes outcome signals and acknowledges its input batch, but extracts no facts, 
 ## Tier 2 — headless auto-sweep
 
 Point the daemon at any OpenAI-compatible endpoint and it dreams on its
-own — no agent, no manual trigger:
+own — no agent, no manual trigger. For the Docker stack, set these in
+`ops/.env` and recreate the daemon
+([the steps](#upgrading-the-extractor--bigger-local-models)):
 
-```powershell
-$env:PSEUDOLIFE_DREAM_BASE_URL = "http://localhost:11434/v1"   # e.g. Ollama
-$env:PSEUDOLIFE_DREAM_MODEL    = "qwen2.5:7b"
-# $env:PSEUDOLIFE_DREAM_API_KEY = "sk-..."           # hosted endpoints (Haiku, OpenRouter, ...)
-# $env:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS = "240"      # raise for a slow CPU / big model (default 240)
-# $env:PSEUDOLIFE_DREAM_MAX_TOKENS      = "2048"     # extractor output budget (default 2048)
+```dotenv
+# e.g. Ollama on this computer. The daemon runs in a container, where
+# localhost is the container and host.docker.internal is this computer.
+PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:11434/v1
+PSEUDOLIFE_DREAM_MODEL=qwen2.5:7b
+# Hosted endpoints (Haiku, OpenRouter, ...):
+# PSEUDOLIFE_DREAM_API_KEY=sk-...
+# Raise for a slow CPU or a big model:
+# PSEUDOLIFE_DREAM_TIMEOUT_SECONDS=480
+# The extractor's output budget:
+# PSEUDOLIFE_DREAM_MAX_TOKENS=2048
 ```
 
 The daemon runs a background sweep every
@@ -668,7 +675,9 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side, and is switchable live in the Console's Extractor panel.
+   force a side. The Console's Extractor panel switches it live once its
+   "Settings source" is `config`; while that is `env`, the default, this
+   variable wins.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -941,8 +950,9 @@ backlog of 8 accumulates.
 
 **Want a fact canonical *now*, mid-session?** Two on-demand paths bypass
 the wait: `memory_fact_set` writes a canonical fact instantly, and
-`memory_dream(action="run")` forces a full consolidation sweep on the spot
-(the `/dream` command wraps it). `memory_search` finds the original prose
+`memory_dream(action="run")` runs one dream now, over at most
+`memory.dream.max_batch` (40) memories; repeat it for a longer backlog (the
+`/dream` command wraps it). `memory_search` finds the original prose
 the entire time regardless.
 
 **Privacy & cost.** Tier 0 is on-box and free. Tier 1 spends the agent
@@ -2032,7 +2042,8 @@ but the server can't borrow *Claude's* judgment mid-call (Claude Code
 doesn't yet expose MCP sampling — see
 [feature request #1785](https://github.com/anthropics/claude-code/issues/1785)),
 so near-duplicate cleanup is surfaced as clusters for Claude to consolidate
-deliberately:
+deliberately. Both tools are in the `full` tier: if the client does not list
+them, call `memory_toolset(action="expand")` first.
 
 ```python
 memory_consolidation_candidates(query="MCP transport choice", top_k=20)

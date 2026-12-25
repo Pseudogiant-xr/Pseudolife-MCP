@@ -42,7 +42,8 @@ The shipped configuration is deliberately conservative:
 - **The Cortex Console is two surfaces, gated differently.** The static SPA
   shell (`/`, `/ui/*`) is open by design — it is code, no data. The data
   endpoints (`/api/*`) sit behind the same bearer token as `/mcp` *when a
-  token is configured*. With no token set the token check passes
+  token is configured*; a browser signed in to the Console passes too, for at
+  most 90 days and 30 without use, except on `/api/coordination/*`. With no token set the token check passes
   unconditionally, and what actually guards `/api` is a loopback
   `Origin`/`Host` check: a non-loopback `Origin` (CSRF) or `Host` (DNS
   rebinding) is rejected. That is a browser-facing guard, not

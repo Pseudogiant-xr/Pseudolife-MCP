@@ -87,7 +87,8 @@ and decisions from before v56 carry no votes and are not scored (see
 [Dreaming](../guide/dreaming.md#deep-dream--full-corpus-graph-consolidation)).
 
 **Turning it all off:** `memory.deep_dream.judges_enabled: false` stops
-every judge stage in one move. The mechanical tick keeps running;
+every judge stage in one move, and with them the ordinary sweep's filing of
+duplicate entities. The mechanical tick keeps running; in a deep apply
 `analyzer_file_duplicates` and `orphan_sweep` have their own switches, and
 `dream.enabled: false` stops the sweep timer but not a manual deep apply.
 
@@ -183,6 +184,10 @@ entry).
 
 ## 1. Preview (no writes)
 
+`memory_dream` and `memory_graph_review` are in the `full` tier: if your client
+does not list them, call `memory_toolset(action="expand")` until it reports
+`full`.
+
 Call `memory_dream(action="deep")` (dry-run by default). Over MCP the
 response is bounded: when the JSON text would exceed ~250 KB, each list is
 cut to its leading 40 items (fewer if still over) and `truncated` maps each
@@ -254,9 +259,8 @@ require a verdict instead. The review-queue proposals (`merge_proposed`,
 ## 3. Step C — settle candidates (this session)
 
 Judge each `candidate` from its `src_snippets`/`dst_snippets` (dispatch
-subagents for large batches — reuse the prompt shape the frozen
-`evals/relation_extraction_bench.py --emit-prompts` printed, before that
-bench was deleted with the other frozen Python evals on 29 November 2026):
+subagents for large batches: give each the pair with its snippets, and ask for
+one of the three answers below):
 
 - **Related** → collect `[{src, relation, dst, similarity, rationale}]` and call
   `memory_graph_review(action="propose", proposals=...)`. The gate
@@ -295,6 +299,10 @@ and the group's other items then move to new ids or close (below):
   plus `dismiss_pair` so the pair never re-proposes.
 - **Unsure** → leave pending; disjoint `scopes` is a strong distinct signal.
 
+**An accept happens whole or not at all.** When accepting a merge or a junk
+entity fails part way, nothing is recorded, the proposal stays pending and you
+can accept it again.
+
 **After any entity fold, list again.** Since 2026-12-11 a fold (an
 accepted merge, the merge judge's accept, the step 2 exact-duplicate merge
 or the Console's manual merge) moves each pending merge and link proposal
@@ -316,8 +324,9 @@ deletion — `would_junk` in the dry run, counted as `junk_proposed` on apply.
 On `apply=true`, a pending junk proposal whose entity carries **no edges
 and at most the one fact slot it was minted from** is auto-deleted
 (`junk_deleted` in the result, recorded as a `dream-auto` decision in
-`merge_decisions`; the pre-apply graph snapshot is the undo, and the node
-simply re-mints on next mention). Accepting a junk proposal also writes a
+`merge_decisions`; the pre-apply graph snapshot records it, but nothing reads a
+snapshot back, so only a backup undoes it. A later mention creates the entity
+again). Accepting a junk proposal also writes a
 durable tombstone in `merge_decisions`: if the same name re-mints and is
 re-flagged, it is auto-deleted with the **degree** half of that guard
 relaxed to the detector's own `junk_max_degree` bar — so an `apply=true`

@@ -1,8 +1,8 @@
-<!-- i18n-sync: v19 -->
+<!-- i18n-sync: v20 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v19 (2026-12-24)
+[README original em inglês](../../README.md) — sincronizado: v20 (2026-12-26)
 
 **Memória de longo prazo persistente para Claude Code, Codex e outros clientes MCP.**
 
@@ -29,8 +29,8 @@ O que você ganha:
   correções viram orientações do tipo "faça"/"evite" exibidas no início
   de cada sessão.
 - **Um console web para observar o raciocínio** — o Cortex Console: fluxo
-  de memória, histórico de fatos, atlas do grafo de conhecimento,
-  episódios de sessão e RAG de documentos.
+  de memória, histórico de fatos, atlas do grafo de conhecimento
+  e episódios de sessão.
 
 ## Início rápido
 
@@ -135,7 +135,7 @@ fluxo em fatos canônicos, relações de grafo e lições procedurais. Onde há
 hooks de sessão instalados — o plugin do Claude Code, o hook do
 `settings.json` do Claude Code gravado pelo instalador ou os hooks
 verificados do Codex —, no início de uma nova sessão um briefing injeta
-aquilo de que a memória não tem certeza, lições de trabalhos anteriores e
+lições de trabalhos anteriores e
 onde você parou (o hook do plugin dá, em vez disso, a uma sessão retomada ou compactada
 um ponteiro mais curto para ele). O instalador não configura esses hooks
 para o Gemini CLI nem para outros agentes MCP, então essas configurações

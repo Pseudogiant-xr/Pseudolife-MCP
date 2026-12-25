@@ -58,8 +58,9 @@ final = fusion_weight * sigmoid(ce_score) + (1 - fusion_weight) * original
 ```
 
 The default `fusion_weight = 0.7` leans on the cross-encoder but
-preserves enough of the bi-encoder signal that recency / source /
-supersession multipliers still nudge order on near-ties. Off by
+preserves enough of the bi-encoder signal that source / supersession
+multipliers (and the recency boost, where you turned it on) still nudge order
+on near-ties. Off by
 default — enable per call with `rerank=True`, or globally via:
 
 ```yaml
@@ -125,9 +126,9 @@ tokenizer keeps underscored identifiers and dotted version strings
 whole, lowercases everything, and filters a tiny stop list.
 
 Since 2026-07-30 the same channel is also *available* for **cortex fact
-retrieval** (`cortex_search`), but ships **opt-in**
-(`memory.bm25.cortex_enabled = false`, or per-call `bm25=True`) — unlike
-the turn pool. The pre-registered A/B that decided this
+retrieval** (the facts that `memory_search` lists first), but ships **opt-in**
+(`memory.bm25.cortex_enabled = false`) — unlike the turn pool. The per-call
+`bm25` argument does not reach the facts. The pre-registered A/B that decided this
 (`evals/results/bm25-ab-confirmation.json`, `_s` haystacks, reproducible
 server, rag arm as byte-identical control): the fusion changed 56/78
 served fact contexts yet moved **nothing end to end** — cortex accuracy
@@ -157,9 +158,10 @@ memory:
     min_score: 0.1  # floor on normalised BM25 (drops noise)
 ```
 
-No external service or stored index: the scorer is built into the daemon. Cost is
-one O(N tokens) index rebuild per query, ≈ 20-50ms on a 40K-entry bank (a
-figure from the retired Python engine, not re-measured on the Rust daemon).
+No external service or stored index: the scorer is built into the daemon. It
+splits a note into words once, when a search first needs them, and keeps them
+in memory with the note while it runs; each query then counts over the notes it
+may return.
 
 `memory_search(..., bm25=True, explain=True)` records per-hit `raw_bm25`,
 `normalized`, and any BM25-only injections under `trace.bm25`.
@@ -252,7 +254,9 @@ the trace's `tiers` list reports `entry_count` (entries in the band),
 `filtered_out: true` with every entry excluded. An `eligible_count` of 0
 means the filters, not the ranking, removed the entry you expected.
 
-Also useful for state-probe queries where recency bias is unwelcome:
+The recency boost is off by default (`memory.recency_boost_enabled`), and the
+default bank with its single band has none. Where you turned it on, a
+state-probe query can go without it:
 
 ```python
 memory_search("current Python version", disable_recency_boost=True)
@@ -269,8 +273,8 @@ for both kill switches.
 
 The cortex's canonical facts are joined to a typed entity graph. Edges use
 a **closed relation vocabulary** — builtins `depends-on`*, `part-of`*,
-`runs-on`↔`hosts`, `uses`, `configures`, `stores-data-in`, `related-to`
-(* = transitive) — so a weak model can't fragment the graph with
+`runs-on`↔`hosts`, `uses`, `configures`, `stores-data-in`, `implements`,
+`prefers`, `avoids`, `related-to` (* = transitive) — so a weak model can't fragment the graph with
 `depends_on`/`dependsOn` variants: common forms normalize automatically,
 true unknowns are rejected *with suggestions*. Soft type hints warn but
 never reject.
@@ -496,6 +500,7 @@ graph had no starting point. In that case fall back to `memory_search`.
 
 **Driver config.** By default `memory_recall` uses the **mechanical** seed
 driver (token-intersection heuristic — no LLM call, deterministic, fast).
-Set `PSEUDOLIFE_RECALL_DRIVER=llm` to use the dream endpoint for seed
-resolution (better recall on ambiguous entity names; requires the dream
-extractor to be configured).
+Set `memory.recall.driver: llm` in the daemon's `config.yaml` to use the dream
+endpoint for seed resolution (better recall on ambiguous entity names; requires
+the dream extractor to be configured). The variable `PSEUDOLIFE_RECALL_DRIVER`
+wins over it, but the Compose files do not pass it to the container.
