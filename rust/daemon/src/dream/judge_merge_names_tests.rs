@@ -13,9 +13,10 @@ use super::*;
 
 async fn apply(app: &crate::http::App) -> Map<String, Value> {
     let ready = app.service.ensure_init().await.unwrap();
-    let out = crate::dream::deep::deep_dream(&app.service, &ready, true, false)
+    let out = crate::dream::deep::deep(&app.service, &ready, true, false)
         .await
         .unwrap();
+    let out = out.as_object().unwrap().clone();
     assert_eq!(out.get("applied"), Some(&json!(true)), "{out:?}");
     out
 }
@@ -114,7 +115,7 @@ async fn names_that_differ_stay_two_entities_and_are_queued_once() {
         let id = linked(c, name).await;
         all.push((name, id, neighbours(c, id).await));
     }
-    let dry = crate::dream::deep::deep_dream(&app.service, &ready, false, false)
+    let dry = crate::dream::deep::deep(&app.service, &ready, false, false)
         .await
         .unwrap();
     assert_eq!(dry["would_merge"], json!([]));

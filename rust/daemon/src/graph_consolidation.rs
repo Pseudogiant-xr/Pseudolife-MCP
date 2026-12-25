@@ -227,7 +227,8 @@ pub(crate) struct Duplicates {
 /// them on its own (`judge.rs` `merge_accept_refusal`).
 pub(crate) const SAME_WORDS: &str = "same-words";
 /// The same words under different names.
-const DIFFERENT_NAMES: &str = "same-words: the names differ in a sign, a letter or the word order";
+const DIFFERENT_NAMES: &str =
+    "same-words: the names differ in a sign, a quotation mark, a letter or the word order";
 /// One name, kept from folding by a verdict on it.
 const HELD_NAME: &str = "same-words: one name in two spellings, but somebody told two spellings \
      of it, or names these two went by, apart; accepting may join them";

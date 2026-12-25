@@ -216,6 +216,8 @@ mod tests {
                 "'90s Fence Panel 6'",
             ],
             &["the 'PR 12' merge", "the PR 12 merge"],
+            // The last mark may be a unit; the documents name this exception.
+            &["release 0.32.0", "'release 0.32.0'"],
             &["1.2", "12", "'1' '2'", "\"1\"\"2\""],
             &["1' 2", "1'\"2\"", "1 2"],
             &["12 \"1\"\"2\"", "\"1\"\"2\" 12"],

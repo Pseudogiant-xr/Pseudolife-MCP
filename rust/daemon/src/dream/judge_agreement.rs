@@ -1103,6 +1103,32 @@ mod tests {
         (r#""1.5KB2""#, r#"["1.5"]"#),
     ];
 
+    /// Two agreeing accepts count as what automatic mode would have applied,
+    /// but not on a row its accept path refuses for the reason it was filed.
+    #[test]
+    fn a_refused_filing_reason_is_no_automatic_accept() {
+        for (reason, counted) in [
+            ("write-dedup: 'Alpha' ~ 'Alpha Beta'", 1),
+            ("analyzer-duplicate: jaccard 1.0", 0),
+            ("same-words: the names differ", 0),
+        ] {
+            let vote = |model: &str| {
+                json!({"verdict": "accept", "confidence": 0.9, "model": model,
+                       "served_model": model})
+            };
+            let row = json!({"status": "accepted", "decided_by": "human",
+                             "decided_at": 1.0, "entity_display": "Alpha",
+                             "into_display": "Alpha Beta", "reason": reason,
+                             "votes": {"judge": vote("a"), "judge2": vote("b")}});
+            let got = compute_judge_agreement(&[row], &[], 0.6, 0.7, 0.7, 90.0);
+            assert_eq!(
+                got["merge"]["agreed_two"]["accept"]["n"],
+                json!(counted),
+                "{reason}: {got}"
+            );
+        }
+    }
+
     #[test]
     fn variant_tokens_match_python() {
         for (name, expected) in VARIANTS {

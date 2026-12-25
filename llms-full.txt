@@ -6505,13 +6505,16 @@ on (the default), an apply merges two entities by itself only when they have
 the same name in two spellings: letter case, quotation marks around the
 whole name, and which single separator joins two words (white space or one of
 `- _ / . :`) make no difference. `release 0.32.0` and `"Release-0.32.0"`
-merge. Every other sign, every letter of every script, the word order and a
+merge. Single quotation marks count when the name ends in a digit, because
+the last one may be a unit (`'90s panel 6'`). Every other sign, every letter of every script, the word order and a
 separator between two digits count, so `C` and `C++`, `Müller GmbH` and
 `Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
 but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
 queue with the reason `same-words`, unless a merge veto refuses the pair (two
 different versions, for example): those just stay two entities. The merge judge
-never accepts a `same-words` pair on its own. A pair that was dismissed or
+does not accept a `same-words` row on its own. A pair that was already queued
+for another reason (`write-dedup`, for example) keeps that reason, and in
+`judge_mode: auto` two judges can accept it like any other. A pair that was dismissed or
 rejected is never merged this way. A merge deletes one of the two entities;
 only a backup brings it back.
 
