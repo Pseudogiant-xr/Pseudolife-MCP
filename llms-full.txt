@@ -6383,7 +6383,8 @@ Step C drains. It carries:
   reply that was not only JSON; for anything else it points to the daemon
   log. The error's full text is only in the daemon log. A second or third
   opinion that fails counts for its judge, and `last_error` says which. A
-  sweep without an error clears it, and so does a daemon restart;
+  sweep without an error clears it, and so does a daemon restart. While
+  dreaming is switched off it is empty, because no judge runs;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
   whose judge applies verdicts and has been through what is late;
