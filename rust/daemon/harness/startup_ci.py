@@ -63,6 +63,12 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # A full band drops a note only with the commit that saves the next one.
+    "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
+    "store::save_tests::a_save_that_fails_keeps_the_older_note",
+    "store::save_tests::a_drop_that_was_committed_is_counted_once",
+    "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
