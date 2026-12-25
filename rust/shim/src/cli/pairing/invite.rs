@@ -583,7 +583,10 @@ pub(super) async fn run(arguments: &[String]) -> Result<u8, Refusal> {
             return transport::run(&args, &mut report, port).await;
         }
         if let Some(bank) = crate::cli::retired::find_lite_bank(None) {
-            return Ok(report.fail(EXIT_REFUSED, &crate::cli::retired::lite_bank_refusal(&bank)));
+            return Ok(report.fail(
+                EXIT_REFUSED,
+                &crate::cli::retired::found_lite_refusal(&bank, "invite"),
+            ));
         }
         return Ok(report.fail(EXIT_REFUSED, "no database found: set PSEUDOLIFE_MCP_DATABASE_URL, or run this on the daemon's host (a Docker install runs it in the daemon container)"));
     };
