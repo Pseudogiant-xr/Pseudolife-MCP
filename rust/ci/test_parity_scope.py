@@ -452,7 +452,7 @@ def test_runtime_hook_trust_dependencies_select_doctor(path, doctor):
 
 
 @pytest.mark.parametrize("entry, user", [("hook_json.rs", "episode.rs"), ("lease", "board_audit"),
-                                         ("pairing", "pyjson.rs"), ("doorbell_files.rs", "doorbell_seen.rs")])
+                                         ("pairing", "console"), ("doorbell_files.rs", "doorbell_seen.rs")])
 def test_the_import_scan_sees_the_shared_helpers(entry, user):
     # The near misses the map leaves out: the scan must find their users.
     assert user in {entry_of(path) for path in users(entry)}

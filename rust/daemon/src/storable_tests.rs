@@ -207,8 +207,8 @@ fn world_fact<'a>(entity: &'a str, value: &'a str) -> crate::world_tools::WorldW
 
 macro_rules! bank {
     ($bank:ident) => {
-        let Some(dsn) = test_dsn() else { return };
-        let Some(model) = fixture_model() else { return };
+        let dsn = test_dsn();
+        let model = fixture_model();
         let _guard = DB.lock().await;
         let _flag = crate::txn::tests::TESTS.lock().await;
         let $bank = Bank::open(&dsn, &model).await;
@@ -218,6 +218,7 @@ macro_rules! bank {
 /// For each text that cannot be stored the caller is told the field, the
 /// value before it stays, and the next fact is saved.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_fact_that_cannot_be_stored_is_refused_with_its_field() {
     bank!(bank);
     let long = random_text(3000);
@@ -261,6 +262,7 @@ async fn db_a_fact_that_cannot_be_stored_is_refused_with_its_field() {
 /// The same for a list item. PostgreSQL has two errors for "too long"; the
 /// one for the longest texts names no index.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_list_item_that_cannot_be_stored_is_refused_with_its_field() {
     bank!(bank);
     bank.add("server", "first").await;
@@ -284,6 +286,7 @@ async fn db_a_list_item_that_cannot_be_stored_is_refused_with_its_field() {
 /// The 101st item is stored nowhere but in the history log, which cannot
 /// hold it either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_full_list_refuses_an_item_that_cannot_be_logged() {
     bank!(bank);
     // Written at once: one save each would rewrite the whole list every time.
@@ -325,6 +328,7 @@ async fn db_a_full_list_refuses_an_item_that_cannot_be_logged() {
 /// value is too long for one, the answer is about it and not about the item
 /// that was sent. An add that parks beside it turns nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_single_value_too_long_for_a_list_stays_as_it_is() {
     bank!(bank);
     let long = random_text(3500);
@@ -348,6 +352,7 @@ async fn db_a_single_value_too_long_for_a_list_stays_as_it_is() {
 /// a value of a higher tier or beside a list others built, is parked: a
 /// parked text has no length limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_long_item_that_only_parks_is_parked() {
     bank!(bank);
     let long = random_text(3000);
@@ -375,6 +380,7 @@ async fn db_a_long_item_that_only_parks_is_parked() {
 
 /// The same for a world fact and each text it carries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_world_fact_that_cannot_be_stored_is_refused_with_its_field() {
     bank!(bank);
     let long = random_text(3000);
@@ -406,6 +412,7 @@ async fn db_a_world_fact_that_cannot_be_stored_is_refused_with_its_field() {
 /// A confidence too large for its column is refused; one too small for it
 /// is stored as the 0 it is there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_confidence_is_stored_as_its_column_holds_it() {
     bank!(bank);
     let advice = "confidence 1e300 is out of range: use 0 to 1.";
@@ -432,6 +439,7 @@ async fn db_a_confidence_is_stored_as_its_column_holds_it() {
 /// What stays accepted: an item of 3 KB of prose, a long value, the typed
 /// characters of the escape, other control characters, an emoji.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_text_postgresql_can_store_is_stored() {
     bank!(bank);
     let item = prose(3000);
@@ -462,6 +470,7 @@ async fn db_text_postgresql_can_store_is_stored() {
 /// A long name that cannot be tried, because the connection is gone: the
 /// call fails and nothing changes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_long_name_is_not_written_untried() {
     bank!(bank);
     bank.set("server", "old").await;
@@ -486,6 +495,7 @@ async fn db_a_long_name_is_not_written_untried() {
 /// Another writer replaces the value, and then a forget removes it, between
 /// the check of a long name and its write: the write lands on what it finds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_checked_write_lands_on_what_it_finds() {
     bank!(bank);
     let name = prose(2900);
@@ -535,6 +545,7 @@ async fn db_a_checked_write_lands_on_what_it_finds() {
 /// over these names that is not in the list below needs a look at
 /// `storable.rs`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_names_that_pass_the_trial_fit_every_index() {
     bank!(bank);
     let side = &bank.shadow.side;

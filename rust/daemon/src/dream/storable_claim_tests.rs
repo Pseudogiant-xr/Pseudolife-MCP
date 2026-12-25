@@ -322,9 +322,7 @@ async fn a_refused_promotion_is_answered_as_no_promotion() {
     let f = Fixture::new(json!({"claims": []}), json!({"lessons": []})).await;
     let mut cfg = f.svc.config.memory.clone();
     cfg.cortex_auto_promote = true;
-    let store = async |text: &str, source: &str, threshold: f64| {
-        let mut cfg = cfg.clone();
-        cfg.surprise_threshold = threshold;
+    let store = async |text: &str, source: &str| {
         let mut args = Map::new();
         args.insert("text".into(), json!(text));
         args.insert("source".into(), json!(source));
@@ -332,12 +330,12 @@ async fn a_refused_promotion_is_answered_as_no_promotion() {
             .await
             .unwrap()
     };
-    // Nothing is surprising enough, so no note is stored: only the fact is
-    // tried, and its source cannot be.
-    let out = store("my editor is neovim", "to\0ol", 2.0).await;
-    assert_eq!(out["reason"], json!("below_surprise_threshold"), "{out}");
+    // The note is stored; the entity its fact would have is too long.
+    let long = format!("{} server is neovim", random_text());
+    let out = store(&long, "tool").await;
+    assert_eq!(out["stored"], json!(true), "{out}");
     assert_eq!(out["cortex_promoted"], json!(0), "{out}");
-    let next = store("my editor is neovim", "tool", 0.0).await;
+    let next = store("my editor is neovim", "tool").await;
     assert_eq!(next["cortex_promoted"], json!(1), "{next}");
     f.next_fact_is_saved().await;
     assert_eq!(f.facts().await.len(), 2);

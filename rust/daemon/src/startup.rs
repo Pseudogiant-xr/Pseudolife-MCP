@@ -516,10 +516,9 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_cases.py with a disposable PostgreSQL bank"]
     async fn db_startup_inputs_dump() {
-        let Ok(dsn) = std::env::var("PL_PGS_STARTUP_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::STARTUP.dsn();
         let config = crate::config::load(&std::path::PathBuf::from(
             std::env::var("PL_PGS_CONFIG").unwrap(),
         ))

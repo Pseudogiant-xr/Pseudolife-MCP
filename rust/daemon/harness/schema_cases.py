@@ -36,6 +36,11 @@ from rust.harness_support.database_guard import assert_disposable_database
 
 pg = pgdisposable.Slice.from_env("pgs")
 GOLDEN_FILE = HERE / "goldens" / "schema-startup.json"
+# The ignored test this script opens each bank with.
+RUST_TEST = "storage::tests::db_open_once_for_state_compare"
+# The one test_schema_executor.py runs, which this script calls. Named here,
+# because only tests may import a test file.
+EXECUTOR_TEST = "storage::tests::db_ensure_schema_once_for_state_compare"
 
 
 def golden_state(state):
@@ -76,7 +81,7 @@ def rust_open(binary, dsn, refusal=None):
     env.pop("PL_SCHEMA_EXPECT_REFUSAL", None)
     if refusal:
         env["PL_SCHEMA_EXPECT_REFUSAL"] = refusal
-    r = subprocess.run([str(binary), "storage::tests::db_open_once_for_state_compare", "--exact", "--nocapture"],
+    r = subprocess.run([str(binary), "--ignored", "--exact", RUST_TEST, "--nocapture"],
                        env=env, capture_output=True, text=True, timeout=60)
     if r.returncode:
         raise RuntimeError(f"Rust storage cell exit {r.returncode}: {r.stdout[-1500:]} {r.stderr[-1500:]}")

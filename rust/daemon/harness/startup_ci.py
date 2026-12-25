@@ -6,9 +6,8 @@ builds the native daemon test executable, and checks startup goldens and mutants
 It does not provision PostgreSQL; part 2 builds the small embedding fixture
 models the clock retry and the shadow tests load. CI splits the cells
 over two shards with --part (startup_cases.part_cases): part 1 runs only its
-cases; part 2 runs the rest with the mutants, the clock retry, the writer guard,
-the read-only shadow's incremental-refresh database tests and, on Linux, the
-database tests of database_tests.py.
+cases; part 2 runs the rest with the mutants, the clock retry, the writer guard
+and the read-only shadow's incremental-refresh database tests.
 """
 from __future__ import annotations
 
@@ -24,8 +23,7 @@ import sys
 import tempfile
 import time
 
-import database_tests
-from schema_ci import CLIENT, PACKAGE, build_command, test_artifact
+from schema_ci import build_command, test_artifact
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -33,9 +31,8 @@ REPO = HERE.parents[2]
 PLATFORM = sys.platform
 # The read-only shadow's incremental-refresh database tests: the store
 # level (rust/daemon/src/shadow_tests.rs) and through Service::init
-# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. With
-# PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
-# instead of skipping, and the run must still report this many passed.
+# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
+# inputs are missing panics, and the run must report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
                      "service::shadow_refresh_tests::storable::db_")
 SHADOW_DB_TESTS = 35
@@ -44,6 +41,9 @@ SHADOW_DB_TESTS = 35
 # opens its own session; 600 s bounds a hang while leaving the part-2
 # step (26 minutes, about 13 used by the cells) its margin.
 SHADOW_TIMEOUT_S = 600
+# The writer guard's own two tests.
+WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
+HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
 BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
@@ -63,6 +63,12 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # A full band drops a note only with the commit that saves the next one.
+    "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
+    "store::save_tests::a_save_that_fails_keeps_the_older_note",
+    "store::save_tests::a_drop_that_was_committed_is_counted_once",
+    "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
@@ -248,11 +254,10 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     dsn = pg.create(name)
     try:
         with tempfile.TemporaryDirectory(prefix="pl-pgs-shadow-") as scratch:
-            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, PL_SHADOW_REFRESH_REQUIRED="1",
-                         **shadow_fixture(Path(scratch)))
+            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, **shadow_fixture(Path(scratch)))
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             try:
-                run = subprocess.run([str(binary), *SHADOW_DB_FILTERS, "--test-threads=1"],
+                run = subprocess.run([str(binary), "--ignored", *SHADOW_DB_FILTERS, "--test-threads=1"],
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
@@ -295,17 +300,14 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
     return result
 
 
-def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
+def writer_guard(binary: Path, env: dict, output: Path) -> int:
     """A canceled writer cannot absorb the next hydration stamp writes."""
     sys.path.insert(0, str(REPO))
     os.environ["PL_HARNESS_SLICE"] = "pgs"
     import pgdisposable as pg
     if pg.SLICE != "pgs":
         raise ValueError("writer guard requires the pgs fixture slice")
-    # First, because a check below that times out ends this function, while a
-    # group of these that fails or times out does not. Only the chmod before
-    # their first group can still raise.
-    result = database_tests.run_all(binary, client, env, pg) if PLATFORM == "linux" else {}
+    result = {}
     for variant in ("control", "mutant"):
         name = pg.name(pg.PREFIX + str(time.time_ns()))
         dsn = pg.create(name)
@@ -314,8 +316,7 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             if variant == "mutant":
                 child["PSEUDOLIFE_DAEMON_MUTANT"] = "startup-skip-writer-guard"
-            run = subprocess.run([str(binary), "--exact",
-                "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction", "--nocapture"],
+            run = subprocess.run([str(binary), "--ignored", "--exact", WRITER_GUARD_TEST, "--nocapture"],
                 cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
             accepted = (run.returncode == 0 and "1 passed" in run.stdout if variant == "control" else
                         run.returncode != 0 and "seating inherited the abandoned transaction" in run.stderr
@@ -328,8 +329,7 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
     try:
         child = dict(env, PL_PGS_MUTATION_DSN=dsn, PL_PGS_CASE="zero-timestamp-seating")
         child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-        run = subprocess.run([str(binary), "--exact",
-            "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps", "--nocapture"],
+        run = subprocess.run([str(binary), "--ignored", "--exact", HYDRATION_TEST, "--nocapture"],
             cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
         accepted = run.returncode == 0 and "1 passed" in run.stdout
         result["hydration_rows"] = {"exit_code": run.returncode, "accepted": accepted}
@@ -405,26 +405,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.no_build:
             binary = args.rust_test_bin.resolve()
-            client = binary.with_name(database_tests.CLIENT_TEST_BIN)
         else:
-            built = []
-            # The client's executable serves part 2's Linux database tests only.
-            runs_client = PLATFORM == "linux" and args.part != 1 and not args.record_candidate
-            for package in (PACKAGE, CLIENT) if runs_client else (PACKAGE,):
-                build = subprocess.run(build_command(package), cwd=REPO / "rust", env=env,
-                                       stdout=subprocess.PIPE, text=True, encoding="utf-8")
-                if build.returncode:
-                    for line in build.stdout.splitlines():
-                        try:
-                            message = json.loads(line)
-                        except ValueError:
-                            continue
-                        rendered = message.get("message", {}).get("rendered")
-                        if rendered:
-                            print(rendered, end="", file=sys.stderr)
-                    return build.returncode
-                built.append(test_artifact(build.stdout, package))
-            binary, client = built[0], built[-1]
+            build = subprocess.run(build_command(), cwd=REPO / "rust", env=env,
+                                   stdout=subprocess.PIPE, text=True, encoding="utf-8")
+            if build.returncode:
+                for line in build.stdout.splitlines():
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    rendered = message.get("message", {}).get("rendered")
+                    if rendered:
+                        print(rendered, end="", file=sys.stderr)
+                return build.returncode
+            binary = test_artifact(build.stdout)
         if not binary.is_file():
             raise ValueError("daemon test executable does not exist")
 
@@ -455,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         retry_flags = ["--check-goldens", "--mutants"]
         clock_retry = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)],
                                      cwd=REPO, env=env).returncode
-        guard = writer_guard(binary, client, env,
+        guard = writer_guard(binary, env,
                              args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
         return startup or clock_retry or guard
     except ValueError as error:

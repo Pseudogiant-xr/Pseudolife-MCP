@@ -40,42 +40,9 @@ fn points(value: &OsStr) -> Vec<u32> {
     points
 }
 
+/// Python's `repr()` of an argument, which may hold bytes that are not text.
 pub fn python_repr(value: &OsStr) -> String {
-    use pseudolife_stdio::board::{claims, liveness};
-    let points = points(value);
-    let quote = if points.contains(&0x27) && !points.contains(&0x22) {
-        '"'
-    } else {
-        '\''
-    };
-    let mut output = String::from(quote);
-    for point in points {
-        let character = char::from_u32(point);
-        match character {
-            Some(c) if c == quote || c == '\\' => {
-                output.push('\\');
-                output.push(c);
-            }
-            Some('\t') => output.push_str("\\t"),
-            Some('\n') => output.push_str("\\n"),
-            Some('\r') => output.push_str("\\r"),
-            Some(c) if !claims::forbidden(c) && (c == ' ' || !liveness::whitespace(c)) => {
-                output.push(c)
-            }
-            _ => {
-                use std::fmt::Write;
-                if point <= 0xff {
-                    write!(output, "\\x{point:02x}").unwrap();
-                } else if point <= 0xffff {
-                    write!(output, "\\u{point:04x}").unwrap();
-                } else {
-                    write!(output, "\\U{point:08x}").unwrap();
-                }
-            }
-        }
-    }
-    output.push(quote);
-    output
+    pseudolife_shared::py_repr::repr_points(points(value).into_iter())
 }
 
 #[cfg(test)]
