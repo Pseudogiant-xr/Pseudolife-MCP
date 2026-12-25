@@ -14,7 +14,8 @@ SUBJECT = "pkg:docker/ghcr.io/owner/pseudolife-daemon-rust@1.2.3?platform=linux%
 OTHER = "sha256:" + "0" * 64
 
 
-def oci_archive(path, subject=SUBJECT, attested=None, predicate="https://slsa.dev/provenance/v1", attestation=True):
+def oci_archive(path, subject=SUBJECT, attested=None, linked=None, predicate="https://slsa.dev/provenance/v1",
+                attestation=True):
     """An OCI archive as BuildKit exports it; returns the digest of its index."""
     blobs = {}
 
@@ -33,7 +34,7 @@ def oci_archive(path, subject=SUBJECT, attested=None, predicate="https://slsa.de
             "digest": add({"layers": [{"digest": statement,
                                        "annotations": {"in-toto.io/predicate-type": predicate}}]}),
             "annotations": {"vnd.docker.reference.type": "attestation-manifest",
-                            "vnd.docker.reference.digest": image}})
+                            "vnd.docker.reference.digest": linked or image}})
     index = add({"manifests": manifests})
     with tarfile.open(path, "w") as stream:
         for digest, data in blobs.items():
@@ -113,9 +114,13 @@ def test_an_archive_that_leads_with_another_image_is_refused(run, capsys, comman
     {"subject": SUBJECT.replace("@1.2.3", "@1.2.4")},
     {"subject": SUBJECT.replace("ghcr.io/owner", "ghcr.io/other")},
     {"attested": OTHER},
+    # The statement names the image, but is attached to another one.
+    {"linked": OTHER},
+    {"attested": OTHER, "linked": OTHER},
     {"predicate": "https://spdx.dev/Document"},
     {"attestation": False},
-], ids=["no-subject", "another-version", "another-repository", "another-digest", "not-provenance", "no-attestation"])
+], ids=["no-subject", "another-version", "another-repository", "another-digest", "linked-to-another",
+        "about-another", "not-provenance", "no-attestation"])
 def test_an_image_its_provenance_does_not_name_is_refused(run, capsys, command, contents):
     code, output, skopeo, _ = run(command, **contents)
     assert (code, output) == (1, None)
@@ -126,6 +131,17 @@ def test_an_image_its_provenance_does_not_name_is_refused(run, capsys, command, 
                          ids=["tag-names-another", "copy-fails"])
 def test_a_push_that_changed_or_lost_the_image_records_no_digest(run, fault):
     assert run(**fault)[:2] == (1, None)
+
+
+@pytest.mark.parametrize("command", ["check", "push"])
+@pytest.mark.parametrize("missing", ["--archive", "--digest", "--image"])
+def test_an_incomplete_command_is_refused(command, missing, monkeypatch):
+    monkeypatch.setattr(release_image.subprocess, "run", lambda *args, **kwargs: pytest.fail("ran skopeo"))
+    arguments = {"--archive": "image.tar", "--digest": OTHER, "--image": IMAGE}
+    del arguments[missing]
+    with pytest.raises(SystemExit) as refused:
+        release_image.main([command, *(word for pair in arguments.items() for word in pair)])
+    assert refused.value.code == 2
 
 
 def test_the_check_before_the_approval_pushes_nothing(run):
