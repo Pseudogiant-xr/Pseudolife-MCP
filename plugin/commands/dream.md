@@ -4,7 +4,8 @@ description: Run a judgment session over the Pseudolife memory bank — triage t
 Run a judgment session over the Pseudolife-MCP bank. The pipeline halves
 run themselves — the auto-sweep extracts facts through the configured
 extractor, and a need-based tick applies the deep dream's mechanical half
-(rescore, merges of entities whose names consist of the same words, guarded
+(rescore, merges of entities whose names have the same words, compared by the
+letters a-z and digits alone, guarded
 junk deletes, scope stamping, proposal filing, analyzer duplicate filing, and
 the unreachable-orphan sweep where it is turned on). Since
 2026-09-02 the sweep also judges every queue itself (merge second opinion,
@@ -20,13 +21,23 @@ tool tier: if your client does not list them, call
 `memory_toolset(action="expand")` (one tier per call) until it reports
 `current: "full"`, then rediscover tools.
 
+**Before you apply or accept anything:** a merge or a junk deletion cannot be
+undone, and that includes those that `apply=true` in step 1 makes by itself.
+Nothing reads the snapshot file back; only restoring a backup brings the old
+state back, and with it everything else as it was then. So before the first
+`apply=true` or accept, ask the user whether to make a backup first. It is made
+where the daemon runs (`pseudolife-mcp backup` on the Docker host; a computer
+that only uses the bank does not reach it), and it counts only when it names a
+finished database dump. A dry run and the triage need no backup. If nobody can
+answer, accept only what the evidence settles beyond doubt.
+
 1. Call `memory_dream(action="status")` and read four things:
    - `deep_dream` — `{recommended, reason, new_entities, days_since}`:
      whether the mechanical pass is due. The tick normally handles this;
      if `recommended` is still true (tick disabled, or the daemon just
-     restarted), run `memory_dream(action="deep", apply=true)` yourself —
-     the daemon writes a record of the graph tables first (`snapshot` in
-     the response names the file); a `snapshot_failed` error means nothing
+     restarted), run `memory_dream(action="deep", apply=true)` yourself, after
+     the question above: the daemon writes a record of the graph tables
+     first (`snapshot` in the response names the file); a `snapshot_failed` error means nothing
      was changed — investigate, don't retry blindly. Otherwise run
      `memory_dream(action="deep")` (dry-run) to fetch the queues with
      evidence snippets.
@@ -41,8 +52,8 @@ tool tier: if your client does not list them, call
      oldest of each, each judge's mode, `judge_failures`, and `attention:
      {needed, reasons}`. When `attention.needed` is true, tell the user the
      reasons before triaging: a judge left in `shadow`/`off`, one that does
-     not run, or one that keeps failing (`judge_failures` says with what,
-     and what to change) lets the queue this session clears fill up again.
+     not run, or one that keeps failing (`judge_failures` says with what and,
+     for a refused reply, what to change) lets the queue this session clears fill up again.
      Its `judge_agreement` block scores every recorded judge vote
      against the human or agent decision that followed (per queue and
      opinion: `voted`, `agree`, `precision`; `agreed_two` and
@@ -78,11 +89,6 @@ tool tier: if your client does not list them, call
      never resurfaces and stops occupying a top-k slot.
    - **Unsure**: leave it — the pair stays visible in the Console's Review
      queue. Do not guess.
-   **Before steps 4 and 5:** a merge or a junk deletion cannot be undone.
-   Nothing reads the snapshot file back; only restoring a backup brings the
-   old state back, and with it everything else as it was then. Accept only
-   what the evidence settles, and before you accept many, ask the user
-   whether to run `pseudolife-mcp backup` first.
 4. Triage the returned `merge_proposals` (near-duplicate entities, mostly from
    the write-time dedup detector). Each carries per-side `display`, `etype`,
    `degree`, `scopes`, and `snippets`; accepting folds `from` into `into` as
@@ -120,8 +126,9 @@ tool tier: if your client does not list them, call
      are often legitimate ("Go", "uv"):
      `memory_graph_review(action="reject_entity", proposal_id=...)`.
    - **Unsure**: leave it pending for the Console's **Review** view. Merges and
-     junk deletions are the irreversible verdicts in this flow
-     (lesson/world forgets below are reversible; see step 6).
+     junk deletions remove data for good. A dismissed pair loses no data,
+     but no tool takes the dismissal back (lesson/world forgets below are
+     reversible; see step 6).
 6. Triage the returned `lesson_duplicates` / `world_duplicates` (cross-key
    near-duplicate slots in the lesson / world stores; listing-only — the
    dream never deletes them). Judge from the per-side values:
@@ -153,5 +160,6 @@ tool tier: if your client does not list them, call
    under "Merge decisions" in the Review view's "Recent decisions" panel,
    beside the accept-rate stat),
    junk entities deleted or kept, lesson/world pairs settled, contested
-   facts if step 2 ran, and the snapshot filename. Link proposals still
-   need a human verdict (`accept_link` / `reject_link` or the Review view).
+   facts if step 2 ran, the snapshot filename (a record, not an undo), and
+   the backup if one was made. Link proposals still need a human verdict
+   (`accept_link` / `reject_link` or the Review view).

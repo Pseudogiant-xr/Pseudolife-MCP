@@ -527,11 +527,12 @@ def test_dream_command_names_no_undo_but_a_backup():
     """Nothing in the daemon reads a graph snapshot back, so an agent that
     takes it for an undo accepts merges and deletions too easily."""
     text = " ".join(_read("plugin/commands/dream.md").split())
-    assert "undo artifact" not in text
-    assert "undo file" not in text
-    assert "only undo" not in text
-    assert "a merge or a junk deletion cannot be undone" in text
-    assert "`pseudolife-mcp backup`" in text
+    for claim in ("response is the undo file", "is the undo artifact",
+                  "step-1 snapshot is the only undo"):
+        assert claim not in text
+    # The warning stands before the first call that can merge or delete.
+    warning = text.index("a merge or a junk deletion cannot be undone")
+    assert "`pseudolife-mcp backup`" in text[warning:text.index("1. Call")]
 
 
 def test_dream_command_asks_for_no_lesson_fold_the_tools_cannot_do():
