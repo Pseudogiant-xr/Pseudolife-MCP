@@ -8,11 +8,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "",
    "window": [
-    1793601878.8151948,
-    1793601879.4086277
+    1798156392.8154814,
+    1798156393.413767
    ],
    "requests": [
     {
@@ -28,18 +28,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f49831c1e35d78ec2e6a5d3fabfb03000ceae25b742da5af499890b8f2c14971\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c4d395e3b209eebcc4bd678a1a219b1ef43a4a26611eb00288b36bf4362e8b96\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer TdWjf07yyYAFubsfgoyP9SofVhCRN1vmxf64GQxFWow"
+      "authorization": "Bearer IRLiqrMDDNZbkeoZk0B3uld8PfCqkJqvtW1Q9_9lSR8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -47,13 +47,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:VGRXamYwN3l5WUFGdWJzZmdveVA5U29mVmhDUk4xdm14ZjY0R1F4Rldvdw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:SVJMaXFyTURETlpia2VvWmswQjN1bGQ4UGZDcWtKcXZ0VzFROV85bFNSOA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -61,11 +65,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601880.3223732,
-    1793601880.8855104
+    1798156394.3668952,
+    1798156394.4634678
    ],
    "requests": [
     {
@@ -81,18 +85,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0b69f54ebfcb68eb07290bfac428390fa1504f8bef47a592dc1568473cc3cccf\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"92c84e509b1a3630f395a87315612f1fef36aa23c973dac7fb9558c1731313e9\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer byNR9uerRlm5MTa_8K4nZF7luda-BRBiFYwaUe12p58"
+      "authorization": "Bearer V6pXfQkIwwUqUlvVQ9Xnqd-3pU-t8oFZTNY2O63XoNA"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -100,13 +104,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:YnlOUjl1ZXJSbG01TVRhXzhLNG5aRjdsdWRhLUJSQmlGWXdhVWUxMnA1OA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:VjZwWGZRa0l3d1VxVWx2VlE5WG5xZC0zcFUtdDhvRlpUTlkyTzYzWG9OQQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -114,11 +122,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 5,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGF0IHtEQUVNT059IGFjY2VwdGVkIHRoZSBjb2RlIGJ1dCByZWZ1c2VkIHRoZSBuZXcgdG9rZW4gb24gYW4gYXV0aGVudGljYXRlZCByZXF1ZXN0LiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXGxhcHRvcC50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiAidGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
    "stderr": "",
    "window": [
-    1793601881.8488157,
-    1793601882.3897696
+    1798156395.394016,
+    1798156395.4907076
    ],
    "requests": [
     {
@@ -134,18 +142,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2c4db14a2fa47fa1285e0fa4f959d7065d1917eb461a762e6907c70ae61a2577\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"af599fb9a2e0f49c14404665fde0e0b72c456a6bba25921389608aeb57f51e5b\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer gEEAB_NB6ZkNgT-L3PQ66G0pVSvWPSYkK5tyFTcL44Q"
+      "authorization": "Bearer E3Zkdfu09nCu7jAhbbV8oHrk8BUXaFygMwaCCkf4b44"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -153,13 +161,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:Z0VFQUJfTkI2WmtOZ1QtTDNQUTY2RzBwVlN2V1BTWWtLNXR5RlRjTDQ0UQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:RTNaa2RmdTA5bkN1N2pBaGJiVjhvSHJrOEJVWGFGeWdNd2FDQ2tmNGI0NA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -167,11 +179,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 5,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGF0IHtEQUVNT059IGFjY2VwdGVkIHRoZSBjb2RlIGJ1dCByZWZ1c2VkIHRoZSBuZXcgdG9rZW4gb24gYW4gYXV0aGVudGljYXRlZCByZXF1ZXN0LiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXGxhcHRvcC50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiAidGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
    "stderr": "",
    "window": [
-    1793601882.8689206,
-    1793601883.4674306
+    1798156396.4247973,
+    1798156396.519046
    ],
    "requests": [
     {
@@ -187,18 +199,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"171e07bf46e061eb6a11098d5489ef8be12d0094c7cf1ccb7d42ddc0871d4c0d\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"8e8d5bf0a7e07d15975a75ea1130ed936ca8bbeb22bef9ff8e1e1a56265f1505\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer yE8vJd2pirQlSAnyy0GwQwpIgMHgc8x-5S4YgwFT7Jo"
+      "authorization": "Bearer oJy2lV_MVmglg9WDLzkH9s0mEtNtCTU9QoFKiLaSvyg"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -206,13 +218,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:eUU4dkpkMnBpclFsU0FueXkwR3dRd3BJZ01IZ2M4eC01UzRZZ3dGVDdKbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:b0p5MmxWX01WbWdsZzlXREx6a0g5czBtRXROdENUVTlRb0ZLaUxhU3Z5Zw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -220,11 +236,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "",
    "window": [
-    1793601884.3849118,
-    1793601884.9552848
+    1798156397.4541624,
+    1798156397.5649455
    ],
    "requests": [
     {
@@ -240,18 +256,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"02bc9ed78b921d4d3a321e7b0a7208f25e5afa96619f848176081c95eacd926b\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"129f8520ac5c1966fcea77053c8621bd27ea3f09dd0bddaf50b4a1b8d6306300\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer FovLmeYwNngzeS5FtgUZfus_WYMOIyn1Sgupz6GFKGg"
+      "authorization": "Bearer __buX11IPw0zIAWXh3O37A_MN7hpM7EFC8GtS2le2TA"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -259,13 +275,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:Rm92TG1lWXdObmd6ZVM1RnRnVVpmdXNfV1lNT0l5bjFTZ3VwejZHRktHZw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:X19idVgxMUlQdzB6SUFXWGgzTzM3QV9NTjdocE03RUZDOEd0UzJsZTJUQQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -273,11 +293,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "",
    "window": [
-    1793601885.9064538,
-    1793601886.4632466
+    1798156398.4830415,
+    1798156398.5870984
    ],
    "requests": [
     {
@@ -293,18 +313,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"011012345678\", \"token_sha256\": \"c5ef3540d131f3615934fa36bf4258356d81a0487707d4218afd41d3b5e306d1\"}"
+     "body": "{\"code\": \"011012345678\", \"token_sha256\": \"0194b961030dc8cc88c6aa74e6a24426ccd341224f582c30e8a803d04caf77d2\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer drUi8Y480e8w35b1mXwEFi3mVJineHW5tcxSARUHF3s"
+      "authorization": "Bearer t4fYu-6Dk8fQDZC2t1XNu_TYU_-gam4PSRSDmNGeWTI"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -312,13 +332,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:ZHJVaThZNDgwZTh3MzViMW1Yd0VGaTNtVkppbmVIVzV0Y3hTQVJVSEYzcw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:dDRmWXUtNkRrOGZRRFpDMnQxWE51X1RZVV8tZ2FtNFBTUlNEbU5HZVdUSQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -379,11 +403,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "",
    "window": [
-    1793601888.4483058,
-    1793601888.9717615
+    1798156400.550837,
+    1798156400.655087
    ],
    "requests": [
     {
@@ -399,18 +423,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"9177488e68a0690fec508203e5b36bc7cc8f647d0a814a6cba97e240021503cf\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1ef057b2b1f0a31b8a5e5cfd06bd4bba24f48d81162c93e0c83587be0c259393\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer jHktkvb4fubPdvhBjb7GyA2OzdC2IXNRBwWKEQESaNw"
+      "authorization": "Bearer hutjVEMw-wjdH_tOGfxfyQc9ftoQlkfdgNmArx7_gJ0"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -418,13 +442,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:akhrdGt2YjRmdWJQZHZoQmpiN0d5QTJPemRDMklYTlJCd1dLRVFFU2FOdw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:aHV0alZFTXctd2pkSF90T0dmeGZ5UWM5ZnRvUWxrZmRnTm1Bcng3X2dKMA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -432,11 +460,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601889.4634264,
-    1793601889.9963493
+    1798156401.578885,
+    1798156401.6766047
    ],
    "requests": [
     {
@@ -452,18 +480,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e4d8a94ec22537ec6ed40d7f5521f2d7e6475a1ab53d60a0bc1e01843868b942\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"178067e8ab47cd36fc5cf3a54583c26963b85826006009c781d21037789b215a\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer dQDAtwvcVRCLaR_OdThAO-aT_YAvk86Zou4jKBsQT5s"
+      "authorization": "Bearer GBIyaDzihxAGC6DdajWpTGScQEASfG-rZsmIoW_U07M"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -471,13 +499,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:ZFFEQXR3dmNWUkNMYVJfT2RUaEFPLWFUX1lBdms4NlpvdTRqS0JzUVQ1cw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:R0JJeWFEemloeEFHQzZEZGFqV3BUR1NjUUVBU2ZHLXJac21Jb1dfVTA3TQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -589,11 +621,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3Agb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcbGFwdG9wLnRva2VuDQo=",
+   "stdout": "cGFpcmVkOiBsYXB0b3Agb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xsYXB0b3AudG9rZW4NCg==",
    "stderr": "",
    "window": [
-    1793601893.009714,
-    1793601893.5579479
+    1798156404.6584377,
+    1798156404.7528033
    ],
    "requests": [
     {
@@ -609,18 +641,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"aae764ddd177523391e4ae78ff07ddac1cf8f0131106e91ffd7d848b5662ebf9\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"d7d67ad834d07be7b9097ecf7bdd07cbe382d75389bacb0e76b147064d3a1377\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer kCOMgbdbnNaBdvV784yzuaIwhl3Ol2l8sOf5VXVoUNo"
+      "authorization": "Bearer wrmeyxHhJBcW2na0OFYY2bBgDF-OSxQyuXDcoQ_gAL4"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -628,13 +660,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:a0NPTWdiZGJuTmFCZHZWNzg0eXp1YUl3aGwzT2wybDhzT2Y1VlhWb1VObw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:d3JtZXl4SGhKQmNXMm5hME9GWVkyYkJnREYtT1N4UXl1WERjb1FfZ0FMNA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -642,11 +678,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601894.5430307,
-    1793601895.0763364
+    1798156405.6943572,
+    1798156405.7908719
    ],
    "requests": [
     {
@@ -662,18 +698,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3e49e34e0351d884d139df28e74fa0cf08b1b882592ba01c7cfd2f9d97b1969b\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"290f9c434847ccbed44038d25ca327f2b8ca745b6c3fe551e44ccdf9c4299d80\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer 1BOm4gGcYi90jZYIW4kLbsL3ZNRZ9d_GxCuFKAzqxJ8"
+      "authorization": "Bearer 9BaRkvv0O96OFB1Cf4IjBLwgLIxh8HkUXxo8e7yv2cc"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -681,13 +717,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:MUJPbTRnR2NZaTkwalpZSVc0a0xic0wzWk5SWjlkX0d4Q3VGS0F6cXhKOA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:OUJhUmt2djBPOTZPRkIxQ2Y0SWpCTHdnTEl4aDhIa1VYeG84ZTd5djJjYw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -695,11 +735,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAiXHUwMGU5Y3JpdCBcdTI3MTMiLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAiXHUwMGU5Y3JpdCBcdTI3MTMiLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601896.0557458,
-    1793601896.5797946
+    1798156406.7219956,
+    1798156406.8163445
    ],
    "requests": [
     {
@@ -715,18 +755,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"39bf3ccbde97b22426a18ee13d29859df16aec41facb935a8d69b937a540a170\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"915db97e8ddc03d8033710ef775afb67de5932c4b550df6698314409899789bf\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer xnbJu5Iadf0G6EY3qgG2rKsLXtzsDt_YnxH8K3FVxQE"
+      "authorization": "Bearer B2iuLxbfloidHjbmNj-Li3nFzw3tBm5eijwbrw_Ymhs"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -734,13 +774,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:eG5iSnU1SWFkZjBHNkVZM3FnRzJyS3NMWHR6c0R0X1lueEg4SzNGVnhRRQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:QjJpdUx4YmZsb2lkSGpibU5qLUxpM25GenczdEJtNWVpandicndfWW1ocw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -748,11 +792,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "cGFpcjogd2FybmluZzogV0FSTklORzoge0RBRU1PTn0gaXMgcGxhaW4gSFRUUDogdGhlIGxpbmsgaXRzZWxmIGlzIHVuZW5jcnlwdGVkLCBzbyBpdCBtdXN0IGJlIGEgcHJpdmF0ZSBuZXR3b3JrIHN1Y2ggYXMgYSB0YWlsbmV0LCBvciBhIFRMUyByZXZlcnNlIHByb3h5IG11c3QgZnJvbnQgdGhlIGRhZW1vbi4NCg==",
    "window": [
-    1793601897.0753407,
-    1793601897.580559
+    1798156407.7510226,
+    1798156407.85343
    ],
    "requests": [
     {
@@ -768,18 +812,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b02eea18cc6cdaed2aa6ec8e1c0a4ad3460930b89b966714fc45671f1cb89451\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b96438208a3f1dcea7608dd30fb85893c25b5348032e6e011caf430f31b620a9\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer rrVLdFiZQlM7_10Iakl2HQ1KHyXtFpbaTD0WF0jx414"
+      "authorization": "Bearer NXmCF6HDlUhDfRvnr0L4PWOZ7r_uC2p7r-K-6H-AeWI"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -787,13 +831,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:cnJWTGRGaVpRbE03XzEwSWFrbDJIUTFLSHlYdEZwYmFURDBXRjBqeDQxNA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:TlhtQ0Y2SERsVWhEZlJ2bnIwTDRQV09aN3JfdUMycDdyLUstNkgtQWVXSQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovL2xvY2FsaG9zdC46PHBvcnQ+Cg=="
    },
    "modes": {}
   },
@@ -801,11 +849,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgIldBUk5JTkc6IHtEQUVNT059IGlzIHBsYWluIEhUVFA6IHRoZSBsaW5rIGl0c2VsZiBpcyB1bmVuY3J5cHRlZCwgc28gaXQgbXVzdCBiZSBhIHByaXZhdGUgbmV0d29yayBzdWNoIGFzIGEgdGFpbG5ldCwgb3IgYSBUTFMgcmV2ZXJzZSBwcm94eSBtdXN0IGZyb250IHRoZSBkYWVtb24uIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJXQVJOSU5HOiB7REFFTU9OfSBpcyBwbGFpbiBIVFRQOiB0aGUgbGluayBpdHNlbGYgaXMgdW5lbmNyeXB0ZWQsIHNvIGl0IG11c3QgYmUgYSBwcml2YXRlIG5ldHdvcmsgc3VjaCBhcyBhIHRhaWxuZXQsIG9yIGEgVExTIHJldmVyc2UgcHJveHkgbXVzdCBmcm9udCB0aGUgZGFlbW9uLiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601898.5513525,
-    1793601899.1823177
+    1798156408.3643696,
+    1798156408.4711387
    ],
    "requests": [
     {
@@ -821,18 +869,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"7c67be9c9d49283bd83844a28770b87159b0e59c8d4aad40b9c302dae25476c8\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0d0a5e9e2aced28dc619086ab2c8e88f8613bb10ca1fe753091ae1f6174a926f\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer 7RP4EIysBI3DQxPgxxCfU0UiFakpd7hfz17aKYolXco"
+      "authorization": "Bearer 61Bu4y4Uf5ixM9AMygOZtjhftK7ul8PPrMzsQLEiAkM"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -840,13 +888,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:N1JQNEVJeXNCSTNEUXhQZ3h4Q2ZVMFVpRmFrcGQ3aGZ6MTdhS1lvbFhjbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:NjFCdTR5NFVmNWl4TTlBTXlnT1p0amhmdEs3dWw4UFByTXpzUUxFaUFrTQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovL2xvY2FsaG9zdC46PHBvcnQ+Cg=="
    },
    "modes": {}
   },
@@ -1594,8 +1646,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIHJlZnVzZWQgdGhlIHBhaXJpbmcgY29kZSAodW5rbm93biwgZXhwaXJlZCwgYWxyZWFkeSB1c2VkIG9yIHJldm9rZWQpOyBhc2sgdGhlIG9wZXJhdG9yIGZvciBhIG5ldyBvbmUgKGBwc2V1ZG9saWZlLW1jcCBpbnZpdGUgPG1hY2hpbmU+YCBvbiB0aGUgZGFlbW9uIGhvc3QpIiwNCiAgImV4aXQiOiA0DQp9DQo=",
    "stderr": "",
    "window": [
-    1793601926.5928917,
-    1793601927.116181
+    1798156429.0003738,
+    1798156429.1135864
    ],
    "requests": [
     {
@@ -1611,10 +1663,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"8c26490e1b5d034a3af013f9528aa8277dfd71dca531d893527188eebf5e618f\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5cc922b386fea370ebdc18ed18ab4bff77fb836b2cba5bb4802f373dde9d4526\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1625,7 +1677,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1636,8 +1692,8 @@
    "stdout": "",
    "stderr": "cGFpcjogcGFpcmluZyBpcyByYXRlLWxpbWl0ZWQgb24gdGhlIGRhZW1vbiwgdHJ5IGFnYWluIGluIGEgbWludXRlDQo=",
    "window": [
-    1793601927.607251,
-    1793601928.0790746
+    1798156430.029761,
+    1798156430.112083
    ],
    "requests": [
     {
@@ -1653,10 +1709,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5da68f6cf49f30c9f2a0f9ecbf1ea93499d159085cc3efda2317e6d74bb7de4f\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1c56d1ac5cbe31c108b4500a05fac88378211813cb3af80130597f5055dd762d\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1667,7 +1723,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1678,8 +1738,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGRvZXMgbm90IG9mZmVyIHBhaXJpbmcgKEhUVFAgNDAxKTsgdXBkYXRlIHRoZSBkYWVtb24gZmlyc3QsIHRoZW4gcmUtcnVuIHdpdGggdGhlIHNhbWUgY29kZSIsDQogICJleGl0IjogNA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601928.6218185,
-    1793601929.123776
+    1798156431.0582383,
+    1798156431.1444824
    ],
    "requests": [
     {
@@ -1695,10 +1755,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"315d5f248f2839853393eb2edfd2146da6cc89153fbf9ad291e9711dcc8748b6\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"bfe16780863173414e98ef7a7dd0125d7b1f5997fe510fe8e7458959068acc5f\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1709,7 +1769,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1720,8 +1784,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIHJlZnVzZWQgdGhlIHBhaXJpbmcgcmVxdWVzdCAoSFRUUCA0MDMpIiwNCiAgImV4aXQiOiA0DQp9DQo=",
    "stderr": "",
    "window": [
-    1793601929.6369417,
-    1793601930.16019
+    1798156432.088174,
+    1798156432.1826031
    ],
    "requests": [
     {
@@ -1737,10 +1801,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"64f71cabb501fdc09979e64f454f0471c810da74704f124dbe19b0cf00e5ab8a\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f07c88a2694499cfe7f4102dea8b091e3fc161c03d4ef7b9e6d64cd68485c208\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1751,7 +1815,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1762,8 +1830,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGRvZXMgbm90IG9mZmVyIHBhaXJpbmcgKEhUVFAgNDA0KTsgdXBkYXRlIHRoZSBkYWVtb24gZmlyc3QsIHRoZW4gcmUtcnVuIHdpdGggdGhlIHNhbWUgY29kZSIsDQogICJleGl0IjogNA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601930.6512973,
-    1793601931.1573374
+    1798156433.1148,
+    1798156433.2074032
    ],
    "requests": [
     {
@@ -1779,10 +1847,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"96ecb7518cc3970baec738b92056fe41979d690e60c21c2e5a5cbe921cfd42f8\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3a4174d22c1d92c1d02c1a58a19ceb6254687b6339503133bb4ebd2fb8cfd92a\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1793,7 +1861,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1804,8 +1876,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGRvZXMgbm90IG9mZmVyIHBhaXJpbmcgKEhUVFAgNDA1KTsgdXBkYXRlIHRoZSBkYWVtb24gZmlyc3QsIHRoZW4gcmUtcnVuIHdpdGggdGhlIHNhbWUgY29kZSIsDQogICJleGl0IjogNA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601931.6670802,
-    1793601932.2021594
+    1798156434.1398387,
+    1798156434.2256181
    ],
    "requests": [
     {
@@ -1821,10 +1893,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1f0c4c191b6317a56385ce5468dc31a03fff90818b97ec51c9718f445d8f30d2\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c98ead6b4388d65d3ab2b2cd98d1fe13ded00b7690f6d5e59f82673e2bacf65b\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1835,7 +1907,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1846,8 +1922,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIHJlZnVzZWQgdGhlIHBhaXJpbmcgcmVxdWVzdCAoSFRUUCA0MTMpIiwNCiAgImV4aXQiOiA0DQp9DQo=",
    "stderr": "",
    "window": [
-    1793601933.183144,
-    1793601933.755922
+    1798156435.1712744,
+    1798156435.2655776
    ],
    "requests": [
     {
@@ -1863,10 +1939,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f8193d53a3321006f6ea06067f3110f58f4e0ae877debe1c0013df9eeb0f22e8\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"49a88aaaafa5f2d617de56984ac73bac502878c3cc7398527e7a076851338b74\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1877,7 +1953,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1888,8 +1968,8 @@
    "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInJlZnVzZWQiLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogbnVsbCwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIHJlZnVzZWQgdGhlIHBhaXJpbmcgcmVxdWVzdCAoSFRUUCA0MTUpIiwNCiAgImV4aXQiOiA0DQp9DQo=",
    "stderr": "",
    "window": [
-    1793601934.7105293,
-    1793601935.2141037
+    1798156436.2012618,
+    1798156436.322316
    ],
    "requests": [
     {
@@ -1905,10 +1985,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c2c8627ca7c7cfd48f139cea2b067eab7e09224d6fbc0bf95425fcd06762af58\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1a8c9fffa4f9e01b633c00e09b38fc59b4926fdcc9eca41c84c5886e74d4347c\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1919,7 +1999,11 @@
    },
    "files": {
     ".pseudolife-mcp": "dir",
-    "cwd": "dir"
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1927,11 +2011,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601935.725447,
-    1793601937.2401054
+    1798156437.2279472,
+    1798156438.3601508
    ],
    "requests": [
     {
@@ -1947,7 +2031,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5eb8c33f5f806319586be2c51094c02164efcdafb001e82681bf98412be5719d\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"d7dd8e3833cd89f521fb68a4765ca4d320ba273b33fc8a3263eb71fca1036bd3\"}"
     },
     {
      "method": "POST",
@@ -1956,18 +2040,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5eb8c33f5f806319586be2c51094c02164efcdafb001e82681bf98412be5719d\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"d7dd8e3833cd89f521fb68a4765ca4d320ba273b33fc8a3263eb71fca1036bd3\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer xCkSqKBDzDND6vh2WI_eVQ1dPrDWw6YnRsUMSGFY7zI"
+      "authorization": "Bearer wE-JQNZcXcHqyMI69JcbK1qt1QM6gSX4w3N3CmiW3Hc"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -1975,13 +2059,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:eENrU3FLQkR6RE5ENnZoMldJX2VWUTFkUHJEV3c2WW5Sc1VNU0dGWTd6SQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:d0UtSlFOWmNYY0hxeU1JNjlKY2JLMXF0MVFNNmdTWDR3M04zQ21pVzNIYw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -1989,11 +2077,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
    "stderr": "",
    "window": [
-    1793601937.7552083,
-    1793601939.2904587
+    1798156439.2857583,
+    1798156440.4064322
    ],
    "requests": [
     {
@@ -2009,7 +2097,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"62b87221f15d9df7b2148922ebc840ab1a9b203354df23144a93625948587624\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1c6cd3f405c3603d4b3beb2e03dab0a03963b4f266da3b260e1bb13aa43ee308\"}"
     },
     {
      "method": "POST",
@@ -2018,18 +2106,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"62b87221f15d9df7b2148922ebc840ab1a9b203354df23144a93625948587624\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1c6cd3f405c3603d4b3beb2e03dab0a03963b4f266da3b260e1bb13aa43ee308\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer LjLpLzb0mZciIdItjcGHYZATCo_EG7hWuZ7lvKMo1VI"
+      "authorization": "Bearer QxqEHUuncL1BF_iefjzq0-5Q0dBRf2zDfUhELdK1gTk"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2037,13 +2125,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:TGpMcEx6YjBtWmNpSWRJdGpjR0hZWkFUQ29fRUc3aFd1WjdsdktNbzFWSQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:UXhxRUhVdW5jTDFCRl9pZWZqenEwLTVRMGRCUmYyekRmVWhFTGRLMWdUaw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2051,11 +2143,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601939.788055,
-    1793601941.3380232
+    1798156441.3408322,
+    1798156442.4599593
    ],
    "requests": [
     {
@@ -2071,7 +2163,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2ad6d5a1e259c3be3d7ec31fe3fce204789c0a7fa34b82a415256d6b51a70d68\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3560266fadeba24e572ad33bd5725dec9af98e41ce45a78f5a7270affb4765ac\"}"
     },
     {
      "method": "POST",
@@ -2080,18 +2172,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2ad6d5a1e259c3be3d7ec31fe3fce204789c0a7fa34b82a415256d6b51a70d68\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3560266fadeba24e572ad33bd5725dec9af98e41ce45a78f5a7270affb4765ac\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer nPCwyiSiUaKv8t-0P_8mf-FlwGuOioaBPDn3gnKwkFk"
+      "authorization": "Bearer y6vmxU8clHRZysyVg9DfLsX64jStSyAeJdtTwc7d6f8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2099,13 +2191,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:blBDd3lpU2lVYUt2OHQtMFBfOG1mLUZsd0d1T2lvYUJQRG4zZ25Ld2tGaw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:eTZ2bXhVOGNsSFJaeXN5Vmc5RGZMc1g2NGpTdFN5QWVKZHRUd2M3ZDZmOA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2114,10 +2210,10 @@
    "utc_offset": 39600,
    "exit": 5,
    "stdout": "",
-   "stderr": "cGFpcjogbm8gYW5zd2VyIGZyb20gdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhZnRlciA0IGF0dGVtcHRzLiB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXHBhaXJpbmctNDMzYjdkYWIudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxwYWlyaW5nLTQzM2I3ZGFiLnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lDQo=",
+   "stderr": "cGFpcjogbm8gYW5zd2VyIGZyb20gdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhZnRlciA0IGF0dGVtcHRzLiB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktccGFpcmluZy0yYmEwZDM3MC50b2tlbiBpcyBrZXB0OiB0aGUgY29kZSBtYXkgYWxyZWFkeSBiZSBzcGVudCwgYW5kIHRoaXMgZmlsZSBpcyB0aGUgb25seSBjb3B5IG9mIGEgdG9rZW4gdGhlIGRhZW1vbiBtYXkgbm93IGFjY2VwdC4gUmUtcnVuIGBwc2V1ZG9saWZlLW1jcCBjb25uZWN0IDx1cmw+IC0tdG9rZW4tZmlsZSB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktccGFpcmluZy0yYmEwZDM3MC50b2tlbmAgb25jZSB0aGUgZGFlbW9uIGFuc3dlcnM7IGRlbGV0ZSB0aGUgZmlsZSBvbmx5IGlmIHRoZSBvcGVyYXRvciByZS1pbnZpdGVzIHRoaXMgbWFjaGluZQ0K",
    "window": [
-    1793601942.3251932,
-    1793601949.855062
+    1798156443.3996613,
+    1798156450.5236423
    ],
    "requests": [
     {
@@ -2133,7 +2229,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e7233ff87cb5b540e4cb4f5f1ea70d6626649d5efe8e3afadc85c43645165642\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f1e4ae25912333545d7dd0b702195e72c28a79ce8ecc317a150bef6717777255\"}"
     },
     {
      "method": "POST",
@@ -2142,7 +2238,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e7233ff87cb5b540e4cb4f5f1ea70d6626649d5efe8e3afadc85c43645165642\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f1e4ae25912333545d7dd0b702195e72c28a79ce8ecc317a150bef6717777255\"}"
     },
     {
      "method": "POST",
@@ -2151,7 +2247,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e7233ff87cb5b540e4cb4f5f1ea70d6626649d5efe8e3afadc85c43645165642\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f1e4ae25912333545d7dd0b702195e72c28a79ce8ecc317a150bef6717777255\"}"
     },
     {
      "method": "POST",
@@ -2160,10 +2256,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e7233ff87cb5b540e4cb4f5f1ea70d6626649d5efe8e3afadc85c43645165642\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f1e4ae25912333545d7dd0b702195e72c28a79ce8ecc317a150bef6717777255\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2171,13 +2267,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-433b7dab.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-2ba0d370.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-433b7dab.token": "file:LWpzSS1qR3hzVHc5a0xia3M0ejk2TG1aMFVVcl9vMDZKVjluOEdGWXRxbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-2ba0d370.token": "file:SGJjUHNoU3docjdrZ2JDdEotdXllamczOWtIY2lGMlczYVdadURNQVpybw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2185,11 +2285,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 5,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVua25vd24iLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxwYWlyaW5nLWE5ZTEyNTI5LnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJubyBhbnN3ZXIgZnJvbSB0aGUgZGFlbW9uIGF0IHtEQUVNT059IGFmdGVyIDQgYXR0ZW1wdHMuIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxwYWlyaW5nLWE5ZTEyNTI5LnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxwYWlyaW5nLWE5ZTEyNTI5LnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lIiwNCiAgImV4aXQiOiA1DQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVua25vd24iLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xccGFpcmluZy0wZTUxYmZmMS50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiAibm8gYW5zd2VyIGZyb20gdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhZnRlciA0IGF0dGVtcHRzLiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXHBhaXJpbmctMGU1MWJmZjEudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLTBlNTFiZmYxLnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lIiwNCiAgImV4aXQiOiA1DQp9DQo=",
    "stderr": "",
    "window": [
-    1793601950.3839786,
-    1793601957.9273045
+    1798156451.4830322,
+    1798156458.6128798
    ],
    "requests": [
     {
@@ -2205,7 +2305,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3fd7459f2ece1309b5872c63c04b58b48f91d145ccf5b3021798f4693fd4bc88\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5ccd763a8487227794e19ca01b2a7682315673ecce005974bd889a66e9218dab\"}"
     },
     {
      "method": "POST",
@@ -2214,7 +2314,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3fd7459f2ece1309b5872c63c04b58b48f91d145ccf5b3021798f4693fd4bc88\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5ccd763a8487227794e19ca01b2a7682315673ecce005974bd889a66e9218dab\"}"
     },
     {
      "method": "POST",
@@ -2223,7 +2323,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3fd7459f2ece1309b5872c63c04b58b48f91d145ccf5b3021798f4693fd4bc88\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5ccd763a8487227794e19ca01b2a7682315673ecce005974bd889a66e9218dab\"}"
     },
     {
      "method": "POST",
@@ -2232,10 +2332,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"3fd7459f2ece1309b5872c63c04b58b48f91d145ccf5b3021798f4693fd4bc88\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5ccd763a8487227794e19ca01b2a7682315673ecce005974bd889a66e9218dab\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2243,13 +2343,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-a9e12529.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-0e51bff1.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-a9e12529.token": "file:OTNUVDBvMlZDcmFKRkp1akh3M1VGUUc2aHM1elJlSC1xNEZCUVVfal83OA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-0e51bff1.token": "file:QmU3SHRLNXUwNU11ZUtMdnk4aU9nMlhCcTk2VnBxRkpQZVZSRG5XMktTdw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2258,10 +2362,10 @@
    "utc_offset": 39600,
    "exit": 5,
    "stdout": "",
-   "stderr": "cGFpcjogbm8gYW5zd2VyIGZyb20gdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhZnRlciA0IGF0dGVtcHRzLiB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXHBhaXJpbmctMjczNjFjNzMudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxwYWlyaW5nLTI3MzYxYzczLnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lDQo=",
+   "stderr": "cGFpcjogbm8gYW5zd2VyIGZyb20gdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhZnRlciA0IGF0dGVtcHRzLiB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktccGFpcmluZy1hZGVkNTNhNy50b2tlbiBpcyBrZXB0OiB0aGUgY29kZSBtYXkgYWxyZWFkeSBiZSBzcGVudCwgYW5kIHRoaXMgZmlsZSBpcyB0aGUgb25seSBjb3B5IG9mIGEgdG9rZW4gdGhlIGRhZW1vbiBtYXkgbm93IGFjY2VwdC4gUmUtcnVuIGBwc2V1ZG9saWZlLW1jcCBjb25uZWN0IDx1cmw+IC0tdG9rZW4tZmlsZSB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktccGFpcmluZy1hZGVkNTNhNy50b2tlbmAgb25jZSB0aGUgZGFlbW9uIGFuc3dlcnM7IGRlbGV0ZSB0aGUgZmlsZSBvbmx5IGlmIHRoZSBvcGVyYXRvciByZS1pbnZpdGVzIHRoaXMgbWFjaGluZQ0K",
    "window": [
-    1793601958.428653,
-    1793601965.9767766
+    1798156459.5489373,
+    1798156466.6664586
    ],
    "requests": [
     {
@@ -2277,7 +2381,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"a768836c074d9b16d45b1d41b8eb07c9d8340831991bc043b7fdfceaaf77b085\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"4f072be0cdbf6ce136e87974bba935e022407d6fbf36f03a30b6ca2b5ab828eb\"}"
     },
     {
      "method": "POST",
@@ -2286,7 +2390,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"a768836c074d9b16d45b1d41b8eb07c9d8340831991bc043b7fdfceaaf77b085\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"4f072be0cdbf6ce136e87974bba935e022407d6fbf36f03a30b6ca2b5ab828eb\"}"
     },
     {
      "method": "POST",
@@ -2295,7 +2399,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"a768836c074d9b16d45b1d41b8eb07c9d8340831991bc043b7fdfceaaf77b085\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"4f072be0cdbf6ce136e87974bba935e022407d6fbf36f03a30b6ca2b5ab828eb\"}"
     },
     {
      "method": "POST",
@@ -2304,10 +2408,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"a768836c074d9b16d45b1d41b8eb07c9d8340831991bc043b7fdfceaaf77b085\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"4f072be0cdbf6ce136e87974bba935e022407d6fbf36f03a30b6ca2b5ab828eb\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2315,13 +2419,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-27361c73.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-aded53a7.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-27361c73.token": "file:b1V1Vk8xTkx0XzNUa1Jwc1VIU0xEVy1QOEVkYmxoXy11Y1M3a3NqNk0zaw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-aded53a7.token": "file:UEdGN25rc2VwYmVhMHFOWTc0SnViMTBYU1daVjIwdktHNDhFTklNX1Z4bw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2330,10 +2438,10 @@
    "utc_offset": 39600,
    "exit": 5,
    "stdout": "",
-   "stderr": "cGFpcjogdGhlIGRhZW1vbiB0aGVuIGFuc3dlcmVkIEhUVFAgNDI5LCBhZnRlciBhbiBhdHRlbXB0IHdob3NlIGFuc3dlciB3YXMgbG9zdC4ge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxwYWlyaW5nLWYwYmUxMzAxLnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1mMGJlMTMwMS50b2tlbmAgb25jZSB0aGUgZGFlbW9uIGFuc3dlcnM7IGRlbGV0ZSB0aGUgZmlsZSBvbmx5IGlmIHRoZSBvcGVyYXRvciByZS1pbnZpdGVzIHRoaXMgbWFjaGluZQ0K",
+   "stderr": "cGFpcjogdGhlIGRhZW1vbiB0aGVuIGFuc3dlcmVkIEhUVFAgNDI5LCBhZnRlciBhbiBhdHRlbXB0IHdob3NlIGFuc3dlciB3YXMgbG9zdC4ge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXHBhaXJpbmctMDRmOTJkMGYudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXHBhaXJpbmctMDRmOTJkMGYudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUNCg==",
    "window": [
-    1793601966.5496142,
-    1793601968.0559897
+    1798156467.6080854,
+    1798156468.7211359
    ],
    "requests": [
     {
@@ -2349,7 +2457,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c9c88977ec5582c968a8d17ddb5bb0270bae62999801353608240f931d2a448a\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c5993ab06940e8342de77b65d007b58526810d8618cda17b02c0511e3aaabe4e\"}"
     },
     {
      "method": "POST",
@@ -2358,10 +2466,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c9c88977ec5582c968a8d17ddb5bb0270bae62999801353608240f931d2a448a\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c5993ab06940e8342de77b65d007b58526810d8618cda17b02c0511e3aaabe4e\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2369,13 +2477,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-f0be1301.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-04f92d0f.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-f0be1301.token": "file:andQY1NUQnZRZ1RxQ2RuUjM5c0ltT2Y4S0MyWmpILTFnRHVLVHdOUVJYcw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-04f92d0f.token": "file:YnppR09yOUVCeE4zZG5sa0V0dEJibFMwVjBvY0tIMy1YX1pKVEVmbzZsbw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2383,11 +2495,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 5,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVua25vd24iLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxwYWlyaW5nLTUzZDkyYThlLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIHRoZW4gYW5zd2VyZWQgSFRUUCA0MDAsIGFmdGVyIGFuIGF0dGVtcHQgd2hvc2UgYW5zd2VyIHdhcyBsb3N0LiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxccGFpcmluZy01M2Q5MmE4ZS50b2tlbiBpcyBrZXB0OiB0aGUgY29kZSBtYXkgYWxyZWFkeSBiZSBzcGVudCwgYW5kIHRoaXMgZmlsZSBpcyB0aGUgb25seSBjb3B5IG9mIGEgdG9rZW4gdGhlIGRhZW1vbiBtYXkgbm93IGFjY2VwdC4gUmUtcnVuIGBwc2V1ZG9saWZlLW1jcCBjb25uZWN0IDx1cmw+IC0tdG9rZW4tZmlsZSB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxccGFpcmluZy01M2Q5MmE4ZS50b2tlbmAgb25jZSB0aGUgZGFlbW9uIGFuc3dlcnM7IGRlbGV0ZSB0aGUgZmlsZSBvbmx5IGlmIHRoZSBvcGVyYXRvciByZS1pbnZpdGVzIHRoaXMgbWFjaGluZSIsDQogICJleGl0IjogNQ0KfQ0K",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVua25vd24iLA0KICAicHJpbmNpcGFsIjogbnVsbCwNCiAgInRpZXIiOiBudWxsLA0KICAiYmFuayI6IG51bGwsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xccGFpcmluZy1mNzAwZGRlNS50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiAidGhlIGRhZW1vbiB0aGVuIGFuc3dlcmVkIEhUVFAgNDAwLCBhZnRlciBhbiBhdHRlbXB0IHdob3NlIGFuc3dlciB3YXMgbG9zdC4ge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLWY3MDBkZGU1LnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xccGFpcmluZy1mNzAwZGRlNS50b2tlbmAgb25jZSB0aGUgZGFlbW9uIGFuc3dlcnM7IGRlbGV0ZSB0aGUgZmlsZSBvbmx5IGlmIHRoZSBvcGVyYXRvciByZS1pbnZpdGVzIHRoaXMgbWFjaGluZSIsDQogICJleGl0IjogNQ0KfQ0K",
    "stderr": "",
    "window": [
-    1793601968.5791094,
-    1793601970.0992572
+    1798156469.6383672,
+    1798156470.7393436
    ],
    "requests": [
     {
@@ -2403,7 +2515,7 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ccadf72dd1ff833252068c98ad9e9eaa6e5afd7ec57f1d69cca1358f1f3f1a8d\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2095f730de136f31e88611746560d65955cef6ab41242312740cd079597de2bb\"}"
     },
     {
      "method": "POST",
@@ -2412,10 +2524,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ccadf72dd1ff833252068c98ad9e9eaa6e5afd7ec57f1d69cca1358f1f3f1a8d\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2095f730de136f31e88611746560d65955cef6ab41242312740cd079597de2bb\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2423,13 +2535,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-53d92a8e.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-f700dde5.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-53d92a8e.token": "file:Yzh4WUptWjBkTnlUNnZ5YUZQcE5iUzlQY1o1VmJZNnhiSk92QVpnamNPNA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-f700dde5.token": "file:c1hLT0ZDWmM3d01ja3N5SHRsZVAwMEJ3a19QUWRLVVh2REIweTZXTkttcw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2437,11 +2553,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 5,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6ICJ0aGUgZGFlbW9uIGF0IHtEQUVNT059IGFjY2VwdGVkIHRoZSBjb2RlIGJ1dCByZWZ1c2VkIHRoZSBuZXcgdG9rZW4gb24gYW4gYXV0aGVudGljYXRlZCByZXF1ZXN0LiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIGlzIGtlcHQ6IHRoZSBjb2RlIG1heSBhbHJlYWR5IGJlIHNwZW50LCBhbmQgdGhpcyBmaWxlIGlzIHRoZSBvbmx5IGNvcHkgb2YgYSB0b2tlbiB0aGUgZGFlbW9uIG1heSBub3cgYWNjZXB0LiBSZS1ydW4gYHBzZXVkb2xpZmUtbWNwIGNvbm5lY3QgPHVybD4gLS10b2tlbi1maWxlIHtIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInVudmVyaWZpZWQiLA0KICAicHJpbmNpcGFsIjogImxhcHRvcCIsDQogICJ0aWVyIjogIndyaXRlciIsDQogICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXGxhcHRvcC50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiAidGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUiLA0KICAiZXhpdCI6IDUNCn0NCg==",
    "stderr": "",
    "window": [
-    1793601970.6084623,
-    1793601971.1910017
+    1798156471.6700952,
+    1798156471.7602813
    ],
    "requests": [
     {
@@ -2457,18 +2573,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b7749cad35483e32c5d39d036da6a005ff18488fb551244c38c51332e3e2daf1\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1d39ac4ecb406970432c5a833555c7dc3ea30a496f4261f6b1cd62d281f3b763\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer cxBgwpcpa6aNMUgbgyL1-crLAJyb-wKlc2_KoAUUrc8"
+      "authorization": "Bearer RGtQzep6uaG0MOXz80ctqCXtqDWvMykYE1wyS3_qLDM"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2476,13 +2592,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:Y3hCZ3dwY3BhNmFOTVVnYmd5TDEtY3JMQUp5Yi13S2xjMl9Lb0FVVXJjOA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:Ukd0UXplcDZ1YUcwTU9YejgwY3RxQ1h0cURXdk15a1lFMXd5UzNfcUxETQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2542,11 +2662,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy0wNjZjNDc4MC50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctMDY2YzQ3ODAudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLWU5ZjU4OTNjLnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctZTlmNTg5M2MudG9rZW4NCg==",
    "window": [
-    1793601973.6653814,
-    1793601974.6744988
+    1798156473.711932,
+    1798156473.8081112
    ],
    "requests": [
     {
@@ -2562,18 +2682,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e042fa69f2b83c06e250ae0576bb86974c0dd28985033f4907a8f551f2f3d2ac\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"93fc5e4cfa1299599bc266c20474ead5b389512c3a9b177381f31b2a4f6f1595\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer jV2tagWYwyiWNeN_mNnntUzAP38MA_qifSCJwobheBM"
+      "authorization": "Bearer fNALatARCDasCBYoIXCFQd-G2z41VSzyxTQePihK5XY"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2581,13 +2701,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-066c4780.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-e9f5893c.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-066c4780.token": "file:alYydGFnV1l3eWlXTmVOX21Obm50VXpBUDM4TUFfcWlmU0NKd29iaGVCTQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-e9f5893c.token": "file:Zk5BTGF0QVJDRGFzQ0JZb0lYQ0ZRZC1HMno0MVZTenl4VFFlUGloSzVYWQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2595,11 +2719,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctNThlZWY4ODEudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTU4ZWVmODgxLnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLTVmZGQ5MTBiLnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy01ZmRkOTEwYi50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601975.195564,
-    1793601975.872728
+    1798156474.744749,
+    1798156474.8392005
    ],
    "requests": [
     {
@@ -2615,18 +2739,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b57f3b694ca6ff8dd5ddbeef9d77b2bcf4779f30a76335ef777883be2366f1f2\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1b65b480685e4e6d09ff1763a6c529625fda58e08077c97c48b4ba16849dfa79\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer WMaACBQlb45avDYBV0Jdd3nygozupdKhPqT_4NOzw1o"
+      "authorization": "Bearer tkqtT50_4zuETgqpwMzSNh72LrlGxDPw16989_GyjfY"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2634,13 +2758,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-58eef881.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-5fdd910b.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-58eef881.token": "file:V01hQUNCUWxiNDVhdkRZQlYwSmRkM255Z296dXBkS2hQcVRfNE5Pencxbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-5fdd910b.token": "file:dGtxdFQ1MF80enVFVGdxcHdNelNOaDcyTHJsR3hEUHcxNjk4OV9HeWpmWQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2648,11 +2776,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy05OTA2OTA3MC50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctOTkwNjkwNzAudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLWJjN2E1M2ZjLnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctYmM3YTUzZmMudG9rZW4NCg==",
    "window": [
-    1793601976.7179115,
-    1793601977.2687688
+    1798156475.7777233,
+    1798156475.8700628
    ],
    "requests": [
     {
@@ -2668,18 +2796,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"821e386dcfaad9197cf1ece4b9105ff8189aada4e641087b5107f9f5d21e0105\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"deeea14c0742d4ba35edb923712e64f05aaf5a8eb91244937950737abe0d455a\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer 0HUbARaesdBxr76y8dRWy90PlG2O-oy2nup9ZQG7_ys"
+      "authorization": "Bearer lDBPe9nLkRyBV6E9lFA_XnHwRCURm-DIu4b4C-7N2rY"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2687,13 +2815,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-99069070.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-bc7a53fc.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-99069070.token": "file:MEhVYkFSYWVzZEJ4cjc2eThkUld5OTBQbEcyTy1veTJudXA5WlFHN195cw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-bc7a53fc.token": "file:bERCUGU5bkxrUnlCVjZFOWxGQV9Ybkh3UkNVUm0tREl1NGI0Qy03TjJyWQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2701,11 +2833,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctNzc2NmNjNzYudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTc3NjZjYzc2LnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLTIyZGU2ZDA4LnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy0yMmRlNmQwOC50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601978.2325733,
-    1793601978.7413914
+    1798156476.8094163,
+    1798156476.8963218
    ],
    "requests": [
     {
@@ -2721,18 +2853,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"fe5c75d7ba6b29b353427d04f50d099738dadc59fb35ab1e458d4f4262e485cc\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"516de210ced30e8a26ce96834a0cc5a2ba24e24ce7ac51402c3d90c4d9718ffd\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer yHlfQQpKmJauKAIgsp3sxLtXtDsGrC4jARMoyJM6PLg"
+      "authorization": "Bearer 9xD41LutQn9_msUTLLU3J2G8s_iRnI9HHyLyEgsyEj0"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2740,13 +2872,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-7766cc76.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-22de6d08.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-7766cc76.token": "file:eUhsZlFRcEttSmF1S0FJZ3NwM3N4THRYdERzR3JDNGpBUk1veUpNNlBMZw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-22de6d08.token": "file:OXhENDFMdXRRbjlfbXNVVExMVTNKMkc4c19pUm5JOUhIeUx5RWdzeUVqMA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2754,11 +2890,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy0yYTlmMTEwNS50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctMmE5ZjExMDUudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLWU4OGM3MGZlLnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctZTg4YzcwZmUudG9rZW4NCg==",
    "window": [
-    1793601979.2528358,
-    1793601979.7735763
+    1798156477.835377,
+    1798156477.9193034
    ],
    "requests": [
     {
@@ -2774,18 +2910,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"57c2e3ec0d4c6edcb078aa7f3ae2a43248d89d231ccc1d267420fe60a9a265da\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"fe1f9dc1c6ee98c21e05d32716480870b08faacc80fe1ce6ad460cd16784efec\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer EDjFnqNQLT_7heDBX0kQBcmDsu7xgjl3QY3UJO0FByE"
+      "authorization": "Bearer tVUXaMNTACGuljF4luFTA3dFCAN5QQ5NAJ2v_wbDrq8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2793,13 +2929,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-2a9f1105.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-e88c70fe.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-2a9f1105.token": "file:RURqRm5xTlFMVF83aGVEQlgwa1FCY21Ec3U3eGdqbDNRWTNVSk8wRkJ5RQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-e88c70fe.token": "file:dFZVWGFNTlRBQ0d1bGpGNGx1RlRBM2RGQ0FONVFRNU5BSjJ2X3diRHJxOA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2807,11 +2947,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctMjk0MzY1NGUudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTI5NDM2NTRlLnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLTEwOTc1MTM4LnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy0xMDk3NTEzOC50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601980.2670147,
-    1793601980.8003275
+    1798156478.8652723,
+    1798156478.9491649
    ],
    "requests": [
     {
@@ -2827,18 +2967,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"251ba47d59fe9c0709b99128de3b7aaeeb0f40937264b3f21304cfd01567d4bd\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b8db8f83a155503d73724655a1b070d03947ca393970244a84760007d29cb98c\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer nR8lZ-vRyne_iZdvK3uHjLAFVctdOpX4VkO0EBigz4g"
+      "authorization": "Bearer lYauK-pXg_W3SBuhWNIWJRcYTsP9gmW2NeOTTPWYivo"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2846,13 +2986,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-2943654e.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-10975138.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-2943654e.token": "file:blI4bFotdlJ5bmVfaVpkdkszdUhqTEFGVmN0ZE9wWDRWa08wRUJpZ3o0Zw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-10975138.token": "file:bFlhdUstcFhnX1czU0J1aFdOSVdKUmNZVHNQOWdtVzJOZU9UVFBXWWl2bw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2860,11 +3004,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1kNDY2N2ZiZS50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctZDQ2NjdmYmUudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLWU1MWNiYjA5LnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctZTUxY2JiMDkudG9rZW4NCg==",
    "window": [
-    1793601981.789162,
-    1793601982.3381813
+    1798156479.8936512,
+    1798156479.9797733
    ],
    "requests": [
     {
@@ -2880,18 +3024,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0e140d443d69985367cfbc05d290756a241ddab9381066f99913533e7b597055\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"d9b2935328d822ad325f34243fb8e33ad5d8b240aec38d5a03fd8b30c302d378\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer Sz7MEx4eBW2EtyR7fnna3Iu0jPuzXVgVoQXXajNxQK4"
+      "authorization": "Bearer 1sfH4h9Z-o9DRlBaVEM3Y61f0WGYjwh1yh1tflRssz0"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2899,13 +3043,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-d4667fbe.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-e51cbb09.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-d4667fbe.token": "file:U3o3TUV4NGVCVzJFdHlSN2ZubmEzSXUwalB1elhWZ1ZvUVhYYWpOeFFLNA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-e51cbb09.token": "file:MXNmSDRoOVotbzlEUmxCYVZFTTNZNjFmMFdHWWp3aDF5aDF0ZmxSc3N6MA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2913,11 +3061,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctZjY4MjAyMTgudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLWY2ODIwMjE4LnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLWJmZDVmNmZiLnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy1iZmQ1ZjZmYi50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601983.3113997,
-    1793601983.910561
+    1798156480.922998,
+    1798156481.0288808
    ],
    "requests": [
     {
@@ -2933,18 +3081,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"7044f566bd409e0639b1170948cdea4d2f73c0227aa7e0e679c0cb376c522335\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"aeef8b79c6fcffc71a1f71c037cb29b35fa2984cf19d121298d2752a6180c7bc\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer 1dbibiAxuscEwGqHaZgEfzOkskjoJl1hZwFgotciZo0"
+      "authorization": "Bearer rIFAGHFJULbmhe_jXWXO0ij2HwuV3-Xg0Uqninjrei8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -2952,13 +3100,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-f6820218.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-bfd5f6fb.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-f6820218.token": "file:MWRiaWJpQXh1c2NFd0dxSGFaZ0Vmek9rc2tqb0psMWhad0Znb3RjaVpvMA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-bfd5f6fb.token": "file:cklGQUdIRkpVTGJtaGVfalhXWE8waWoySHd1VjMtWGcwVXFuaW5qcmVpOA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -2966,11 +3118,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1jM2I1NGYwMC50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctYzNiNTRmMDAudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLWY1ZWUwN2M1LnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctZjVlZTA3YzUudG9rZW4NCg==",
    "window": [
-    1793601984.828423,
-    1793601985.351718
+    1798156481.952074,
+    1798156482.0585222
    ],
    "requests": [
     {
@@ -2986,18 +3138,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"222fbadd39eca3590ab9301686a6f43bb6ac12648db29780b5c4101b166d074b\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"97ee7de1dac7ee47b453fbeb8a670811e31099c672c5b9068eeb852703ba4faf\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer Ud40R3ptkNQiR0Sa0p0MEdCu3gKkUfWaFJ6dZIIqjEo"
+      "authorization": "Bearer wLJbN8F2s5423Oes8ISL88dup019fACG7j4yb94Zm9Q"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3005,13 +3157,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-c3b54f00.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-f5ee07c5.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-c3b54f00.token": "file:VWQ0MFIzcHRrTlFpUjBTYTBwME1FZEN1M2dLa1VmV2FGSjZkWklJcWpFbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-f5ee07c5.token": "file:d0xKYk44RjJzNTQyM09lczhJU0w4OGR1cDAxOWZBQ0c3ajR5Yjk0Wm05UQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3019,11 +3175,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctNmI3OTNlMmQudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTZiNzkzZTJkLnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLWE1ZDg5ZDQ3LnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy1hNWQ4OWQ0Ny50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601985.848955,
-    1793601986.4019117
+    1798156482.984288,
+    1798156483.075236
    ],
    "requests": [
     {
@@ -3039,18 +3195,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"637d03222851eac5726ba8dc90bbce736e86df071bb04cc13205e5a5d94e11d9\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"070fc13505ac515d9b60c8781d77c096e0b7d9d0751f5063c3c06ee3e8ef0b05\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer FhA7tKFwSyLz05S8-v4Pxr5EVrdtWTkqMvSQCLXtXoE"
+      "authorization": "Bearer 5qulHu6LHSaWcnBeyj8S4hpIUzwDgwqyZXcdpkNADW0"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3058,13 +3214,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-6b793e2d.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-a5d89d47.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-6b793e2d.token": "file:RmhBN3RLRndTeUx6MDVTOC12NFB4cjVFVnJkdFdUa3FNdlNRQ0xYdFhvRQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-a5d89d47.token": "file:NXF1bEh1NkxIU2FXY25CZXlqOFM0aHBJVXp3RGd3cXlaWGNkcGtOQURXMA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3072,11 +3232,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1jMzY1NGU1OS50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctYzM2NTRlNTkudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLTgzZTI0MmRmLnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctODNlMjQyZGYudG9rZW4NCg==",
    "window": [
-    1793601987.3650193,
-    1793601987.9229944
+    1798156484.0098379,
+    1798156484.1139147
    ],
    "requests": [
     {
@@ -3092,18 +3252,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0371f85361a985330d1170302d7709253ede1b1f1ddc19296fc48beeb896dee2\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ee8181edb28ff2bf9e48a2ecaf0f6fc413c79d36c137e248c737ed27b2b835d7\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer sbzfI7iZBw8Yq_x6-uNSs0uX5EEuNc5wXKFG-qu9mFo"
+      "authorization": "Bearer SorYSeLiwRsAvf-Yx0YoxS9aEiogBPDdkl63dAXBTtA"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3111,13 +3271,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-c3654e59.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-83e242df.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-c3654e59.token": "file:c2J6Zkk3aVpCdzhZcV94Ni11TlNzMHVYNUVFdU5jNXdYS0ZHLXF1OW1Gbw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-83e242df.token": "file:U29yWVNlTGl3UnNBdmYtWXgwWW94UzlhRWlvZ0JQRGRrbDYzZEFYQlR0QQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3125,11 +3289,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXHBhaXJpbmctNWU2MGU3NGEudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTVlNjBlNzRhLnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6ICJ3cml0ZXIiLA0KICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIiwNCiAgInRva2VuX2ZpbGUiOiAie0hPTUV9XFwucHNldWRvbGlmZS1tY3BcXGJhbmtzXFxCQU5LXFxwYWlyaW5nLThhNzRmOTUyLnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ0aGUgZGFlbW9uIHJldHVybmVkIGEgcHJpbmNpcGFsIG5hbWUgdGhhdCBpcyBub3QgYSB2YWxpZCBmaWxlIG5hbWU7IHRoZSB0b2tlbiBmaWxlIGtlZXBzIGl0cyBwYWlyaW5nIG5hbWUgcGFpcmluZy04YTc0Zjk1Mi50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
    "stderr": "",
    "window": [
-    1793601988.8891578,
-    1793601989.459606
+    1798156485.0337572,
+    1798156485.1386712
    ],
    "requests": [
     {
@@ -3145,18 +3309,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"9dbdc68b547fd4879ae58bb815c46ef7d30768f214ea695be4e3f4900d3e8fcb\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"2c1b9e6cd3d4300f19c8323819497fece463f08dc79847b6940b2d5a065326a0\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer T3ulU5akbxYmwvRttzpegVztIZw8b05rG4d5_40c1Zs"
+      "authorization": "Bearer jWrI_yQ3W5y-nBjN0M7hDP1BRMVdFjrlngP41FyoPt8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3164,13 +3328,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-5e60e74a.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-8a74f952.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-5e60e74a.token": "file:VDN1bFU1YWtieFltd3ZSdHR6cGVnVnp0SVp3OGIwNXJHNGQ1XzQwYzFacw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-8a74f952.token": "file:aldySV95UTNXNXktbkJqTjBNN2hEUDFCUk1WZEZqcmxuZ1A0MUZ5b1B0OA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3178,11 +3346,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1iMDVkZTgyNS50b2tlbg0K",
-   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctYjA1ZGU4MjUudG9rZW4NCg==",
+   "stdout": "cGFpcmVkOiBhIHByaW5jaXBhbCB3aG9zZSBuYW1lIGNvdWxkIG5vdCBiZSB1c2VkICh0aWVyIHdyaXRlcikgb24ge0RBRU1PTn0NCnRva2VuIGZpbGU6IHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLTRjZDQ2NGY1LnRva2VuDQo=",
+   "stderr": "cGFpcjogd2FybmluZzogdGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctNGNkNDY0ZjUudG9rZW4NCg==",
    "window": [
-    1793601990.4088266,
-    1793601991.0299275
+    1798156486.075697,
+    1798156486.1738877
    ],
    "requests": [
     {
@@ -3198,18 +3366,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0ad9b249345913dbbd7a99dae2e9f7e83ea9831115aed14dfc47f1a1a2246170\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ecd729601da1eedc75aa466845909e6d6c1c62d2742a4a912f0d918248fe2b0c\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer oYym3Dm35Jh6IcAe-cTTgjLU5To3KIPi17elXHkyNmw"
+      "authorization": "Bearer Gsu84FQnxU6xGCVnKbUifPSu7Naw0uhQKHdlZHzKssM"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3217,13 +3385,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-b05de825.token": "ready"
+     ".pseudolife-mcp/banks/BANK/pairing-4cd464f5.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-b05de825.token": "file:b1l5bTNEbTM1Smg2SWNBZS1jVFRnakxVNVRvM0tJUGkxN2VsWEhreU5tdw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-4cd464f5.token": "file:R3N1ODRGUW54VTZ4R0NWbktiVWlmUFN1N05hdzB1aFFLSGRsWkh6S3NzTQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3231,11 +3403,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxwYWlyaW5nLTVjZjE2ZGNiLnRva2VuIiwNCiAgIndhcm5pbmdzIjogWw0KICAgICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIGFscmVhZHkgZXhpc3RzIChvciBjb3VsZCBub3QgYmUgY3JlYXRlZCk7IGl0IHdhcyBsZWZ0IGFzIGl0IGlzLCBhbmQgdGhlIG5ldyB0b2tlbiBzdGF5cyBpbiB7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxccGFpcmluZy01Y2YxNmRjYi50b2tlbiINCiAgXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793601991.9395075,
-    1793601992.55173
+    1798156487.1244545,
+    1798156487.236335
    ],
    "requests": [
     {
@@ -3251,18 +3423,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"08218a0d72bd2b5a060340ff8c5d28161db832854c702d5e0b95bf8c5113a65a\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"90a9f9f5bc32f7d3ce7639a80c8d1b640619b382ba412c622cd41b12aad03654\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer vVSbZ382oFLcZNwM5WBYn9t-4QiuDvs3t_4WmHxHIA0"
+      "authorization": "Bearer ZjJbyeJpE-1CE9ydiAEbwAZrAFxZmkkStvsLBMKHUQo"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
@@ -3274,15 +3446,19 @@
    },
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready",
-     ".pseudolife-mcp/pairing-5cf16dcb.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready",
+     ".pseudolife-mcp/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
     ".pseudolife-mcp/laptop.token": "file:b2xkZXItb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb28=",
-    ".pseudolife-mcp/pairing-5cf16dcb.token": "file:dlZTYlozODJvRkxjWk53TTVXQlluOXQtNFFpdUR2czN0XzRXbUh4SElBMA=="
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:WmpKYnllSnBFLTFDRTl5ZGlBRWJ3QVpyQUZ4Wm1ra1N0dnNMQk1LSFVRbw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3290,11 +3466,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxwYWlyaW5nLWMyNmU3OTVlLnRva2VuDQo=",
-   "stderr": "cGFpcjogd2FybmluZzoge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4gYWxyZWFkeSBleGlzdHMgKG9yIGNvdWxkIG5vdCBiZSBjcmVhdGVkKTsgaXQgd2FzIGxlZnQgYXMgaXQgaXMsIGFuZCB0aGUgbmV3IHRva2VuIHN0YXlzIGluIHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy1jMjZlNzk1ZS50b2tlbg0K",
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
+   "stderr": "",
    "window": [
-    1793601993.4593012,
-    1793601994.0750334
+    1798156488.150579,
+    1798156488.2504046
    ],
    "requests": [
     {
@@ -3310,18 +3486,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"05059210bc1efad40d97343ac0676c3c31be146454891009ad3f5e0998ec6ffb\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"11499f84601f33ccedb2ec160c8362d9938ab2c79fbb2e14cb26b68e5dada60a\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer xGmrIkqeUnY8ZjF7UGS5XJPool6Zw4wDI9Kusb5_6d4"
+      "authorization": "Bearer 5TLFFQiWQ3PGBrGicn1juFgokcqSduLUqEaqZ1iF_k8"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
@@ -3333,15 +3509,19 @@
    },
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready",
-     ".pseudolife-mcp/pairing-c26e795e.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready",
+     ".pseudolife-mcp/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
     ".pseudolife-mcp/laptop.token": "file:b2xkZXItb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb28=",
-    ".pseudolife-mcp/pairing-c26e795e.token": "file:eEdtcklrcWVVblk4WmpGN1VHUzVYSlBvb2w2Wnc0d0RJOUt1c2I1XzZkNA=="
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:NVRMRkZRaVdRM1BHQnJHaWNuMWp1Rmdva2NxU2R1TFVxRWFxWjFpRl9rOA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3509,11 +3689,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793602000.0527253,
-    1793602000.6198206
+    1798156494.3060253,
+    1798156494.409765
    ],
    "requests": [
     {
@@ -3529,332 +3709,15 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"941659c037fcc123e4df87038d87f3dd639731871d931123417471b891f4fde0\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"b9e47db129fc067090d55821bef8fe48b5eb978bb8c6cb782d55abaa6ceab9dd\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer s0n9X_YTU0XVa7Il7olR7pJG7FzeDoIKuqEXrt7BZAA"
+      "authorization": "Bearer Hg4eIPKn0XPF5Gvrol10tJIXxj09skUEzlkV_5WWYyE"
      },
      "body": ""
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
-    }
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:czBuOVhfWVRVMFhWYTdJbDdvbFI3cEpHN0Z6ZURvSUt1cUVYcnQ3QlpBQQ=="
-   },
-   "modes": {}
-  },
-  "answer-nested-at-limit-json": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiBudWxsLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
-   "stderr": "",
-   "window": [
-    1793602001.56948,
-    1793602002.1750832
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"62690cd336c5dbf2c40c7df4e57635789339f2177ae97fc9c96b89caff5d11f7\"}"
-    },
-    {
-     "method": "GET",
-     "target": "/api/episodes?limit=1",
-     "headers": {
-      "authorization": "Bearer QyQfGrCB-DIeZ220k4LemgC7ub0vg5-ICsvCXICRXjk"
-     },
-     "body": ""
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
-    }
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:UXlRZkdyQ0ItREllWjIyMGs0TGVtZ0M3dWIwdmc1LUlDc3ZDWElDUlhqaw=="
-   },
-   "modes": {}
-  },
-  "answer-nested-past-limit-then-paired": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 0,
-   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4NCg==",
-   "stderr": "",
-   "window": [
-    1793602003.0970893,
-    1793602004.6654031
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"9b7944255f01f968d59887564e42a09d2a440c38ee9fdf69e025cf9dd6ff0574\"}"
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"9b7944255f01f968d59887564e42a09d2a440c38ee9fdf69e025cf9dd6ff0574\"}"
-    },
-    {
-     "method": "GET",
-     "target": "/api/episodes?limit=1",
-     "headers": {
-      "authorization": "Bearer zFIZN6pLIF919NSORwoHT-L481Bt4TWvEw6F-eb4_ig"
-     },
-     "body": ""
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
-    }
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:ekZJWk42cExJRjkxOU5TT1J3b0hULUw0ODFCdDRUV3ZFdzZGLWViNF9pZw=="
-   },
-   "modes": {}
-  },
-  "answer-refusal-nested-past-limit": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 4,
-   "stdout": "",
-   "stderr": "cGFpcjogdGhlIGRhZW1vbiByZWZ1c2VkIHRoZSBwYWlyaW5nIGNvZGUgKHVua25vd24sIGV4cGlyZWQsIGFscmVhZHkgdXNlZCBvciByZXZva2VkKTsgYXNrIHRoZSBvcGVyYXRvciBmb3IgYSBuZXcgb25lIChgcHNldWRvbGlmZS1tY3AgaW52aXRlIDxtYWNoaW5lPmAgb24gdGhlIGRhZW1vbiBob3N0KQ0K",
-   "window": [
-    1793602005.6332679,
-    1793602006.1229107
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ce248ed76dbfa8a4d58518a7a4c7f825cca4da36ffeb62981abb62209f081bf8\"}"
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {}
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir"
-   },
-   "modes": {}
-  },
-  "answer-surrogates-json": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6IG51bGwsDQogICJiYW5rIjogImIiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxccGFpcmluZy04ZGZkMThmZS50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFsNCiAgICAidGhlIGRhZW1vbiByZXR1cm5lZCBhIHByaW5jaXBhbCBuYW1lIHRoYXQgaXMgbm90IGEgdmFsaWQgZmlsZSBuYW1lOyB0aGUgdG9rZW4gZmlsZSBrZWVwcyBpdHMgcGFpcmluZyBuYW1lIHBhaXJpbmctOGRmZDE4ZmUudG9rZW4iDQogIF0sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
-   "stderr": "",
-   "window": [
-    1793602006.6423204,
-    1793602007.1695018
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"10d2c00857234bc8a8d631eeccd6ff57672d3e89a90111862cffe3a616a8d326\"}"
-    },
-    {
-     "method": "GET",
-     "target": "/api/episodes?limit=1",
-     "headers": {
-      "authorization": "Bearer OC0FOLMGP9j2oD2N3qDcO29NMkDlAC39kg6sQGQybeo"
-     },
-     "body": ""
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {
-     ".pseudolife-mcp/pairing-8dfd18fe.token": "ready"
-    }
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir",
-    ".pseudolife-mcp/pairing-8dfd18fe.token": "file:T0MwRk9MTUdQOWoyb0QyTjNxRGNPMjlOTWtEbEFDMzlrZzZzUUdReWJlbw=="
-   },
-   "modes": {}
-  },
-  "answer-int-past-limit-then-paired-json": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
-   "stderr": "",
-   "window": [
-    1793602007.6628242,
-    1793602009.203126
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"6f44c3ab88a6304c9b0afe26c0c7843e91c931ee42530398d64b7428ae75af1e\"}"
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"6f44c3ab88a6304c9b0afe26c0c7843e91c931ee42530398d64b7428ae75af1e\"}"
-    },
-    {
-     "method": "GET",
-     "target": "/api/episodes?limit=1",
-     "headers": {
-      "authorization": "Bearer qSK50iqzPfa0wz3NnXZQKm4ZgZHjCLp0oCYhF2opLY8"
-     },
-     "body": ""
-    }
-   ],
-   "arm": "python",
-   "before": {
-    "cwd": "dir"
-   },
-   "before_modes": {},
-   "before_owner_only": {},
-   "db": {
-    "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
-    }
-   },
-   "files": {
-    ".pseudolife-mcp": "dir",
-    "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:cVNLNTBpcXpQZmEwd3ozTm5YWlFLbTRaZ1pIakNMcDBvQ1loRjJvcExZOA=="
-   },
-   "modes": {}
-  },
-  "refusal-cleanup-fails": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 5,
-   "stdout": "",
-   "stderr": "cGFpcjogcGFpcmluZyB3YXMgcmVmdXNlZDogdGhlIGRhZW1vbiByZWZ1c2VkIHRoZSBwYWlyaW5nIGNvZGUgKHVua25vd24sIGV4cGlyZWQsIGFscmVhZHkgdXNlZCBvciByZXZva2VkKTsgYXNrIHRoZSBvcGVyYXRvciBmb3IgYSBuZXcgb25lIChgcHNldWRvbGlmZS1tY3AgaW52aXRlIDxtYWNoaW5lPmAgb24gdGhlIGRhZW1vbiBob3N0KS4gVGhlIHVudXNlZCB0b2tlbiBmaWxlIHtIT01FfVwucHNldWRvbGlmZS1tY3BccGFpcmluZy04M2JjYzNlYS50b2tlbiBjb3VsZCBub3QgYmUgcmVtb3ZlZCAoT1NFcnJvcik7IHJlbW92ZSB0aGF0IGZpbGUgYmVmb3JlIHJldHJ5aW5nIHBhaXJpbmcNCg==",
-   "window": [
-    1794873247.5672445,
-    1794873247.649592
-   ],
-   "requests": [
-    {
-     "method": "GET",
-     "target": "/health",
-     "headers": {},
-     "body": ""
-    },
-    {
-     "method": "POST",
-     "target": "/api/pair",
-     "headers": {
-      "content-type": "application/json",
-      "x-fixture-digest-of-a-token-file": "matches"
-     },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"f026ec8672459e071a7d9b6eb072392ec800488f3932023151791a3bd16a693a\"}"
     }
    ],
    "arm": "rust",
@@ -3865,13 +3728,358 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/pairing-83bcc3ea.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/pairing-83bcc3ea.token": "file:PHRva2VuPg=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:SGc0ZUlQS24wWFBGNUd2cm9sMTB0SklYeGowOXNrVUV6bGtWXzVXV1l5RQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "answer-nested-at-limit-json": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 0,
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiBudWxsLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXGxhcHRvcC50b2tlbiIsDQogICJ3YXJuaW5ncyI6IFtdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stderr": "",
+   "window": [
+    1798156495.33576,
+    1798156495.454242
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"23890c22757aed036fc3efd14c1a824c7c8cfa1a1b75c467a4c46de54893911f\"}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/episodes?limit=1",
+     "headers": {
+      "authorization": "Bearer 0AW9-a7cWI39XcvvYar4b_h6RhlChqeCoLqxkwfol-4"
+     },
+     "body": ""
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
+    }
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:MEFXOS1hN2NXSTM5WGN2dllhcjRiX2g2UmhsQ2hxZUNvTHF4a3dmb2wtNA==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "answer-nested-past-limit-then-paired": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 0,
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
+   "stderr": "",
+   "window": [
+    1798156496.3669672,
+    1798156497.5080702
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1966a88d94d7592072de909c918aa86b7dc54be5ea4bafd719b698eada1fbb93\"}"
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"1966a88d94d7592072de909c918aa86b7dc54be5ea4bafd719b698eada1fbb93\"}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/episodes?limit=1",
+     "headers": {
+      "authorization": "Bearer kftzcqGik-158YusSo_GrKzuwK7P5mAxg_fC0JnuroE"
+     },
+     "body": ""
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
+    }
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:a2Z0emNxR2lrLTE1OFl1c1NvX0dyS3p1d0s3UDVtQXhnX2ZDMEpudXJvRQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "answer-refusal-nested-past-limit": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 4,
+   "stdout": "",
+   "stderr": "cGFpcjogdGhlIGRhZW1vbiByZWZ1c2VkIHRoZSBwYWlyaW5nIGNvZGUgKHVua25vd24sIGV4cGlyZWQsIGFscmVhZHkgdXNlZCBvciByZXZva2VkKTsgYXNrIHRoZSBvcGVyYXRvciBmb3IgYSBuZXcgb25lIChgcHNldWRvbGlmZS1tY3AgaW52aXRlIDxtYWNoaW5lPmAgb24gdGhlIGRhZW1vbiBob3N0KQ0K",
+   "window": [
+    1798156498.4138782,
+    1798156498.5298276
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e28d4b68f5e21dac10c5e21ca779f05fc47437396d13a7c9dfd30f92275e006e\"}"
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {}
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "answer-surrogates-json": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 0,
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiBudWxsLA0KICAidGllciI6IG51bGwsDQogICJiYW5rIjogImIiLA0KICAidG9rZW5fZmlsZSI6ICJ7SE9NRX1cXC5wc2V1ZG9saWZlLW1jcFxcYmFua3NcXEJBTktcXHBhaXJpbmctN2Q5OGQxYWEudG9rZW4iLA0KICAid2FybmluZ3MiOiBbDQogICAgInRoZSBkYWVtb24gcmV0dXJuZWQgYSBwcmluY2lwYWwgbmFtZSB0aGF0IGlzIG5vdCBhIHZhbGlkIGZpbGUgbmFtZTsgdGhlIHRva2VuIGZpbGUga2VlcHMgaXRzIHBhaXJpbmcgbmFtZSBwYWlyaW5nLTdkOThkMWFhLnRva2VuIg0KICBdLA0KICAiZXJyb3IiOiBudWxsLA0KICAiZXhpdCI6IDANCn0NCg==",
+   "stderr": "",
+   "window": [
+    1798156499.4554904,
+    1798156499.5558064
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"9bc38804ada5e366627e9e8f273c52e39b71f999aef2b6fbfd636bf8cc908b12\"}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/episodes?limit=1",
+     "headers": {
+      "authorization": "Bearer bAkiDj6_6yWNBcteC1R-61OdbVeEq-doyicbyQkcvIM"
+     },
+     "body": ""
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {
+     ".pseudolife-mcp/banks/BANK/pairing-7d98d1aa.token": "ready"
+    }
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-7d98d1aa.token": "file:YkFraURqNl82eVdOQmN0ZUMxUi02MU9kYlZlRXEtZG95aWNieVFrY3ZJTQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "answer-int-past-limit-then-paired-json": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 0,
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
+   "stderr": "",
+   "window": [
+    1798156500.4879405,
+    1798156501.6046793
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0478cefe796b3f7d46d0229b91ec0eb5a1668fe65f0fc0c502c276494c7cc0aa\"}"
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"0478cefe796b3f7d46d0229b91ec0eb5a1668fe65f0fc0c502c276494c7cc0aa\"}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/episodes?limit=1",
+     "headers": {
+      "authorization": "Bearer 3Lm8XvPDOCYyVbi4AQk0dt-V2g9uCzxu9ZLqk-0v3XE"
+     },
+     "body": ""
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
+    }
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:M0xtOFh2UERPQ1l5VmJpNEFRazBkdC1WMmc5dUN6eHU5Wkxxay0wdjNYRQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
+   },
+   "modes": {}
+  },
+  "refusal-cleanup-fails": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 5,
+   "stdout": "",
+   "stderr": "cGFpcjogcGFpcmluZyB3YXMgcmVmdXNlZDogdGhlIGRhZW1vbiByZWZ1c2VkIHRoZSBwYWlyaW5nIGNvZGUgKHVua25vd24sIGV4cGlyZWQsIGFscmVhZHkgdXNlZCBvciByZXZva2VkKTsgYXNrIHRoZSBvcGVyYXRvciBmb3IgYSBuZXcgb25lIChgcHNldWRvbGlmZS1tY3AgaW52aXRlIDxtYWNoaW5lPmAgb24gdGhlIGRhZW1vbiBob3N0KS4gVGhlIHVudXNlZCB0b2tlbiBmaWxlIHtIT01FfVwucHNldWRvbGlmZS1tY3BcYmFua3NcQkFOS1xwYWlyaW5nLTc4NTQ1YzQ3LnRva2VuIGNvdWxkIG5vdCBiZSByZW1vdmVkIChPU0Vycm9yKTsgcmVtb3ZlIHRoYXQgZmlsZSBiZWZvcmUgcmV0cnlpbmcgcGFpcmluZw0K",
+   "window": [
+    1798156502.5261953,
+    1798156502.6204467
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/health",
+     "headers": {},
+     "body": ""
+    },
+    {
+     "method": "POST",
+     "target": "/api/pair",
+     "headers": {
+      "content-type": "application/json",
+      "x-fixture-digest-of-a-token-file": "matches"
+     },
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"25c66b79b58dfd74cc1054576be2aee4a5b0d4bf5034dfaffac0498abee58120\"}"
+    }
+   ],
+   "arm": "rust",
+   "before": {
+    "cwd": "dir"
+   },
+   "before_modes": {},
+   "before_owner_only": {},
+   "db": {
+    "owner_only": {
+     ".pseudolife-mcp/banks/BANK/pairing-78545c47.token": "ready"
+    }
+   },
+   "files": {
+    ".pseudolife-mcp": "dir",
+    "cwd": "dir",
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/pairing-78545c47.token": "file:PHRva2VuPg==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3904,10 +4112,10 @@
    "utc_offset": 39600,
    "exit": 5,
    "stdout": "",
-   "stderr": "cGFpcjogdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW4gaXMga2VwdDogdGhlIGNvZGUgbWF5IGFscmVhZHkgYmUgc3BlbnQsIGFuZCB0aGlzIGZpbGUgaXMgdGhlIG9ubHkgY29weSBvZiBhIHRva2VuIHRoZSBkYWVtb24gbWF5IG5vdyBhY2NlcHQuIFJlLXJ1biBgcHNldWRvbGlmZS1tY3AgY29ubmVjdCA8dXJsPiAtLXRva2VuLWZpbGUge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxsYXB0b3AudG9rZW5gIG9uY2UgdGhlIGRhZW1vbiBhbnN3ZXJzOyBkZWxldGUgdGhlIGZpbGUgb25seSBpZiB0aGUgb3BlcmF0b3IgcmUtaW52aXRlcyB0aGlzIG1hY2hpbmUNCg==",
+   "stderr": "cGFpcjogdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbiBpcyBrZXB0OiB0aGUgY29kZSBtYXkgYWxyZWFkeSBiZSBzcGVudCwgYW5kIHRoaXMgZmlsZSBpcyB0aGUgb25seSBjb3B5IG9mIGEgdG9rZW4gdGhlIGRhZW1vbiBtYXkgbm93IGFjY2VwdC4gUmUtcnVuIGBwc2V1ZG9saWZlLW1jcCBjb25uZWN0IDx1cmw+IC0tdG9rZW4tZmlsZSB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktcbGFwdG9wLnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lDQo=",
    "window": [
-    1793602013.294695,
-    1793602015.7939653
+    1798156505.617359,
+    1798156507.7498388
    ],
    "requests": [
     {
@@ -3923,10 +4131,10 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"7875916ba63b87161b17d1ef895fee328c090841fcfa702bcd08a6a72d26cf2b\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"800e1c21e2764ade807d31957394e8756192ef492a932e0c8352993198a16c78\"}"
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -3934,13 +4142,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:NlNzX3FyRllHcWZyMzZueGxZRFA2MGtKNDJoWFRHSjM0WUpsR3VOeDl2Yw=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:S0ZhbUhFSnhjQ2UyQWEzOXZfR1IweHNIQXY0dTF5S0NhWHozNllvTno5UQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -3998,14 +4210,14 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIHBhaXIgWy1oXSBbLS1yZWFkLWNvZGVdIFstLXRva2VuLWZpbGUgVE9LRU5fRklMRV0NCiAgICAgICAgICAgICAgICAgICAgICAgICAgIFstLWpzb25dDQogICAgICAgICAgICAgICAgICAgICAgICAgICBkYWVtb24tdXJsIFtjb2RlXQ0KDQpKb2luIGEgYmFuayB3aXRoIGEgcGFpcmluZyBjb2RlIGZyb20gYHBzZXVkb2xpZmUtbWNwIGludml0ZWAgb24gdGhlIGRhZW1vbg0KaG9zdDogbWludCBhIGJlYXJlciB0b2tlbiBoZXJlLCB3cml0ZSBpdCB0byBhbiBvd25lci1vbmx5IGZpbGUgYW5kIHJlZ2lzdGVyDQpvbmx5IGl0cyBTSEEtMjU2IHdpdGggdGhlIGRhZW1vbi4gRXhpdCBjb2RlczogMCBwYWlyZWQgYW5kIHZlcmlmaWVkLCAyIHVzYWdlLA0KNCByZWZ1c2VkIChub3RoaW5nIGtlcHQpLCA1IG91dGNvbWUgdW5rbm93biBvciBub3QgdmVyaWZpZWQgKHRoZSB0b2tlbiBmaWxlIGlzDQprZXB0IGFuZCBuYW1lZCkuDQoNCnBvc2l0aW9uYWwgYXJndW1lbnRzOg0KICBkYWVtb24tdXJsICAgICAgICAgICAgdGhlIGRhZW1vbidzIG9yaWdpbiwgZS5nLiBodHRwOi8vMTAwLjY0LjAuMjo4NzY1IChubw0KICAgICAgICAgICAgICAgICAgICAgICAgcGF0aCkNCiAgY29kZSAgICAgICAgICAgICAgICAgIHRoZSBwYWlyaW5nIGNvZGUgKFhYWFgtWFhYWC1YWFhYKTsgb3IgdXNlIC0tcmVhZC1jb2RlDQoNCm9wdGlvbnM6DQogIC1oLCAtLWhlbHAgICAgICAgICAgICBzaG93IHRoaXMgaGVscCBtZXNzYWdlIGFuZCBleGl0DQogIC0tcmVhZC1jb2RlICAgICAgICAgICByZWFkIHRoZSBjb2RlIGZyb20gc3RkaW4gKHdpdGhvdXQgZWNobyBvbiBhIHRlcm1pbmFsKSwNCiAgICAgICAgICAgICAgICAgICAgICAgIGtlZXBpbmcgaXQgb3V0IG9mIHRoZSBjb21tYW5kIGxpbmUNCiAgLS10b2tlbi1maWxlIFRPS0VOX0ZJTEUNCiAgICAgICAgICAgICAgICAgICAgICAgIGNyZWF0ZSB0aGlzIG93bmVyLW9ubHkgdG9rZW4gZmlsZSAoaXQgbXVzdCBub3QgZXhpc3QpDQogICAgICAgICAgICAgICAgICAgICAgICBpbnN0ZWFkIG9mIH4vLnBzZXVkb2xpZmUtbWNwLzxwcmluY2lwYWw+LnRva2VuDQogIC0tanNvbiAgICAgICAgICAgICAgICBvbmUgSlNPTiByZXBvcnQgb24gc3Rkb3V0DQo=",
+   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIHBhaXIgWy1oXSBbLS1yZWFkLWNvZGVdIFstLXRva2VuLWZpbGUgVE9LRU5fRklMRV0NCiAgICAgICAgICAgICAgICAgICAgICAgICAgIFstLWpzb25dDQogICAgICAgICAgICAgICAgICAgICAgICAgICBkYWVtb24tdXJsIFtjb2RlXQ0KDQpKb2luIGEgYmFuayB3aXRoIGEgcGFpcmluZyBjb2RlIGZyb20gYHBzZXVkb2xpZmUtbWNwIGludml0ZWAgb24gdGhlIGRhZW1vbg0KaG9zdDogbWludCBhIGJlYXJlciB0b2tlbiBoZXJlLCB3cml0ZSBpdCB0byBhbiBvd25lci1vbmx5IGZpbGUgYW5kIHJlZ2lzdGVyDQpvbmx5IGl0cyBTSEEtMjU2IHdpdGggdGhlIGRhZW1vbi4gRXhpdCBjb2RlczogMCBwYWlyZWQgYW5kIHZlcmlmaWVkLCAyIHVzYWdlLA0KNCByZWZ1c2VkIChub3RoaW5nIGtlcHQpLCA1IG91dGNvbWUgdW5rbm93biBvciBub3QgdmVyaWZpZWQgKHRoZSB0b2tlbiBmaWxlIGlzDQprZXB0IGFuZCBuYW1lZCkuDQoNCnBvc2l0aW9uYWwgYXJndW1lbnRzOg0KICBkYWVtb24tdXJsICAgICAgICAgICAgdGhlIGRhZW1vbidzIG9yaWdpbiwgZS5nLiBodHRwOi8vMTAwLjY0LjAuMjo4NzY1IChubw0KICAgICAgICAgICAgICAgICAgICAgICAgcGF0aCkNCiAgY29kZSAgICAgICAgICAgICAgICAgIHRoZSBwYWlyaW5nIGNvZGUgKFhYWFgtWFhYWC1YWFhYKTsgb3IgdXNlIC0tcmVhZC1jb2RlDQoNCm9wdGlvbnM6DQogIC1oLCAtLWhlbHAgICAgICAgICAgICBzaG93IHRoaXMgaGVscCBtZXNzYWdlIGFuZCBleGl0DQogIC0tcmVhZC1jb2RlICAgICAgICAgICByZWFkIHRoZSBjb2RlIGZyb20gc3RkaW4gKHdpdGhvdXQgZWNobyBvbiBhIHRlcm1pbmFsKSwNCiAgICAgICAgICAgICAgICAgICAgICAgIGtlZXBpbmcgaXQgb3V0IG9mIHRoZSBjb21tYW5kIGxpbmUNCiAgLS10b2tlbi1maWxlIFRPS0VOX0ZJTEUNCiAgICAgICAgICAgICAgICAgICAgICAgIGNyZWF0ZSB0aGlzIG93bmVyLW9ubHkgdG9rZW4gZmlsZSAoaXQgbXVzdCBub3QgZXhpc3QpDQogICAgICAgICAgICAgICAgICAgICAgICBpbnN0ZWFkIG9mIDxwcmluY2lwYWw+LnRva2VuIGluIHRoZSBiYW5rJ3Mgb3duIGZvbGRlcg0KICAgICAgICAgICAgICAgICAgICAgICAgdW5kZXIgfi8ucHNldWRvbGlmZS1tY3AvYmFua3MNCiAgLS1qc29uICAgICAgICAgICAgICAgIG9uZSBKU09OIHJlcG9ydCBvbiBzdGRvdXQNCg==",
    "stderr": "",
    "window": [
-    1793602018.3501604,
-    1793602018.8156323
+    1798156510.1880844,
+    1798156510.2302985
    ],
    "requests": [],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -4023,11 +4235,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1794863365.7535708,
-    1794863365.8417385
+    1798156511.2196283,
+    1798156511.319777
    ],
    "requests": [
     {
@@ -4043,13 +4255,13 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"c55d8d11a91ba9695212b4d79a65686d3c0ceffd3bed84f9313512511ed3915b\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"ca90f6c05d67123ce2588727e5b8e0ab16ba8facdd427957046d5d26b55fe09a\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer vPot2WMJ0V_i3qiRkV3qrNQJiYrHLLzUzFtGmTggIYU"
+      "authorization": "Bearer DDFFJ2y4byyndobrA7V9oxOyug6sCvHqV3uSkUo5gRY"
      },
      "body": ""
     }
@@ -4062,13 +4274,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:dlBvdDJXTUowVl9pM3FpUmtWM3FyTlFKaVlySExMelV6RnRHbVRnZ0lZVQ=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:RERGRkoyeTRieXluZG9ickE3VjlveE95dWc2c0N2SHFWM3VTa1VvNWdSWQ==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -4076,11 +4292,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxsYXB0b3AudG9rZW4iLA0KICAid2FybmluZ3MiOiBbXSwNCiAgImVycm9yIjogbnVsbCwNCiAgImV4aXQiOiAwDQp9DQo=",
+   "stdout": "ew0KICAidXJsIjogIntEQUVNT059IiwNCiAgInN0YXRlIjogInBhaXJlZCIsDQogICJwcmluY2lwYWwiOiAibGFwdG9wIiwNCiAgInRpZXIiOiAid3JpdGVyIiwNCiAgImJhbmsiOiAiN2Y4NDAyMjM4Mzk3MzY1YyIsDQogICJ0b2tlbl9maWxlIjogIntIT01FfVxcLnBzZXVkb2xpZmUtbWNwXFxiYW5rc1xcQkFOS1xcbGFwdG9wLnRva2VuIiwNCiAgIndhcm5pbmdzIjogW10sDQogICJlcnJvciI6IG51bGwsDQogICJleGl0IjogMA0KfQ0K",
    "stderr": "",
    "window": [
-    1793602020.3795466,
-    1793602020.9329536
+    1798156512.2533336,
+    1798156512.3639002
    ],
    "requests": [
     {
@@ -4096,18 +4312,18 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"fd85190e8b92a6ff4cda8f5a9e6cbbcf59a403f257c61d6d345fbf0cadf64d3c\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"e4aad1c8faff8f96f31f56f4317c6907cec771cb933737f562dd72d7a6ee60fe\"}"
     },
     {
      "method": "GET",
      "target": "/api/episodes?limit=1",
      "headers": {
-      "authorization": "Bearer pg7H-zXVRWwfRfNwkfU1rJidtoOsoZXqIEV0Cimfw10"
+      "authorization": "Bearer McVxoirLoWaJFnYvkR72T_DeS2ERpmj6YGvYsFeHu-s"
      },
      "body": ""
     }
    ],
-   "arm": "python",
+   "arm": "rust",
    "before": {
     "cwd": "dir"
    },
@@ -4115,13 +4331,17 @@
    "before_owner_only": {},
    "db": {
     "owner_only": {
-     ".pseudolife-mcp/laptop.token": "ready"
+     ".pseudolife-mcp/banks/BANK/laptop.token": "ready"
     }
    },
    "files": {
     ".pseudolife-mcp": "dir",
     "cwd": "dir",
-    ".pseudolife-mcp/laptop.token": "file:cGc3SC16WFZSV3dmUmZOd2tmVTFySmlkdG9Pc29aWHFJRVYwQ2ltZncxMA=="
+    ".pseudolife-mcp/banks": "dir",
+    ".pseudolife-mcp/banks/BANK": "dir",
+    ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:TWNWeG9pckxvV2FKRm5ZdmtSNzJUX0RlUzJFUnBtajZZR3ZZc0ZlSHUtcw==",
+    ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
   },
@@ -4203,17 +4423,137 @@
   }
  },
  "recorded_from_candidate": {
-  "defer-code-after-option": {
-   "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
+  "answer-int-past-limit-then-paired-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "answer-nested-at-limit-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "answer-nested-past-limit-then-paired": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "answer-refusal-nested-past-limit": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "answer-surrogates-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-rate-limited": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-401": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-403": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-404": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-405": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-413": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-415": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "daemon-refused-code": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "defer-code-after-option": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "defer-help": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
   },
   "defer-no-arguments": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
    "rust_tree": "clean",
    "platform": "windows",
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
+  },
+  "defer-proxy-environment": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "defer-repeated-option": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "existing-principal-file-kept": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "existing-principal-file-kept-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "garbage-then-paired": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "health-int-at-limit-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
   },
   "health-nested-at-limit-json": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -4239,11 +4579,35 @@
    "platform": "windows",
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
-  "refusal-cleanup-fails": {
-   "commit": "e193c4a2644944122cb69642cb83e0f29df24f0b",
+  "lost-then-paired": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "a838e61b15475210df7a053925bffd302156d96f75a90b9c7735911f74aa056d"
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "lost-then-rate-limited": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "read-code-crlf": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "read-code-no-newline": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "refusal-cleanup-fails": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
   },
   "refused-auth-object-json": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -4256,6 +4620,186 @@
    "rust_tree": "clean",
    "platform": "windows",
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
+  },
+  "remote-plain-http": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "remote-plain-http-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-0": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-1": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-10": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-11": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-12": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-2": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-3": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-4": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-5": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-6": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-7": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-8": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "rogue-name-9": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "success": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "success-canonical-code": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "success-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "success-lookalikes": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "tier-non-ascii-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "tier-not-printable-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "tier-null": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unavailable-then-paired-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unavailable-then-refused-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unknown-500": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unknown-503-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unknown-dropped": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "unverified-json": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "verify-redirect-cross-origin": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+  },
+  "verify-redirect-same-origin": {
+   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
   }
  }
 }
