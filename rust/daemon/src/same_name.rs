@@ -7,10 +7,11 @@
 //!
 //! - letter case and canonically equivalent code points (NFC, not NFKC: `x²`
 //!   is not `x2`);
-//! - quotation marks around words, when the marks of that form pair up. When
-//!   one is left over all of that form count, since one of them is a unit, a
-//!   prime or an apostrophe and which is a guess (`5'`, `A'`, `'the users'
-//!   log'`). A mark inside a word is an apostrophe and always counts;
+//! - one pair of quotation marks around the whole name (or one inside the
+//!   other). A mark anywhere else counts, since it can be a unit, a prime or
+//!   an apostrophe (`5'`, `A'`, `O'Connor`) and pairing marks up inside a
+//!   name is a guess. So does a single mark before the name with one after a
+//!   digit at its end: `'90s panel 6'` may be a panel of six feet;
 //! - which one separator joins two words: white space or one of `- _ / . :`,
 //!   alone or with white space around it.
 //!
@@ -23,6 +24,7 @@
 //! back of one, and several in a row.
 
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::storage::graph::py_lower;
 
@@ -44,89 +46,75 @@ fn quote(c: char) -> Option<char> {
     }
 }
 
-/// The name's characters, None where a mark of a quoting pair stood. A mark
-/// between two letters or digits is part of the word. One after a letter or
-/// digit closes the latest open one of its form; any other opens one when
-/// something follows it. A form with a mark left over loses none.
-fn unquote(name: &str) -> Vec<Option<char>> {
-    let chars: Vec<char> = name.chars().map(|c| quote(c).unwrap_or(c)).collect();
-    let mut out: Vec<Option<char>> = chars.iter().copied().map(Some).collect();
-    for form in ['\'', '"', '`'] {
-        let (mut open, mut pairs, mut left_over) = (Vec::new(), Vec::new(), false);
-        for i in (0..chars.len()).filter(|&i| chars[i] == form) {
-            let after_word = i > 0 && chars[i - 1].is_alphanumeric();
-            let next = chars.get(i + 1);
-            if after_word && next.is_some_and(|n| n.is_alphanumeric()) {
-                continue;
-            }
-            if !after_word && next.is_some_and(|&n| !is_space(n)) {
-                open.push(i);
-            } else if let Some(at) = open.pop() {
-                pairs.extend([at, i]);
-            } else {
-                left_over = true;
-            }
+/// `name` without white space at its ends and the quotation marks around it.
+fn unquote(name: &str) -> &str {
+    let mut name = name.trim_matches(is_space);
+    loop {
+        let mut inner = name.chars();
+        let (Some(first), Some(last)) = (inner.next(), inner.next_back()) else {
+            return name;
+        };
+        let inside = inner.as_str().trim_matches(is_space);
+        let chars: Vec<char> = inside.chars().collect();
+        let word = |i: Option<usize>| {
+            i.and_then(|i| chars.get(i))
+                .is_some_and(|c| c.is_alphanumeric())
+        };
+        let encloses = quote(first).is_some()
+            && first == last
+            && (0..chars.len())
+                .all(|i| chars[i] != first || word(i.checked_sub(1)) && word(Some(i + 1)));
+        let unit = first == '\'' && inside.ends_with(char::is_numeric);
+        if !encloses || unit || inside.is_empty() {
+            return name;
         }
-        if !left_over && open.is_empty() {
-            for i in pairs {
-                out[i] = None;
-            }
-        }
+        name = inside;
     }
-    out
 }
 
 /// What the name is compared by (see the module comment). Empty for a name
 /// of white space alone.
 pub(crate) fn key(name: &str) -> String {
     let composed: String = name.nfc().collect();
-    let folded: String = py_lower(&composed).nfc().collect();
-    let chars = unquote(&folded);
-    let joins = |c: &Option<char>| c.is_none_or(is_separator);
+    let folded: String = py_lower(&composed)
+        .nfc()
+        .map(|c| quote(c).unwrap_or(c))
+        .collect();
+    let mut rest = unquote(&folded);
     let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if let Some(c) = chars[i]
-            && !is_separator(c)
-        {
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < chars.len() && joins(&chars[i]) {
-            i += 1;
-        }
+    while let Some(at) = rest.find(is_separator) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let end = tail.find(|c| !is_separator(c)).unwrap_or(tail.len());
+        rest = &tail[end..];
         // The run as written, each stretch of white space as one space.
         let mut run = String::new();
-        for c in chars[start..i].iter().flatten() {
-            if !is_space(*c) {
-                run.push(*c);
+        for c in tail[..end].chars() {
+            if !is_space(c) {
+                run.push(c);
             } else if !run.ends_with(' ') {
                 run.push(' ');
             }
         }
-        let (Some(before), Some(after)) = (out.chars().next_back(), chars.get(i)) else {
-            out.push_str(run.trim_matches(' '));
-            continue;
-        };
-        let between_digits = before.is_numeric() && after.is_some_and(char::is_numeric);
-        let between_words = before.is_alphanumeric() && after.is_some_and(char::is_alphanumeric);
+        // A mark on a letter (the dot of a lower-cased `İ`) is part of it.
+        let before = out.chars().rev().find(|&c| !is_combining_mark(c));
+        let after = rest.chars().next();
+        let both = |is: fn(char) -> bool| before.is_some_and(is) && after.is_some_and(is);
         let signs: Vec<char> = run.chars().filter(|&c| c != ' ').collect();
-        let plain = match signs[..] {
+        let joins = match signs[..] {
             [] => true,
-            _ if !between_words => false,
+            _ if !both(char::is_alphanumeric) => false,
             [_] if !run.contains(' ') => true,
             [sign] => run.ends_with(' ') && (run.starts_with(' ') || sign != '-'),
             _ => false,
         };
-        if plain && !between_digits {
-            out.push(' ');
+        out.push_str(if joins && !both(char::is_numeric) {
+            " "
         } else {
-            out.push_str(&run);
-        }
+            &run
+        });
     }
-    out
+    out + rest
 }
 
 #[cfg(test)]
@@ -136,26 +124,30 @@ mod tests {
     #[test]
     fn spellings_of_one_name_share_a_key() {
         for group in [
-            &["release 0.32.0", "Release-0.32.0", "'release 0.32.0'"][..],
+            &["release 0.32.0", "Release-0.32.0", "\"release 0.32.0\""][..],
             &["PR 2411", "pr-2411", "pr_2411", "PR: 2411", "PR / 2411"],
             &[
                 "fixture devserver",
                 "'fixture devserver'",
                 "\"fixture  devserver\"",
-                "`fixture` devserver",
-                "\u{201c}Fixture\u{201d} devserver",
+                "`fixture-devserver`",
+                "\u{2018}Fixture devserver\u{2019}",
+                "\"'Fixture devserver'\"",
                 "\u{ab}fixture devserver\u{bb}",
                 " fixture\tdevserver ",
             ],
             &["Dr. Smith", "dr smith"],
-            &["the 'PR 12' merge", "the PR 12 merge"],
             &["\"it's here\"", "it\u{2019}s here", "'it's here'"],
             &["'O'Connor'", "O'Connor", "o\u{2019}connor"],
-            &["'one' and 'two'", "one and two"],
             // Composed and decomposed.
             &["M\u{fc}ller GmbH", "mu\u{308}ller-gmbh"],
             &["\u{212a}elvin", "kelvin"],
             &["\u{6771}\u{4eac} 2024", "\u{6771}\u{4eac}-2024"],
+            // Lower case leaves a combining dot on the last letter.
+            &[
+                "AR\u{15e}\u{130}V\u{130} ADI",
+                "'AR\u{15e}\u{130}V\u{130}-ADI'",
+            ],
         ] {
             for name in group {
                 assert_eq!(key(name), key(group[0]), "{name:?} / {:?}", group[0]);
@@ -185,11 +177,9 @@ mod tests {
             &["very good", "very very good"],
             &["dev server", "devserver"],
             // Digits: every separator between two of them, and a sign.
-            &[
-                "v 1.2", "v 12", "v 1-2", "v 1 2", "v 1/2", "v 1:2", "v 1_2", "v 1 - 2", "v 1..2",
-            ],
+            &["v 1.2", "v 12", "v 1-2", "v 1 2", "v 1/2", "v 1:2", "v 1_2"],
+            &["v 1 2", "v 1 - 2", "v 1..2", "v 1. 2"],
             &["3-1", "31", "3 1", "3 -1"],
-            &["1.2", "'1' '2'", "\"1\"\"2\""],
             &["gain 5", "gain -5", "gain .5", "gain --5", "gain \u{2212}5"],
             &["\u{661}.\u{662}", "\u{661}\u{662}", "\u{661} \u{662}"],
             // Compatibility forms are other signs.
@@ -203,7 +193,7 @@ mod tests {
             &["NET", ".NET", "NET.", "-NET", "/net"],
             &["A", "A-", "A+"],
             &["O donor", "O- donor", "O -donor"],
-            // An unpaired mark is a unit, a prime or an apostrophe.
+            // A mark inside the name is a unit, a prime or an apostrophe.
             &["cable 5", "cable 5'", "cable 5\"", "'cable 5'\""],
             &["A", "A'", "A''"],
             &["dont", "don't", "don t"],
@@ -215,11 +205,20 @@ mod tests {
                 "the users log",
             ],
             &[
+                "6' x 4' board",
                 "'6' x 4' board'",
                 "6 x 4' board'",
-                "6' x 4 board",
                 "6 x 4 board",
             ],
+            &[
+                "'90s \"Fence Panel 6'\"",
+                "90s Fence Panel 6",
+                "'90s Fence Panel 6'",
+            ],
+            &["the 'PR 12' merge", "the PR 12 merge"],
+            &["1.2", "12", "'1' '2'", "\"1\"\"2\""],
+            &["1' 2", "1'\"2\"", "1 2"],
+            &["12 \"1\"\"2\"", "\"1\"\"2\" 12"],
         ] {
             for (n, a) in group.iter().enumerate() {
                 for b in &group[n + 1..] {
@@ -227,6 +226,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A name without white space, quotation marks and separators, but with
+    /// a bar where a separator or white space stood between two digits: what
+    /// two names must share before they may be one.
+    fn bare(name: &str) -> String {
+        let (mut out, mut apart) = (String::new(), false);
+        for c in name.chars().filter(|c| !"'\"".contains(*c)) {
+            if " -.".contains(c) {
+                apart = true;
+                continue;
+            }
+            if apart && c.is_ascii_digit() && out.ends_with(|p: char| p.is_ascii_digit()) {
+                out.push('|');
+            }
+            out.push(c);
+            apart = false;
+        }
+        out
+    }
+
+    /// The rule may be narrower than `bare`, never wider: every name of up to
+    /// five characters of an alphabet with each kind the rule tells apart.
+    #[test]
+    fn names_with_one_key_differ_in_nothing_that_counts() {
+        const ALPHABET: [char; 9] = ['1', '2', 'a', ' ', '-', '.', '\'', '"', '#'];
+        let mut names = vec![String::new()];
+        let mut first = std::collections::HashMap::new();
+        for _ in 0..5 {
+            names = names
+                .iter()
+                .flat_map(|n| ALPHABET.map(|c| format!("{n}{c}")))
+                .collect();
+            for name in &names {
+                let (want, other) = first
+                    .entry(key(name))
+                    .or_insert_with(|| (bare(name), name.clone()));
+                assert_eq!(bare(name), *want, "{name:?} / {other:?}");
+            }
+        }
+        assert_eq!(names.len(), 9usize.pow(5));
     }
 
     #[test]

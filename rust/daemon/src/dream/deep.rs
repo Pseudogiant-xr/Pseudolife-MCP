@@ -443,7 +443,9 @@ pub(crate) fn store_dismissed(
 /// Whether somebody told two entities apart: a rejected merge proposal or a
 /// dismissed pair on the two, or a dismissed pair or a rejection on record
 /// between names they went by (a display, or the name of something folded
-/// into one).
+/// into one). Otherwise, whether a third entity owns the first one's name as
+/// an alias: a fold could then not leave that alias on the survivor, which is
+/// what [`Recount::still_junk`] spares it by.
 fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
     let mut names: HashMap<i64, Vec<String>> = HashMap::new();
     if !(ld.dismissed.is_empty() && ld.rejected_names.is_empty()) {
@@ -453,6 +455,12 @@ fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
             own.extend(ld.aliases.get(&e.id).into_iter().flatten().cloned());
         }
     }
+    let canon: HashMap<i64, &String> = ld.entities.iter().map(|e| (e.id, &e.canonical)).collect();
+    let owner: HashMap<&String, i64> = ld
+        .aliases
+        .iter()
+        .flat_map(|(id, names)| names.iter().map(|n| (n, *id)))
+        .collect();
     move |a, b| {
         let none = Vec::new();
         let (xs, ys) = (
@@ -477,6 +485,12 @@ fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
             gc::Apart::Pair
         } else if xs.iter().any(|x| ys.iter().any(|y| on_record(x, y))) {
             gc::Apart::FormerName
+        } else if canon
+            .get(&a)
+            .and_then(|name| owner.get(name))
+            .is_some_and(|&id| id != a && id != b)
+        {
+            gc::Apart::Elsewhere
         } else {
             gc::Apart::No
         }
@@ -1798,10 +1812,6 @@ pub(crate) async fn deep_dream(
     let (mut junk_deleted, mut scoped, mut analyzer_filed, mut orphans_deleted) = (0, 0, 0, 0);
     // Entities removed by this apply: later steps must not reference them.
     let mut dropped: HashSet<i64> = HashSet::new();
-    // Entities another was folded into. `still_junk` spares them in this
-    // pass and later ones by the alias the fold writes; this covers the fold
-    // that writes none, because a third entity already owns that alias.
-    let mut survivors: HashSet<i64> = HashSet::new();
     if !crate::mutants::active("mcp-dream-deep-no-rescore") {
         for &(eid, conf) in &rescore {
             set_edge_confidence(client, eid, conf).await?;
@@ -1834,7 +1844,6 @@ pub(crate) async fn deep_dream(
             {
                 merged += 1;
                 dropped.insert(frm);
-                survivors.insert(into);
             }
         }
     }
@@ -1877,7 +1886,7 @@ pub(crate) async fn deep_dream(
             .await
             .map_err(internal)?;
     for p in pending.iter().filter(|p| p.kind == "junk") {
-        let Some(eid) = p.entity_id.filter(|id| !survivors.contains(id)) else {
+        let Some(eid) = p.entity_id else {
             continue;
         };
         let display = disp

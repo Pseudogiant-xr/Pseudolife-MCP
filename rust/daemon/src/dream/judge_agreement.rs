@@ -675,10 +675,14 @@ fn str_or_empty(v: &Value) -> String {
     }
 }
 
-/// `_accept_refused`: an analyzer-filed proposal, a name veto or a variant
-/// conflict between the two names.
+/// `_accept_refused`: a proposal the analyzer or the same-words rule filed,
+/// a name veto or a variant conflict between the two names.
 fn accept_refused(row: &Value) -> bool {
-    if str_or_empty(field(row, "reason")).starts_with("analyzer-duplicate") {
+    let reason = str_or_empty(field(row, "reason"));
+    if ["analyzer-duplicate", crate::graph_consolidation::SAME_WORDS]
+        .iter()
+        .any(|filed| reason.starts_with(filed))
+    {
         return true;
     }
     let a = str_or_empty(field(row, "entity_display"));

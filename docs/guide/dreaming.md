@@ -1569,7 +1569,7 @@ those votes with no model call.
 
 - A row the gate refused for a lasting reason (no distinct model, an unknown
   second served model, a name veto, a variant conflict, an analyzer-filed
-  row) is left for a human.
+  or `same-words` row) is left for a human.
 - A graph-snapshot failure instead sends the row back to its first opinion
   next tick.
 - A recorded second or third vote whose endpoint has since reported serving
@@ -1861,9 +1861,9 @@ though the live gate, which reads the judging memo while the row is
 pending, may still apply it until `review_rejudge` re-asks it.
 
 The accept side also replays, from the audit row, the refusals the live
-accept path applies whatever the votes say: an analyzer-filed proposal, a
-name veto and a variant conflict are left for a human, so they never count
-as what `auto` would have applied. Not replayed:
+accept path applies whatever the votes say: an analyzer-filed or
+`same-words` proposal, a name veto and a variant conflict are left for a
+human, so they never count as what `auto` would have applied. Not replayed:
 
 - the `low_differential` exclusion (computed from the evidence at judging
   time), so the accept side still counts a few rows `auto` would skip;
@@ -1952,17 +1952,18 @@ The agent then drives Step C in the same session (see the `/dream` flow in
 
 **What merges without a verdict.** With `memory.deep_dream.auto_apply_safe`
 on (the default), an apply merges two entities by itself only when they have
-the same name in two spellings: letter case, paired quotation marks around
-words, and which single separator joins two words (white space or one of
-`- _ / . :`) make no difference. `release 0.32.0` and `'Release-0.32.0'`
+the same name in two spellings: letter case, quotation marks around the
+whole name, and which single separator joins two words (white space or one of
+`- _ / . :`) make no difference. `release 0.32.0` and `"Release-0.32.0"`
 merge. Every other sign, every letter of every script, the word order and a
 separator between two digits count, so `C` and `C++`, `Müller GmbH` and
 `Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
 but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
 queue with the reason `same-words`, unless a merge veto refuses the pair (two
-different versions, for example): those just stay two entities. A pair that
-was dismissed or rejected is never merged this way. A merge deletes one of the two entities; only a backup
-brings it back.
+different versions, for example): those just stay two entities. The merge judge
+never accepts a `same-words` pair on its own. A pair that was dismissed or
+rejected is never merged this way. A merge deletes one of the two entities;
+only a backup brings it back.
 
 **What is deleted without a verdict.** An apply deletes an entity with a
 pending junk proposal when it holds next to nothing. It counts the links and

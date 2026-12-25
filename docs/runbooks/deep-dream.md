@@ -235,13 +235,14 @@ Apply then re-scores agent edges and — **unless you have set
 `memory.deep_dream.auto_apply_safe: false`, it defaults to `true`, so this
 happens automatically and unreviewed** — supersedes violating edges and merges
 exact-duplicate entities. An exact duplicate is one name in two spellings:
-letter case, paired quotation marks around words and which single separator joins
-two words (white space or one of `- _ / . :`) make no difference; every other
+letter case, quotation marks around the whole name and which single separator
+joins two words (white space or one of `- _ / . :`) make no difference; every other
 sign, every letter of every script, the word order and a separator between
 two digits do (`rust/daemon/src/same_name.rs` has the whole rule). Names with
 the same words that differ in one of these go to the review queue with the
 reason `same-words`, for you to judge in step 3b, unless a merge veto refuses
-the pair (two different versions, for example). A pair dismissed or rejected
+the pair (two different versions, for example); the merge judge never accepts
+one on its own. A pair dismissed or rejected
 before is never merged here. The two halves are NOT equally
 reversible:
 

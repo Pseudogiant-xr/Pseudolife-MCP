@@ -223,11 +223,17 @@ pub(crate) struct Duplicates {
     pub unsure: Vec<((i64, i64), &'static str)>,
 }
 
+/// How the reason of each such pair begins. The merge judge does not accept
+/// them on its own (`judge.rs` `merge_accept_refusal`).
+pub(crate) const SAME_WORDS: &str = "same-words";
 /// The same words under different names.
 const DIFFERENT_NAMES: &str = "same-words: the names differ in a sign, a letter or the word order";
 /// One name, kept from folding by a verdict on it.
 const HELD_NAME: &str = "same-words: one name in two spellings, but somebody told two spellings \
      of it, or names these two went by, apart; accepting may join them";
+/// One name, which a third entity answers to.
+const TAKEN_NAME: &str = "same-words: one name in two spellings, but one spelling is an alias of a \
+     third entity";
 
 /// Whether somebody said two entities are not one.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,6 +242,9 @@ pub(crate) enum Apart {
     /// Of names the two went by, or in a verdict that may have been taken
     /// back since: worth asking again, never folded unasked.
     FormerName,
+    /// Nobody did, but the name of the one to fold is an alias of a third
+    /// entity, so whose name it is is open.
+    Elsewhere,
     /// Of this pair: settled.
     Pair,
 }
@@ -263,7 +272,9 @@ pub(crate) fn split_duplicates(
         .collect();
     let held: HashSet<&String> = judged
         .iter()
-        .filter(|((a, b), apart)| *apart != Apart::No && keys[a] == keys[b])
+        .filter(|((a, b), apart)| {
+            matches!(apart, Apart::FormerName | Apart::Pair) && keys[a] == keys[b]
+        })
         .map(|((a, _), _)| &keys[a])
         .collect();
     let disp: HashMap<i64, &str> = entities
@@ -281,6 +292,8 @@ pub(crate) fn split_duplicates(
             }
         } else if held.contains(&keys[&a]) {
             unsure.push(((a, b), HELD_NAME));
+        } else if apart == Apart::Elsewhere {
+            unsure.push(((a, b), TAKEN_NAME));
         } else {
             same.push((a, b));
         }

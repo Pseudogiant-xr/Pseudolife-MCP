@@ -288,10 +288,10 @@ async fn two_spellings_of_one_name_merge_and_their_links_join() {
     let ready = app.service.ensure_init().await.unwrap();
     let c = ready.storage.client();
     for (a, b) in [
-        ("release 0.32.0", "'Release-0.32.0'"),
+        ("release 0.32.0", "\"Release-0.32.0\""),
         ("Gannet quarry", "\u{201c}gannet_quarry\u{201d}"),
         // Composed and decomposed spellings of one syllable.
-        ("'\u{304c} 2024'", "\u{304b}\u{3099} 2024"),
+        ("'2024 \u{304c}'", "2024 \u{304b}\u{3099}"),
     ] {
         let (into, from) = (linked(c, a).await, linked(c, b).await);
         let shared = entity(c, &format!("Shared hub no{into}")).await;
@@ -365,30 +365,41 @@ async fn an_entity_just_merged_into_is_not_deleted_as_junk() {
     assert!(open.iter().all(|id| rows[id]["status"] == "pending"));
 }
 
-/// The pass that folds one entity into another spares the survivor also when
-/// the fold leaves no alias to tell by, because a third entity owns it.
+/// Two spellings of one name wait in the queue when one of them is an alias
+/// of a third entity: whose name it is is open, and a fold could not leave
+/// the survivor the alias that keeps it from the junk delete.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_survivor_without_an_alias_is_spared_in_its_pass() {
+async fn a_name_a_third_entity_answers_to_is_queued() {
     let app = fixture_app().await;
     let ready = app.service.ensure_init().await.unwrap();
     let c = ready.storage.client();
-    let kept = entity(c, "Avocet stray token").await;
-    let folded = entity(c, "'Avocet stray token'").await;
-    fact(c, "'Avocet stray token'", Some(folded), "colour").await;
+    let plain = linked(c, "Avocet ledger").await;
+    let quoted = linked(c, "'Avocet ledger'").await;
     let third = linked(c, "Linnet copse").await;
     sql_exec(
         c,
         "INSERT INTO entity_aliases (alias, entity_id) \
          SELECT canonical, $2 FROM entities WHERE id = $1",
-        &[&folded, &third],
+        &[&quoted, &third],
     )
     .await;
-    entity_prop(c, "junk", kept, None, false).await;
     let out = apply(&app).await;
-    assert_eq!(out["merged"], json!(1), "{out:?}");
-    assert_eq!(out["junk_deleted"], json!(0), "{out:?}");
-    assert!(entity_exists(c, kept).await);
+    assert_eq!(out["merged"], json!(0), "{out:?}");
+    assert!(entity_exists(c, plain).await && entity_exists(c, quoted).await);
+    assert_eq!(
+        queued(c).await.into_keys().collect::<Vec<_>>(),
+        [pair(plain, quoted)]
+    );
+    assert_eq!(
+        sql_one(
+            c,
+            "SELECT count(*) FROM entity_proposals WHERE reason LIKE '%alias of a third entity'",
+            &[],
+        )
+        .await,
+        1
+    );
 }
 
 /// A junk delete reads links and facts again in its own transaction: what
@@ -405,6 +416,8 @@ async fn a_junk_delete_counts_links_and_facts_again() {
     let gained_facts = entity(c, "Whimbrel stray token").await;
     let named_facts = entity(c, "Godwit stray token").await;
     let gained_name = entity(c, "Ruff stray token").await;
+    let one_more = entity(c, "Knot stray token").await;
+    fact(c, "Knot stray token", None, "colour").await;
     let last = entity(c, "Redshank stray token").await;
     for id in [
         gone,
@@ -412,6 +425,7 @@ async fn a_junk_delete_counts_links_and_facts_again() {
         gained_facts,
         named_facts,
         gained_name,
+        one_more,
         last,
     ] {
         entity_prop(c, "junk", id, None, false).await;
@@ -434,11 +448,12 @@ async fn a_junk_delete_counts_links_and_facts_again() {
              VALUES ({gained_link}, 'uses', {hub}, 0.8, 'action', 1); \
              INSERT INTO entity_aliases (alias, entity_id) \
              VALUES ('ruff-old-token', {gained_name}); \
-             {}{}{}{} END IF; RETURN NEW; END $$; \
+             {}{}{}{}{} END IF; RETURN NEW; END $$; \
              CREATE TRIGGER fixture_gain AFTER INSERT ON merge_decisions \
              FOR EACH ROW EXECUTE FUNCTION fixture_gain()",
-            insert("Whimbrel stray token", &id, "colour"),
-            insert("Whimbrel stray token", &id, "size"),
+            insert("Whimbrel under another name", &id, "colour"),
+            insert("Whimbrel under another name", &id, "size"),
+            insert("Knot stray token", "NULL", "size"),
             insert("Godwit stray token", "NULL", "colour"),
             insert("godwit_stray_token", "NULL", "size"),
         ),
@@ -452,6 +467,7 @@ async fn a_junk_delete_counts_links_and_facts_again() {
         ("a link", gained_link),
         ("facts", gained_facts),
         ("facts on its name alone", named_facts),
+        ("a second fact on its name", one_more),
         ("a former name", gained_name),
     ] {
         assert!(entity_exists(c, id).await, "deleted after it gained {what}");
