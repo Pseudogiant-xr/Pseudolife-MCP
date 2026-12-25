@@ -194,8 +194,6 @@ async fn loaded(side: &Side) -> super::EpisodeLog {
         current,
         Default::default(),
         Default::default(),
-        Default::default(),
-        Default::default(),
     );
     super::from_startup(&startup).unwrap().log
 }

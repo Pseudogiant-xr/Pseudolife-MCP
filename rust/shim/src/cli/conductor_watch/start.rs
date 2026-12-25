@@ -100,6 +100,11 @@ impl Host for RealHost {
     fn now(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
+    fn epoch(&self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |since| since.as_secs_f64())
+    }
     fn stamp(&self) -> String {
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
     }

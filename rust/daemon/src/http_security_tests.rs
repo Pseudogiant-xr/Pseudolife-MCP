@@ -1,8 +1,7 @@
 //! Request admission of a daemon configured off loopback, in process: the
-//! open (`PSEUDOLIFE_MCP_TRUST_BIND`) and closed (bearer) configurations of
-//! the harness's `security-remote-open` and `security-remote-auth`, built
-//! the way `main` builds them from the same environment, answering every
-//! case of `tests/security_admission/cases.rs` through `handle`.
+//! open (`PSEUDOLIFE_MCP_TRUST_BIND`) and closed (bearer) configurations,
+//! built the way `main` builds them from the same environment, answering
+//! every case of `tests/security_admission/cases.rs` through `handle`.
 //!
 //! The configured host reaches the daemon only through `DaemonEnv`, which
 //! the startup bind guard and the listener read and the request gates do
@@ -123,7 +122,7 @@ async fn run_table(vars: &[(&str, &str)], table: &[Case]) {
     assert!(failures.is_empty(), "{vars:?}:\n{}", failures.join("\n"));
 }
 
-/// `security-remote-open`: tokenless on 0.0.0.0 by the trust opt-in, /api
+/// Tokenless on 0.0.0.0 by the trust opt-in, /api
 /// still serves loopback browsers only (Origin first, then Host, both
 /// before method and body), pairing refuses any foreign Origin after its
 /// method check, and an unparsable Origin is a 500, never an admission.
@@ -133,7 +132,7 @@ async fn a_trusted_wildcard_bind_still_admits_loopback_browsers_only() {
     run_table(&without_host(OPEN_ENV), OPEN).await;
 }
 
-/// `security-remote-auth`: a configured bearer on 0.0.0.0 gates /api, /mcp
+/// A configured bearer on 0.0.0.0 gates /api, /mcp
 /// and every other path before route, method and body; an unknown bearer
 /// against an unavailable store is 503 (an always-200 hook answers empty);
 /// the last Authorization counts; a skipped map entry inherits nothing; a

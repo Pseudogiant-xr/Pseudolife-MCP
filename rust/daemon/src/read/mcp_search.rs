@@ -89,6 +89,7 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
             count_access: true,
             header_session: call.ident.header_session.clone(),
             transport_session: call.ident.transport_session.clone(),
+            episode_handle: a.get("episode").and_then(Value::as_str).map(str::to_string),
         };
         // Python searches first, then traces independently. Trace takes the
         // original episode list (no subtree), the configured score floor and

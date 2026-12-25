@@ -37,7 +37,7 @@ PLATFORM = sys.platform
 # PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
 # instead of skipping, and the run must still report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
-SHADOW_DB_TESTS = 21
+SHADOW_DB_TESTS = 24
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -50,6 +50,8 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
+    # Issue #1724: one project's peers, however its name is capitalised.
+    "board::roster_db_tests::a_list_by_project_shows_every_spelling_of_its_name",
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",
@@ -60,6 +62,13 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # Issue #2559: a search after any change answers like a fresh bank.
+    "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
+    # Issue #2437: every memory tool takes the session handle.
+    "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
+    "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
+    "mcp::handle_tests::the_board_list_ignores_the_handle",
+    "mcp::handle_tests::the_handle_of_a_session_start_inside_a_sub_task_names_the_session",
     # w2e cortex-auto-promote*: what a store promotes to the cortex.
     "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
     "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",
@@ -167,6 +176,14 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2289: an accept is recorded, applied and settled together or not
+    # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_cut_off_in_the_middle_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_with_no_target_left_is_still_recorded",
+    "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
+    "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",

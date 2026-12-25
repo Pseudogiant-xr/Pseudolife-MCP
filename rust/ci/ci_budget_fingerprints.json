@@ -15,13 +15,13 @@
     "rust.yml": {
       "candidate": "f10a1c2e97ed30d3",
       "candidate-harness": "94f7500db59b1142",
-      "daemon-image": "a8cb2b02f923763f",
+      "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
       "parity": "c428e1b1e849620d",
       "parity-checks": "a233eda0156d4a9c",
       "parity-pool": "01797f659d40450f",
       "parity-windows": "f2a5a7104f953158",
-      "rust": "4fc3cdb55df15cb6",
+      "rust": "6a0118f3eb26cae0",
       "scope": "db84d7439c22e9df"
     }
   }
