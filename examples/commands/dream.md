@@ -6,11 +6,9 @@ description: Run a judgment session over the Pseudolife memory bank — triage t
 Run a judgment session over the Pseudolife-MCP bank. The pipeline halves
 run themselves — the auto-sweep extracts facts through the configured
 extractor, and a need-based tick applies the deep dream's mechanical half
-(rescore, merges of entities whose names have the same words, compared by the
-letters a-z and digits alone, guarded
-junk deletes, scope stamping, proposal filing, analyzer duplicate filing, and
-the unreachable-orphan sweep where it is turned on). Since
-2026-09-02 the sweep also judges every queue itself (merge second opinion,
+(rescore, merges of exact-duplicate entities, guarded junk deletes, scope
+stamping, proposal filing, analyzer duplicate filing, and the
+unreachable-orphan sweep where it is turned on). Since 2026-09-02 the sweep also judges every queue itself (merge second opinion,
 link, junk, store-curation and candidate judges — each mode-gated, see
 `docs/runbooks/deep-dream.md` §0), so what this command meets is the
 residue: rows whose verdict sat below a gate, a `split` second opinion, a
