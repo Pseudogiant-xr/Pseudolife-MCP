@@ -417,7 +417,7 @@ def entry(command, env=None, **extra) -> dict:
 
 # Binary64 values whose shortest repr is an exact decimal tie: CPython keeps
 # the even digit, Rust's shortest formatting may not (the ties in
-# rust/shared/cli_audit_float_repr.tsv, then 2**49 + 0.25).
+# rust/shared/testdata/cli_audit_float_repr.tsv, then 2**49 + 0.25).
 FLOAT_TIES = (float.fromhex("0x1.526daef896bc8p+46"),   # 93026504287663.12
               float.fromhex("0x1.c6bf526340002p+49"),   # 1000000000000000.2
               float.fromhex("-0x1.8130f222a4572p+49"),  # -847044394961070.2

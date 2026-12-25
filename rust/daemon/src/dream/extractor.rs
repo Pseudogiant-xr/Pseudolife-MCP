@@ -151,48 +151,13 @@ pub fn embed_refused(texts: &[&str]) -> Option<&'static str> {
         .then_some(EMBED_REFUSED)
 }
 
-/// `repr(s)`: as `crate::storage::py_repr`, except that a lone-surrogate
-/// stand-in prints as Python prints the surrogate (`'\ud83d'`), so the
-/// `str()` of a coerced list or dict value is the ASCII text Python builds.
+/// `repr(s)`, where a lone-surrogate stand-in prints as Python prints the
+/// surrogate (`'\ud83d'`), so the `str()` of a coerced list or dict value is
+/// the ASCII text Python builds.
 pub(super) fn str_repr(s: &str) -> String {
-    if !s.chars().any(|c| lone_surrogate(c).is_some()) {
-        return crate::storage::py_repr(s);
-    }
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if lone_surrogate(c).is_some() => {
-                out.push_str(&format!("\\u{:04x}", lone_surrogate(c).unwrap_or(0)));
-            }
-            c if crate::storage::py_printable(c) => out.push(c),
-            c => {
-                let n = c as u32;
-                if n <= 0xff {
-                    out.push_str(&format!("\\x{n:02x}"));
-                } else if n <= 0xffff {
-                    out.push_str(&format!("\\u{n:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{n:08x}"));
-                }
-            }
-        }
-    }
-    out.push(quote);
-    out
+    pseudolife_shared::py_repr::repr_points(
+        s.chars().map(|c| lone_surrogate(c).unwrap_or(u32::from(c))),
+    )
 }
 
 fn py_repr(v: &Value) -> String {
@@ -4253,36 +4218,6 @@ mod tests {
             pyjson::dumps(&Value::Array(got.iter().map(Extracted::to_json).collect())),
             r#"[{"entity": "E", "attribute": "a", "value": "['\\ud83d', \"a'\"]", "confidence": 0.7, "origin": "agent", "value_coerced": true, "source": 0}]"#
         );
-    }
-
-    /// The old copy against the library, before it goes: every character, the
-    /// stand-ins for half a surrogate pair among them, with each choice of
-    /// quotes, and beside a stand-in.
-    #[test]
-    fn old_str_repr_and_library_agree_on_every_character() {
-        let mut count = 0usize;
-        for c in '\0'..=char::MAX {
-            for text in [
-                format!("{c}"),
-                format!("a{c}b"),
-                format!("{c}'"),
-                format!("{c}\""),
-                format!("'{c}\""),
-                format!("'{c}\u{10f83d}"),
-            ] {
-                let points = text
-                    .chars()
-                    .map(|c| lone_surrogate(c).unwrap_or(u32::from(c)));
-                assert_eq!(
-                    str_repr(&text),
-                    pseudolife_shared::py_repr::repr_points(points),
-                    "{text:?}"
-                );
-                count += 1;
-            }
-        }
-        println!("COMPARED {count} texts");
-        assert_eq!(count, (0x110000 - 0x800) * 6);
     }
 
     fn config_from(v: &Value) -> DreamConfig {

@@ -23,69 +23,6 @@ fn writer_session_detects_a_half_open_connection() {
 }
 
 #[test]
-fn repr_matches_python() {
-    assert_eq!(py_repr("pl_bank"), "'pl_bank'");
-    assert_eq!(py_repr(""), "''");
-    assert_eq!(py_repr("it's"), "\"it's\"");
-    assert_eq!(py_repr("both ' and \""), "'both \\' and \"'");
-    assert_eq!(
-        py_repr("a\\b\tc\nd\re\x01\x7f"),
-        "'a\\\\b\\tc\\nd\\re\\x01\\x7f'"
-    );
-    assert_eq!(
-        py_repr("caf\u{e9}\u{a0}\u{2028}"),
-        "'caf\u{e9}\\xa0\\u2028'"
-    );
-    // Python 3.11 escapes unassigned (U+0378, U+1FFFF) and private-use
-    // (U+E000) code points, and keeps a Unicode 14 addition (U+1FAE8 is
-    // unassigned there, U+1F979 is assigned).
-    assert_eq!(
-        py_repr("\u{378}\u{e000}\u{1ffff}\u{1f979}\u{1fae8}"),
-        "'\\u0378\\ue000\\U0001ffff\u{1f979}\\U0001fae8'"
-    );
-}
-
-#[test]
-fn printable_table_matches_cpython() {
-    use sha2::{Digest, Sha256};
-    let mut bits = Vec::with_capacity(0x110000);
-    for n in 0u32..0x110000 {
-        let nonprintable = match char::from_u32(n) {
-            Some(c) => !py_printable(c),
-            None => true, // the surrogates: category Cs
-        };
-        bits.push(u8::from(nonprintable));
-    }
-    assert_eq!(
-        hex::encode(Sha256::digest(&bits)),
-        crate::py_repr_unicode14::NONPRINTABLE_SHA256
-    );
-}
-
-/// The old copy against the library, before it goes: every character alone,
-/// between letters, and with each choice of quotes.
-#[test]
-fn old_repr_and_library_agree_on_every_character() {
-    use pseudolife_shared::py_repr::{printable, repr};
-    let mut count = 0usize;
-    for c in '\0'..=char::MAX {
-        assert_eq!(py_printable(c), printable(c), "{c:?}");
-        for text in [
-            format!("{c}"),
-            format!("a{c}b"),
-            format!("{c}'"),
-            format!("{c}\""),
-            format!("'{c}\""),
-        ] {
-            assert_eq!(py_repr(&text), repr(&text), "{text:?}");
-            count += 1;
-        }
-    }
-    println!("COMPARED {count} texts");
-    assert_eq!(count, (0x110000 - 0x800) * 5);
-}
-
-#[test]
 fn lease_message_matches_python() {
     // The text postgres.py:_describe_lease_holder builds for these inputs.
     let tail = ". A bank has exactly one writer, because two would each save slots \

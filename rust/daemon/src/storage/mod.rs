@@ -395,55 +395,8 @@ pub async fn connect(
     }
 }
 
-/// Python's `repr()` of a `str`: the quote choice, the backslash escapes and
-/// the hex escapes for every code point `str.isprintable()` rejects (CPython
-/// 3.11, Unicode 14: [`py_printable`]).
-pub fn py_repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if py_printable(c) => out.push(c),
-            c => {
-                let n = c as u32;
-                if n <= 0xff {
-                    out.push_str(&format!("\\x{n:02x}"));
-                } else if n <= 0xffff {
-                    out.push_str(&format!("\\u{n:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{n:08x}"));
-                }
-            }
-        }
-    }
-    out.push(quote);
-    out
-}
-
-/// `str.isprintable()` for one code point, from CPython 3.11's Unicode 14
-/// data (`py_repr_unicode14.rs`).
-pub(crate) fn py_printable(c: char) -> bool {
-    let n = c as u32;
-    if n < 0x80 {
-        return (0x20..0x7f).contains(&n);
-    }
-    let table = crate::py_repr_unicode14::NONPRINTABLE;
-    let i = table.partition_point(|&(_, hi)| hi < n);
-    table.get(i).is_none_or(|&(lo, _)| lo > n)
-}
+/// Python's `repr()` of a `str`, and `str.isprintable()` for one character.
+pub use pseudolife_shared::py_repr::{printable as py_printable, repr as py_repr};
 
 /// `_describe_lease_holder`'s message (postgres.py:584-601), from the
 /// holders' `(pid, application_name)` rows and the bank name.

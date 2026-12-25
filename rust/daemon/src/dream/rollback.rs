@@ -41,9 +41,6 @@ fn internal(e: impl Into<anyhow::Error>) -> ToolError {
     ToolError::Internal(e.into())
 }
 
-#[path = "rollback_pg_errors.rs"]
-mod pg_errors;
-
 /// One `dream_runs` row as the rollback reads it.
 struct Run {
     id: i64,
@@ -878,6 +875,11 @@ impl Replay<'_> {
     }
 }
 
+/// The class of a database error; one without a code never reached the server.
+fn database_class(code: Option<&str>) -> &'static str {
+    code.map_or("OperationalError", pseudolife_shared::sqlstate::class_name)
+}
+
 /// The Python exception class a reversal failure names in its outcome
 /// (`partial:error:<class>`).
 fn error_class(e: &ToolError) -> &'static str {
@@ -889,7 +891,7 @@ fn error_class(e: &ToolError) -> &'static str {
             if cause.downcast_ref::<PersistenceError>().is_some() {
                 "PersistenceError"
             } else if let Some(db) = cause.downcast_ref::<tokio_postgres::Error>() {
-                pg_errors::class(db.code().map(|code| code.code()))
+                database_class(db.code().map(|code| code.code()))
             } else {
                 "RuntimeError"
             }
@@ -1042,58 +1044,13 @@ mod error_tests {
 
     #[test]
     fn database_class_uses_sqlstate_and_transport_errors_stay_operational() {
-        assert_eq!(pg_errors::class(Some("22012")), "DivisionByZero");
-        assert_eq!(pg_errors::class(Some("P0001")), "RaiseException");
-        assert_eq!(pg_errors::class(Some("XX000")), "InternalError_");
-        assert_eq!(pg_errors::class(Some("22ZZZ")), "DataError");
-        assert_eq!(pg_errors::class(Some("P9999")), "ProgrammingError");
-        assert_eq!(pg_errors::class(Some("ZZZZZ")), "DatabaseError");
-        assert_eq!(pg_errors::class(None), "OperationalError");
-    }
-
-    /// The daemon's copy against the library, before it goes: every code of five
-    /// digits or capitals, every shorter one up to three, and other text.
-    #[test]
-    fn old_copy_and_library_agree_on_every_code() {
-        use pseudolife_shared::sqlstate::class_name as new;
-        let symbols: Vec<u8> = (b'0'..=b'9').chain(b'A'..=b'Z').collect();
-        let same = |code: &str| assert_eq!(pg_errors::class(Some(code)), new(code), "{code:?}");
-        let count = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            let (symbols, count, same) = (&symbols, &count, &same);
-            for part in symbols.chunks(9) {
-                scope.spawn(move || {
-                    for first in part {
-                        for rest in 0..36usize.pow(4) {
-                            let digit = |place| symbols[rest / 36usize.pow(place) % 36];
-                            let code = [*first, digit(3), digit(2), digit(1), digit(0)];
-                            same(std::str::from_utf8(&code).unwrap());
-                        }
-                        count.fetch_add(36usize.pow(4), std::sync::atomic::Ordering::Relaxed);
-                    }
-                });
-            }
-        });
-        assert_eq!(count.into_inner(), 36usize.pow(5));
-        for a in b' '..=b'~' {
-            for b in b' '..=b'~' {
-                let text = [a, b, b'Z', b'Z', b'Z'];
-                let text = std::str::from_utf8(&text).unwrap();
-                if text.bytes().any(|c| c.is_ascii_lowercase()) {
-                    continue;
-                }
-                for end in [1, 2, 3, 5] {
-                    same(&text[..end]);
-                }
-            }
-        }
-        for text in ["", "é", "0é000", "08é", "57P01 ", "57P011"] {
-            same(text);
-        }
-        // The one difference: small letters, which PostgreSQL does not send
-        // and psycopg reads as capitals.
-        assert_eq!(pg_errors::class(Some("57p01")), "OperationalError");
-        assert_eq!(new("57p01"), "AdminShutdown");
+        assert_eq!(database_class(Some("22012")), "DivisionByZero");
+        assert_eq!(database_class(Some("P0001")), "RaiseException");
+        assert_eq!(database_class(Some("XX000")), "InternalError_");
+        assert_eq!(database_class(Some("22ZZZ")), "DataError");
+        assert_eq!(database_class(Some("P9999")), "ProgrammingError");
+        assert_eq!(database_class(Some("ZZZZZ")), "DatabaseError");
+        assert_eq!(database_class(None), "OperationalError");
     }
 }
 

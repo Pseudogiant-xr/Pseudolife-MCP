@@ -29,10 +29,10 @@ OUTSIDE = re.compile(
     r"|\bio::(?!(?:Error|Result)\b)\S*|\bio as\b"
     rf"|\b(?!(?:{MACROS})!)\w+!(?!=)"
     rf"|#!?\[(?!{ATTRIBUTES})[^\]]*\]?"
-    r"|(?<!#\[cfg\(test\)\] )#\[path\b")
+    r"|(?<!#\[cfg\(test\)\] )#!?\[path\b")
 LITERAL = re.compile(r"""r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'|//[^\n]*|/\*.*?\*/""", re.S)
 GROUP = re.compile(r"([\w:]+)::\{([^{}]*)\}")
-TAKEN_IN = re.compile(r'(?:#\[path = |\binclude(?:_str|_bytes)?!\(\s*)"([^"]+)"')
+TAKEN_IN = re.compile(r'(?:#!?\[path = |\binclude(?:_str|_bytes)?!\(\s*)"([^"]+)"')
 
 
 def outside(text):
@@ -97,13 +97,17 @@ def test_the_library_is_functions_and_tables():
 
 
 def test_the_library_and_its_tests_take_in_files_of_their_folder_only(tmp_path):
-    files = taken_in((LIBRARY / "src").rglob("*.rs"))
-    assert (LIBRARY / "float_repr_powers.tsv").resolve() in files
+    files = taken_in(LIBRARY.rglob("*.rs"))
+    # Also the files beside src/, which tests, examples and a helper module are.
+    assert (LIBRARY / "native_provision_tests.rs").resolve() in files
+    assert (LIBRARY / "testdata/float_repr_powers.tsv").resolve() in files
     assert [str(path) for path in files if not path.is_relative_to(LIBRARY.resolve())] == []
     assert not [str(path) for path in LIBRARY.rglob("*") if path.is_symlink()]
     (tmp_path / "lib.rs").write_text('#[cfg(test)]\n#[path = "cases.rs"]\nmod cases;', encoding="utf-8")
     (tmp_path / "cases.rs").write_text('const A: &str = include_str!(\n    "../shim/a.tsv");', encoding="utf-8")
     assert taken_in([tmp_path / "lib.rs"])[-1] == (tmp_path / "../shim/a.tsv").resolve()
+    (tmp_path / "inner.rs").write_text('mod a {\n    #![path = "cases.rs"]\n}', encoding="utf-8")
+    assert taken_in([tmp_path / "inner.rs"])[1] == (tmp_path / "cases.rs").resolve()
 
 
 def test_the_rule_refuses_what_it_names_and_not_its_neighbours():
@@ -119,7 +123,8 @@ def test_the_rule_refuses_what_it_names_and_not_its_neighbours():
                  'const HELP: &str = include_str!("../../shim/src/cli_help.txt");',
                  "matches!(c, '\\''|'\"' if ok); std::fs::read(a); let b = '\"';",
                  'println!("{x}")', '#[cfg(feature = "x")]', '#[cfg(any(test, feature = "x"))]',
-                 '#[cfg_attr(test, path = "x.rs")]', '#[path = "../native_provision.rs"]\npub mod native_provision;'):
+                 '#[cfg_attr(test, path = "x.rs")]', 'mod a {\n    #![path = "../../shim/src/a.rs"]\n}',
+                 '#[path = "../native_provision.rs"]\npub mod native_provision;'):
         assert outside(text), text
     for text in ("use std::{fmt::Write as _, io};", "use std::io::{self, Error};", 'io::Error::other("std::fs")',
                  "use std::fmt::{self, Write};", "use std::sync::LazyLock;",
