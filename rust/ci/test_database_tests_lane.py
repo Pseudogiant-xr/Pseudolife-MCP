@@ -1,4 +1,4 @@
-"""The 42 database tests run in a step of their own, whatever older checks do (#2557).
+"""The database tests (#2504) run in a step of their own, whatever older checks do (#2557).
 
 An ordinary pull request does not run the parity shards, so the step first
 runs on an integration batch. These tests pin what that run needs: the step
@@ -61,7 +61,7 @@ def test_the_step_runs_after_a_failed_or_timed_out_startup_part(os_name, suite, 
 def test_no_older_step_can_use_up_its_time():
     limits = [STEPS[NAMES.index(name)]["timeout-minutes"] for name in ("Daemon schema startup parity", *PARTS)]
     shard = next(shard for shard in parity_scope.SHARDS if shard["suite"] == "cli-startup")
-    # Setup takes about 3 minutes and the 42 tests about one.
+    # Setup takes about 3 minutes and the tests one to two.
     assert shard["job_timeout"] - sum(limits) >= 10
     # One group that hangs leaves the others their time.
     slowest = max(database_tests.GROUP_TIMEOUT_S, database_tests.WRITER_TIMEOUT_S)

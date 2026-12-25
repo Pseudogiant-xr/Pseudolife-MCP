@@ -1,4 +1,4 @@
-"""The CI entry for database_tests.py: the 42 database tests, in a step of their own.
+"""The CI entry for database_tests.py: the database tests (#2504), in a step of their own.
 
 The Linux cli-startup parity shard's "Daemon and client database tests" step
 runs this file. The batch's harness reader (``ops/harness_selection.py``,

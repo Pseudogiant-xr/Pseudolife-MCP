@@ -4,5 +4,5 @@
   "job": "parity-checks",
   "before": "90b42215b083e620",
   "fingerprint": "5c93671196711665",
-  "reason": "Moves work inside one shard: the 42 database tests (#2504) leave the Linux cli-startup shard's startup part 2 for a step of their own in the same shard, with a 10-minute limit and a result file of its own (#2557), so an older check that hangs no longer hides them. Same tests, same two executables, same server, one more pytest start (about a second): the shard's price of 13.4 minutes, which already holds them, stays. No other shard's steps changed; Windows is unchanged."
+  "reason": "Moves work inside one shard: the 51 database tests (42 of #2504, nine of #2626) leave the Linux cli-startup shard's startup part 2 for a step of their own in the same shard, with a 10-minute limit and a result file of its own (#2557), so an older check that hangs no longer hides them. Same tests, same two executables, same server, one more pytest start (about a second): the shard's price of 13.4 minutes, which holds the 42 at 60 s, stays; the nine were not priced when they joined part 2, and the first batch's run measures all 51. No other shard's steps changed; Windows is unchanged."
 }

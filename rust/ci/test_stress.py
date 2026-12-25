@@ -1055,8 +1055,7 @@ def test_plan_says_whether_a_cargo_selection_needs_postgres(tmp_path, capsys, na
 
 
 @pytest.mark.parametrize("item", [
-    # A db_ test no profile covers would run without its database: it
-    # skips (returns early) and would count as run.
+    # A db_ test no profile covers: it is #[ignore], so nextest would not run it.
     f"{DAEMON_BIN}::bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction",
     # A profile's prefix in another target is not that profile's test.
     "pseudolife-stdio/bin/pseudolife-stdio::shadow::tests::db_added_entry_is_appended_and_searchable",
