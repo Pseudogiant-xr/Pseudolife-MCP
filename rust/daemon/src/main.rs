@@ -9,6 +9,9 @@ mod auth;
 mod background;
 mod background_sessions;
 mod bank;
+#[cfg(test)]
+#[path = "../../shared/bank_for_tests.rs"]
+mod bank_for_tests;
 mod board;
 mod briefing;
 mod command_line;
