@@ -95,7 +95,7 @@ def test_frozen_audit_seed_helper_only_reaches_floor():
 
 @pytest.mark.parametrize("path", [
     ".github/workflows/rust.yml", "rust/ci/coverage_plan.py", "rust/ci/parity_scope.py",
-    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/float_repr.rs",
+    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/src/float_repr.rs",
     "rust/daemon/harness/run.py",
     "pseudolife_memory/cli/doctor.py", "plugin/hooks/session-start.sh", "ops/Dockerfile.pg",
     "pyproject.toml", "uv.lock", "examples/hooks.py", "something/new.rs", "Rust/daemon/src/x.rs",
@@ -446,7 +446,7 @@ def test_runtime_hook_trust_dependencies_select_doctor(path, doctor):
 
 
 @pytest.mark.parametrize("entry, user", [("hook_json.rs", "episode.rs"), ("lease", "board_audit"),
-                                         ("pairing", "pyjson.rs"), ("doorbell_files.rs", "doorbell_seen.rs")])
+                                         ("pairing", "console"), ("doorbell_files.rs", "doorbell_seen.rs")])
 def test_the_import_scan_sees_the_shared_helpers(entry, user):
     # The near misses the map leaves out: the scan must find their users.
     assert user in {entry_of(path) for path in users(entry)}

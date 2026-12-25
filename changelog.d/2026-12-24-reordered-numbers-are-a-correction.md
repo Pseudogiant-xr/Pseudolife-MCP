@@ -1,0 +1,4 @@
+### Fixed (2026-12-24 — a shorter correction that swaps the parts of a date or a score is kept) [#2357]
+
+- A shorter new value that swapped the numbers of the current one, such as "Meeting due 2026-12-11" after "Meeting is due on 2026-11-12 please", or "Lost to Chelsea 1-2 at home" after "Lost to Chelsea 2-1 at home last season", was answered `confirmed` by `memory_fact_set`, and the old value stayed. The dream treated such a value the same way. The numbers, dates, units and frequencies of the two values must now be the same, in the same order and as often, or the new value is a correction. It supersedes or waits as a contender like any other new value.
+- A shorter wording that keeps them all in place still confirms the longer value. One that moves a whole date phrase ("Standup at 9 on Monday" after "Standup is on Monday at 9 in the big room") or leaves out a number the longer value says twice now replaces the longer value, which stays in the slot's history.

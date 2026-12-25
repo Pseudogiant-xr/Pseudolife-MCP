@@ -1,5 +1,5 @@
 //! UTF-8 CLI streams and scalar argv at Python oracle 1d444aa1bc432431e5fcbc07a55e1fe661c0f8e4.
-use std::fmt::Write as _;
+use pseudolife_shared::py_repr::repr as mode_repr;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -12,6 +12,7 @@ mod console;
 pub mod coordination_recovery;
 mod doctor;
 mod doorbell_seen;
+mod entries;
 mod episode;
 mod expose;
 mod hook_http;
@@ -57,53 +58,6 @@ fn text_bytes(text: &str) -> Vec<u8> {
     } else {
         text.as_bytes().to_vec()
     }
-}
-
-fn mode_repr(mode: &str) -> String {
-    let quote = if mode.contains('\'') && !mode.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut result = String::new();
-    result.push(quote);
-    for character in mode.chars() {
-        match character {
-            '\\' => result.push_str("\\\\"),
-            '\t' => result.push_str("\\t"),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            value if value == quote => {
-                result.push('\\');
-                result.push(value);
-            }
-            value
-                if crate::board::claims::forbidden(value)
-                    || matches!(
-                        value,
-                        '\u{a0}' | '\u{1680}' | '\u{2000}'
-                            ..='\u{200a}'
-                                | '\u{2028}'
-                                | '\u{2029}'
-                                | '\u{202f}'
-                                | '\u{205f}'
-                                | '\u{3000}'
-                    ) =>
-            {
-                let point = value as u32;
-                if point <= 0xff {
-                    let _ = write!(result, "\\x{point:02x}");
-                } else if point <= 0xffff {
-                    let _ = write!(result, "\\u{point:04x}");
-                } else {
-                    let _ = write!(result, "\\U{point:08x}");
-                }
-            }
-            value => result.push(value),
-        }
-    }
-    result.push(quote);
-    result
 }
 
 /// Handle leaves before daemon attachment; default/shim/channel keep the proxy path.

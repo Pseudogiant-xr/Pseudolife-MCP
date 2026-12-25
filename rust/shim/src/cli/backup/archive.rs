@@ -1127,7 +1127,7 @@ mod tests {
 
     #[test]
     fn python_float_full_cpython_table() {
-        let table = include_str!("../../../tests/cli_audit_float_repr.tsv");
+        let table = include_str!("../../../../shared/testdata/cli_audit_float_repr.tsv");
         let mut count = 0;
         for line in table
             .lines()

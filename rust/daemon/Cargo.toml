@@ -34,6 +34,7 @@ path = "src/bin/dream-contract.rs"
 required-features = ["contract-harness"]
 
 [dependencies]
+pseudolife-shared.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
 tokio-postgres = { workspace = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
@@ -77,10 +78,9 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dy
 ndarray = "=0.16.1"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["fancy-regex"] }
 # The shared native-runtime provisioner (rust/shared/native_provision.rs):
-# archives are .tar.gz or .zip.
+# archives are .tar.gz.
 flate2.workspace = true
 tar.workspace = true
-zip.workspace = true
 # PDF text through PDFium, bound at runtime to the pinned library
 # (src/native/pdfium.rs); no image support.
 pdfium-render = { version = "=0.9.4", default-features = false, features = ["thread_safe", "pdfium_latest"] }

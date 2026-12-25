@@ -137,6 +137,7 @@ RUST_HARNESS = (
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
     "rust/daemon/harness/test_schema_guards.py",
     "rust/daemon/harness/test_startup_ci.py", "rust/daemon/harness/test_startup_parts.py",
+    "rust/daemon/harness/test_quiet_tests.py",
     "rust/daemon/harness/test_w2d_rerank_check.py",
     "rust/cli_harness/test_update_row.py",
     "rust/cli_harness/test_cli_harness.py",

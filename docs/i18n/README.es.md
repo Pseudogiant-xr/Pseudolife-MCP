@@ -1,8 +1,8 @@
-<!-- i18n-sync: v18 -->
+<!-- i18n-sync: v19 -->
 
 # Pseudolife-MCP
 
-> Traducción del [README](../../README.md) canónico — sincronizado: v18 (2026-12-14)
+> Traducción del [README](../../README.md) canónico — sincronizado: v19 (2026-12-24)
 
 **Memoria persistente a largo plazo para Claude Code, Codex y otros clientes MCP.**
 
@@ -69,9 +69,10 @@ banco Docker.
 Para un banco duradero: el extractor incluido,
 volúmenes externos, servicios con verificación de salud, y herramientas de
 respaldo y reversión. Requiere Docker y al menos un agente de codificación
-compatible con MCP — Claude Code, Codex y Gemini CLI están integrados de
-extremo a extremo; cualquier otro recibe una configuración lista para
-pegar. Un solo comando desde el clone hasta el primer recuerdo:
+compatible con MCP. El instalador registra Claude Code, Claude Desktop,
+Codex, Gemini CLI y Google Antigravity; cualquier otro recibe una
+configuración lista para pegar. Un solo comando desde el clone hasta el primer
+recuerdo:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

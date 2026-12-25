@@ -47,7 +47,7 @@ RUST_CHECKS = (
     "Check formatting", "Check all targets", "Clippy", "Nextest",
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
-    "Nextest without default features",
+    "Nextest without default features", "Check no database test can go quiet",
 )
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
@@ -67,6 +67,8 @@ RUST_CHECK_CONDITIONS = {
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
+    "Check no database test can go quiet":
+        f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} && {COMPILED_NO_DEFAULT} }}}}",
 }
 # The no-default Nextest runs only the tests codex-delivery changes (30
 # November 2026): the board module's unit tests and every tests/board_*.rs
@@ -170,10 +172,11 @@ def test_default_feature_members_counts_implicit_path_members(tmp_path):
     write(tmp_path / "skipped/Cargo.toml", '[package]\nname = "skipped"\n[features]\ndefault = ["z"]\nz = []\n')
     # a's default is empty, so switching it off changes nothing.
     assert default_feature_members(tmp_path) == ["b", "c"]
-    # Today's workspace: the shim, the daemon and the implicit extractor
-    # fixtures crate; only the shim declares a default feature.
+    # Today's workspace: the shim, the daemon, the library they share and the
+    # implicit extractor fixtures crate; only the shim declares a default feature.
     names = sorted(manifest["package"]["name"] for manifest in workspace_manifests())
-    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-stdio"]
+    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-shared",
+                     "pseudolife-stdio"]
     assert default_feature_members() == ["pseudolife-stdio"]
 
 
@@ -790,15 +793,13 @@ def test_shards_cover_both_systems_and_build_once():
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
     # The client's executable, for its database tests (#2504), travels in the
-    # same artifact under the name startup_ci.py part 2 looks for.
+    # same artifact (test_database_tests_lane.py: the step that runs it).
     client = fixture_steps["Build the client library test executable"]
     assert client["if"] == "runner.os == 'Linux'"
     require_command(commands(client["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
-    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
-    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
-    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
-    assert f"rust/target/storage-test/{name}" in fixture_steps[
+    assert "-Destination 'rust/target/storage-test/pseudolife-stdio-lib-test'" in client["run"]
+    assert "rust/target/storage-test/pseudolife-stdio-lib-test" in fixture_steps[
         "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
@@ -2413,6 +2414,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
         "${{ !cancelled() && (github.event_name == 'schedule' || "
         "(github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) "
         "&& (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') "
+        "&& inputs.selfhosted_runners != '[]' "
         "&& needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' "
         "&& needs.fixtures.result == 'success' }}")
     assert "pull_request" not in lane["if"] and "'push'" not in lane["if"]
@@ -2420,7 +2422,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
     trial = workflow()[True]["workflow_dispatch"]["inputs"]["selfhosted_runners"]
     assert trial["type"] == "string" and trial["required"] is False
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("inputs.selfhosted_runners") == 2
+    assert text.count("inputs.selfhosted_runners") == 3
 
 
 def test_both_lanes_upload_under_distinct_names():

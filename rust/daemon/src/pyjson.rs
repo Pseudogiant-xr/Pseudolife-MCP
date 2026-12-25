@@ -8,11 +8,9 @@
 //! form; this writer does the same, so the daemon's answers never depend on
 //! how a number was spelled in storage.
 
+use pseudolife_shared::float_repr as shared_float;
 use serde_json::{Number, Value};
 use std::fmt::Write;
-
-#[path = "../../shared/float_repr.rs"]
-mod shared_float;
 
 /// Python's JSON-visible type names, used by unbound Console arguments.
 pub(crate) fn type_name(v: &Value) -> &'static str {
@@ -317,7 +315,7 @@ mod tests {
 
     #[test]
     fn float_repr_matches_full_cpython_table() {
-        let table = include_str!("../../shim/tests/cli_audit_float_repr.tsv");
+        let table = include_str!("../../shared/testdata/cli_audit_float_repr.tsv");
         let mut checked = 0;
         let mut mismatches = Vec::new();
         for line in table.lines().filter(|line| !line.starts_with('#')) {

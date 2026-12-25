@@ -14,7 +14,7 @@ const ENTITY: &str = "Preimage Fixture";
 const ATTRIBUTE: &str = "owner";
 
 fn fixture_dsn() -> String {
-    let dsn = std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable fixture bank DSN");
+    let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
     assert!(
         matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -32,7 +32,9 @@ pub(super) async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
 }
 
 /// [`fixture_service`] with `tweak` applied to its configuration last.
-async fn fixture_service_with(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
+pub(in crate::dream) async fn fixture_service_with(
+    tweak: impl FnOnce(&mut Config),
+) -> (Arc<Service>, Arc<Ready>) {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -507,3 +509,6 @@ mod forget_sources;
 
 #[path = "rollback_recorded_tests.rs"]
 mod rollback_recorded;
+
+#[path = "storable_claim_tests.rs"]
+mod storable_claims;

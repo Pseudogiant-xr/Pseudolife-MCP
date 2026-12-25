@@ -1,6 +1,6 @@
 //! `console_sessions.rs` against tests/test_console_signin.py and
 //! tests/test_console_sessions_pg.py (the oracle's own cases), plus the
-//! database operations on the test bank (`PL_W1A_TEST_DSN`).
+//! database operations on the test bank.
 
 use super::*;
 use crate::auth::{EnvTokens, PrincipalStore, StoredPrincipal, parse_token_map};
@@ -605,13 +605,10 @@ fn listing_adds_the_last_use_not_yet_written() {
 
 // -- the database ----------------------------------------------------------------
 
-/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables; a missing bank or
+/// The test bank with its v59 tables; a missing bank or
 /// table panics, so a run without one cannot pass.
 async fn bank() -> (String, Client, tokio::task::JoinHandle<()>) {
-    let dsn = std::env::var("PL_W1A_TEST_DSN")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .expect("PL_W1A_TEST_DSN must name a disposable bank");
+    let dsn = crate::bank_for_tests::CURRENT.dsn();
     let (c, t) = connect(&dsn).await.unwrap();
     let present: bool = c
         .query_one(
@@ -645,7 +642,7 @@ fn yes(_: &str, _: &str, _: &str) -> Result<bool, Unavailable> {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_code_stores_only_its_hash_redeems_once_and_only_at_its_origin() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59a").await;
@@ -794,7 +791,7 @@ async fn db_a_code_stores_only_its_hash_redeems_once_and_only_at_its_origin() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_listing_revoking_loading_and_last_use() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59b").await;
@@ -904,7 +901,7 @@ async fn live_ids(c: &Client, principal: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_revoking_or_re_pairing_a_principal_ends_its_sessions() {
     let (_dsn, mut c, _t) = bank().await;
     clean(&c, "rs59c").await;
@@ -945,7 +942,7 @@ async fn db_revoking_or_re_pairing_a_principal_ends_its_sessions() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_principal_revoke_and_redeem_revoke_sessions_in_their_transaction() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59d").await;
@@ -1009,7 +1006,7 @@ async fn db_principal_revoke_and_redeem_revoke_sessions_in_their_transaction() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_old_codes_and_dead_sessions_are_pruned_after_a_day() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59e").await;
@@ -1092,7 +1089,7 @@ async fn db_old_codes_and_dead_sessions_are_pruned_after_a_day() {
 /// The refresher loads the sessions on its connection after the
 /// principals, and writes their last use back when due.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_the_refresher_loads_sessions_and_writes_their_use() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59f").await;
@@ -1175,7 +1172,7 @@ pub(crate) async fn until_blocked(c: &Client, holder: i32, n: i64) {
 /// code row's lock is held until both redemptions are queued on it, so the
 /// race is real every time, and exactly one session results.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_two_redemptions_of_one_code_make_one_session() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59g").await;
@@ -1228,7 +1225,7 @@ async fn db_two_redemptions_of_one_code_make_one_session() {
 /// together: while a session row is locked, the principal's own revocation
 /// is not visible either, and both land once the lock goes.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_principal_revocation_commits_with_its_sessions() {
     let (dsn, c, _t) = bank().await;
     clean(&c, "rs59h").await;
