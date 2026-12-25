@@ -1561,7 +1561,7 @@ mutants must be caught. The stage calls' bodies and replies are
 unit-tested against Python's own extractor (`stage_bodies`,
 `stage_replies` in `harness/goldens/dream-extractor.json`), the JSON error
 messages against CPython's, and `repr()` against CPython's Unicode 14
-table (`harness/gen_py_repr_unicode.py`).
+table (`rust/shared/src/py_repr.rs`).
 
 ### memory_dream deep: the deep dream (2026-10-20)
 

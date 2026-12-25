@@ -77,7 +77,6 @@ mod principal_activity;
 #[cfg(feature = "principal-harness")]
 mod principal_probe;
 mod principals;
-mod py_repr_unicode14;
 mod pyjson;
 mod read;
 mod recall;

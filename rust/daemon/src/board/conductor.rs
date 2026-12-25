@@ -269,7 +269,7 @@ async fn brief_with<F: Future<Output = Result<Grants>> + Send + 'static>(
         .into_iter()
         .map(|name| {
             name.chars()
-                .filter(|&c| crate::storage::py_printable(c))
+                .filter(|&c| pseudolife_shared::py_repr::printable(c))
                 .collect()
         })
         .collect();
