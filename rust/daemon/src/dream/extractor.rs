@@ -4255,6 +4255,36 @@ mod tests {
         );
     }
 
+    /// The old copy against the library, before it goes: every character, the
+    /// stand-ins for half a surrogate pair among them, with each choice of
+    /// quotes, and beside a stand-in.
+    #[test]
+    fn old_str_repr_and_library_agree_on_every_character() {
+        let mut count = 0usize;
+        for c in '\0'..=char::MAX {
+            for text in [
+                format!("{c}"),
+                format!("a{c}b"),
+                format!("{c}'"),
+                format!("{c}\""),
+                format!("'{c}\""),
+                format!("'{c}\u{10f83d}"),
+            ] {
+                let points = text
+                    .chars()
+                    .map(|c| lone_surrogate(c).unwrap_or(u32::from(c)));
+                assert_eq!(
+                    str_repr(&text),
+                    pseudolife_shared::py_repr::repr_points(points),
+                    "{text:?}"
+                );
+                count += 1;
+            }
+        }
+        println!("COMPARED {count} texts");
+        assert_eq!(count, (0x110000 - 0x800) * 6);
+    }
+
     fn config_from(v: &Value) -> DreamConfig {
         let mut c = DreamConfig::default();
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);

@@ -44,6 +44,9 @@ pub(crate) fn process_table() -> Result<Option<connect::ProcessTable>, ()> {
     connect::process_table()
 }
 
+#[cfg(test)]
+mod old_copies_tests;
+
 const HELP: &str = include_str!("cli_help.txt");
 /// Modes the native client recognises but hands back; none since `tunnel`
 /// answered or refused every argv itself (it now refuses every argv as

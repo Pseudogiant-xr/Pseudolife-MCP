@@ -62,6 +62,29 @@ fn printable_table_matches_cpython() {
     );
 }
 
+/// The old copy against the library, before it goes: every character alone,
+/// between letters, and with each choice of quotes.
+#[test]
+fn old_repr_and_library_agree_on_every_character() {
+    use pseudolife_shared::py_repr::{printable, repr};
+    let mut count = 0usize;
+    for c in '\0'..=char::MAX {
+        assert_eq!(py_printable(c), printable(c), "{c:?}");
+        for text in [
+            format!("{c}"),
+            format!("a{c}b"),
+            format!("{c}'"),
+            format!("{c}\""),
+            format!("'{c}\""),
+        ] {
+            assert_eq!(py_repr(&text), repr(&text), "{text:?}");
+            count += 1;
+        }
+    }
+    println!("COMPARED {count} texts");
+    assert_eq!(count, (0x110000 - 0x800) * 5);
+}
+
 #[test]
 fn lease_message_matches_python() {
     // The text postgres.py:_describe_lease_holder builds for these inputs.

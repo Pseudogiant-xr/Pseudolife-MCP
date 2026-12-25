@@ -318,4 +318,48 @@ mod tests {
         assert_eq!(super::class_name("08ZZZ"), "OperationalError");
         assert_eq!(super::class_name("ZZ000"), "DatabaseError");
     }
+
+    /// This copy against the library, before it goes: every code of five
+    /// digits or capitals, every shorter one up to three, and other text.
+    #[test]
+    fn old_copy_and_library_agree_on_every_code() {
+        use pseudolife_shared::sqlstate::class_name as new;
+        let symbols: Vec<u8> = (b'0'..=b'9').chain(b'A'..=b'Z').collect();
+        let same = |code: &str| assert_eq!(super::class_name(code), new(code), "{code:?}");
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let (symbols, count, same) = (&symbols, &count, &same);
+            for part in symbols.chunks(9) {
+                scope.spawn(move || {
+                    for first in part {
+                        for rest in 0..36usize.pow(4) {
+                            let digit = |place| symbols[rest / 36usize.pow(place) % 36];
+                            let code = [*first, digit(3), digit(2), digit(1), digit(0)];
+                            same(std::str::from_utf8(&code).unwrap());
+                        }
+                        count.fetch_add(36usize.pow(4), std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        assert_eq!(count.into_inner(), 36usize.pow(5));
+        for a in b' '..=b'~' {
+            for b in b' '..=b'~' {
+                let text = [a, b, b'Z', b'Z', b'Z'];
+                let text = std::str::from_utf8(&text).unwrap();
+                if text.bytes().any(|c| c.is_ascii_lowercase()) {
+                    continue;
+                }
+                for end in [1, 2, 3, 5] {
+                    same(&text[..end]);
+                }
+            }
+        }
+        for text in ["", "é", "0é000", "08é", "57P01 ", "57P011"] {
+            same(text);
+        }
+        for code in ["57p01", "p0001", "xx999", "0a000"] {
+            assert_eq!(super::class_name(code), new(code), "{code}");
+        }
+    }
 }

@@ -90,4 +90,47 @@ mod tests {
             "'é\\\\\\n\\t\\r\\x1c\\xa0\\u0378'"
         );
     }
+
+    /// The old copy against the library, before it goes: every character
+    /// alone and beside each quote, then every byte that is not text.
+    #[test]
+    fn old_copy_and_library_agree_on_every_argument() {
+        use pseudolife_shared::py_repr::repr_points;
+        let mut count = 0usize;
+        let mut same = |value: &OsStr| {
+            assert_eq!(
+                python_repr(value),
+                repr_points(points(value).into_iter()),
+                "{value:?}"
+            );
+            count += 1;
+        };
+        for c in '\0'..=char::MAX {
+            for text in [
+                format!("{c}"),
+                format!("a{c}b"),
+                format!("{c}'"),
+                format!("{c}\""),
+                format!("'{c}\""),
+            ] {
+                same(OsStr::new(&text));
+            }
+        }
+        #[cfg(unix)]
+        for byte in 0x80..=0xffu8 {
+            use std::os::unix::ffi::OsStrExt;
+            for bytes in [&[byte][..], &[b'\'', byte], &[byte, b'"', b'\'']] {
+                same(OsStr::from_bytes(bytes));
+            }
+        }
+        #[cfg(windows)]
+        for unit in 0xd800..=0xdfffu16 {
+            use std::os::windows::ffi::OsStringExt;
+            for units in [&[unit][..], &[0x27, unit], &[unit, 0x22, 0x27]] {
+                same(&std::ffi::OsString::from_wide(units));
+            }
+        }
+        println!("COMPARED {count} arguments");
+        assert!(count > (0x110000 - 0x800) * 5);
+    }
 }

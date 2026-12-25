@@ -448,7 +448,7 @@ fn read(text: &str, limit: usize, unique: bool) -> (Result<J, Refused>, bool) {
 }
 
 /// Python's `repr()` of a str (`unicode_repr`), from its code units.
-fn str_repr(units: &[u16], out: &mut String) {
+pub(super) fn str_repr(units: &[u16], out: &mut String) {
     let chars: Vec<Result<char, u16>> = char::decode_utf16(units.iter().copied())
         .map(|item| item.map_err(|error| error.unpaired_surrogate()))
         .collect();

@@ -11,7 +11,9 @@
 
 pub mod claim_name;
 pub mod float_repr;
+pub mod py_repr;
 pub mod secrets;
+pub mod sqlstate;
 pub mod unicode14;
 
 #[cfg(test)]
