@@ -43,6 +43,16 @@ pub(in crate::cli) struct Pair {
     pub file: String,
 }
 
+impl Pair {
+    /// The two variables of an entry that hold it.
+    fn edits(&self) -> [(String, Option<String>); 2] {
+        [
+            (URL_KEY.to_owned(), Some(self.url.clone())),
+            (FILE_KEY.to_owned(), Some(self.file.clone())),
+        ]
+    }
+}
+
 /// One setting of an entry.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::cli) enum Setting {
@@ -157,6 +167,15 @@ impl Entry {
     /// must not stand beside a token of the entry's own, which stays, and a
     /// reference is somebody's own arrangement.
     fn changeable(&self) -> Result<(), String> {
+        self.plain()?;
+        if self.literal && self.file.text().is_none_or(str::is_empty) {
+            return Err("the entry was not changed: it holds a token itself".into());
+        }
+        Ok(())
+    }
+
+    /// The part of [`Self::changeable`] that holds for every change.
+    fn plain(&self) -> Result<(), String> {
         let settings = [&self.url, &self.file];
         let why = if !matches!(self.kind, Kind::Program | Kind::Settings) {
             "it has another form"
@@ -165,8 +184,6 @@ impl Entry {
             .any(|held| **held == Setting::Other || held.text().is_some_and(|t| t.contains('$')))
         {
             "it takes its address or its token file from somewhere else"
-        } else if self.literal && self.file.text().is_none_or(str::is_empty) {
-            "it holds a token itself"
         } else {
             return Ok(());
         };
@@ -184,6 +201,7 @@ impl Entry {
     }
 
     /// The pair, when the entry names both halves as text.
+    #[cfg(test)]
     pub(in crate::cli) fn pair(&self) -> Option<Pair> {
         matches!(self.kind, Kind::Program | Kind::Settings)
             .then(|| {

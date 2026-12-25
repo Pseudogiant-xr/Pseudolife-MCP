@@ -561,3 +561,62 @@ fn the_projects_in_claude_codes_file_are_places_of_their_own() {
         std::slice::from_ref(project)
     );
 }
+
+/// `Place::edit`: further variables in the same write as the pair,
+/// and some of them taken out.
+#[test]
+fn variables_are_set_and_taken_out_in_one_write() {
+    let folder = Folder::new();
+    const SPAWN: &str = "PSEUDOLIFE_MCP_NO_SPAWN";
+    let set = |name: &str, value: &str| (name.to_owned(), Some(value.to_owned()));
+    let out = |name: &str| (name.to_owned(), None);
+    for place in places(&folder) {
+        let mut env = old_pair(&folder);
+        env[TOKEN_KEY] = json!("literal");
+        env[SPAWN] = json!("0");
+        let mut wanted = save(&place, entry_with(&place, env));
+        // `edit` itself takes Antigravity's locks, which lie in the user's
+        // home, so the write is passed in here as well.
+        let entry = read(&place);
+        let edits = [
+            set(URL_KEY, "https://new.example.com:8765"),
+            set(SPAWN, "1"),
+            out(FILE_KEY),
+            out(TOKEN_KEY),
+            out("NOT_THERE"),
+        ];
+        let mut writes = 0;
+        let done = place.edit_with(&entry, &edits, |path, before, after| {
+            writes += 1;
+            if writes == 1 {
+                // The app saves something else at this moment.
+                let mut data = on_disk(path);
+                data["numStartups"] = json!(100);
+                std::fs::write(path, data.to_string()).unwrap();
+            }
+            json::exchange(place.app, path, before, after)
+        });
+        assert!(
+            matches!(done, Ok(Replaced::Done { backup: Some(_) })),
+            "{place:?}: {done:?}"
+        );
+        wanted["numStartups"] = json!(100);
+        let env = place
+            .env_way()
+            .iter()
+            .fold(&mut wanted, |node, name| &mut node[name.as_str()]);
+        env[URL_KEY] = json!("https://new.example.com:8765");
+        env[SPAWN] = json!("1");
+        let env = env.as_object_mut().unwrap();
+        env.remove(FILE_KEY);
+        env.remove(TOKEN_KEY);
+        assert_eq!(on_disk(&place.path), wanted, "{place:?}");
+        // The second run has nothing to write, and the entry that was read
+        // before is not the expected one for another change any more.
+        let again = place.edit_with(&entry, &edits, |_, _, _| panic!("written twice"));
+        assert_eq!(again, Ok(Replaced::Done { backup: None }), "{place:?}");
+        let other = [set(URL_KEY, BANK), set(SPAWN, "0")];
+        let changed = place.edit_with(&entry, &other, |_, _, _| panic!("written"));
+        assert_eq!(changed, Ok(Replaced::Changed), "{place:?}");
+    }
+}

@@ -193,7 +193,8 @@ impl Place {
         }
     }
 
-    fn entry(&self, whole: &J) -> Entry {
+    /// The entry that `whole` is, read from this place.
+    pub(in crate::cli) fn entry(&self, whole: &J) -> Entry {
         let other = Entry {
             kind: Kind::Other,
             url: Setting::Unset,
@@ -270,6 +271,29 @@ impl Place {
         expected: &Entry,
         new: &Pair,
     ) -> Result<Replaced, String> {
+        expected.changeable()?;
+        self.edit_under(layout, expected, &new.edits())
+    }
+
+    /// Set the variables of `expected` that `edits` names, and take out those
+    /// it gives no value, in one write of the whole file: [`Self::replace`]
+    /// for a change of more than the pair. Whoever calls it has decided about
+    /// a token that the entry holds itself.
+    #[allow(dead_code, reason = "connect changes its entries with it next")]
+    pub(in crate::cli) fn edit(
+        &self,
+        expected: &Entry,
+        edits: &[(String, Option<String>)],
+    ) -> Result<Replaced, String> {
+        self.edit_under(crate::runtime::default_layout, expected, edits)
+    }
+
+    fn edit_under(
+        &self,
+        layout: impl FnOnce() -> Result<crate::runtime::Layout, String>,
+        expected: &Entry,
+        edits: &[(String, Option<String>)],
+    ) -> Result<Replaced, String> {
         // Antigravity's setup step and `update`'s runtime clean-up read this
         // file under the same two locks.
         let _locks = (self.app == App::Antigravity)
@@ -285,24 +309,36 @@ impl Place {
                 Ok((own, runtimes))
             })
             .transpose()?;
-        self.replace_with(expected, new, |path, before, after| {
+        self.edit_with(expected, edits, |path, before, after| {
             exchange(self.app, path, before, after)
         })
     }
 
     /// [`Self::replace`] with the write as a parameter, so a test can save
     /// the file at the moment that matters.
+    #[cfg(test)]
     pub(super) fn replace_with(
         &self,
         expected: &Entry,
         new: &Pair,
-        mut write: impl FnMut(&Path, &[u8], &[u8]) -> Result<PathBuf, Stopped>,
+        write: impl FnMut(&Path, &[u8], &[u8]) -> Result<PathBuf, Stopped>,
     ) -> Result<Replaced, String> {
         expected.changeable()?;
+        self.edit_with(expected, &new.edits(), write)
+    }
+
+    pub(super) fn edit_with(
+        &self,
+        expected: &Entry,
+        edits: &[(String, Option<String>)],
+        mut write: impl FnMut(&Path, &[u8], &[u8]) -> Result<PathBuf, Stopped>,
+    ) -> Result<Replaced, String> {
+        expected.plain()?;
         // Not measured. A save by the app takes a few milliseconds, and each
         // try reads the file again, so only an app that saves without a
         // pause exhausts this.
         const TRIES: u32 = 8;
+        let wanted = self.with(expected, edits);
         let mut backup = None;
         let mut refused = String::new();
         for attempt in 0..TRIES {
@@ -324,15 +360,13 @@ impl Place {
                 return Ok(Replaced::Changed);
             };
             // The first look, or a save by the app that kept our change.
-            if entry.pair().as_ref() == Some(new)
-                && (entry == *expected || self.with(expected, new) == Some(entry.whole.clone()))
-            {
+            if wanted.as_ref() == Some(&entry.whole) {
                 return Ok(Replaced::Done { backup });
             }
             if entry != *expected {
                 return Ok(Replaced::Changed);
             }
-            let Some(Whole::Json(changed)) = self.with(expected, new) else {
+            let Some(Whole::Json(changed)) = wanted.clone() else {
                 return Err(format!(
                     "the entry in {} has no settings to change",
                     self.path.display()
@@ -366,15 +400,19 @@ impl Place {
         Err(refused)
     }
 
-    /// `expected` with the pair of `new`, everything else as it is.
-    fn with(&self, expected: &Entry, new: &Pair) -> Option<Whole> {
+    /// `expected` with `edits` made, everything else as it is.
+    fn with(&self, expected: &Entry, edits: &[(String, Option<String>)]) -> Option<Whole> {
         let Whole::Json(J::Dict(entry)) = &expected.whole else {
             return None;
         };
         let mut entry = entry.clone();
         let set = |env: &mut Dict| {
-            pyjson::set(env, URL_KEY, J::Str(new.url.clone()));
-            pyjson::set(env, FILE_KEY, J::Str(new.file.clone()));
+            for (name, value) in edits {
+                match value {
+                    Some(value) => pyjson::set(env, name, J::Str(value.clone())),
+                    None => pyjson::remove(env, name),
+                }
+            }
         };
         match expected.kind {
             Kind::Settings => set(&mut entry),
