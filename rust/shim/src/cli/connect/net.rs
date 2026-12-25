@@ -7,6 +7,7 @@
 //! `HTTPRedirectHandler`'s limits.
 use super::pyjson::{self, J};
 use super::{Cred, Refusal};
+use crate::bank_store::TokenFor;
 use crate::cli::hook_http;
 use crate::setup::codex::{CredentialCheck, ProbeFailure, wait_for_credential};
 use reqwest::StatusCode;
@@ -72,8 +73,9 @@ fn credential_refused(url: &str, shown: &str) -> String {
 
 /// The authenticated read uses the installer's startup budget. Preserve
 /// connect's request headers and the one-byte read on a successful response.
-pub(super) async fn verify_credential(url: &str, shown: &str, token: &str) -> Result<(), String> {
-    let header = bearer(token).ok_or_else(|| credential_refused(url, shown))?;
+pub(super) async fn verify_credential(pair: &TokenFor, shown: &str) -> Result<(), String> {
+    let url = pair.url();
+    let header = bearer(pair.token()).ok_or_else(|| credential_refused(url, shown))?;
     verify_credential_with(url, shown, async |timeout| {
         let reply = hook_http::get_bounded_no_redirect(
             url,
@@ -152,21 +154,21 @@ fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|b| char::from(*b)).collect()
 }
 
-/// `board_status.board_status(url, token)[1]`: a no-redirect opener's GET,
+/// `board_status.board_status(url, token)[1]` for a pair: a no-redirect opener's GET,
 /// `read(65536)` of a 2xx body; any other status is an `HTTPError` whose
 /// body is never read.
-pub(in crate::cli) async fn board_line(url: &str, token: Option<&str>) -> String {
-    let Some(token) = token.filter(|t| !t.is_empty()) else {
+pub(in crate::cli) async fn board_line(pair: Option<&TokenFor>) -> String {
+    let Some(pair) = pair.filter(|pair| !pair.token().is_empty()) else {
         return "off - no bearer token, so the daemon has no principal to admit (open-loopback install)"
             .to_owned();
     };
     let unreachable = || "off - daemon unreachable".to_owned();
     // urllib's refusal to put the header is one more exception: unreachable.
-    let Some(header) = bearer(token) else {
+    let Some(header) = bearer(pair.token()) else {
         return unreachable();
     };
     let Some(reply) = hook_http::get_bounded(
-        url.trim_end_matches('/'),
+        pair.url().trim_end_matches('/'),
         "/api/hook/coordination-start",
         Some(&header),
         Duration::from_secs(2),
@@ -215,8 +217,14 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `connect_cli.subprocess_handshake`: initialize + tools/list through this
 /// candidate's own shim (as the oracle runs its own interpreter's shim) in a
-/// child whose environment names only the target.
-pub(super) async fn handshake(url: &str, credential: &Cred) -> Result<usize, String> {
+/// child whose environment names only the target. The child is handed a
+/// credential only with the pair that was made for it, and then connects to
+/// that pair's address.
+pub(super) async fn handshake(
+    url: &str,
+    credential: &Cred,
+    pair: Option<&TokenFor>,
+) -> Result<usize, String> {
     use rmcp::{ServiceExt, transport::async_rw::AsyncRwTransport};
     let exited = || "the handshake exited 1".to_owned();
     let Ok(exe) = std::env::current_exe() else {
@@ -233,20 +241,20 @@ pub(super) async fn handshake(url: &str, credential: &Cred) -> Result<usize, Str
         command.env_remove(key);
     }
     command
-        .env(super::URL_KEY, url)
+        .env(super::URL_KEY, pair.map_or(url, TokenFor::url))
         .env(super::NO_SPAWN_KEY, "1")
         .env("PSEUDOLIFE_AGENT_COORDINATION", "0")
         .env("PYTHONIOENCODING", "utf-8");
-    match credential {
-        Cred::File(path) => {
+    match (credential, pair) {
+        (Cred::File(path), Some(_)) => {
             let resolved = crate::credentials::absolute_expanded(std::path::Path::new(path))
                 .map_err(|_| exited())?;
             command.env(super::FILE_KEY, resolved);
         }
-        Cred::Literal(token) => {
-            command.env(super::TOKEN_KEY, token);
+        (Cred::Literal(_), Some(pair)) => {
+            command.env(super::TOKEN_KEY, pair.token());
         }
-        Cred::None => {}
+        _ => {}
     }
     command
         .current_dir(std::env::temp_dir())

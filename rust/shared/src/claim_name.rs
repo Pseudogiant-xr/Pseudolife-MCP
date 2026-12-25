@@ -1,6 +1,6 @@
 //! Exact repository file-claim names (`repository_claims.py`:
-//! `normalize_claim_path`, `file_claim_name`), shared by the shim and the
-//! daemon's `memory_agents` (compiled into both crates from this file).
+//! `normalize_claim_path`, `file_claim_name`), the same in the client and
+//! in the daemon's `memory_agents`.
 //! Depends only on the sibling `unicode14` tables.
 
 use super::unicode14;

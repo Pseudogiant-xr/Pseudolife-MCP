@@ -406,6 +406,98 @@ fn the_originator_carries_only_while_the_recipient_is_detached() {
     );
 }
 
+/// After a database restore (#2576): `recover` leaves a row `revoked` with no
+/// credential and `rebind` leaves it `registered` with a new one. Nobody else
+/// carries its ring in either state, and its receipt names no route.
+#[test]
+fn nobody_carries_for_a_restored_recipient_until_it_attaches() {
+    let r = ring("pending");
+    let origin = Carriers {
+        recipient: false,
+        origin: true,
+    };
+    for (lifecycle, credential, returned) in [
+        ("revoked", None, false),
+        ("registered", Some("h"), false),
+        ("attached", None, false),
+        ("detached", Some("h"), true),
+        // An attachment that lapsed without a detach.
+        ("attached", Some("h"), true),
+    ] {
+        let mut row = detached(recipient());
+        row.lifecycle = lifecycle.into();
+        row.credential_hash = credential.map(str::to_string);
+        for timing in [true, false] {
+            assert_eq!(
+                can_carry(&exec(ORIGIN), &r, &row, NOW, timing),
+                returned,
+                "{lifecycle} {credential:?}"
+            );
+        }
+        // Every stored state is from before the restore: only mail that was
+        // read, or has expired, keeps its receipt, and that names no thread.
+        for state in [
+            "pending",
+            "claimed",
+            "spawning",
+            "sent",
+            "unknown",
+            "rejected",
+            "failed",
+            "capped",
+            "not_started",
+            "satisfied",
+        ] {
+            let unread = ring(state);
+            let mut read = ring(state);
+            read.acknowledged = true;
+            let mut expired = ring(state);
+            expired.expires_at = NOW;
+            for (r, waits) in [
+                (&unread, state != "satisfied"),
+                (&read, false),
+                (&expired, false),
+            ] {
+                let m = receipt(r, false, Carriers::default(), &row, true, NOW);
+                let restored = m
+                    .get("fallback")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.starts_with(wake::HOST_RESTORED));
+                assert_eq!(restored, waits && !returned, "{lifecycle} {state}: {m:?}");
+                assert!(
+                    returned || m.get("host_thread_id").is_none(),
+                    "{lifecycle} {state}: {m:?}"
+                );
+            }
+        }
+        let failed = receipt(&ring("failed"), false, Carriers::default(), &row, true, NOW);
+        assert_eq!(
+            failed.get("host_thread_id").is_some(),
+            returned,
+            "{failed:?}"
+        );
+        let who = if returned {
+            origin
+        } else {
+            Carriers::default()
+        };
+        let m = receipt(&r, false, who, &row, true, NOW);
+        if returned {
+            assert_eq!(m["decision"], json!("pending"), "{m:?}");
+            continue;
+        }
+        assert_eq!(m["reason"], json!("host_unattended"), "{m:?}");
+        assert!(m.get("host_thread_id").is_none() && m.get("host_env").is_none());
+        assert_eq!(m["fallback_paths"], json!([]));
+        assert!(
+            m["fallback"]
+                .as_str()
+                .unwrap()
+                .starts_with(wake::HOST_RESTORED)
+        );
+    }
+}
+
 #[test]
 fn the_recipient_s_own_shim_waits_out_an_open_turn() {
     let mut row = recipient();

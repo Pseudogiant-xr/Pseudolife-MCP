@@ -19,7 +19,9 @@ test("rendered passkey recovery", async () => {
   try {
     await server.listen();
     const origin = new URL(server.resolvedUrls.local[0]).origin;
-    const browser = await chromium.launch({ channel: "chrome", timeout: 15000 });
+    // Chrome's start is the machine's speed, not what this test is about: a
+    // hosted runner once needed more than 15 seconds for it (issue #2570).
+    const browser = await chromium.launch({ channel: "chrome", timeout: 90000 });
     try {
       const page = await browser.newPage({ serviceWorkers: "block" });
       page.setDefaultTimeout(15000);
@@ -38,4 +40,4 @@ test("rendered passkey recovery", async () => {
   } finally {
     await server.close();
   }
-}, 60000);
+}, 180000);

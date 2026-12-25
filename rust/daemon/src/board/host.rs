@@ -10,6 +10,7 @@
 
 use super::db::AgentRow;
 use super::error::{BoardError, Result};
+use super::succession::BOUND;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
 
@@ -283,7 +284,10 @@ pub async fn taken(
 /// row is marked [`SUPERSEDED`] and keeps its ids and generation, so it is
 /// no longer admitted and the board can name the thread's current session
 /// for its mail (#2478, `succession`). A row superseded earlier is not
-/// matched again. Returns the agent ids it superseded.
+/// matched again. A row that is not [`BOUND`] is not marked: its route
+/// fields are cleared, as every displaced row's were before #2478, so its
+/// mail stays on it and a later rebind links it to nobody. Returns the agent
+/// ids it took the route from.
 pub async fn displace(
     c: &impl GenericClient,
     row: &AgentRow,
@@ -294,7 +298,11 @@ pub async fn displace(
         return Ok(Vec::new());
     };
     let sql = format!(
-        "UPDATE coordination_agents SET host_refused=$6 \
+        "UPDATE coordination_agents SET \
+         host_kind=CASE WHEN {BOUND} THEN host_kind END,\
+         host_thread_id=CASE WHEN {BOUND} THEN host_thread_id END,\
+         host_env=CASE WHEN {BOUND} THEN host_env END,\
+         host_refused=CASE WHEN {BOUND} THEN $6 END \
          WHERE agent_id<>$1 AND host_env=$2 AND host_thread_id=$3 AND principal=$5 \
          AND host_kind='t3' AND host_refused IS NULL \
          AND NOT ({LIVE}) RETURNING agent_id"

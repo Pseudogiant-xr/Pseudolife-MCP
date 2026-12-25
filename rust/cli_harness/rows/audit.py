@@ -710,6 +710,10 @@ def _export_file_reference(case, out, task, diagnostic, leftover, home):
         data = export_bytes("rich")
         with path.open("xb") as stream:
             stream.write(_filter_export(data, task=task) if task is not None else data)
+        if not core.WINDOWS:
+            # The guide: "The native client writes an owner-only archive"
+            # (docs/guide/configuration.md, the coordination audit log).
+            path.chmod(0o600)
     elif leftover:
         # The frozen exporter opens the destination before resolving --agent.
         # A lookup refusal leaves its empty file with ordinary umask bits.
@@ -1622,18 +1626,21 @@ def cases() -> list[core.Case]:
         file_case("input-wide-object", ["verify", "--input", _home("wide.jsonl")],
                   files={"wide.jsonl": lambda: json.dumps({f"key-{n}": None for n in range(100000)}).encode("utf-8")},
                   timeout=30.0 if os.name == "nt" else 5.0),
+        # Each time falls among the seed's events, which start at T0
+        # (2023-11-14 22:13:20 UTC) a few seconds apart: a dropped offset,
+        # hour, second or fraction then selects other rows.
         *[bank_export_case(f"export-iso-{name}", "rich", ["--since", value], since=since)
           for name, value, since in [
-            ("week-date", "2026-W41-1", datetime(2026, 10, 5)),
-            ("week-datetime", "2026-W41-6T12:00:00", datetime(2026, 10, 10, 12)),
-            ("hour", "2026-10-11T12", datetime(2026, 10, 11, 12)),
-            ("compact-offset", "2026-10-11T12:00:00+0100", datetime(2026, 10, 11, 11, tzinfo=timezone.utc)),
-            ("hour-offset", "2026-10-11T12:00:00+01", datetime(2026, 10, 11, 11, tzinfo=timezone.utc)),
-            ("comma-fraction", "2026-10-11T12:00:00,5+00:00",
-             datetime(2026, 10, 11, 12, microsecond=500_000, tzinfo=timezone.utc)),
-            ("compact-hour", "20261011T12", datetime(2026, 10, 11, 12)),
-            ("second-offset", "2026-10-11T12:00:00-00:00:30",
-             datetime(2026, 10, 11, 12, second=30, tzinfo=timezone.utc)),
+            ("week-date", "2023-W46-3", datetime(2023, 11, 15)),
+            ("week-datetime", "2023-W46-2T22:14:20", datetime(2023, 11, 14, 22, 14, 20)),
+            ("hour", "2023-11-14T23", datetime(2023, 11, 14, 23)),
+            ("compact-offset", "2023-11-14T23:14:20+0100", datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
+            ("hour-offset", "2023-11-14T23:14:20+01", datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
+            ("comma-fraction", "2023-11-14T22:14:03,9+00:00",
+             datetime(2023, 11, 14, 22, 14, 3, 900_000, tzinfo=timezone.utc)),
+            ("compact-hour", "20231114T23", datetime(2023, 11, 14, 23)),
+            ("second-offset", "2023-11-14T22:13:50-00:00:30",
+             datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
         ]],
         # The pre-fix 100 MiB newline scan exceeded 10s on Linux (2026-10-12).
         file_case("input-long-line", ["verify", "--input", _home("long.jsonl")],
@@ -1752,7 +1759,7 @@ def cases() -> list[core.Case]:
         file_case("help-explicit-value", ["verify", "--help=x"]),
         bank_export_case("export-repeated-abbreviated", "rich", ["--ta=t2", "--task", "t1"], task="t1"),
         bank_export_case("export-negative-time", "rich", ["--since", "-5"], since=-5),
-        bank_export_case("export-underscore-time", "rich", ["--since=١_٧٠٠_٠٠٠_٠٠٠"], since=T0),
+        bank_export_case("export-underscore-time", "rich", ["--since=١_٧٠٠_٠٠٠_٠٦٠"], since=T0 + 60),
         bank_export_case("export-payload-domain", "payload"),
         bank_verify_case("bank-verify-payload-domain", "payload"),
         bank_verify_case("bank-verify-surrogate-send", "surrogate_send"),
@@ -1790,10 +1797,10 @@ def cases() -> list[core.Case]:
                          ["--since", "2023-11-14T22:14:20+00:00", "--until", "2023-11-14T23:15:00+01:00"],
                          since=T0 + 60, until=T0 + 100),
         bank_export_case("export-since-iso-fraction", "rich",
-                         ["--since", "2023-11-14T22:14:20.500000+00:00", "--until",
-                          "2023-11-14T23:15:00.000001+01:00"], since=T0 + 60.5, until=T0 + 100.000001),
+                         ["--since", "2023-11-14T22:14:03.900000+00:00", "--until",
+                          "2023-11-14T23:14:04.000001+01:00"], since=T0 + 43.9, until=T0 + 44.000001),
         bank_export_case("export-since-iso-long-fraction", "rich",
-                         ["--since", "2023-11-14T22:14:20.123456789+00:00"], since=T0 + 60.123456),
+                         ["--since", "2023-11-14T22:14:03.923456789+00:00"], since=T0 + 43.923456),
         bank_export_case("export-until-iso-epoch-boundary", "fraction",
                          ["--until", "1970-01-01T00:00:59.999999+00:01"], until=-0.000001),
         bank_export_case("export-agent-full", "rich", ["--agent", _rich("b")], agent=_rich("b")),
@@ -1841,7 +1848,7 @@ def cases() -> list[core.Case]:
         *transport_cases(),
         file_case("verify-help", ["verify", "--help"]),
         bank_export_case("export-joined-option", "rich", ["--task=t1"], task="t1"),
-        bank_export_case("export-float-spelling", "rich", ["--since", "1.7e9"], since=T0),
+        bank_export_case("export-float-spelling", "rich", ["--since", "1.70000006e9"], since=T0 + 60),
         # Empty-chain verification pins native DSN options without random head bytes.
         bank_verify_case("defer-dsn-option", "empty",
                          env={"PSEUDOLIFE_MCP_DATABASE_URL": _bank.redacted(

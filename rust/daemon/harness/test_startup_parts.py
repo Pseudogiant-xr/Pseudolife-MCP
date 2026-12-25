@@ -736,7 +736,7 @@ class CandidateRecording(unittest.TestCase):
         self.assertEqual(candidate_record.dump_sorted(rewritten), real.read_text(encoding="utf-8"))
 
     def test_a_mutant_in_the_environment_refuses_every_recording(self):
-        with patch.dict(os.environ, {"PSEUDOLIFE_DAEMON_MUTANT": "startup-skip-world"}), patch("sys.stdout"):
+        with patch.dict(os.environ, {"PSEUDOLIFE_DAEMON_MUTANT": "startup-hlc-zero"}), patch("sys.stdout"):
             self.assertIn("PSEUDOLIFE_DAEMON_MUTANT", candidate_record.refuse_mutant_environment())
             for module, extra in ((startup_cases, ["--only", "empty"]), (clock_retry_cases, []),
                                   (schema_cases, ["--all-versions"])):

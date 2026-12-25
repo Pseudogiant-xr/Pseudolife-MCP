@@ -4,6 +4,8 @@
 #[cfg(test)]
 extern crate self as pseudolife_stdio;
 
+pub mod bank_address;
+pub mod bank_store;
 pub mod board;
 pub mod cache;
 pub mod cli;
@@ -14,8 +16,6 @@ pub mod daemon_url;
 mod entropy_source_tests;
 mod errors;
 pub mod extractor_shim;
-#[path = "../../shared/float_repr.rs"]
-mod float_repr;
 #[cfg(test)]
 #[path = "../../shared/float_repr_cases.rs"]
 mod float_repr_cases;
@@ -24,6 +24,7 @@ pub mod maintainer_sent;
 mod owned_transport;
 pub mod pg;
 pub mod private_path;
+mod pytext;
 mod raw_http;
 mod recovery;
 pub mod runtime;
@@ -40,6 +41,7 @@ mod wire_compatibility;
 mod wire_ids;
 mod wire_json;
 
+use pseudolife_shared::float_repr;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext,
     transport::async_rw::AsyncRwTransport,

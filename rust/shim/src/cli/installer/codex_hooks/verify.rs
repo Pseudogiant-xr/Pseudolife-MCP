@@ -4,6 +4,7 @@
 //! have seen the session's episode open and, once Codex exits, close.
 use super::definitions::PLUGIN_ID;
 use super::{Fail, Hook, inventory};
+use crate::bank_store::TokenFor;
 use crate::setup::codex::{Rpc, SetupError};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -319,7 +320,7 @@ impl Codex for RealCodex {
 
 pub struct RealDaemon {
     pub url: String,
-    pub token: Option<String>,
+    pub token: Option<TokenFor>,
 }
 
 impl RealDaemon {
@@ -329,9 +330,10 @@ impl RealDaemon {
             .timeout(Duration::from_secs(3))
             .build()
             .ok()?;
-        let mut request = client.get(format!("{}{path}", self.url.trim_end_matches('/')));
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
+        let url = self.token.as_ref().map_or(&*self.url, TokenFor::url);
+        let mut request = client.get(format!("{}{path}", url.trim_end_matches('/')));
+        if let Some(pair) = &self.token {
+            request = request.bearer_auth(pair.token());
         }
         request
             .send()

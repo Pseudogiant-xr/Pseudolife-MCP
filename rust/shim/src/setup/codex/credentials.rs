@@ -1,4 +1,5 @@
 use super::*;
+use crate::bank_store::{self, TokenFor};
 use reqwest::StatusCode;
 use std::io;
 use std::time::Duration;
@@ -122,14 +123,15 @@ pub(crate) async fn wait_for_credential(
     }
 }
 
-pub(crate) async fn verify_installer_credential(url: &str, token: &str) -> Result<(), SetupError> {
+pub(crate) async fn verify_installer_credential(pair: &TokenFor) -> Result<(), SetupError> {
+    let url = pair.url();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| SetupError("The installer could not start the credential check. Check the HTTPS and proxy settings, then rerun the installer."))?;
     let request = client
         .get(format!("{url}/api/episodes?limit=1"))
-        .bearer_auth(token)
+        .bearer_auth(pair.token())
         .build()
         .map_err(|_| SetupError("The installer could not prepare the authenticated request. Check the daemon URL and credential settings, then rerun the installer."))?;
     installer_check_result(url, async |_| {
@@ -205,7 +207,7 @@ async fn configure_credential_file_with_check(
     cwd: &Path,
     config: Option<Value>,
     installer_connection: Option<(&str, Option<&str>)>,
-    check: impl AsyncFnOnce(&str, &str) -> Result<(), SetupError>,
+    check: impl AsyncFnOnce(&TokenFor) -> Result<(), SetupError>,
 ) -> Result<Value, SetupError> {
     let config = match config {
         Some(value) => value,
@@ -260,7 +262,7 @@ async fn configure_credential_file_with_check(
         if let Some(token) = token {
             CredentialProvider::new(Some(token.to_owned()), None)
                 .map_err(|_| SetupError("The installer-provided daemon credential is invalid."))?;
-            check(&url, token).await?;
+            check(&bank_store::given(&url, token)).await?;
             literal = Some(token.to_owned());
         }
         selected_url = Some(url);
@@ -401,7 +403,8 @@ mod tests {
                 &self.0,
                 None,
                 Some((URL, Some(TOKEN))),
-                async |url, token| {
+                async |pair| {
+                    let (url, token) = (pair.url(), pair.token());
                     installer_check_result(url, async |_| probe(url, token).await).await
                 },
             )

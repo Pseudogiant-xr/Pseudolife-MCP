@@ -34,6 +34,7 @@ path = "src/bin/dream-contract.rs"
 required-features = ["contract-harness"]
 
 [dependencies]
+pseudolife-shared.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
 tokio-postgres = { workspace = true, features = ["with-serde_json-1", "with-chrono-0_4"] }

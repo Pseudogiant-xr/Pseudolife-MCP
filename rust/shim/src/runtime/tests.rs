@@ -1,7 +1,5 @@
 use super::*;
 use std::collections::BTreeSet;
-#[cfg(not(windows))]
-use std::io::Write;
 
 struct Fixture {
     path: PathBuf,
@@ -482,44 +480,270 @@ fn half_set_layout_override_is_an_error_and_custom_layout_exposes_nothing() {
     assert!(!layout.user_path);
 }
 
+/// One raw tar entry: name, type, mode, stated size, body.
+type Raw<'a> = (&'a str, tar::EntryType, u32, u64, &'a [u8]);
+fn raw<'a>(name: &'a str, kind: tar::EntryType, mode: u32, size: u64, body: &'a [u8]) -> Raw<'a> {
+    (name, kind, mode, size, body)
+}
+/// A tar.gz of raw headers: `tar::Builder`'s own path admission is bypassed,
+/// and a header may state a size its body does not have.
+fn tar_gz(entries: &[Raw]) -> Vec<u8> {
+    use std::io::Write;
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(encoder);
+    for (name, kind, mode, size, body) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(*kind);
+        header.set_mode(*mode);
+        header.set_size(*size);
+        if kind.is_symlink() || kind.is_hard_link() {
+            header.set_link_name("/etc/\u{1b}passwd").unwrap();
+        }
+        header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_cksum();
+        let out = archive.get_mut();
+        out.write_all(header.as_bytes()).unwrap();
+        out.write_all(body).unwrap();
+        let padding = body.len().next_multiple_of(512) - body.len();
+        out.write_all(&vec![0; padding]).unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+fn zip_of(add: impl FnOnce(&mut zip::ZipWriter<std::io::Cursor<Vec<u8>>>)) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    add(&mut writer);
+    writer.finish().unwrap().into_inner()
+}
+#[test]
+fn a_refused_archive_names_the_one_cause_it_found() {
+    use std::io::Write;
+    use tar::EntryType::{Directory, Fifo, Link, Regular, Symlink};
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    let over = LIMIT + 1;
+    let nested = format!("pkg/{BINARY}");
+    let dotted = format!("./{BINARY}");
+    let long = "x".repeat(200);
+    let client = raw(BINARY, Regular, 0o755, 3, b"ELF");
+    for (entries, cause) in [
+        (
+            vec![raw(BINARY, Symlink, 0o755, 0, b"")],
+            format!(r#"its entry "{BINARY}" is a link to "/etc/\u{{1b}}passwd""#),
+        ),
+        (
+            vec![raw(BINARY, Link, 0o755, 0, b"")],
+            format!(r#"its entry "{BINARY}" is a link to "/etc/\u{{1b}}passwd""#),
+        ),
+        (
+            vec![raw("pkg/", Directory, 0o755, 0, b"")],
+            r#"its entry "pkg/" is a folder"#.into(),
+        ),
+        (
+            vec![raw(BINARY, Fifo, 0o755, 0, b"")],
+            format!(r#"its entry "{BINARY}" is not a regular file"#),
+        ),
+        (
+            vec![raw(&nested, Regular, 0o755, 3, b"ELF")],
+            format!(
+                r#"its entry "pkg/{BINARY}" has a path; the entry must be named {BINARY} alone"#
+            ),
+        ),
+        (
+            vec![raw(&dotted, Regular, 0o755, 3, b"ELF")],
+            format!(r#"its entry "./{BINARY}" has a path; the entry must be named {BINARY} alone"#),
+        ),
+        (
+            vec![raw("README.md", Regular, 0o644, 2, b"hi"), client],
+            format!(r#"its entry "README.md" is not {BINARY}"#),
+        ),
+        (
+            vec![client, raw("README.md", Regular, 0o644, 2, b"hi")],
+            r#"it holds an additional entry "README.md""#.into(),
+        ),
+        (
+            vec![client, client],
+            format!(r#"it holds an additional entry "{BINARY}""#),
+        ),
+        (
+            vec![raw(BINARY, Regular, 0o4755, 3, b"ELF")],
+            format!(
+                r#"its entry "{BINARY}" asks for setuid, setgid or sticky permissions (mode bits 4000)"#
+            ),
+        ),
+        (
+            vec![raw(BINARY, Regular, 0o755, over, b"")],
+            format!(
+                r#"its entry "{BINARY}" is 2097153 bytes, over the limit of 2097152 bytes (2 MiB) for the client; a debug build can be that large, a release build is not"#
+            ),
+        ),
+        (
+            vec![raw(BINARY, Regular, 0o755, 0, b"")],
+            format!(r#"its entry "{BINARY}" is empty"#),
+        ),
+        (vec![], "it holds no entry".into()),
+    ] {
+        assert_eq!(
+            install::unpack_tar(&tar_gz(&entries), LIMIT).unwrap_err(),
+            cause
+        );
+    }
+    assert!(
+        install::unpack_tar(b"not an archive", LIMIT)
+            .unwrap_err()
+            .starts_with("it is not a readable tar.gz archive (")
+    );
+    // The reader's own error repeats the entry's name: it is escaped too.
+    let mut header = tar::Header::new_gnu();
+    header.as_mut_bytes()[..5].copy_from_slice(b"\x1bname");
+    header.set_entry_type(Regular);
+    header.set_size(0);
+    header.as_mut_bytes()[100..108].copy_from_slice(b"no mode\0");
+    header.set_cksum();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(header.as_bytes()).unwrap();
+    encoder.write_all(&[0; 1024]).unwrap();
+    let error = install::unpack_tar(&encoder.finish().unwrap(), LIMIT).unwrap_err();
+    assert!(
+        error.starts_with("it is not a readable tar.gz archive (\"") && !error.contains('\x1b'),
+        "{error:?}"
+    );
+
+    let options = zip::write::SimpleFileOptions::default();
+    let body = vec![7; over as usize];
+    let name = |name: &str| {
+        let name = name.to_owned();
+        zip_of(move |zip| {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(b"MZ").unwrap();
+        })
+    };
+    for (bytes, cause) in [
+        (
+            zip_of(|zip| zip.add_symlink(BINARY, "elsewhere", options).unwrap()),
+            format!(r#"its entry "{BINARY}" is a link"#),
+        ),
+        (
+            zip_of(|zip| zip.add_directory("pkg/", options).unwrap()),
+            r#"its entry "pkg/" is a folder"#.into(),
+        ),
+        (
+            name(&nested),
+            format!(
+                r#"its entry "pkg/{BINARY}" has a path; the entry must be named {BINARY} alone"#
+            ),
+        ),
+        (
+            name("README.md"),
+            format!(r#"its entry "README.md" is not {BINARY}"#),
+        ),
+        (
+            name(&long),
+            format!(r#"its entry "{}..." is not {BINARY}"#, &long[..120]),
+        ),
+        // The directory names an extra entry in any place, before a body is
+        // read: the client beside it is over the limit here.
+        (
+            zip_of(|zip| {
+                zip.start_file(BINARY, options).unwrap();
+                zip.write_all(&body).unwrap();
+                zip.start_file("README.md", options).unwrap();
+            }),
+            r#"it holds an additional entry "README.md""#.into(),
+        ),
+        (
+            zip_of(|zip| {
+                for name in ["README.md", BINARY] {
+                    zip.start_file(name, options).unwrap();
+                    zip.write_all(b"MZ").unwrap();
+                }
+            }),
+            r#"it holds an additional entry "README.md""#.into(),
+        ),
+        (
+            zip_of(|zip| {
+                zip.start_file(BINARY, options).unwrap();
+                zip.write_all(&body).unwrap();
+            }),
+            format!(
+                r#"its entry "{BINARY}" is 2097153 bytes, over the limit of 2097152 bytes (2 MiB) for the client; a debug build can be that large, a release build is not"#
+            ),
+        ),
+        (zip_of(|_| {}), "it holds no entry".into()),
+    ] {
+        assert_eq!(install::unpack_zip(&bytes, LIMIT).unwrap_err(), cause);
+    }
+    assert!(
+        install::unpack_zip(b"not an archive", LIMIT)
+            .unwrap_err()
+            .starts_with("it is not a readable zip archive (")
+    );
+}
+#[test]
+fn an_archive_at_the_limit_still_unpacks() {
+    use std::io::Write;
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    let body = vec![7; LIMIT as usize];
+    let tar = tar_gz(&[(BINARY, tar::EntryType::Regular, 0o755, LIMIT, &body)]);
+    assert!(install::unpack_tar(&tar, LIMIT).unwrap() == body);
+    let zip = zip_of(|zip| {
+        zip.start_file(BINARY, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&body).unwrap();
+    });
+    assert!(install::unpack_zip(&zip, LIMIT).unwrap() == body);
+}
+
 #[cfg(not(windows))]
 #[test]
 fn archive_links_traversal_extra_files_and_bombs_are_rejected() {
-    use flate2::{Compression, write::GzEncoder};
+    use tar::EntryType::{Regular, Symlink};
     let f = Fixture::new();
-    for (name, kind, size) in [
-        (BINARY, tar::EntryType::Symlink, 0),
-        ("../pseudolife-mcp", tar::EntryType::Regular, 0),
-        (BINARY, tar::EntryType::Regular, 300 * 1024 * 1024),
+    for (name, kind, size, cause) in [
+        (BINARY, Symlink, 0, "is a link to"),
+        (
+            "../pseudolife-mcp",
+            Regular,
+            0,
+            "has a path; the entry must be named",
+        ),
+        (
+            BINARY,
+            Regular,
+            300 * 1024 * 1024,
+            "is 314572800 bytes, over the limit of 268435456 bytes (256 MiB)",
+        ),
     ] {
-        let mut bytes = Vec::new();
-        {
-            let encoder = GzEncoder::new(&mut bytes, Compression::fast());
-            let mut archive = tar::Builder::new(encoder);
-            let mut header = tar::Header::new_gnu();
-            header.set_entry_type(kind);
-            header.set_mode(0o755);
-            header.set_size(size);
-            // Write raw path bytes to exercise traversal refusal, independently
-            // of tar::Builder's own safe-path admission.
-            header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
-            header.set_cksum();
-            archive.get_mut().write_all(header.as_bytes()).unwrap();
-            archive.finish().unwrap();
-            archive.into_inner().unwrap().finish().unwrap();
-        }
+        let bytes = tar_gz(&[(name, kind, 0o755, size, b"")]);
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let name = install::archive_name("1.0.0").unwrap();
-        assert!(
-            install_archive(
+        let asset = install::archive_name("1.0.0").unwrap();
+        let refused = |from| {
+            install::install_archive_from(
                 &f.layout,
                 "1.0.0",
                 "fixture",
+                from,
                 &bytes,
-                &format!("{digest}  {name}\n")
+                &format!("{digest}  {asset}\n"),
             )
-            .is_err()
+            .unwrap_err()
+        };
+        let error = refused(None);
+        assert!(!error.contains("It came from"), "{error}");
+        let from = format!("https://github.com/x/{asset}");
+        assert_eq!(
+            refused(Some(&from)),
+            error.replace(
+                ". The archive of",
+                &format!(". It came from {from}. The archive of")
+            )
         );
+        assert!(
+            error.starts_with(&format!(
+                "release archive refused, nothing was installed: its entry \"{name}\" {cause}"
+            )),
+            "{error}"
+        );
+        assert!(error.contains("The archive of release 1.0.0 must hold one regular file"));
+        assert!(error.contains("docs/dev/release-assets.md"));
     }
     assert!(current_runtime(&f.layout).is_none());
 }
@@ -709,7 +933,16 @@ fn release_base_defaults_to_the_github_release_and_honours_an_http_override() {
 
 #[test]
 fn download_errors_name_the_archive_url_override_only_when_it_is_set() {
-    use super::install::override_note;
+    use super::install::{archive_address, override_note};
+    // A refused archive names its address once: here, or in the note.
+    assert_eq!(
+        archive_address("https://github.com/x", "a.zip", false).as_deref(),
+        Some("https://github.com/x/a.zip")
+    );
+    assert_eq!(
+        archive_address("http://127.0.0.1:8000", "a.zip", true),
+        None
+    );
     let detail = "native release download returned 404".to_owned();
     assert_eq!(
         override_note(detail.clone(), "https://github.com/x", false),
@@ -750,6 +983,22 @@ fn the_pin_a_hook_mode_takes_never_waits_for_an_update() {
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
     update.unlock().unwrap();
     super::launch::try_shared(&hook).unwrap();
+}
+
+#[test]
+fn the_hooks_questions_never_wait_for_an_update() {
+    for mode in ["private-path-check", "token-address-check"] {
+        assert!(super::launch::asked_by_a_hook(mode.as_ref()), "{mode}");
+        let hooks = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugin/hooks/session-end.sh"
+        );
+        let hook = fs::read_to_string(hooks).unwrap();
+        assert!(hook.contains(&format!("\"$launcher\" {mode} ")), "{mode}");
+    }
+    for mode in ["shim", "update", "private-path-checks", ""] {
+        assert!(!super::launch::asked_by_a_hook(mode.as_ref()), "{mode}");
+    }
 }
 
 #[test]
