@@ -1376,14 +1376,16 @@ Five rows above are summaries. The rest of what those tools do:
   sender does nothing, `withheld` with the parked need, `no_path`,
   `capped`); only a T3 Code recipient's receipt also names its
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
-  - a parked peer rings only for mail that clears what it declared it
-    needs (or `urgent` mail);
-  - a peer parked `done` can ring without `urgent` for signed maintainer
-    mail or mail from the project's verified conductor
-    (`pseudolife-mcp lease conductor`). Otherwise it rings only for `urgent`
-    mail from a listed maintainer principal or the park's named clearer;
-  - an idle peer that has not parked rings only for `urgent` mail; plain
-    mail to it waits for its next turn
+  - a signed maintainer message, mail from the project's verified conductor
+    (`pseudolife-mcp lease conductor`) and the daemon's message that a lease
+    was granted to it can ring a peer without `urgent`, whatever its park
+    says;
+  - other mail rings a parked peer only when it clears what the peer
+    declared it needs, or is `urgent`;
+  - other mail rings a peer parked `done` only when it is `urgent` and comes
+    from a listed maintainer principal or the park's named clearer;
+  - other mail rings an idle peer that has not parked only when it is
+    `urgent`; plain mail waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
 
 **`memory_dream`**
@@ -3165,15 +3167,15 @@ fresh add, not an undo, and the full history (added, confirmed, removed,
 re-added) stays inspectable via `memory_history` / the store's
 `members(..., include_removed=True)` audit view.
 
-Members are never *contested* — there is no provenance-tier dispute path for
-a set the way there is for a scalar (see [Provenance
+Members are never *contested*: a second value landing on an
+already-populated set slot is just a second member, not a conflict to
+resolve. The slot itself can be, when a value is parked beside its members as
+a contender (see [Provenance
 contenders](#provenance-contenders--never-silently-overwrite-a-user-fact)
-below). A second value landing on an already-populated set slot is just a
-second member, not a conflict to resolve. (The one exception: an *add*
-against a slot that still holds a protected aggregate scalar — see
-[Conversion rules](#conversion-rules) below — parks as a scalar contender.
-Once a slot has actually converted to a set, this still holds: members
-themselves are never contested.) A set slot also caps at 100 concurrent
+below): an assistant-origin add to a set another origin built, or a scalar
+contender parked before the slot became a set. An *add* against a slot that
+still holds a protected aggregate scalar (see [Conversion
+rules](#conversion-rules) below) parks the same way. A set slot also caps at 100 concurrent
 members; further adds beyond the cap are dropped (`"member_capped"`, with a
 `note`; see [Tool errors and refusals](#tool-errors-and-refusals)) rather
 than silently applied or queued.
@@ -3256,7 +3258,11 @@ the same signal a scalar miss gives a caller — not as "found, zero members."
 `memory_search` and `cortex_search` surface a set slot's whole current
 membership as **one entry**, not one hit per member: `{"kind": "set",
 "value": "m1; m2 (2 members)", "members": [...], "score": <top member's
-score>, "contested": false, ...}`. The composed value lists whichever members
+score>, "contested": false, ...}`. While a value is parked at the slot,
+`contested` is `true` and the entry names it (`contender_value`,
+`contender_origin`). `memory_search` also gives the calls that add or
+discard it in `correct_with`; REST `/api/search` has no such hint for any
+fact. The composed value lists whichever members
 individually ranked highest first, then any current member that didn't rank
 on its own — so the full membership is always visible even when the query
 only matched one member by name. A set entry carries `last_confirmed`,
@@ -3958,7 +3964,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. Before 0.17.0 such an argument was dropped without a word
+accepted names. The one exception is the session handle `episode`: every
+tool takes it, listed in its schema or not
+([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1
@@ -4914,7 +4922,8 @@ is up the installer asks the server from inside the daemon container and
 warns, marking the extractor endpoint `[!]` in its summary, when it cannot
 reach it. A key the server needs goes in `PSEUDOLIFE_DREAM_API_KEY` by hand,
 outside the managed block; the installer never takes one on its command
-line. A model id or URL is held to letters, digits and `. _ : / @ + -`, and
+line. When you name another server, change or remove its key too. A model id
+or URL is held to letters, digits and `. _ : / @ + -`, and
 a URL carrying `user:password@` is refused.
 
 The names used until 2026-09-28, `sonnet-only`, `sonnet-fallback`,
@@ -5012,9 +5021,9 @@ for a shim from an earlier release that keeps running.
   successor by name, which an older shim runs as named: `gpt-6.1-terra` in
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
-  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
+  `memory.deep_dream`. In the `openai-fallback` mode the daemon's health
+  check carries the key too, and dreams stay on the fallback while the
+  shim's `/health` fails.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -5196,7 +5205,9 @@ existing single-extractor behavior.
 primary only and is never sent to the fallback. The fallback sends its own
 key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
-this page set neither. A fallback that needs the primary's credential, such
+this page set neither. When you point an endpoint at another server, in the
+environment or in the Console's Extractor panel, change or remove its key
+too. A fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
 
@@ -5459,9 +5470,10 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`,
-    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
-    also when the fallback then failed too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, its own `auth_refused`,
+    `cli_error`, `codex_refused_shim_model`, or the probe's own HTTP or
+    transport failure, also when the fallback then failed too), or the
+    extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
@@ -5487,7 +5499,8 @@ stall record and reports it:
     beside a fallback; with no fallback, each sweep tick makes one while a
     stall it could close is open and no pass is due. Each request has a 3 s
     timeout, and a check can make two (`/health`, then `/models` where
-    `/health` is a 404). Session start never checks.
+    `/health` is a 404). One that is redirected after carrying the key is
+    made again without it, inside the same 3 s. Session start never checks.
   - So once the primary answers, the stall closes at the next sweep tick
     (or, beside a fallback, the next status read): within one sweep
     interval (600 s by default), plus the
@@ -5499,9 +5512,12 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends no API key, so a primary that wants one even for
-    `/health` and `/models` answers 401 and is never closed by a check; its
-    next dream closes it.
+  - The check sends the primary's own API key, as its extract calls do, when
+    the primary has a model name, and does not send it to the fallback. A
+    redirect of that request is not followed: the check is made again
+    without the key, as for a server that has none. In mode `fallback`, where
+    no dream goes to the primary, the check carries no key, so a primary that
+    wants one for `/health` shows `primary_healthy: false` there.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -5517,11 +5533,20 @@ stall record and reports it:
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
-  sign-in error in its answer), `probe_refused` (the primary probe's
-  401/403; the probe sends no API key, so this says nothing of the key, and
-  the fix is to let `/health` and `/models` answer without one or to set
-  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
-  resolve from the daemon), `unreachable` (any other transport failure),
+  sign-in error in its answer, or the primary probe's 401/403 for the key it
+  sent; a server that takes the key for its model and refuses it on `/health`
+  serves dreams with the extractor mode set to `primary` and the daemon
+  recreated, since that mode makes no check before a dream),
+  `probe_refused` (the primary probe's 401/403 when no key went with it: set
+  the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is set,
+  the server redirected the check. If it redirects every request, set
+  `PSEUDOLIFE_DREAM_BASE_URL` to the API address on the server it redirects
+  to, keeping the path and not `/health`: `http://host/v1` becomes
+  `https://host/v1`. Do that only if that server is yours or your provider's.
+  If it redirects nothing but the health check, set the extractor mode to
+  `primary` instead; dreams follow no redirect, so that mode helps only
+  there. Recreate the daemon after either change), `connection_refused`,
+  `timeout`, `unresolved` (the host name does not resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
   (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
   old for it, or the plan has no such model), `codex_refused_shim_model` (the
@@ -6565,10 +6590,15 @@ reliably — without the agent having to remember:
      resumes) that session's root episode immediately — no longer lazily
      on first store — and sets it as the machine-scoped active-session
      pointer. The returned briefing text carries a one-line **handle
-     advertisement**: the episode id (truncated) plus the instruction to
+     advertisement**: the root episode's id (truncated; also while a
+     sub-episode is open) plus the instruction to
      pass `episode="<id>"` to every memory tool that accepts it — the
      concurrency-correct channel, so attribution stays right even when other
-     sessions are open. A
+     sessions are open. Every tool accepts it: a call that records an
+     episode uses the one it names, and any other call ignores it. On
+     `memory_forget` and `memory_consolidation_candidates`, `episode` selects
+     the notes to act on, so leave it out there unless that is what you
+     mean. A
      SessionEnd hook closes that session's episode and clears the pointer
      when the session ends. If a client crashes without firing SessionEnd,
      the pointer expires after `PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS`
@@ -7154,13 +7184,17 @@ a whole number of days, default 90, and `0` keeps the log forever.
 
 `wake` caps the rings the daemon decides at send (schema v49; see
 [park records and the wake decision](#park-records-and-the-wake-decision)).
-A ring can start an unattended model turn, so every ring and Codex attention
-decision is bounded:
+A ring can start an unattended model turn, so rings and Codex attention
+decisions are limited. A lease grant rings for its one message; the caps in this
+section hold for the rest:
 
-- `per_recipient_per_hour` (20) counts every ring to one address. It is the
-  figure the Claude Code Stop hook already used.
+- `per_recipient_per_hour` (20) counts the rings to one address, except those
+  for a signed maintainer message, mail from the project's conductor or a
+  lease grant. It is the figure the Claude Code Stop hook already used; the
+  hook's own limit counts every wake.
 - `urgent_per_sender_per_hour` (6) bounds the `urgent` flag.
-- `nightly_total` (200) is a rolling day of rings across the bank.
+- `nightly_total` (200) is a rolling day of rings across the bank, with the
+  same exceptions.
 - `fan_out_stagger_seconds` (30) spaces the rings from one sender's burst.
 - `active_seconds` (60) is the window in which a recipient's own last board
   action makes ordinary mail `hinted` rather than rung.
@@ -7176,8 +7210,10 @@ sessions plus five individual follow-ups per hour. Explicit settings are
 preserved (see [Reopening a done park](#reopening-a-done-park)). Unparked
 Codex urgency takes capped attention first, with unknown host turn state.
 
-The values are whole numbers; a cap of 0 rings nobody (or never honours
-`urgent`), and `active_seconds` is at least 1. Over a cap the send answers
+The values are whole numbers; a cap of 0 stops the rings it counts (or never
+honours `urgent`), and `active_seconds` is at least 1. So with `nightly_total: 0`
+a signed maintainer message, the project's conductor and a lease grant still
+ring. Over a cap the send answers
 `capped` with the cap's name. A ring the board carries through T3 Code also
 passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
@@ -7189,7 +7225,8 @@ does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
 
 Wake is on by default and policy-gated (maintainer decision, 2026-09-28), so
-the caps are the guarantee, not the usual rate. `/health` reports the caps in
+the caps, with the exceptions above, are the guarantee, not the usual rate.
+`/health` reports the caps in
 force, and `pseudolife-mcp doctor` prints them beside each registered
 client's wake path: `stop_hook` for Claude Code, `doorbell` for Codex. Each
 path reads:
@@ -7564,9 +7601,11 @@ MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
 and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+the daemon rings a parked session for mail that clears its need, any
+idle session for `urgent` mail, and either for a signed maintainer message, mail
+from the project's conductor or a lease granted to it
+([the wake decision](#park-records-and-the-wake-decision)), so park before you
+wait.
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -8000,9 +8039,11 @@ revoke shows within a minute; for the brief it checks at each session start.
 the conductor to start this once with `pseudolife-mcp conductor-watch
 --detach --owner <its board address>` (`delegate-watch`, its older name,
 still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
-one board message per batch of events. The owner is by default the session
-whose `.agent` file sits beside its digest; `--owner` names another. The
-events are:
+one board message per batch of events. In Claude Code the owner is by default
+the session itself, whose `.agent` file sits beside its digest, and `--owner`
+names another. In a Codex session, or a shell that carries both hosts' session
+ids, `--owner` is required: it is the `agent_id` that session's
+`memory_agents(action="update")` returns. The events are:
 
 - a pull request opened, merged or closed, turning green (with its merge
   state), failing on its head, finishing with checks cancelled (reported
@@ -8022,7 +8063,8 @@ carries `clears="decision events"`, so park with
 `park_needs="decision events"` and `park_clear_by=<that id>` and the daemon
 rings you for it, then read with `memory_message(action="receive",
 ack=true)`. After 55 quiet minutes (`--quiet-after`) it sends one quiet line,
-unless you are parked `done`.
+unless you are parked `done`; a park that has lapsed (12 hours after it was
+set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
@@ -8101,11 +8143,13 @@ it, and `action="release"` frees it or leaves its queue. `coordinator:<project>`
 says who is coordinating, for peers to read; it grants nothing, since any
 session can claim it (the operator's `conductor:` grant does). A `claim:` lease lasts
 a day between renewals, any other an hour. A claim is advisory: it tells peers,
-it blocks no edit. A queued session is not told when its turn comes: it sees
-the grant the next time it lists or claims, and must renew within the same
-300 s window. `memory_agents(action="list")` carries the held and queued leases
-(resource leases before claims, and `leases_truncated` when the page cut some
-off), and `memory_agents(action="update", status=..., expect=SECONDS)` gives a
+it blocks no edit. A queued session is told when its turn comes: the daemon
+sends it one message per grant, which rings it if it has a live wake path. It
+must renew within 300 s of the grant, or within its `ttl` if that is shorter.
+`memory_agents(action="list")` carries
+the held and queued leases (resource leases before claims, and
+`leases_truncated` when the page cut some off), and
+`memory_agents(action="update", status=..., expect=SECONDS)` gives a
 status an expected duration: past it the peer list marks the row
 `status_overdue`. Over REST these are the coordination actions `lease`
 (acquire, renew, or queue once), `release`, and `leases`, a listing that needs
@@ -8505,9 +8549,15 @@ Only then is the key active.
 
 Add more keys from Settings: an active key approves the new one, which waits
 24 hours before it can sign anything, and any older key can cancel it in
-that time. A key can revoke itself; only the host revokes an older key:
+that time. If the approving key is revoked before the new one is created, the
+approval counts for nothing and the new key is refused; a key it added earlier
+stays. A key can revoke itself; only the host revokes an older key:
 `pseudolife-mcp maintainer revoke <prefix>`, or `reset`, which revokes every
-key and reopens enrolment. `pseudolife-mcp maintainer list` shows them all.
+key and reopens enrolment. A revoked passkey cannot be enrolled in the same
+bank again, not even after `reset`: create a new one, on the same device if you
+like. (Restoring an older backup undoes a revocation, see
+[Maintainer passkeys across a restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
+`pseudolife-mcp maintainer list` shows them all.
 An Ed25519 key of small order, a degenerate key no authenticator generates
 that would verify a forged signature over any message, is refused at
 enrolment and at every signature (`cose_key` in the daemon log), so such a
@@ -8804,8 +8854,10 @@ It is on by default since 2026-09-28 (before that, opt-in with
 coordination adapter is up (on by default with a bearer token, off with
 `PSEUDOLIFE_AGENT_COORDINATION=0`, which stays the master off switch). It
 rings only when the daemon decides a message should wake the task: the task
-is parked with a declared need and the message plausibly clears it, or an
-unparked task receives capped urgent mail with turn state unknown (see the
+is parked with a declared need and the message plausibly clears it, an
+unparked task receives capped urgent mail with turn state unknown, or the
+message is a signed one from the maintainer, from the project's conductor or
+says that a lease was granted to the task (see the
 `wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
 Set these in the Pseudolife MCP server's environment, next to
 `PSEUDOLIFE_AGENT_COORDINATION`, to turn it off or to name the CLI:
@@ -9773,7 +9825,7 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
-| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
+| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; without `urgent`, a signed maintainer message (`reason: maintainer_message`), mail from that conductor (`reason: conductor`) and the daemon's message that a lease was granted to the recipient (`reason: lease_grant`) ring it whatever its park says; for any other mail a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` when that urgent reopen or mail from the project's conductor rings a done park (not for a signed maintainer message or a granted lease) |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
@@ -9859,6 +9911,22 @@ served from one whose turn started. Against a daemon older than v49 nothing
 rings; pull delivery, tool-result hints and the prompt-hook digest are
 unchanged.
 
+#### What rings a session that is not parked
+
+Plain mail to it waits for its next turn. These ring it, if it has a live wake
+path:
+
+- `urgent` mail, within the caps, once its own last board action is older than
+  `active_seconds`; before that the mail is `hinted`. An unparked Codex thread
+  gets one capped bell instead, because its turn state is unknown;
+- a signed message from the maintainer;
+- mail from the project's conductor, `urgent` or not;
+- the daemon's message that a lease was granted to it.
+
+The last three have limits of their own (see the `wake` caps under
+[Experimental agent coordination](#experimental-agent-coordination)) and ring a
+parked session too, whatever its park says.
+
 #### Reopening a done park
 
 A `done` park means "I expect no follow-up", not "unreachable" (maintainer
@@ -9885,8 +9953,8 @@ Other plain mail and ordinary peer urgency do not reopen it, including
 Authority comes from the bearer, the lease table and the recipient's own
 park, never from the message: text that says "the maintainer says" or a
 `clears` naming a lease counts for nothing. A reopen is a ring like any
-other: the receipt carries `reopened: true`, the recipient's next turn
-starts with the mail, and the Stop hook's park gate asks it to park again.
+other: the receipt carries `reopened: true` (a signed maintainer message rings
+without that field), the recipient's next turn starts with the mail, and the Stop hook's park gate asks it to park again.
 Waking grants nothing: the mail is still agent-origin, and approval still
 comes from the maintainer in the session itself.
 
@@ -10125,7 +10193,10 @@ Pseudolife settings, and a T3 release can change them.
     receive.` with `t3_thread_send` if its T3 Code can reach it, and
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
-    if it is urgent. A session that is still attached keeps the receipts
+    if it is urgent. After a database restore every sender gets that for a
+    session whose route the board still holds, until that session has attached
+    again
+    ([recovery guide](coordination-recovery.md)). A session that is still attached keeps the receipts
     above, or, once it agreed to rings through T3, the receipts that
     section describes. A retried send (the same `request_id`) answers with
     its first receipt, without the ids once the recipient no longer holds
@@ -10192,8 +10263,14 @@ Pseudolife settings, and a T3 release can change them.
       by the current session, unless it is a `done` park, whose reopen
       right stays with the exact address; no lease, conductor grant or
       urgent allowance moves.
-    A row still inside its attachment keeps its mail and its sends until
-    its attachment lapses. A session that starts while the earlier one
+    A row still inside its attachment keeps its mail until its attachment
+    lapses, and a send to its own address still reaches it. A send to `all`
+    or a project skips it; the thread's newer session gets such a send only
+    if it is one of the attached, recently active sessions (for a project,
+    of that project) the send goes to. An address that
+    `coordination-recovery recover` revoked after a database restore is no
+    thread's earlier address until it is rebound: its mail stays on it
+    ([recovery guide](coordination-recovery.md)). A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
     the mail, at its next attach after the earlier attachment lapses. The
     earlier session takes the thread back the same way: when it attaches on
@@ -10257,7 +10334,8 @@ Pseudolife settings, and a T3 release can change them.
     session has ended, and a lease no such session handed over (one the
     prune pass settled after an expiry, say) wait for the session's next
     turn (`host_unattended`) or until its own shim attaches again; a later
-    ring's notice counts all of its unread mail.
+    ring's notice counts all of its unread mail. After a database restore a
+    session's rings wait for its own shim to attach once, whoever sent them.
   - **The notice** is fixed and carries only a count, sent on the command's
     standard input, never on its command line: `Pseudolife board: 1
     addressed message is waiting for this session. Read it with
@@ -10386,11 +10464,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
-wake spends tokens, and two sessions can keep waking each other, so wakes are
+still cannot grant approval. That is why wake is policy-gated: a peer's message
+rings a parked session when it plausibly clears the need the session declared
+(the sender is the one it named, the message is tagged `clears=<need>`, or the
+sender set `urgent`), and never for chatter. What else rings a session, parked
+or not, is listed under
+[What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
+Every wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
 `pseudolife-mcp doctor` reports the hook's state under `wake.claude_code`.
@@ -10501,9 +10581,14 @@ also capped (below, and by the daemon's `wake` caps under
   session-end and coordination-start hooks say why on stderr; the Stop gate
   and the subagent-board hook keep their stderr closed, so for them the
   refusal shows only as a `token` line with value `rejected` in the digest
-  directory's `ledger.log` (no path or token). This applies to the bash
-  hooks (Linux, macOS, Git Bash); the native-Windows PowerShell hooks
-  (`lifecycle.ps1`) check only the token file itself today.
+  directory's `ledger.log` (no path or token). The hooks also compare the
+  daemon address with the one a stored token file names
+  ([Token files stored for an address](#token-files-stored-for-an-address)):
+  when `pseudolife-bank-address` beside the file does not hold the address
+  letter for letter, they ask the native client (`pseudolife-mcp
+  token-address-check`), and without its yes they send nothing. This applies
+  to the bash hooks (Linux, macOS, Git Bash); the native-Windows PowerShell
+  hooks (`lifecycle.ps1`) make the same checks and say nothing on stderr.
 - **The woke marker.** After a wake fires, the hook posts once to the daemon
   that this address's turn is starting, `POST /api/hook/woke?agent=<id>` (in
   the background, 2 s, the same bearer and URL as the gate, so a daemon that
@@ -11686,6 +11771,8 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -11721,6 +11808,23 @@ write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
 Pseudolife writes: token files and client configs.
+
+### Token files stored for an address
+
+A token file that Pseudolife stores for a bank lies in a folder of that
+bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
+`pseudolife-bank-address` beside it holds the address in one line. (No
+command writes such files yet.) Whatever sends the token compares that
+address with the one it is about to use: the shim, the commands and the
+plugin's hooks. If they differ, or the file is damaged, the token is not
+sent. The shim then exits at startup, and the message names both addresses
+and the command that pairs this machine with the one in use.
+
+Spelling makes no difference: capitals, a slash at the end, a port left out
+when it is 80 or 443, a long form of an IPv6 address and an international
+host name all count as the address they mean. `localhost`, `127.0.0.1` and
+`[::1]` are three addresses. A token file without `pseudolife-bank-address`
+beside it, such as one you made yourself, is used as it is.
 
 ## Claude Code plugin
 
@@ -11853,7 +11957,7 @@ through one chokepoint, evaluated in strict precedence order:
 | tier | source | scope | notes |
 |---|---|---|---|
 | 1 | `X-PL-Session` header | per session | the stdio shim sends this on every call: Claude Code's own session id under Claude Code (the id tier 3 registers), one id per shim process elsewhere, the thread id on each Codex call; any integrator can |
-| 2 | explicit `episode` argument | per call | pass an open episode id (or its unambiguous ≥8-char prefix) on `memory_store` / `memory_outcome` / `memory_fact_set`, and on the lifecycle tools `memory_episode_start` / `memory_episode_end` / `memory_session_title` — where a resolved handle wins outright (they never consult the header tiers); the daemon mints it and advertises it in the SessionStart briefing |
+| 2 | explicit `episode` argument | per call | pass an open episode id (or its unambiguous ≥8-char prefix) on a write (`memory_store` / `memory_outcome` / `memory_fact_set` / `memory_set_add` / `memory_world_set` / `memory_supersede` / `memory_consolidate`), and on the lifecycle tools `memory_episode_start` / `memory_episode_end` / `memory_session_title` — where a resolved handle wins outright (they never consult the header tiers); on `memory_search` / `memory_recall` / `memory_lesson_search` it names only the episode of the event they log; the daemon mints it and advertises it in the SessionStart briefing |
 | 3 | hook-registered active session | machine-scoped pointer | the SessionStart hook forwards Claude Code's own `session_id`; a SessionEnd hook closes it. A singleton — concurrent sessions race it, which is why the lifecycle tools take the per-call handle |
 | 4 | `mcp-session-id` header | per connection | **retired** — the header names the connection (concurrent sessions share it) and the MCP 2026-07-28 revision (SEP-2567, "Sessionless") removes it from the protocol. `PSEUDOLIFE_LEGACY_TRANSPORT_SESSION=1` restores it for one release as a rollback hatch |
 | 5 | none | — | writer id + idle-gap sessionization (the reaper) — the documented floor when nothing above resolved |
@@ -12114,7 +12218,9 @@ pair together and copy it off-disk.
 Options:
 
 - `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs.
+  its state archive together and always keeps the newest three pairs, so 0
+  leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500`.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -12377,6 +12483,14 @@ hour a daylight-saving change repeats) is refused with `a backup stamped
 <time> already exists in <directory>` and keeps nothing. Retry a second
 later, or give concurrent backups separate `--out` directories.
 
+**Rotation.** Each run removes this command's own files in the backup
+directory once they are older than `--keep-days` (default 7), and never the
+files it has just written. `--keep-days 0` therefore removes every earlier
+backup and keeps only the new one; to keep every backup, pass a large number
+such as `36500`. A negative number is refused before anything is written, also
+for a Docker bank. A run without a database rotates state archives only and
+leaves earlier dumps alone.
+
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
 directory keeps its mode.
@@ -12390,16 +12504,35 @@ the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
 document store live only in that volume (the cortex, and ingested
 documents since v57, are in Postgres).
 
+- **Rotation.** `-KeepDays` / `--keep-days` (default 7) removes older
+  backups, never the files the run has just written. `-KeepDays 0` removes
+  every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
+  it spares those less than a day old. To keep every backup, pass a large
+  number such as `36500`. `-KeepDays` takes a fraction of a day, such as
+  `0.5`. A negative number or an empty value is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
-  carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
+  carries the dump, the state archive and the manifest.
+  `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
-  per kind, which is handy for cloud-synced folders.
+  per kind by name, which is handy for cloud-synced folders. The complete
+  copy a run has just made always stays: beside N dumps with a tag in their
+  name (such as a migration's `pg18cut`), which sort above a date, the mirror
+  holds one more than N until you move or delete such a dump.
+  The files are copied with `.part` at the end of their names, checked and
+  then renamed, the dump last, so the mirror must allow renaming. A run that
+  fails there (a full drive, a share that drops out) prints a warning with
+  the reason, removes no older backup and still exits 0, because the backup in
+  `data\backups\` is safe. With no room for one more backup, every run warns
+  until you free some space. The scripts clear their own `.part` files
+  themselves. A mirror that is the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add
   `-StateArchive <pseudolife_state-*.tgz>` / `--state-archive` to also
   restore the state volume (opt-in, so a DB-only restore never clobbers
-  current state).
+  current state). A rehearsal and a real restore both read the state archive
+  to its end first and stop if it is damaged. The safety backup a real
+  restore takes removes no older backup, whatever its age.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
@@ -13732,8 +13865,25 @@ credentials and requires deliberate rebinds.
    file access. It prints no credentials and never overwrites old adapter state.
 6. After the intended addresses are rebound, enable coordination in the daemon
    configuration and restart the daemon. Point each adapter at its new explicit
-   state file. Wake remains off until separately requested at adapter launch;
-   restoring a backup never grants live delivery by itself.
+   state file. Restoring a backup never grants live delivery by itself:
+   - The optional push (`wake_enabled`) remains off until separately requested
+     at adapter launch.
+   - A T3 Code notice the backup still held waits: the board has no other
+     session start a turn for an address, and names its thread to nobody,
+     until that address's own adapter has attached again. From then on T3
+     Code notices work as before the backup, with no separate request. Launch
+     the adapter with `PSEUDOLIFE_AGENT_WAKE_HOOK=0` to keep them off.
+
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
 
 ## A move is not a restore
 
@@ -16058,8 +16208,13 @@ problem than the limitation it hides.
    member, `memory_fact_set` to replace a value (history kept; check that the
    answer's `action` is `superseded`), or
    `memory_forget(scope="fact", ...)` to delete the slot with its history.
-   Dream edges extracted before schema v51 carry no evidence rows and are
-   not retired by the cascade.
+   Dream edges with no recorded source are not retired by the cascade:
+   those extracted before schema v51, those whose note did not hold both
+   names as the dream wrote them, those whose notes were all removed at the
+   capacity limit, and those a merge of two entities joined from such an
+   edge and one with a source (a `moved` row in `merge_decisions` then
+   names its notes). Retract what is poisoned with
+   `memory_graph_unrelate`.
 5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's

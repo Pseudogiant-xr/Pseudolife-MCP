@@ -1,5 +1,5 @@
 mod auth_fixture;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::{
     credentials::CredentialProvider,
     lifecycle::{Runtime, SessionIdentity, post_episode, probe_health},
@@ -89,6 +89,7 @@ fn startup_stderr(body: &str) -> String {
         .env("PSEUDOLIFE_AGENT_STATE_DIR", &home.0)
         .env("PSEUDOLIFE_MCP_DAEMON_URL", url)
         .env("PSEUDOLIFE_MCP_NO_SPAWN", "1")
+        .env(PATIENT_PROBE.0, PATIENT_PROBE.1)
         .output()
         .unwrap();
     assert!(

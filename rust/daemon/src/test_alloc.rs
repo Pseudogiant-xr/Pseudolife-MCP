@@ -76,6 +76,13 @@ unsafe impl GlobalAlloc for Meter {
 #[global_allocator]
 static METER: Meter = Meter;
 
+/// The heap `value` holds: the bytes this thread frees when it drops it.
+pub(crate) fn held_by<T>(value: T) -> usize {
+    let base = LIVE.with(Cell::get);
+    drop(value);
+    usize::try_from(base - LIVE.with(Cell::get)).unwrap_or(0)
+}
+
 /// Runs `f` on this thread and returns its result with the most bytes it
 /// held live at once above what the thread held when it started.
 pub(crate) fn peak_during<T>(f: impl FnOnce() -> T) -> (T, usize) {

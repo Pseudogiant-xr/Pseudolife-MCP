@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::graph_read_tools::graph_neighborhood;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::read::search_route::{self, Request};
-use crate::recall_mentions::mentions;
+use crate::recall_mentions::Text;
 use crate::service::{Ready, Service};
 use crate::storage::graph::{self, norm_name};
 use crate::storage::py_strip;
@@ -69,6 +69,8 @@ fn py_prefix<T: Clone>(v: &[T], n: i64) -> Vec<T> {
 pub(crate) struct Ident {
     pub(crate) header_session: Option<String>,
     pub(crate) transport_session: Option<String>,
+    /// The `episode` handle of an MCP call.
+    pub(crate) episode_handle: Option<String>,
 }
 
 fn mcp_limits(
@@ -93,6 +95,7 @@ fn mcp_memory_recall<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
         let ident = Ident {
             header_session: call.ident.header_session.clone(),
             transport_session: call.ident.transport_session.clone(),
+            episode_handle: a.get("episode").and_then(Value::as_str).map(str::to_string),
         };
         let ready = app.service.ensure_init().await.map_err(internal)?;
         let out = recall(
@@ -464,18 +467,19 @@ impl Knobs {
 /// `MechanicalController.seed_entities`: the vocabulary names the query
 /// mentions, else those the seed hits mention.
 fn seed_entities(query: &str, hits: &[String], vocab: &[String]) -> Vec<String> {
+    let question = Text::new(query);
     let q: Vec<String> = vocab
         .iter()
-        .filter(|n| mentions(query, n) || crate::mutants::active("mcp-recall-seed-any"))
+        .filter(|n| question.mentions(n) || crate::mutants::active("mcp-recall-seed-any"))
         .cloned()
         .collect();
     if !q.is_empty() {
         return q;
     }
-    let joined = hits.join(" ");
+    let joined = Text::new(&hits.join(" "));
     vocab
         .iter()
-        .filter(|n| mentions(&joined, n))
+        .filter(|n| joined.mentions(n))
         .cloned()
         .collect()
 }
@@ -743,12 +747,14 @@ fn select_frontier(frontier: &[String], seed_set: &HashSet<String>, k: &Knobs) -
 }
 
 /// `_requery_order`: by mentions in the seed hits (descending), degree
-/// (ascending, 0 with the gate off), then name.
+/// (ascending, 0 with the gate off), then name. Each hit is asked on its own:
+/// the joined text the seeds use can name an entity across two hits.
 fn requery_order(newly: &[String], hits: &[String], k: &Knobs) -> Vec<String> {
+    let hits: Vec<Text> = hits.iter().map(|t| Text::new(t)).collect();
     let mut keyed: Vec<(i64, i64, String)> = newly
         .iter()
         .map(|n| {
-            let count = hits.iter().filter(|t| mentions(t, n)).count() as i64;
+            let count = hits.iter().filter(|t| t.mentions(n)).count() as i64;
             let degree = if k.gate { k.degree(n) } else { 0 };
             (-count, degree, n.clone())
         })
@@ -781,6 +787,7 @@ async fn search(
         count_access: true,
         header_session: ident.header_session.clone(),
         transport_session: ident.transport_session.clone(),
+        episode_handle: ident.episode_handle.clone(),
     };
     let _guard = crate::read::search_guard().lock().await;
     let out = search_route::run(svc, ready, req).await.map_err(internal)?;
@@ -1283,6 +1290,43 @@ mod tests {
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A name may span two hits when the seeds are read from the joined
+    /// text, and may not when a hop's new names are ordered hit by hit.
+    #[test]
+    fn a_name_across_two_hits_seeds_the_walk_but_counts_in_no_hit() {
+        let across = strings(&["we moved payments", "db now runs alone"]);
+        let within = strings(&["we moved", "payments db now runs alone"]);
+        let vocab = strings(&["ledger", "payments db"]);
+        for hits in [&across, &within] {
+            assert_eq!(
+                seed_entities("what changed?", hits, &vocab),
+                ["payments db"]
+            );
+        }
+        let k = Knobs {
+            hops: 1,
+            top_k: 5,
+            top_k_beyond: None,
+            max_entities: 50,
+            gate: false,
+            degrees: HashMap::new(),
+            hub_threshold: None,
+            expand_budget: None,
+            max_searches_per_hop: None,
+            max_total_searches: None,
+            time_budget: None,
+            skip_part_of: false,
+        };
+        assert_eq!(
+            requery_order(&vocab, &across, &k),
+            ["ledger", "payments db"]
+        );
+        assert_eq!(
+            requery_order(&vocab, &within, &k),
+            ["payments db", "ledger"]
+        );
     }
 
     #[test]

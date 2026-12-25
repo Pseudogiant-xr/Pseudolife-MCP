@@ -37,7 +37,7 @@ PLATFORM = sys.platform
 # PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
 # instead of skipping, and the run must still report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
-SHADOW_DB_TESTS = 21
+SHADOW_DB_TESTS = 24
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -50,6 +50,8 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
+    # Issue #1724: one project's peers, however its name is capitalised.
+    "board::roster_db_tests::a_list_by_project_shows_every_spelling_of_its_name",
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",
@@ -60,6 +62,13 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # Issue #2559: a search after any change answers like a fresh bank.
+    "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
+    # Issue #2437: every memory tool takes the session handle.
+    "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
+    "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
+    "mcp::handle_tests::the_board_list_ignores_the_handle",
+    "mcp::handle_tests::the_handle_of_a_session_start_inside_a_sub_task_names_the_session",
     # w2e cortex-auto-promote*: what a store promotes to the cortex.
     "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
     "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",
@@ -120,6 +129,12 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
     "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
+    # Issue #2549: the Lessons page and the overview never hold the write lock
+    # over a query per lesson or per session.
+    "routes::console::bank_tests::a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons",
+    "routes::console::bank_tests::an_overview_reads_the_outcomes_as_often_whatever_the_number_of_sessions",
+    "routes::console::bank_tests::a_lessons_page_leaves_the_write_lock_free_while_it_reads_the_graph",
+    "routes::console::bank_tests::a_lessons_page_marks_the_lessons_whose_facts_changed",
     "dream::run::preimage_tests::forget_sources::a_console_confirm_keeps_a_dreamed_value_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_console_accept_keeps_a_dreamed_contender_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_hand_set_add_keeps_a_dreamed_member_or_value_through_a_forget",
@@ -152,6 +167,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #2278: search shows a disputed set as memory_fact_get does.
+    "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
     # Issue #1516: a merge keeps the folded entity's review rows.
@@ -159,6 +176,33 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2289: an accept is recorded, applied and settled together or not
+    # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_cut_off_in_the_middle_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_with_no_target_left_is_still_recorded",
+    "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
+    "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
+    # it refuses, and which votes it clears and asks for again.
+    "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
+    "dream::judge::merge_queue_tests::votes::a_reject_applies_on_one_confident_vote_or_two_agreeing_ones",
+    "dream::judge::merge_queue_tests::votes::two_votes_of_one_configured_model_authorise_nothing",
+    "dream::judge::merge_queue_tests::votes::two_rejects_need_to_know_which_models_answered",
+    "dream::judge::merge_queue_tests::votes::a_third_vote_settles_a_split_as_the_mode_allows",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_the_first_judges_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_the_second_judges_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_an_unnamed_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_beside_an_unnamed_first_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::votes_count_only_from_known_and_different_models",
+    "dream::judge::merge_queue_tests::votes::nothing_applies_on_the_vote_of_an_unnamed_second_model",
+    "dream::judge::merge_queue_tests::votes::a_third_judge_set_to_the_first_model_is_never_called",
+    "dream::judge::merge_queue_tests::votes::a_failed_later_opinion_is_asked_again_and_holds_nothing_up",
+    "dream::judge::merge_queue_tests::votes::new_evidence_reopens_an_automatic_reject",
+    "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::recorded_votes_apply_once_the_tiebreak_is_automatic",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
     # Issue #2506: a change to one episode writes the rows PostgreSQL is not

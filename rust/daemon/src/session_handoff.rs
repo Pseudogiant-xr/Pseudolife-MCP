@@ -4,11 +4,10 @@
 //! compaction or resume.
 //!
 //! The slot is entity `session:<root episode id>` (the full 32-character
-//! hex id), attribute `handoff`. The root, not the advertised handle,
-//! because the handle names the open leaf, which changes when the session
-//! opens a sub-episode; the full id, because a 12-character prefix could
-//! name another session's slot. `norm_key` keeps the colon and lowercase
-//! hex unchanged, so the key is one string in every normalised form.
+//! hex id), attribute `handoff`. The full id, not the advertised handle,
+//! because the handle is the id's first 12 characters, which could name
+//! another session's slot. `norm_key` keeps the colon and lowercase hex
+//! unchanged, so the key is one string in every normalised form.
 //!
 //! A handoff is served only by key (`memory_fact_get`, `memory_history`)
 //! and through the hook. Every read path that ranks, lists or consumes

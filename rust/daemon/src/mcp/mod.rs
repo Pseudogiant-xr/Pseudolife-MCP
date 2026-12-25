@@ -13,6 +13,8 @@ mod catalogue;
 mod difflib;
 pub mod dispatch;
 mod envelope;
+#[cfg(test)]
+mod handle_tests;
 pub mod identity;
 mod modern;
 pub(crate) mod py_loads;
@@ -2024,9 +2026,9 @@ mod sessions {
 
 #[cfg(test)]
 mod goldens {
-    //! The oracle's answers recorded by `harness/mcp_goldens.py` (CI runs
-    //! these without a Python daemon; the live harness stays the acceptance
-    //! check while Python exists).
+    //! Answers recorded with `harness/mcp_compare.py record` and distilled by
+    //! `harness/mcp_goldens.py`, at first from the Python daemon. The list
+    //! hashes follow every later edit of `tools.jsonl`.
     use super::*;
     use sha2::{Digest, Sha256};
 

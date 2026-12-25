@@ -1,11 +1,13 @@
 #Requires -Version 7
 # pg_dump the Pseudolife-MCP database to data\backups\ with 7-day rotation,
-# plus a tar of the daemon state volume (cortex snapshot, graph snapshots,
-# and any pre-v57 ChromaDB store). Ingested documents are in the bank since
-# schema v57, so the dump carries them.
+# plus a tar of the daemon state volume (config.yaml, the deep dream's graph
+# snapshots, a custom hook-instructions.md, the record of the last backup and
+# any files from before schema v57). Facts and documents are in the bank, so
+# the dump carries them.
 #
 #   ops\backup.ps1                 # dump into <repo>\data\backups
 #   ops\backup.ps1 -KeepDays 30
+#   ops\backup.ps1 -KeepDays 0    # remove every earlier backup, keep this one
 #   ops\backup.ps1 -MirrorKeep 2   # cap the mirror at the newest 2 per kind
 #   ops\backup.ps1 -AcceptRowDrop  # rotate despite a held row-count gate
 #
@@ -19,19 +21,21 @@ param(
     [string]$Db = "pseudolife_memory",
     [string]$User = "pseudolife",
     [string]$OutDir = "",
-    [int]$KeepDays = 7,
+    $KeepDays = 7, # a fraction is a part of a day
     # Off-disk mirror (2026-07-02 review P2): backups on the same physical
     # disk as the bank die with it. Point this (or the env var) at a folder
     # on ANOTHER disk / synced share. Mirror failure warns, never throws —
     # the primary backup already succeeded and deploys must not abort
     # because a mirror drive is unplugged.
     [string]$MirrorDir = $env:PSEUDOLIFE_BACKUP_MIRROR,
-    # Keep exactly the newest N files on the MIRROR, by filename stamp — the
+    # Keep the newest N files per kind on the MIRROR, by filename stamp, and
+    # this run's complete copy even beside N dumps with a tag in their name,
+    # which sort above it (the mirror then holds one more than N) — the
     # mirror is typically a cloud-synced folder (Google Drive etc.) where
     # mtimes are untrustworthy and space is metered. 0 = the primary's
     # age-based KeepDays rotation (the pre-knob behavior).
-    [ValidateRange(0, 10000)][int]$MirrorKeep = $(
-        if ($env:PSEUDOLIFE_BACKUP_MIRROR_KEEP) { [int]$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP } else { 0 }),
+    $MirrorKeep = $(
+        if ($env:PSEUDOLIFE_BACKUP_MIRROR_KEEP) { $env:PSEUDOLIFE_BACKUP_MIRROR_KEEP } else { 0 }),
     # Row-count gate (2026-09-23 review): rotation used to promote any
     # complete dump, however empty, so a logical wipe followed by MirrorKeep
     # backups rotated every good copy off the mirror. When entries, facts or
@@ -43,16 +47,34 @@ param(
     [ValidateRange(0, 100)][int]$MaxRowDropPercent = 25,
     # Acknowledge an intended drop: rotate anyway, and make this run the new
     # baseline. Without it the hold is sticky, run after run.
-    [switch]$AcceptRowDrop
+    [switch]$AcceptRowDrop,
+    # Remove nothing older, here or on the mirror: a restore's safety backup
+    # must not remove what it restores.
+    [switch]$NoRotate
 )
 
 $ErrorActionPreference = "Stop"
+# Read here, not by typed parameters, so that a fraction and an empty value
+# arrive as they were given.
+$days = if ("$KeepDays".Trim()) { $KeepDays -as [double] }
+if (-not ($null -ne $days -and $days -ge 0)) { throw "-KeepDays must be a number of days, 0 or more, got '$KeepDays'" }
+$KeepDays = $days
+# Further back than dates go, no file is old enough.
+$cutoff = try { (Get-Date).AddDays(-$KeepDays) } catch { [datetime]::MinValue }
+$count = if ("$MirrorKeep".Trim()) { $MirrorKeep -as [double] }
+if (-not ($null -ne $count -and $count -ge 0 -and $count -le 10000 -and $count -eq [math]::Floor($count))) {
+    throw "-MirrorKeep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP) must be a whole number from 0 to 10000, got '$MirrorKeep'"
+}
+$MirrorKeep = [int]$count
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo "data\backups" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $out = Join-Path $OutDir "pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: -KeepDays 0 makes
+# them old enough, and a tagged mirror dump sorts above their stamp.
+$own = "*-$stamp.*"
 
 # PostgreSQL writes this as the last line of every plain-format dump.
 $dumpMarker = "PostgreSQL database dump complete"
@@ -170,6 +192,7 @@ if ($MirrorDir -and (Test-Path -LiteralPath $MirrorDir)) { $searchDirs += $Mirro
 $candidates = @()
 $legacyDumps = @()
 $listFailures = @()
+$orphans = 0
 foreach ($d in $searchDirs) {
     try {
         $files = @(Get-ChildItem -LiteralPath $d -File)
@@ -178,7 +201,16 @@ foreach ($d in $searchDirs) {
         $listFailures += $d
         continue
     }
-    $candidates += @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" })
+    $manifests = @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" })
+    if ($d -ne $OutDir) {
+        # On the mirror a manifest can stand without its dump, after a copy
+        # that failed or during one. It is history then, but no baseline.
+        $paired = @($manifests | Where-Object {
+                $files.Name -contains ($_.Name -replace '^pseudolife_manifest-(.*)\.json$', 'pseudolife_memory-$1.sql.gz') })
+        $orphans += $manifests.Count - $paired.Count
+        $manifests = $paired
+    }
+    $candidates += $manifests
     # Stamp-shaped names only: a tagged artifact (a migration cutover dump)
     # sorts above every date stamp and is not a routine backup.
     $legacyDumps += @($files | Where-Object {
@@ -208,7 +240,7 @@ if ($candidates.Count -eq 0) {
     }
 }
 if ($unusable) { Write-Warning ("skipped unusable backup baseline(s): " + ($unusable -join ", ")) }
-$history = $candidates.Count + $(if ($candidates.Count -eq 0) { $legacyDumps.Count } else { 0 })
+$history = $orphans + $candidates.Count + $(if ($candidates.Count -eq 0) { $legacyDumps.Count } else { 0 })
 $blind = (-not $baseline) -and ($history -gt 0 -or $listFailures.Count -gt 0)
 $drops = @()
 if ($baseline) {
@@ -255,76 +287,140 @@ if ($rotation -eq "held") {
         "and this backup is the new baseline.")
 }
 
-# State volume (cortex snapshot + graph snapshots + any pre-v57 ChromaDB
-# store, which a restored pre-v57 dump imports at its first start), tarred
-# from inside the daemon container — the only place those live. Warn, never
-# throw: the DB dump above is the critical artifact and deploys must not
-# abort because the daemon happens to be stopped (the skip is loud).
+# State volume (see the header; a restored pre-v57 dump needs the files from
+# before v57 for its one-time import), tarred from inside the daemon
+# container — the only place those live. Warn, never throw: the DB dump
+# above is the critical artifact and deploys must not abort because the
+# daemon happens to be stopped (the skip is loud).
 $stateOut = Join-Path $OutDir "pseudolife_state-$stamp.tgz"
+$stateTmp = "/tmp/pl_state-$stamp.tgz"
+# Its name only once it is whole, as for the dump: the mirror, a restore and
+# the rotation go by the name.
 try {
-    $stateTmp = "/tmp/pl_state-$stamp.tgz"
     docker exec $DaemonContainer sh -c "tar czf $stateTmp -C /data ."
     if ($LASTEXITCODE -ne 0) { throw "tar failed inside container $DaemonContainer" }
-    docker cp "${DaemonContainer}:$stateTmp" $stateOut
-    docker exec $DaemonContainer rm -f $stateTmp
-    if (-not (Test-Path $stateOut) -or (Get-Item $stateOut).Length -eq 0) {
-        throw "state artifact missing or empty: $stateOut"
+    docker cp "${DaemonContainer}:$stateTmp" "$stateOut.part"
+    if ($LASTEXITCODE -ne 0) { throw "docker cp from $DaemonContainer failed" }
+    if (-not (Test-Path -LiteralPath "$stateOut.part") -or (Get-Item -LiteralPath "$stateOut.part").Length -eq 0) {
+        throw "state artifact missing or empty: $stateOut.part"
     }
+    Move-Item -LiteralPath "$stateOut.part" -Destination $stateOut -Force
     Write-Host "State volume -> $stateOut"
 } catch {
-    Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $_"
+    Write-Warning "STATE VOLUME NOT BACKED UP (config.yaml, graph snapshots and any files from before schema v57 live there; is the daemon running?): $_"
 }
+try { docker exec $DaemonContainer rm -f $stateTmp *> $null } catch { }
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
 # already having a bad day. Listed explicitly because the Windows filter
 # `*.sql.gz` does NOT match `*.sql.gz.part` — which is also why a rejected
-# artifact cannot masquerade as a backup. A held row-count gate skips it all.
-if ($rotation -ne "held") {
+# artifact cannot masquerade as a backup. A held row-count gate skips it all,
+# and so does -NoRotate.
+if ($rotation -ne "held" -and -not $NoRotate) {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
-                     "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
+                     "pseudolife_state-*.tgz", "pseudolife_state-*.tgz.part", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force
     }
 }
 
 # Off-disk mirror (opt-in; KeepDays retention, or newest-N per kind with
-# -MirrorKeep). Mirrors every artifact: the DB dump, the state tar, and the
-# manifest (last, so a manifest never lands without its dump). A held gate
-# still copies — it only skips the pruning.
+# -MirrorKeep). A dump's name there is the sign that its set is whole: the
+# state tar, the manifest and the dump are copied as .part and checked, and
+# only then renamed, the dump last. A run that fails before that changes
+# nothing there. A held gate still copies; it only skips the rotation.
 if ($MirrorDir) {
+    $mirrorSet = @($manifestOut, $out)
+    if ((Test-Path -LiteralPath $stateOut) -and (Get-Item -LiteralPath $stateOut).Length -gt 0) { $mirrorSet = @($stateOut) + $mirrorSet }
+    function Test-Whole($artifact, $copy) { # whether the copy is there with the artifact's size
+        (Test-Path -LiteralPath $copy) -and (Get-Item -LiteralPath $copy).Length -eq (Get-Item -LiteralPath $artifact).Length
+    }
+    # Not Join-Path, which throws when the drive is gone.
+    function Get-MirrorPath($artifact) { [IO.Path]::Combine($MirrorDir, (Split-Path $artifact -Leaf)) }
+    $onMirror = $false
+    $sameFolder = $false
     try {
         New-Item -ItemType Directory -Force -Path $MirrorDir | Out-Null
-        $artifacts = @($out)
-        if (Test-Path $stateOut) { $artifacts += $stateOut }
-        $artifacts += $manifestOut
-        foreach ($a in $artifacts) {
-            Copy-Item $a $MirrorDir -Force
-            $m = Join-Path $MirrorDir (Split-Path $a -Leaf)
-            if ((Test-Path $m) -and (Get-Item $m).Length -eq (Get-Item $a).Length) {
-                Write-Host "Mirrored to $m"
-            } else {
-                Write-Warning "mirror copy missing or size mismatch: $m"
-            }
+        # The backup folder itself, under whatever path, shows the first file at once.
+        New-Item -ItemType File -Force -Path "$(Get-MirrorPath $out).part" | Out-Null
+        $sameFolder = Test-Path -LiteralPath "$out.part"
+        if ($sameFolder) { throw "the mirror is the backup folder itself" }
+        if (-not $NoRotate) {
+            # What a killed run left: exactly our names, from before yesterday by our own
+            # clock, because a run that began before midnight may still be copying.
+            # In the calendar of the stamps, which is the user's.
+            $yesterday = [int](Get-Date).AddDays(-1).ToString("yyyyMMdd")
+            $partName = '^pseudolife_(?:memory-(\d{8})-\d{6}\.sql\.gz|state-(\d{8})-\d{6}\.tgz|manifest-(\d{8})-\d{6}\.json)\.part$'
+            try {
+                Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |
+                    Where-Object { $_.Name -match $partName -and [int]"$($Matches[1])$($Matches[2])$($Matches[3])" -lt $yesterday } |
+                    Remove-Item -Force -ErrorAction SilentlyContinue
+            } catch { } # they only take space
         }
-        if ($rotation -ne "held") {
+        foreach ($a in $mirrorSet) {
+            $m = Get-MirrorPath $a
+            Copy-Item -LiteralPath $a -Destination "$m.part" -Force
+            if (-not (Test-Whole $a "$m.part")) { throw "the copy $m.part is not complete" }
+        }
+        foreach ($a in $mirrorSet) {
+            $m = Get-MirrorPath $a
+            # Judged by what is there, not by Move-Item's answer: over a
+            # network the reply can get lost. Tried again, because a virus
+            # scanner or a sync client can hold a new file for some seconds.
+            $renamed = $false
+            foreach ($wait in 0, 2, 8) {
+                Start-Sleep $wait
+                $answer = "no error was reported"
+                try { Move-Item -LiteralPath "$m.part" -Destination $m -Force } catch { $answer = "$_" }
+                $renamed = (Test-Whole $a $m) -and -not (Test-Path -LiteralPath "$m.part")
+                if ($renamed) { break }
+            }
+            if (-not $renamed) { throw "could not rename $m.part ($answer)" }
+            Write-Host "Mirrored to $m"
+        }
+        $onMirror = $true
+    } catch {
+        $reason = "$_"
+        $mirrorSet | ForEach-Object { Remove-Item -LiteralPath "$(Get-MirrorPath $_).part" -Force -ErrorAction SilentlyContinue }
+        if ($sameFolder) {
+            Write-Warning "the mirror $MirrorDir is the backup folder itself; nothing was mirrored"
+        } else {
+            $newest = try {
+                (Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_memory-*.sql.gz" |
+                    Where-Object { $_.Name -match '^pseudolife_memory-\d{8}-\d{6}\.sql\.gz$' } | Sort-Object Name | Select-Object -Last 1 |
+                    # With its size: a broken copy of an older version keeps its name.
+                    ForEach-Object { "$($_.Name) ($($_.Length) bytes)" })
+            } catch { }
+            if (-not $newest) { $newest = "unknown" }
+            Write-Warning ("backup mirror failed (primary backup is safe): $reason. This run's files could not be " +
+                "confirmed in $MirrorDir. No older backup was removed there; its newest dump is $newest.")
+        }
+    }
+    if ($onMirror -and $rotation -ne "held" -and -not $NoRotate) {
+        try {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
-                if ($MirrorKeep -gt 0) {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep |
-                        Remove-Item -Force
+                $older = Get-ChildItem -LiteralPath $MirrorDir -Filter $pat
+                $older = if ($MirrorKeep -gt 0) {
+                    $older | Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep
                 } else {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
-                        Remove-Item -Force
+                    $older | Where-Object { $_.LastWriteTime -lt $cutoff }
+                }
+                foreach ($f in @($older)) {
+                    if ($f.Name -like $own) { continue }
+                    # A state tar or manifest goes with its dump, never before it,
+                    # nor while another run is still copying that dump.
+                    $dump = $f.FullName -replace 'pseudolife_[a-z]+-([^\\/]*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
+                    if ($dump -ne $f.FullName -and ((Test-Path -LiteralPath "$dump.part") -or (Test-Path -LiteralPath $dump))) { continue }
+                    Remove-Item -LiteralPath $f.FullName -Force
                 }
             }
+        } catch {
+            Write-Warning "could not remove older backups from the mirror: $_"
         }
-    } catch {
-        Write-Warning "backup mirror failed (primary backup is safe): $_"
     }
 }
 
@@ -343,6 +439,8 @@ try {
 
 if ($rotation -eq "held") {
     Write-Warning "Backup complete, but rotation is HELD by the row-count gate (see above). Nothing was deleted."
+} elseif ($NoRotate) {
+    Write-Host "Backup complete in $OutDir. Nothing older was removed (-NoRotate)."
 } else {
     Write-Host "Backup complete. Retained last $KeepDays days in $OutDir"
 }

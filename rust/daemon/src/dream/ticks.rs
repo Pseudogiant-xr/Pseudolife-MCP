@@ -225,7 +225,7 @@ pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value, due_mark: 
         probe_for_stall(
             &ready.dream_run.stall,
             url,
-            || super::extractor::probe_endpoint(url, PRIMARY_ONLY_PROBE_SECONDS),
+            || super::extractor::primary_answers(cfg, url, PRIMARY_ONLY_PROBE_SECONDS),
             || due_mark.passed(ready, cfg),
         )
         .await;

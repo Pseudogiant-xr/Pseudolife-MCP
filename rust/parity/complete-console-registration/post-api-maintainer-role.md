@@ -1,3 +1,3 @@
 | Method | Path | Phase | Status | Rust | Evidence |
 |---|---|---:|---|---|---|
-| POST | /api/maintainer/role | 4 | deferred | served | `maintainer_ops` signed completion and board transaction; board differential harness maintainer scenarios compare HTTP responses, passkey and nonce rows, board state and audit chains; local validation cited in the PR pending nightly coverage |
+| POST | /api/maintainer/role | 4 | deferred | served | `maintainer_ops` signed completion and board transaction. The board harness's `maintainer-*` scenarios compared HTTP responses, passkey and nonce rows, board state and audit chains with the Python daemon, last in the scheduled run of 13 November 2026 (run 43414735492), without a difference; that comparison cannot be run again. Rust tests today (`board/recovery_db_tests/signed_actions.rs`, through the route, as of `a29417239`): `a_signature_is_for_the_recipient_and_the_roles_it_was_shown` |

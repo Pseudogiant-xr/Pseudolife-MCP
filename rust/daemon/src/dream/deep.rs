@@ -1748,35 +1748,37 @@ pub(crate) async fn deep_dream(
         if !(zero_structure || tombstoned) {
             continue;
         }
-        let pid = p.id;
-        let votes = actions::reads(client, |c| async move {
-            actions::entity_proposal_votes_body(c, pid).await
+        let suffix = if zero_structure { "" } else { " (tombstoned)" };
+        let reason = format!(
+            "junk auto-delete: {}{suffix}",
+            p.reason.as_deref().unwrap_or("None")
+        );
+        let (pid, score) = (p.id, p.score.map(|s| s as f32));
+        // The delete and its record together: the record is the tombstone
+        // read above, and the delete takes the proposal with it, so nothing
+        // could write the record later.
+        let deleted = actions::in_txn(client, |c| async move {
+            let votes = actions::entity_proposal_votes_body(c, pid).await?;
+            if !graph::delete_entity_body(c, eid).await.map_err(internal)? {
+                return Ok(false);
+            }
+            actions::record_merge_decision_by(
+                c,
+                pid,
+                &display,
+                None,
+                "accepted",
+                score,
+                Some(&reason),
+                "dream-auto",
+                now,
+                votes,
+            )
+            .await?;
+            Ok(true)
         })
         .await?;
-        if graph::delete_entity(client, eid).await.map_err(internal)? {
-            let suffix = if zero_structure { "" } else { " (tombstoned)" };
-            let reason = format!(
-                "junk auto-delete: {}{suffix}",
-                p.reason.as_deref().unwrap_or("None")
-            );
-            let score = p.score.map(|s| s as f32);
-            let display2 = display.clone();
-            actions::in_txn(client, |c| async move {
-                actions::record_merge_decision_by(
-                    c,
-                    pid,
-                    &display2,
-                    None,
-                    "accepted",
-                    score,
-                    Some(&reason),
-                    "dream-auto",
-                    now,
-                    votes,
-                )
-                .await
-            })
-            .await?;
+        if deleted {
             junk_deleted += 1;
             dropped.insert(eid);
         }

@@ -165,6 +165,12 @@ grants `settle` makes. `--conductor-reminder` runs the per-prompt
 conductor reminder through the hook and SQL: who of eight recorded kinds of
 agent is told, and that a disabled board, a denied principal and a caller
 without a bearer tell no one.
+`--lease-recovery`, `--wake-order` and `--signed-actions` replace the
+scenarios of `lease_recovery.py`, `conductor_wake.py`, `maintainer.py` and
+`maintainer_refusals.py` that no Rust test covered (#2547): who a lease
+passes to after a missed turn, which ring a session is handed first and whose
+allowance it spends, and the maintainer's actions through the HTTP routes,
+signed by a software passkey. Each test names its scenario.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for

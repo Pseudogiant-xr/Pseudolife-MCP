@@ -325,9 +325,17 @@ fn coordination_error(message: Option<&str>, hint: Option<String>) -> ErrorData 
         Some(data),
     )
 }
-fn credential_error() -> ErrorData {
+fn credential_error(provider: &crate::credentials::CredentialProvider) -> ErrorData {
+    const UNAVAILABLE: &str =
+        "The memory credential is unavailable; restore the configured credential and retry.";
+    // A token file that belongs to another address says which, and its fix.
+    let message = provider
+        .address_refusal()
+        .map_or(UNAVAILABLE.into(), |refusal| {
+            format!("The memory credential is unavailable: {refusal}")
+        });
     ErrorData::internal_error(
-        "The memory credential is unavailable; restore the configured credential and retry.",
+        message,
         Some(
             json!({"classification":"credential_unavailable","phase":"call","operation_outcome":"not_dispatched"}),
         ),
@@ -829,12 +837,12 @@ impl Board {
             .runtime
             .provider
             .snapshot()
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         let mut headers = self
             .runtime
             .session
             .headers(&snapshot, None)
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         let adapter = {
             let status = self.status.lock().await;
             if let Mode::Adapter(adapter) = &status.mode {
@@ -857,7 +865,7 @@ impl Board {
         self.runtime
             .provider
             .require_current(&snapshot)
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         Ok(OperationContext { snapshot, headers })
     }
     async fn thread_adapter(
@@ -1274,7 +1282,7 @@ impl Board {
             .runtime
             .provider
             .snapshot()
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         let thread = self
             .options
             .codex
@@ -1284,7 +1292,7 @@ impl Board {
             .runtime
             .session
             .headers(&snapshot, thread.as_deref())
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         let (adapter, registry, pending) = {
             let status = self.status.lock().await;
             (
@@ -1381,7 +1389,7 @@ impl Board {
         self.runtime
             .provider
             .require_current(&snapshot)
-            .map_err(|_| credential_error())?;
+            .map_err(|_| credential_error(&self.runtime.provider))?;
         if let (Some(thread), Some(doorbell)) = (&thread, self.doorbell.lock().await.clone()) {
             doorbell
                 .note_call(thread, name, &Value::Object(original.clone()), false)

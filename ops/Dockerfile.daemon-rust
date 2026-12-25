@@ -82,6 +82,17 @@ RUN apt-get update \
     && cp "/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin/pg_dump" /opt/pgdg/pg_dump \
     && rm -rf /tmp/pgdg.asc /var/lib/apt/lists/*
 
+# The checkout's files the daemon reads, with modes the image sets. COPY keeps
+# the modes of the build context, and in a checkout made under umask 077 every
+# file is its owner's alone: the daemon's account (10001) could read neither
+# the Console nor the hooks (#2548). X keeps an execute bit where there is one.
+FROM debian:trixie-slim AS checkout-files
+# Offline move/resume compatibility checks read the constant compiled above.
+COPY rust/daemon/src/storage/schema_meta.rs /app/pseudolife-schema.rs
+COPY plugin/hooks /app/plugin/hooks
+COPY frontend/dist /app/static
+RUN chmod -R u=rwX,go=rX /app
+
 FROM debian:trixie-slim
 ARG PG_CLIENT_MAJOR
 COPY --from=runtime-inputs /opt/pgdg/pgdg.gpg /usr/share/keyrings/pgdg.gpg
@@ -104,12 +115,9 @@ USER root
 WORKDIR /app
 COPY --from=builder /pseudolife-daemon /usr/local/bin/pseudolife-daemon
 COPY --from=builder /pseudolife-mcp /usr/local/bin/pseudolife-mcp
-# Offline move/resume compatibility checks read the constant compiled above.
-COPY rust/daemon/src/storage/schema_meta.rs /app/pseudolife-schema.rs
 COPY --from=runtime-inputs /opt/ort /opt/ort
 COPY --from=builder /opt/pdfium /opt/pdfium
-COPY plugin/hooks /app/plugin/hooks
-COPY frontend/dist /app/static
+COPY --from=checkout-files /app /app
 COPY --chmod=755 ops/provision-daemon-models.sh /usr/local/bin/provision-daemon-models
 # PSEUDOLIFE_DAEMON_ONNX_DIR=<model-root> and PSEUDOLIFE_DAEMON_RERANK_DIR
 # remain optional overrides; ordinary startup resolves the pinned cache.
