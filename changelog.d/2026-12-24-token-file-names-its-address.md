@@ -1,5 +1,0 @@
-### Added (2026-12-24 — a token file can name the address it belongs to)
-
-- A file `pseudolife-bank-address` beside a token file names, in one line, the address that the token is for. Whatever sends the token compares that address with the one in use first: the client, its commands, and the plugin's hooks. If the two differ, or the file is damaged, the token is not sent, and the client names both addresses and the `pseudolife-mcp connect` command that pairs this computer with the one in use. Spelling makes no difference: `HTTPS://Bank.example.com/` and `https://bank.example.com:443` are one address.
-- No command of this release writes such a file, and none moves a token file you have. A token file without `pseudolife-bank-address` beside it works exactly as before.
-- The plugin's hook scripts changed for this. Codex ties its approval to the whole plugin copy, so its PseudoLife hooks stop at the update until they are approved again. A release-mode `pseudolife-mcp update` approves them for users who said yes to Codex hook trust. Everybody else approves them in Codex under `/hooks`, or reruns the installer with `--codex-hook-trust yes` (`-CodexHookTrust yes`).
