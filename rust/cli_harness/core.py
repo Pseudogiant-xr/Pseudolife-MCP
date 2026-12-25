@@ -169,7 +169,9 @@ def _environment(case: Case, arm: Arm, target: Target) -> dict[str, str]:
         if value is None:
             env.pop(key, None)
         else:
-            env[key] = _expand(value, arm)
+            # Of the value's own type: a database URL keeps the repr that
+            # hides its password (rows/_bank.py redacted).
+            env[key] = type(value)(_expand(value, arm))
     return env
 
 

@@ -170,7 +170,7 @@ def libtest(*passed, failed=(), code=0):
 
 
 class DatabaseTests(unittest.TestCase):
-    """The 42 database tests (#2504): a group passes only when exactly the
+    """The database tests (#2504): a group passes only when exactly the
     tests it names ran and passed."""
 
     def run_tests(self, outcome, tests=("a::one", "a::two")):
@@ -200,10 +200,10 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.run_tests(outcome)[0]["accepted"])
 
-    def test_the_groups_hold_the_42_tests_once_each(self):
+    def test_the_groups_hold_the_51_tests_once_each(self):
         tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
-        self.assertEqual(len(tests), 42)
-        self.assertEqual(len(set(tests)), 42)
+        self.assertEqual(len(tests), 51)
+        self.assertEqual(len(set(tests)), 51)
 
     def run_all(self, **broken):
         seen = []

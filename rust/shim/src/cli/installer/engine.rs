@@ -857,7 +857,7 @@ fn accept(url: &str) -> Result<&'static str> {
             "The Rust daemon runs without a bearer token, so pseudolife-mcp update could not verify it; rerun the installer without --no-token (its token step names any failure).{unrecorded}"
         )));
     }
-    if !crate::cli::update::seams::authenticated_read(url, &token) {
+    if !crate::cli::update::seams::authenticated_read(&crate::bank_store::given(url, &token)) {
         return Err(refusal(format!(
             "The Rust daemon refused an authenticated bank read with its own bearer; check docker logs pseudolife-mcp-daemon and rerun.{unrecorded}"
         )));

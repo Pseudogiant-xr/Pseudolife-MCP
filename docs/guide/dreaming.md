@@ -414,7 +414,8 @@ is up the installer asks the server from inside the daemon container and
 warns, marking the extractor endpoint `[!]` in its summary, when it cannot
 reach it. A key the server needs goes in `PSEUDOLIFE_DREAM_API_KEY` by hand,
 outside the managed block; the installer never takes one on its command
-line. A model id or URL is held to letters, digits and `. _ : / @ + -`, and
+line. When you name another server, change or remove its key too. A model id
+or URL is held to letters, digits and `. _ : / @ + -`, and
 a URL carrying `user:password@` is refused.
 
 The names used until 2026-09-28, `sonnet-only`, `sonnet-fallback`,
@@ -512,9 +513,9 @@ for a shim from an earlier release that keeps running.
   successor by name, which an older shim runs as named: `gpt-6.1-terra` in
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
-  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
+  `memory.deep_dream`. In the `openai-fallback` mode the daemon's health
+  check carries the key too, and dreams stay on the fallback while the
+  shim's `/health` fails.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -699,7 +700,9 @@ existing single-extractor behavior.
 primary only and is never sent to the fallback. The fallback sends its own
 key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
-this page set neither. A fallback that needs the primary's credential, such
+this page set neither. When you point an endpoint at another server, in the
+environment or in the Console's Extractor panel, change or remove its key
+too. A fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
 
@@ -962,9 +965,10 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`,
-    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
-    also when the fallback then failed too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, its own `auth_refused`,
+    `cli_error`, `codex_refused_shim_model`, or the probe's own HTTP or
+    transport failure, also when the fallback then failed too), or the
+    extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
@@ -990,7 +994,8 @@ stall record and reports it:
     beside a fallback; with no fallback, each sweep tick makes one while a
     stall it could close is open and no pass is due. Each request has a 3 s
     timeout, and a check can make two (`/health`, then `/models` where
-    `/health` is a 404). Session start never checks.
+    `/health` is a 404). One that is redirected after carrying the key is
+    made again without it, inside the same 3 s. Session start never checks.
   - So once the primary answers, the stall closes at the next sweep tick
     (or, beside a fallback, the next status read): within one sweep
     interval (600 s by default), plus the
@@ -1002,9 +1007,12 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends no API key, so a primary that wants one even for
-    `/health` and `/models` answers 401 and is never closed by a check; its
-    next dream closes it.
+  - The check sends the primary's own API key, as its extract calls do, when
+    the primary has a model name, and does not send it to the fallback. A
+    redirect of that request is not followed: the check is made again
+    without the key, as for a server that has none. In mode `fallback`, where
+    no dream goes to the primary, the check carries no key, so a primary that
+    wants one for `/health` shows `primary_healthy: false` there.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -1020,11 +1028,20 @@ stall record and reports it:
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
-  sign-in error in its answer), `probe_refused` (the primary probe's
-  401/403; the probe sends no API key, so this says nothing of the key, and
-  the fix is to let `/health` and `/models` answer without one or to set
-  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
-  resolve from the daemon), `unreachable` (any other transport failure),
+  sign-in error in its answer, or the primary probe's 401/403 for the key it
+  sent; a server that takes the key for its model and refuses it on `/health`
+  serves dreams with the extractor mode set to `primary` and the daemon
+  recreated, since that mode makes no check before a dream),
+  `probe_refused` (the primary probe's 401/403 when no key went with it: set
+  the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is set,
+  the server redirected the check. If it redirects every request, set
+  `PSEUDOLIFE_DREAM_BASE_URL` to the API address on the server it redirects
+  to, keeping the path and not `/health`: `http://host/v1` becomes
+  `https://host/v1`. Do that only if that server is yours or your provider's.
+  If it redirects nothing but the health check, set the extractor mode to
+  `primary` instead; dreams follow no redirect, so that mode helps only
+  there. Recreate the daemon after either change), `connection_refused`,
+  `timeout`, `unresolved` (the host name does not resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
   (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
   old for it, or the plan has no such model), `codex_refused_shim_model` (the

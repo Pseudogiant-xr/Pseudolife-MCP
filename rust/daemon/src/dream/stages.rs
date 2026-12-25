@@ -243,7 +243,7 @@ fn inference_context(
         } else {
             ""
         };
-        lines.push(format!("- ({}){mark} {}", en.source, en.text));
+        lines.push(format!("- ({}){mark} {}", en.source, *en.text));
     }
     lines.join("\n")
 }
@@ -542,7 +542,7 @@ async fn store_digest(
     let mut entry = Entry {
         band: band0.clone(),
         stored_band: band0,
-        text: text.to_string(),
+        text: text.into(),
         surprise: 1.0,
         surprise_value: 1.0,
         embedding: row.clone(),

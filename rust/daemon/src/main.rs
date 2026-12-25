@@ -11,6 +11,7 @@ mod background_sessions;
 mod bank;
 mod board;
 mod briefing;
+mod command_line;
 mod config;
 mod config_check;
 mod config_io;
@@ -64,6 +65,7 @@ mod meta_filter;
 mod migrate_flat_config;
 mod mutants;
 mod native;
+mod note_text;
 mod onnx_artifacts;
 mod onnx_runtime;
 mod openblas_sdot;
@@ -155,9 +157,14 @@ fn nodelay_listener(
 }
 
 fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match command_line::answer(&args) {
+        Some((0, help)) => return print!("{help}"),
+        Some((code, refusal)) => fail(code, &refusal),
+        None => {}
+    }
     // `provision <runtime>` installs a pinned native runtime and exits,
     // before anything that needs a bank or configuration.
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "migrate-flat-config") {
         std::process::exit(migrate_flat_config::command(&args[1..]));
     }
@@ -179,13 +186,6 @@ fn main() {
         && std::env::var_os("PSEUDOLIFE_DAEMON_HARNESS_CAPABILITIES").is_some()
     {
         println!("{}", mutants::supports_loopback_bind_fixture());
-        return;
-    }
-    // The binding sweep (harness/mcp_binding_sweep.py) drives the MCP
-    // argument binder directly: one {"tool", "args"} JSON object per line.
-    #[cfg(any(feature = "harness", feature = "mutants"))]
-    if std::env::var_os("PSEUDOLIFE_MCP_BIND_PROBE").is_some() {
-        mcp::binding::probe();
         return;
     }
     // The embedding harness exercises the same loader and encoder without a bank.

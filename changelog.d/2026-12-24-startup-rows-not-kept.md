@@ -1,0 +1,2 @@
+### Performance (2026-12-24 — The daemon needs less than half the memory on a filled bank, and starts faster)
+- When it starts, the daemon reads your facts, world facts and lessons once to check them. It then kept that copy, with every vector stored as text, until it stopped, although nothing used it. It now lets each row go once it is checked. On a synthetic bank with 16,000 facts, 6,500 lessons and 7,000 notes the daemon held 5.0 GB before and 2.4 GB now, and was ready after 18.0 seconds before and 11.8 seconds now. Searches, facts and lessons answer as before.

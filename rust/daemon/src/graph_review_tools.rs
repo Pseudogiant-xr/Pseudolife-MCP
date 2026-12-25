@@ -280,7 +280,7 @@ async fn entity_fact_counts(c: &Client) -> Result<HashMap<i64, i64>, tokio_postg
 /// merge closed (`status = 'closed'` with no proposal id, `merge_queue`)
 /// is left out: this list is the merge and junk queue's, and its rows
 /// render as `entity -> into`. So is every `moved` row: it records where a
-/// proposal went, not a decision.
+/// proposal, or an edge's sources, went, not a decision.
 async fn recent_entity_decisions(c: &Client) -> anyhow::Result<Vec<Value>> {
     Ok(c.query(
         "SELECT id, proposal_id, entity_display, into_display, status, \

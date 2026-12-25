@@ -611,7 +611,10 @@ async fn set_entry(
         ),
     );
     d.insert("score".into(), json!(score.map_or(0.0, round4)));
-    d.insert("contested".into(), json!(false));
+    contender_fields(
+        &mut d,
+        &store.contenders_for(&first.entity, &first.attribute),
+    );
     d.insert("last_confirmed".into(), opt_f64(last_confirmed));
     d.insert("asserted_at".into(), opt_f64(anchor_t));
     d.insert(

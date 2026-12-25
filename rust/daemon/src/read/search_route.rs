@@ -202,6 +202,9 @@ pub struct Request {
     /// the transport, REST from the request's headers (Python binds both,
     /// web/api.py:866-885).
     pub transport_session: Option<String>,
+    /// The `episode` handle of an MCP call, for the event's episode only:
+    /// `used_ids` and dereference credit find the event by its session.
+    pub episode_handle: Option<String>,
 }
 
 /// `MemoryService.search` result plus the event id (never served).
@@ -503,9 +506,14 @@ async fn log_event(
         now(),
     )
     .await;
-    let episode = match &session {
+    let named = match &req.episode_handle {
+        Some(handle) => identity::open_handle_root(db, handle).await,
+        None => None,
+    };
+    let episode = match (named, &session) {
+        (Some(root), _) => Some(root),
         // `_caller_episode_id`: no episode for an empty session id.
-        Some(s) if !s.is_empty() => identity::open_leaf_episode(db, s).await,
+        (None, Some(s)) if !s.is_empty() => identity::open_leaf_episode(db, s).await,
         _ => None,
     };
     let served = Value::Array(served);
@@ -580,6 +588,7 @@ pub async fn route(app: &App, raw_query: Option<&str>, h: &HeaderMap) -> Respons
         count_access: true,
         header_session,
         transport_session,
+        episode_handle: None,
     };
     // The work runs in its own task: a client that disconnects mid-search
     // must not cancel it halfway through its writes. Python finishes the
@@ -712,6 +721,7 @@ pub async fn warmup_probe(svc: &Service, ready: &Arc<Ready>) {
         count_access: false,
         header_session: None,
         transport_session: None,
+        episode_handle: None,
     };
     let _guard = crate::read::search_guard().lock().await;
     if let Err(e) = run(svc, ready, req).await {

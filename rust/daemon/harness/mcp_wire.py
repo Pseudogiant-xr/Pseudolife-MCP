@@ -186,36 +186,3 @@ class Session:
 
     def close(self):
         return request(self.port, "DELETE", None, self._headers())
-
-
-def json_spans(text, start):
-    """Byte-exact spans of the elements of the JSON array opening at ``text[start]``."""
-    assert text[start] == "["
-    spans, depth, i, in_str, elem = [], 0, start, False, None
-    while True:
-        ch = text[i]
-        if in_str:
-            if ch == "\\":
-                i += 1
-            elif ch == '"':
-                in_str = False
-        elif ch == '"':
-            in_str = True
-            if depth == 1 and elem is None:
-                elem = i
-        elif ch in "[{":
-            depth += 1
-            if depth == 2 and elem is None:
-                elem = i
-        elif ch in "]}":
-            depth -= 1
-            if depth == 0:
-                if elem is not None:
-                    spans.append(text[elem:i])
-                return spans
-        elif ch == "," and depth == 1:
-            spans.append(text[elem:i])
-            elem = None
-        elif depth == 1 and elem is None and not ch.isspace():
-            elem = i
-        i += 1

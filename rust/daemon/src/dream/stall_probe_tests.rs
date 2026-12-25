@@ -86,9 +86,9 @@ fn a_disprovable_hard_stall_closes_only_when_no_pass_is_due() {
 }
 
 /// What the endpoint itself answered (a model it does not serve, an error,
-/// a reply that is not one, output that is not JSON, a refused key) and
-/// what no pass recorded (overdue) are not disproved by a keyless `/health`
-/// read, whatever is due.
+/// a reply that is not one, output that is not JSON, a key the extract call
+/// was refused) and what no pass recorded (overdue) are not disproved by a
+/// healthy `/health` read, whatever is due.
 #[test]
 fn causes_a_health_check_cannot_disprove_stay_open() {
     for cause in [

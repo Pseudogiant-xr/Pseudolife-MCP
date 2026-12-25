@@ -81,6 +81,7 @@ pub(crate) async fn route(
     let ident = crate::recall::Ident {
         header_session,
         transport_session,
+        episode_handle: None,
     };
     // Finish access accounting even if the browser disconnects, as Python does.
     let task = tokio::spawn(async move {

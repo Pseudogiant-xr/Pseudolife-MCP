@@ -123,6 +123,8 @@ impl BoardApi for crate::cli::lease::board::Board {
 pub(super) trait Host {
     /// Seconds on a monotonic clock.
     fn now(&self) -> f64;
+    /// Wall time in seconds since the epoch, to compare with the board's.
+    fn epoch(&self) -> f64;
     /// Local wall time for the ledger (`%Y-%m-%d %H:%M:%S`).
     fn stamp(&self) -> String;
     /// Local wall time for the status (`%H:%M`).
@@ -180,6 +182,16 @@ pub(super) struct Watcher<'a, B: BoardApi, H: Host, G: Gh> {
     /// The first poll finished: the pid record says `ready`, which is what
     /// `--detach` waits for before it reports the watcher running.
     ready: bool,
+}
+
+/// Whether the owner's row is parked `done` now. The board lists a park as
+/// it was recorded, lapsed or not, and a lapsed one no longer counts, as in
+/// the daemon's `wake::live_park` (#2403).
+fn parked_done(row: &Value, epoch: f64) -> bool {
+    row["park_reason"] == "done"
+        && row["park_expires"]
+            .as_f64()
+            .is_none_or(|expires| expires > epoch)
 }
 
 fn uuid() -> String {
@@ -849,6 +861,15 @@ impl<'a, B: BoardApi, H: Host, G: Gh> Watcher<'a, B, H, G> {
         code
     }
 
+    /// The command that starts this owner's watcher again. It names the
+    /// owner, since only a Claude Code session's is found without (#2473).
+    fn restart(&self) -> String {
+        format!(
+            "pseudolife-mcp conductor-watch --detach --owner {}",
+            self.settings.owner
+        )
+    }
+
     /// A clean exit. The owner is told first, while the board can still be
     /// reached (an owner parked on this watcher would otherwise sleep on),
     /// except when the owner left the board.
@@ -857,8 +878,8 @@ impl<'a, B: BoardApi, H: Host, G: Gh> Watcher<'a, B, H, G> {
         self.host.say(&format!("exiting: {why}"));
         if why != "owner gone" && self.agent.is_some() && self.generation.is_some() {
             let text = format!(
-                "conductor-watch stopped ({why}). Restart it with `pseudolife-mcp conductor-watch --detach` \
-                 when you want it watching again."
+                "conductor-watch stopped ({why}). Restart it with `{}` when you want it watching again.",
+                self.restart()
             );
             if self
                 .board
@@ -880,8 +901,9 @@ impl<'a, B: BoardApi, H: Host, G: Gh> Watcher<'a, B, H, G> {
         // Quoted, since gh's own words can be in it; long enough that the
         // fix at its end is never cut off.
         let text = format!(
-            "conductor-watch stopped: {}. Restart it with `pseudolife-mcp conductor-watch --detach` once that is fixed.",
-            events::quote_up_to(why, 1000)
+            "conductor-watch stopped: {}. Restart it with `{}` once that is fixed.",
+            events::quote_up_to(why, 1000),
+            self.restart()
         );
         if self.send(&text, &uuid()).await.is_err() {
             self.host.say("could not tell the owner");
@@ -1152,7 +1174,7 @@ impl<'a, B: BoardApi, H: Host, G: Gh> Watcher<'a, B, H, G> {
             *last_sent = now;
         } else if found.is_empty()
             && now - *last_sent >= self.settings.quiet_after
-            && row["park_reason"] != "done"
+            && !parked_done(&row, self.host.epoch())
         {
             let minutes = ((now - *last_sent) / 60.0).round() as i64;
             let prs = state

@@ -152,7 +152,10 @@ What remains after that is the Rust build and test, mostly on Windows.
    before a workflow references it.
 4. `pseudolife_memory/`, the tests that only test it, the oracle harness code
    under `rust/` and `evals/rust_port/`, the partial lite-tier code under
-   `rust/shared/`, and the Python lanes are deleted.
+   `rust/shared/`, and the Python lanes are deleted. The lite-tier code went
+   on 19 December 2026 (`embedded_pg.rs`, `pg_runtime.rs`).
+   `native_provision.rs` stays: the daemon installs PDFium and its models
+   with it, and the client takes the default data directory from it.
 5. `evals/` is decided separately: about half of its scripts import the
    package and would have to drive the Rust daemon over HTTP.
 6. Follow-ups that waited for this: #1357 (regenerate the Unicode tables).
