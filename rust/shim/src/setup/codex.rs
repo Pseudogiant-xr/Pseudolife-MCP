@@ -396,12 +396,7 @@ pub fn plan_replace(
         "Codex's effective configuration has no pseudolife-memory server.",
     ))?;
     let before = environment(user_server)?;
-    let effective_env = environment(effective)?;
-    let forwarded = effective.get("env_vars").and_then(Value::as_array);
-    if [URL_KEY, FILE_KEY, TOKEN_KEY].iter().any(|key| {
-        !same_env_value(key, effective_env.get(*key), before.get(*key))
-            || (forwarded.is_some_and(|f| f.iter().any(|v| v == key)) && !before.contains_key(*key))
-    }) {
+    if !users_connection(effective, &before)? {
         return Err(SetupError(
             "Connection settings come from another Codex configuration layer; replace mode did not change them.",
         ));
@@ -451,6 +446,82 @@ pub fn plan_replace(
         literal,
         write,
     })
+}
+
+/// Whether the user's own layer, which sets `before`, decides the connection.
+fn users_connection(
+    effective: &Map<String, Value>,
+    before: &Map<String, Value>,
+) -> Result<bool, SetupError> {
+    let effective_env = environment(effective)?;
+    let forwarded = effective.get("env_vars").and_then(Value::as_array);
+    Ok(![URL_KEY, FILE_KEY, TOKEN_KEY].iter().any(|key| {
+        !same_env_value(key, effective_env.get(*key), before.get(*key))
+            || (forwarded.is_some_and(|f| f.iter().any(|v| v == key)) && !before.contains_key(*key))
+    }))
+}
+
+/// Whether a value from an app-server is the one the file holds. It shows a
+/// whole number of seconds as a decimal one (Codex 0.180.0), and can show
+/// what is not set as null.
+fn shown_as(shown: Option<&Value>, held: Option<&Value>) -> bool {
+    let set = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
+    match (set(shown), set(held)) {
+        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
+        (Some(Value::Object(a)), Some(Value::Object(b))) => a
+            .keys()
+            .chain(b.keys())
+            .all(|key| shown_as(a.get(key), b.get(key))),
+        (Some(Value::Array(a)), Some(Value::Array(b))) => {
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| shown_as(Some(a), Some(b)))
+        }
+        (a, b) => a == b,
+    }
+}
+
+/// The write that sets the variables `set` in the user's registration
+/// `before` and changes nothing else, the hooks' saved connection included.
+/// `None` when the registration is gone or anything in it is different.
+pub(crate) fn plan_env(
+    config: &Value,
+    home: &Path,
+    before: &Map<String, Value>,
+    set: &[(&str, &str)],
+) -> Result<Option<WritePlan>, SetupError> {
+    let user = user_config(config, home)?;
+    let Some(shown) = server(&user.config).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let (held, mut after) = (environment(shown)?, environment(before)?);
+    for (key, value) in set {
+        after.insert((*key).to_owned(), json!(value));
+    }
+    // As it was read, or with this change already in it.
+    let mut done = before.clone();
+    done.insert("env".to_owned(), json!(after));
+    let is = |wanted: &Map<String, Value>| {
+        shown
+            .keys()
+            .chain(wanted.keys())
+            .all(|key| shown_as(shown.get(key), wanted.get(key)))
+    };
+    if !is(before) && !is(&done) {
+        return Ok(None);
+    }
+    let effective = server(&config["config"]).ok_or(SetupError(
+        "Codex's effective configuration has no pseudolife-memory server.",
+    ))?;
+    if !users_connection(effective, &held)? {
+        return Err(SetupError(
+            "Codex's connection settings come from a project or managed configuration, so they were not changed.",
+        ));
+    }
+    WritePlan::new(
+        config,
+        home,
+        vec![Edit::new(&["mcp_servers", SERVER, "env"], json!(after))],
+    )
+    .map(Some)
 }
 
 fn truthy(value: &str) -> bool {

@@ -1,8 +1,8 @@
-<!-- i18n-sync: v18 -->
+<!-- i18n-sync: v19 -->
 
 # Pseudolife-MCP
 
-[英語版 README(正典)](../../README.md) — 同期バージョン: v18 (2026-12-14)
+[英語版 README(正典)](../../README.md) — 同期バージョン: v19 (2026-12-24)
 
 **Claude Code、Codex、その他の MCP クライアントに永続的な長期メモリを提供します。**
 
@@ -38,7 +38,7 @@ lite ティア(組み込みの PostgreSQL バンクを持ち、Docker を使わ�
 
 ### 永続ティア — Docker
 
-長期運用するバンク向けに、同梱の抽出器、外部ボリューム、ヘルスチェック付きのサービス群、バックアップ/ロールバックのしくみを備えています。Docker と、MCP 対応のコーディングエージェントが少なくとも 1 つ必要です — Claude Code、Codex、Gemini CLI はエンドツーエンドで接続済みで、それ以外のエージェントにはそのまま貼り付けて使える設定が提供されます。クローンから最初の記憶までコマンド 1 つで到達できます:
+長期運用するバンク向けに、同梱の抽出器、外部ボリューム、ヘルスチェック付きのサービス群、バックアップ/ロールバックのしくみを備えています。Docker と、MCP 対応のコーディングエージェントが少なくとも 1 つ必要です。インストーラーは Claude Code、Claude Desktop、Codex、Gemini CLI、Google Antigravity を登録し、それ以外のエージェントにはそのまま貼り付けて使える設定が提供されます。クローンから最初の記憶までコマンド 1 つで到達できます:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

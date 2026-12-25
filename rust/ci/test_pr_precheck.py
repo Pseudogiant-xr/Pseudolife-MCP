@@ -42,7 +42,9 @@ def test_daemon_implementation_reaches_the_row_that_invokes_its_binary():
     workspace = tomllib.loads((precheck.ROOT / "rust/Cargo.toml").read_text())["workspace"]["dependencies"]
     resolved = [workspace[name] if isinstance(value, dict) and value.get("workspace") else value
                 for name, value in manifest["dependencies"].items()]
-    assert not any("path" in value for value in resolved if isinstance(value, dict))
+    # The client takes in the shared library, whose folder reaches every row, and never the daemon.
+    assert [value["path"] for value in resolved if isinstance(value, dict) and "path" in value] == ["shared"]
+    assert precheck.rows_for("rust/shared/src/lib.rs", {}) == precheck.ROWS
     assert precheck.rows_for("rust/daemon/src/service.rs", {}) == ("migrate_flat",)
     assert precheck.rows_for("rust/daemon/harness/shared.py", {}) == precheck.ROWS
 
