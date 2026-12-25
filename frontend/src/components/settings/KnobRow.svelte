@@ -11,12 +11,12 @@
     hasDefault,
     numberStep,
     pathTail,
-    pendingRestart,
     rangeText,
     type Draft,
     type Drafts,
     type RowState,
   } from "../../lib/config";
+  import { pendingRestart } from "../../lib/restart";
 
   let {
     knob,
@@ -34,9 +34,11 @@
   const labelId = $derived(`knob-${slug}`);
   const helpId = $derived(`knob-${slug}-help`);
   const errId = $derived(`knob-${slug}-err`);
+  const whenId = $derived(`knob-${slug}-when`);
+  const waitsId = $derived(`knob-${slug}-waits`);
   const listId = $derived(`knob-${slug}-list`);
   const draft = $derived(Object.hasOwn(drafts, knob.path) ? drafts[knob.path] : draftFromValue(knob, baseValue(knob)));
-  const describedBy = $derived([knob.help ? helpId : "", row.state === "invalid" ? errId : ""].filter(Boolean).join(" ") || undefined);
+  const describedBy = $derived([knob.help ? helpId : "", whenId, pendingRestart(knob) ? waitsId : "", row.state === "invalid" ? errId : ""].filter(Boolean).join(" "));
   const range = $derived(rangeText(knob));
   // A live value outside the options still shows as itself, not as the first option.
   const options = $derived.by(() => {
@@ -57,14 +59,14 @@
     <p class="badges">
       <span class="chip" title={knob.path}>{pathTail(knob.path)}</span>
       {#if knob.restart}
-        <span class="chip warn chip-prose" title="Saved to config.yaml now; the running daemon picks it up on its next restart">restart required</span>
+        <span class="chip warn chip-prose" id={whenId} title="Saved to config.yaml now; the running daemon picks it up on its next restart">restart required</span>
       {:else}
-        <span class="chip chip-prose" title="Takes effect on the daemon's next call, no restart">live</span>
+        <span class="chip chip-prose" id={whenId} title="Used from the next run on, no restart; a dream or a judge already running finishes with the value it started with">live</span>
       {/if}
       {#if row.state === "edited"}<span class="chip chip-prose edited-chip">edited</span>{/if}
     </p>
     {#if pendingRestart(knob)}
-      <p class="pending">
+      <p class="pending" id={waitsId}>
         Saved as {fmtKnobValue(knob, knob.saved)} for the next restart; the daemon is still running with
         {fmtKnobValue(knob, knob.value)}.
       </p>

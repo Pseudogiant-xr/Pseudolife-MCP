@@ -45,6 +45,32 @@ settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout
 commands).
 
+**A change in the Console** (Settings view) is written to the same
+`config.yaml`, with a backup beside it. Each setting there says whether it is
+*live* or *restart required*:
+
+- **Live:** everything in the **Extractor**, **Dream** and **Deep dream**
+  groups and the **Dreamer** card, the four settings under **Retention**, the
+  surprise gate, and the retention times of the retrieval log and of the
+  outcome signals. The next dream, judge run, status read or sweep uses the
+  new value. One that is already running finishes with the settings it started
+  with, a judge switched from `auto` to `off` included. Two things to know:
+  while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
+  variable that is set wins over the endpoint settings saved there, and
+  before you switch the source to `config` the endpoint URL and the model have
+  to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
+  switching dreaming off stops the periodic check, while a session that closes
+  and a dream you start yourself still run.
+- **Restart required:** every other setting (Retrieval, Reranker, Cortex,
+  Recall, MCP payloads and the rest). It is saved at once and used from the
+  next daemon start; until then the Console shows the saved value beside the
+  running one, and how to restart this daemon: `docker restart
+  pseudolife-mcp-daemon` for the container, or stopping it and starting it
+  again the way it was started outside Docker.
+
+A value edited in the file by hand always waits for a restart, also in the
+live groups.
+
 An `ops/.env` copied from a Windows host carries CRLF line endings. Compose
 reads such a file fine, but a value the shell installer read from it ended
 in a CR, and `docker volume create` refused `pseudolife-mcp-bank-pg18\r` as
@@ -4128,8 +4154,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the LLM, so the natural way to reflect is for Claude to call
   `memory_store` with a self-composed summary.
 - **Lesson search returns `memory.lessons.top_k` lessons** (default `5`)
-  when a `memory_lesson_search` call omits `top_k`, so a Console change
-  applies to the next search; an explicit positive `top_k` is used as given.
+  when a `memory_lesson_search` call omits `top_k`; an explicit positive
+  `top_k` is used as given. A Console change applies after a daemon restart.
 - **Auto-outcome inference on** (`memory.lessons.infer_outcomes = true`) —
   a session episode that closes with entries but zero `memory_outcome`
   calls gets up to `memory.lessons.infer_outcomes_max_signals` (default

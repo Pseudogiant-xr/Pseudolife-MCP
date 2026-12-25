@@ -33,12 +33,60 @@ pub struct Config {
     pub embedding: EmbeddingConfig,
     pub coordination: CoordinationConfig,
     pub updates: UpdatesConfig,
+    /// `memory.dream`.
     pub dream: DreamConfig,
+    /// `memory.deep_dream` (`utils/config.py` `DeepDreamConfig`): the keys
+    /// the daemon reads. Beside `memory`, not in it, so that [`BootConfig`]
+    /// can hold `memory` without it.
+    pub deep_dream: DeepDreamConfig,
     /// The dotted leaves config.yaml set when it was loaded, as YAML typed
     /// them (`_user_yaml_leaves`, with values). Python's dataclasses keep a
     /// set value uncoerced, and `/api/config` serves the running value.
     pub user_leaves: JsonMap<String, Value>,
     pub memory_policy: MemoryPolicyConfig,
+}
+
+/// The configuration as the daemon started with it: [`Config`] without the
+/// groups a Console save changes while the daemon runs. `dream` and
+/// `deep_dream` are read from `Service::runtime_config`, one snapshot per
+/// run, so a reader that would miss a save does not compile. (A few settings
+/// in `memory` are live too: `config_io::apply_live` names them.)
+#[derive(Debug, Clone, PartialEq)]
+pub struct BootConfig {
+    pub read_only: bool,
+    pub memory: MemoryConfig,
+    pub time: TimeConfig,
+    pub embedding: EmbeddingConfig,
+    pub coordination: CoordinationConfig,
+    pub updates: UpdatesConfig,
+    pub memory_policy: MemoryPolicyConfig,
+}
+
+impl From<Config> for BootConfig {
+    fn from(config: Config) -> Self {
+        // Every group is named: a new one compiles only once it is placed.
+        let Config {
+            read_only,
+            memory,
+            time,
+            embedding,
+            coordination,
+            updates,
+            dream: _,
+            deep_dream: _,
+            user_leaves: _,
+            memory_policy,
+        } = config;
+        BootConfig {
+            read_only,
+            memory,
+            time,
+            embedding,
+            coordination,
+            updates,
+            memory_policy,
+        }
+    }
 }
 
 /// `MemoryPolicyConfig` (utils/config.py:1371-1408): the standing memory
@@ -142,9 +190,6 @@ pub struct MemoryConfig {
     pub compaction_min_age_days: f64,
     /// `memory.recall` (`utils/config.py` `RecallConfig`).
     pub recall: RecallConfig,
-    /// `memory.deep_dream` (`utils/config.py` `DeepDreamConfig`): the keys
-    /// the daemon reads.
-    pub deep_dream: DeepDreamConfig,
     /// `memory.reference` (`utils/config.py` `ReferenceConfig`): the
     /// document store's chunking and the reference pool's fallback size.
     pub reference: ReferenceConfig,
@@ -766,7 +811,7 @@ impl Config {
             ),
             (
                 "memory.deep_dream.judge_mode",
-                m.deep_dream.as_dict["judge_mode"].clone(),
+                self.deep_dream.as_dict["judge_mode"].clone(),
             ),
             (
                 "time.relative_age_effective",
@@ -970,7 +1015,6 @@ impl Default for MemoryConfig {
             compaction_keep_per_slot: 3,
             compaction_min_age_days: 30.0,
             recall: RecallConfig::default(),
-            deep_dream: DeepDreamConfig::default(),
             reference: ReferenceConfig::default(),
             ref_top_k: Some(3),
         }
@@ -1100,6 +1144,7 @@ impl Default for Config {
             coordination: CoordinationConfig::default(),
             updates: UpdatesConfig::default(),
             dream: DreamConfig::default(),
+            deep_dream: DeepDreamConfig::default(),
             time: TimeConfig::default(),
             user_leaves: JsonMap::new(),
             memory_policy: MemoryPolicyConfig::default(),
@@ -2082,7 +2127,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     load_str(&text)
 }
 
-fn load_str(text: &str) -> Result<Config, ConfigError> {
+pub(crate) fn load_str(text: &str) -> Result<Config, ConfigError> {
     let doc = crate::config_io::yaml_load::load_startup(text)
         .map_err(|e| refuse(format!("config.yaml: {e}")))?;
     // `yaml.safe_load(f) or {}`.
@@ -2384,7 +2429,7 @@ fn load_str(text: &str) -> Result<Config, ConfigError> {
         if let Some(r) = section(m, "deep_dream", "memory.")? {
             let p = "memory.deep_dream";
             let d = DeepDreamConfig::default();
-            memory.deep_dream = DeepDreamConfig {
+            config.deep_dream = DeepDreamConfig {
                 judges_enabled: want_bool(r, "judges_enabled", p, d.judges_enabled)?,
                 analyzer_file_duplicates: want_bool(
                     r,
@@ -3372,7 +3417,7 @@ mod tests {
                  betweenness_sample: {null}\n"
             ));
             assert_eq!(c.memory.delete_confirm_threshold, 0, "{null:?}");
-            let dd = &c.memory.deep_dream;
+            let dd = &c.deep_dream;
             assert_eq!(
                 (dd.auto_min_new_entities, dd.review_queue_alert_pending),
                 (0, 0),
@@ -3397,7 +3442,7 @@ mod tests {
                 "{null:?}"
             );
             assert_eq!(r.time_budget_seconds, 0.0, "{null:?}");
-            assert_eq!(c.memory.deep_dream.max_fallback_mentions, 0, "{null:?}");
+            assert_eq!(c.deep_dream.max_fallback_mentions, 0, "{null:?}");
             assert_eq!(c.memory.lessons_synthesis_max_signals, 0, "{null:?}");
             // Python keeps the None itself where it serves the value: the
             // Console's running value and the signed `asdict` view.
@@ -3470,21 +3515,19 @@ mod tests {
 
     #[test]
     fn deep_dream_switches_default_on_and_type_check() {
-        let d = cfg("").memory.deep_dream;
+        let d = cfg("").deep_dream;
         assert!(d.judges_enabled && d.analyzer_file_duplicates);
         let d = cfg("memory:
   deep_dream:
     judges_enabled: false
     min_similarity: 0.5
 ")
-        .memory
         .deep_dream;
         assert!(!d.judges_enabled && d.analyzer_file_duplicates);
         let d = cfg("memory:
   deep_dream:
     analyzer_file_duplicates: false
 ")
-        .memory
         .deep_dream;
         assert!(d.judges_enabled && !d.analyzer_file_duplicates);
         assert!(refused(
@@ -4338,20 +4381,17 @@ mod tests {
                 "memory:\n  dream:\n    literal_gate: {word}\n    span_gate: {word}\n  deep_dream:\n    judge_mode: {word}\n    link_judge_mode: {word}\n    junk_judge_mode: {word}\n    curation_judge_mode: {word}\n    candidate_judge_mode: {word}\n"
             ));
             for mode in [
-                &config.memory.deep_dream.judge_mode,
-                &config.memory.deep_dream.link_judge_mode,
-                &config.memory.deep_dream.junk_judge_mode,
-                &config.memory.deep_dream.curation_judge_mode,
-                &config.memory.deep_dream.candidate_judge_mode,
+                &config.deep_dream.judge_mode,
+                &config.deep_dream.link_judge_mode,
+                &config.deep_dream.junk_judge_mode,
+                &config.deep_dream.curation_judge_mode,
+                &config.deep_dream.candidate_judge_mode,
             ] {
                 assert_eq!(mode, "off", "{word}");
             }
             assert_eq!(config.dream.literal_gate, "log", "{word}");
             assert_eq!(config.dream.span_gate, "log", "{word}");
-            assert_eq!(
-                config.memory.deep_dream.as_dict["judge_mode"],
-                Value::Bool(false)
-            );
+            assert_eq!(config.deep_dream.as_dict["judge_mode"], Value::Bool(false));
         }
         assert!(refused("embedding: {model_name: off}\n"));
         assert_eq!(

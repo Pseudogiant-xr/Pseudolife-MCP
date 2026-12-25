@@ -90,6 +90,7 @@ pub(super) async fn promote(
     } else {
         vec![a.source.to_string()]
     };
+    let settings = svc.runtime_config();
     let mut written = 0;
     for slot in slots {
         let db = ready.storage.client();
@@ -148,7 +149,7 @@ pub(super) async fn promote(
         match crate::fact_set::ensure_subject_entity(ready.storage.client(), &slot.entity).await {
             Ok(Some(id)) => {
                 crate::dream::relations::propose_write_dedup(
-                    svc,
+                    &settings.dream,
                     ready.storage.client(),
                     id,
                     &slot.entity,

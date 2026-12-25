@@ -13,14 +13,18 @@
 //!
 //! A write validates and persists the patch as Python does (backup, atomic
 //! replace, PyYAML's `safe_dump` bytes: `yaml_dump.rs`, over the file as
-//! PyYAML reads it: `yaml_load.rs`). Implemented live knobs publish a new
-//! runtime snapshot after persistence. Other knobs answer `restart_required`
-//! and show their `saved` value until the next start.
+//! PyYAML reads it: `yaml_load.rs`). The live knobs (`apply_live`, `restart:
+//! false` in the table) go into a new runtime snapshot, built before the file
+//! changes and published after it: `applied`. Other knobs answer
+//! `restart_required` and show their `saved` value until the next start.
+//!
+//! The table's `restart` flags are this daemon's own since the Console's
+//! promise was checked against them (#2550); `live_table_tests` holds them to
+//! what a save does.
 
 pub(crate) mod yaml_dump;
 pub(crate) mod yaml_load;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -71,13 +75,6 @@ pub(crate) fn knob(path: &str) -> Option<&'static Knob> {
     knobs().iter().find(|k| k.path() == path)
 }
 
-/// Knobs saved through this process and not applied to it, which show
-/// their `saved` value until the next start.
-fn pending() -> &'static Mutex<HashSet<String>> {
-    static PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 // ── running values ─────────────────────────────────────────────────────────
 
 /// The value a knob runs with: config.yaml's value when the file set it,
@@ -103,7 +100,7 @@ fn setting(cfg: &Config, path: &str) -> Option<Value> {
     let d = &cfg.dream;
     let opt = |v: &Option<String>| v.as_deref().map_or(Value::Null, |s| json!(s));
     if let Some(field) = path.strip_prefix("memory.deep_dream.") {
-        return m.deep_dream.as_dict.get(field).cloned();
+        return cfg.deep_dream.as_dict.get(field).cloned();
     }
     Some(match path {
         "memory.surprise_threshold" => json!(m.surprise_threshold),
@@ -241,8 +238,8 @@ fn type_name(v: &Value) -> &'static str {
 }
 
 /// Why `_coerce` raised, with the exception's text. The POST route
-/// answers a `ValueError` 400 and the others 500; `read_config` catches
-/// `TypeError` and `ValueError` but not `OverflowError`.
+/// answers a `ValueError` 400 and the others 500; `read_config` skips the
+/// value.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Refused {
     Value(String),
@@ -473,6 +470,11 @@ fn py_lower(s: &str) -> String {
 pub(crate) type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub(crate) fn process_env(name: &str) -> Option<String> {
+    // The routes save to this file. A test daemon has a data directory of its
+    // own and must never write to the one of whoever runs the tests.
+    if cfg!(test) && name == "PSEUDOLIFE_MCP_CONFIG" {
+        return None;
+    }
     std::env::var(name).ok()
 }
 
@@ -534,20 +536,11 @@ fn node_value(node: &Node) -> Value {
 }
 
 /// `read_config`: every knob with its running value, grouped in first-seen
-/// order. `Err` carries the text of an exception `read_config` lets escape
-/// (an infinite saved value for an int knob), which the route answers 500.
-pub(crate) fn read_config(cfg: &Config, env: Env, data_dir: &Path) -> Result<Value, String> {
-    let pending = pending().lock().expect("pending knobs").clone();
-    read_config_with(cfg, env, data_dir, &pending)
-}
-
-/// [`read_config`] with the knobs saved here and not yet applied.
-fn read_config_with(
-    cfg: &Config,
-    env: Env,
-    data_dir: &Path,
-    pending: &HashSet<String>,
-) -> Result<Value, String> {
+/// order. A saved value that is none of its knob's (a hand edit since the
+/// start) is not shown: the page must still open, since it is where such a
+/// value is put right. (Python answered 500 for an infinite one under a
+/// restart int knob.)
+pub(crate) fn read_config(cfg: &Config, env: Env, data_dir: &Path) -> Value {
     let config_path = config_path_for(env, data_dir);
     let saved = saved_file(&config_path);
     let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
@@ -555,20 +548,9 @@ fn read_config_with(
         let current = running(cfg, knob);
         let mut item = knob.item.clone();
         item.insert("value".into(), current.clone());
-        if (knob.restart() || pending.contains(knob.path()))
-            && !crate::mutants::active("config-read-no-saved")
-        {
-            let shown = match nested_get(&saved, knob.path()) {
-                None => None,
-                Some(node) => match coerce(knob, &node_value(node)) {
-                    Ok(v) => Some(v),
-                    Err(Refused::Value(_) | Refused::Type(_)) => None,
-                    // Python coerces only a restart knob here; a pending
-                    // live knob's overflow is not Python's error.
-                    Err(Refused::Overflow(text)) if knob.restart() => return Err(text),
-                    Err(Refused::Overflow(_)) => None,
-                },
-            };
+        if knob.restart() && !crate::mutants::active("config-read-no-saved") {
+            let shown = nested_get(&saved, knob.path())
+                .and_then(|node| coerce(knob, &node_value(node)).ok());
             if let Some(v) = shown
                 && !py_eq(&v, &current)
             {
@@ -580,13 +562,13 @@ fn read_config_with(
             None => groups.push((knob.group.clone(), vec![Value::Object(item)])),
         }
     }
-    Ok(json!({
+    json!({
         "config_path": config_path,
         "groups": groups
             .into_iter()
             .map(|(name, knobs)| json!({"name": name, "knobs": knobs}))
             .collect::<Vec<_>>(),
-    }))
+    })
 }
 
 // ── write_config ───────────────────────────────────────────────────────────
@@ -732,25 +714,19 @@ pub(crate) fn write_config(
     env: Env,
     patch: &Value,
 ) -> Result<Value, WriteError> {
-    write_config_inner(env, &service.data_dir, patch, pending(), Some(service))
+    write_config_inner(env, &service.data_dir, patch, Some(service))
 }
 
 /// File-only oracle cases exercise persistence without a running service.
 #[cfg(test)]
-fn write_config_with(
-    env: Env,
-    data_dir: &Path,
-    patch: &Value,
-    pending: &Mutex<HashSet<String>>,
-) -> Result<Value, WriteError> {
-    write_config_inner(env, data_dir, patch, pending, None)
+fn write_config_with(env: Env, data_dir: &Path, patch: &Value) -> Result<Value, WriteError> {
+    write_config_inner(env, data_dir, patch, None)
 }
 
 fn write_config_inner(
     env: Env,
     data_dir: &Path,
     patch: &Value,
-    pending: &Mutex<HashSet<String>>,
     service: Option<&crate::service::Service>,
 ) -> Result<Value, WriteError> {
     static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -805,6 +781,23 @@ fn write_config_inner(
     for (path, value) in &coerced {
         nested_set(&mut existing, path, value.clone());
     }
+    // The settings this save will publish, whole before the file changes:
+    // what can fail fails here, with the file and the daemon untouched. The
+    // write lock keeps any other save from publishing in between.
+    let next = service.map(|service| {
+        let mut next = (*service.runtime_config()).clone();
+        let applied = apply_live(&mut next, &coerced);
+        (service, next, applied)
+    });
+    let text = yaml_dump::safe_dump(&Node::Map(existing));
+    if let Some((_, next, _)) = &next
+        && coerced.iter().any(|(path, value)| {
+            SWEEP_SWITCHES.contains(path) && node_value(value) == Value::Bool(true)
+        })
+        && let Some(refusal) = unusable_interval(next, &text)
+    {
+        return Err(WriteError::Invalid(refusal));
+    }
 
     let parent = match cfg_path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -828,7 +821,6 @@ fn write_config_inner(
         backup = json!(abspath(&path));
     }
 
-    let text = yaml_dump::safe_dump(&Node::Map(existing));
     // Text mode: Windows writes each newline as CRLF.
     #[cfg(windows)]
     let text = text.replace('\n', "\r\n");
@@ -841,19 +833,21 @@ fn write_config_inner(
     let _ = std::fs::remove_file(&tmp);
     replaced.map_err(|e| WriteError::Failed(io_text(&e)))?;
 
-    let applied = service.map_or_else(Vec::new, |service| {
-        service.update_runtime_config(|config| apply_live(config, &coerced))
+    let applied = next.map_or_else(Vec::new, |(service, next, mut applied)| {
+        // A restart knob saved back to the value the daemon runs with waits
+        // for nothing.
+        applied.extend(coerced.iter().filter_map(|(path, node)| {
+            let knob = knob(path).filter(|k| k.restart())?;
+            py_eq(&running(&next, knob), &node_value(node)).then(|| (*path).to_string())
+        }));
+        service.publish_config(next);
+        applied
     });
     let restart: Vec<&str> = coerced
         .iter()
         .map(|(path, _)| *path)
         .filter(|path| !applied.iter().any(|p| p == path))
         .collect();
-    let mut pending = pending.lock().expect("pending knobs");
-    for path in &applied {
-        pending.remove(path);
-    }
-    pending.extend(restart.iter().map(|path| (*path).to_string()));
     Ok(json!({
         "applied": applied,
         "restart_required": restart,
@@ -862,33 +856,123 @@ fn write_config_inner(
     }))
 }
 
-/// Only knobs whose actual consumers read the runtime snapshot belong here.
-/// Values have already passed the shared coercion and persistence checks.
+/// The knobs that switch the sweep on.
+const SWEEP_SWITCHES: [&str; 2] = ["memory.dream.enabled", "memory.retrieval_log.enabled"];
+
+/// Why a save that switches the sweep on cannot stand, and what to do: the
+/// interval the daemon would run with (`next`), or the one it would start
+/// with (`text`, the file as this save writes it), is no number. A start
+/// checks the interval only while a switch is on, so one can lie there
+/// unnoticed until then, from before the start or from a hand edit since. Of
+/// the latter the Console shows nothing, and it sends no value that equals the
+/// running one. A file with another fault is not this check's business.
+fn unusable_interval(next: &Config, text: &str) -> Option<String> {
+    let refusal = crate::config_check::sweep_refusal;
+    if let Some(reason) = refusal(next) {
+        return Some(format!("{reason}; save a number for it first"));
+    }
+    let reason = refusal(&crate::config::load_str(text).ok()?)?;
+    Some(format!(
+        "{reason} in config.yaml; correct it there, or save a number other than the running \
+         one for it first"
+    ))
+}
+
+/// Set the live knobs of a save in `config`, each as `config::load` reads it
+/// from the written file, and answer their paths. Only knobs whose every
+/// consumer reads the runtime snapshot belong here: the Extractor, Dream and
+/// Deep dream groups, whose readers cannot reach the boot copy
+/// (`BootConfig`), and seven others. The values have passed `coerce`, so each
+/// has its knob's type.
 fn apply_live(config: &mut Config, changes: &[(&str, Node)]) -> Vec<String> {
     let mut applied = Vec::new();
     for (path, node) in changes {
         let value = node_value(node);
+        let flag = || value.as_bool().expect("a bool knob");
+        let int = || value.as_i64().expect("an int knob");
+        let float = || value.as_f64().expect("a float knob");
+        let choice = || value.as_str().expect("an enum knob").to_string();
+        // A cleared string is YAML null.
+        let text = || value.as_str().map(str::to_string);
+        let d = &mut config.dream;
+        let dd = &mut config.deep_dream;
         match *path {
             "memory.surprise_threshold" => {
-                config.memory.surprise_threshold = value.as_f64().unwrap()
+                config.memory.surprise_threshold = float();
             }
             "memory.compaction.enabled" => {
-                config.memory.compaction_enabled = value.as_bool().unwrap()
+                config.memory.compaction_enabled = flag();
             }
             "memory.compaction.keep_per_slot" => {
-                config.memory.compaction_keep_per_slot = value.as_i64().unwrap()
+                config.memory.compaction_keep_per_slot = int();
             }
             "memory.compaction.min_age_days" => {
-                config.memory.compaction_min_age_days = value.as_f64().unwrap()
+                config.memory.compaction_min_age_days = float();
             }
             "memory.retrieval_log.retention_days" => {
-                config.memory.retrieval_retention_days = value.as_f64().unwrap()
+                config.memory.retrieval_retention_days = float();
             }
             "memory.lessons.signal_retention_days" => {
-                config.memory.lessons_signal_retention_days = value.as_i64().unwrap()
+                config.memory.lessons_signal_retention_days = int();
             }
-            "memory.dream.runs_keep" => config.dream.runs_keep = value.as_i64().unwrap(),
+            "memory.dream.runs_keep" => d.runs_keep = int(),
+            "memory.dream.enabled" => d.enabled = flag(),
+            "memory.dream.min_batch" => d.min_batch = int(),
+            "memory.dream.idle_seconds" => d.idle_seconds = float(),
+            "memory.dream.max_batch" => d.max_batch = int(),
+            "memory.dream.sweep_interval_seconds" => {
+                d.sweep_interval_seconds = float();
+                d.sweep_interval_ok = true;
+            }
+            "memory.dream.extract_relations" => d.extract_relations = flag(),
+            "memory.dream.write_dedup_min_jaccard" => d.write_dedup_min_jaccard = float(),
+            "memory.dream.alias_candidate_min_cosine" => d.alias_candidate_min_cosine = float(),
+            "memory.dream.min_relation_confidence" => d.min_relation_confidence = float(),
+            "memory.dream.relation_quarantine_below" => d.relation_quarantine_below = float(),
+            "memory.dream.retype_quarantined_max" => d.retype_quarantined_max = int(),
+            "memory.dream.literal_gate" => d.literal_gate = choice(),
+            "memory.dream.literal_gate_scope" => d.literal_gate_scope = choice(),
+            "memory.dream.span_gate" => d.span_gate = choice(),
+            "memory.dream.chronicle" => d.chronicle = flag(),
+            "memory.dream.digest_enabled" => d.digest_enabled = flag(),
+            "memory.dream.digest_target_chars" => d.digest_target_chars = int(),
+            "memory.dream.digest_context_chars" => d.digest_context_chars = int(),
+            "memory.dream.extractor_model_override" => d.extractor_model_override = text(),
+            "memory.dream.extractor_reasoning_effort" => d.extractor_reasoning_effort = text(),
+            "memory.dream.extractor_source" => d.extractor_source = choice(),
+            "memory.dream.extractor_base_url" => d.extractor_base_url = text(),
+            "memory.dream.extractor_model" => d.extractor_model = text(),
+            "memory.dream.extractor_timeout_seconds" => d.extractor_timeout_seconds = float(),
+            "memory.dream.extractor_max_tokens" => d.extractor_max_tokens = int(),
+            "memory.dream.extractor_mode" => d.extractor_mode = choice(),
+            "memory.dream.fallback_base_url" => d.fallback_base_url = text(),
+            "memory.dream.fallback_model" => d.fallback_model = text(),
+            "memory.deep_dream.judge_mode" => dd.judge_mode = choice(),
+            "memory.deep_dream.judges_enabled" => dd.judges_enabled = flag(),
+            "memory.deep_dream.judge_snippet_max_chars" => dd.judge_snippet_max_chars = int(),
+            "memory.deep_dream.judge_second_opinion" => dd.judge_second_opinion = flag(),
+            "memory.deep_dream.judge_second_model" => dd.judge_second_model = text(),
+            "memory.deep_dream.judge_url" => dd.judge_url = text(),
+            "memory.deep_dream.judge_model" => dd.judge_model = text(),
+            "memory.deep_dream.judge_second_url" => dd.judge_second_url = text(),
+            "memory.deep_dream.link_judge_mode" => dd.link_judge_mode = choice(),
+            "memory.deep_dream.link_judge_two_vote" => dd.link_judge_two_vote = choice(),
+            "memory.deep_dream.link_two_vote_min_confidence" => {
+                dd.link_two_vote_min_confidence = float();
+            }
+            "memory.deep_dream.judge_tiebreak_mode" => dd.judge_tiebreak_mode = choice(),
+            "memory.deep_dream.judge_third_model" => dd.judge_third_model = text(),
+            "memory.deep_dream.judge_third_url" => dd.judge_third_url = text(),
+            "memory.deep_dream.junk_judge_mode" => dd.junk_judge_mode = choice(),
+            "memory.deep_dream.curation_judge_mode" => dd.curation_judge_mode = choice(),
+            "memory.deep_dream.candidate_judge_mode" => dd.candidate_judge_mode = choice(),
+            "memory.deep_dream.analyzer_file_duplicates" => dd.analyzer_file_duplicates = flag(),
+            "memory.deep_dream.orphan_sweep" => dd.orphan_sweep = flag(),
             _ => continue,
+        }
+        // The review fingerprints sign the group as the file spells it.
+        if let Some(field) = path.strip_prefix("memory.deep_dream.") {
+            dd.as_dict.insert(field.into(), value.clone());
         }
         config.user_leaves.insert((*path).into(), value);
         applied.push((*path).to_string());
@@ -918,3 +1002,11 @@ mod tests;
 #[cfg(test)]
 #[path = "config_io_live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "config_io_live_table_tests.rs"]
+mod live_table_tests;
+
+#[cfg(test)]
+#[path = "config_io_live_dream_tests.rs"]
+mod live_dream_tests;

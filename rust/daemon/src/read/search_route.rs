@@ -651,7 +651,7 @@ pub async fn search_with_facts(
     // Held across the search and the cortex block, as `service._lock` is.
     let _guard = crate::read::search_guard().lock().await;
     let out = run(svc, ready, req).await?;
-    let knobs = cortex_search::CortexKnobs::from_config(&svc.config);
+    let knobs = cortex_search::CortexKnobs::from_config(&svc.config.memory);
     let raw_q = raw_q.to_string();
     // `(query or "").strip()` gates the block in memory_search; the REST
     // route never reaches here with a blank query.

@@ -1,0 +1,30 @@
+### Fixed (2026-12-24 — A dreamer model picked in the Console is used by the next dream, and the Console says which settings wait for a restart) [#2550]
+
+- **The Dreamer card and the Extractor, Dream and Deep dream settings now take
+  effect without a daemon restart.** Before, the Console called them live, but
+  the daemon only read them at its next start: a click on another model
+  reported success, and the page came back with the old one. The next dream,
+  judge run or status read now uses the saved value. One that is already
+  running finishes with the settings it started with.
+- **Switching dreaming on or off and its check interval need no restart
+  either.** Switched on, dreaming starts with the next check, at most one
+  interval away. Switched off, the periodic check starts no further dream or
+  judge, and one that is running finishes. As before, a session that closes
+  and a dream you start yourself do not ask this setting.
+- **The Extractor group says when the environment wins.** While its settings
+  source is `env`, a `PSEUDOLIFE_DREAM_*` variable that is set, as the Docker
+  installs set most of them, overrides the endpoint settings saved there. The
+  Console now says so beside them, in the review and after the save. It also
+  warns when a save would leave dreams without an extractor under the source
+  `config`, because they then go through new memories without extracting facts:
+  no endpoint URL or model filled in, or the last model name cleared.
+- **Every other setting is marked "restart required"**, because the daemon
+  only reads it at its start (31 settings said "live" before; Retrieval,
+  Reranker, Cortex and Recall among them). The Console says so before the
+  save, afterwards shows the saved value beside the running one, and names how
+  to restart this daemon.
+- Setting such a value back to the one the daemon runs with no longer asks for
+  a restart.
+- The Settings page opens even when `config.yaml` was edited by hand to an
+  infinite number; before, one such value under a setting that needs a restart
+  made the whole page fail.

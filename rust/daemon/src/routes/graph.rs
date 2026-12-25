@@ -121,7 +121,7 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
     };
     let scope = req.params.get("scope").filter(|s| !s.is_empty()).cloned();
     let path = path.to_string();
-    let cfg = req.app.service.config.memory.deep_dream.clone();
+    let cfg = req.app.service.runtime_config().deep_dream.clone();
     let result =
         crate::graph_write_tools::spawn_locked(req.app, &args, move |ready, a| async move {
             match path.as_str() {

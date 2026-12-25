@@ -926,7 +926,7 @@ async fn an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note()
     let b = store_note(&svc, &ready, &caller, b_note).await;
     dream(&svc, &ready, a_note, a, &[add("consoles", "Switch 2")]).await;
 
-    let mut on = svc.config.dream.clone();
+    let mut on = svc.runtime_config().dream.clone();
     on.known_members_window = 30;
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);

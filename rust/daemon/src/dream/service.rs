@@ -613,7 +613,7 @@ pub(crate) async fn deep_dream_need(
     config: &Config,
     now: f64,
 ) -> Result<Value, ToolError> {
-    let cfg = &config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let client = ready.storage.client();
     let mark = get_meta(client, "deep_last_apply").await?;
     let max_id: i64 = crate::txn::with_client(client, |c| async move {
@@ -703,7 +703,7 @@ async fn review_queue_inner(
     now: f64,
     include_agreement: bool,
 ) -> Result<Value, String> {
-    let cfg = &config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let client = ready.storage.client();
     let rows = crate::txn::with_client(client, |c| async move {
         c.query(
@@ -742,7 +742,13 @@ async fn review_queue_inner(
         }
         reasons.extend(why);
     }
-    let failing = ready.dream_run.judge_failures.failing();
+    // The sweep ends a judge's count. With dreaming switched off (live since
+    // #2550) none comes, and a judge that does not run is not failing.
+    let failing = if config.dream.enabled {
+        ready.dream_run.judge_failures.failing()
+    } else {
+        Vec::new()
+    };
     reasons.extend(super::judge_health::reasons(&failing));
     let [merge, link, junk] = &queues;
     let agreement = if include_agreement {
@@ -983,7 +989,12 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
         endpoints.primary_url.as_deref(),
         probe_started,
         || due_mark.passed(ready, cfg),
-        (backlog as i64, cfg.min_batch, would_fire),
+        (
+            backlog as i64,
+            cfg.min_batch,
+            would_fire,
+            cfg.sweep_interval_seconds,
+        ),
     );
     let notice = super::run::stall_line(stall.as_object(), None);
     out.insert("stall".into(), stall);
@@ -1045,6 +1056,7 @@ fn mcp_memory_dream<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFu
                 .spawn(async move {
                     super::run::run_auto(
                         &svc,
+                        svc.runtime_config(),
                         r2,
                         caller,
                         writer,
@@ -1141,7 +1153,7 @@ async fn run_action(
     action: &str,
     args: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
-    let config = &service.config;
+    let config = &service.runtime_config();
     match action {
         "status" => status(&ready, config).await,
         "runs" => {

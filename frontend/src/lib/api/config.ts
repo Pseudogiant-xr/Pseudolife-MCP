@@ -22,7 +22,7 @@ export interface Knob {
   /** "url": the server refuses anything but an http(s) URL. */
   format?: string;
   suggestions?: string[];
-  /** The live effective value in the running daemon (may be null). */
+  /** The value the daemon runs with (may be null). */
   value: unknown;
   /** Restart knobs only: the value saved in config.yaml for the next start,
    *  present when it differs from the running `value`. */

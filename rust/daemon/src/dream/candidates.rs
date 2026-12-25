@@ -28,7 +28,7 @@ use super::judge::{JudgeEx, STOPPED, check_stop, err_text, judge_extractor, mode
 use super::prompts::CANDIDATE_JUDGE_SYSTEM_PROMPT;
 use super::queue_judges::{snips, text_field, verdict_head};
 use super::review_judgments::{self as rj, Row, internal, now, vi, vs};
-use crate::config::DeepDreamConfig;
+use crate::config::{Config, DeepDreamConfig};
 use crate::graph_review::token_set;
 use crate::graph_review_tools::actions::{
     dismiss_canonicals, dismiss_pair_body, in_txn, propose_body, reads,
@@ -766,14 +766,15 @@ pub(crate) async fn deep_dream_judge_candidates(
     service: &Service,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let cfg = &service.config.memory.deep_dream;
+    let config = service.runtime_config();
+    let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
     }
     if !matches!(cfg.candidate_judge_mode.as_str(), "shadow" | "auto") {
         return zero("skipped", json!("disabled"));
     }
-    let result = candidate_tick(service, stop).await;
+    let result = candidate_tick(service, &config, stop).await;
     match result {
         Ok(out) => out,
         Err(e) if e == STOPPED => zero("skipped", json!("stopping")),
@@ -806,18 +807,19 @@ fn nonempty(v: Option<&str>) -> Option<&str> {
 #[allow(clippy::too_many_lines)]
 async fn candidate_tick(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let mode = cfg.candidate_judge_mode.clone();
     let e2s = |e: ToolError| err_text(&e);
-    let Some(mut ex) = or_stop(stop, judge_extractor(service, None)).await? else {
+    let Some(mut ex) = or_stop(stop, judge_extractor(config, None)).await? else {
         return Ok(zero("skipped", json!("no_judge_extractor")));
     };
     let mut current_model =
         or_stop(stop, rj::observed_model(&ex.compat, ex.served.as_deref())).await?;
     let policy = rj::fingerprint(&rj::judging_policy(
-        &service.config,
+        config,
         &ex.compat,
         CANDIDATE_JUDGE_SYSTEM_PROMPT,
     ));
@@ -888,7 +890,7 @@ async fn candidate_tick(
         return Ok(no_new_apply(&reconsidered));
     }
     check_stop(stop)?;
-    let scan = super::deep::deep_dream(service, &ready, false, true)
+    let scan = super::deep::deep_dream(service, config, &ready, false, true)
         .await
         .map_err(e2s)?;
     let candidates: Vec<Row> = scan
@@ -1078,7 +1080,7 @@ async fn candidate_tick(
     let current = current_model.clone().filter(|m| !m.is_empty());
     let _lock = ready.write.lock().await;
     let now_policy = rj::fingerprint(&rj::judging_policy(
-        &service.config,
+        config,
         &ex.compat,
         CANDIDATE_JUDGE_SYSTEM_PROMPT,
     ));

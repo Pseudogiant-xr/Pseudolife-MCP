@@ -24,7 +24,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.01,
-    "restart": false,
+    "restart": true,
     "help": "When the top search score is below this, search returns low_confidence (memory_search also requires that no cortex fact clears the cortex guard). Uncalibrated for the current embedder. 0 = off."
    }
   },
@@ -38,7 +38,7 @@
     "min": 1,
     "max": 50,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Episodic retrieval slots across bands."
    }
   },
@@ -49,7 +49,7 @@
     "label": "Hide superseded",
     "type": "bool",
     "default": false,
-    "restart": false,
+    "restart": true,
     "help": "Drop entries flagged superseded from retrieval entirely (the pre-v0.7.3 filter). Off by default: they surface downranked so the agent can describe what a fact used to be. Hiding costs knowledge-update recall — debug/audit only."
    }
   },
@@ -60,7 +60,7 @@
     "label": "Cross-encoder reranker",
     "type": "bool",
     "default": false,
-    "restart": false,
+    "restart": true,
     "help": "Re-score the complete combined pool when it fits top-N; larger pools keep their original order and scores. The ~80MB ms-marco-MiniLM model loads on first scoring use."
    }
   },
@@ -99,7 +99,7 @@
     "label": "BM25 hybrid pool",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Sparse lexical retrieval fused with dense — catches exact tokens (function names, versions, error codes). On by default since 2026-07-25."
    }
   },
@@ -113,7 +113,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.05,
-    "restart": false,
+    "restart": true,
     "help": "Contribution of normalised BM25 to the fused score."
    }
   },
@@ -124,7 +124,7 @@
     "label": "BM25 on cortex facts",
     "type": "bool",
     "default": false,
-    "restart": false,
+    "restart": true,
     "help": "Lexical fusion for cortex fact retrieval. Ships OFF: the 2026-07-30 pre-registered A/B moved 56/78 served contexts with zero accuracy gain and cost ~1 oracle-gate question. Opt in for identifier-heavy corpora."
    }
   },
@@ -138,7 +138,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.01,
-    "restart": false,
+    "restart": true,
     "help": "Skip the cross-encoder when the top-2 bi-encoder gap ≥ this (a decisive head can't be fixed by reranking). 0 = always rerank. CAUTION: skips return raw bi-encoder scores — don't combine with an abstention floor tuned to the fused scale."
    }
   },
@@ -150,7 +150,7 @@
     "type": "bool",
     "default": true,
     "restart": true,
-    "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and the sweep-thread startup condition alongside dream.enabled (issue #178) — sweep thread starts at boot, so toggling needs a restart."
+    "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and, alongside dream.enabled, whether the sweep runs at all (issue #178). Read once at the start, so a change needs a restart."
    }
   },
   {
@@ -177,7 +177,7 @@
     "min": 60,
     "max": 86400,
     "step": 60,
-    "restart": false,
+    "restart": true,
     "help": "A get/reinforce this long after a search still labels that search's served entry as used."
    }
   },
@@ -188,7 +188,7 @@
     "label": "Compact tool payloads",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Shape MCP responses for the agent's context window: search entry text truncated (memory_get returns it whole), the cortex block sized to the caller's top_k, and memory_fact_get's bookkeeping keys behind verbose=True. Off restores the pre-2026-09-04 payloads, except that superseded hits keep their short replaced_by pointer and entries keep their write date. Projection only — ranking and every eval number are unaffected."
    }
   },
@@ -202,7 +202,7 @@
     "min": 80,
     "max": 10000,
     "step": 20,
-    "restart": false,
+    "restart": true,
     "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars."
    }
   },
@@ -213,7 +213,7 @@
     "label": "Cortex-first search",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Surface canonical facts ahead of associative recall in search."
    }
   },
@@ -227,7 +227,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.01,
-    "restart": false,
+    "restart": true,
     "help": "A current fact must score ≥ this to count as a confident answer (and to suppress abstention)."
    }
   },
@@ -238,7 +238,7 @@
     "label": "Protect provenance",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "A weaker-tier conflicting write is parked as a contender instead of silently overwriting (user > action > agent)."
    }
   },
@@ -252,7 +252,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.01,
-    "restart": false,
+    "restart": true,
     "help": "Confidence a same-tier write must exceed to supersede vs park."
    }
   },
@@ -263,7 +263,7 @@
     "label": "Regex auto-promote (legacy)",
     "type": "bool",
     "default": false,
-    "restart": false,
+    "restart": true,
     "help": "Deterministic regex promotion on every store. Off by default — it mis-splits compound entity names. Prefer the dream pass."
    }
   },
@@ -277,7 +277,7 @@
     "min": 0.0,
     "max": 1.0,
     "step": 0.01,
-    "restart": false,
+    "restart": true,
     "help": "Dream-path slot resolver: a paraphrased claim adopts an existing slot when its value-free embedding cosine ≥ this. 0 = exact-key only."
    }
   },
@@ -288,7 +288,7 @@
     "label": "Pin constraint facts",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Serve in-scope constraint-labelled facts ahead of cosine ranking in search's cortex block and recall (schema v35). Off = plain ranking; an unlabelled bank is unaffected."
    }
   },
@@ -299,8 +299,8 @@
     "label": "Dream sweep",
     "type": "bool",
     "default": true,
-    "restart": true,
-    "help": "Background MIRAS→cortex consolidation. Sweep thread starts at boot, so toggling needs a restart."
+    "restart": false,
+    "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream."
    }
   },
   {
@@ -355,8 +355,8 @@
     "min": 30.0,
     "max": 86400.0,
     "step": 30.0,
-    "restart": true,
-    "help": "How often the daemon checks the dream trigger. Baked at boot."
+    "restart": false,
+    "help": "How often the daemon checks the dream trigger. A change counts from the end of the last sweep."
    }
   },
   {
@@ -824,7 +824,7 @@
     "label": "Dreamer model override",
     "type": "string",
     "restart": false,
-    "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+    "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
     "suggestions": [
      "claude-opus-5-6",
      "claude-opus-5-5",
@@ -875,7 +875,7 @@
      "config"
     ],
     "restart": false,
-    "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here."
+    "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts."
    }
   },
   {
@@ -885,7 +885,7 @@
     "label": "Endpoint base URL",
     "type": "string",
     "restart": false,
-    "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+    "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "format": "url",
     "suggestions": [
      "http://host.docker.internal:8082/v1",
@@ -904,7 +904,7 @@
     "label": "Model name",
     "type": "string",
     "restart": false,
-    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "suggestions": [
      "extractor",
      "claude-opus-5-5",
@@ -926,7 +926,7 @@
     "max": 3600.0,
     "step": 10.0,
     "restart": false,
-    "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config."
+    "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -940,7 +940,7 @@
     "max": 32768,
     "step": 128,
     "restart": false,
-    "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config."
+    "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -956,7 +956,7 @@
      "fallback"
     ],
     "restart": false,
-    "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config."
+    "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -966,7 +966,7 @@
     "label": "Fallback base URL",
     "type": "string",
     "restart": false,
-    "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+    "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "format": "url",
     "suggestions": [
      "http://pseudolife-extractor:8081/v1",
@@ -981,7 +981,7 @@
     "label": "Fallback model",
     "type": "string",
     "restart": false,
-    "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+    "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "suggestions": [
      "extractor"
     ]
@@ -994,7 +994,7 @@
     "label": "Procedural lessons",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Enable the procedural / outcome memory store."
    }
   },
@@ -1008,7 +1008,7 @@
     "min": 1,
     "max": 50,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Default lessons returned by lesson search."
    }
   },
@@ -1033,7 +1033,7 @@
     "label": "Synthesize in dream",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Dream drains outcome signals into lessons. Off = signals are kept (the retention prune is skipped too) and never become lessons. Back on, only signals younger than the retry window (memory.lessons.signal_retry_days) are offered."
    }
   },
@@ -1044,7 +1044,7 @@
     "label": "Infer missing outcomes",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Infer outcome signals for episodes that closed with entries but zero explicit outcomes (origin=inferred; lessons from all-inferred batches start at confidence 0.4)."
    }
   },
@@ -1058,7 +1058,7 @@
     "min": 0,
     "max": 10,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Max inferred outcome signals per closed episode. 0 disables inference regardless of the toggle above."
    }
   },
@@ -1073,7 +1073,7 @@
      "mechanical",
      "llm"
     ],
-    "restart": false,
+    "restart": true,
     "help": "Seed resolution for multi-hop recall: mechanical (word-match, no model) or llm (dream extractor names seeds)."
    }
   },
@@ -1087,7 +1087,7 @@
     "min": 1,
     "max": 5,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Max graph hops per recall (≤5)."
    }
   },
@@ -1101,7 +1101,7 @@
     "min": 1,
     "max": 50,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Results per internal recall search."
    }
   },
@@ -1115,7 +1115,7 @@
     "min": 0,
     "max": 50,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Per hop, re-query only the top N newly discovered entities (seed-hit mentions first, then lowest degree). The rest are still returned with their facts. 0 = unlimited."
    }
   },
@@ -1129,7 +1129,7 @@
     "min": 0,
     "max": 200,
     "step": 1,
-    "restart": false,
+    "restart": true,
     "help": "Hard cap on searches per recall call, seed search included. On reaching it the walk stops and the response is flagged truncated. 31 = 1 + 6 x 5, a backstop above the most the per-hop cap can spend at the tool's max 5 hops. 0 = no ceiling."
    }
   },
@@ -1143,7 +1143,7 @@
     "min": 0.0,
     "max": 300.0,
     "step": 1.0,
-    "restart": false,
+    "restart": true,
     "help": "Return what the walk has, flagged truncated, once it has run this long. 0 = no budget."
    }
   },
@@ -1154,7 +1154,7 @@
     "label": "Skip part-of re-queries",
     "type": "bool",
     "default": false,
-    "restart": false,
+    "restart": true,
     "help": "Entities reached only by part-of edges are returned with their facts but never spend a search."
    }
   },
@@ -1218,7 +1218,7 @@
     "label": "Relative age labels",
     "type": "bool",
     "default": true,
-    "restart": false,
+    "restart": true,
     "help": "Add a human \"3 days ago\" age to serialised canonical facts."
    }
   }
@@ -1794,7 +1794,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "When the top search score is below this, search returns low_confidence (memory_search also requires that no cortex fact clears the cortex guard). Uncalibrated for the current embedder. 0 = off.",
         "value": 0.0
        },
@@ -1806,7 +1806,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Episodic retrieval slots across bands.",
         "value": 9
        },
@@ -1815,7 +1815,7 @@
         "label": "Hide superseded",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Drop entries flagged superseded from retrieval entirely (the pre-v0.7.3 filter). Off by default: they surface downranked so the agent can describe what a fact used to be. Hiding costs knowledge-update recall — debug/audit only.",
         "value": false
        }
@@ -1829,7 +1829,7 @@
         "label": "Cross-encoder reranker",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Re-score the complete combined pool when it fits top-N; larger pools keep their original order and scores. The ~80MB ms-marco-MiniLM model loads on first scoring use.",
         "value": false
        },
@@ -1862,7 +1862,7 @@
         "label": "BM25 hybrid pool",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Sparse lexical retrieval fused with dense — catches exact tokens (function names, versions, error codes). On by default since 2026-07-25.",
         "value": true
        },
@@ -1874,7 +1874,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "restart": false,
+        "restart": true,
         "help": "Contribution of normalised BM25 to the fused score.",
         "value": 0.3
        },
@@ -1883,7 +1883,7 @@
         "label": "BM25 on cortex facts",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Lexical fusion for cortex fact retrieval. Ships OFF: the 2026-07-30 pre-registered A/B moved 56/78 served contexts with zero accuracy gain and cost ~1 oracle-gate question. Opt in for identifier-heavy corpora.",
         "value": false
        },
@@ -1895,7 +1895,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Skip the cross-encoder when the top-2 bi-encoder gap ≥ this (a decisive head can't be fixed by reranking). 0 = always rerank. CAUTION: skips return raw bi-encoder scores — don't combine with an abstention floor tuned to the fused scale.",
         "value": 0.0
        }
@@ -1910,7 +1910,7 @@
         "type": "bool",
         "default": true,
         "restart": true,
-        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and the sweep-thread startup condition alongside dream.enabled (issue #178) — sweep thread starts at boot, so toggling needs a restart.",
+        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and, alongside dream.enabled, whether the sweep runs at all (issue #178). Read once at the start, so a change needs a restart.",
         "value": false
        },
        {
@@ -1933,7 +1933,7 @@
         "min": 60,
         "max": 86400,
         "step": 60,
-        "restart": false,
+        "restart": true,
         "help": "A get/reinforce this long after a search still labels that search's served entry as used.",
         "value": 3600
        }
@@ -1947,7 +1947,7 @@
         "label": "Compact tool payloads",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Shape MCP responses for the agent's context window: search entry text truncated (memory_get returns it whole), the cortex block sized to the caller's top_k, and memory_fact_get's bookkeeping keys behind verbose=True. Off restores the pre-2026-09-04 payloads, except that superseded hits keep their short replaced_by pointer and entries keep their write date. Projection only — ranking and every eval number are unaffected.",
         "value": true
        },
@@ -1959,7 +1959,7 @@
         "min": 80,
         "max": 10000,
         "step": 20,
-        "restart": false,
+        "restart": true,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 1200
        }
@@ -1973,7 +1973,7 @@
         "label": "Cortex-first search",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Surface canonical facts ahead of associative recall in search.",
         "value": true
        },
@@ -1985,7 +1985,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "A current fact must score ≥ this to count as a confident answer (and to suppress abstention).",
         "value": 0.2
        },
@@ -1994,7 +1994,7 @@
         "label": "Protect provenance",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "A weaker-tier conflicting write is parked as a contender instead of silently overwriting (user > action > agent).",
         "value": true
        },
@@ -2006,7 +2006,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Confidence a same-tier write must exceed to supersede vs park.",
         "value": 0.15
        },
@@ -2015,7 +2015,7 @@
         "label": "Regex auto-promote (legacy)",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Deterministic regex promotion on every store. Off by default — it mis-splits compound entity names. Prefer the dream pass.",
         "value": false
        },
@@ -2027,7 +2027,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Dream-path slot resolver: a paraphrased claim adopts an existing slot when its value-free embedding cosine ≥ this. 0 = exact-key only.",
         "value": 0.0
        },
@@ -2036,7 +2036,7 @@
         "label": "Pin constraint facts",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Serve in-scope constraint-labelled facts ahead of cosine ranking in search's cortex block and recall (schema v35). Off = plain ranking; an unlabelled bank is unaffected.",
         "value": true
        }
@@ -2050,8 +2050,8 @@
         "label": "Dream sweep",
         "type": "bool",
         "default": true,
-        "restart": true,
-        "help": "Background MIRAS→cortex consolidation. Sweep thread starts at boot, so toggling needs a restart.",
+        "restart": false,
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -2098,8 +2098,8 @@
         "min": 30.0,
         "max": 86400.0,
         "step": 30.0,
-        "restart": true,
-        "help": "How often the daemon checks the dream trigger. Baked at boot.",
+        "restart": false,
+        "help": "How often the daemon checks the dream trigger. A change counts from the end of the last sweep.",
         "value": 300
        },
        {
@@ -2511,7 +2511,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -2558,7 +2558,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -2566,7 +2566,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -2583,7 +2583,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -2603,7 +2603,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -2615,7 +2615,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -2629,7 +2629,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -2637,7 +2637,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -2650,7 +2650,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -2666,7 +2666,7 @@
         "label": "Procedural lessons",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Enable the procedural / outcome memory store.",
         "value": true
        },
@@ -2678,7 +2678,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Default lessons returned by lesson search.",
         "value": 5
        },
@@ -2699,7 +2699,7 @@
         "label": "Synthesize in dream",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Dream drains outcome signals into lessons. Off = signals are kept (the retention prune is skipped too) and never become lessons. Back on, only signals younger than the retry window (memory.lessons.signal_retry_days) are offered.",
         "value": true
        },
@@ -2708,7 +2708,7 @@
         "label": "Infer missing outcomes",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Infer outcome signals for episodes that closed with entries but zero explicit outcomes (origin=inferred; lessons from all-inferred batches start at confidence 0.4).",
         "value": true
        },
@@ -2720,7 +2720,7 @@
         "min": 0,
         "max": 10,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max inferred outcome signals per closed episode. 0 disables inference regardless of the toggle above.",
         "value": 3
        }
@@ -2738,7 +2738,7 @@
          "mechanical",
          "llm"
         ],
-        "restart": false,
+        "restart": true,
         "help": "Seed resolution for multi-hop recall: mechanical (word-match, no model) or llm (dream extractor names seeds).",
         "value": "mechanical"
        },
@@ -2750,7 +2750,7 @@
         "min": 1,
         "max": 5,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max graph hops per recall (≤5).",
         "value": 3
        },
@@ -2762,7 +2762,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Results per internal recall search.",
         "value": 5
        },
@@ -2774,7 +2774,7 @@
         "min": 0,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Per hop, re-query only the top N newly discovered entities (seed-hit mentions first, then lowest degree). The rest are still returned with their facts. 0 = unlimited.",
         "value": 6
        },
@@ -2786,7 +2786,7 @@
         "min": 0,
         "max": 200,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Hard cap on searches per recall call, seed search included. On reaching it the walk stops and the response is flagged truncated. 31 = 1 + 6 x 5, a backstop above the most the per-hop cap can spend at the tool's max 5 hops. 0 = no ceiling.",
         "value": 31
        },
@@ -2798,7 +2798,7 @@
         "min": 0.0,
         "max": 300.0,
         "step": 1.0,
-        "restart": false,
+        "restart": true,
         "help": "Return what the walk has, flagged truncated, once it has run this long. 0 = no budget.",
         "value": 20.0
        },
@@ -2807,7 +2807,7 @@
         "label": "Skip part-of re-queries",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Entities reached only by part-of edges are returned with their facts but never spend a search.",
         "value": false
        }
@@ -2871,7 +2871,7 @@
         "label": "Relative age labels",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Add a human \"3 days ago\" age to serialised canonical facts.",
         "value": 1
        }
@@ -2908,7 +2908,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "When the top search score is below this, search returns low_confidence (memory_search also requires that no cortex fact clears the cortex guard). Uncalibrated for the current embedder. 0 = off.",
         "value": 0.0
        },
@@ -2920,16 +2920,17 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Episodic retrieval slots across bands.",
-        "value": 9
+        "value": 9,
+        "saved": 12
        },
        {
         "path": "memory.hide_superseded",
         "label": "Hide superseded",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Drop entries flagged superseded from retrieval entirely (the pre-v0.7.3 filter). Off by default: they surface downranked so the agent can describe what a fact used to be. Hiding costs knowledge-update recall — debug/audit only.",
         "value": false
        }
@@ -2943,7 +2944,7 @@
         "label": "Cross-encoder reranker",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Re-score the complete combined pool when it fits top-N; larger pools keep their original order and scores. The ~80MB ms-marco-MiniLM model loads on first scoring use.",
         "value": false
        },
@@ -2977,7 +2978,7 @@
         "label": "BM25 hybrid pool",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Sparse lexical retrieval fused with dense — catches exact tokens (function names, versions, error codes). On by default since 2026-07-25.",
         "value": true
        },
@@ -2989,7 +2990,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "restart": false,
+        "restart": true,
         "help": "Contribution of normalised BM25 to the fused score.",
         "value": 0.3
        },
@@ -2998,7 +2999,7 @@
         "label": "BM25 on cortex facts",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Lexical fusion for cortex fact retrieval. Ships OFF: the 2026-07-30 pre-registered A/B moved 56/78 served contexts with zero accuracy gain and cost ~1 oracle-gate question. Opt in for identifier-heavy corpora.",
         "value": false
        },
@@ -3010,7 +3011,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Skip the cross-encoder when the top-2 bi-encoder gap ≥ this (a decisive head can't be fixed by reranking). 0 = always rerank. CAUTION: skips return raw bi-encoder scores — don't combine with an abstention floor tuned to the fused scale.",
         "value": 0.0
        }
@@ -3025,7 +3026,7 @@
         "type": "bool",
         "default": true,
         "restart": true,
-        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and the sweep-thread startup condition alongside dream.enabled (issue #178) — sweep thread starts at boot, so toggling needs a restart.",
+        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and, alongside dream.enabled, whether the sweep runs at all (issue #178). Read once at the start, so a change needs a restart.",
         "value": false
        },
        {
@@ -3048,7 +3049,7 @@
         "min": 60,
         "max": 86400,
         "step": 60,
-        "restart": false,
+        "restart": true,
         "help": "A get/reinforce this long after a search still labels that search's served entry as used.",
         "value": 3600
        }
@@ -3062,7 +3063,7 @@
         "label": "Compact tool payloads",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Shape MCP responses for the agent's context window: search entry text truncated (memory_get returns it whole), the cortex block sized to the caller's top_k, and memory_fact_get's bookkeeping keys behind verbose=True. Off restores the pre-2026-09-04 payloads, except that superseded hits keep their short replaced_by pointer and entries keep their write date. Projection only — ranking and every eval number are unaffected.",
         "value": true
        },
@@ -3074,7 +3075,7 @@
         "min": 80,
         "max": 10000,
         "step": 20,
-        "restart": false,
+        "restart": true,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 1200
        }
@@ -3088,7 +3089,7 @@
         "label": "Cortex-first search",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Surface canonical facts ahead of associative recall in search.",
         "value": true
        },
@@ -3100,7 +3101,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "A current fact must score ≥ this to count as a confident answer (and to suppress abstention).",
         "value": 0.2
        },
@@ -3109,7 +3110,7 @@
         "label": "Protect provenance",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "A weaker-tier conflicting write is parked as a contender instead of silently overwriting (user > action > agent).",
         "value": true
        },
@@ -3121,7 +3122,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Confidence a same-tier write must exceed to supersede vs park.",
         "value": 0.15
        },
@@ -3130,7 +3131,7 @@
         "label": "Regex auto-promote (legacy)",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Deterministic regex promotion on every store. Off by default — it mis-splits compound entity names. Prefer the dream pass.",
         "value": false
        },
@@ -3142,7 +3143,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Dream-path slot resolver: a paraphrased claim adopts an existing slot when its value-free embedding cosine ≥ this. 0 = exact-key only.",
         "value": 0.0
        },
@@ -3151,7 +3152,7 @@
         "label": "Pin constraint facts",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Serve in-scope constraint-labelled facts ahead of cosine ranking in search's cortex block and recall (schema v35). Off = plain ranking; an unlabelled bank is unaffected.",
         "value": true
        }
@@ -3165,10 +3166,9 @@
         "label": "Dream sweep",
         "type": "bool",
         "default": true,
-        "restart": true,
-        "help": "Background MIRAS→cortex consolidation. Sweep thread starts at boot, so toggling needs a restart.",
-        "value": false,
-        "saved": true
+        "restart": false,
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
+        "value": false
        },
        {
         "path": "memory.dream.min_batch",
@@ -3214,8 +3214,8 @@
         "min": 30.0,
         "max": 86400.0,
         "step": 30.0,
-        "restart": true,
-        "help": "How often the daemon checks the dream trigger. Baked at boot.",
+        "restart": false,
+        "help": "How often the daemon checks the dream trigger. A change counts from the end of the last sweep.",
         "value": 300
        },
        {
@@ -3627,7 +3627,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -3674,7 +3674,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -3682,7 +3682,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -3699,7 +3699,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -3719,7 +3719,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -3731,7 +3731,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -3745,7 +3745,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -3753,7 +3753,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -3766,7 +3766,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -3782,7 +3782,7 @@
         "label": "Procedural lessons",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Enable the procedural / outcome memory store.",
         "value": true
        },
@@ -3794,7 +3794,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Default lessons returned by lesson search.",
         "value": 5
        },
@@ -3815,7 +3815,7 @@
         "label": "Synthesize in dream",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Dream drains outcome signals into lessons. Off = signals are kept (the retention prune is skipped too) and never become lessons. Back on, only signals younger than the retry window (memory.lessons.signal_retry_days) are offered.",
         "value": true
        },
@@ -3824,7 +3824,7 @@
         "label": "Infer missing outcomes",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Infer outcome signals for episodes that closed with entries but zero explicit outcomes (origin=inferred; lessons from all-inferred batches start at confidence 0.4).",
         "value": true
        },
@@ -3836,7 +3836,7 @@
         "min": 0,
         "max": 10,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max inferred outcome signals per closed episode. 0 disables inference regardless of the toggle above.",
         "value": 3
        }
@@ -3854,7 +3854,7 @@
          "mechanical",
          "llm"
         ],
-        "restart": false,
+        "restart": true,
         "help": "Seed resolution for multi-hop recall: mechanical (word-match, no model) or llm (dream extractor names seeds).",
         "value": "mechanical"
        },
@@ -3866,7 +3866,7 @@
         "min": 1,
         "max": 5,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max graph hops per recall (≤5).",
         "value": 3
        },
@@ -3878,7 +3878,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Results per internal recall search.",
         "value": 5
        },
@@ -3890,7 +3890,7 @@
         "min": 0,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Per hop, re-query only the top N newly discovered entities (seed-hit mentions first, then lowest degree). The rest are still returned with their facts. 0 = unlimited.",
         "value": 6
        },
@@ -3902,7 +3902,7 @@
         "min": 0,
         "max": 200,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Hard cap on searches per recall call, seed search included. On reaching it the walk stops and the response is flagged truncated. 31 = 1 + 6 x 5, a backstop above the most the per-hop cap can spend at the tool's max 5 hops. 0 = no ceiling.",
         "value": 31
        },
@@ -3914,7 +3914,7 @@
         "min": 0.0,
         "max": 300.0,
         "step": 1.0,
-        "restart": false,
+        "restart": true,
         "help": "Return what the walk has, flagged truncated, once it has run this long. 0 = no budget.",
         "value": 20.0
        },
@@ -3923,7 +3923,7 @@
         "label": "Skip part-of re-queries",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Entities reached only by part-of edges are returned with their facts but never spend a search.",
         "value": false
        }
@@ -3987,7 +3987,7 @@
         "label": "Relative age labels",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Add a human \"3 days ago\" age to serialised canonical facts.",
         "value": 1
        }
@@ -4024,7 +4024,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "When the top search score is below this, search returns low_confidence (memory_search also requires that no cortex fact clears the cortex guard). Uncalibrated for the current embedder. 0 = off.",
         "value": 0.0
        },
@@ -4036,7 +4036,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Episodic retrieval slots across bands.",
         "value": 9
        },
@@ -4045,7 +4045,7 @@
         "label": "Hide superseded",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Drop entries flagged superseded from retrieval entirely (the pre-v0.7.3 filter). Off by default: they surface downranked so the agent can describe what a fact used to be. Hiding costs knowledge-update recall — debug/audit only.",
         "value": false
        }
@@ -4059,7 +4059,7 @@
         "label": "Cross-encoder reranker",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Re-score the complete combined pool when it fits top-N; larger pools keep their original order and scores. The ~80MB ms-marco-MiniLM model loads on first scoring use.",
         "value": false
        },
@@ -4092,7 +4092,7 @@
         "label": "BM25 hybrid pool",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Sparse lexical retrieval fused with dense — catches exact tokens (function names, versions, error codes). On by default since 2026-07-25.",
         "value": true
        },
@@ -4104,7 +4104,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "restart": false,
+        "restart": true,
         "help": "Contribution of normalised BM25 to the fused score.",
         "value": 0.3
        },
@@ -4113,7 +4113,7 @@
         "label": "BM25 on cortex facts",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Lexical fusion for cortex fact retrieval. Ships OFF: the 2026-07-30 pre-registered A/B moved 56/78 served contexts with zero accuracy gain and cost ~1 oracle-gate question. Opt in for identifier-heavy corpora.",
         "value": false
        },
@@ -4125,7 +4125,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Skip the cross-encoder when the top-2 bi-encoder gap ≥ this (a decisive head can't be fixed by reranking). 0 = always rerank. CAUTION: skips return raw bi-encoder scores — don't combine with an abstention floor tuned to the fused scale.",
         "value": 0.0
        }
@@ -4140,7 +4140,7 @@
         "type": "bool",
         "default": true,
         "restart": true,
-        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and the sweep-thread startup condition alongside dream.enabled (issue #178) — sweep thread starts at boot, so toggling needs a restart.",
+        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and, alongside dream.enabled, whether the sweep runs at all (issue #178). Read once at the start, so a change needs a restart.",
         "value": false
        },
        {
@@ -4163,7 +4163,7 @@
         "min": 60,
         "max": 86400,
         "step": 60,
-        "restart": false,
+        "restart": true,
         "help": "A get/reinforce this long after a search still labels that search's served entry as used.",
         "value": 3600
        }
@@ -4177,7 +4177,7 @@
         "label": "Compact tool payloads",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Shape MCP responses for the agent's context window: search entry text truncated (memory_get returns it whole), the cortex block sized to the caller's top_k, and memory_fact_get's bookkeeping keys behind verbose=True. Off restores the pre-2026-09-04 payloads, except that superseded hits keep their short replaced_by pointer and entries keep their write date. Projection only — ranking and every eval number are unaffected.",
         "value": true
        },
@@ -4189,7 +4189,7 @@
         "min": 80,
         "max": 10000,
         "step": 20,
-        "restart": false,
+        "restart": true,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 1200
        }
@@ -4203,7 +4203,7 @@
         "label": "Cortex-first search",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Surface canonical facts ahead of associative recall in search.",
         "value": true
        },
@@ -4215,7 +4215,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "A current fact must score ≥ this to count as a confident answer (and to suppress abstention).",
         "value": 0.2
        },
@@ -4224,7 +4224,7 @@
         "label": "Protect provenance",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "A weaker-tier conflicting write is parked as a contender instead of silently overwriting (user > action > agent).",
         "value": true
        },
@@ -4236,7 +4236,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Confidence a same-tier write must exceed to supersede vs park.",
         "value": 0.15
        },
@@ -4245,7 +4245,7 @@
         "label": "Regex auto-promote (legacy)",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Deterministic regex promotion on every store. Off by default — it mis-splits compound entity names. Prefer the dream pass.",
         "value": false
        },
@@ -4257,7 +4257,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Dream-path slot resolver: a paraphrased claim adopts an existing slot when its value-free embedding cosine ≥ this. 0 = exact-key only.",
         "value": 0.0
        },
@@ -4266,7 +4266,7 @@
         "label": "Pin constraint facts",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Serve in-scope constraint-labelled facts ahead of cosine ranking in search's cortex block and recall (schema v35). Off = plain ranking; an unlabelled bank is unaffected.",
         "value": true
        }
@@ -4280,8 +4280,8 @@
         "label": "Dream sweep",
         "type": "bool",
         "default": true,
-        "restart": true,
-        "help": "Background MIRAS→cortex consolidation. Sweep thread starts at boot, so toggling needs a restart.",
+        "restart": false,
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -4328,8 +4328,8 @@
         "min": 30.0,
         "max": 86400.0,
         "step": 30.0,
-        "restart": true,
-        "help": "How often the daemon checks the dream trigger. Baked at boot.",
+        "restart": false,
+        "help": "How often the daemon checks the dream trigger. A change counts from the end of the last sweep.",
         "value": 300
        },
        {
@@ -4741,7 +4741,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -4788,7 +4788,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -4796,7 +4796,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -4813,7 +4813,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -4833,7 +4833,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -4845,7 +4845,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -4859,7 +4859,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -4867,7 +4867,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -4880,7 +4880,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -4896,7 +4896,7 @@
         "label": "Procedural lessons",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Enable the procedural / outcome memory store.",
         "value": true
        },
@@ -4908,7 +4908,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Default lessons returned by lesson search.",
         "value": 5
        },
@@ -4929,7 +4929,7 @@
         "label": "Synthesize in dream",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Dream drains outcome signals into lessons. Off = signals are kept (the retention prune is skipped too) and never become lessons. Back on, only signals younger than the retry window (memory.lessons.signal_retry_days) are offered.",
         "value": true
        },
@@ -4938,7 +4938,7 @@
         "label": "Infer missing outcomes",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Infer outcome signals for episodes that closed with entries but zero explicit outcomes (origin=inferred; lessons from all-inferred batches start at confidence 0.4).",
         "value": true
        },
@@ -4950,7 +4950,7 @@
         "min": 0,
         "max": 10,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max inferred outcome signals per closed episode. 0 disables inference regardless of the toggle above.",
         "value": 3
        }
@@ -4968,7 +4968,7 @@
          "mechanical",
          "llm"
         ],
-        "restart": false,
+        "restart": true,
         "help": "Seed resolution for multi-hop recall: mechanical (word-match, no model) or llm (dream extractor names seeds).",
         "value": "mechanical"
        },
@@ -4980,7 +4980,7 @@
         "min": 1,
         "max": 5,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max graph hops per recall (≤5).",
         "value": 3
        },
@@ -4992,7 +4992,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Results per internal recall search.",
         "value": 5
        },
@@ -5004,7 +5004,7 @@
         "min": 0,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Per hop, re-query only the top N newly discovered entities (seed-hit mentions first, then lowest degree). The rest are still returned with their facts. 0 = unlimited.",
         "value": 6
        },
@@ -5016,7 +5016,7 @@
         "min": 0,
         "max": 200,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Hard cap on searches per recall call, seed search included. On reaching it the walk stops and the response is flagged truncated. 31 = 1 + 6 x 5, a backstop above the most the per-hop cap can spend at the tool's max 5 hops. 0 = no ceiling.",
         "value": 31
        },
@@ -5028,7 +5028,7 @@
         "min": 0.0,
         "max": 300.0,
         "step": 1.0,
-        "restart": false,
+        "restart": true,
         "help": "Return what the walk has, flagged truncated, once it has run this long. 0 = no budget.",
         "value": 20.0
        },
@@ -5037,7 +5037,7 @@
         "label": "Skip part-of re-queries",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Entities reached only by part-of edges are returned with their facts but never spend a search.",
         "value": false
        }
@@ -5101,7 +5101,7 @@
         "label": "Relative age labels",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Add a human \"3 days ago\" age to serialised canonical facts.",
         "value": 1
        }
@@ -5138,7 +5138,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "When the top search score is below this, search returns low_confidence (memory_search also requires that no cortex fact clears the cortex guard). Uncalibrated for the current embedder. 0 = off.",
         "value": 0.0
        },
@@ -5150,7 +5150,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Episodic retrieval slots across bands.",
         "value": 9
        },
@@ -5159,7 +5159,7 @@
         "label": "Hide superseded",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Drop entries flagged superseded from retrieval entirely (the pre-v0.7.3 filter). Off by default: they surface downranked so the agent can describe what a fact used to be. Hiding costs knowledge-update recall — debug/audit only.",
         "value": false
        }
@@ -5173,7 +5173,7 @@
         "label": "Cross-encoder reranker",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Re-score the complete combined pool when it fits top-N; larger pools keep their original order and scores. The ~80MB ms-marco-MiniLM model loads on first scoring use.",
         "value": false
        },
@@ -5206,7 +5206,7 @@
         "label": "BM25 hybrid pool",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Sparse lexical retrieval fused with dense — catches exact tokens (function names, versions, error codes). On by default since 2026-07-25.",
         "value": true
        },
@@ -5218,7 +5218,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "restart": false,
+        "restart": true,
         "help": "Contribution of normalised BM25 to the fused score.",
         "value": 0.3
        },
@@ -5227,7 +5227,7 @@
         "label": "BM25 on cortex facts",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Lexical fusion for cortex fact retrieval. Ships OFF: the 2026-07-30 pre-registered A/B moved 56/78 served contexts with zero accuracy gain and cost ~1 oracle-gate question. Opt in for identifier-heavy corpora.",
         "value": false
        },
@@ -5239,7 +5239,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Skip the cross-encoder when the top-2 bi-encoder gap ≥ this (a decisive head can't be fixed by reranking). 0 = always rerank. CAUTION: skips return raw bi-encoder scores — don't combine with an abstention floor tuned to the fused scale.",
         "value": 0.0
        }
@@ -5254,7 +5254,7 @@
         "type": "bool",
         "default": true,
         "restart": true,
-        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and the sweep-thread startup condition alongside dream.enabled (issue #178) — sweep thread starts at boot, so toggling needs a restart.",
+        "help": "Log every search's query + served entries, and implicit 'used' labels when a served entry is later fetched/reinforced. Training data for a learned reranker; purely observational, no retrieval behaviour changes. Also gates the lesson-search log and the outcome used_ids record (schema v44), and, alongside dream.enabled, whether the sweep runs at all (issue #178). Read once at the start, so a change needs a restart.",
         "value": false
        },
        {
@@ -5277,7 +5277,7 @@
         "min": 60,
         "max": 86400,
         "step": 60,
-        "restart": false,
+        "restart": true,
         "help": "A get/reinforce this long after a search still labels that search's served entry as used.",
         "value": 3600
        }
@@ -5291,7 +5291,7 @@
         "label": "Compact tool payloads",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Shape MCP responses for the agent's context window: search entry text truncated (memory_get returns it whole), the cortex block sized to the caller's top_k, and memory_fact_get's bookkeeping keys behind verbose=True. Off restores the pre-2026-09-04 payloads, except that superseded hits keep their short replaced_by pointer and entries keep their write date. Projection only — ranking and every eval number are unaffected.",
         "value": true
        },
@@ -5303,7 +5303,7 @@
         "min": 80,
         "max": 10000,
         "step": 20,
-        "restart": false,
+        "restart": true,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 1200
        }
@@ -5317,7 +5317,7 @@
         "label": "Cortex-first search",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Surface canonical facts ahead of associative recall in search.",
         "value": true
        },
@@ -5329,7 +5329,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "A current fact must score ≥ this to count as a confident answer (and to suppress abstention).",
         "value": 0.2
        },
@@ -5338,7 +5338,7 @@
         "label": "Protect provenance",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "A weaker-tier conflicting write is parked as a contender instead of silently overwriting (user > action > agent).",
         "value": true
        },
@@ -5350,7 +5350,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Confidence a same-tier write must exceed to supersede vs park.",
         "value": 0.15
        },
@@ -5359,7 +5359,7 @@
         "label": "Regex auto-promote (legacy)",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Deterministic regex promotion on every store. Off by default — it mis-splits compound entity names. Prefer the dream pass.",
         "value": false
        },
@@ -5371,7 +5371,7 @@
         "min": 0.0,
         "max": 1.0,
         "step": 0.01,
-        "restart": false,
+        "restart": true,
         "help": "Dream-path slot resolver: a paraphrased claim adopts an existing slot when its value-free embedding cosine ≥ this. 0 = exact-key only.",
         "value": 0.0
        },
@@ -5380,7 +5380,7 @@
         "label": "Pin constraint facts",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Serve in-scope constraint-labelled facts ahead of cosine ranking in search's cortex block and recall (schema v35). Off = plain ranking; an unlabelled bank is unaffected.",
         "value": true
        }
@@ -5394,8 +5394,8 @@
         "label": "Dream sweep",
         "type": "bool",
         "default": true,
-        "restart": true,
-        "help": "Background MIRAS→cortex consolidation. Sweep thread starts at boot, so toggling needs a restart.",
+        "restart": false,
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -5442,8 +5442,8 @@
         "min": 30.0,
         "max": 86400.0,
         "step": 30.0,
-        "restart": true,
-        "help": "How often the daemon checks the dream trigger. Baked at boot.",
+        "restart": false,
+        "help": "How often the daemon checks the dream trigger. A change counts from the end of the last sweep.",
         "value": 300
        },
        {
@@ -5855,7 +5855,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -5902,7 +5902,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -5910,7 +5910,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -5927,7 +5927,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -5947,7 +5947,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -5959,7 +5959,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -5973,7 +5973,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -5981,7 +5981,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -5994,7 +5994,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -6010,7 +6010,7 @@
         "label": "Procedural lessons",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Enable the procedural / outcome memory store.",
         "value": true
        },
@@ -6022,7 +6022,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Default lessons returned by lesson search.",
         "value": 5
        },
@@ -6043,7 +6043,7 @@
         "label": "Synthesize in dream",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Dream drains outcome signals into lessons. Off = signals are kept (the retention prune is skipped too) and never become lessons. Back on, only signals younger than the retry window (memory.lessons.signal_retry_days) are offered.",
         "value": true
        },
@@ -6052,7 +6052,7 @@
         "label": "Infer missing outcomes",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Infer outcome signals for episodes that closed with entries but zero explicit outcomes (origin=inferred; lessons from all-inferred batches start at confidence 0.4).",
         "value": true
        },
@@ -6064,7 +6064,7 @@
         "min": 0,
         "max": 10,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max inferred outcome signals per closed episode. 0 disables inference regardless of the toggle above.",
         "value": 3
        }
@@ -6082,7 +6082,7 @@
          "mechanical",
          "llm"
         ],
-        "restart": false,
+        "restart": true,
         "help": "Seed resolution for multi-hop recall: mechanical (word-match, no model) or llm (dream extractor names seeds).",
         "value": "mechanical"
        },
@@ -6094,7 +6094,7 @@
         "min": 1,
         "max": 5,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Max graph hops per recall (≤5).",
         "value": 3
        },
@@ -6106,7 +6106,7 @@
         "min": 1,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Results per internal recall search.",
         "value": 5
        },
@@ -6118,7 +6118,7 @@
         "min": 0,
         "max": 50,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Per hop, re-query only the top N newly discovered entities (seed-hit mentions first, then lowest degree). The rest are still returned with their facts. 0 = unlimited.",
         "value": 6
        },
@@ -6130,7 +6130,7 @@
         "min": 0,
         "max": 200,
         "step": 1,
-        "restart": false,
+        "restart": true,
         "help": "Hard cap on searches per recall call, seed search included. On reaching it the walk stops and the response is flagged truncated. 31 = 1 + 6 x 5, a backstop above the most the per-hop cap can spend at the tool's max 5 hops. 0 = no ceiling.",
         "value": 31
        },
@@ -6142,7 +6142,7 @@
         "min": 0.0,
         "max": 300.0,
         "step": 1.0,
-        "restart": false,
+        "restart": true,
         "help": "Return what the walk has, flagged truncated, once it has run this long. 0 = no budget.",
         "value": 20.0
        },
@@ -6151,7 +6151,7 @@
         "label": "Skip part-of re-queries",
         "type": "bool",
         "default": false,
-        "restart": false,
+        "restart": true,
         "help": "Entities reached only by part-of edges are returned with their facts but never spend a search.",
         "value": false
        }
@@ -6215,7 +6215,7 @@
         "label": "Relative age labels",
         "type": "bool",
         "default": true,
-        "restart": false,
+        "restart": true,
         "help": "Add a human \"3 days ago\" age to serialised canonical facts.",
         "value": 1
        }
@@ -6223,12 +6223,6 @@
      }
     ]
    }
-  },
-  {
-   "name": "saved-overflow",
-   "saved": "memory:\n  top_k: 9\n  reranker:\n    top_n: .inf\n  retrieval_log:\n    enabled: false\n    retention_days: 365.0\n  deep_dream:\n    judge_url: null\n    judge_mode: auto\n  dream:\n    enabled: false\n    sweep_interval_seconds: 300\n    extractor_model: some-model\ntime:\n  relative_age: 1\n",
-   "error": "OverflowError",
-   "text": "cannot convert float infinity to integer"
   }
  ],
  "write": [
@@ -6262,13 +6256,13 @@
     "file": "memory:\n  top_k: 12\n  hide_superseded: true\n  ref_top_k: 15\n  miras:\n    preset: custom\n    bands:\n    - name: flat\n      max_entries: 5000\n  dream:\n    enabled: true\n    extractor_base_url: null\n    extractor_model: claude-sonnet-4-5\n    idle_seconds: 1.0e-05\n  cortex:\n    guard_min_score: 0.25\n  lessons:\n    top_k: 7\ncoordination:\n  enabled: true\n  maintainer:\n    rp_id: console.example.com\n    origin: https://console.example.com\ntime:\n  relative_age: false\n",
     "backup": true,
     "paths": [
-     "memory.top_k",
+     "memory.dream.enabled",
      "memory.dream.extractor_base_url",
+     "memory.dream.idle_seconds",
+     "memory.top_k",
      "memory.cortex.guard_min_score",
      "memory.lessons.top_k",
-     "time.relative_age",
-     "memory.dream.idle_seconds",
-     "memory.dream.enabled"
+     "time.relative_age"
     ]
    }
   },
@@ -6284,9 +6278,9 @@
     "file": "time:\n  relative_age: true\nmemory:\n  recall:\n    driver: mechanical\n  bm25:\n    weight: 1.0\n  dream:\n    extractor_model: some-model\n",
     "backup": true,
     "paths": [
+     "memory.dream.extractor_model",
      "memory.recall.driver",
-     "memory.bm25.weight",
-     "memory.dream.extractor_model"
+     "memory.bm25.weight"
     ]
    }
   },

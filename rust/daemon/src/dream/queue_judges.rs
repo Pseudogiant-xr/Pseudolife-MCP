@@ -40,7 +40,7 @@ use super::judge::{
 };
 use super::prompts::{JUNK_JUDGE_SYSTEM_PROMPT, LINK_JUDGE_SYSTEM_PROMPT};
 use super::review_judgments::{self as rj, Queue, Review, Row, id_of, internal, now, vf, vi, vs};
-use crate::config::DeepDreamConfig;
+use crate::config::{Config, DeepDreamConfig};
 use crate::graph_consolidation::py_slice_chars;
 use crate::graph_review::token_set;
 use crate::graph_review_tools::actions::{
@@ -555,7 +555,8 @@ pub(crate) async fn deep_dream_judge_junk(
     service: &Service,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let cfg = &service.config.memory.deep_dream;
+    let config = service.runtime_config();
+    let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
     }
@@ -563,7 +564,7 @@ pub(crate) async fn deep_dream_judge_junk(
         return zero("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => junk_tick(service, &ready, stop).await,
+        Ok(ready) => junk_tick(service, &config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -583,10 +584,11 @@ async fn pending_junk(c: &Client) -> Result<Vec<Row>, ToolError> {
 /// The junk judge's `try` body.
 async fn junk_tick(
     service: &Service,
+    config: &Config,
     ready: &Ready,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let mode = cfg.junk_judge_mode.clone();
     let client = ready.storage.client();
     let e2s = |e: ToolError| err_text(&e);
@@ -607,17 +609,11 @@ async fn junk_tick(
         m.insert("judged".into(), json!(0));
         return Ok(m);
     }
-    let Some(mut ex) = or_stop(stop, judge_extractor(service, None)).await? else {
+    let Some(mut ex) = or_stop(stop, judge_extractor(config, None)).await? else {
         return Ok(zero("skipped", json!("no_judge_extractor")));
     };
     let current_model = or_stop(stop, rj::observed_model(&ex.compat, ex.served.as_deref())).await?;
-    let mut review = Review::new(
-        &service.config,
-        &ex.compat,
-        Queue::Junk,
-        pending,
-        current_model,
-    );
+    let mut review = Review::new(config, &ex.compat, Queue::Junk, pending, current_model);
     let reconsidered = {
         let _lock = ready.write.lock().await;
         let reconsidered =
@@ -677,8 +673,7 @@ async fn junk_tick(
         let r = &mut review;
         let (b, sv) = (&batch, served.as_deref());
         reads(client, |c| async move {
-            r.validate(c, &service.config, b, sv, None, None, "second")
-                .await
+            r.validate(c, config, b, sv, None, None, "second").await
         })
         .await
         .map_err(e2s)?;
@@ -1248,7 +1243,11 @@ const TWO_VOTE_REFUSAL: &str = "two-vote apply needs a distinct second model";
 
 /// `_link_two_vote_action(p, cfg, mode)`: the action two agreeing recorded
 /// votes take, else None. A retype never applies.
-fn link_two_vote_action(p: &Row, cfg: &DeepDreamConfig, mode: &str) -> Option<&'static str> {
+pub(crate) fn link_two_vote_action(
+    p: &Row,
+    cfg: &DeepDreamConfig,
+    mode: &str,
+) -> Option<&'static str> {
     let (v1, v2) = (vs(p, "judge_verdict"), vs(p, "judge2_verdict"));
     if !(cfg.link_judge_two_vote == "auto" && mode == "auto" && v1 == v2) {
         return None;
@@ -1302,7 +1301,8 @@ pub(crate) async fn deep_dream_judge_links(
     service: &Service,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let cfg = &service.config.memory.deep_dream;
+    let config = service.runtime_config();
+    let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
     }
@@ -1310,7 +1310,7 @@ pub(crate) async fn deep_dream_judge_links(
         return zero("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => link_tick(service, &ready, stop).await,
+        Ok(ready) => link_tick(&config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1333,11 +1333,11 @@ fn add(out: &mut Map<String, Value>, key: &str, n: bool) {
 
 /// The link judge's `try` body.
 async fn link_tick(
-    service: &Service,
+    config: &Config,
     ready: &Ready,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let mode = cfg.link_judge_mode.clone();
     let two_vote = cfg.link_judge_two_vote.clone();
     let client = ready.storage.client();
@@ -1359,17 +1359,11 @@ async fn link_tick(
         m.insert("judged".into(), json!(0));
         return Ok(m);
     }
-    let Some(mut ex) = or_stop(stop, judge_extractor(service, None)).await? else {
+    let Some(mut ex) = or_stop(stop, judge_extractor(config, None)).await? else {
         return Ok(zero("skipped", json!("no_judge_extractor")));
     };
     let current_model = or_stop(stop, rj::observed_model(&ex.compat, ex.served.as_deref())).await?;
-    let mut review = Review::new(
-        &service.config,
-        &ex.compat,
-        Queue::Link,
-        pending,
-        current_model,
-    );
+    let mut review = Review::new(config, &ex.compat, Queue::Link, pending, current_model);
     let reconsidered = {
         let _lock = ready.write.lock().await;
         let reconsidered =
@@ -1502,7 +1496,7 @@ async fn link_tick(
     let mut second_observed: Option<String> = None;
     if !second.is_empty() {
         check_stop(stop)?;
-        ex2 = or_stop(stop, judge_second_extractor(service)).await?;
+        ex2 = or_stop(stop, judge_second_extractor(config)).await?;
         eprintln!(
             "deep-dream link judge: second opinion on {} pending link proposal(s) (mode {mode}, two-vote {two_vote})",
             batch2.len()
@@ -1549,7 +1543,6 @@ async fn link_tick(
             let observed2 = second_observed.clone();
             let r = &mut review;
             let b = &batch2;
-            let config = &service.config;
             reads(client, |c| async move {
                 r.validate(
                     c,
@@ -1676,7 +1669,6 @@ async fn link_tick(
         {
             let r = &mut review;
             let (b, sv) = (&batch, served.as_deref());
-            let config = &service.config;
             reads(client, |c| async move {
                 r.validate(c, config, b, sv, None, None, "second").await
             })

@@ -1,6 +1,6 @@
 //! `GET /health` (spec section H, `daemon.py:231-409`).
 
-use crate::config::{BuildStamp, Config};
+use crate::config::{BuildStamp, DreamConfig};
 use crate::service::Service;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -361,10 +361,10 @@ fn warn_near_memory_limit(memory: &Value) {
     );
 }
 
-fn extractor(config: &Config, stall: Option<&Map<String, Value>>) -> &'static str {
+fn extractor(dream: &DreamConfig, stall: Option<&Map<String, Value>>) -> &'static str {
     let env = |k: &str| std::env::var(k).ok();
-    let configured = config.dream.enabled && config.dream.extractor_configured(&env);
-    extractor_status(config.dream.enabled, configured, stall)
+    let configured = dream.enabled && dream.extractor_configured(&env);
+    extractor_status(dream.enabled, configured, stall)
 }
 
 /// `readiness.pending`: the unfinished startup stages, in `STAGES` order.
@@ -450,7 +450,7 @@ pub async fn payload(
     // stopped is still serving, and a 503 would have the healthcheck
     // restart it.
     let stall = open_stall(svc).filter(|_| !crate::mutants::active("health-no-stall"));
-    let extractor = extractor(c, stall.as_ref());
+    let extractor = extractor(&svc.runtime_config().dream, stall.as_ref());
     p.insert("extractor".into(), json!(extractor));
     if let Some(s) = stall
         .as_ref()
@@ -550,6 +550,7 @@ pub async fn payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     #[test]
     fn capacity_warning_never_waits_on_the_bank_lock() {

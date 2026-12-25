@@ -111,7 +111,8 @@ impl Fixture {
         let flights = &self.ready.dream_run.flight;
         let flight = flights.begin(Trigger::Mcp, now()).unwrap();
         let (svc, ready, x) = (&self.svc, &self.ready, &self.extractor);
-        dream_run(svc, ready, &caller(), "fixture", x, None, flight)
+        let config = svc.runtime_config();
+        dream_run(svc, &config, ready, &caller(), "fixture", x, None, flight)
             .await
             .unwrap()
     }

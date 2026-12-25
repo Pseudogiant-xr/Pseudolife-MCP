@@ -4,7 +4,10 @@
 // keeps them in step with the installers, the shims and the dreaming guide:
 // edit the catalogue, not them.
 
-import type { DreamerStatus } from "./api/config";
+import type { ConfigWriteResult, DreamerStatus, Knob, KnobGroup } from "./api/config";
+import type { Health } from "./api/types";
+import { endpointNote, endpointNoteFor, type SaveNote } from "./config";
+import { pendingRestart, restartStep } from "./restart";
 
 // GPT-5.6 and GPT-6 families: served per request by the Codex CLI shim
 // (evals/codex_shim.py) or any OpenAI-compatible endpoint that knows these
@@ -56,36 +59,117 @@ export function currentEffort(s: DreamerStatus | null): Pick {
   return norm(s?.reasoning_effort);
 }
 
-/** An override that is not one of the listed models (typed by hand, or set in the Extractor group). */
-export function customModel(s: DreamerStatus | null): string {
-  const m = currentModel(s);
+/** A model that is not one of the listed ones (typed by hand, or set in the Extractor group). */
+export function customModel(m: Pick): string {
   return m && !DREAMER_MODELS.some((x) => x.id === m) ? m : "";
 }
 
 /** An effort outside DREAMER_EFFORTS ("minimal", "max"), shown as a disabled active choice. */
-export function customEffort(s: DreamerStatus | null): string {
-  const e = currentEffort(s);
+export function customEffort(e: Pick): string {
   return e && !DREAMER_EFFORTS.includes(e) ? e : "";
+}
+
+type Kind = "model" | "effort";
+
+function running(kind: Kind, s: DreamerStatus | null): Pick {
+  return kind === "model" ? currentModel(s) : currentEffort(s);
+}
+
+/**
+ * The pick the card shows as chosen: the saved one while it waits for a
+ * restart, else the one that runs. `knob` is the setting as GET /api/config
+ * serves it; without it (an older daemon) only the running one is known.
+ */
+export function chosen(kind: Kind, s: DreamerStatus | null, knob?: Knob): Pick {
+  return knob && pendingRestart(knob) ? norm(knob.saved as string | null) : running(kind, s);
 }
 
 /**
  * The one-knob patch a pick sends, or null when the pick changes nothing
- * (the classic console made a repeat click a no-op).
+ * (the classic console made a repeat click a no-op). Measured against the
+ * chosen value, so a pick that waits for a restart can be taken back.
  */
-export function pickPatch(kind: "model" | "effort", value: string | null, s: DreamerStatus | null): Record<string, Pick> | null {
+export function pickPatch(kind: Kind, value: string | null, s: DreamerStatus | null, knob?: Knob): Record<string, Pick> | null {
   const v = norm(value);
-  const current = kind === "model" ? currentModel(s) : currentEffort(s);
-  if (v === current) return null;
+  if (v === chosen(kind, s, knob)) return null;
   return { [kind === "model" ? OVERRIDE_PATH : EFFORT_PATH]: v };
 }
 
-/** The toast after a pick is saved. */
-export function pickMessage(kind: "model" | "effort", value: string | null): string {
+function named(kind: Kind, v: Pick): string {
+  if (kind === "model") return v ?? "no override (the model of the endpoint settings)";
+  return v ? `${v} effort` : "the endpoint's default effort";
+}
+
+/**
+ * The toast after a pick, from the daemon's answer: a dream is promised only
+ * when the daemon says it took the setting over, and then only what the pick
+ * decides: what a request to the primary endpoint names. Which endpoint a
+ * dream uses (the primary may be down) and which model answers is not up to
+ * it; in `fallback` mode the primary is not asked at all. `clearNote` is what
+ * a cleared model leaves behind when the endpoint settings name none
+ * (`clearedModelNote`); while the environment may name one, the page cannot
+ * know, and says what follows if it does not.
+ */
+export function pickMessage(
+  kind: Kind,
+  value: string | null,
+  r: ConfigWriteResult,
+  s: DreamerStatus | null,
+  health: Health | null | undefined,
+  clearNote = "",
+): SaveNote {
   const v = norm(value);
-  if (kind === "model") {
-    return v ? `Dreamer model saved: the next dream extracts with ${v}.` : "Model override cleared: the endpoint's default model serves the next dream.";
+  const path = kind === "model" ? OVERRIDE_PATH : EFFORT_PATH;
+  const what = kind === "model" ? "Dreamer model" : "Dreamer effort";
+  if (r.restart_required?.includes(path)) {
+    return {
+      text: `${what} saved: ${named(kind, v)}. It waits for a daemon restart, and the daemon keeps the current one until then. ${restartStep(health)}`,
+      tone: "warn",
+    };
   }
-  return v ? `Dreamer effort saved: the next dream extracts at ${v} effort.` : "Effort cleared: the endpoint's default effort serves the next dream.";
+  if (!r.applied?.includes(path)) return { text: `${what} saved to config.yaml.`, tone: "ok" };
+  if (s?.extractor_mode === "fallback") {
+    return {
+      text: `${what} saved for the primary endpoint. The extractor mode is "fallback", so dreams run on the fallback until that changes.`,
+      tone: "ok",
+    };
+  }
+  const clearsModel = kind === "model" && !v;
+  if (clearsModel && clearNote) return { text: `${what} cleared. ${clearNote}`, tone: "warn" };
+  const names =
+    kind === "model"
+      ? `name ${v ?? "the model of the endpoint settings"}`
+      : v
+        ? `ask for ${v} effort`
+        : "name no effort, so the endpoint's own default counts";
+  return {
+    text: `${what} ${v ? "saved" : "cleared"}: from the next dream on, requests to the primary endpoint ${names}.${
+      clearsModel && s?.extractor_source !== "config" ? " If those name no model, dreams extract no facts until one is set." : ""
+    }`,
+    tone: "ok",
+  };
+}
+
+/** What clearing the model override would leave dreams without; "" when the endpoint settings do without it. */
+export function clearedModelNote(groups: KnobGroup[]): string {
+  const note = endpointNoteFor(groups, { [OVERRIDE_PATH]: null });
+  return note === endpointNote(groups, {}) ? "" : note;
+}
+
+/** The card's line for a pick that waits for a restart, or "" when none does. */
+export function waitingPick(kind: Kind, s: DreamerStatus | null, knob: Knob | undefined, health: Health | null | undefined): string {
+  if (!knob || !pendingRestart(knob)) return "";
+  const saved = named(kind, chosen(kind, s, knob));
+  return `Saved: ${saved}. It waits for a daemon restart; until then the daemon runs with ${named(kind, running(kind, s))}. ${restartStep(health)}`;
+}
+
+/** What a pick will do, said before the click. "" when the settings could not be read. */
+export function pickTiming(knobs: (Knob | undefined)[]): string {
+  const known = knobs.filter((k) => k !== undefined);
+  if (!known.length) return "";
+  return known.some((k) => k.restart === true)
+    ? "A pick is saved at once and waits for a daemon restart; the daemon keeps the current one until then."
+    : "A pick is saved at once and counts from the next dream, without a restart. A dream already running finishes with the settings it started with.";
 }
 
 /**

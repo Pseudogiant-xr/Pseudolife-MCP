@@ -8,6 +8,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::config::Config;
+
 pub type Duty<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
 /// Parse the background settings at their Python lifecycle boundary.
@@ -71,26 +73,21 @@ impl Default for Background {
 }
 
 impl Background {
+    /// The dream sweep, by the running settings: `config` carries every save,
+    /// so switching dreaming on or off and a new interval count at once.
     pub fn start_dream_sweep(
         &self,
         duties: Arc<dyn Duties>,
-        enabled: bool,
-        retrieval_log: bool,
-        seconds: f64,
+        config: watch::Receiver<Arc<Config>>,
     ) -> bool {
-        if !(enabled || retrieval_log) || self.sweep_started.swap(true, Ordering::SeqCst) {
+        if self.sweep_started.swap(true, Ordering::SeqCst) {
             return false;
         }
-        let stop = self.stop.subscribe();
-        let sweep_stop = self.stop.subscribe();
-        self.push(tokio::spawn(async move {
-            periodic(stop, seconds, "dream sweep", move || {
-                let duties = duties.clone();
-                let stop = sweep_stop.clone();
-                Box::pin(async move { duties.sweep(stop).await }) as Duty<'static>
-            })
-            .await;
-        }));
+        self.push(tokio::spawn(sweep_loop(
+            self.stop.subscribe(),
+            config,
+            duties,
+        )));
         true
     }
     pub fn start_release_check(
@@ -246,6 +243,69 @@ pub const WRITES_DRAIN: Duration = Duration::from_secs(3);
 pub const JOIN_DEADLINE: Duration = Duration::from_millis(1500);
 pub const SAVE_DEADLINE: Duration = Duration::from_millis(1500);
 
+/// How long the sweep waits between ticks, or `None` while it does not run:
+/// dreaming and the retrieval log are both off, or the interval is no usable
+/// time. (`config_check::sweep_refusal` refuses one that is no number, at the
+/// start and in a save that would switch dreaming on.)
+pub(crate) fn sweep_interval(config: &Config) -> Option<Duration> {
+    if !(config.dream.enabled || config.memory.retrieval_log_enabled) {
+        return None;
+    }
+    let seconds = config.dream.sweep_interval_seconds;
+    // `try_from` refuses a negative, infinite or missing number itself.
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+/// The sweep's loop. A tick is due one interval after the last one ended (or
+/// after the loop began to wait), as `periodic` counts it. A save that
+/// changes the interval moves that moment; any other save leaves it alone.
+/// After both switches were off, the sweep waits one full interval, as after
+/// a start.
+async fn sweep_loop(
+    mut stop: watch::Receiver<bool>,
+    mut config: watch::Receiver<Arc<Config>>,
+    duties: Arc<dyn Duties>,
+) {
+    let mut since = tokio::time::Instant::now();
+    let mut waited = None;
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let interval = sweep_interval(&config.borrow_and_update());
+        if waited.is_none() {
+            since = tokio::time::Instant::now();
+        }
+        waited = interval;
+        // `None` waits for a save or the stop alone; so does a moment past
+        // the clock's range.
+        let due = interval.and_then(|i| since.checked_add(i));
+        let tick = async {
+            match due {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            // The stop first: a save during shutdown starts no tick.
+            biased;
+            _ = stop.changed() => return,
+            changed = config.changed() => {
+                if changed.is_err() {
+                    // The service is gone, and with it the work.
+                    return;
+                }
+                continue;
+            }
+            () = tick => {}
+        }
+        if let Err(e) = duties.sweep(stop.clone()).await {
+            eprintln!("dream sweep error: {e}");
+        }
+        since = tokio::time::Instant::now();
+    }
+}
+
 async fn periodic<F>(mut stop: watch::Receiver<bool>, seconds: f64, name: &str, mut callback: F)
 where
     F: FnMut() -> Duty<'static>,
@@ -395,13 +455,130 @@ mod tests {
         assert_eq!(fake.reap.load(Ordering::SeqCst), stopped);
     }
 
+    /// The running settings of a sweep: dreaming, the retrieval log, seconds.
+    fn sweeping(enabled: bool, retrieval_log: bool, seconds: f64) -> Arc<Config> {
+        let mut config = Config::default();
+        config.dream.enabled = enabled;
+        config.memory.retrieval_log_enabled = retrieval_log;
+        config.dream.sweep_interval_seconds = seconds;
+        Arc::new(config)
+    }
+
+    /// Counts the ticks and says when each came, in seconds since the start.
+    struct Ticks {
+        start: tokio::time::Instant,
+        at: Mutex<Vec<u64>>,
+    }
+
+    impl Ticks {
+        fn new() -> Arc<Ticks> {
+            Arc::new(Ticks {
+                start: tokio::time::Instant::now(),
+                at: Mutex::default(),
+            })
+        }
+
+        /// The ticks since the last look, at `second`.
+        async fn until(&self, second: u64) -> Vec<u64> {
+            // Between two whole seconds, so no tick is due at the same moment.
+            let look = Duration::from_millis(second * 1000 + 500);
+            tokio::time::sleep_until(self.start + look).await;
+            std::mem::take(&mut self.at.lock().unwrap())
+        }
+    }
+
+    impl Duties for Ticks {
+        fn sweep(&self, _stop: watch::Receiver<bool>) -> Duty<'_> {
+            Box::pin(async {
+                self.at.lock().unwrap().push(self.start.elapsed().as_secs());
+                Ok(())
+            })
+        }
+        fn autosave(&self) -> Duty<'_> {
+            Box::pin(async { Ok(()) })
+        }
+        fn warmup(&self, _stop: watch::Receiver<bool>) -> Duty<'_> {
+            Box::pin(async { Ok(()) })
+        }
+        fn reap(&self, _: f64) -> Duty<'_> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// On a paused clock: with the same settings the sweep ticks as
+    /// `periodic` did, one interval after the last tick's end; a save that
+    /// is about something else moves nothing; a new interval counts from the
+    /// last tick; off means no tick, and on again one full interval first.
+    #[tokio::test(start_paused = true)]
+    async fn the_sweep_follows_the_settings_the_daemon_runs_with() {
+        let bg = Background::default();
+        let ticks = Ticks::new();
+        let (running, saves) = watch::channel(sweeping(true, false, 600.0));
+        assert!(bg.start_dream_sweep(ticks.clone(), saves));
+        assert_eq!(ticks.until(1300).await, [600, 1200]);
+        // A model saved 100 s into the wait.
+        let mut model = (*sweeping(true, false, 600.0)).clone();
+        model.dream.extractor_model_override = Some("another".into());
+        running.send_replace(Arc::new(model));
+        assert_eq!(ticks.until(1900).await, [1800]);
+        // Shorter, 100 s into the wait: 60 s after the last tick is past, so
+        // the tick comes at once, and then every 60 s.
+        running.send_replace(sweeping(true, false, 60.0));
+        assert_eq!(ticks.until(2030).await, [1900, 1960, 2020]);
+        // Longer: from the last tick too.
+        running.send_replace(sweeping(true, false, 1000.0));
+        assert_eq!(ticks.until(3100).await, [3020]);
+        running.send_replace(sweeping(false, false, 60.0));
+        assert_eq!(ticks.until(9000).await, [0u64; 0]);
+        running.send_replace(sweeping(true, false, 60.0));
+        assert_eq!(ticks.until(9100).await, [9060]);
+        // The retrieval log alone keeps the sweep's maintenance going.
+        running.send_replace(sweeping(false, true, 60.0));
+        assert_eq!(ticks.until(9130).await, [9120]);
+        bg.shutdown(ticks.as_ref()).await;
+    }
+
+    /// Both off at the start, or an interval that is no time: the loop waits
+    /// for a save instead of ending.
+    #[tokio::test(start_paused = true)]
+    async fn a_sweep_that_starts_switched_off_can_be_switched_on() {
+        for start in [
+            sweeping(false, false, 60.0),
+            sweeping(true, false, f64::NAN),
+        ] {
+            let bg = Background::default();
+            let ticks = Ticks::new();
+            let (running, saves) = watch::channel(start);
+            assert!(bg.start_dream_sweep(ticks.clone(), saves));
+            assert_eq!(ticks.until(5000).await, [0u64; 0]);
+            running.send_replace(sweeping(true, false, 60.0));
+            assert_eq!(ticks.until(5070).await, [5060]);
+            bg.shutdown(ticks.as_ref()).await;
+        }
+    }
+
+    /// A save that makes a tick due arrives together with the stop: the stop
+    /// wins, and shutdown does not wait for a tick.
+    #[tokio::test(start_paused = true)]
+    async fn a_save_during_shutdown_starts_no_tick() {
+        let bg = Background::default();
+        let ticks = Ticks::new();
+        let (running, saves) = watch::channel(sweeping(true, false, 600.0));
+        assert!(bg.start_dream_sweep(ticks.clone(), saves));
+        assert_eq!(ticks.until(300).await, [0u64; 0]);
+        running.send_replace(sweeping(true, false, 1.0));
+        bg.stop.send(true).unwrap();
+        bg.shutdown(ticks.as_ref()).await;
+        assert_eq!(*ticks.at.lock().unwrap(), [0u64; 0]);
+    }
+
     #[tokio::test]
-    async fn sweep_enablement_and_trim_are_registered_once() {
+    async fn sweep_and_trim_are_registered_once() {
         let bg = Background::default();
         let fake = Arc::new(Fake::default());
-        assert!(!bg.start_dream_sweep(fake.clone(), false, false, 3600.0));
-        assert!(bg.start_dream_sweep(fake.clone(), false, true, 3600.0));
-        assert!(!bg.start_dream_sweep(fake.clone(), true, true, 3600.0));
+        let (_running, saves) = watch::channel(sweeping(false, true, 3600.0));
+        assert!(bg.start_dream_sweep(fake.clone(), saves.clone()));
+        assert!(!bg.start_dream_sweep(fake.clone(), saves));
         let before = bg.tasks.lock().unwrap().len();
         bg.start_heap_trim(3600.0);
         bg.start_heap_trim(3600.0);

@@ -84,6 +84,15 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
     "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
     "config_io::live_tests::signal_retention_follows_a_live_patch",
+    # Issue #2550: a save beside a dream, a judge and a sweep tick, and the
+    # dream and deep dream settings at work without a restart.
+    "config_io::live_dream_tests::a_running_dream_finishes_as_it_started_and_the_next_one_uses_the_save",
+    "config_io::live_dream_tests::a_model_saved_while_a_tick_judges_is_the_one_its_dream_uses",
+    "config_io::live_dream_tests::dreaming_switched_off_while_a_tick_judges_starts_no_dream",
+    "config_io::live_dream_tests::a_save_while_a_tick_asks_whether_a_dream_is_due_counts_for_that_dream",
+    "config_io::live_dream_tests::the_dream_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_digest_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_deep_dream_settings_reach_the_next_run",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.

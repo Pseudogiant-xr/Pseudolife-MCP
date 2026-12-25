@@ -161,7 +161,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     let port = free.local_addr().unwrap().port();
     drop(free);
     let tweak = |config: &mut Config| {
-        config.memory.deep_dream = DeepDreamConfig {
+        config.deep_dream = DeepDreamConfig {
             auto_tick: false,
             analyzer_file_duplicates: false,
             // Nothing listens there before the fourth sweep: every judge
@@ -174,7 +174,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     let (svc, ready) = crate::dream::run::preimage_tests::fixture_service_with(tweak).await;
     let c = ready.storage.client();
     let now = crate::episodes::now();
-    let block = || async { review_queue_health(&ready, &svc.config, now, false).await };
+    let block = || async { review_queue_health(&ready, &svc.runtime_config(), now, false).await };
 
     let quiet = block().await;
     assert_eq!(
@@ -259,4 +259,14 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     assert_eq!(link["last_error"], "HTTP Error 401", "{refused}");
     let all = refused.to_string().to_lowercase();
     assert!(!all.contains("otter") && !all.contains("%65"), "{refused}");
+
+    // Dreaming switched off while the daemon runs: no sweep comes that could
+    // end the count, and a judge that does not run is not failing.
+    let mut off = svc.runtime_config().as_ref().clone();
+    off.dream.enabled = false;
+    let off = review_queue_health(&ready, &off, now, false).await;
+    assert_eq!(off["judge_failures"], json!({}), "{off}");
+    let reasons = off["attention"]["reasons"].to_string();
+    assert!(!reasons.contains("has failed"), "{off}");
+    assert_eq!(off["attention"]["queues"], json!(["link"]), "{off}");
 }
