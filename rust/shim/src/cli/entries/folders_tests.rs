@@ -17,6 +17,8 @@ struct Banks {
     seen: RefCell<Vec<(String, String)>>,
     /// The addresses whose `/health` was read.
     looked: RefCell<Vec<String>>,
+    /// They answer `/health`, and do not say whether they accept a token.
+    unclear: bool,
 }
 impl Banks {
     fn with(mut self, url: &str, bank: Option<&str>, tokens: &[(&str, Option<&str>)]) -> Self {
@@ -65,6 +67,7 @@ impl Bank for Banks {
     }
     async fn accepts(&self, pair: &TokenFor) -> Answer {
         match self.at(pair) {
+            _ if self.unclear => Answer::Unclear,
             None => Answer::Unclear,
             Some(tokens) if tokens.contains_key(pair.token()) => Answer::Accepted,
             Some(_) => Answer::Refused,
@@ -1000,11 +1003,15 @@ fn a_login_of_its_own_bank_waits_until_the_bank_answers() {
     let own_file = put(OWN, "t-claude");
     let place = home.claude(FAR, &own_file);
     let new = put(FAR, "t-new");
-    let report = home.run(&Banks::default(), own(), std::slice::from_ref(&place));
-    assert_eq!(report.later.len(), 1, "{report:?}");
-    assert!(report.later[0].ends_with("The next update tries again"));
-    assert!(report.left.is_empty() && report.changed.is_empty());
-    assert_eq!(entry(&place).file.text(), own_file.to_str());
+    let mut unclear = Banks::default().with(FAR, None, &[("t-new", Some("claude-code"))]);
+    unclear.unclear = true;
+    for silent in [Banks::default(), unclear] {
+        let report = home.run(&silent, own(), std::slice::from_ref(&place));
+        assert_eq!(report.later.len(), 1, "{report:?}");
+        assert!(report.later[0].ends_with("The next update tries again"));
+        assert!(report.left.is_empty() && report.changed.is_empty());
+        assert_eq!(entry(&place).file.text(), own_file.to_str());
+    }
     let banks = Banks::default().with(FAR, None, &[("t-new", Some("claude-code"))]);
     let report = home.run(&banks, own(), std::slice::from_ref(&place));
     assert_eq!(report.changed.len(), 1, "{report:?}");
