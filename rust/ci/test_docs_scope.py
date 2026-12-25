@@ -333,6 +333,45 @@ def test_ordinary_docs_pull_request_keeps_the_fast_lanes(repo, tmp_path, generat
     assert not selected_lanes("rust.yml", RUST_JOBS, "pull_request", {"full": "false", "rust": "false"})
 
 
+READER = 'fn guide() { read(Path::new(env!("CARGO_MANIFEST_DIR")).join("%s")) }\n'
+
+
+@pytest.mark.parametrize("literal, runs", [
+    ("../../docs/guide/dreaming.md", True),
+    ("../../docs/guide", True),
+    ("../../docs/", True),
+    ("docs/guide/dreaming.md", True),
+    # Near misses: the whole checkout, another guide, and a message that only
+    # names the guide, as many errors do.
+    ("../..", False),
+    ("../../docs/guide/configuration.md", False),
+    ("see docs/guide/dreaming.md (Models)", False),
+])
+@pytest.mark.parametrize("lane", ["docs", "legacy"])
+def test_a_document_a_rust_source_reads_runs_the_rust_job(repo, literal, runs, lane):
+    # A change to one line of the dreaming guide broke a Rust test that no
+    # job of the pull request ran (issue #2186).
+    root, _, commit = repo
+    (root / "rust/daemon/src").mkdir(parents=True)
+    (root / "rust/daemon/src/guide_tests.rs").write_text(READER % literal, encoding="utf-8")
+    commit()
+    head = commit("docs/guide/dreaming.md")
+    env = {"EVENT_NAME": "pull_request", "HEAD_REF": "docs/example", "GITHUB_SHA": head}
+    outputs = docs_scope.rust_scope(env, docs=lane == "docs")
+    assert outputs == (False, runs)
+    # No candidate build and no parity matrix; the required Parity checks
+    # run and judge the Rust job.
+    lanes = selected_lanes("rust.yml", RUST_JOBS, "pull_request",
+                           {"full": "false", "rust": str(outputs[1]).lower(), "docs": str(not outputs[1]).lower()})
+    assert ("rust" in lanes) is runs and not {"candidate", "parity-checks"} & lanes
+
+
+def test_the_rule_finds_the_guide_the_daemons_test_reads():
+    # In the real tree: rust/daemon/src/dream/stall_tests.rs reads the guide.
+    # Fixtures write a README.md of their own, which is not the checkout's.
+    assert docs_scope.rust_reads(["docs/guide/dreaming.md", "README.md"]) == ["docs/guide/dreaming.md"]
+
+
 @pytest.mark.parametrize("paths, docs_lane, legacy", [
     (["evals/README.md"], True, False),
     (["evals/RUST-DRIVERS.md", "llms-full.txt"], True, False),
@@ -596,6 +635,52 @@ def test_the_docs_runner_fetches_the_census_pin_only_for_census_readers(monkeypa
     with pytest.raises(SystemExit):
         docs_scope.main()
     assert fetched == ([ROOT] if fetches else [])
+
+
+@pytest.mark.parametrize("path, fetches", [
+    ("rust/parity/parity-rows/config-load.md", True),
+    ("rust/daemon/divergences/README.md", False),
+])
+def test_the_docs_runner_fetches_the_contract_pins_only_for_the_parity_register(monkeypatch, path, fetches):
+    """A documentation change to the register runs the contract inventory's
+    tests, which read two old commits the guards job does not check out."""
+    monkeypatch.setattr(sys, "argv", ["docs_scope", "tests"])
+    monkeypatch.setenv("DOC_TESTS", json.dumps(docs_scope.doc_tests([path])))
+    order = []
+    monkeypatch.setattr(docs_scope, "fetch_contract_pins", lambda: order.append("fetch"))
+    monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: order.append("pytest") or 0)
+    with pytest.raises(SystemExit):
+        docs_scope.main()
+    assert order == (["fetch", "pytest"] if fetches else ["pytest"])
+
+
+def test_the_contract_pins_reach_a_shallow_checkout(tmp_path, monkeypatch):
+    from rust import contract_inventory
+
+    def git(folder, *args):
+        return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    origin, checkout, pins = tmp_path / "origin", tmp_path / "checkout", []
+    origin.mkdir()
+    git(origin, "init", "-q")
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")  # as GitHub does
+    for text in ("first", "second", "third", "fourth"):
+        (origin / "old.py").write_text(text, encoding="utf-8")
+        git(origin, "add", "old.py")
+        git(origin, "commit", "-q", "-m", text)
+        pins.append(git(origin, "rev-parse", "HEAD"))
+    git(tmp_path, "clone", "-q", "--depth=1", origin.as_uri(), str(checkout))
+    monkeypatch.setattr(docs_scope, "ROOT", checkout)
+    monkeypatch.setattr(contract_inventory, "ORACLE", pins[0])
+    monkeypatch.setattr(contract_inventory, "PHASE1_ORACLE", pins[1])
+    with pytest.raises(subprocess.CalledProcessError):
+        git(checkout, "show", f"{pins[0]}:old.py")
+    docs_scope.fetch_contract_pins()
+    assert [git(checkout, "show", f"{pin}:old.py") for pin in pins[:2]] == ["first", "second"]
+    # With both there, as in a full clone, it asks the remote for nothing.
+    git(checkout, "remote", "remove", "origin")
+    docs_scope.fetch_contract_pins()
 
 
 def test_the_push_census_report_fetches_the_pin_first(tmp_path, monkeypatch):

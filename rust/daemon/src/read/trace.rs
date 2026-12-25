@@ -53,6 +53,7 @@ pub(crate) async fn route(app: &App, q: &HashMap<String, String>, _h: &HeaderMap
         count_access: true,
         header_session: None,
         transport_session: None,
+        episode_handle: None,
     };
     // The work runs to completion in its own task, as the search route's
     // does: Python finishes the handler in the executor regardless.

@@ -57,12 +57,6 @@ UNREPLAYED_SCENARIOS = frozenset({
     # h5-background: live only.
     "session-reap", "session-restart", "session-resume-refusal", "session-sweep",
     "session-tombstone-restart", "sweep-recovery",
-    # Live only before the freeze too (coverage_plan EXCEPTIONS['daemon_scenarios']).
-    "pairing", "console-signin", "console-passkey-signin",
-    # The security remote-bind cases: no golden and, since 16 November 2026,
-    # no CI run; Rust tests hold every case (rust/daemon/src/http_security_tests.rs,
-    # rust/daemon/tests/security_admission.rs), and run.py runs them by hand.
-    "security-remote-open", "security-remote-auth",
 })
 # Run text that starts a Python oracle to compare the candidate against, or
 # replays a recording the same run made from one. No job a pull request, a

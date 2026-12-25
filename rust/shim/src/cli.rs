@@ -151,13 +151,20 @@ pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
             std::env::args_os().skip(2).collect(),
         )));
     }
-    if matches!(mode, "shim" | "channel") {
+    // The two proxy modes have no options of their own, so their help is the
+    // overview.
+    let proxy = matches!(mode, "shim" | "channel");
+    let proxy_help = proxy
+        && std::env::args_os()
+            .nth(2)
+            .is_some_and(|argument| argument == "--help" || argument == "-h");
+    if proxy && !proxy_help {
         return None;
     }
     if matches!(mode, "briefing" | "prompt-hook") {
         return Some(briefing_hook::run(mode));
     }
-    if matches!(mode, "help" | "-h" | "--help") {
+    if proxy_help || matches!(mode, "help" | "-h" | "--help") {
         return Some(
             if io::stdout().lock().write_all(&text_bytes(HELP)).is_ok() {
                 ExitCode::SUCCESS

@@ -64,6 +64,13 @@ session's timeout settings immediately after the schema plan, so its
 30-second statement limit does not cap the data load. The nonempty-target
 check runs under the import locks before target-dependent value validation.
 
+Each `id` sequence continues after the imported rows. The entries' one also
+passes every entry id another row still names after its entry was evicted or
+forgotten: trace invalidations, reinstatement decisions, dated events, the
+`entry:<id>` sources of lessons and facts, and the same sources and lineage
+ids kept in `store_decisions` (#2379). A number of more than 15 digits is no
+id the daemon gave out and moves nothing.
+
 Schema DDL locks last until that transaction ends. With `--force`, connected
 clients can wait on reads as well as writes for the whole import. Without
 `--force`, other connected clients are refused before taking these locks.

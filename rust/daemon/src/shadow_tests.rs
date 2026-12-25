@@ -12,7 +12,7 @@ fn entry(id: i64, band: &str) -> Entry {
         embedding: vec![0.5; 4],
         band: band.into(),
         stored_band: band.into(),
-        text: format!("entry {id}"),
+        text: format!("entry {id}").into(),
         ts: 100.0 + id as f64,
         source: "user".into(),
         ..Default::default()
@@ -69,7 +69,7 @@ fn only_telemetry_columns_count_as_unchanged_content() {
     fresh.last_logical_turn = Some(4);
     assert!(same_content(&resident, &hydrated(fresh)));
     let edits: [fn(&mut Entry); 14] = [
-        |e| e.text.push('!'),
+        |e| e.text = "other".into(),
         |e| e.embedding[0] = 0.25,
         |e| e.stored_band = "other".into(),
         |e| e.surprise_value = 0.5,
@@ -585,7 +585,7 @@ async fn db_added_entry_is_appended_and_searchable() {
         };
         let ranked = crate::search::rank(&bank, &query, &params, None, &[], None);
         let top = ranked.hits[0].entry().expect("an entry hit");
-        assert_eq!(bank.entries[top].text, "gamma");
+        assert_eq!(*bank.entries[top].text, "gamma");
     }
     fx.assert_matches_rebuild(&resident).await;
     // Nothing changed since: the next refresh does nothing.
@@ -819,4 +819,64 @@ async fn db_pending_flat_migration_refuses_the_refresh() {
         Outcome::Partial(_) => panic!("a pending flat migration was served incrementally"),
     }
     fx.close().await;
+}
+
+/// One canonical row with a full-size vector and a clock stamp, for the
+/// facts, world_facts and lessons tables alike.
+pub(crate) fn canonical_row(table: &str, n: usize, hlc: (i64, i32)) -> String {
+    format!(
+        "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, status, \
+                              confidence, asserted_at, last_confirmed, embedding, hlc_phys, hlc_logical) \
+             VALUES ('e{n}', 'a', 'e{n}', 'a', 'v', 'current', 1, 5, 5, \
+                     array_fill(0.123456789::real, ARRAY[{DIM}])::vector, {}, {});",
+        hlc.0, hlc.1
+    )
+}
+
+/// Startup checks every canonical row and keeps none: the stores hold them.
+/// Kept as JSON, these 96 rows took about 9 MB.
+#[tokio::test]
+async fn db_startup_state_keeps_no_canonical_rows() {
+    let Some(dsn) = test_dsn() else { return };
+    let _guard = DB.lock().await;
+    let fx = Fixture::open(&dsn, flat()).await;
+    for table in ["facts", "world_facts", "lessons"] {
+        for n in 0..32 {
+            fx.exec(&canonical_row(table, n, (100 + n as i64, 0))).await;
+        }
+    }
+    let (_, startup) = fx.resident_with(async {}).await;
+    assert_eq!(startup.stamps.lessons, (131, 0), "the rows were read");
+    let held = crate::test_alloc::held_by(startup);
+    assert!(held < 96 * 1024, "startup holds {held} bytes for 96 rows");
+    fx.close().await;
+}
+
+/// A cold start seeds the clock from the newest row of whichever store holds
+/// it, also when the stored mark cannot be read at the first attempt.
+#[tokio::test]
+async fn db_cold_start_seeds_the_clock_from_every_store() {
+    let Some(dsn) = test_dsn() else { return };
+    let _guard = DB.lock().await;
+    let tables = ["facts", "world_facts", "lessons"];
+    for newest in tables {
+        let fx = Fixture::open(&dsn, flat()).await;
+        fx.exec(
+            "INSERT INTO meta (key, value) VALUES ('coordination_hlc_highwater', '\"malformed\"')",
+        )
+        .await;
+        for table in tables {
+            let stamp = if table == newest { 500 } else { 100 };
+            fx.exec(&canonical_row(table, 1, (stamp, 7))).await;
+            fx.exec(&canonical_row(table, 2, (50, 9))).await;
+        }
+        let (_, startup) = fx.resident_with(async {}).await;
+        assert!(startup.reseed(&fx.reader).await.is_err(), "{newest}");
+        assert!(startup.clock_state().hlc_reseed_pending, "{newest}");
+        fx.exec("UPDATE meta SET value = '[200, 1]' WHERE key = 'coordination_hlc_highwater'")
+            .await;
+        startup.reseed(&fx.reader).await.unwrap();
+        assert_eq!(startup.clock_state().hlc_highwater, (500, 7), "{newest}");
+        fx.close().await;
+    }
 }

@@ -361,7 +361,9 @@ fn resume_threads(
         if phases.refuses(Phase::ResumeAfterFirst) {
             let root = fixture_root.expect("partial-resume fixture root");
             std::fs::write(root.join("native-resume"), previous.to_string()).unwrap();
-            let until = std::time::Instant::now() + Duration::from_secs(5);
+            // Three processes start before the first tick; a loaded machine
+            // once needed more than 5 seconds for them (issue #902).
+            let until = std::time::Instant::now() + Duration::from_secs(30);
             while !root.join("ticks").exists() && std::time::Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(15));
             }
@@ -377,7 +379,10 @@ fn resume_threads(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{notice::PendingNotice, state};
+    use crate::{
+        board::{notice::PendingNotice, state},
+        cli::lease::pid_alive,
+    };
     use serde_json::json;
     use std::{
         io::{Read, Write},
@@ -400,7 +405,8 @@ mod tests {
         )
         .unwrap();
         if role == "worker" {
-            let until = std::time::Instant::now() + Duration::from_secs(10);
+            // Outlives `ended`'s wait, so a kill that missed it is caught.
+            let until = std::time::Instant::now() + Duration::from_secs(120);
             while !root.join("stop").exists() && std::time::Instant::now() < until {
                 std::fs::write(root.join("ticks"), "alive").unwrap();
                 std::thread::sleep(Duration::from_millis(30));
@@ -501,12 +507,12 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!(terminated(leader), "partially resumed leader survived");
+        assert!(ended(leader), "partially resumed leader survived");
         assert!(
-            terminated(intermediate),
+            ended(intermediate),
             "partially resumed intermediate survived"
         );
-        assert!(terminated(worker), "partially resumed grandchild survived");
+        assert!(ended(worker), "partially resumed grandchild survived");
         // Same classification gate used by Doorbell::_ring's spawn-failure path.
         let rolled_back =
             failure.unstarted && pending.rollback_unstarted(&notice, super::super::now());
@@ -579,14 +585,23 @@ mod tests {
         }
         command
     }
-    fn terminated(pid: u32) -> bool {
-        std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("$p=Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($null -eq $p) {{ exit 0 }}; if ($p.WaitForExit(0)) {{ exit 0 }}; exit 1")])
-            .creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .status().unwrap().success()
+    /// Whether the killed process `pid` ends, waiting for it: a kill returns
+    /// before Windows has ended every process of the tree, so one look right
+    /// after it can still find one running (issues #2123 and #902). The bound
+    /// only stops a hang, and each fixture process outlives it, so a kill that
+    /// missed one still fails.
+    fn ended(pid: u32) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while pid_alive(pid) {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        true
     }
     async fn waiting(home: &Home) -> io::Result<u32> {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             while !home.0.join("ticks").exists() {
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
@@ -682,21 +697,18 @@ mod tests {
         // tree kill cannot pass by releasing the fixture worker through EOF.
         let keepalive = process.child.stdin.take().unwrap();
         let worker = waiting(&home).await;
-        let alive = worker
-            .as_ref()
-            .ok()
-            .map(|worker| std::panic::catch_unwind(|| !terminated(*worker)));
+        let alive = worker.as_ref().ok().map(|worker| pid_alive(*worker));
         process.kill().await;
         let status = process.wait().await;
-        // Readiness errors and probe panics reach owned cleanup before failing.
+        // Readiness errors reach owned cleanup before failing.
         assert_eq!(contained, phase == Phase::Terminate);
         let worker = worker.expect("fallback worker readiness failed after cleanup");
-        let alive = alive
-            .unwrap()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        assert!(alive, "fallback worker was not alive before cleanup");
-        assert!(terminated(leader), "fallback leader remained alive");
-        assert!(terminated(worker), "fallback descendant remained alive");
+        assert!(
+            alive.unwrap(),
+            "fallback worker was not alive before cleanup"
+        );
+        assert!(ended(leader), "fallback leader remained alive");
+        assert!(ended(worker), "fallback descendant remained alive");
         assert!(
             !status
                 .expect("fallback leader wait failed after cleanup")
@@ -725,7 +737,7 @@ mod tests {
         let home = Home::new();
         let mut child = command(&home).spawn().unwrap();
         let worker = waiting(&home).await.unwrap();
-        assert!(!terminated(worker), "fixture worker exited before signal");
+        assert!(pid_alive(worker), "fixture worker exited before signal");
         let keepalive = child.stdin.take().unwrap();
         let panic = std::panic::catch_unwind(move || {
             let _keepalive = keepalive;
@@ -737,14 +749,14 @@ mod tests {
             Some(&"injected fixture assertion failure")
         );
         assert!(
-            tokio::time::timeout(Duration::from_secs(5), child.wait())
+            tokio::time::timeout(Duration::from_secs(30), child.wait())
                 .await
                 .unwrap()
                 .unwrap()
                 .success(),
             "fixture tree did not finish after the owner unwound"
         );
-        assert!(terminated(worker), "fixture worker survived pipe closure");
+        assert!(ended(worker), "fixture worker survived pipe closure");
     }
 
     #[tokio::test]
@@ -778,7 +790,7 @@ mod tests {
             };
             assert!(error.unstarted);
             let pid = error.pid.unwrap();
-            assert!(terminated(pid), "suspended child survived adoption failure");
+            assert!(ended(pid), "suspended child survived adoption failure");
             assert!(
                 !home.0.join("executed").exists(),
                 "suspended child executed before failure"
