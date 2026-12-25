@@ -268,6 +268,17 @@ impl Machine {
         );
     }
     fn run(&self, command: &Command, url: &str) -> Output {
+        self.ask(
+            command,
+            url,
+            &[
+                ("PSEUDOLIFE_MCP_DAEMON_URL", url),
+                ("PSEUDOLIFE_MCP_TOKEN_FILE", self.file.to_str().unwrap()),
+            ],
+        )
+    }
+    /// The command for `url` with the client's settings of `shell`.
+    fn ask(&self, command: &Command, url: &str, shell: &[(&str, &str)]) -> Output {
         let home = &self.home.0;
         let file = self.file.to_str().unwrap();
         let mut child = cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")))
@@ -284,8 +295,7 @@ impl Machine {
             .env("PSEUDOLIFE_RELEASE_CHECK", "0")
             .env("PSEUDOLIFE_DOCKER", home.join("engine.cmd"))
             .env("PSEUDOLIFE_MCP_DATA_DIR", home.join("data"))
-            .env("PSEUDOLIFE_MCP_DAEMON_URL", url)
-            .env("PSEUDOLIFE_MCP_TOKEN_FILE", &self.file)
+            .envs(shell.iter().copied())
             .args(command.arguments.iter().map(|argument| match *argument {
                 "<url>" => url,
                 "<file>" => file,
@@ -447,6 +457,69 @@ fn the_unattended_update_compares_the_address_also_without_a_token() {
     machine.run(command, &url);
     let (_, sent) = bank.take();
     assert!(sent.iter().any(|path| path == command.asks), "{sent:?}");
+}
+
+/// The login of an app's entry goes to the address of that entry. Here it has
+/// no file, so nothing lies beside it.
+#[test]
+fn a_saved_login_goes_to_the_address_of_its_entry() {
+    let bank = Bank::start();
+    let url = format!("http://127.0.0.1:{}", bank.port);
+    let shell = [("PSEUDOLIFE_MCP_DAEMON_URL", url.as_str())];
+    for name in ["doctor", "console"] {
+        let command = COMMANDS.iter().find(|c| c.name == name).unwrap();
+        for app in ["Claude Code", "Codex"] {
+            let machine = Machine::new();
+            let entry = |address: Option<&str>| {
+                let address = address.map(|url| format!("\"PSEUDOLIFE_MCP_DAEMON_URL\"@\"{url}\""));
+                let login = format!("\"PSEUDOLIFE_MCP_TOKEN\"@\"{TOKEN}\"");
+                let fields = [Some(login), address].into_iter().flatten();
+                if app == "Codex" {
+                    let fields: Vec<_> = fields.map(|field| field.replace('@', "=")).collect();
+                    let text = format!(
+                        "[mcp_servers.pseudolife-memory.env]\n{}\n",
+                        fields.join("\n")
+                    );
+                    std::fs::create_dir_all(machine.home.path(".codex")).unwrap();
+                    std::fs::write(machine.home.path(".codex/config.toml"), text).unwrap();
+                } else {
+                    let fields: Vec<_> = fields.map(|field| field.replace('@', ":")).collect();
+                    let text = format!(
+                        r#"{{"mcpServers":{{"pseudolife-memory":{{"env":{{{}}}}}}}}}"#,
+                        fields.join(",")
+                    );
+                    std::fs::write(machine.home.path(".claude.json"), text).unwrap();
+                }
+            };
+            // Its own address, from the entry alone and beside the shell's.
+            entry(Some(&url));
+            for shell in [&[][..], &shell] {
+                let output = machine.ask(command, &url, shell);
+                let (_, sent) = bank.take();
+                assert!(!sent.is_empty(), "{name} {app}: {output:?}");
+            }
+            // Another one; and none, which for Codex is the default address.
+            // (Claude Code's server would take the shell's.)
+            let none = (None, "http://127.0.0.1:8765");
+            for (address, shown) in [
+                Some((Some(ELSEWHERE), ELSEWHERE)),
+                (app == "Codex").then_some(none),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                entry(address);
+                let output = machine.ask(command, &url, &shell);
+                let (_, sent) = bank.take();
+                assert_eq!(sent, Vec::<String>::new(), "{name} {app}: {output:?}");
+                let text = self::shown(&output);
+                for part in [app, shown, &url] {
+                    assert!(text.contains(part), "{name} {app}: {part}: {text}");
+                }
+                assert!(!text.contains(TOKEN), "{name} {app}");
+            }
+        }
+    }
 }
 
 /// What the plugin hooks ask when they cannot tell by themselves.

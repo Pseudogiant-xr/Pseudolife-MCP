@@ -237,7 +237,7 @@ fn credentials() -> Result<(String, String), String> {
     let address = setting(URL_KEY)?;
     let file = setting(FILE_KEY)?;
     let token = setting(TOKEN_KEY)?;
-    let (overrides, _label) = super::doctor::registration_credentials().ok_or_else(|| {
+    let (overrides, left_out) = super::doctor::registration_credentials().ok_or_else(|| {
         "could not read the saved client registration; check it with pseudolife-mcp doctor"
             .to_owned()
     })?;
@@ -284,7 +284,12 @@ fn credentials() -> Result<(String, String), String> {
     let token = snapshot
         .token()
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| NO_TOKEN.to_owned())?;
+        .ok_or_else(|| match left_out.first() {
+            Some(line) => format!(
+                "no token for {origin}: {line}; set {FILE_KEY} to the token file for that address, or unset {URL_KEY}"
+            ),
+            None => NO_TOKEN.to_owned(),
+        })?;
     if !sendable(token) {
         let fix = if key == FILE_KEY {
             "point it at a private file containing this machine's token"

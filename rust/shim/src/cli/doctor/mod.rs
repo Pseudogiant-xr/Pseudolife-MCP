@@ -235,15 +235,19 @@ pub(super) fn run(values: Vec<OsString>) -> Option<ExitCode> {
     ))
 }
 
-/// The environment overrides a registration supplies, and its source label.
-pub(super) type Registration = (Vec<(String, String)>, Option<String>);
+/// The environment overrides a registration supplies, and one line for each
+/// saved login that is for another address than this shell names.
+pub(super) type Registration = (Vec<(String, String)>, Vec<String>);
 
 /// `doctor_cli.registration_credentials(os.environ)` for another command
-/// (`console`): the first usable overrides and source label. This compatibility
-/// caller does not display doctor's per-file findings; an unreadable Claude
-/// registration does not hide an independent usable Codex credential.
+/// (`console`): the first usable overrides. This compatibility caller does not
+/// display doctor's per-file findings; an unreadable Claude registration does
+/// not hide an independent usable Codex credential.
 pub(super) fn registration_credentials() -> Option<Registration> {
-    clients::registration_credentials(&Env::default(), &mut Vec::new()).ok()
+    let mut left_out = Vec::new();
+    clients::registration_credentials(&Env::default(), &mut Vec::new(), &mut left_out)
+        .ok()
+        .map(|(overrides, _)| (overrides, left_out))
 }
 
 /// Python truthiness of a JSON value.
@@ -839,14 +843,16 @@ async fn diagnose(
         env.set(key, value.clone());
     }
     let mut registration_findings = Vec::new();
+    let mut left_out = Vec::new();
     let (overrides, credential_source) =
-        match clients::registration_credentials(&env, &mut registration_findings) {
+        match clients::registration_credentials(&env, &mut registration_findings, &mut left_out) {
             Ok(found) => found,
             Err(error) => {
                 registration_findings.push(error);
                 (Vec::new(), None)
             }
         };
+    let left_out = (!left_out.is_empty()).then(|| left_out.join("; "));
     let registrations_unread = (!registration_findings.is_empty()).then(|| {
         registration_findings
             .iter()
@@ -1021,6 +1027,9 @@ async fn diagnose(
             "registrations",
             json!(format!("could not read client registrations: {cause}")),
         );
+    }
+    if let Some(line) = &left_out {
+        put(&mut report, "saved_login", json!(line));
     }
     if let Some(cause) = &connection_problem {
         put(
@@ -1269,10 +1278,14 @@ async fn diagnose(
         && credential_source.is_none()
     {
         put(&mut report, "error", json!("BearerMissing"));
-        let recovery = if let Some(cause) = &registrations_unread {
-            format!("{BEARER_MISSING} Could not read client registrations: {cause}")
-        } else {
-            BEARER_MISSING.to_owned()
+        let recovery = match (&left_out, &registrations_unread) {
+            (Some(line), _) => format!(
+                "The daemon requires bearer authentication (/health reports auth=true) and doctor has no login for it: {line}. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding this daemon's token>, or unset PSEUDOLIFE_MCP_DAEMON_URL to check the daemon of that entry, and retry. If the entry is meant for this daemon, set PSEUDOLIFE_MCP_DAEMON_URL in it."
+            ),
+            (None, Some(cause)) => {
+                format!("{BEARER_MISSING} Could not read client registrations: {cause}")
+            }
+            (None, None) => BEARER_MISSING.to_owned(),
         };
         put(&mut report, "recovery", json!(recovery));
     } else if let Some(health) = present {
