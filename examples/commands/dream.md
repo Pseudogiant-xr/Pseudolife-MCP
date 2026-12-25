@@ -28,8 +28,9 @@ state back, and with it everything else as it was then. So before the first
 `apply=true` or accept, ask the user whether to make a backup first. It is made
 where the daemon runs (`pseudolife-mcp backup` on the Docker host; a computer
 that only uses the bank does not reach it), and it counts only when it names a
-finished database dump. A dry run and the triage need no backup. If nobody can
-answer, accept only what the evidence settles beyond doubt.
+finished database dump. A dry run, and any verdict other than an accept, needs
+no backup. If nobody can answer, use the dry run in step 1 instead of
+`apply=true`, and accept only what the evidence settles beyond doubt.
 
 1. Call `memory_dream(action="status")` and read four things:
    - `deep_dream` — `{recommended, reason, new_entities, days_since}`:
@@ -37,10 +38,10 @@ answer, accept only what the evidence settles beyond doubt.
      if `recommended` is still true (tick disabled, or the daemon just
      restarted), run `memory_dream(action="deep", apply=true)` yourself, after
      the question above: the daemon writes a record of the graph tables
-     first (`snapshot` in the response names the file); a `snapshot_failed` error means nothing
-     was changed — investigate, don't retry blindly. Otherwise run
-     `memory_dream(action="deep")` (dry-run) to fetch the queues with
-     evidence snippets.
+     first (`snapshot` in the response names the file); a
+     `snapshot_failed` error means nothing was changed — investigate,
+     don't retry blindly. Otherwise run `memory_dream(action="deep")`
+     (dry-run) to fetch the queues with evidence snippets.
    - the extractor fields (`primary_url` / `fallback_url`): whether this
      deployment has ANY automatic cortex writer.
    - `backlog` / `would_fire`: whether unconsolidated memories are waiting
