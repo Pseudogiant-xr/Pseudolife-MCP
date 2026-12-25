@@ -15,6 +15,7 @@ use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::service::{Ready, Service};
 use crate::store::py_strip;
 use crate::stores::cortex_members::{MAX_CURRENT_MEMBERS, MemberWrite};
+use crate::stores::cortex_write::norm_value;
 
 /// `set_add`'s default confidence (`service.py:4047`).
 const SET_ADD_CONFIDENCE: f64 = 0.7;
@@ -255,11 +256,12 @@ pub(crate) async fn set_add(
     {
         return Err(ToolError::Invalid(refusal));
     }
+    let db = ready.storage.client();
+    crate::storable::slot(db, &a.entity, &a.attribute, &[("member", &a.member)]).await?;
     // Embedded even for a blank member, as Python does; from the arguments
     // alone, so before the write lock.
     let claim = py_strip(&format!("{} {} {}", a.entity, a.attribute, a.member)).to_string();
     let embedding = embed(ready, claim).await?;
-    let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
     let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
@@ -272,29 +274,31 @@ pub(crate) async fn set_add(
             ));
         }
     };
-    let stamp = ws.attribute(db, caller, a.handle.as_deref()).await;
-    let session = ws
-        .resolve_session(&stamp.caller)
-        .map_err(ToolError::Invalid)?;
     // Ticked before the write, so an invalid or capped add still advances
     // the clock.
     let hlc = ready.tick_hlc();
-    let w = MemberWrite {
+    let mut w = MemberWrite {
         entity: &a.entity,
         attribute: &a.attribute,
         member: &a.member,
         embedding,
-        confidence: a.confidence,
+        confidence: crate::storable::confidence(a.confidence)?,
         now: episodes::now(),
         hlc,
         writer_id: Some(writer),
-        session_id: session,
+        session_id: None,
         support: a.origin.clone(),
         provenance: a.provenance.clone(),
         source,
         dream: a.dream,
         confirm_only: a.confirm_only,
     };
+    // Refused before the handle reopens a closed session.
+    items_fit(ready, &w).await?;
+    let stamp = ws.attribute(db, caller, a.handle.as_deref()).await;
+    w.session_id = ws
+        .resolve_session(&stamp.caller)
+        .map_err(ToolError::Invalid)?;
     let outcome = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {
             look(s);
@@ -325,6 +329,41 @@ pub(crate) async fn set_add(
         &outcome.contained,
     );
     Ok(crate::episode_tools::warned(out, stamp.warning))
+}
+
+/// What this add makes an item of the list must fit as one: its member and,
+/// with the first item, the slot's single value. A member that only parks has
+/// no such limit. The caller holds the write lock.
+async fn items_fit(ready: &Ready, w: &MemberWrite<'_>) -> Result<(), ToolError> {
+    let (snap, db) = (ready.cortex.snapshot(), ready.storage.client());
+    let old = snap.lookup(w.entity, w.attribute).map(|r| &*r.value);
+    for text in [Some(w.member), old].into_iter().flatten() {
+        let Err(e) = crate::storable::fits(db, w.entity, w.attribute, Some(text)).await else {
+            continue;
+        };
+        // Asked of a copy: whether this add makes the text an item at all.
+        let mut after = (*snap).clone();
+        after.add_member(w);
+        let items = after.members(w.entity, w.attribute);
+        let joins = items
+            .iter()
+            .any(|m| norm_value(&m.value) == norm_value(text));
+        let refused = matches!(e, ToolError::Refused { .. });
+        if refused && !joins {
+            continue;
+        }
+        if !refused || text == w.member {
+            return Err(e);
+        }
+        let advice = format!(
+            "this slot holds one value of {} bytes, too long to become a list item. Shorten it \
+             first with memory_fact_set, or add member under another attribute.",
+            text.len()
+        );
+        let field = "member";
+        return Err(crate::storable::Refusal { field, advice }.into());
+    }
+    Ok(())
 }
 
 /// `service.set_remove` (`service.py:4100-4133`), under the write lock: no

@@ -214,7 +214,7 @@ fn a_save_into_an_empty_antigravity_config_is_never_replaced() {
     assert!(error.contains("Antigravity saved changes"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"first server");
     let error = write_antigravity(&path, b"", b"after").unwrap_err();
-    assert!(error.contains("changed during the edit"), "{error}");
+    assert!(error.settled() && error.why.contains("changed during the edit"));
     assert_eq!(fs::read(&path).unwrap(), b"first server");
     fs::write(&path, b"").unwrap();
     write_antigravity(&path, b"", b"after").unwrap();
@@ -819,4 +819,176 @@ fn owner_labels_resolve_and_fall_back_to_the_number() {
     assert_eq!(owner_label(0), "root");
     // A uid with no account (not -2, 4294967294, which macOS gives nobody).
     assert_eq!(owner_label(3_999_999_999), "3999999999");
+}
+
+/// The app saves between the last comparison and the exchange: nobody may
+/// conclude anything from the file, and the error says where the save is and
+/// what to do with it.
+#[test]
+fn a_save_in_the_same_moment_is_kept_and_named() {
+    let f = Fixture::new();
+    let path = f.0.join("settings.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let error = write_raced(
+        &path,
+        b"before",
+        b"after",
+        || fs::write(&path, b"their save").unwrap(),
+        Raced::Shared,
+    )
+    .unwrap_err();
+    assert_eq!(error.left, Left::Uncertain, "{error:?}");
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    let kept = f.recovery().join("previous");
+    assert_eq!(fs::read(&kept).unwrap(), b"their save");
+    let real = |path: &Path| display_path(&fs::canonicalize(path).unwrap());
+    assert_eq!(
+        error.why,
+        format!(
+            "the app saved its settings at the same moment, and this change replaced that save. The settings from before the change are kept as {}. If the app shows the right settings after a restart, nothing else is needed; if something is missing, it is in that file",
+            real(&kept)
+        )
+    );
+}
+
+/// What was replaced cannot be read right after the exchange: ours is in
+/// place by then, so the error never says that nothing was changed.
+#[test]
+fn a_file_that_cannot_be_read_after_the_exchange_is_kept_and_named() {
+    #[cfg(unix)]
+    if rustix::process::getuid().is_root() {
+        return; // It reads every file.
+    }
+    let f = Fixture::new();
+    let path = f.0.join("settings.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let mut held = None;
+    let error = write_raced_with(
+        &path,
+        b"before",
+        b"after",
+        || {},
+        || held = Some(unreadable(&f.recovery().join("previous"))),
+        Raced::Shared,
+    )
+    .unwrap_err();
+    drop(held);
+    assert_eq!(error.left, Left::Uncertain, "{error:?}");
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    assert!(error.why.contains("previous. If the app"), "{error:?}");
+    assert!(!error.why.contains("nothing was changed"), "{error:?}");
+}
+
+/// Nobody can open the file until the result is dropped.
+#[cfg(unix)]
+fn unreadable(path: &Path) -> fs::File {
+    use std::os::unix::fs::PermissionsExt;
+    let file = fs::File::open(path).unwrap();
+    file.set_permissions(fs::Permissions::from_mode(0o000))
+        .unwrap();
+    file
+}
+#[cfg(windows)]
+fn unreadable(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    // A scanner may hold a file that has just been written.
+    for _ in 0..100 {
+        match fs::OpenOptions::new().read(true).share_mode(0).open(path) {
+            Ok(file) => return file,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+    panic!("{} stays in use", path.display());
+}
+
+/// A program that reads the replaced file for a moment delays the write and
+/// does not fail it.
+#[cfg(windows)]
+#[test]
+fn a_file_in_use_right_after_the_exchange_is_waited_for() {
+    let f = Fixture::new();
+    let path = f.0.join("settings.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let kept = write_raced_with(
+        &path,
+        b"before",
+        b"after",
+        || {},
+        // It lets go when the first read has been refused, not before.
+        || MARKER_READER.set(Some(unreadable(&f.recovery().join("previous")))),
+        Raced::Shared,
+    )
+    .unwrap();
+    assert!(MARKER_READER.take().is_none(), "no read was refused");
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    assert_eq!(fs::read(kept).unwrap(), b"before");
+}
+
+#[test]
+fn a_shared_file_that_is_missing_is_created_and_never_replaced() {
+    let f = Fixture::new();
+    let path = f.0.join("settings.json");
+    write_shared(&path, b"", b"after").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    let error = write_shared(&path, b"", b"again").unwrap_err();
+    assert_eq!(error.left, Left::Untouched, "{error:?}");
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+}
+
+/// A missing file gets its second name only where the file system has no
+/// exclusive rename, never after a refusal of this file.
+#[cfg(unix)]
+#[test]
+fn a_missing_operation_is_told_from_a_refused_file() {
+    let error = std::io::Error::from_raw_os_error;
+    for code in [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP] {
+        assert!(crate::setup::files::unsupported(&error(code)), "{code}");
+    }
+    for code in [libc::EEXIST, libc::EACCES, libc::EPERM, libc::ENOENT] {
+        assert!(!crate::setup::files::unsupported(&error(code)), "{code}");
+    }
+}
+
+/// What a write says it left behind, for everything that can happen to the
+/// file right after ours was put in place. Only a file that is there and is
+/// not ours proves that the app saved it.
+#[test]
+fn a_write_says_what_it_left_behind() {
+    for existed in [true, false] {
+        for (then, left) in [(Some("their save"), Left::Theirs), (None, Left::Uncertain)] {
+            let f = Fixture::new();
+            let path = f.0.join("settings.json");
+            let before: &[u8] = if existed { b"before" } else { b"" };
+            if existed {
+                crate::board::state::atomic_create(&path, before).unwrap();
+            }
+            let error = write_raced_with(
+                &path,
+                before,
+                b"after",
+                || {},
+                || match then {
+                    Some(text) => fs::write(&path, text).unwrap(),
+                    None => fs::remove_file(&path).unwrap(),
+                },
+                Raced::Shared,
+            )
+            .unwrap_err();
+            assert_eq!(error.left, left, "{existed} {then:?} {error:?}");
+            let newer = error.why.contains("newer content was preserved");
+            assert_eq!(newer, then.is_some(), "{error:?}");
+            assert_eq!(
+                fs::read_to_string(&path).ok().as_deref(),
+                then,
+                "{existed} {error:?}"
+            );
+            // The earlier file is kept, and named, whatever happened.
+            if existed {
+                let recovery = f.recovery();
+                let shown = display_path(&fs::canonicalize(&recovery).unwrap());
+                assert!(error.why.contains(&shown), "{error:?}");
+                assert_eq!(fs::read(recovery.join("previous")).unwrap(), before);
+            }
+        }
+    }
 }

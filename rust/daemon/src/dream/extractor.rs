@@ -2092,6 +2092,17 @@ pub(super) enum Reading {
     Whole,
 }
 
+/// The next step a judge's `error` ends with when its reply was refused
+/// ([`not_whole_next_step`]): the daemon's own sentence, not a part of the
+/// error's text, which can quote the endpoint.
+pub(super) fn refused_next_step(error: &str) -> Option<String> {
+    ["judge_merges", "judge_junk", "judge_slot_pairs"]
+        .into_iter()
+        .map(not_whole_next_step)
+        .find(|step| error.ends_with(step.as_str()))
+        .map(|step| step.trim_start_matches(". ").to_string())
+}
+
 /// A judge reply's content as `judge_request` reads it ([`read_reply`]
 /// under `verdicts`, a reading taken only when the judge's own row parser
 /// `parse` keeps at least one verdict from it without failing; a

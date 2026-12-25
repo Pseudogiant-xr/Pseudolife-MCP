@@ -25,12 +25,15 @@
 //! `mailbox_approval` ("set", "already", "kept-explicit" or "unavailable"),
 //! `mailbox_approval_detail` and `mailbox_backup`, with one line on stderr.
 //! That never changes `status`.
+use crate::cli::entries::json::retry_sharing;
 use crate::setup::codex::{self, Client, Edit, Rpc, SERVER, SetupError, WritePlan};
 use serde_json::{Map, Value, json};
 use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+
+pub(super) use crate::cli::entries::codex::Neutral;
 
 pub(super) const CREDENTIALS_USAGE: &str = "usage: pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin [--installer-token-from FILE]]";
 pub(super) const RUNTIME_USAGE: &str =
@@ -60,50 +63,6 @@ pub(super) fn codex_home() -> Result<PathBuf, SetupError> {
 /// at once; the writer itself refuses content that changed since `before`.
 pub(super) fn write_retrying(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf, String> {
     retry_sharing(|| crate::runtime::registrations::write_config(path, before, after))
-}
-
-pub(super) fn retry_sharing(
-    write: impl Fn() -> Result<PathBuf, String>,
-) -> Result<PathBuf, String> {
-    let mut attempts = 0;
-    loop {
-        match write() {
-            Err(error) if attempts < 40 && held_open(&error) => {
-                attempts += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            other => return other,
-        }
-    }
-}
-
-fn held_open(error: &str) -> bool {
-    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
-    cfg!(windows)
-        && ["(os error 5)", "(os error 32)", "(os error 33)"]
-            .iter()
-            .any(|code| error.contains(code))
-}
-
-/// A private scratch directory used as the app-server's working directory,
-/// so no project configuration layer applies. Removed on drop.
-pub(super) struct Neutral(pub PathBuf);
-impl Neutral {
-    pub fn new(prefix: &str) -> Result<Self, SetupError> {
-        // Resolved first: macOS's temp folder sits below the /var symlink,
-        // which the private-folder check refuses as a redirect.
-        let temp = codex::resolved_path(&std::env::temp_dir())?;
-        let path = temp.join(format!("{prefix}{}", uuid::Uuid::new_v4().simple()));
-        crate::board::state::private_dir(&path).map_err(|_| {
-            SetupError("A private temporary directory could not be created for Codex setup.")
-        })?;
-        Ok(Self(path))
-    }
-}
-impl Drop for Neutral {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 pub(super) fn runtime() -> Option<tokio::runtime::Runtime> {
