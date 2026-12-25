@@ -5396,6 +5396,9 @@ daemon restart forgets them):
   `literal_exempt_confirmed` counts the adds the literal gate let through
   because they named a current list item exactly (only while
   `known_members_window` is above 0), reported the same way.
+  When a run could not store a claim or an event, its own result also has
+  `claims_not_stored`, how many, and `not_stored`, which names the field of
+  each one, and its note's id when it is known.
 
 The record is cleared by the guard that holds the flight, however the pass
 ends, so `running` never outlives the run. The Console's Observatory shows

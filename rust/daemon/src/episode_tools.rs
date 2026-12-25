@@ -82,9 +82,11 @@ where
 
 fn mcp_memory_episode_start<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
     Box::pin(async move {
-        let ready = app.service.ensure_init().await.map_err(internal)?;
         let title = text_arg(call.args, "title").unwrap_or_default();
         let hint = text_arg(call.args, "hint");
+        let texts = [("title", &*title), ("hint", hint.as_deref().unwrap_or(""))];
+        crate::storable::text(&texts)?;
+        let ready = app.service.ensure_init().await.map_err(internal)?;
         let (handle, caller) = (handle_arg(call.args), caller(&call));
         let r2 = ready.clone();
         detached(&ready, async move {
@@ -204,6 +206,7 @@ fn mcp_memory_session_title<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
         if title.is_empty() {
             return Ok(json!({"ok": false, "reason": "empty title"}));
         }
+        crate::storable::text(&[("title", &title)])?;
         let ready = app.service.ensure_init().await.map_err(internal)?;
         let (handle, caller) = (handle_arg(call.args), caller(&call));
         // `_request_principal`: the bearer's principal, None when it names

@@ -1434,6 +1434,8 @@ struct Counts {
     events_inserted: i64,
     events_duplicate: i64,
     events_pass_failed: bool,
+    /// The claims and events that could not be stored: note id and field.
+    not_stored: Vec<Value>,
     carried: BTreeSet<usize>,
     run_seq: i32,
 }
@@ -1620,6 +1622,19 @@ impl Pass<'_> {
         source.filter(|&i| i < self.entries.len())
     }
 
+    /// Counts what the bank cannot store, none of it written yet, and goes on.
+    #[allow(clippy::result_large_err)]
+    fn kept(&mut self, done: Result<(), ToolError>, note: Option<i64>) -> Result<(), ToolError> {
+        match done {
+            Err(ToolError::Refused { code, param, .. }) if code == crate::storable::CODE => {
+                eprintln!("dream claim not stored: note {note:?}, field {param:?}");
+                (self.c.not_stored).push(json!({"entry_id": note, "field": param}));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     /// `_write_event` (`service_dream.py:1830-1888`).
     async fn write_event(&mut self, ev: &Event, src_id: Option<i64>) -> Result<(), ToolError> {
         let desc = py_strip(&ev.description).to_string();
@@ -1643,14 +1658,23 @@ impl Pass<'_> {
         } else {
             ev.actor.clone()
         };
+        let phrase = ev.date_phrase.as_deref().unwrap_or("");
+        crate::storable::text(&[("event", &desc), ("actor", &actor), ("date_phrase", phrase)])?;
+        let fits = crate::storable::fits(self.ready.storage.client(), &actor, "", None).await;
+        fits.map_err(|mut e| {
+            if let ToolError::Refused { param, .. } = &mut e {
+                *param = Some(json!("actor"));
+            }
+            e
+        })?;
         let episode = self
             .note_index(ev.source)
             .and_then(|i| self.entries[i].episode_id.clone());
-        let occurred = if self.batch_has_date {
-            ev.date.clone()
-        } else {
-            None
-        };
+        // PostgreSQL reads no digits but ASCII ones in a date.
+        let occurred = ev
+            .date
+            .clone()
+            .filter(|d| self.batch_has_date && d.is_ascii());
         let (ev_id, inserted) = add_chronicle_event(
             self.ready,
             occurred.as_deref(),
@@ -1960,6 +1984,8 @@ impl Pass<'_> {
         )
         .await;
         let op = claim.op.clone().filter(|o| o == "add" || o == "remove");
+        // The trace lookup and a removal's trace send names no writer checked.
+        crate::storable::slot(self.ready.storage.client(), &ent, &attr, &[]).await?;
         let ent_norm = norm_key(&ent);
         if !known.contains(&ent_norm) && !new_entities.iter().any(|(k, _)| *k == ent_norm) {
             new_entities.push((ent_norm.clone(), ent.clone()));
@@ -2640,12 +2666,15 @@ async fn run_locked(
             match &p.item {
                 Extracted::Event(ev) => {
                     if chronicle_on {
-                        pass.write_event(ev, p.src_id).await?;
+                        let done = pass.write_event(ev, p.src_id).await;
+                        pass.kept(done, p.src_id)?;
                     }
                 }
                 Extracted::Claim(c) => {
-                    pass.claim(c, p.src_id, p.src, &known, &mut new_entities)
-                        .await?;
+                    let done = pass
+                        .claim(c, p.src_id, p.src, &known, &mut new_entities)
+                        .await;
+                    pass.kept(done, p.src_id)?;
                 }
             }
             let is_claim = matches!(p.item, Extracted::Claim(_));
@@ -2673,7 +2702,8 @@ async fn run_locked(
                     None if n == 1 => pass.entries[0].db_id,
                     None => None,
                 };
-                pass.write_event(&ev, ev_src).await?;
+                let done = pass.write_event(&ev, ev_src).await;
+                pass.kept(done, ev_src)?;
             }
         }
         let misses: Vec<Value> = pass
@@ -2820,6 +2850,10 @@ fn rust_only_counts(m: &mut Map<String, Value>, c: &Counts) {
         if n > 0 {
             m.insert(key.into(), json!(n));
         }
+    }
+    if !c.not_stored.is_empty() {
+        m.insert("claims_not_stored".into(), json!(c.not_stored.len()));
+        m.insert("not_stored".into(), json!(c.not_stored));
     }
 }
 

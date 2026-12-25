@@ -36,8 +36,9 @@ PLATFORM = sys.platform
 # (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. With
 # PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
 # instead of skipping, and the run must still report this many passed.
-SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
-SHADOW_DB_TESTS = 24
+SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::storable::db_")
+SHADOW_DB_TESTS = 35
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -215,6 +216,15 @@ BANK_IDENTITY_CHECKS = (
     "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
     "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
     "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
+    # Text PostgreSQL cannot store: what the routes answer and a dream counts.
+    "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
+    "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",
+    "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
+    "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
+    "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
+    "dream::run::preimage_tests::storable_claims::a_restating_claim_is_checked_like_any_other",
+    "dream::run::preimage_tests::storable_claims::a_lesson_that_cannot_be_stored_leaves_the_others",
+    "dream::run::preimage_tests::storable_claims::a_refused_promotion_is_answered_as_no_promotion",
 )
 
 

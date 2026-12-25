@@ -497,7 +497,8 @@ fn continued_context(
 /// `_episode_advertisement`: register the session (its episode, the
 /// `client_sessions` row with the policy variant served, the active-session
 /// pointer) and return the episode-handle line, with the session's root
-/// episode id; empty and None on any failure. The handle names the root
+/// episode id; empty and None on any failure, but for an id that cannot be
+/// stored, where the line says why there is no handle. The handle names the root
 /// also while a sub-episode is open: `WriteState::resolve_handle` reads
 /// only roots, so a sub-episode's id would name nothing (#2437).
 async fn episode_advertisement(
@@ -507,6 +508,10 @@ async fn episode_advertisement(
     principal: Option<&str>,
     project: Option<String>,
 ) -> (String, Option<String>) {
+    if let Err(refused) = crate::storable::text(&[("the session id", session_id)]) {
+        let why = refused.advice;
+        return (format!("This session has no episode handle: {why}"), None);
+    }
     let variant = memory_policy_variant(&app.service.config.memory_policy, Some(session_id));
     let (r2, id, principal) = (
         ready.clone(),
@@ -698,12 +703,14 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         // call never stores a project.
         let project = crate::briefing::stored_project(q.project.filter(|_| authorized));
         let (ad, root) = episode_advertisement(app, ready, id, q.principal, project).await;
+        has_handle = root.is_some();
         if let Some(root) = root.filter(|_| authorized && is_continued(q.source)) {
             handoff = Some(handoff_state(ready, id, root).await);
         }
         if !ad.is_empty() {
             prefix.push(ad);
-            has_handle = true;
+        }
+        if has_handle {
             let variant = memory_policy_variant(&app.service.config.memory_policy, Some(id));
             eprintln!("memory-policy variant {variant} for a registered session");
         }

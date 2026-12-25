@@ -507,3 +507,6 @@ mod forget_sources;
 
 #[path = "rollback_recorded_tests.rs"]
 mod rollback_recorded;
+
+#[path = "storable_claim_tests.rs"]
+mod storable_claims;
