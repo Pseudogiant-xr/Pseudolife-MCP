@@ -3,6 +3,7 @@
 //! that write down each token they are sent, and a stand-in Docker. The two
 //! banks show the same fingerprint, as a restored copy of a bank does.
 mod common;
+mod native_binary_fixture;
 
 use common::cli::cleared_command;
 use serde_json::{Value, json};
@@ -283,7 +284,11 @@ impl Home {
         let fast = flate2::Compression::fast();
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), fast));
         // Whole, and not with the holes that a linker leaves.
-        let client = fs::read(env!("CARGO_BIN_EXE_pseudolife-stdio")).unwrap();
+        let client = native_binary_fixture::installable(
+            Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")),
+            &folder,
+        );
+        let client = fs::read(client).unwrap();
         let mut header = tar::Header::new_gnu();
         header.set_size(client.len() as u64);
         header.set_mode(0o755);
