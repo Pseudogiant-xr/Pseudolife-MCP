@@ -101,7 +101,7 @@ def test_the_library_is_functions_and_tables():
 
 def test_the_library_and_its_tests_take_in_files_of_their_folder_only(tmp_path):
     folders = [str(path) for path in LIBRARY.rglob("*.rs") if MODULE_FOLDER.search(path.read_text(encoding="utf-8"))]
-    assert folders == [], "give each module inside the braces its own file path instead of a folder"
+    assert folders == [], "give the module a file of its own (mod name;) instead of a body with a folder"
     files = taken_in(LIBRARY.rglob("*.rs"))
     # Also the files beside src/, which tests, examples and a helper module are.
     assert (LIBRARY / "native_provision_tests.rs").resolve() in files
