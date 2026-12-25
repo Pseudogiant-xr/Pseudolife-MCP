@@ -7,17 +7,20 @@
 //!
 //! - letter case and canonically equivalent code points (NFC, not NFKC: `x²`
 //!   is not `x2`);
-//! - quotation marks around words, when they come in pairs. An unpaired mark
-//!   counts, since it can be a unit or a prime (`5'`, `5"`, `A'`);
+//! - quotation marks around words, when the marks of that form pair up. When
+//!   one is left over all of that form count, since one of them is a unit, a
+//!   prime or an apostrophe and which is a guess (`5'`, `A'`, `'the users'
+//!   log'`). A mark inside a word is an apostrophe and always counts;
 //! - which one separator joins two words: white space or one of `- _ / . :`,
 //!   alone or with white space around it.
 //!
 //! Everything else counts: each letter and digit of each script, each other
 //! sign, the order, and where a word ends (`dev server` is not `devserver`).
 //! So does a separator that can carry a meaning: any between two digits
-//! (`1.2`, `1-2`, `1 2` and `12` are four names), one at either end of the
-//! name (`.NET`, `A-`), one set on the front of a word (`-5`), a `-` set on
-//! the back of one, and several in a row.
+//! (`1.2`, `1-2`, `1 2` and `12` are four names), one beside a character that
+//! is no letter or digit (`(3,-1)`, `$5-$10`), one at either end of the name
+//! (`.NET`, `A-`), one set on the front of a word (`-5`), a `-` set on the
+//! back of one, and several in a row.
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -42,24 +45,32 @@ fn quote(c: char) -> Option<char> {
 }
 
 /// The name's characters, None where a mark of a quoting pair stood. A mark
-/// after a letter or digit closes the latest open one of its form; any other
-/// opens one when something follows it.
+/// between two letters or digits is part of the word. One after a letter or
+/// digit closes the latest open one of its form; any other opens one when
+/// something follows it. A form with a mark left over loses none.
 fn unquote(name: &str) -> Vec<Option<char>> {
     let chars: Vec<char> = name.chars().map(|c| quote(c).unwrap_or(c)).collect();
     let mut out: Vec<Option<char>> = chars.iter().copied().map(Some).collect();
-    let mut open: Vec<usize> = Vec::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if quote(c).is_none() {
-            continue;
+    for form in ['\'', '"', '`'] {
+        let (mut open, mut pairs, mut left_over) = (Vec::new(), Vec::new(), false);
+        for i in (0..chars.len()).filter(|&i| chars[i] == form) {
+            let after_word = i > 0 && chars[i - 1].is_alphanumeric();
+            let next = chars.get(i + 1);
+            if after_word && next.is_some_and(|n| n.is_alphanumeric()) {
+                continue;
+            }
+            if !after_word && next.is_some_and(|&n| !is_space(n)) {
+                open.push(i);
+            } else if let Some(at) = open.pop() {
+                pairs.extend([at, i]);
+            } else {
+                left_over = true;
+            }
         }
-        let after_word = i > 0 && chars[i - 1].is_alphanumeric();
-        let before_text = chars.get(i + 1).is_some_and(|&n| !is_space(n));
-        if !after_word && before_text {
-            open.push(i);
-        } else if let Some(at) = open.iter().rposition(|&o| chars[o] == c) {
-            out[open[at]] = None;
-            out[i] = None;
-            open.truncate(at);
+        if !left_over && open.is_empty() {
+            for i in pairs {
+                out[i] = None;
+            }
         }
     }
     out
@@ -100,9 +111,11 @@ pub(crate) fn key(name: &str) -> String {
             continue;
         };
         let between_digits = before.is_numeric() && after.is_some_and(char::is_numeric);
+        let between_words = before.is_alphanumeric() && after.is_some_and(char::is_alphanumeric);
         let signs: Vec<char> = run.chars().filter(|&c| c != ' ').collect();
         let plain = match signs[..] {
             [] => true,
+            _ if !between_words => false,
             [_] if !run.contains(' ') => true,
             [sign] => run.ends_with(' ') && (run.starts_with(' ') || sign != '-'),
             _ => false,
@@ -136,7 +149,9 @@ mod tests {
             ],
             &["Dr. Smith", "dr smith"],
             &["the 'PR 12' merge", "the PR 12 merge"],
-            &["\"it's here\"", "it\u{2019}s here"],
+            &["\"it's here\"", "it\u{2019}s here", "'it's here'"],
+            &["'O'Connor'", "O'Connor", "o\u{2019}connor"],
+            &["'one' and 'two'", "one and two"],
             // Composed and decomposed.
             &["M\u{fc}ller GmbH", "mu\u{308}ller-gmbh"],
             &["\u{212a}elvin", "kelvin"],
@@ -179,6 +194,11 @@ mod tests {
             &["\u{661}.\u{662}", "\u{661}\u{662}", "\u{661} \u{662}"],
             // Compatibility forms are other signs.
             &["x2", "x\u{b2}", "x\u{2082}", "\u{ff58}2"],
+            // A separator beside another sign.
+            &["site (33,-151)", "site (33, 151)", "site (33,151)"],
+            &["offset =-5", "offset = 5", "offset =5"],
+            &["fee $5-$10", "fee $5/$10", "fee $5 $10"],
+            &["issues #12-#15", "issues #12 #15"],
             // Separators at an end, or set on one word.
             &["NET", ".NET", "NET.", "-NET", "/net"],
             &["A", "A-", "A+"],
@@ -187,6 +207,19 @@ mod tests {
             &["cable 5", "cable 5'", "cable 5\"", "'cable 5'\""],
             &["A", "A'", "A''"],
             &["dont", "don't", "don t"],
+            &["'O'Connor'", "O Connor'", "O Connor", "'O Connor"],
+            &[
+                "'the users' log'",
+                "the users' log",
+                "the users log'",
+                "the users log",
+            ],
+            &[
+                "'6' x 4' board'",
+                "6 x 4' board'",
+                "6' x 4 board",
+                "6 x 4 board",
+            ],
         ] {
             for (n, a) in group.iter().enumerate() {
                 for b in &group[n + 1..] {

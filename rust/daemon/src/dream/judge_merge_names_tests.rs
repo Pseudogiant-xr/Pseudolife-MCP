@@ -109,6 +109,11 @@ async fn names_that_differ_stay_two_entities_and_are_queued_once() {
             want.extend(ids[n + 1..].iter().map(|&b| pair(a, b)));
         }
     }
+    // A version conflict: filing refuses the pair, whoever proposes it.
+    for name in ["Service 1.2", "Service 2.1"] {
+        let id = linked(c, name).await;
+        all.push((name, id, neighbours(c, id).await));
+    }
     let dry = crate::dream::deep::deep_dream(&app.service, &ready, false, false)
         .await
         .unwrap();
@@ -143,7 +148,8 @@ async fn names_that_differ_stay_two_entities_and_are_queued_once() {
 
 /// A pair somebody told apart is never folded, whichever way it was said: a
 /// dismissal, a rejected proposal alone, a dismissal of a name the entity
-/// absorbed, or one between two spellings a third would join. The last two
+/// absorbed, a rejection of such a name that only the decision log still
+/// holds, or one between two spellings a third would join. The last three
 /// say nothing of the pair itself, so it waits in the queue.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
@@ -162,6 +168,9 @@ async fn a_pair_told_apart_is_never_merged_by_itself() {
         "Lark desk",
         "'Lark desk'",
         "Nuthatch bureau",
+        "Siskin note",
+        "'Siskin note'",
+        "\"Siskin note\"",
         "Plover log",
         "'Plover log'",
         "\"Plover log\"",
@@ -182,18 +191,47 @@ async fn a_pair_told_apart_is_never_merged_by_itself() {
         .await;
         assert_eq!(out["new"], json!(true), "{a} / {b}: {out}");
     }
-    // The absorbed name keeps its dismissal.
-    assert!(
-        graph::merge_entity(
-            c,
-            ids["Nuthatch bureau"],
-            ids["Lark desk"],
-            graph::MergeCause::unproposed("fixture", "human", graph::Guards::NONE),
-        )
-        .await
-        .unwrap()
-    );
-    ids.remove("Nuthatch bureau");
+    // A rejection from before rejections wrote a dismissal; the fold below
+    // takes its proposal along.
+    let old = entity_prop(
+        c,
+        "merge",
+        ids["Siskin note"],
+        Some(ids["'Siskin note'"]),
+        false,
+    )
+    .await;
+    sql_exec(
+        c,
+        "UPDATE entity_proposals SET status = 'rejected' WHERE id = $1",
+        &[&old],
+    )
+    .await;
+    sql_exec(
+        c,
+        "INSERT INTO merge_decisions (proposal_id, entity_display, into_display, status, \
+         decided_by, decided_at) VALUES ($1, $2, $3, 'rejected', 'agent', 1)",
+        &[&old, &"Siskin note", &"'Siskin note'"],
+    )
+    .await;
+    // The absorbed names keep what was said of them.
+    for (from, into) in [
+        ("Nuthatch bureau", "Lark desk"),
+        ("Siskin note", "\"Siskin note\""),
+    ] {
+        assert!(
+            graph::merge_entity(
+                c,
+                ids[from],
+                ids[into],
+                graph::MergeCause::unproposed("fixture", "human", graph::Guards::NONE),
+            )
+            .await
+            .unwrap()
+        );
+        ids.remove(from);
+    }
+    assert!(!entity_rows(c).await.contains_key(&old));
     // A rejection from before rejections wrote a dismissal.
     let old = entity_prop(
         c,
@@ -221,10 +259,22 @@ async fn a_pair_told_apart_is_never_merged_by_itself() {
             queued(c).await.into_keys().collect::<BTreeSet<_>>(),
             BTreeSet::from([
                 pair(ids["Lark desk"], ids["'Lark desk'"]),
+                pair(ids["'Siskin note'"], ids["\"Siskin note\""]),
                 pair(plover, ids["'Plover log'"]),
                 pair(plover, ids["\"Plover log\""]),
             ]),
             "{pass}: only the undecided pairs wait"
+        );
+        assert_eq!(
+            sql_one(
+                c,
+                "SELECT count(*) FROM entity_proposals WHERE status = 'pending' \
+                 AND reason LIKE 'same-words: one name in two spellings,%'",
+                &[],
+            )
+            .await,
+            4,
+            "{pass}: each says why it waits"
         );
     }
 }
@@ -258,7 +308,7 @@ async fn two_spellings_of_one_name_merge_and_their_links_join() {
 }
 
 /// An entity with an open junk proposal that another one is folded into
-/// keeps what it received, a fact or links.
+/// keeps what it received, a fact or links, in that pass and the next.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_entity_just_merged_into_is_not_deleted_as_junk() {
@@ -290,12 +340,16 @@ async fn an_entity_just_merged_into_is_not_deleted_as_junk() {
     let mut links = neighbours(c, once).await;
     links.extend(neighbours(c, twice).await);
     assert_eq!(links.len(), 2);
-
-    let out = apply(&app).await;
-    assert_eq!(out["merged"], json!(2), "{out:?}");
-    assert_eq!(out["junk_deleted"], json!(0), "{out:?}");
-    for id in [bare, once] {
-        assert!(entity_exists(c, id).await, "the survivor {id} was deleted");
+    for (pass, merged) in [("first", 2), ("second", 0)] {
+        let out = apply(&app).await;
+        assert_eq!(out["merged"], json!(merged), "{pass}: {out:?}");
+        assert_eq!(out["junk_deleted"], json!(0), "{pass}: {out:?}");
+        for id in [bare, once] {
+            assert!(
+                entity_exists(c, id).await,
+                "{pass}: the survivor {id} was deleted"
+            );
+        }
     }
     assert_eq!(neighbours(c, once).await, links);
     assert_eq!(
@@ -311,6 +365,32 @@ async fn an_entity_just_merged_into_is_not_deleted_as_junk() {
     assert!(open.iter().all(|id| rows[id]["status"] == "pending"));
 }
 
+/// The pass that folds one entity into another spares the survivor also when
+/// the fold leaves no alias to tell by, because a third entity owns it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_survivor_without_an_alias_is_spared_in_its_pass() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let kept = entity(c, "Avocet stray token").await;
+    let folded = entity(c, "'Avocet stray token'").await;
+    fact(c, "'Avocet stray token'", Some(folded), "colour").await;
+    let third = linked(c, "Linnet copse").await;
+    sql_exec(
+        c,
+        "INSERT INTO entity_aliases (alias, entity_id) \
+         SELECT canonical, $2 FROM entities WHERE id = $1",
+        &[&folded, &third],
+    )
+    .await;
+    entity_prop(c, "junk", kept, None, false).await;
+    let out = apply(&app).await;
+    assert_eq!(out["merged"], json!(1), "{out:?}");
+    assert_eq!(out["junk_deleted"], json!(0), "{out:?}");
+    assert!(entity_exists(c, kept).await);
+}
+
 /// A junk delete reads links and facts again in its own transaction: what
 /// gained some since the pass read the bank stays, the rest goes.
 #[tokio::test]
@@ -324,14 +404,16 @@ async fn a_junk_delete_counts_links_and_facts_again() {
     let gained_link = entity(c, "Turnstone stray token").await;
     let gained_facts = entity(c, "Whimbrel stray token").await;
     let named_facts = entity(c, "Godwit stray token").await;
+    let gained_name = entity(c, "Ruff stray token").await;
     let last = entity(c, "Redshank stray token").await;
-    sql_exec(
-        c,
-        "INSERT INTO entity_aliases (alias, entity_id) VALUES ('godwit-old-token', $1)",
-        &[&named_facts],
-    )
-    .await;
-    for id in [gone, gained_link, gained_facts, named_facts, last] {
+    for id in [
+        gone,
+        gained_link,
+        gained_facts,
+        named_facts,
+        gained_name,
+        last,
+    ] {
         entity_prop(c, "junk", id, None, false).await;
     }
     // The first delete's record is where the others gain their evidence.
@@ -350,13 +432,15 @@ async fn a_junk_delete_counts_links_and_facts_again() {
              IF NEW.entity_display = 'Sanderling stray token' THEN \
              INSERT INTO edges (src_id, relation, dst_id, confidence, origin, asserted_at) \
              VALUES ({gained_link}, 'uses', {hub}, 0.8, 'action', 1); \
+             INSERT INTO entity_aliases (alias, entity_id) \
+             VALUES ('ruff-old-token', {gained_name}); \
              {}{}{}{} END IF; RETURN NEW; END $$; \
              CREATE TRIGGER fixture_gain AFTER INSERT ON merge_decisions \
              FOR EACH ROW EXECUTE FUNCTION fixture_gain()",
             insert("Whimbrel stray token", &id, "colour"),
             insert("Whimbrel stray token", &id, "size"),
-            insert("Godwit old token", "NULL", "colour"),
-            insert("Godwit old token", "NULL", "size"),
+            insert("Godwit stray token", "NULL", "colour"),
+            insert("godwit_stray_token", "NULL", "size"),
         ),
     )
     .await;
@@ -367,7 +451,8 @@ async fn a_junk_delete_counts_links_and_facts_again() {
     for (what, id) in [
         ("a link", gained_link),
         ("facts", gained_facts),
-        ("facts on a former name", named_facts),
+        ("facts on its name alone", named_facts),
+        ("a former name", gained_name),
     ] {
         assert!(entity_exists(c, id).await, "deleted after it gained {what}");
     }

@@ -42,9 +42,6 @@ const DEEP_RESPONSE_BUDGET: usize = 250_000;
 /// `_LOW_DIFFERENTIAL_SHARE`, `_SNIPPET_SCAN_CAP` (`service_dream.py`).
 const LOW_DIFFERENTIAL_SHARE: f64 = 0.5;
 const SNIPPET_SCAN_CAP: usize = 12;
-/// Why a pair of [`gc::Duplicates::unsure`] is in the review queue.
-const SAME_WORDS_REASON: &str =
-    "same-words: the names differ in a sign, a letter or the word order";
 /// `service._JUNK_KEEP_PREFIX`.
 const JUNK_KEEP_PREFIX: &str = "junk:";
 /// The five graph tables the apply mutates (`dump_graph_tables`).
@@ -91,10 +88,15 @@ struct Loaded {
     /// The pairs of rejected merge proposals. A rejection has not always
     /// written a dismissed pair.
     rejected: HashSet<(i64, i64)>,
+    /// The normalized names, sorted, of every merge rejection on record. It
+    /// outlives the proposal, which goes with either entity.
+    rejected_names: HashSet<(String, String)>,
     pending_links: HashSet<(i64, i64)>,
     lesson_refs: HashSet<i64>,
     fact_counts: HashMap<i64, i64>,
     fact_texts: Vec<(String, i64)>,
+    /// The newest fact when `fact_texts` was read.
+    max_fact_id: i64,
 }
 
 async fn pending_entity_proposals(c: &Client) -> anyhow::Result<Vec<EntityProposal>> {
@@ -298,6 +300,20 @@ async fn load(c: &Client) -> anyhow::Result<Loaded> {
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
+    let rejected_names = c
+        .query(
+            "SELECT DISTINCT entity_display, into_display FROM merge_decisions \
+             WHERE status = 'rejected' AND entity_display IS NOT NULL \
+             AND into_display IS NOT NULL",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|r| {
+            let (a, b) = (norm_name(r.get(0)), norm_name(r.get(1)));
+            if a <= b { (a, b) } else { (b, a) }
+        })
+        .collect();
     // `pending_proposals` (3431-3455): the pairs.
     let pending_links = c
         .query(
@@ -315,6 +331,11 @@ async fn load(c: &Client) -> anyhow::Result<Loaded> {
         .collect();
     let lesson_refs = lesson_entity_ids(c).await?;
     let fact_counts = entity_fact_counts(c).await?;
+    // Before the counts, so a fact written between them counts twice.
+    let max_fact_id = c
+        .query_one("SELECT coalesce(max(id), 0)::bigint FROM facts", &[])
+        .await?
+        .get(0);
     // `current_fact_counts_by_entity_text` (4249-4260): `str(entity)`.
     let fact_texts = c
         .query(
@@ -340,10 +361,12 @@ async fn load(c: &Client) -> anyhow::Result<Loaded> {
         prop_keys,
         pending_props,
         rejected,
+        rejected_names,
         pending_links,
         lesson_refs,
         fact_counts,
         fact_texts,
+        max_fact_id,
     })
 }
 
@@ -418,11 +441,12 @@ pub(crate) fn store_dismissed(
 }
 
 /// Whether somebody told two entities apart: a rejected merge proposal or a
-/// dismissed pair on the two, or a dismissed pair on names they went by (a
-/// display, or the name of something folded into one).
+/// dismissed pair on the two, or a dismissed pair or a rejection on record
+/// between names they went by (a display, or the name of something folded
+/// into one).
 fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
     let mut names: HashMap<i64, Vec<String>> = HashMap::new();
-    if !ld.dismissed.is_empty() {
+    if !(ld.dismissed.is_empty() && ld.rejected_names.is_empty()) {
         for e in &ld.entities {
             let own = names.entry(e.id).or_default();
             own.extend([e.canonical.clone(), norm_name(&e.display)]);
@@ -435,19 +459,23 @@ fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
             names.get(&a).unwrap_or(&none),
             names.get(&b).unwrap_or(&none),
         );
-        let dismissed = |x: &String, y: &String| {
+        let sorted = |x: &String, y: &String| {
             let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
-            ld.dismissed.contains(&(lo.clone(), hi.clone()))
+            (lo.clone(), hi.clone())
+        };
+        let on_record = |x: &String, y: &String| {
+            let names = sorted(x, y);
+            ld.dismissed.contains(&names) || ld.rejected_names.contains(&names)
         };
         // The canonical name is the first.
         if ld.rejected.contains(&(a.min(b), a.max(b)))
             || xs
                 .first()
                 .zip(ys.first())
-                .is_some_and(|(x, y)| dismissed(x, y))
+                .is_some_and(|(x, y)| ld.dismissed.contains(&sorted(x, y)))
         {
             gc::Apart::Pair
-        } else if xs.iter().any(|x| ys.iter().any(|y| dismissed(x, y))) {
+        } else if xs.iter().any(|x| ys.iter().any(|y| on_record(x, y))) {
             gc::Apart::FormerName
         } else {
             gc::Apart::No
@@ -1341,8 +1369,8 @@ struct Plan {
     violations: Vec<GEdge>,
     /// The pairs an apply folds under `auto_apply_safe`.
     merges: Vec<(i64, i64)>,
-    /// The pairs it files for review instead.
-    same_words: Vec<(i64, i64)>,
+    /// The pairs it files for review instead, each with why.
+    same_words: Vec<((i64, i64), &'static str)>,
     junk: Vec<gc::Junk>,
     junk_owned: HashSet<i64>,
     entry_tokens: Vec<(i64, BTreeSet<String>)>,
@@ -1565,53 +1593,55 @@ fn plan(
     })
 }
 
-/// Whether a junk delete still finds nothing on the entity: at most
-/// `max_degree` live links and at most one current fact, on its id or on any
-/// name it goes by, counted in the deleting transaction. `names` are the
-/// normalized names besides its aliases.
-async fn still_junk(
-    c: &Client,
+/// What a junk delete checks again in its own transaction.
+struct Recount<'a> {
     id: i64,
-    names: [String; 2],
     max_degree: i64,
-) -> Result<bool, ToolError> {
-    let counts = c
-        .query_one(
-            "SELECT (SELECT count(*) FROM edges WHERE src_id = $1 AND superseded_at IS NULL) \
-                  + (SELECT count(*) FROM edges WHERE dst_id = $1 AND superseded_at IS NULL), \
-                    (SELECT count(*) FROM facts WHERE entity_id = $1 AND status = 'current')",
-            &[&id],
-        )
-        .await
-        .map_err(internal)?;
-    if counts.get::<_, i64>(0) > max_degree || counts.get::<_, i64>(1) > 1 {
-        return Ok(false);
-    }
-    let mut by_name: HashMap<String, i64> = names.into_iter().map(|n| (n, 0)).collect();
-    for r in c
-        .query(
-            "SELECT alias FROM entity_aliases WHERE entity_id = $1",
-            &[&id],
-        )
-        .await
-        .map_err(internal)?
-    {
-        by_name.insert(norm_name(r.get(0)), 0);
-    }
-    by_name.remove("");
-    for r in c
-        .query(
-            "SELECT entity, count(*) FROM facts WHERE status = 'current' GROUP BY entity",
-            &[],
-        )
-        .await
-        .map_err(internal)?
-    {
-        if let Some(n) = by_name.get_mut(&norm_name(r.get(0))) {
-            *n += r.get::<_, i64>(1);
+    /// The entity's display and canonical name, normalized.
+    names: [String; 2],
+    /// The current facts by normalized name when the pass read the bank, and
+    /// the newest fact then. Reading every fact again for each delete would
+    /// hold the writer lock for the whole bank each time; only what is newer
+    /// is read.
+    facts_by_norm: &'a HashMap<String, i64>,
+    max_fact_id: i64,
+}
+
+impl Recount<'_> {
+    /// Whether the entity still holds next to nothing: at most `max_degree`
+    /// live links and one current fact, linked to it or on its name, and no
+    /// alias. An alias is what a fold leaves of the entity it took in, so
+    /// what this one holds may be the other's.
+    async fn still_junk(&self, c: &Client) -> Result<bool, ToolError> {
+        let row = c
+            .query_one(
+                "SELECT (SELECT count(*) FROM edges WHERE src_id = $1 AND superseded_at IS NULL) \
+                      + (SELECT count(*) FROM edges WHERE dst_id = $1 AND superseded_at IS NULL), \
+                        (SELECT count(*) FROM facts WHERE entity_id = $1 AND status = 'current'), \
+                        EXISTS (SELECT 1 FROM entity_aliases WHERE entity_id = $1)",
+                &[&self.id],
+            )
+            .await
+            .map_err(internal)?;
+        let (links, facts, alias): (i64, i64, bool) = (row.get(0), row.get(1), row.get(2));
+        if links > self.max_degree || facts > 1 || alias {
+            return Ok(false);
         }
+        let newer: Vec<String> = c
+            .query(
+                "SELECT entity FROM facts WHERE id > $1 AND status = 'current'",
+                &[&self.max_fact_id],
+            )
+            .await
+            .map_err(internal)?
+            .iter()
+            .map(|r| norm_name(r.get(0)))
+            .collect();
+        Ok(self.names.iter().all(|name| {
+            let before = self.facts_by_norm.get(name).copied().unwrap_or(0);
+            before + newer.iter().filter(|n| *n == name).count() as i64 <= 1
+        }))
     }
-    Ok(by_name.values().all(|&n| n <= 1))
 }
 
 /// `service_dream.deep_dream` (3355-3675), unbounded. The writer lock is
@@ -1715,10 +1745,10 @@ pub(crate) async fn deep_dream(
                        "reason": m.reason, "already_proposed": ld.prop_keys.contains(&key)})
             })
             .collect();
-        would_merge_propose.extend(same_words.iter().map(|&(f, t)| {
+        would_merge_propose.extend(same_words.iter().map(|&((f, t), reason)| {
             let key = PropKey::Merge(f.min(t), f.max(t));
             json!({"from": name(f), "into": name(t), "similarity": 1.0,
-                   "reason": SAME_WORDS_REASON, "already_proposed": ld.prop_keys.contains(&key)})
+                   "reason": reason, "already_proposed": ld.prop_keys.contains(&key)})
         }));
         let would_junk: Vec<Value> = junk
             .iter()
@@ -1768,8 +1798,9 @@ pub(crate) async fn deep_dream(
     let (mut junk_deleted, mut scoped, mut analyzer_filed, mut orphans_deleted) = (0, 0, 0, 0);
     // Entities removed by this apply: later steps must not reference them.
     let mut dropped: HashSet<i64> = HashSet::new();
-    // Entities another was folded into: the counts read at the start say
-    // nothing about what they hold now, so no junk rule acts on them.
+    // Entities another was folded into. `still_junk` spares them in this
+    // pass and later ones by the alias the fold writes; this covers the fold
+    // that writes none, because a third entity already owns that alias.
     let mut survivors: HashSet<i64> = HashSet::new();
     if !crate::mutants::active("mcp-dream-deep-no-rescore") {
         for &(eid, conf) in &rescore {
@@ -1885,12 +1916,18 @@ pub(crate) async fn deep_dream(
         } else {
             degree.max(cfg.junk_max_degree)
         };
-        let names = [nd, canon_by_id.get(&eid).copied().unwrap_or("").to_string()];
+        let recount = Recount {
+            id: eid,
+            max_degree,
+            names: [nd, canon_by_id.get(&eid).copied().unwrap_or("").to_string()],
+            facts_by_norm: &facts_by_norm,
+            max_fact_id: ld.max_fact_id,
+        };
         // The delete and its record together: the record is the tombstone
         // read above, and the delete takes the proposal with it, so nothing
         // could write the record later.
         let deleted = actions::in_txn(client, |c| async move {
-            if !still_junk(c, eid, names, max_degree).await? {
+            if !recount.still_junk(c).await? {
                 return Ok(false);
             }
             let votes = actions::entity_proposal_votes_body(c, pid).await?;
@@ -1940,8 +1977,9 @@ pub(crate) async fn deep_dream(
             merge_proposed += 1;
         }
     }
-    for &(frm, into) in &same_words {
-        if dropped.contains(&frm) || dropped.contains(&into) {
+    for &((frm, into), reason) in &same_words {
+        let key = PropKey::Merge(frm.min(into), frm.max(into));
+        if dropped.contains(&frm) || dropped.contains(&into) || ld.prop_keys.contains(&key) {
             continue;
         }
         if super::relations::insert_entity_proposal_row(
@@ -1950,7 +1988,7 @@ pub(crate) async fn deep_dream(
             frm,
             Some(into),
             Some(1.0),
-            Some(SAME_WORDS_REASON),
+            Some(reason),
             crate::episodes::now(),
         )
         .await?

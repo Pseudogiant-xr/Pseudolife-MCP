@@ -193,6 +193,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::names::a_pair_told_apart_is_never_merged_by_itself",
     "dream::judge::merge_queue_tests::names::two_spellings_of_one_name_merge_and_their_links_join",
     "dream::judge::merge_queue_tests::names::an_entity_just_merged_into_is_not_deleted_as_junk",
+    "dream::judge::merge_queue_tests::names::a_survivor_without_an_alias_is_spared_in_its_pass",
     "dream::judge::merge_queue_tests::names::a_junk_delete_counts_links_and_facts_again",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.

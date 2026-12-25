@@ -219,16 +219,22 @@ pub(crate) fn exact_duplicate_pairs(
 pub(crate) struct Duplicates {
     /// One name in two spellings: folded without a verdict.
     pub same: Vec<(i64, i64)>,
-    /// The same words under different names: for the review queue.
-    pub unsure: Vec<(i64, i64)>,
+    /// The rest, for the review queue, each with why it is there.
+    pub unsure: Vec<((i64, i64), &'static str)>,
 }
+
+/// The same words under different names.
+const DIFFERENT_NAMES: &str = "same-words: the names differ in a sign, a letter or the word order";
+/// One name, kept from folding by a verdict on it.
+const HELD_NAME: &str = "same-words: one name in two spellings, but somebody told two spellings \
+     of it, or names these two went by, apart; accepting may join them";
 
 /// Whether somebody said two entities are not one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Apart {
     No,
-    /// Of a name one of them went by before it absorbed the other name's
-    /// owner, not of this pair: worth asking again, never folded unasked.
+    /// Of names the two went by, or in a verdict that may have been taken
+    /// back since: worth asking again, never folded unasked.
     FormerName,
     /// Of this pair: settled.
     Pair,
@@ -237,7 +243,9 @@ pub(crate) enum Apart {
 /// Which `pairs` may fold with nobody asked: those whose displays are the
 /// same name (`same_name::key`). A settled pair is in neither list. No
 /// spelling of a name folds while any two of them are told apart, since
-/// folding both into a third would join them; those pairs are unsure.
+/// folding both into a third would join them; those pairs are unsure. A pair
+/// of different names that filing refuses for every filer (`merge_veto`, a
+/// variant conflict: `1.2` and `2.1`) is in neither list.
 pub(crate) fn split_duplicates(
     entities: &[Entity],
     pairs: Vec<(i64, i64)>,
@@ -258,11 +266,25 @@ pub(crate) fn split_duplicates(
         .filter(|((a, b), apart)| *apart != Apart::No && keys[a] == keys[b])
         .map(|((a, _), _)| &keys[a])
         .collect();
-    let (same, unsure) = judged
+    let disp: HashMap<i64, &str> = entities
         .iter()
-        .filter(|(_, apart)| *apart != Apart::Pair)
-        .map(|(p, _)| *p)
-        .partition(|(a, b)| keys[a] == keys[b] && !held.contains(&keys[a]));
+        .map(|e| (e.id, e.display.as_str()))
+        .collect();
+    let (mut same, mut unsure) = (Vec::new(), Vec::new());
+    for &((a, b), apart) in &judged {
+        if apart == Apart::Pair {
+            continue;
+        }
+        if keys[&a] != keys[&b] {
+            if crate::graph_review_tools::actions::merge_refusal(disp[&a], disp[&b]).is_none() {
+                unsure.push(((a, b), DIFFERENT_NAMES));
+            }
+        } else if held.contains(&keys[&a]) {
+            unsure.push(((a, b), HELD_NAME));
+        } else {
+            same.push((a, b));
+        }
+    }
     Duplicates { same, unsure }
 }
 

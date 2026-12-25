@@ -235,13 +235,14 @@ Apply then re-scores agent edges and — **unless you have set
 `memory.deep_dream.auto_apply_safe: false`, it defaults to `true`, so this
 happens automatically and unreviewed** — supersedes violating edges and merges
 exact-duplicate entities. An exact duplicate is one name in two spellings:
-letter case, quotation marks around words and which single separator joins
+letter case, paired quotation marks around words and which single separator joins
 two words (white space or one of `- _ / . :`) make no difference; every other
 sign, every letter of every script, the word order and a separator between
 two digits do (`rust/daemon/src/same_name.rs` has the whole rule). Names with
 the same words that differ in one of these go to the review queue with the
-reason `same-words`, for you to judge in step 3b. A pair dismissed or
-rejected before is never merged here. The two halves are NOT equally
+reason `same-words`, for you to judge in step 3b, unless a merge veto refuses
+the pair (two different versions, for example). A pair dismissed or rejected
+before is never merged here. The two halves are NOT equally
 reversible:
 
 - **Supersession is reversible.** It is an `UPDATE edges SET superseded_at`
@@ -327,9 +328,10 @@ On `apply=true`, a pending junk proposal whose entity carries **no edges
 and at most the one fact slot it was minted from** is auto-deleted
 (`junk_deleted` in the result, recorded as a `dream-auto` decision in
 `merge_decisions`). Links and facts are counted again in the deleting
-transaction, and an entity another one was merged into in the same pass is
-left for the next. The entity re-mints when it is mentioned again; what it
-held comes back only from a backup. Accepting a junk proposal also writes a
+transaction, and an entity with an alias is left for you, because an alias is
+what a merge leaves of the entity it took in. A deleted entity re-mints when
+its name is mentioned again; what it held comes back only from a backup.
+Accepting a junk proposal also writes a
 durable tombstone in `merge_decisions`: if the same name re-mints and is
 re-flagged, it is auto-deleted with the **degree** half of that guard
 relaxed to the detector's own `junk_max_degree` bar — so an `apply=true`
