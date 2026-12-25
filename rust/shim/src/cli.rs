@@ -12,6 +12,7 @@ mod console;
 pub mod coordination_recovery;
 mod doctor;
 mod doorbell_seen;
+mod entries;
 mod episode;
 mod expose;
 mod hook_http;

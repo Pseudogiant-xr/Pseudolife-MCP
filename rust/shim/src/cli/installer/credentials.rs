@@ -19,6 +19,7 @@
 use crate::bank_store::{self, OpenError, TokenFor};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
+use crate::cli::entries::json as entries;
 use crate::runtime::registrations;
 use crate::setup::codex::{self, SetupError};
 use serde_json::{Value, json};
@@ -417,10 +418,8 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
         Ok(data) => data,
         Err(report) => return Ok(report),
     };
-    let Some(J::Dict(servers)) = pyjson::get_mut(&mut data, "mcpServers") else {
-        return Ok(json!({"status": "absent", "backup": null}));
-    };
-    let Some(J::Dict(entry)) = pyjson::get_mut(servers, SERVER) else {
+    let place = entries::claude_registration_in(config.to_path_buf());
+    let Some(J::Dict(entry)) = place.within(&data) else {
         return Ok(json!({"status": "absent", "backup": null}));
     };
     // entry.get("type", "stdio") == "stdio": a key that is there but null
@@ -450,12 +449,9 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
     for (key, value) in additions {
         env_block.push((key, J::Str(value)));
     }
-    pyjson::set(entry, "env", J::Dict(env_block));
-    let backup = match files::backup(config) {
-        Ok(backup) => backup,
-        Err(error) => return Ok(fail_value(error)),
-    };
-    if let Err(error) = files::write_json(config, &data) {
+    let way = place.env_way();
+    let mut backup = None;
+    if let Err(error) = entries::save_env(config, &mut data, &way, env_block, true, &mut backup) {
         return Ok(fail_value(error));
     }
     Ok(json!({"status": "updated", "backup": backup}))
@@ -481,13 +477,8 @@ fn claude_settings_env(
         Some(_) => return failed("settings.json 'env' is not an object; fix it, then re-run"),
     };
     let existed = std::fs::symlink_metadata(settings).is_ok();
-    let backup = |path: &Path| -> Result<Option<String>, Value> {
-        if existed {
-            files::backup(path).map(Some).map_err(fail_value)
-        } else {
-            Ok(None)
-        }
-    };
+    let way = entries::claude_settings_in(settings.to_path_buf()).env_way();
+    let mut saved = None;
     if replace {
         let wanted = [(TOKEN_FILE_KEY, token_path), (DAEMON_URL_KEY, daemon_url)];
         let mut changed: Vec<&str> = wanted
@@ -499,15 +490,12 @@ fn claude_settings_env(
         if changed.is_empty() {
             return json!({"status": "unchanged", "backup": null, "changed": []});
         }
-        let saved = match backup(settings) {
-            Ok(saved) => saved,
-            Err(report) => return report,
-        };
         for (key, value) in wanted {
             pyjson::set(&mut env_block, key, J::Str(value.to_owned()));
         }
-        pyjson::set(&mut data, "env", J::Dict(env_block));
-        if let Err(error) = files::write_json(settings, &data) {
+        if let Err(error) =
+            entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
+        {
             return fail_value(error);
         }
         return json!({"status": "updated", "backup": saved, "changed": changed});
@@ -517,10 +505,6 @@ fn claude_settings_env(
     {
         return json!({"status": "kept", "backup": null});
     }
-    let saved = match backup(settings) {
-        Ok(saved) => saved,
-        Err(report) => return report,
-    };
     let url_set = pyjson::get(&env_block, DAEMON_URL_KEY).is_some_and(J::truthy);
     pyjson::set(
         &mut env_block,
@@ -534,8 +518,8 @@ fn claude_settings_env(
             J::Str(daemon_url.to_owned()),
         );
     }
-    pyjson::set(&mut data, "env", J::Dict(env_block));
-    if let Err(error) = files::write_json(settings, &data) {
+    if let Err(error) = entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
+    {
         return fail_value(error);
     }
     json!({"status": "updated", "backup": saved})
@@ -761,10 +745,14 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             .and_then(|()| crate::setup::files::sync_parent(&receipt))
             .map_err(|e| e.to_string())?;
     }
-    if let Err(error) = super::codex_config::retry_sharing(|| {
-        registrations::check_antigravity_recovery(config)?;
-        registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)
-    }) {
+    if let Err(error) = entries::exchange(
+        bank_store::App::Antigravity,
+        config,
+        before.as_deref().unwrap_or_default(),
+        &after,
+    )
+    .map_err(|stopped| stopped.why)
+    {
         // A late failure may have published the registration. Only undo a
         // new credential if the original config is still in place.
         if let Some(edit) = edit.as_mut()
