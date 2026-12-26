@@ -757,7 +757,12 @@ async fn the_junk_judge_leaves_an_entity_with_an_alias() {
     let mut ticks = Vec::new();
     for _ in 0..5 {
         let before = *calls.lock().unwrap();
-        let out = crate::dream::queue_judges::deep_dream_judge_junk(&fixture.svc, &stop).await;
+        let out = crate::dream::queue_judges::deep_dream_judge_junk(
+            &fixture.svc,
+            &fixture.svc.runtime_config(),
+            &stop,
+        )
+        .await;
         assert!(!out.contains_key("error"), "{out:?}");
         ticks.push((*calls.lock().unwrap() - before, out));
     }
