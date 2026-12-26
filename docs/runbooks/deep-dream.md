@@ -28,7 +28,7 @@ queue per tick (`memory.deep_dream.judge_batch`), each mode-gated:
 |---|---|---|
 | merge proposals | `judge_mode` (`off` / `shadow` / `auto-reject` / `auto`) | rejects that clear the single-vote or two-vote gate; under `auto` also a two-vote accept; a 2-of-3 tiebreak majority (gates below the table) |
 | link proposals | `link_judge_mode` | accepts and rejects that clear their gates, alone or with a second opinion; a retype is only recorded (gates below the table) |
-| junk proposals | `junk_judge_mode` | keep >= `junk_keep_min_confidence`; delete >= `junk_delete_min_confidence` only under the evidence bar (degree <= `junk_max_auto_degree`, at most one fact slot) |
+| junk proposals | `junk_judge_mode` | keep >= `junk_keep_min_confidence`; delete >= `junk_delete_min_confidence` only under the evidence bar (degree <= `junk_max_auto_degree`, at most one fact slot, no alias) |
 | lesson / world duplicates | `curation_judge_mode` | `auto-distinct`: the reversible dismissal; `auto`: also retire the losing slot (reversible — `restore_slot`), leaving the surviving slot unchanged |
 | link candidates (Step C) | `candidate_judge_mode` (`off` / `shadow` / `auto`) | one slice per tick after each deep apply: `propose` files an edge proposal (source `deep-dream-judge`), `dismiss` marks the pair distinct (for the merge analyzer too); every judged pair is memoised for `candidate_rejudge_days` |
 
@@ -205,7 +205,13 @@ and the sweep tick read the unbounded service result. Review:
 - `would_merge_propose` / `would_junk` — review-queue proposals; items flagged
   `already_proposed: true` will be skipped by apply (the dedupe indexes cover
   any status, so rejected proposals are sticky). A `same-words` reason marks
-  two names with the same words that are not the same name (step 2).
+  two names with the same words that an apply does not merge by itself. Read
+  the text after `same-words:` for why: the names may differ, or they may be
+  one name in two spellings that an earlier verdict or an alias keeps apart
+  (step 2). The list shows the pairs the next apply takes up, at most 20 new ones
+  per set of words. It does not file one whose entity it merges or deletes
+  first, and later applies take up the rest. New proposals come before those
+  already filed, because a long list is cut as said above.
 - `candidates` — semantic cross-session link candidates (src/dst + truncated
   context snippets; `snippets=false` omits them).
 - `merge_proposals` — pending near-duplicate merges (write-time dedup +
@@ -249,7 +255,11 @@ reason `same-words`, for you to judge in step 3b, unless a merge veto refuses
 the pair (two different versions, for example). The merge judge does not accept
 a `same-words` row on its own; a pair already queued for another reason keeps
 that reason and its rules. A pair dismissed or rejected before is never merged
-here. The two halves are NOT equally reversible:
+here, and while two spellings of a name are told apart, an apply merges no spelling of
+it (the merge judge in `auto` can still accept a pair queued for another reason). An apply files at most 20 new `same-words` pairs per set of words
+(many names that share only a year or `API` pair up with each other); the pairs
+left over are filed by later applies, unless the sweep's analyzer, which files a
+few duplicates a tick, queues them first. The two halves are NOT equally reversible:
 
 - **Supersession is reversible.** It is an `UPDATE edges SET superseded_at`
   (`rust/daemon/src/storage/graph.rs::supersede_edge`); the row survives and an explicit
@@ -354,8 +364,10 @@ earlier deletion (which NULLs the link) still count as evidence. Anything
 evidence-bearing — an edge past the applicable bar, more than one fact
 slot — sits pending until someone votes.
 
-No merge proposal is filed whose side is junk-flagged.
-`merge_proposals` does NOT carry them: get their `proposal_id`s from
+A junk-flagged entity can also wait in the merge queue: in a `same-words` pair,
+in one the sweep's analyzer filed, or in one queued before it was flagged.
+Deleting it removes that merge proposal too.
+`merge_proposals` does NOT carry the junk proposals: get their `proposal_id`s from
 `memory_graph_review(action="list")`, where they appear as `kind: "junk"`.
 
 - **Genuinely junk** (extraction noise: a fragment, a mis-parsed span, an

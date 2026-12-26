@@ -37,6 +37,7 @@ KNOWN = {
     CLIENT: {
         CHILD: (
             "cli::expose::tailscale::tests::wedge_helper",
+            "cli::maintainer::setup::system::tests::timeout_output_fixture",
             "cli::migrate_flat::tests::planner_environment_child",
             "cli::migrate_flat::tests::planner_exit_child",
             "cli::update::clients::tests::client_helper_child",

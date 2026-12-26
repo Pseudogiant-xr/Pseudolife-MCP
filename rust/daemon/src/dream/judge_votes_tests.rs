@@ -160,7 +160,7 @@ fn serve(script: Vec<(&'static str, Vec<Reply>)>) -> (String, Arc<Mutex<Log>>) {
 }
 
 /// `(method and path, body)` of one request.
-fn read_request(stream: &TcpStream) -> Option<(String, Vec<u8>)> {
+pub(super) fn read_request(stream: &TcpStream) -> Option<(String, Vec<u8>)> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;

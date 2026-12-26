@@ -31,8 +31,8 @@ $fastPr = $env:GATE_EVENT -ceq 'pull_request' -and $results['scope'].result -ceq
 $pushPassed = $env:GATE_EVENT -ceq 'schedule' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.push_passed -ceq 'true'
 $noPairs = $env:GATE_EVENT -ceq 'push' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.parity_any -ceq 'false'
 $noBuilds = $noPairs -and $results['scope'].outputs.builds -ceq 'false'
-foreach ($job in @('rust', 'candidate', 'parity-checks')) {
-  $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
+foreach ($job in @('rust', 'rust-lint', 'candidate', 'parity-checks')) {
+  $skipChosen = $docsOnly -or ($fastPr -and $job -cnotin @('rust', 'rust-lint')) -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
   if ($results[$job].result -cne 'success' -and -not ($skipChosen -and $results[$job].result -ceq 'skipped')) {
     Write-Error "$job did not succeed"
     exit 1
@@ -241,7 +241,7 @@ def check(workflow):
         and events.get('schedule') == [{'cron': NIGHTLY_CRON}, {'cron': WEEKLY_CRON}], 'CI events dropped or changed'
     assert {'pull_request', 'merge_group', 'workflow_dispatch'} <= set(events), 'CI events dropped or changed'
     gate = jobs['parity']
-    assert gate['needs'] == ['scope', 'rust', 'candidate', 'parity-checks'], 'Parity event gate lost dependency'
+    assert gate['needs'] == ['scope', 'rust', 'rust-lint', 'candidate', 'parity-checks'], 'Parity event gate lost dependency'
     assert gate['if'] == ("always() && (needs.scope.result != 'success' || "
                           f"needs.scope.outputs.docs != 'true') && ({ordinary_ci})")
     for job, os_name in ((gate, 'ubuntu-latest'), (jobs['parity-windows'], 'windows-latest')):
@@ -261,7 +261,7 @@ def check(workflow):
     actual = [line.strip() for line in required['run'].splitlines() if line.strip()]
     expected = [line.strip() for line in PARITY_EVENT_GATE.splitlines() if line.strip()]
     assert actual == expected, 'Parity event gate accepts an unsupported result'
-    assert any(s.get("name") == "ported-row-ci-inventory" for s in jobs["rust"]["steps"])
+    assert any(s.get("name") == "ported-row-ci-inventory" for s in jobs["rust-lint"]["steps"])
 
 if __name__ == "__main__":
     import yaml

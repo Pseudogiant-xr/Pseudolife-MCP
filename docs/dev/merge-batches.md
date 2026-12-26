@@ -16,8 +16,11 @@ Each change waits for hosted CI once, on its batch:
   docs-only scope decision runs the fast lanes only. In `ci.yml`: `scope`,
   `guards` and
   `frontend`; the `test` job and the lite OS lanes are skipped. In
-  `rust.yml`: `Scope`, the `Rust` job (format, clippy, builds, nextest and
-  the selected early parity replay described below),
+  `rust.yml`: `Scope`, the two halves of the Rust checks side by side (the
+  `Rust` job runs nextest and the selected early parity replay described
+  below; the `Rust lint` job runs format, clippy, the compile checks, the
+  build without default features and the Python checks of the schema, the
+  inventories and the harness),
   the disposable-image job's static checks and the `Parity` gate (the image
   is built and run on batches, other pushes and nightly); the candidate,
   harness candidate and fixtures builds and the parity matrix are skipped. Both `scope` jobs decide this from
@@ -26,8 +29,8 @@ Each change waits for hosted CI once, on its batch:
   a batch would. The required `test`
   check reports its skip, which GitHub counts as success, and the required
   `Parity / <os>` gate runs and accepts the skipped candidate and parity
-  jobs only on a pull request its `scope` marked not full; the `Rust` job
-  must still pass. A newer push to an ordinary pull request cancels its
+  jobs only on a pull request its `scope` marked not full; the `Rust` and
+  `Rust lint` jobs must both still pass. A newer push to an ordinary pull request cancels its
   in-flight runs of both workflows.
 
   Ordinary Rust jobs also replay the committed goldens of CLI rows reached
@@ -76,7 +79,7 @@ Each change waits for hosted CI once, on its batch:
   freeze` check (`python-freeze.yml`) and its guard
   (`rust/ci/python_freeze.py`) with it, so no pull request needs the
   `freeze-exception` label any more. Follow the `release-procedure` skill
-  for a version cut. Schema changes use the Rust daemon's DDL and plan. The Rust job's `gen_schema_sql.py --check` checks those inputs and the derived metadata.
+  for a version cut. Schema changes use the Rust daemon's DDL and plan. The `Rust lint` job's `gen_schema_sql.py --check` checks those inputs and the derived metadata.
 - **A pull request that edits CI or dependency inputs**
   (`.github/workflows/`, `pyproject.toml`, a lock file, the Rust toolchain
   pin) is ordinary too, since 2026-10-29 (maintainer: only batches spend
@@ -151,7 +154,7 @@ Each change waits for hosted CI once, on its batch:
   `Parity` gate accepts the skip), and when it also passed all six
   candidate, harness candidate and fixtures builds the push builds none of
   them (the scope job's `builds` is false and the gate accepts the skipped
-  candidate). The Rust jobs still run on master. Candidate, harness
+  candidate). The `Rust` and `Rust lint` jobs still run on master. Candidate, harness
   candidate and fixtures builds run when a remaining check needs their
   artifacts or batch proof is unavailable. Until the Python freeze the
   `eval` and `judges` suites always ran too, because they compared against
@@ -858,11 +861,12 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    `codeql.yml` and `release.yml` run no Rust tests. Those three
    workflow files are not parsed by this reader.
    Every job and `uses:` step in rust.yml is audited. Fixed test selections
-   come from `rust`, `parity-checks` and its mirrored `parity-selfhosted` job.
+   come from `rust`, `rust-lint`, `parity-checks` and its mirrored
+   `parity-selfhosted` job.
    The fixture job may invoke the schema wrapper only in build-only mode.
    The scope/pool jobs have explicitly classified routing helpers, and the
-   Rust job's other Python helpers generate/check metadata or replay selected
-   PR goldens. The Rust and candidate build jobs (and their stress copies)
+   two Rust jobs' other Python helpers check metadata (`rust-lint`) or replay
+   selected PR goldens (`rust`). The `rust-lint` and candidate build jobs (and their stress copies)
    run `ops/codeql_depinfo.py`, classified only as a rerun of a cargo check
    or build. The daemon-image job's explicitly classified image tests and
    probes stay in that hosted image lane. Stress jobs have explicitly

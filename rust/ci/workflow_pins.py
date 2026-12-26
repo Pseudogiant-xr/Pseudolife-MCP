@@ -298,6 +298,8 @@ OWN_IMAGES = Fetch("the PostgreSQL images this repository publishes (an accepted
 FETCHES = {
     (".github/workflows/rust.yml", "rust", "Install pinned nextest in the runner temporary directory",
      "curl"): NEXTEST,
+    (".github/workflows/rust.yml", "rust-lint", "Install pinned nextest in the runner temporary directory",
+     "curl"): NEXTEST,
     (".github/workflows/rust.yml", "stress-build", "Install pinned nextest in the runner temporary directory",
      "curl"): NEXTEST,
     (".github/workflows/rust.yml", "stress", "Install pinned nextest in the runner temporary directory",

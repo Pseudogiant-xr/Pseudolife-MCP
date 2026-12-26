@@ -112,8 +112,18 @@ python -m pytest -q -n 2 --dist loadfile
 ```
 
 The suite loads no embedding model. It needs the test tooling, and for the
-installer tests that run the native client a debug build of it
-(`cargo build -p pseudolife-stdio` in `rust/`); without one they skip.
+installer tests that run the native client a debug build of it, named by its
+absolute path (with `.exe` on Windows) in `PSEUDOLIFE_NATIVE_TEST_BINARY`:
+
+```bash
+(cd rust && cargo build --locked -p pseudolife-stdio)
+export PSEUDOLIFE_NATIVE_TEST_BINARY="$PWD/rust/target/debug/pseudolife-stdio"
+export PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1
+```
+
+Some of those tests read only the first variable, and without it they skip or
+use a stand-in even after the build. With the second they fail instead when it
+names no file.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse

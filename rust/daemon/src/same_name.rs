@@ -117,9 +117,21 @@ pub(crate) fn key(name: &str) -> String {
     out + rest
 }
 
+/// What a verdict on two canonical names is matched to a name by: [`key`]
+/// without quotation marks and separators. `norm_name` writes every separator
+/// (and a backslash) as `-`, so a canonical name has lost what [`key`] tells
+/// apart; names with one key still agree here.
+pub(crate) fn signs(name: &str) -> String {
+    key(name)
+        .chars()
+        .filter(|&c| quote(c).is_none() && !is_separator(c) && c != '\\')
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::key;
+    use super::{key, signs};
+    use crate::storage::graph::norm_name;
 
     #[test]
     fn spellings_of_one_name_share_a_key() {
@@ -262,10 +274,13 @@ mod tests {
                 .flat_map(|n| ALPHABET.map(|c| format!("{n}{c}")))
                 .collect();
             for name in &names {
-                let (want, other) = first
+                let on_record = signs(&norm_name(name));
+                let (want, verdict, other) = first
                     .entry(key(name))
-                    .or_insert_with(|| (bare(name), name.clone()));
+                    .or_insert_with(|| (bare(name), on_record.clone(), name.clone()));
                 assert_eq!(bare(name), *want, "{name:?} / {other:?}");
+                // A verdict on canonical names finds each spelling.
+                assert_eq!(on_record, *verdict, "{name:?} / {other:?}");
             }
         }
         assert_eq!(names.len(), 9usize.pow(5));
