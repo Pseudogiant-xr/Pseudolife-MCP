@@ -802,7 +802,7 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` from the next dream on,
+`gpt-6.2-sol` / `gpt-6.3-astra` live, from the next dream on,
 exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
