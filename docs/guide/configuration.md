@@ -39,7 +39,10 @@ On the Docker tier `config.yaml` is `/data/config.yaml` in the daemon's
 state volume (compose sets `PSEUDOLIFE_MCP_DATA_DIR=/data`; `docker exec
 pseudolife-mcp-daemon cat /data/config.yaml` shows it), read at startup, so
 a hand-edited value applies after the daemon restarts (`docker restart
-pseudolife-mcp-daemon`). A `PSEUDOLIFE_MCP_TOKENS` change is an
+pseudolife-mcp-daemon`). While a provider key is set, recreate the container
+instead, and change the key first if a new address has another one, or none
+([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
+under *Via env*). A `PSEUDOLIFE_MCP_TOKENS` change is an
 `ops/.env` change and needs the container recreated with the new bearer
 settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout

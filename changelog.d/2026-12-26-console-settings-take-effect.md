@@ -1,19 +1,19 @@
 ### Fixed (2026-12-26 — A dreamer model picked in the Console is used by the next dream, and the Console says which settings wait for a restart) [#2550]
 
 - **The Dreamer card and the Extractor, Dream and Deep dream settings now take
-  effect without a daemon restart, unless a provider key is set.** Before, the Console called them live, but
-  the daemon only read them at its next start: a click on another model
-  reported success, and the page came back with the old one. The next dream,
-  judge run or status read now uses the saved value. One that is already
-  running finishes with the settings it started with.
-- **With a provider key they wait for a restart, and the Console says
-  so before the save.** The daemon reads its keys only when it starts. While
-  one is set, for the extractor, its fallback or a judge, the Dreamer card and
-  all settings of the three groups are marked "restart required", as every
-  earlier release needed. If a new address has another key, or none, change the
-  key first: the Console names the one step for this daemon, which recreates a
-  container, because one that is only started again keeps the key it was
-  created with.
+  effect without a daemon restart, unless a provider key is set.** Before, the
+  Console called them live, but the daemon only read them at its next start: a
+  click on another model reported success, and the page came back with the old
+  one. The next dream, judge run or status read now uses the saved value. One
+  that is already running finishes with the settings it started with.
+- **With a provider key they wait for a restart, and the Console says so
+  before the save.** The daemon reads its keys only when it starts. While one
+  is set, for the extractor, its fallback or a judge, the Dreamer card and all
+  settings of the three groups wait for a restart, as in every earlier
+  release, and are now marked "restart required". If a new address has another
+  key, or none, change the key first: the Console names the one step for this
+  daemon, which recreates a container, because one that is only started again
+  keeps the key it was created with.
 - **Without a key, switching dreaming on or off and its check interval need no
   restart either.** Switched on, dreaming starts with the next check, at most one
   interval away. Switched off, the periodic check starts no further dream or
