@@ -5401,9 +5401,11 @@ def _real_client_selection(rev: str) -> tuple[list[str] | None, str]:
             at = end + 1 + int(size) + 1
         imports = {n: _module_names(t) for n, t in texts.items()}
         # A module elsewhere that names it could hand the client to a test
-        # the walk below never sees (this file only reads it).
+        # the walk below never sees. This file only reads it, and the hosted
+        # stress loop only sets it for a pytest it starts by itself, which no
+        # suite run does.
         found = git("grep", "-l", "-F", REAL_CLIENT_CHANNEL, rev, "--", "*.py", ":!tests/",
-                    ":!ops/integrate.py", check=False)
+                    ":!ops/integrate.py", ":!rust/ci/stress.py", ":!rust/ci/test_stress.py", check=False)
         if found.returncode not in (0, 1):
             raise ValueError(f"git grep exited {found.returncode}")
         outside = [hit.split(":", 1)[-1] for hit in found.stdout.splitlines()]
