@@ -81,14 +81,23 @@ prunes outcome signals and acknowledges its input batch, but extracts no facts, 
 ## Tier 2 — headless auto-sweep
 
 Point the daemon at any OpenAI-compatible endpoint and it dreams on its
-own — no agent, no manual trigger:
+own — no agent, no manual trigger. For the Docker stack, set these in
+`ops/.env` and recreate the daemon
+([the steps](#upgrading-the-extractor--bigger-local-models)):
 
-```powershell
-$env:PSEUDOLIFE_DREAM_BASE_URL = "http://localhost:11434/v1"   # e.g. Ollama
-$env:PSEUDOLIFE_DREAM_MODEL    = "qwen2.5:7b"
-# $env:PSEUDOLIFE_DREAM_API_KEY = "sk-..."           # hosted endpoints (Haiku, OpenRouter, ...)
-# $env:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS = "240"      # raise for a slow CPU / big model (default 240)
-# $env:PSEUDOLIFE_DREAM_MAX_TOKENS      = "2048"     # extractor output budget (default 2048)
+```dotenv
+# e.g. Ollama on this computer. The daemon runs in a container, where
+# localhost is the container and host.docker.internal is this computer.
+# With Docker Engine on Linux, Ollama must also listen beyond 127.0.0.1
+# (OLLAMA_HOST).
+PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:11434/v1
+PSEUDOLIFE_DREAM_MODEL=qwen2.5:7b
+# Hosted endpoints (Haiku, OpenRouter, ...):
+# PSEUDOLIFE_DREAM_API_KEY=sk-...
+# Raise for a slow CPU or a big model (the stack sets 480):
+# PSEUDOLIFE_DREAM_TIMEOUT_SECONDS=900
+# The extractor's output budget:
+# PSEUDOLIFE_DREAM_MAX_TOKENS=2048
 ```
 
 The daemon runs a background sweep every
@@ -321,17 +330,32 @@ paired test, and not comparable to the ceiling's re-based 0.731), so point
 at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
-*From the Console (no restart):* the **Extractor** group in the Cortex
-Console's Settings view edits the endpoint, model, timeout, and token budget
-live — flip its "Settings source" switch to `config` first (while it is
-`env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
-settings and the panel's values are ignored). The API keys (primary and
+*From the Console, then one daemon restart:* the **Extractor** group in the
+Cortex Console's Settings view edits the endpoint, model, timeout, and token
+budget. The daemon reads these settings when it starts, so restart it after the
+save, also where the Console calls a setting live: `docker restart
+pseudolife-mcp-daemon` for the container, otherwise the way you start it. Until
+then dreams keep the old values.
+
+While the group's "Settings source" is `env`, the default, a
+`PSEUDOLIFE_DREAM_*` variable that is set wins over the panel's value, and the
+Docker stack always sets the endpoint, model, timeout, token budget and mode.
+To use the panel's values, set the source to `config` and, in the same save,
+fill in everything you rely on, because `config` ignores those variables: the
+endpoint URL and the model, the fallback URL and model if you use a fallback,
+and the timeout (240 seconds unless you set it; the Docker stack uses 480 for
+the bundled CPU extractor). Do not restart with the endpoint or the model
+empty: without an extractor, dreams mark the waiting memories as processed and
+extract no facts.
+
+The API keys (primary and
 fallback) are not on the panel either way: each comes from its env
 variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
 flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
-owners while the endpoint wiring keeps its owner.
+owners while the endpoint wiring keeps its owner. It needs the same daemon
+restart.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
@@ -594,7 +618,8 @@ ignores it and caches as before.
      registration binds loopback on a host without a `docker0` bridge.
 
    The shim also honors a concrete `claude-*` model named per request, so
-   the Console's **Dreamer** card switches the dreamer live — one click
+   the Console's **Dreamer** card can choose the dreamer, from the next
+   [daemon restart](#upgrading-the-extractor--bigger-local-models) on — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -668,7 +693,10 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side, and is switchable live in the Console's Extractor panel.
+   force a side. While the "Settings source" of the Console's Extractor panel
+   is `env`, the default, this variable wins. With `config` the panel's mode
+   counts, after a daemon restart, and the endpoints it uses have to be filled
+   in there too.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -759,7 +787,7 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` live,
+`gpt-6.2-sol` / `gpt-6.3-astra` live once the daemon has restarted,
 exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
@@ -807,7 +835,7 @@ with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 default, so what the dreamer spends there is decided outside this repo. To
 pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
-the **Effort** row on the Dreamer card). A set value rides every primary
+the **Effort** row on the Dreamer card, then a daemon restart). A set value rides every primary
 extractor request as `reasoning_effort`:
 
 - the Claude CLI shim maps it to `claude --effort`
@@ -941,8 +969,9 @@ backlog of 8 accumulates.
 
 **Want a fact canonical *now*, mid-session?** Two on-demand paths bypass
 the wait: `memory_fact_set` writes a canonical fact instantly, and
-`memory_dream(action="run")` forces a full consolidation sweep on the spot
-(the `/dream` command wraps it). `memory_search` finds the original prose
+`memory_dream(action="run")` runs one dream now, over at most
+`memory.dream.max_batch` (40) memories; repeat it for a longer backlog (the
+`/dream` command wraps it). `memory_search` finds the original prose
 the entire time regardless.
 
 **Privacy & cost.** Tier 0 is on-box and free. Tier 1 spends the agent
@@ -1569,7 +1598,7 @@ those votes with no model call.
 
 - A row the gate refused for a lasting reason (no distinct model, an unknown
   second served model, a name veto, a variant conflict, an analyzer-filed
-  row) is left for a human.
+  or `same-words` row) is left for a human.
 - A graph-snapshot failure instead sends the row back to its first opinion
   next tick.
 - A recorded second or third vote whose endpoint has since reported serving
@@ -1861,9 +1890,9 @@ though the live gate, which reads the judging memo while the row is
 pending, may still apply it until `review_rejudge` re-asks it.
 
 The accept side also replays, from the audit row, the refusals the live
-accept path applies whatever the votes say: an analyzer-filed proposal, a
-name veto and a variant conflict are left for a human, so they never count
-as what `auto` would have applied. Not replayed:
+accept path applies whatever the votes say: an analyzer-filed or
+`same-words` proposal, a name veto and a variant conflict are left for a
+human, so they never count as what `auto` would have applied. Not replayed:
 
 - the `low_differential` exclusion (computed from the evidence at judging
   time), so the accept side still counts a few rows `auto` would skip;
@@ -1925,7 +1954,8 @@ A dry-run (default) returns a preview of what it would change:
 
 - re-scored edges;
 - hard type-violation edges queued for supersession;
-- exact-duplicate entity pairs queued for merging;
+- exact-duplicate entity pairs an apply merges (`would_merge`), and pairs it
+  files in the review queue instead (`would_merge_propose`);
 - semantic link *candidates* across sessions (each with truncated context
   snippets; items the apply path would dedupe are flagged
   `already_proposed`).
@@ -1935,8 +1965,8 @@ Adding `apply=True` does three things, in order:
 1. It dumps the five graph tables to a JSON forensic record under
    `data_dir/graph_snapshots/` (refusing with `snapshot_failed` if it
    can't).
-2. It commits the safe self-clean (re-score + supersede violations + merge
-   exact dups).
+2. It commits the self-clean (re-score + supersede violations + merge exact
+   duplicates + delete empty junk).
 3. It returns `candidates` for review.
 
 The agent then drives Step C in the same session (see the `/dream` flow in
@@ -1948,6 +1978,30 @@ The agent then drives Step C in the same session (see the `/dream` flow in
   accept/reject before anything reaches live edges;
 - record clearly-distinct pairs with
   `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+**What merges without a verdict.** With `memory.deep_dream.auto_apply_safe`
+on (the default), an apply merges two entities by itself only when they have
+the same name in two spellings: letter case, quotation marks around the
+whole name, and which single separator joins two words (white space or one of
+`- _ / . :`) make no difference. `release 0.32.0` and `"Release-0.32.0"`
+merge. Single quotation marks count when the name ends in a digit, because
+the last one may be a unit (`'90s panel 6'`). Every other sign, every letter of every script, the word order and a
+separator between two digits count, so `C` and `C++`, `Müller GmbH` and
+`Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
+but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
+queue with the reason `same-words`, unless a merge veto refuses the pair (two
+different versions, for example): those just stay two entities. The merge judge
+does not accept a `same-words` row on its own. A pair that was already queued
+for another reason (`write-dedup`, for example) keeps that reason, and in
+`judge_mode: auto` two judges can accept it like any other. A pair that was dismissed or
+rejected is never merged this way. A merge deletes one of the two entities;
+only a backup brings it back.
+
+**What is deleted without a verdict.** An apply deletes an entity with a
+pending junk proposal when it holds next to nothing. It counts the links and
+facts again as it deletes, and leaves an entity with an alias alone: an alias
+is what a merge leaves of the entity it took in, so what is there may be the
+other's.
 
 **After an entity merge.** Since 2026-12-11 every merge (an accepted
 proposal, the merge judge's accept, the exact-duplicate merge or the
@@ -2032,7 +2086,8 @@ but the server can't borrow *Claude's* judgment mid-call (Claude Code
 doesn't yet expose MCP sampling — see
 [feature request #1785](https://github.com/anthropics/claude-code/issues/1785)),
 so near-duplicate cleanup is surfaced as clusters for Claude to consolidate
-deliberately:
+deliberately. Both tools are in the `full` tier: if the client does not list
+them, call `memory_toolset(action="expand")` until it reports `full`.
 
 ```python
 memory_consolidation_candidates(query="MCP transport choice", top_k=20)

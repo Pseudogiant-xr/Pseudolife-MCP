@@ -109,9 +109,10 @@ Not every claim deserves to become canonical. Three mechanisms decide:
   ([dreaming](dreaming.md#consolidation-quarantine--the-two-man-rule-opt-in)).
 - **Authority, distinct from provenance.** `origin` (user/action/agent/assistant)
   says *who* wrote a claim; a separate write-time `authority` label
-  (`directive`/`observation`/`quoted`) says *how* it was said — a quoted
-  third-party remark is demoted to a contender by the two-man rule rather
-  than landing as a standing fact, even from a `user`-origin write. Paired
+  (`directive`/`observation`/`quoted`) says *how* it was said — with
+  the opt-in quarantine on, a dream claim from a quoted third-party remark
+  parks as a contender rather than landing as a standing fact, even from a
+  `user`-origin note. Paired
   with a `distortion_tolerance` class
   (`constraint`/`procedural`/`belief`/`preference`/`episodic`), a
   `constraint`-labelled rule survives consolidation verbatim rather than
@@ -128,14 +129,16 @@ in a contender, not in `current`, when trust is low.
 
 Entity dedup is where an automatic graph quietly eats itself: fold
 `band.py` into `band` once and every fact attached to either becomes
-ambiguous. Merges here are **proposals**, not actions. They queue in the
+ambiguous. Merges here are **proposals**, not actions, with one exception:
+the deep dream merges two spellings of the same name by itself, unless you
+turn that off (`memory.deep_dream.auto_apply_safe`). Proposals queue in the
 **review queue** (the Console's Review view, or
 `memory_graph_review`), carry their evidence, and are subject to
 **merge vetoes** — name-shape rules that block a bad **fold direction** at
 filing time. Accepting or rejecting one writes an audit-stamped row in
 `merge_decisions`, marked `decided_by=agent` over MCP or `human` via the
 Console. A background judge may attach a *verdict* to a pending proposal;
-the verdict is a lead, never a decision
+by default the verdict is a lead, not a decision
 ([dreaming — deep dream](dreaming.md#deep-dream--full-corpus-graph-consolidation)).
 
 ### Staleness as a serving decision

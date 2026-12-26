@@ -274,10 +274,10 @@ async fn link_prop(
 /// the stored direction.
 async fn seed(c: &Client, tag: &str, flip: bool) -> Seed {
     let mut s = Seed::default();
-    // An exact-duplicate pair (same token set), so the deep dream folds it.
+    // One name in two spellings, so the deep dream folds it.
     let (f_name, s_name) = (
-        format!("Osprey {tag} anchor"),
-        format!("anchor {tag} osprey"),
+        format!("'Osprey {tag} anchor'"),
+        format!("osprey {tag} anchor"),
     );
     if flip {
         s.survivor = entity(c, &s_name).await;
@@ -1513,6 +1513,9 @@ async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
 
 #[path = "judge_merge_accept_tests.rs"]
 mod accepts;
+
+#[path = "judge_merge_names_tests.rs"]
+mod names;
 
 #[path = "judge_votes_tests.rs"]
 mod votes;

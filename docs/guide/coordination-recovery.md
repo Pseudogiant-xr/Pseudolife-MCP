@@ -25,7 +25,11 @@ credentials and requires deliberate rebinds.
    will use; coordination is on by default, so a configuration without the key
    is refused. Retain the `allowed_principals` list needed for later mailbox
    ownership checks (without the key, only `default` is allowed).
-3. Restore the database using the normal backup procedure. Set
+3. Restore the database using the normal backup procedure, and keep the daemon
+   stopped: every restore command starts it at the end unless you add
+   `--leave-stopped` (`pseudolife-mcp restore`), `--no-start`
+   (`ops/restore.sh`) or `-NoStart` (`ops/restore.ps1`). A state archive that
+   you restore with it brings its own `config.yaml`: repeat step 2 then. Set
    `PSEUDOLIFE_MCP_DATABASE_URL` in the operator's environment to the restored
    database. Recovery uses this environment variable only: it does not start
    PostgreSQL, launch a daemon, load a model or apply schema migrations.
@@ -40,7 +44,8 @@ credentials and requires deliberate rebinds.
    an enabled configuration or a missing confirmation. The stopped-daemon flag
    is an operator assertion; it does not inspect or stop running processes.
 5. Rebind only the addresses you intend to resume. Each address must retain its
-   original principal, which must appear in `coordination.allowed_principals`:
+   original principal, which must appear in `coordination.allowed_principals`
+   or be a principal invited with board access:
 
    ```bash
    pseudolife-mcp coordination-recovery rebind --config <config.yaml> --confirm-daemon-stopped --agent <agent-id, or a unique prefix of 8 or more characters> --principal <principal> --bank-url http://127.0.0.1:8765 --state <new-private-state.json>
@@ -133,7 +138,7 @@ revoked after the backup is active again, and one enrolled after it is gone.
 Before step 6, with `PSEUDOLIFE_MCP_DATABASE_URL` still pointing at the
 restored database, run `pseudolife-mcp maintainer list` and
 `pseudolife-mcp maintainer revoke <prefix>` any key you revoked since the
-backup. If you cannot tell, `pseudolife-mcp maintainer reset` revokes every
+backup. If you cannot tell, `pseudolife-mcp maintainer reset --yes` revokes every
 key, rotates the secret and reopens enrolment; after step 6, enrol again with
 `pseudolife-mcp maintainer setup`.
 

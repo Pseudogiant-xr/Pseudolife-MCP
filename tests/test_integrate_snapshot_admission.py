@@ -241,8 +241,7 @@ def test_skipped_replay_uses_job_verdict_for_tolerated_setup_failure(integrate, 
 
 # The files the base's CI scope verdict is read from (ops/integrate.py
 # DOCS_SCOPE_FILES), as the frozen base carries them.
-SCOPE_FILES = ("rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "ops/ci_batch_passed.py",
-               "rust/producer_census.py")
+SCOPE_FILES = ("rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "ops/ci_batch_passed.py")
 
 
 def _raw_diff(files, mode="100644"):

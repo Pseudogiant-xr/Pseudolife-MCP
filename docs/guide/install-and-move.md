@@ -640,7 +640,7 @@ exactly as `install-autostart` wrote it; otherwise use the command in
 update's output, not that line.
 
 If the Console owns the extractor settings (`extractor_source: config`),
-configure its Extractor panel there instead. Check `pseudolife-mcp doctor`
+configure its Extractor panel there instead and restart the daemon. Check `pseudolife-mcp doctor`
 and the Console's dream status after enabling an extractor.
 
 ### Updates, backups and names to preserve

@@ -46,8 +46,8 @@ queue per tick (`memory.deep_dream.judge_batch`), each mode-gated:
 - **Two-vote accept, `auto` only:** on a non-`low_differential` row at
   mean >= 0.6, under the same different-model rule. The second model is
   `judge_second_model`, optionally on its own endpoint `judge_second_url`
-  (Console: Deep dream → Merge judge second model / second endpoint URL,
-  live).
+  (Console: Deep dream → Merge judge second model / second endpoint URL;
+  applies after a daemon restart).
 - **Tiebreak** (schema v56, `judge_tiebreak_mode`, default `shadow`): a
   `split` row gets one third opinion from `judge_third_model` (optionally on
   `judge_third_url`, key `PSEUDOLIFE_JUDGE_THIRD_API_KEY`), asked only when
@@ -87,7 +87,8 @@ and decisions from before v56 carry no votes and are not scored (see
 [Dreaming](../guide/dreaming.md#deep-dream--full-corpus-graph-consolidation)).
 
 **Turning it all off:** `memory.deep_dream.judges_enabled: false` stops
-every judge stage in one move. The mechanical tick keeps running;
+every judge stage in one move, and with them the ordinary sweep's filing of
+duplicate entities. The mechanical tick keeps running; in a deep apply
 `analyzer_file_duplicates` and `orphan_sweep` have their own switches, and
 `dream.enabled: false` stops the sweep timer but not a manual deep apply.
 
@@ -183,6 +184,10 @@ entry).
 
 ## 1. Preview (no writes)
 
+`memory_dream` and `memory_graph_review` are in the `full` tier: if your client
+does not list them, call `memory_toolset(action="expand")` until it reports
+`full`.
+
 Call `memory_dream(action="deep")` (dry-run by default). Over MCP the
 response is bounded: when the JSON text would exceed ~250 KB, each list is
 cut to its leading 40 items (fewer if still over) and `truncated` maps each
@@ -195,10 +200,12 @@ and the sweep tick read the unbounded service result. Review:
 
 - `rescored` — agent edges whose confidence will change.
 - `would_supersede` — hard type-violation edges to be auto-superseded.
-- `would_merge` — exact-duplicate entity pairs to be merged.
+- `would_merge` — exact-duplicate entity pairs to be merged: one name in two
+  spellings (step 2). Check these: a merge is not reversible.
 - `would_merge_propose` / `would_junk` — review-queue proposals; items flagged
   `already_proposed: true` will be skipped by apply (the dedupe indexes cover
-  any status, so rejected proposals are sticky).
+  any status, so rejected proposals are sticky). A `same-words` reason marks
+  two names with the same words that are not the same name (step 2).
 - `candidates` — semantic cross-session link candidates (src/dst + truncated
   context snippets; `snippets=false` omits them).
 - `merge_proposals` — pending near-duplicate merges (write-time dedup +
@@ -232,7 +239,17 @@ the in-daemon snapshot is now the enforced floor.
 Apply then re-scores agent edges and — **unless you have set
 `memory.deep_dream.auto_apply_safe: false`, it defaults to `true`, so this
 happens automatically and unreviewed** — supersedes violating edges and merges
-exact-duplicate entities. Those two halves are NOT equally reversible:
+exact-duplicate entities. An exact duplicate is one name in two spellings:
+letter case, quotation marks around the whole name and which single separator
+joins two words (white space or one of `- _ / . :`) make no difference (single
+quotation marks count when the name ends in a digit); every other sign, every letter of every script, the word order and a separator between
+two digits do (`rust/daemon/src/same_name.rs` has the whole rule). Names with
+the same words that differ in one of these go to the review queue with the
+reason `same-words`, for you to judge in step 3b, unless a merge veto refuses
+the pair (two different versions, for example). The merge judge does not accept
+a `same-words` row on its own; a pair already queued for another reason keeps
+that reason and its rules. A pair dismissed or rejected before is never merged
+here. The two halves are NOT equally reversible:
 
 - **Supersession is reversible.** It is an `UPDATE edges SET superseded_at`
   (`rust/daemon/src/storage/graph.rs::supersede_edge`); the row survives and an explicit
@@ -247,16 +264,15 @@ exact-duplicate entities. Those two halves are NOT equally reversible:
   looked like beforehand, not as a restore path. Rolling back a bad merge
   means `ops/restore.ps1` from a backup.
 
-Set `memory.deep_dream.auto_apply_safe: false` if you want the merges to
-require a verdict instead. The review-queue proposals (`merge_proposed`,
+Set `memory.deep_dream.auto_apply_safe: false` if you want no merge without
+a verdict. The review-queue proposals (`merge_proposed`,
 `junk_proposed`) are populated either way — that half is non-destructive.
 
 ## 3. Step C — settle candidates (this session)
 
 Judge each `candidate` from its `src_snippets`/`dst_snippets` (dispatch
-subagents for large batches — reuse the prompt shape the frozen
-`evals/relation_extraction_bench.py --emit-prompts` printed, before that
-bench was deleted with the other frozen Python evals on 29 November 2026):
+subagents for large batches: give each the pair with its snippets, and ask for
+one of the three answers below):
 
 - **Related** → collect `[{src, relation, dst, similarity, rationale}]` and call
   `memory_graph_review(action="propose", proposals=...)`. The gate
@@ -295,6 +311,10 @@ and the group's other items then move to new ids or close (below):
   plus `dismiss_pair` so the pair never re-proposes.
 - **Unsure** → leave pending; disjoint `scopes` is a strong distinct signal.
 
+**An accept happens whole or not at all.** When accepting a merge or a junk
+entity fails part way, nothing is recorded, the proposal stays pending and you
+can accept it again.
+
 **After any entity fold, list again.** Since 2026-12-11 a fold (an
 accepted merge, the merge judge's accept, the step 2 exact-duplicate merge
 or the Console's manual merge) moves each pending merge and link proposal
@@ -316,8 +336,11 @@ deletion — `would_junk` in the dry run, counted as `junk_proposed` on apply.
 On `apply=true`, a pending junk proposal whose entity carries **no edges
 and at most the one fact slot it was minted from** is auto-deleted
 (`junk_deleted` in the result, recorded as a `dream-auto` decision in
-`merge_decisions`; the pre-apply graph snapshot is the undo, and the node
-simply re-mints on next mention). Accepting a junk proposal also writes a
+`merge_decisions`). Links and facts are counted again in the deleting
+transaction, and an entity with an alias is left for you, because an alias is
+what a merge leaves of the entity it took in. A deleted entity re-mints when
+its name is mentioned again; what it held comes back only from a backup.
+Accepting a junk proposal also writes a
 durable tombstone in `merge_decisions`: if the same name re-mints and is
 re-flagged, it is auto-deleted with the **degree** half of that guard
 relaxed to the detector's own `junk_max_degree` bar — so an `apply=true`
