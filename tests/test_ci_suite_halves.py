@@ -38,7 +38,7 @@ def selection(*args):
     its own lines up to the first thing it does, then the selection printed."""
     head, found, _ = SCRIPT.read_text(encoding="utf-8").partition("\nmkdir -p ci-results\n")
     assert found, "ops/ci_tests.sh no longer decides the selection before it starts"
-    result = subprocess.run(["bash", "-c", head + '\nprintf "%s\\n" ${selection[@]+"${selection[@]}"} "$@"', "ci_tests.sh", *args],
+    result = subprocess.run(["bash", "-c", head + '\nprintf "%s\\n" ${selection[@]+"${selection[@]}"} "$@"; echo "$bound" >&2', "ci_tests.sh", *args],
                             capture_output=True, text=True, timeout=30)
     return result.returncode, [line for line in result.stdout.splitlines() if line], result.stderr
 
@@ -47,12 +47,13 @@ def selection(*args):
 def test_the_second_half_runs_every_file_the_first_does_not():
     # Half 2 is the whole suite (testpaths) less exactly half 1's files, so a
     # new test file runs in it without an entry anywhere.
-    assert selection() == (0, [], "")
-    code, first, _ = selection("--half", "1")
-    assert code == 0 and first and len(first) == len(set(first))
+    # The whole suite in one piece, for a person, keeps the time it needs.
+    assert selection() == (0, [], "50m\n")
+    code, first, bound = selection("--half", "1")
+    assert bound == "24m\n" and code == 0 and first and len(first) == len(set(first))
     for path in first:
         assert re.fullmatch(r"tests/test_\w+\.py", path) and (ROOT / path).is_file(), path
-    assert selection("--half", "2") == (0, [f"--ignore={path}" for path in first], "")
+    assert selection("--half", "2") == (0, [f"--ignore={path}" for path in first], "24m\n")
     assert selection("--half", "2", "-x")[1][-1] == "-x"
 
 
@@ -80,9 +81,12 @@ def test_both_halves_run_and_neither_can_fail_unseen(gate, half):
     assert job["name"] == f"{gate} half ${{{{ matrix.half }}}}"
     for part in (job, jobs()[gate], *job["steps"], *jobs()[gate]["steps"]):
         assert "continue-on-error" not in part, part.get("name")
-    runs = [step["run"] for step in job["steps"] if "ci_tests.sh" in step.get("run", "") or "pytest" in step.get("run", "")]
-    assert len(runs) == 1
-    assert ("bash ops/ci_tests.sh --half ${{ matrix.half }}" == runs[0].strip()) if half == "test-half" else "${{ matrix.tests }}" in runs[0]
+    step, = (step for step in job["steps"] if "ci_tests.sh" in step.get("run", "") or "pytest" in step.get("run", ""))
+    # The whole command, so nothing after it can swallow its exit code, and no
+    # condition, so no half can pass without running its tests.
+    command = {"test-half": "bash ops/ci_tests.sh --half ${{ matrix.half }}",
+               "test-lite-windows-half": "python -m pytest -ra --durations=30 --junitxml=ci-results/test-lite-windows.xml ${{ matrix.tests }}"}
+    assert step["run"].strip() == command[half] and "if" not in step
     # Two artifacts of one name in a run are refused by upload-artifact.
     upload, = (step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
     assert upload["with"]["name"].endswith("-${{ matrix.half }}")

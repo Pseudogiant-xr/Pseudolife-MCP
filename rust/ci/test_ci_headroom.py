@@ -48,6 +48,16 @@ LIVE_ONLY = """\
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2
 """
 
+HALVES = """\
+bound=50m
+if [[ "${1:-}" == --half ]]; then
+    bound=24m
+fi
+/usr/bin/time -v -o ci-results/process.txt \\
+    timeout --signal=ABRT --kill-after=60s "$bound" \\
+    python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2
+"""
+
 # The jobs of the recorded runs, with the bounds #2012 leaves on master.
 CI = {"jobs": {
     "scope": {"runs-on": "ubuntu-latest", "timeout-minutes": 15, "steps": [{"run": "true"}]},
@@ -269,6 +279,11 @@ def test_both_shapes_of_the_pytest_bound_are_read():
     assert ci_headroom.pytest_bounds(ONE_BOUND) == {"live": 50, "frozen-inclusive": 50}
     assert ci_headroom.pytest_bounds(TWO_BOUNDS) == {"live": 50, "frozen-inclusive": 72}
     assert ci_headroom.pytest_bounds(LIVE_ONLY) == {"live": 50}
+    # CI runs only halves, so a half's bound is the one its runs can near.
+    assert ci_headroom.pytest_bounds(HALVES) == {"live": 24}
+    assert Bounds.from_checkout().pytest == {"live": 24}
+    with pytest.raises(ValueError):
+        ci_headroom.pytest_bounds(HALVES.replace("    bound=24m\n", ""))
     with pytest.raises(ValueError):
         ci_headroom.pytest_bounds(TWO_BOUNDS.replace('"$bound"', "$BOUND"))
 

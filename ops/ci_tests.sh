@@ -18,7 +18,11 @@ half_1=(
     tests/test_installer_bank_question_native.py
 )
 selection=()
+# How long pytest may take (measurements at the timeout below): the whole
+# suite, or one half.
+bound=50m
 if [[ "${1:-}" == --half ]]; then
+    bound=24m
     case "${2:-}" in
         1) selection=("${half_1[@]}") ;;
         2) selection=("${half_1[@]/#/--ignore=}") ;;
@@ -80,7 +84,10 @@ trap cleanup EXIT
 # worker, so each one prints all its thread stacks as it dies, including a
 # hang outside any single test. The run uses 2 xdist workers on a 4-CPU
 # ubuntu-latest runner, and its time depends on the
-# CPU the runner draws. 24 min for a half: half 1 is as long as
+# CPU the runner draws. 50 min for the whole suite (issue #1408), which CI no
+# longer runs in one piece: it took 29:34 to 30:35 on 2026-11-24/25 (jobs
+# 138165166960, 139459508063, 139591914723), so 50 leaves more than 40%.
+# 24 min for a half: half 1 is as long as
 # test_integrate_script.py, whose slowest of seven batch runs of 24 to 26
 # December 2026 took 15.6 min (run 51813211767), and the halves' first
 # four hosted runs took 10.1 to 15.3, so 24 leaves more than 40%. Setup
@@ -107,7 +114,7 @@ export PSEUDOLIFE_CI_TEST_TIMES="$PWD/ci-results/test-times.tsv"
 
 set +e
 /usr/bin/time -v -o ci-results/process.txt \
-    timeout --signal=ABRT --kill-after=60s 24m \
+    timeout --signal=ABRT --kill-after=60s "$bound" \
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2 --dist loadfile -ra \
     --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml \
     ${selection[@]+"${selection[@]}"} "$@"

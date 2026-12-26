@@ -9210,6 +9210,80 @@ def test_after_drop_takes_a_lane_its_successful_scope_skipped_in_a_clean_run(wor
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
 
+CI_HALVES = [("test", "test half ${{ matrix.half }}", "test half 1"),
+             ("test-lite-windows", "test-lite-windows half ${{ matrix.half }}", "test-lite-windows half 2")]
+
+
+def _halves_after_a_failure(world, capsys, gate: str, template: str | None, leg: str, *more: dict,
+                            before: str = "FAILURE") -> str:
+    """`leg` and its gate did not pass on #900's head; #901's head has the
+    gate skipped and the legs reported once, under their name template, as
+    GitHub does for a matrix job whose `if` is false."""
+    named = {"Parity / ubuntu-latest", "Parity / windows-latest", "test"} - {gate}
+    return _after_drop_opened(world, capsys, [
+        *(_run(name) for name in sorted(named)), _run(gate, "SKIPPED"),
+        *([] if template is None else [_run(template, "SKIPPED")]), *more],
+        rollup=[_run("scope"), *(_run(name) for name in sorted(named)), _run(leg, before), _run(gate, "FAILURE")])
+
+
+@pytest.mark.parametrize("before", ["FAILURE", "CANCELLED"])
+@pytest.mark.parametrize("gate, template, leg", CI_HALVES)
+def test_after_drop_takes_a_matrix_leg_its_scope_skipped(world, capsys, gate, template, leg, before):
+    # Review of a257d278f: a batch whose Python member is dropped skips the
+    # suite's halves, and no check of the leg's own name says so.
+    _halves_after_a_failure(world, capsys, gate, template, leg, _run("scope"), before=before)
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+
+@pytest.mark.parametrize("gate, template, leg", CI_HALVES)
+def test_after_drop_refuses_a_matrix_leg_nothing_stands_for(world, capsys, gate, template, leg):
+    # The near misses: no check for the leg at all, or another job's template.
+    other = "test-other half ${{ matrix.half }}"
+    _halves_after_a_failure(world, capsys, gate, None, leg, _run("scope"), _run(other, "SKIPPED"))
+
+    assert integrate.main(["merge"]) == 2
+
+    assert f"{leg} did not pass on #900's head (failure) and never ran" in capsys.readouterr().err
+    assert _merge_calls(world) == []
+
+
+def test_after_drop_refuses_a_skipped_matrix_leg_in_a_run_with_a_cancelled_job(world, capsys):
+    _halves_after_a_failure(world, capsys, *CI_HALVES[1], _run("scope"), _run("test-lite-macos", "CANCELLED"))
+
+    assert integrate.main(["merge"]) == 2 and _merge_calls(world) == []
+
+
+def test_after_drop_demands_a_success_of_a_matrix_leg_when_skips_do_not_pass(world, capsys, monkeypatch):
+    monkeypatch.setattr(integrate, "AFTER_DROP_SKIP_PASSES", False)
+    # The gate passed on neither head either, so take it out: only the leg is left to refuse.
+    gate, template, leg = CI_HALVES[1]
+    _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
+        _run(template, "SKIPPED")],
+        rollup=[_run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), _run(leg, "FAILURE")])
+
+    assert integrate.main(["merge"]) == 2
+
+    assert f"{leg} did not pass on #900's head and was skipped on #901's head" in capsys.readouterr().err
+
+
+def test_after_drop_finds_the_one_template_a_matrix_leg_belongs_to():
+    leg = _run("Parity checks / windows-latest / cli", "FAILURE", workflow="Rust shim")
+    own = _run("Parity checks / ${{ matrix.os }} / ${{ matrix.suite }}", "SKIPPED", workflow="Rust shim")
+    near = _run("Parity self-hosted / ${{ matrix.runner }} / ${{ matrix.suite }}", "SKIPPED", workflow="Rust shim")
+    elsewhere = _run(own["name"], "SKIPPED", workflow="CI")
+    # Two that fit say nothing about which job it was.
+    second = _run("Parity checks / ${{ matrix.any }}", "SKIPPED", workflow="Rust shim")
+
+    assert integrate._after_drop_unexpanded(leg, _keyed(own, near, elsewhere)) == own
+    assert integrate._after_drop_unexpanded(leg, _keyed(near, elsewhere)) is None
+    assert integrate._after_drop_unexpanded(leg, _keyed(own, second)) is None
+    # A plain name is no template, even when it is the start of the leg's.
+    assert integrate._after_drop_unexpanded(leg, _keyed(_run("Parity checks", "SKIPPED", workflow="Rust shim"))) is None
+
+
 def test_after_drop_refuses_a_skip_while_its_scope_failed(world, capsys):
     _lane_after_a_failure(world, capsys, _run("scope", "FAILURE"),
                           _run("test-lite-windows", "SKIPPED"))

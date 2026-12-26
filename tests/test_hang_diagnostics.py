@@ -56,13 +56,14 @@ _CI_SETUP_ALLOWANCE_S = 300
 
 
 def _ci_bounds() -> tuple[int, int]:
-    """(kill grace, pytest bound) in seconds, from the timeout that runs the
-    suite's pytest in ops/ci_tests.sh."""
+    """(kill grace, pytest bound of a half) in seconds, from the timeout that
+    runs the suite's pytest in ops/ci_tests.sh."""
     script = (REPO / "ops" / "ci_tests.sh").read_text(encoding="utf-8")
-    m = re.search(r"timeout --signal=ABRT --kill-after=(\d+)s (\d+)m\s*\\\s*\n\s*"
+    m = re.search(r'timeout --signal=ABRT --kill-after=(\d+)s "\$bound"\s*\\\s*\n\s*'
                   r"python -m pytest", script)
-    assert m, "ops/ci_tests.sh does not bound the pytest run with timeout --signal=ABRT"
-    return int(m.group(1)), int(m.group(2)) * 60
+    half = re.search(r"== --half \]\]; then\n    bound=(\d+)m\n", script)
+    assert m and half, "ops/ci_tests.sh does not bound the pytest run with timeout --signal=ABRT"
+    return int(m.group(1)), int(half.group(1)) * 60
 
 
 def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():

@@ -98,6 +98,8 @@ PLAIN = re.compile(r"[^A-Za-z0-9 ./(),:;'+-]")
 # The bound ops/ci_tests.sh hands to the timeout that runs pytest, for each
 # selection (tests/test_hang_diagnostics.py pins the same shape).
 LIVE_BOUND = re.compile(r"^bound=(\d+)m$", re.M)
+# CI runs the suite only in halves (`--half`), which have a bound of their own.
+HALF_BOUND = re.compile(r'^if \[\[ "\$\{1:-\}" == --half \]\]; then\n    bound=(\d+)m$', re.M)
 FROZEN_BOUND = re.compile(r'^if \[\[ "\$\{PSEUDOLIFE_CI_INCLUDE_FROZEN:-\}" == true \]\]; then\n'
                           r"    frozen=\(--include-frozen\)\n    bound=(\d+)m\nfi$", re.M)
 BOUNDED_PYTEST = re.compile(r'timeout --signal=ABRT --kill-after=\d+s "\$bound"\s*\\\s*\n\s*python -m pytest')
@@ -117,13 +119,16 @@ def minutes_between(start: str, end: str) -> float:
 def pytest_bounds(script: str) -> dict[str, int]:
     """Minutes ops/ci_tests.sh allows pytest, per selection. A script of the
     older one-bound shape (``timeout ... 50m``) bounds both selections alike;
-    one without the frozen switch (since 29 November 2026) has only ``live``."""
+    one without the frozen switch (since 29 November 2026) has only ``live``,
+    and one with halves bounds that by a half's minutes, the only runs CI has."""
     single = re.search(r"timeout --signal=ABRT --kill-after=\d+s (\d+)m\s*\\\s*\n\s*python -m pytest", script)
     if single:
         if "frozen=(--include-frozen)" not in script:
             return {"live": int(single.group(1))}
         return dict.fromkeys(SELECTIONS, int(single.group(1)))
-    live, frozen = LIVE_BOUND.search(script), FROZEN_BOUND.search(script)
+    live, half, frozen = (pattern.search(script) for pattern in (LIVE_BOUND, HALF_BOUND, FROZEN_BOUND))
+    if BOUNDED_PYTEST.search(script) and live and half and "--include-frozen" not in script:
+        return {"live": int(half.group(1))}
     if not (BOUNDED_PYTEST.search(script) and live and frozen):
         raise ValueError("ops/ci_tests.sh does not bound pytest the way this check reads it")
     return {"live": int(live.group(1)), "frozen-inclusive": int(frozen.group(1))}
