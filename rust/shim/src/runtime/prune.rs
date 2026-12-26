@@ -121,7 +121,8 @@ fn scan_linux_processes(proc: &Path) -> Result<Option<Vec<Process>>> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // `Z` is a zombie. `X` is no proof of an exit: the kernel can
                 // show it for a moment when another thread of a live process
-                // replaces its first one (`exec`), so the next scan decides.
+                // replaces its first one (`exec`; read from the kernel source,
+                // not reproduced), so the next scan decides.
                 // Read as bytes: the kernel cuts a long name within a character.
                 match fs::read(path.join("stat")) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
