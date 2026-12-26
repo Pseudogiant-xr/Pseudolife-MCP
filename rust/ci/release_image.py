@@ -45,8 +45,10 @@ def digest_of(reference: str) -> str:
 
 def check_provenance(archive: Path, digest: str, image: str) -> None:
     """Require, for every image in the archive, an attestation linked to it
-    whose provenance names it by name and digest. A push writes the subject from the
-    tag; an export into an archive leaves it empty unless it is given a name."""
+    whose provenance lists exactly that image, once, by name and digest. The
+    platform a subject's name ends in is not compared: the digest decides. A
+    push writes the subject from the tag; an export into an archive leaves it
+    empty unless it is given a name."""
     name, _, tag = image.rpartition(":")
     with tarfile.open(archive) as stream:
         def blob(wanted: str) -> dict:
@@ -64,10 +66,12 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
             for layer in blob(entry["digest"])["layers"]:
                 if not layer.get("annotations", {}).get("in-toto.io/predicate-type", "").startswith(PROVENANCE):
                     continue
-                if any(subject["name"].split("?")[0] == f"pkg:docker/{name}@{tag}"
-                       and "sha256:" + subject["digest"]["sha256"] == linked
-                       for subject in blob(layer["digest"])["subject"]):
-                    attested.add(linked)
+                subjects = [(subject["name"].split("?")[0], subject["digest"])
+                            for subject in blob(layer["digest"])["subject"]]
+                if subjects != [(f"pkg:docker/{name}@{tag}", {"sha256": linked.removeprefix("sha256:")})]:
+                    raise Refused(f"the archive's provenance does not name {image} alone: "
+                                  f"for {linked} it lists {subjects}")
+                attested.add(linked)
     if not images or attested != images:
         raise Refused(f"the archive's provenance does not name {image} for every image it holds")
 

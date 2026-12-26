@@ -14,7 +14,7 @@ SUBJECT = "pkg:docker/ghcr.io/owner/pseudolife-daemon-rust@1.2.3?platform=linux%
 OTHER = "sha256:" + "0" * 64
 
 
-def oci_archive(path, subject=SUBJECT, attested=None, linked=None, predicate="https://slsa.dev/provenance/v1",
+def oci_archive(path, subject=SUBJECT, attested=None, linked=None, also=(), predicate="https://slsa.dev/provenance/v1",
                 attestation=True):
     """An OCI archive as BuildKit exports it; returns the digest of its index."""
     blobs = {}
@@ -27,6 +27,7 @@ def oci_archive(path, subject=SUBJECT, attested=None, linked=None, predicate="ht
     image = add({"layers": []})
     subjects = [] if subject is None else [
         {"name": subject, "digest": {"sha256": (attested or image).removeprefix("sha256:")}}]
+    subjects += [{"name": name, "digest": {"sha256": (digest or image).removeprefix("sha256:")}} for name, digest in also]
     statement = add({"subject": subjects, "predicate": {}})
     manifests = [{"digest": image, "platform": {"os": "linux", "architecture": "amd64"}}]
     if attestation:
@@ -117,10 +118,16 @@ def test_an_archive_that_leads_with_another_image_is_refused(run, capsys, comman
     # The statement names the image, but is attached to another one.
     {"linked": OTHER},
     {"attested": OTHER, "linked": OTHER},
+    # It names the image, and lists something else beside it.
+    {"also": [(SUBJECT, None)]},
+    {"also": [(SUBJECT, OTHER)]},
+    {"also": [(SUBJECT.replace("ghcr.io/owner", "ghcr.io/other"), None)]},
+    {"also": [(SUBJECT.replace("@1.2.3", "@1.2.4"), None)]},
     {"predicate": "https://spdx.dev/Document"},
     {"attestation": False},
 ], ids=["no-subject", "another-version", "another-repository", "another-digest", "linked-to-another",
-        "about-another", "not-provenance", "no-attestation"])
+        "about-another", "named-twice", "right-and-wrong-digest", "a-second-image", "two-versions",
+        "not-provenance", "no-attestation"])
 def test_an_image_its_provenance_does_not_name_is_refused(run, capsys, command, contents):
     code, output, skopeo, _ = run(command, **contents)
     assert (code, output) == (1, None)
