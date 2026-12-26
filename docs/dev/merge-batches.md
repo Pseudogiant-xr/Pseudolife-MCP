@@ -186,35 +186,26 @@ Each change waits for hosted CI once, on its batch:
   shows one skipped `Analyze` check, so a new alert first appears on the
   batch. The analyses skip the test-only files in
   `.github/codeql/test-only-paths.json`. It is not a required check, and
-  `merge` refuses it red like any other, except that, under the
-  maintainer's standing permission (7 December 2026), it dismisses alerts
-  that are all in test code and then merges. It does so only when all of
-  these hold, and otherwise dismisses nothing and refuses:
-  - code scanning's `CodeQL` result is the batch's only blocker: no
-    `Analyze` job or other check is red;
-  - every open alert on the merge ref, and each instance still open on
-    another ref (judged on that ref's copy of the file), is in test code:
-    a file master's globs match, or an item an outer `#[cfg(test)]`
-    compiles only for tests, with no other code on its first or last line
-    (`ops/codeql_test_code.py`);
-  - the batch leaves the globs, their reader, their guard and
-    `ops/integrate.py` unchanged;
-  - no alert or instance listing may be cut off.
+  `merge` refuses it red like any other, naming the open alerts; it
+  dismisses none. Under the maintainer's standing permission (7 December
+  2026) the conductor may dismiss a batch's alerts by hand as "used in
+  tests" once `merge` says that every open one is in test code: a file
+  master's globs match, or an item an outer `#[cfg(test)]` compiles only
+  for tests, with no other code on its first or last line
+  (`ops/codeql_test_code.py`). `merge` reads that file from the batch's
+  base on master, never from the batch, so a change to it is not judged by
+  itself.
 
-  Each alert is dismissed as "used in tests" and listed in one comment on
-  the batch. Before any dismissal, and again before the merge, `merge`
-  takes each alert code scanning lists as dismissed "used in tests" on
-  master or on the batch's merge ref (by `merge` or by hand), and each
-  open alert it is about to dismiss, and finds every line with that
-  alert's hashed text at the batch head, in the alert's file and in each
-  file the batch adds or changes. It refuses while any such line is not
-  test code by the same rule or cannot be judged, and until code scanning
-  has analysed the batch head and master up to the batch's base (Markdown
-  aside). The check changes no alert; any refusal after `merge`'s own
-  dismissals also lists those, which stay dismissed. For each alert the
-  check names, the maintainer reopens it if it is dismissed, then fixes
-  it, drops the member that moved it, or dismisses it under another
-  reason; where only a read from GitHub failed, rerun `merge` first.
+  Before the merge, `merge` takes each alert code scanning lists as
+  dismissed "used in tests" on master or on the batch's merge ref, and
+  finds every line with that alert's hashed text at the batch head, in the
+  alert's file and in each file the batch adds or changes. It refuses while
+  any such line is not test code by the same rule or cannot be judged, and
+  until code scanning has analysed the batch head and master up to the
+  batch's base (Markdown aside). The check changes no alert. For each alert
+  it names, the maintainer reopens the alert, then fixes it, drops the
+  member that moved it, or dismisses it under another reason; where only a
+  read from GitHub failed, rerun `merge` first.
 
 ## Docs-only pull requests
 
@@ -967,37 +958,33 @@ pass it.
 **What it carries.** `merge` still waits for `test` to pass on the new head
 itself (or, on a Rust-only or a Rust and documentation head, to be skipped
 by a successful `scope`, below). A job still running on the new head is not
-waited for when it
-concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
-(its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
-scanning posts): the analysis reads the whole tree, which lost the dropped
-members' code, so they must pass on the new head (a red `CodeQL` result
-whose open alerts are all test code is dismissed as under "CodeQL" above,
-and then passes there). One not reported there
-yet is waited for, and so is the `CodeQL` result whenever the CodeQL
-workflow ran on either head, since code scanning posts it after the runs
-end; an `Analyze` job still missing once every run on the new head has
-finished refuses the fast path. A job that was skipped,
-neutral, failed, cancelled or missing there must pass on the new head. For
-a job that failed there, a skip on the new head counts as a pass only when
-its workflow's scope job (CI's `scope`, the Rust workflow's `Scope`)
-succeeded on the new head and nothing in that workflow's run there failed,
-was cancelled or timed out, since scope skips a lane once the dropped
-change that triggered it is gone (the conductor's ruling, 17 November
-2026; the tool's `AFTER_DROP_SKIP_PASSES` demands a success instead). A
-neutral result is never a pass for such a job. A
-required lane the new head never reported counts as carried only once
-every workflow run on the new head has finished. A job that did not pass on
-the closed head and has not appeared on the new one is waited for; once
-every run on the new head has finished without it, the fast path refuses.
-Any check that has finished red or cancelled on the new head refuses the
-merge, carried or not, and so does a failure whose rerun is still running,
-so a carried job that fails before the click is a failure. Before it
-merges, `merge` reads every check again and posts a comment on the batch
-pull request (and prints it): each carried job with its run on the closed
-head, each job that passed on the new head, and the state of every check
-at that moment. It reads every check once more after the comment and
-merges with the head pinned.
+waited for when it concluded `SUCCESS` on the closed batch's head, except
+CodeQL's checks (its workflow's `Analyze (<language>)` jobs and the `CodeQL`
+result code scanning posts): the analysis reads the whole tree, which lost
+the dropped members' code, so they must pass on the new head. One not
+reported there yet is waited for, and so is the `CodeQL` result whenever the
+CodeQL workflow ran on either head, since code scanning posts it after the
+runs end; an `Analyze` job still missing once every run on the new head has
+finished refuses the fast path. A job that was skipped, neutral, failed,
+cancelled or missing there must pass on the new head. For a job that failed
+there, a skip on the new head counts as a pass only when its workflow's
+scope job (CI's `scope`, the Rust workflow's `Scope`) succeeded on the new
+head and nothing in that workflow's run there failed, was cancelled or timed
+out, since scope skips a lane once the dropped change that triggered it is
+gone (the conductor's ruling, 17 November 2026; the tool's
+`AFTER_DROP_SKIP_PASSES` demands a success instead). A neutral result is
+never a pass for such a job. A required lane the new head never reported
+counts as carried only once every workflow run on the new head has finished.
+A job that did not pass on the closed head and has not appeared on the new
+one is waited for; once every run on the new head has finished without it,
+the fast path refuses. Any check that has finished red or cancelled on the
+new head refuses the merge, carried or not, and so does a failure whose
+rerun is still running, so a carried job that fails before the click is a
+failure. Before it merges, `merge` reads every check again and posts a
+comment on the batch pull request (and prints it): each carried job with its
+run on the closed head, each job that passed on the new head, and the state
+of every check at that moment. It reads every check once more after the
+comment and merges with the head pinned.
 
 **When it applies.** `build --after-drop` checks each of these itself and
 refuses, naming the one that failed and building nothing, unless all hold:
