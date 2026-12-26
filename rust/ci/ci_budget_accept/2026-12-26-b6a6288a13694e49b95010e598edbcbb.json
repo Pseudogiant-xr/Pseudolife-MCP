@@ -2,7 +2,7 @@
   "schema": 1,
   "workflow": "rust.yml",
   "job": "rust-lint",
-  "before": null,
+  "before": "15f1b7496b20d23e",
   "fingerprint": "2002fca6bfe6ce5a",
   "reason": "Same steps. Its rust-cache step now saves from master only and skips a save elsewhere; reading is unchanged. Its price stays the estimate the split entered."
 }
