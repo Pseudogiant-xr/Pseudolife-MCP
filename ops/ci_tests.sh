@@ -6,14 +6,18 @@ set -euo pipefail
 # `--half 1` runs the files below, `--half 2` every other test file, so a new
 # file needs no entry and none can fall between the halves. Without --half,
 # the whole suite. The list balances the time: test_integrate_script.py alone
-# is 11 to 16 of the suite's 37 to 55 minutes of tests (batch runs of 24 to 26
+# is 9 to 16 of the suite's 37 to 55 minutes of tests (batch runs of 24 to 26
 # December 2026), and with --dist loadfile a file stays on one worker, so it
 # goes first, and the files beside it fill the other worker for about as long.
+# It starts git processes all the time, and the client's runtime prune gives up
+# when any process is just exiting (issue #2490), so a file that needs the
+# prune to succeed stays out of half 1: test_installer_native_client.py failed
+# there in the second trial run (51951622525).
 half_1=(
     tests/test_integrate_script.py
     tests/test_installer_native_client_ps.py
     tests/test_installer_client_only_ps_native.py
-    tests/test_installer_native_client.py
+    tests/test_installer_extractor_modes_ps_native.py
     tests/test_wsl_suite_launcher.py
     tests/test_installer_bank_question_native.py
 )
@@ -82,8 +86,8 @@ trap cleanup EXIT
 # ubuntu-latest runner, and its time depends on the
 # CPU the runner draws. 24 min for a half: half 1 is as long as
 # test_integrate_script.py, whose slowest of seven batch runs of 24 to 26
-# December 2026 took 15.6 min (run 51813211767), and the halves' first hosted
-# run took 15.3 and 11.4 (run 51949119198), so 24 leaves more than 40%. Setup
+# December 2026 took 15.6 min (run 51813211767), and the halves' first
+# two hosted runs took 11.1 to 15.3, so 24 leaves more than 40%. Setup
 # and the kill grace must still fit inside the job's 30
 # (tests/test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment

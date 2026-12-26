@@ -16,7 +16,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 SLOWEST = {
     "rust.yml rust (batch, push, nightly)": (72.0, 45052267402),
     "rust.yml rust (ordinary pull request)": (90.5, 45106587399),
-    "ci.yml test-lite-windows half": (18.1, 51949119198),
+    "ci.yml test-lite-windows half": (19.9, 51951622525),
     "parity_scope.py cli job_timeout": (31.3, 43476090949),
 }
 

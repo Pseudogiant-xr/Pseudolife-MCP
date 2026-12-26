@@ -707,9 +707,10 @@ jobs:
     # slowest successful run took 36.4 min (0.26.0 cut
     # batch run 45747873168, job 139668302769), 91% of 40, and 30 attempts
     # took 32 or more; 51 was about 40% over the slowest.
-    # 2026-12-26, in halves: their first hosted run took 18.1 and 17.8 min
-    # (run 51949119198), and the slowest of seven batch runs of 24 to 26
-    # December, divided this way, comes to 19.6; 30 is more than 40% over it.
+    # 2026-12-26, in halves: their first two hosted runs took 13.2 to 19.9 min
+    # (the slowest in run 51951622525), and the slowest of seven batch runs of
+    # 24 to 26 December, divided this way, comes to 19.6; 30 is more than 40%
+    # over both.
     timeout-minutes: 30
 
     steps:

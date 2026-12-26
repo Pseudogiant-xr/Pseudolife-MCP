@@ -57,6 +57,19 @@ def test_the_second_half_runs_every_file_the_first_does_not():
 
 
 @posix
+def test_no_file_that_needs_the_runtime_prune_runs_beside_the_batch_tools_tests():
+    # test_integrate_script.py starts git processes for a quarter of an hour,
+    # and the client's prune gives up when any process is just exiting (issue
+    # #2490). A test that reads the prune's result would then fail by chance.
+    first = selection("--half", "1")[1]
+    assert "tests/test_integrate_script.py" in first
+    reads = {f"tests/{path.name}" for path in (ROOT / "tests").glob("test_*.py")
+             if '["' + 'pruned"]' in path.read_text(encoding="utf-8")}
+    assert "tests/test_installer_native_client.py" in reads
+    assert not reads & set(first)
+
+
+@posix
 @pytest.mark.parametrize("args", [("--half",), ("--half", ""), ("--half", "3"), ("--half", "1 2")])
 def test_an_unknown_half_is_refused_and_runs_nothing(args):
     code, chosen, error = selection(*args)
