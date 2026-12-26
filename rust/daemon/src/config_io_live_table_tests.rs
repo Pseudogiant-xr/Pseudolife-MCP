@@ -970,64 +970,84 @@ fn while_a_key_is_set_every_setting_of_the_dreamer_waits() {
         };
         let said = |answer: &Value| answer.get("key_set") == Some(&json!(true));
         let page = || super::read_config(&d.svc.runtime_config(), &env, &d.dir);
-        let shown = |path: &str| -> Value {
+        let items = || -> Map<String, Value> {
             let page = page();
             let groups = page["groups"].as_array().unwrap();
-            let mut all = groups.iter().flat_map(|g| g["knobs"].as_array().unwrap());
-            all.find(|k| k["path"] == path).unwrap().clone()
+            let all = groups.iter().flat_map(|g| g["knobs"].as_array().unwrap());
+            all.map(|k| (k["path"].as_str().unwrap().to_string(), k.clone()))
+                .collect()
         };
+        let shown = |path: &str| items()[path].clone();
         let write = |patch: &Value| {
             let answer = super::write_config(&d.svc, &env, patch).unwrap();
             assert_eq!(said(&answer), key_set, "{label}: {patch}: the answer");
             answer
         };
         assert_eq!(said(&page()), key_set, "{label}: the page");
-        let mut waited = Map::new();
-        let mut live = BTreeSet::new();
-        for k in knobs() {
+        // One at a time, for one key: each save writes the file to the disk,
+        // which takes a hosted Windows machine long.
+        for k in knobs().iter().filter(|_| n == 0) {
             let (path, before) = (k.path(), running(&d.svc.runtime_config(), k));
             let new = another(k, &before);
             let item = shown(path);
             let answer = write(&json!({ path: new }));
             let waits = answer["restart_required"] == json!([path]);
+            assert_eq!(item["restart"], json!(waits), "{path}: before");
+            assert_eq!(waits, !LIVE.contains(&path), "{path}");
+            let now = running(&d.svc.runtime_config(), k);
+            if waits {
+                assert!(py_eq(&now, &before), "{path} did not wait");
+                assert!(py_eq(&shown(path)["saved"], &new), "{path}");
+                // Taken back, it waits for nothing.
+                let answer = write(&json!({ path: before }));
+                assert_eq!(answer["restart_required"], json!([]), "{path}");
+            } else {
+                assert!(py_eq(&now, &new), "{path} did not count at once");
+            }
+            assert_eq!(shown(path).get("saved"), None, "{path}");
+        }
+        // All of them in one save.
+        let start = d.svc.runtime_config();
+        let mut patch = Map::new();
+        let mut waiting = BTreeSet::new();
+        let before = items();
+        for k in knobs() {
+            let (path, item) = (k.path(), &before[k.path()]);
+            let waits = k.restart() || (key_set && !LIVE.contains(&path));
             assert_eq!(item["restart"], json!(waits), "{label}: {path}: before");
             let because = item["help"].as_str().unwrap().contains("provider key");
             assert_eq!(because, waits && !k.restart(), "{label}: {path}: why");
-            let now = running(&d.svc.runtime_config(), k);
+            patch.insert(path.into(), another(k, &running(&start, k)));
             if waits {
-                assert!(py_eq(&now, &before), "{label}: {path} did not wait");
-                assert!(py_eq(&shown(path)["saved"], &new), "{label}: {path}");
-                // Taken back, it waits for nothing.
-                let answer = write(&json!({ path: before }));
-                assert_eq!(answer["restart_required"], json!([]), "{label}: {path}");
-                assert_eq!(shown(path).get("saved"), None, "{label}: {path}");
-                if !k.restart() {
-                    waited.insert(path.into(), new);
-                }
-            } else {
-                assert!(py_eq(&now, &new), "{label}: {path} did not count at once");
-                assert_eq!(shown(path).get("saved"), None, "{label}: {path}");
-                live.insert(path);
+                waiting.insert(path);
             }
         }
-        if !key_set {
-            assert_eq!((live.len(), waited.len()), (54, 0), "{label}");
-            continue;
-        }
-        assert_eq!(live, BTreeSet::from(LIVE), "{label}");
-        assert_eq!(waited.len(), 47, "{label}");
-        // All of them in one save: dreams and judges run on as before it, and
-        // the next start reads every one.
-        let start = d.svc.runtime_config();
-        let answer = write(&Value::Object(waited.clone()));
-        assert_eq!(answer["applied"], json!([]), "{label}");
-        let now = d.svc.runtime_config();
-        assert_eq!(now.dream, start.dream, "{label}");
-        assert_eq!(now.deep_dream, start.deep_dream, "{label}");
-        let next = loaded(&d.dir);
-        for (path, new) in &waited {
-            let read = running(&next, knob(path).unwrap());
+        assert_eq!(waiting.len(), if key_set { 81 } else { 34 }, "{label}");
+        let answer = write(&Value::Object(patch.clone()));
+        let named = answer["restart_required"].as_array().unwrap().iter();
+        let named: BTreeSet<&str> = named.map(|p| p.as_str().unwrap()).collect();
+        assert_eq!(named, waiting, "{label}: the answer");
+        let (now, next, after) = (d.svc.runtime_config(), loaded(&d.dir), items());
+        for k in knobs() {
+            let (path, item) = (k.path(), &after[k.path()]);
+            let new = &patch[path];
+            let runs = running(&now, k);
+            let read = running(&next, k);
             assert!(py_eq(&read, new), "{label}: {path} after the restart");
+            if waiting.contains(path) {
+                assert!(py_eq(&runs, &running(&start, k)), "{label}: {path} moved");
+                assert!(py_eq(&item["saved"], new), "{label}: {path}: not shown");
+            } else {
+                assert!(py_eq(&runs, new), "{label}: {path} did not count at once");
+                assert_eq!(item.get("saved"), None, "{label}: {path}");
+            }
+        }
+        // Dreams and judges run on as before the save, whole.
+        if key_set {
+            let mut dream = now.dream.clone();
+            dream.runs_keep = start.dream.runs_keep;
+            assert_eq!(dream, start.dream, "{label}");
+            assert_eq!(now.deep_dream, start.deep_dream, "{label}");
         }
     }
 }
