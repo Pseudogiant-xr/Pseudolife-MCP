@@ -4533,19 +4533,6 @@ def _after_drop_skipped(check: dict, new: dict, plan: Plan) -> str | None:
     return None
 
 
-def _after_drop_unexpanded(check: dict, new: dict) -> dict | None:
-    """The new head's check that stands for `check`, a matrix leg missing
-    there: a matrix job its workflow skipped is reported once, under its
-    name template (`test half ${{ matrix.half }}`), so no leg has a check of
-    its own. None unless exactly one template of the same workflow fits."""
-    if _check_key(check)[0] != "check":
-        return None
-    found = [other for key, other in new.items()
-             if key[0] == "check" and key[1] == check.get("workflowName")
-             and _EXPRESSION.search(key[2]) and _template(key[2]).fullmatch(_check_name(check))]
-    return found[0] if len(found) == 1 else None
-
-
 def _after_drop_summaries(new: dict, eligible: set) -> list[tuple[str, list[str]]]:
     """(name, carried inputs) of each unfinished check on the new head that
     is not carried itself but needs, in its workflow, a job whose run is
@@ -4701,17 +4688,6 @@ def _after_drop_merge(plan: Plan, view: dict, *,
             continue
         state = "" if _unfinished(check) else _check_state(check)
         if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
-            continue
-        unexpanded = _after_drop_unexpanded(check, new)
-        # Only once every run of its workflow here has finished: until then
-        # another run of it (a manual one) could hold the skip while the
-        # batch's own has yet to report the leg.
-        own = [r for r in runs if r.get("name") == check.get("workflowName")]
-        if (unexpanded is not None and own
-                and all((r.get("status") or "").upper() == "COMPLETED" for r in own)):
-            refusal = _after_drop_skipped(dict(unexpanded, name=name), new, plan)
-            if refusal:
-                raise Refusal(refusal)
             continue
         if not settled:
             waiting.append(f"{name} (not reported here yet; it did not pass on "
