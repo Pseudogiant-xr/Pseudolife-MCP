@@ -2,13 +2,15 @@
 
 Since 0.27.0, the last wheel, a release publishes no wheel and no MCP Registry
 entry. The `approve` job, on the protected `release` environment, is the one
-human approval: it comes after the native archives are attached and before any
-image or the readiness marker publishes."""
+human approval: it comes after the native archives are attached and the Rust
+image is built, and before any image or the readiness marker publishes."""
+from copy import deepcopy
 from fnmatch import fnmatchcase
 from graphlib import TopologicalSorter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,11 +18,14 @@ import sys
 import pytest
 import yaml
 
+from rust.ci import macos_binary, release_assets
 from rust.ci.ci_budget import can_start, needs_of
 
 
-NATIVE_BUILD_JOBS = {"rust-assets", "rust-assets-bundle"}
+NATIVE_BUILD_JOBS = {"rust-assets", "rust-assets-intel-mac", "rust-assets-bundle"}
 NATIVE_ASSET_JOBS = NATIVE_BUILD_JOBS | {"rust-assets-publish"}
+# Built before the approval into a workflow artifact, published after it.
+IMAGE_BUILD_JOB = "rust-image-build"
 PROTECTED_PUBLISHERS = {"approve", "images", "rust-image", "release-ready"}
 # The jobs the Python package needed; none may come back.
 RETIRED_JOBS = {"build", "publish", "registry"}
@@ -30,9 +35,13 @@ EXPECTED_GATES = {
         name: "github.event_name == 'release'"
         for name in ("guards", "approve", "images", "rust-image")
     },
-    "rust-assets": "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))",
+    **{
+        name: "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))"
+        for name in ("rust-assets", IMAGE_BUILD_JOB)
+    },
+    "rust-assets-intel-mac": "!cancelled() && needs.rust-assets.result == 'success'",
     "rust-assets-bundle": "!cancelled() && needs.rust-assets.result == 'success'",
-    "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success'",
+    "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' && needs.rust-assets-intel-mac.result == 'success'",
     "release-ready": (
         "!cancelled() && github.event_name == 'release' "
         "&& needs.rust-assets-publish.result == 'success' && needs.approve.result == 'success' "
@@ -66,16 +75,115 @@ def test_release_gate_rejects_added_dispatch_bypass(name):
         assert_release_gates(jobs)
 
 
-def test_rust_release_image_builds_the_rust_daemon(jobs):
-    job = jobs["rust-image"]
-    assert job["needs"] == "approve"
-    assert job["permissions"] == {"contents": "read", "packages": "write"}
-    build = next(s for s in job["steps"] if s.get("uses", "").startswith("docker/build-push-action@"))
+def _step(job, name):
+    return next(step for step in job["steps"] if step.get("name") == name)
+
+
+def assert_the_image_build_cannot_publish(job):
+    """Before the approval the image may exist only inside this run."""
+    assert job["permissions"] == {"contents": "read"}
+    text = str(job)
+    # The registry is named once, for the provenance attestation's subject.
+    assert text.count("ghcr.io") == 1
+    assert ('echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}"'
+            in _step(job, "Record the image name and build time")["run"])
+    for forbidden in ("secrets.", "github.token", "docker/login-action", "docker://",
+                      "docker push", "imagetools create", "release_image.py push", "push=true"):
+        assert forbidden not in text, forbidden
+    build = _step(job, "Build the Rust daemon image into an archive")["with"]
+    assert build["outputs"] == "type=oci,dest=${{ env.ARCHIVE }},name=${{ env.IMAGE }}"
+    assert not {"push", "load", "tags", "cache-to"} & build.keys()
+
+
+def test_the_rust_image_is_built_before_the_approval_and_not_published(jobs):
+    job = jobs[IMAGE_BUILD_JOB]
+    assert needs_of(job) == ["guards"]
+    assert_the_image_build_cannot_publish(job)
+    build = _step(job, "Build the Rust daemon image into an archive")
+    assert build["id"] == "daemon"
     assert build["with"]["file"] == "ops/Dockerfile.daemon-rust"
-    assert build["with"]["push"] is True
-    assert build["with"]["tags"].splitlines() == [
-        "ghcr.io/${{ env.OWNER_LC }}/pseudolife-daemon-rust:${{ env.VERSION }}"]
-    assert "BUILD_SOURCE=release" in build["with"]["build-args"]
+    assert build["with"]["platforms"] == "linux/amd64"
+    assert build["with"]["build-args"].splitlines() == [
+        "GIT_SHA=${{ github.sha }}", "GIT_DIRTY=false", "BUILD_TIME=${{ env.BUILD_TIME }}", "BUILD_SOURCE=release"]
+    assert job["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"}
+    # The maintainer is asked once the image exists, so a build that fails
+    # stops the release before the approval.
+    assert IMAGE_BUILD_JOB in needs_of(jobs["approve"])
+
+
+@pytest.mark.parametrize("change", [
+    lambda job: job["permissions"].update(packages="write"),
+    lambda job: _step(job, "Build the Rust daemon image into an archive")["with"].update(push=True),
+    lambda job: _step(job, "Build the Rust daemon image into an archive")["with"].update(
+        outputs="type=image,push-by-digest=true,name-canonical=true,push=true"),
+    lambda job: job["steps"].append({"uses": "docker/login-action@v3", "with": {"registry": "ghcr.io"}}),
+], ids=["package-permission", "push", "push-by-digest", "registry-login"])
+def test_an_image_build_that_could_publish_early_is_refused(jobs, change):
+    job = deepcopy(jobs[IMAGE_BUILD_JOB])
+    assert_the_image_build_cannot_publish(job)
+    change(job)
+    with pytest.raises(AssertionError):
+        assert_the_image_build_cannot_publish(job)
+
+
+def test_the_approved_image_is_the_archive_that_was_built(jobs):
+    build, publish = jobs[IMAGE_BUILD_JOB], jobs["rust-image"]
+    assert sorted(needs_of(publish)) == ["approve", IMAGE_BUILD_JOB]
+    assert publish["permissions"] == {"contents": "read", "packages": "write"}
+    # The digest comes from the build job's output, not from the archive.
+    assert publish["env"]["DIGEST"] == "${{ needs.rust-image-build.outputs.digest }}"
+    assert publish["env"]["ARCHIVE"] == build["env"]["ARCHIVE"]
+    uploaded = next(s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
+    downloaded = next(s for s in publish["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+    assert uploaded["with"]["name"] == downloaded["with"]["name"]
+    # Unpacked outside the checkout: an artifact must not be able to replace
+    # the script that checks it, in the job that may write packages.
+    assert downloaded["with"]["path"] == "${{ runner.temp }}/rust-daemon-image"
+    assert uploaded["with"]["path"] == "${{ env.ARCHIVE }}" and uploaded["with"]["if-no-files-found"] == "error"
+    # Nothing is built again: the archive goes to the release's own tag, and
+    # rust/ci/release_image.py refuses anything but the reported digest
+    # before and after the push (rust/ci/test_release_image.py).
+    assert not any(s.get("uses", "").startswith("docker/build-push-action@") for s in publish["steps"])
+    assert 'IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${GITHUB_REF_NAME#v}"' in _step(
+        publish, "Resolve the image name")["run"]
+    push = publish["steps"][-1]
+    assert push["run"] == ('python3 rust/ci/release_image.py push --archive "$RUNNER_TEMP/rust-daemon-image/$ARCHIVE" '
+                           '--digest "$DIGEST" --image "$IMAGE"')
+    assert publish["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"} and push["id"] == "daemon"
+    check = _step(build, "Check the archive holds the image the build reported")
+    assert check["run"] == 'python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"'
+    assert check["env"] == {"DIGEST": "${{ steps.daemon.outputs.digest }}"}
+
+
+def test_all_five_clients_build_at_once_and_the_intel_one_runs_on_an_intel_mac(jobs):
+    strategy = jobs["rust-assets"]["strategy"]
+    assert strategy.keys() == {"fail-fast", "matrix"} and strategy["fail-fast"] is False
+    runners = {row["target"]: row["os"] for row in strategy["matrix"]["include"]}
+    assert set(runners) == set(release_assets.TARGETS)
+    # Built on Apple silicon, so the packaged binary also runs on an Intel Mac.
+    assert runners["x86_64-apple-darwin"] == runners["aarch64-apple-darwin"] == "macos-15"
+    assert jobs["rust-assets"]["env"]["MACOSX_DEPLOYMENT_TARGET"] == "{}.{}".format(*macos_binary.MINIMUM_MACOS)
+    check = jobs["rust-assets-intel-mac"]
+    assert check["runs-on"] == "macos-15-intel"
+    assert check["permissions"] == {"contents": "read"}
+    download = next(s for s in check["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+    assert download["with"] == {"name": "native-release-binary-x86_64-apple-darwin", "path": "release-assets"}
+    run = check["steps"][-1]["run"]
+    assert '"$(uname -m)" != x86_64' in run
+    assert run.splitlines()[-1] == "python rust/ci/release_assets.py smoke --target x86_64-apple-darwin"
+
+
+def test_a_job_reads_only_jobs_it_needs(jobs):
+    # GitHub leaves `needs.x` empty for a job that `needs` does not name, so a
+    # condition on it is never true and the job is skipped without a failure.
+    for name, job in jobs.items():
+        assert set(re.findall(r"needs\.([\w-]+)", str(job))) <= set(needs_of(job)), name
+
+
+@pytest.mark.parametrize("job", ["rust-assets-intel-mac", "rust-assets-bundle"])
+def test_nothing_is_attached_or_approved_without_every_client_check(jobs, job):
+    reachable = _reachable_jobs(jobs, "release", {job})
+    assert not (PROTECTED_PUBLISHERS | {"rust-assets-publish"}) & reachable
 
 
 def test_privileged_jobs_only_run_on_release_event(workflow, jobs):
@@ -110,8 +218,8 @@ def _reachable_jobs(jobs, event, unsuccessful=()):
 
 
 def test_dispatch_cannot_reach_any_publisher(jobs):
-    assert _reachable_jobs(jobs, "workflow_dispatch") == NATIVE_BUILD_JOBS
-    for name in NATIVE_BUILD_JOBS:
+    assert _reachable_jobs(jobs, "workflow_dispatch") == NATIVE_BUILD_JOBS | {IMAGE_BUILD_JOB}
+    for name in NATIVE_BUILD_JOBS | {IMAGE_BUILD_JOB}:
         assert jobs[name]["permissions"] == {"contents": "read"}
 
 
@@ -139,7 +247,7 @@ def test_version_guards_gate_the_native_build(jobs):
     assert guards["steps"][-2]["run"] == 'python rust/ci/release_version.py check --tag "$GITHUB_REF_NAME"'
     assert guards["steps"][-1]["run"] == "python rust/ci/release_assets.py version"
     assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in guards["steps"])
-    for name in NATIVE_ASSET_JOBS | PROTECTED_PUBLISHERS:
+    for name in NATIVE_ASSET_JOBS | PROTECTED_PUBLISHERS | {IMAGE_BUILD_JOB}:
         assert "guards" in _upstream(jobs, name), name
     assert _reachable_jobs(jobs, "release", {"guards"}) == set()
 
@@ -178,16 +286,16 @@ def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs)
     assert ready["permissions"] == {"contents": "write"}
     assert jobs["images"]["outputs"] == {"pg-digest": "${{ steps.pg.outputs.digest }}"}
     assert jobs["rust-image"]["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"}
-    for name, step_ids in (("images", {"pg"}), ("rust-image", {"daemon"})):
-        builds = [s for s in jobs[name]["steps"] if s.get("uses", "").startswith("docker/build-push-action@")]
-        assert {s["id"] for s in builds} == step_ids
-        # The PostgreSQL image is pushed by digest and tagged only after its
-        # collation check (test_the_pg_image_is_tagged_only_after_its_collation_check).
-        by_digest = {"pg"}
-        assert all(s["with"].get("push") is True if s["id"] not in by_digest else
-                   s["with"].get("outputs") == "type=image,push-by-digest=true,name-canonical=true,push=true"
-                   and "push" not in s["with"]
-                   for s in builds)
+    # Every image build, by job. The PostgreSQL image is pushed by digest and
+    # tagged only after its collation check
+    # (test_the_pg_image_is_tagged_only_after_its_collation_check); the Rust
+    # image goes into an archive (test_the_rust_image_is_built_before_...).
+    builds = {(name, s["id"]): s["with"] for name, job in jobs.items() for s in job["steps"]
+              if s.get("uses", "").startswith("docker/build-push-action@")}
+    assert builds.keys() == {("images", "pg"), (IMAGE_BUILD_JOB, "daemon")}
+    assert builds["images", "pg"]["outputs"] == "type=image,push-by-digest=true,name-canonical=true,push=true"
+    assert not any("push" in build for build in builds.values())
+    for name in ("images", IMAGE_BUILD_JOB, "rust-image"):
         assert "continue-on-error" not in jobs[name]
         assert not any("continue-on-error" in s for s in jobs[name]["steps"])
     steps = [s for s in ready["steps"] if s.get("run") == "python rust/ci/release_assets.py publish-ready"]
@@ -236,7 +344,8 @@ def test_releases_publish_no_python_daemon_image(jobs):
         for step in job.get("steps", []):
             if step.get("uses", "").startswith("docker/build-push-action@"):
                 assert step["with"]["file"] != "ops/Dockerfile.daemon", name
-                pushed += [line.strip() for line in step["with"]["tags"].splitlines() if line.strip()]
+                pushed += [line.strip() for line in step["with"].get("tags", "").splitlines() if line.strip()]
+            pushed += re.findall(r"IMAGE=(ghcr\.io/[^\s\"]+)", step.get("run", ""))
     assert pushed, "no image build found"
     repositories = {tag.rsplit(":", 1)[0].rsplit("/", 1)[-1] for tag in pushed}
     assert repositories == {"pseudolife-pg", "pseudolife-daemon-rust"}
@@ -251,6 +360,8 @@ def test_release_ready_dependency_guard_rejects_early_publication():
 def test_release_ready_does_not_run_when_the_rust_image_is_skipped(jobs):
     reachable = _reachable_jobs(jobs, "release", {"rust-image"})
     assert reachable == jobs.keys() - {"rust-image", "release-ready"}
+    # An image that was not built stops the release before the approval.
+    assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {IMAGE_BUILD_JOB})
 
 
 def _environment_name(job):
@@ -357,7 +468,7 @@ def test_the_approval_check_fails_closed(jobs, tmp_path, approvals, status, ok):
 def test_native_archives_reach_the_release_before_approval(jobs):
     # The maintainer approves a release whose archives and SHA256SUMS are
     # already attached, so the marker never announces a release without them.
-    assert needs_of(jobs["approve"]) == ["rust-assets-publish"]
+    assert sorted(needs_of(jobs["approve"])) == ["rust-assets-publish", IMAGE_BUILD_JOB]
     for name in NATIVE_ASSET_JOBS:
         assert not PROTECTED_PUBLISHERS & _upstream(jobs, name), name
         assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {name}), name

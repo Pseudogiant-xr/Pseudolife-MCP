@@ -34,7 +34,7 @@ def recipe(tree):
 
 def workflow(tree, job, command):
     value = yaml.safe_load(tree[selection.WORKFLOW])
-    value["jobs"][job]["steps"].append({"run": command})
+    value["jobs"].setdefault(job, {"steps": []})["steps"].append({"run": command})
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
 
 
@@ -70,6 +70,33 @@ def test_real_workflow_accepts_windows_import_guard_and_refuses_unclassified_sib
         selection.recipe(read_with_sibling, paths)
 
 
+def test_the_reader_takes_the_rust_checks_in_one_job_and_in_two():
+    """The batch that splits the job is built with master's reader, and a
+    revert is read by the reader of the split: both layouts of the real
+    workflow select the same tests."""
+    root = Path(__file__).resolve().parents[1]
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, encoding="utf-8").rstrip("\0").split("\0")
+
+    def recipe_of(value):
+        return selection.recipe(lambda path: yaml.safe_dump(value) if path == selection.WORKFLOW
+                                else (root / path).read_text(encoding="utf-8"), paths).record()
+
+    real, one, two = (yaml.safe_load((root / selection.WORKFLOW).read_text(encoding="utf-8")) for _ in range(3))
+    jobs = one["jobs"]
+    jobs["rust"]["steps"] += jobs.pop("rust-lint", {"steps": []})["steps"]
+    # The lint half gets every step that runs the repository's Python.
+    moved = [step for step in jobs["rust"]["steps"] if "python" in step.get("run", "")
+             and "pr_precheck" not in step["run"] and "windows_imports" not in step["run"]]
+    assert sum("-m pytest" in step["run"] for step in moved) >= 3
+    two["jobs"]["rust-lint"] = {**jobs["rust"], "steps": moved}
+    two["jobs"]["rust"]["steps"] = [step for step in jobs["rust"]["steps"] if step not in moved]
+    assert recipe_of(one) == recipe_of(two) == recipe_of(real)
+
+    two["jobs"]["rust-lint"]["steps"].append({"working-directory": ".", "run": "python rust/ci/unknown.py"})
+    with pytest.raises(selection.SelectionError, match="rust-lint.*unclassified"):
+        recipe_of(two)
+
+
 def test_recipe_adds_candidate_free_parity_but_keeps_native_cases_in_their_lane(tree):
     result = recipe(tree)
     assert result.commands == (selection.Command("pytest", (
@@ -103,7 +130,7 @@ def _rust_default_job(tree, job, step):
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
 
 
-@pytest.mark.parametrize("job", ["rust", "candidate", "candidate-harness", "stress-candidate",
+@pytest.mark.parametrize("job", ["rust", "rust-lint", "candidate", "candidate-harness", "stress-candidate",
                                  "stress-candidate-harness"])
 def test_the_depinfo_check_runs_from_a_root_step_in_the_compiling_jobs(tree, job):
     # It reruns the job's own compile, so it adds no test to the selection.
@@ -123,6 +150,7 @@ def test_the_depinfo_check_from_the_rust_directory_refuses(tree, job):
     ("parity-pool", DEPINFO, "unclassified Rust script"),
     ("fixtures", DEPINFO, "unclassified Rust script"),
     ("rust", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo test", "rerun of a cargo check"),
+    ("rust-lint", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo test", "rerun of a cargo check"),
     ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo nextest run",
      "rerun of a cargo check"),
     ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x", "rerun of a cargo check"),
@@ -173,6 +201,8 @@ def test_unknown_parity_commands_or_classifications_refuse(tree, command):
     ("parity-checks", "py -m unittest rust/test_extra.py"),
     ("rust", "python rust/test_extra.py"),
     ("rust", "python -m unittest rust/test_extra.py"),
+    ("rust-lint", "python rust/test_extra.py"),
+    ("rust-lint", "python -m unittest rust/test_extra.py"),
     ("new-job", "python -m pytest rust/test_extra.py"),
     ("new-job", "python rust/test_extra.py"),
     ("new-job", "& $python rust/test_extra.py"),
@@ -320,8 +350,9 @@ def test_literal_pytest_launchers_are_supported(tree, launcher):
     "python -m pytest rust/test_base.py --deselect=rust/test_base.py::test_base",
     "python -m pytest rust/test_base.py --ignore rust/test_other.py",
 ])
-def test_a_filtered_rust_job_cannot_claim_the_entire_file(tree, command):
-    workflow(tree, "rust", command)
+@pytest.mark.parametrize("job", ["rust", "rust-lint"])
+def test_a_filtered_rust_job_cannot_claim_the_entire_file(tree, job, command):
+    workflow(tree, job, command)
     with pytest.raises(selection.SelectionError, match="filtered"):
         recipe(tree)
 

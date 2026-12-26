@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import re
+import struct
 import subprocess
 import tarfile
 import zipfile
@@ -10,6 +12,7 @@ from unittest.mock import patch
 import pytest
 
 import release_assets as assets
+from macos_binary import CPU_TYPES, check_macos_binary
 import release_version
 
 
@@ -336,3 +339,55 @@ def test_publication_refuses_invalid_local_set_before_contacting_github(tmp_path
     with pytest.raises(ValueError):
         assets.publish_assets("1.2.3", out, "v1.2.3", "owner/repo")
     assert not calls
+
+
+def macho(cpu, *minimums, magic=0xFEEDFACF, kind=2, platform=1):
+    """A Mach-O executable of only a header and its version load commands."""
+    commands = b"".join(struct.pack("<6I", 0x32, 24, platform, minimum, 0xF0500, 0) for minimum in minimums)
+    return struct.pack("<8I", magic, cpu, 3, kind, len(minimums), len(commands), 0, 0) + commands
+
+
+INTEL, APPLE_SILICON, MACOS_11 = 0x01000007, 0x0100000C, 11 << 16
+MAC_CPUS = {"x86_64-apple-darwin": INTEL, "aarch64-apple-darwin": APPLE_SILICON}
+
+
+@pytest.mark.parametrize("target", MAC_CPUS)
+def test_a_mac_client_is_for_its_processor_and_macos_11(target):
+    check_macos_binary(macho(MAC_CPUS[target], MACOS_11), target)
+    # The older load command carries the same fact.
+    older = struct.pack("<8I", 0xFEEDFACF, MAC_CPUS[target], 3, 2, 1, 16, 0, 0) + struct.pack(
+        "<4I", 0x24, 16, MACOS_11, 0xF0500)
+    check_macos_binary(older, target)
+
+
+@pytest.mark.parametrize("data, problem", [
+    # Apple silicon runs both kinds, so `version` alone passes for this one.
+    (macho(APPLE_SILICON, MACOS_11), "built for CPU type 0x100000c, not x86_64-apple-darwin"),
+    (macho(INTEL, 15 << 16), "needs macOS 15.0.0, expected 11.0.0"),
+    (macho(INTEL, 10 << 16 | 12 << 8), "needs macOS 10.12.0, expected 11.0.0"),
+    (macho(INTEL), "expected one minimum macOS version, found 0"),
+    (macho(INTEL, MACOS_11, MACOS_11), "expected one minimum macOS version, found 2"),
+    (macho(INTEL, MACOS_11, platform=2), "expected a macOS executable"),
+    (macho(INTEL, MACOS_11, kind=6), "expected a 64-bit Mach-O executable"),
+    (macho(INTEL, MACOS_11, magic=0xBEBAFECA), "expected a 64-bit Mach-O executable"),
+    (macho(INTEL, MACOS_11)[:40], "malformed Mach-O"),
+    (b"MZ", "malformed Mach-O"),
+], ids=["apple-silicon", "too-new", "too-old", "no-minimum", "two-minimums", "ios", "library", "universal",
+        "truncated", "not-macho"])
+def test_a_mac_client_for_another_processor_or_macos_is_refused(data, problem):
+    with pytest.raises(ValueError, match=re.escape(problem)):
+        check_macos_binary(data, "x86_64-apple-darwin")
+
+
+def test_mac_smoke_checks_the_packaged_bytes_before_running(tmp_path, monkeypatch):
+    target = "x86_64-apple-darwin"
+    binary = tmp_path / "pseudolife-stdio"
+    binary.write_bytes(macho(APPLE_SILICON, MACOS_11))
+    archive = assets.package(binary, "1.2.3", target, tmp_path / "out")
+    monkeypatch.setattr(assets.subprocess, "run", lambda *args, **kwargs: pytest.fail("executed a refused archive"))
+    with pytest.raises(ValueError, match="not x86_64-apple-darwin"):
+        assets.smoke(archive, "1.2.3", target)
+
+
+def test_every_mac_target_has_a_processor():
+    assert set(CPU_TYPES) == {target for target in assets.TARGETS if target.endswith("apple-darwin")}
