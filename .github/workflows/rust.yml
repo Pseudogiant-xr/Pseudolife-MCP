@@ -383,10 +383,10 @@ jobs:
       # rust-cache then deletes every target file older than a week
       # (restore.ts, cleanTargetDir(target, [], true)), so on 2026-11-13
       # those runs rebuilt everything (257 crates in the release override
-      # build). The ISO week in the prefix makes each week's first run per
-      # key cold and saves a fresh entry; every other run that week restores
-      # files under a week old. Every rust-cache step here uses the prefix,
-      # so shared keys still meet.
+      # build). With the ISO week in the prefix each week starts cold until
+      # master's first run per key saves a fresh entry; every run after that
+      # restores files under a week old. Every rust-cache step here uses the
+      # prefix, so shared keys still meet.
       - &rust_cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
