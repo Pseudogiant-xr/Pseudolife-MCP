@@ -278,7 +278,7 @@ async fn overview(svc: &Arc<Service>, ready: &Ready) -> Value {
     let dream = if svc.config.read_only {
         json!({"read_only": true, "enabled": false})
     } else {
-        crate::dream::service::status(ready, &svc.config)
+        crate::dream::service::status(ready, &svc.runtime_config())
             .await
             .unwrap_or_else(|_| json!({}))
     };
@@ -642,7 +642,7 @@ async fn facts_dump(svc: &Service, ready: &Ready) -> anyhow::Result<Vec<Value>> 
     // Python holds the service lock for the whole dump, so no write lands
     // between the snapshot and the trace reads.
     let _ws = ready.write.lock().await;
-    let knobs = CortexKnobs::from_config(&svc.config);
+    let knobs = CortexKnobs::from_config(&svc.config.memory);
     let relative_age = svc.config.time.relative_age;
     let now = crate::episodes::now();
     let mut rows: Vec<(Map<String, Value>, SlotKey)> = {

@@ -1765,7 +1765,7 @@ seeing and steering the memory a human otherwise can't observe:
   as a lead, never a decision.
 - **Insight**: hubs, communities and open questions from the graph digest.
 - **Settings**: every safe `config.yaml` scalar, with diff-preview and atomic
-  save. [Most apply after a daemon
+  save. Each says whether it is live or [waits for a daemon
   restart](docs/guide/configuration.md#connection--deployment-env-vars).
 
 Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,

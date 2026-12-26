@@ -363,7 +363,8 @@ async fn an_automatic_junk_delete_and_its_record_go_together() {
     let id = entity_prop(c, "junk", e, None, true).await;
     ddl(c, BREAK).await;
     ddl(c, &trigger("BEFORE", "INSERT", "merge_decisions")).await;
-    let broken = crate::dream::deep::deep_dream(&app.service, &ready, true, false).await;
+    let config = app.service.runtime_config();
+    let broken = crate::dream::deep::deep_dream(&app.service, &config, &ready, true, false).await;
     ddl(c, "DROP TRIGGER fixture_break ON merge_decisions").await;
     assert!(
         broken.is_err() && fired(c).await == 1,
@@ -374,7 +375,7 @@ async fn an_automatic_junk_delete_and_its_record_go_together() {
         "deleted with no record of the decision"
     );
     assert_eq!(entity_rows(c).await[&id]["status"], "pending");
-    let out = crate::dream::deep::deep_dream(&app.service, &ready, true, false)
+    let out = crate::dream::deep::deep_dream(&app.service, &config, &ready, true, false)
         .await
         .unwrap();
     assert_eq!(out.get("junk_deleted"), Some(&json!(1)), "{out:?}");

@@ -24,6 +24,7 @@ CHILD = "another test starts it as a child"
 WINDOWS_VM = "ignored on Windows only: by hand on the Windows dev VM"
 KNOWN = {
     DAEMON: {
+        CHILD: ("config_io::live_table_tests::the_daemon_of_one_key_case",),
         "by hand: a golden, a timing or a comparison with captured data": (
             "dream::run::stall_tests::dump_the_golden_answers",
             "graph_insight::tests::graph_insight_bank_scale_timing",

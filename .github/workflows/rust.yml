@@ -383,20 +383,30 @@ jobs:
       # rust-cache then deletes every target file older than a week
       # (restore.ts, cleanTargetDir(target, [], true)), so on 2026-11-13
       # those runs rebuilt everything (257 crates in the release override
-      # build). The ISO week in the prefix makes each week's first run per
-      # key cold and saves a fresh entry; every other run that week restores
-      # files under a week old. Every rust-cache step here uses the prefix,
-      # so shared keys still meet.
+      # build). With the ISO week in the prefix each week starts cold until
+      # master's first run per key saves a fresh entry; every run after that
+      # restores files under a week old. Every rust-cache step here uses the
+      # prefix, so shared keys still meet.
       - &rust_cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
           workspaces: rust
-          # A cold run whose later steps fail still saves what it compiled,
-          # so the next run is not cold too. Three cold runs were cancelled
+          # A cold master run whose later steps fail still saves what it
+          # compiled, so the next runs are not cold too. Three cold runs were cancelled
           # by their timeout on 2026-10-15; whether rust-cache's save also
           # runs after a timeout cancellation is not yet observed here.
           cache-on-failure: true
+          # Only master saves this cache and the two release builds' caches;
+          # pull requests and batches read them. A copy saved under a pull
+          # request can be read by that pull request alone, and the store
+          # holds 10 GB for all: on 2026-12-25 about 20 GB were written in
+          # under two hours, 1.4 GB by each pull request whose Cargo.lock
+          # differed from master's, and pushed out master's release caches,
+          # so the next five batches compiled 298 crates each instead of 2.
+          # A new week starts without a copy until master's first push that
+          # runs this job: a nightly that reuses a passed push skips it.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       # The download tries again after a server error, a refused connection or
       # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
       # still decides what is installed. The stress jobs run this same script.
@@ -880,6 +890,9 @@ jobs:
           workspaces: rust
           shared-key: shim-release
           cache-on-failure: true
+          # Master alone saves (the Rust job's rust-cache step says why): its
+          # nightly runs this job every night.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build candidate
         run: cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       # The compiler's dep-info for every non-test unit of the compile above
@@ -985,6 +998,9 @@ jobs:
           workspaces: rust
           shared-key: shim-harness
           cache-on-failure: true
+          # Master alone saves (the Rust job's rust-cache step says why): its
+          # nightly runs this job every night.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build embedding candidate
         run: cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       # The compiler's dep-info for every non-test unit of the compile above
