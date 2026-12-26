@@ -20,8 +20,12 @@
 //! Desktop and Google Antigravity, compared with what was read). Codex's two
 //! places are written by `setup::codex` through Codex's own versioned
 //! interface; `codex` gives them the same two operations.
+pub(in crate::cli) mod asking;
 pub(in crate::cli) mod codex;
+pub(in crate::cli) mod folders;
 pub(in crate::cli) mod json;
+pub(in crate::cli) mod own_bank;
+mod schedule;
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +41,16 @@ pub(in crate::cli) const TOKEN_KEY: &str = "PSEUDOLIFE_MCP_TOKEN";
 pub(in crate::cli) struct Pair {
     pub url: String,
     pub file: String,
+}
+
+impl Pair {
+    /// The two variables of an entry that hold it.
+    fn edits(&self) -> [(String, Option<String>); 2] {
+        [
+            (URL_KEY.to_owned(), Some(self.url.clone())),
+            (FILE_KEY.to_owned(), Some(self.file.clone())),
+        ]
+    }
 }
 
 /// One setting of an entry.
@@ -111,6 +125,14 @@ pub(in crate::cli) enum Kind {
     Other,
 }
 
+/// The token in the value of an `Authorization` header.
+fn bearer(header: &str) -> Option<String> {
+    let (scheme, token) = header.trim().split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim().to_owned())
+}
+
 /// An entry as its place holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::cli) struct Entry {
@@ -130,6 +152,7 @@ enum Whole {
     Codex(serde_json::Map<String, serde_json::Value>),
     /// Codex's saved connection, which holds nothing else.
     Connection(String, String),
+    Schedule(schedule::Seen),
 }
 
 /// An entry can hold a token, and a message or a failed test prints it.
@@ -144,6 +167,15 @@ impl Entry {
     /// must not stand beside a token of the entry's own, which stays, and a
     /// reference is somebody's own arrangement.
     fn changeable(&self) -> Result<(), String> {
+        self.plain()?;
+        if self.literal && self.file.text().is_none_or(str::is_empty) {
+            return Err("the entry was not changed: it holds a token itself".into());
+        }
+        Ok(())
+    }
+
+    /// The part of [`Self::changeable`] that holds for every change.
+    fn plain(&self) -> Result<(), String> {
         let settings = [&self.url, &self.file];
         let why = if !matches!(self.kind, Kind::Program | Kind::Settings) {
             "it has another form"
@@ -152,15 +184,24 @@ impl Entry {
             .any(|held| **held == Setting::Other || held.text().is_some_and(|t| t.contains('$')))
         {
             "it takes its address or its token file from somewhere else"
-        } else if self.literal && self.file.text().is_none_or(str::is_empty) {
-            "it holds a token itself"
         } else {
             return Ok(());
         };
         Err(format!("the entry was not changed: {why}"))
     }
 
+    /// The token the entry holds itself, as a setting or in a header.
+    pub(in crate::cli) fn token(&self) -> Option<String> {
+        match &self.whole {
+            Whole::Json(entry) => json::token(entry),
+            Whole::Codex(server) => codex::token(server),
+            Whole::Connection(..) | Whole::Schedule(_) => None,
+        }
+        .filter(|token| !token.is_empty())
+    }
+
     /// The pair, when the entry names both halves as text.
+    #[cfg(test)]
     pub(in crate::cli) fn pair(&self) -> Option<Pair> {
         matches!(self.kind, Kind::Program | Kind::Settings)
             .then(|| {
@@ -195,28 +236,31 @@ pub(in crate::cli) enum Replaced {
 
 /// One place of one app.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "install, update and connect change entries through it next"
-)]
 pub(in crate::cli) enum Place {
     Json(json::Place),
     /// Codex's registration, under this Codex home.
     CodexRegistration(std::path::PathBuf),
     /// The connection Codex's hooks use, under this Codex home.
     CodexConnection(std::path::PathBuf),
+    /// The daemon's unattended update.
+    Schedule,
 }
 
-#[allow(
-    dead_code,
-    reason = "install, update and connect change entries through it next"
-)]
 impl Place {
+    pub(in crate::cli) fn app(&self) -> crate::bank_store::App {
+        match self {
+            Self::Json(place) => place.app,
+            Self::CodexRegistration(_) | Self::CodexConnection(_) => crate::bank_store::App::Codex,
+            Self::Schedule => crate::bank_store::App::Update,
+        }
+    }
+
     pub(in crate::cli) async fn read(&self) -> Found {
         match self {
             Self::Json(place) => place.read(),
             Self::CodexRegistration(home) => codex::read_registration(home).await,
             Self::CodexConnection(home) => codex::read_connection(home),
+            Self::Schedule => schedule::read(),
         }
     }
 
@@ -231,6 +275,50 @@ impl Place {
             Self::Json(place) => place.replace(expected, new),
             Self::CodexRegistration(home) => codex::replace_registration(home, expected, new).await,
             Self::CodexConnection(home) => codex::replace_connection(home, expected, new),
+            Self::Schedule => schedule::replace(expected, new),
         }
     }
+}
+
+/// Every place on this computer that can hold an entry of ours, the daemon's
+/// schedule only where a daemon can be. A client's folder setting that cannot
+/// be used names no place, and says so.
+pub(in crate::cli) fn places(daemon: bool) -> (Vec<Place>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut unknown = Vec::new();
+    let mut add =
+        |app: &str, places: Result<Vec<json::Place>, crate::cli::connect::Refusal>| match places {
+            Ok(places) => found.extend(places.into_iter().map(Place::Json)),
+            Err(why) => unknown.push(format!("{app}: {why}")),
+        };
+    add(
+        "Claude Code",
+        json::claude_registration().and_then(|registration| {
+            let mut places = vec![registration.clone(), json::claude_settings()?];
+            places.extend(registration.projects());
+            Ok(places)
+        }),
+    );
+    add(
+        "Claude Desktop",
+        json::claude_desktop().map(|files| files.into_iter().flatten().collect()),
+    );
+    add("Gemini CLI", json::gemini().map(|place| vec![place]));
+    add(
+        "Google Antigravity",
+        json::antigravity().map(|place| vec![place]),
+    );
+    match crate::setup::codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref())
+        .and_then(|home| crate::setup::codex::resolved_path(&home))
+    {
+        Ok(home) => {
+            found.push(Place::CodexRegistration(home.clone()));
+            found.push(Place::CodexConnection(home));
+        }
+        Err(why) => unknown.push(format!("Codex: {why}")),
+    }
+    if daemon {
+        found.push(Place::Schedule);
+    }
+    (found, unknown)
 }

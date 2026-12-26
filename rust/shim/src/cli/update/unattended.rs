@@ -14,8 +14,8 @@ use std::{
 #[path = "unattended/schedule.rs"]
 mod schedule;
 pub(crate) use schedule::{
-    Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, preflight, reschedule,
-    schedule, unschedule,
+    Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, load_units, preflight,
+    reschedule, retoken, schedule, unschedule,
 };
 
 pub(crate) const LOG_NAME: &str = "unattended-update.log";
@@ -485,6 +485,7 @@ fn run_inner(
         update.step(format!(
             "current: {current} is the newest release; nothing to do"
         ));
+        logins_alone(update);
         return Ok(3);
     }
     if health["updates"]["unattended_daemon"] != true {
@@ -699,6 +700,7 @@ fn run_clients(update: &mut Update) -> Result<u8> {
         update.step(format!(
             "current: this machine's shim runs {own} and the daemon {daemon}; nothing to do"
         ));
+        logins_alone(update);
         return Ok(3);
     }
     let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
@@ -729,6 +731,13 @@ fn run_clients(update: &mut Update) -> Result<u8> {
         update.step(format!("updated this machine's clients unattended from {own} to {daemon}; running sessions keep their runtime and new sessions start on the new one. The log is {}",seams::data_dir().join(LOG_NAME).display()));
     }
     Ok(update.report.exit_code)
+}
+
+/// Under the update lock, or not at all: another update does it then.
+fn logins_alone(update: &mut Update) {
+    if let Ok(_lock) = super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
+        update.logins_alone();
+    }
 }
 
 fn client_rearm_hint(when: &str) -> String {

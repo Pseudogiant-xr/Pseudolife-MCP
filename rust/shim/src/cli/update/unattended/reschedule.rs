@@ -42,6 +42,12 @@ pub(crate) struct Installed {
     pub mismatch: Option<String>,
     /// The one command that removes exactly this schedule.
     pub remove: String,
+    /// The token file its run uses: its own, or on Windows, for a task from
+    /// an earlier release, the one of the User-scope environment.
+    pub token_file: Option<String>,
+    /// The unit's files are exactly what `--schedule` writes, and systemd's
+    /// user manager has not loaded the service yet.
+    pub unloaded: bool,
 }
 
 /// Why `connect` cannot vouch for a schedule, and the step that resolves it,
@@ -51,6 +57,8 @@ pub(crate) struct Installed {
 pub(crate) struct Blocker {
     pub cause: String,
     pub fix: String,
+    /// systemd's user manager still runs the service as it was before.
+    unloaded: bool,
 }
 
 impl Blocker {
@@ -58,6 +66,7 @@ impl Blocker {
         Blocker {
             cause: cause.into(),
             fix: fix.into(),
+            unloaded: false,
         }
     }
 
@@ -198,6 +207,8 @@ fn unvouched(dir: &Path, name: &str, client: bool, said: &dyn Fn(&str) -> Blocke
         encoded: false,
         mismatch: None,
         remove,
+        token_file: None,
+        unloaded: false,
     }
 }
 
@@ -245,9 +256,20 @@ fn installed_kind_on(
                 "Task Scheduler did not return it (`schtasks /Query` exited {code}: it is gone, or the query failed or timed out)"
             ));
         }
-        Ok(Some(windows_parse(task, client, &xml, &|url| {
-            schedule_windows(&expected(url)?)
-        })))
+        // Which token file it names is not a question of its shape.
+        let own = between(&xml, "<Arguments>", "</Arguments>")
+            .map(xml_unescape)
+            .and_then(|arguments| windows_script(&arguments))
+            .and_then(|script| script_token_file(&script));
+        let mut found = windows_parse(task, client, &xml, &|url| {
+            schedule_windows(&expected(url)?, own.as_deref())
+        });
+        found.token_file = own.or_else(|| {
+            (!client)
+                .then(|| user_environment("PSEUDOLIFE_MCP_TOKEN_FILE"))
+                .flatten()
+        });
+        Ok(Some(found))
     } else if host.linux {
         let name = if client {
             names.client_unit
@@ -255,6 +277,10 @@ fn installed_kind_on(
             names.unit
         };
         let roots = systemd_roots(&host.dir, host.env, &host.home);
+        // Which token file it names is not a question of its shape.
+        let own = fs::read_to_string(host.dir.join(format!("{name}.service")))
+            .ok()
+            .and_then(|unit| unit_token_file(&unit));
         let systemctl = |args: &[&str]| {
             let mut argv: Vec<String> = vec!["systemctl".into(), "--user".into()];
             argv.extend(args.iter().map(|arg| (*arg).to_owned()));
@@ -281,8 +307,17 @@ fn installed_kind_on(
                 }
                 Ok(out)
             },
-            &|url| service_body(name, &expected(url)?, &environment_lines(client, false)?),
+            &|url| {
+                let lines = environment_lines(client, own.as_deref())?;
+                service_body(name, &expected(url)?, &lines)
+            },
         )
+        .map(|found| {
+            found.map(|found| Installed {
+                token_file: own.clone(),
+                ..found
+            })
+        })
     } else {
         Ok(None)
     }
@@ -527,12 +562,16 @@ fn systemd_disagrees(
     // since then (or a report that does not say) is not yet in force, so
     // what connect read is not what runs.
     if stale {
-        return Some(Blocker::new(
-            format!(
-                "systemd's user manager has not loaded {unit}'s files as they are on disk (it reports NeedDaemonReload), so what runs may differ from what connect reads"
-            ),
-            "run `systemctl --user daemon-reload`, then re-run connect",
-        ));
+        return Some(Blocker {
+            // A move changes the service, and never the time alone.
+            unloaded: unit.ends_with(".service"),
+            ..Blocker::new(
+                format!(
+                    "systemd's user manager has not loaded {unit}'s files as they are on disk (it reports NeedDaemonReload), so what runs may differ from what connect reads"
+                ),
+                "run `systemctl --user daemon-reload`, then re-run connect",
+            )
+        });
     }
     let written = canonical(&dir.join(unit));
     match fragment.as_deref() {
@@ -1134,21 +1173,63 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The script of the encoded wrapper `--schedule` writes.
+fn windows_script(arguments: &str) -> Option<String> {
+    let (_, encoded) = arguments.split_once("-EncodedCommand ")?;
+    let units: Vec<u16> = decode_base64(encoded)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
 /// The daemon URL a task's arguments name: plain, or inside the encoded
-/// wrapper `--schedule` writes when layout overrides are set.
+/// wrapper `--schedule` writes when the run needs settings of its own.
 fn windows_url(arguments: &str) -> Option<String> {
-    if let Some(encoded) = arguments
-        .split_once("-EncodedCommand ")
-        .map(|(_, encoded)| encoded)
-    {
-        let bytes = decode_base64(encoded)?;
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        return flag_value(&String::from_utf16(&units).ok()?, '\'');
+    match windows_script(arguments) {
+        Some(script) => flag_value(&script, '\''),
+        None => flag_value(arguments, '"'),
     }
-    flag_value(arguments, '"')
+}
+
+/// The token file the wrapper's script sets for its run.
+fn script_token_file(script: &str) -> Option<String> {
+    let (_, value) = script.split_once("$env:PSEUDOLIFE_MCP_TOKEN_FILE='")?;
+    // Two quotes stand for one inside the text.
+    let mut file = String::new();
+    let mut rest = value.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\'' if rest.peek() == Some(&'\'') => {
+                rest.next();
+                file.push(c);
+            }
+            '\'' => return Some(file),
+            _ => file.push(c),
+        }
+    }
+    None
+}
+
+/// The token file a unit sets for its run, as [`unit_quote`] wrote it.
+fn unit_token_file(unit: &str) -> Option<String> {
+    let value = unit.lines().find_map(|line| {
+        line.strip_prefix("Environment=\"PSEUDOLIFE_MCP_TOKEN_FILE=")?
+            .strip_suffix('"')
+    })?;
+    let mut file = String::new();
+    let mut rest = value.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' => file.push(rest.next()?),
+            '%' => {
+                rest.next().filter(|next| *next == '%')?;
+                file.push('%');
+            }
+            _ => file.push(c),
+        }
+    }
+    Some(file)
 }
 
 /// A scheduled task's `/XML`, as `--schedule` registers it: one action
@@ -1301,6 +1382,8 @@ fn windows_parse(
             .as_deref()
             .is_some_and(|arguments| arguments.contains("-EncodedCommand ")),
         remove: format!("schtasks /Delete /TN \"{task}\" /F"),
+        token_file: None,
+        unloaded: false,
     }
 }
 
@@ -1371,8 +1454,7 @@ fn systemd_parse(
         .and_then(|time| at(time).ok())
         .is_some_and(|(hour, minute)| timer == timer_body(name, hour, minute));
     let mut why = None;
-    let shaped = overridden.is_none()
-        && enabled
+    let exact = enabled
         && timer_shaped
         && match url.as_deref() {
             Some(url) => match expected(url) {
@@ -1384,6 +1466,11 @@ fn systemd_parse(
             },
             None => false,
         };
+    let shaped = overridden.is_none() && exact;
+    if overridden.is_some() {
+        why = None;
+    }
+    let unloaded = exact && overridden.as_ref().is_some_and(|blocker| blocker.unloaded);
     // What differs, cheaply: the first line that is not what `--schedule`
     // writes from this shell (its command, environment or timer), named by
     // its key alone, because a value (an `Environment=` token, a command's
@@ -1436,6 +1523,8 @@ fn systemd_parse(
             file("service"),
             file("timer")
         ),
+        token_file: None,
+        unloaded,
     }
 }
 
@@ -1489,6 +1578,39 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
         return Err(refuse(no_bearer_text(cfg!(windows))));
     }
     Ok(())
+}
+
+/// Have systemd's user manager load the unit files that are on disk, as the
+/// last step of a write that was stopped before it.
+pub(crate) fn load_units() -> bool {
+    run_here(&["systemctl", "--user", "daemon-reload"].map(str::to_owned)).0 == 0
+}
+
+/// Write the daemon's schedule again, daily at `when` against `url`, for a
+/// run that uses `token_file`; `check` runs immediately before the write, and
+/// nothing is written when it refuses.
+pub(crate) fn retoken(
+    names: &Names,
+    when: &str,
+    url: &str,
+    token_file: &str,
+    check: &dyn Fn() -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let mut update = options(url);
+    let text = |error: UpdateError| error.message;
+    let (hour, minute) = at(when).map_err(text)?;
+    let argv = command(url).map_err(text)?;
+    check()?;
+    write(
+        &mut update,
+        names,
+        false,
+        hour,
+        minute,
+        &argv,
+        Some(token_file),
+    )
+    .map_err(text)
 }
 
 /// Why a re-creation stopped.
@@ -2619,6 +2741,99 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_names_its_own_token_file() {
+        const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+        let argv = argv(URL).unwrap();
+        // The second one has every character that a form writes in its own way.
+        for file in [
+            "/home/user/.pseudolife-mcp/banks/0a/unattended-update.token",
+            "/home/a b/100%/o'brien/\"quoted\"/back\\slash$x.token",
+        ] {
+            let lines = environment_lines(false, Some(file)).unwrap();
+            let unit = service_body(NAME, &argv, &lines).unwrap();
+            assert_eq!(unit_token_file(&unit).as_deref(), Some(file));
+            let script = windows_wrapper(&[(FILE, file.to_owned())], &argv).unwrap();
+            assert_eq!(script_token_file(&script).as_deref(), Some(file));
+            assert_eq!(flag_value(&script, '\'').as_deref(), Some(URL));
+        }
+        let lines = environment_lines(false, None).unwrap();
+        assert_eq!(
+            unit_token_file(&service_body(NAME, &argv, &lines).unwrap()),
+            None
+        );
+        assert_eq!(
+            script_token_file(&windows_wrapper(&[], &argv).unwrap()),
+            None
+        );
+        // The clients' schedule has none.
+        assert_eq!(
+            environment_lines(true, Some("/x.token")).unwrap(),
+            environment_lines(true, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_schedule_keeps_its_shape_whatever_token_file_it_names() {
+        let home = scratch();
+        let dir = home.join("config/systemd/user");
+        fs::create_dir_all(&dir).unwrap();
+        let env = |_: &str| None;
+        let stale = std::cell::Cell::new("no");
+        let run = |argv: &[String]| -> (i32, String) {
+            match argv.get(2).map(String::as_str) {
+                Some("is-enabled") => (0, String::new()),
+                Some("show") => (
+                    0,
+                    format!(
+                        "NeedDaemonReload={}\nFragmentPath={}\nDropInPaths=\n",
+                        stale.get(),
+                        dir.join(argv.last().unwrap()).display()
+                    ),
+                ),
+                _ => (1, String::new()),
+            }
+        };
+        let host = Host {
+            windows: false,
+            linux: true,
+            dir: dir.clone(),
+            env: &env,
+            home: home.clone(),
+            run: &run,
+        };
+        let names = Names {
+            task: "unused",
+            client_task: "unused",
+            unit: NAME,
+            client_unit: "pseudolife-client-update-absent",
+        };
+        let expected = |url: &str| argv(url);
+        let put = |token_file: Option<&str>, more: &str| {
+            let lines = environment_lines(false, token_file).unwrap();
+            let body = service_body(NAME, &argv(URL).unwrap(), &lines).unwrap() + more;
+            fs::write(dir.join(format!("{NAME}.service")), body).unwrap();
+        };
+        fs::write(dir.join(format!("{NAME}.timer")), timer_body(NAME, 3, 7)).unwrap();
+        for file in [None, Some("/home/user/own.token")] {
+            put(file, "");
+            let found = &installed_on(&host, &names, &expected)[0];
+            assert!(found.shaped && !found.unloaded, "{file:?}");
+            assert_eq!(found.token_file.as_deref(), file);
+        }
+        // Written and not loaded yet, as a stopped run leaves it: the write
+        // can be finished, and until then nobody vouches for it.
+        stale.set("yes");
+        let found = &installed_on(&host, &names, &expected)[0];
+        assert!(found.unloaded && !found.shaped);
+        assert!(found.overridden.is_some());
+        // Near miss: another hand's change is not ours to load.
+        put(Some("/home/user/own.token"), "Nice=5\n");
+        let found = &installed_on(&host, &names, &expected)[0];
+        assert!(!found.unloaded && !found.shaped);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn discovery_builds_its_search_from_the_host_it_reads() {
         let home = scratch();
         let dir = home.join("config/systemd/user");
@@ -2657,7 +2872,7 @@ mod tests {
             unit: NAME,
             client_unit: "pseudolife-client-update-absent",
         };
-        let environment = environment_lines(false, false).unwrap();
+        let environment = environment_lines(false, None).unwrap();
         let expected = |url: &str| argv(url);
         fs::write(
             dir.join(format!("{NAME}.service")),
@@ -3426,6 +3641,7 @@ mod real_tests {
                 4,
                 9,
                 &argv("http://127.0.0.1:18765").unwrap(),
+                None,
             )
             .unwrap();
             let found: Vec<_> = installed_with(&names, &argv)
@@ -3528,6 +3744,7 @@ mod real_tests {
                     hour,
                     minute,
                     &argv(&new_url).unwrap(),
+                    None,
                 )
                 .unwrap();
             }

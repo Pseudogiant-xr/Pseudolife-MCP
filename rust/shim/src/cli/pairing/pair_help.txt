@@ -19,5 +19,6 @@ options:
                         keeping it out of the command line
   --token-file TOKEN_FILE
                         create this owner-only token file (it must not exist)
-                        instead of ~/.pseudolife-mcp/<principal>.token
+                        instead of <principal>.token in the bank's own folder
+                        under ~/.pseudolife-mcp/banks
   --json                one JSON report on stdout

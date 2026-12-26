@@ -3,6 +3,8 @@
 use super::pyjson::{self, J};
 use super::token_file::{self, Failure, Moved};
 use super::{Refusal, net, url};
+use crate::bank_address::Address;
+use crate::bank_store::{BankStore, StoreError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -316,23 +318,59 @@ fn text(value: Option<&J>) -> Option<String> {
     ((1..=128).contains(&count) && value.chars().all(super::printable)).then(|| value.to_owned())
 }
 
-fn resolve_target(token_file: Option<&str>) -> Result<(PathBuf, Option<PathBuf>), Refusal> {
-    match token_file {
-        Some(value) => Ok((
-            crate::credentials::absolute_expanded(Path::new(value)).map_err(|_| Refusal::new("the --token-file path could not be expanded to an absolute destination; supply an absolute path"))?,
-            None,
-        )),
-        None => {
-            let suffix: String = super::random_bytes(4)?
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            let directory = home()?.join(".pseudolife-mcp");
-            Ok((
-                directory.join(format!("pairing-{suffix}.token")),
-                Some(directory),
-            ))
-        }
+/// Where the new token goes.
+struct Target {
+    file: PathBuf,
+    /// The file takes the name the bank gives this computer, in its folder.
+    renamed: bool,
+    /// The folder is that of the bank's address, still to be made.
+    stored: Option<(BankStore, Address)>,
+}
+
+impl Target {
+    /// The file `--token-file` names, if it does.
+    fn given(token_file: Option<&str>) -> Result<Option<Self>, Refusal> {
+        token_file
+            .map(|value| {
+                Ok(Self {
+                    file: crate::credentials::absolute_expanded(Path::new(value)).map_err(|_| Refusal::new("the --token-file path could not be expanded to an absolute destination; supply an absolute path"))?,
+                    renamed: false,
+                    stored: None,
+                })
+            })
+            .transpose()
+    }
+
+    /// A new file in `folder`, under a name of its own until the bank has
+    /// given one.
+    fn new_in(folder: &Path) -> Result<Self, Refusal> {
+        let suffix: String = super::random_bytes(4)?
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(Self {
+            file: folder.join(format!("pairing-{suffix}.token")),
+            renamed: true,
+            stored: None,
+        })
+    }
+
+    /// A new file in the folder of the bank at `url`.
+    fn stored_for(url: &str) -> Result<Self, Refusal> {
+        let store = BankStore::at(home()?.join(".pseudolife-mcp").join("banks"));
+        let address = Address::parse(url)
+            .map_err(|_| Refusal::new("the daemon URL has no address to store a token for; give one such as http://100.64.0.2:8765"))?;
+        let mut target = Self::new_in(&store.folder(&address))?;
+        target.stored = Some((store, address));
+        Ok(target)
+    }
+
+    /// Make the bank's folder and hold it, where the file goes into one.
+    fn hold(&self) -> Result<Option<crate::setup::files::TransactionLock>, StoreError> {
+        self.stored
+            .as_ref()
+            .map(|(store, address)| store.prepare(address))
+            .transpose()
     }
 }
 
@@ -342,10 +380,13 @@ pub(super) async fn redeem_for_connect(
     code: &str,
     token_file: Option<&str>,
 ) -> Result<serde_json::Value, ()> {
-    let (target, bank_directory) = resolve_target(token_file).map_err(|_| ())?;
-    let report = redeem(url, code, target, bank_directory.as_deref())
-        .await
-        .map_err(|_| ())?;
+    let target = match Target::given(token_file).map_err(|_| ())? {
+        Some(target) => target,
+        None => home()
+            .and_then(|home| Target::new_in(&home.join(".pseudolife-mcp")))
+            .map_err(|_| ())?,
+    };
+    let report = redeem(url, code, target).await.map_err(|_| ())?;
     serde_json::from_str(&pyjson::dumps_line(&report.json())).map_err(|_| ())
 }
 
@@ -405,7 +446,10 @@ async fn run_inner(arguments: &[String]) -> Result<u8, Refusal> {
     }
     // Resolve the origin and destination before reading a secret.
     let remote = !url::is_loopback(&url)?;
-    let (target, bank_directory) = resolve_target(args.token_file.as_deref())?;
+    let target = match Target::given(args.token_file.as_deref())? {
+        Some(target) => target,
+        None => Target::stored_for(&url)?,
+    };
     let text = if args.read_code {
         let line = if super::stdin_is_terminal() {
             match super::prompt::password("pairing code: ").await {
@@ -433,7 +477,7 @@ async fn run_inner(arguments: &[String]) -> Result<u8, Refusal> {
             Some(&url),
         ));
     };
-    let mut report = redeem(&url, &code, target, bank_directory.as_deref()).await?;
+    let mut report = redeem(&url, &code, target).await?;
     if remote && url.starts_with("http://") {
         report.warnings.insert(0, format!("WARNING: {url} is plain HTTP: the link itself is unencrypted, so it must be a private network such as a tailnet, or a TLS reverse proxy must front the daemon."));
     }
@@ -441,13 +485,9 @@ async fn run_inner(arguments: &[String]) -> Result<u8, Refusal> {
 }
 
 /// `pair_cli.redeem`.
-async fn redeem(
-    url: &str,
-    code: &str,
-    mut target: PathBuf,
-    bank_directory: Option<&Path>,
-) -> Result<Report, Refusal> {
+async fn redeem(url: &str, code: &str, place: Target) -> Result<Report, Refusal> {
     let report = Report::new(Some(url));
+    let mut target = place.file.clone();
     let shown = display(&target)?;
     if token_file::present(&target).map_err(|()| Refusal::new("the --token-file destination could not be inspected; correct access to its parent directory before retrying"))? {
         return Ok(report.done(
@@ -456,6 +496,16 @@ async fn redeem(
             Some(format!(
                 "{shown} already exists; pairing creates a token file but never replaces one. Nothing was changed"
             )),
+        ));
+    }
+    // A folder of the store gets its address with its first token, below.
+    if place.stored.is_none()
+        && let Some(why) = crate::bank_login::other_folder(&target, url)
+    {
+        return Ok(report.done(
+            "refused",
+            EXIT_REFUSED,
+            Some(format!("{why}. Nothing was changed")),
         ));
     }
     // Draw the token before any request or file write.
@@ -488,7 +538,13 @@ async fn redeem(
             )),
         ));
     }
-    if let Err(failure) = token_file::write(&target, &token) {
+    let held = match place.hold() {
+        Ok(held) => held,
+        Err(error) => return Ok(report.done("refused", EXIT_REFUSED, Some(error.to_string()))),
+    };
+    let written = token_file::write(&target, &token);
+    drop(held);
+    if let Err(failure) = written {
         let error = match failure {
             Failure::Exists => format!(
                 "{shown} already exists; the installer creates a token file but never replaces one; nothing was changed"
@@ -588,10 +644,14 @@ async fn redeem(
         .filter(|name| super::valid_principal_name(name) && !super::RESERVED.contains(name));
     if let Some(principal) = principal {
         report.principal = Some(principal.to_owned());
-        if let Some(bank_directory) = bank_directory {
-            let finale = bank_directory.join(format!("{principal}.token"));
+        if place.renamed {
+            let finale = target.with_file_name(format!("{principal}.token"));
             let final_shown = display(&finale).unwrap_or_default();
-            match token_file::move_no_replace(&target, &finale) {
+            let moved = match place.hold() {
+                Ok(_held) => token_file::move_no_replace(&target, &finale),
+                Err(_) => Moved::Refused,
+            };
+            match moved {
                 Moved::Done => {
                     target = finale;
                     report.token_file = Some(final_shown);

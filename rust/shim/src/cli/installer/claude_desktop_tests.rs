@@ -280,6 +280,88 @@ fn every_other_key_server_and_user_env_is_kept_and_args_dropped() {
     assert!(text(&outcome).contains("stale 'args'"));
 }
 
+const HERE: &str = "http://127.0.0.1:8765";
+const FAR: &str = "https://bank.example.com:8765";
+const URL: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
+const LITERAL: &str = "PSEUDOLIFE_MCP_TOKEN";
+
+/// Every form of a login in an entry.
+fn logins() -> [Value; 3] {
+    [
+        json!({FILE_KEY: "/their.token"}),
+        json!({LITERAL: TOKEN}),
+        json!({FILE_KEY: "/their.token", LITERAL: TOKEN}),
+    ]
+}
+
+/// The address and the login of an entry belong together: a run that names no
+/// token file for it changes neither. An entry without an address means the
+/// default one, and one that cannot be read is no other's.
+#[test]
+fn an_entry_with_a_login_for_another_bank_keeps_both() {
+    for (held, asked) in [
+        (Some(FAR), HERE),
+        (None, FAR),
+        (Some("bank"), HERE),
+        (Some("bank"), "x"),
+    ] {
+        for login in logins() {
+            let mut env = login.clone();
+            if let Some(url) = held {
+                env[URL] = json!(url);
+            }
+            let dir = Dir::new();
+            dir.seed(json!({"mcpServers": {SERVER: {"command": "/old", "env": env}}}));
+            for args in [
+                &["--daemon-url", asked][..],
+                &["--daemon-url", asked, "--own-bank"],
+            ] {
+                let outcome = Run::new().go(&dir, args);
+                assert_eq!(
+                    outcome.code,
+                    EXIT_OK,
+                    "{held:?} {args:?} {}",
+                    text(&outcome)
+                );
+                let ours = entry(&dir.read()).clone();
+                assert_eq!(ours["command"], COMMAND);
+                assert_eq!(ours["env"][URL], held.unwrap_or(HERE));
+                for key in [FILE_KEY, LITERAL] {
+                    assert_eq!(ours["env"].get(key), login.get(key), "{held:?} {args:?}");
+                }
+                assert!(text(&outcome).contains("stays connected to"));
+                assert!(!text(&outcome).contains(TOKEN));
+            }
+        }
+    }
+}
+
+/// A run that names a token file which is not there yet has no login for the
+/// new address, and the one in the entry is not one.
+#[test]
+fn a_login_in_the_entry_is_not_taken_to_another_address() {
+    for (held, asked) in [(Some(FAR), HERE), (None, FAR), (Some("bank"), "x")] {
+        for login in logins().into_iter().filter(|login| login[LITERAL] == TOKEN) {
+            let mut env = login;
+            if let Some(url) = held {
+                env[URL] = json!(url);
+            }
+            let dir = Dir::new();
+            let before = dir.seed(json!({"mcpServers": {SERVER: {"command": "/old", "env": env}}}));
+            let file = dir.token_file().to_string_lossy().into_owned();
+            let outcome = Run::new().go(
+                &dir,
+                &["--token-file", file.as_str(), "--daemon-url", asked],
+            );
+            assert_eq!(outcome.code, EXIT_REFUSED, "{held:?} {}", text(&outcome));
+            assert!(text(&outcome).contains("holds a login for"));
+            assert!(!text(&outcome).contains(TOKEN));
+            assert_eq!(fs::read(dir.config()).unwrap(), before);
+            assert!(!dir.token_file().exists());
+        }
+    }
+}
+
 #[test]
 fn a_rerun_changes_nothing_takes_no_backup_and_says_so_in_one_line() {
     let dir = Dir::new();

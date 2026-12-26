@@ -135,7 +135,7 @@ class Daemon:
                     # Hold every pairing file open as the CRT does (read and
                     # write sharing, no delete): the CLI's unlink then fails.
                     for path in daemon.home.rglob("pairing-*.token"):
-                        daemon.held.append(open(path, "rb"))  # noqa: SIM115 (closed in close())
+                        daemon.held.append(open(path, "rb"))  # noqa: SIM115 (closed in release())
                 with daemon._lock:
                     answer = daemon.answers.pop(0) if daemon.answers else daemon.default
                 if answer in ("pair", "drop"):
@@ -200,9 +200,12 @@ class Daemon:
         with self._lock:
             return [dict(entry) for entry in self._seen]
 
+    def release(self) -> None:
+        while self.held:
+            self.held.pop().close()
+
     def close(self) -> None:
-        for handle in self.held:
-            handle.close()
+        self.release()
         for server in self.servers:
             server.shutdown()
             server.server_close()
@@ -225,7 +228,7 @@ def _real_tokens() -> dict | None:
     process, for an equality check; it is never printed or stored."""
     home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
     try:
-        paths = sorted((home / ".pseudolife-mcp").glob("*.token"))
+        paths = sorted((home / ".pseudolife-mcp").rglob("*.token"))
     except OSError:
         return None
     found = {}
@@ -234,9 +237,9 @@ def _real_tokens() -> dict | None:
             info = path.lstat()
             digest = hashlib.sha256(path.read_bytes()).digest()
         except OSError as error:
-            found[path.name] = ("unreadable", type(error).__name__)
+            found[str(path)] = ("unreadable", type(error).__name__)
             continue
-        found[path.name] = (info.st_size, info.st_mtime_ns, info.st_mode,
+        found[str(path)] = (info.st_size, info.st_mtime_ns, info.st_mode,
                             credential_files.token_file_status(path), digest)
     return found
 
@@ -373,6 +376,27 @@ def _env(**extra) -> dict:
     return env
 
 
+def _name_bank_folder(arm, obs: dict) -> None:
+    """The folder of a bank is named by a digest of its address, and the
+    stand-in's port is random. A folder whose name is the digest of the
+    address in it, at that port, is called ``BANK`` before anything is
+    compared; any other keeps its name and fails the comparison."""
+    port = arm.daemon.url.rsplit(":", 1)[1] if arm.daemon else None
+    if arm.daemon:
+        # The client has ended: a file held against it would hold its folder.
+        arm.daemon.release()
+    for folder in sorted((arm.home / ".pseudolife-mcp" / "banks").glob("*")):
+        marker = folder / "pseudolife-bank-address"
+        address = marker.read_text(encoding="utf-8") if marker.is_file() else ""
+        if (address.endswith(f":{port}\n")
+                and hashlib.sha256(address[:-1].encode()).hexdigest()[:20] == folder.name):
+            marker.write_text(address.replace(f":{port}", ":<port>"), encoding="utf-8", newline="\n")
+            folder.rename(folder.with_name("BANK"))
+            for field in ("stdout", "stderr"):
+                normalize._put(obs, field, normalize._get(obs, field).replace(
+                    folder.name.encode(), b"BANK"))
+
+
 def case(case_id: str, argv: list[str], *, port: int | None = None, url: str | None = None,
          stdin: bytes = b"", seed=None, rules=("pair-token",), env=None, timeout=60,
          platforms=("windows", "linux"), golden=True, **daemon) -> core.Case:
@@ -390,6 +414,7 @@ def case(case_id: str, argv: list[str], *, port: int | None = None, url: str | N
         obs["before"] = arm.state["before"]
         obs["before_modes"] = arm.state["before_modes"]
         obs["before_owner_only"] = arm.state["before_owner_only"]
+        _name_bank_folder(arm, obs)
         obs["db"] = {"owner_only": _owner_only(arm.home)}
         _check_real_home(arm)
 

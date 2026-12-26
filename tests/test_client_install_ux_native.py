@@ -268,6 +268,7 @@ def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
             "$script:shimInstallPath = 'pseudolife-mcp'\n"
             "function Install-ShimOnce { $true }\n"
             "function Get-DesktopTokenSource { }\nfunction Get-DesktopTokensSource { }\n"
+            "function Get-ClientTokenFile([string]$client) { }\n"
             "function Invoke-NativeHelper { $global:LASTEXITCODE = 137 }\n"
         )
         opening, closing = "function Install-Fixture([string]$selectedClient) {\n", "}\nInstall-Fixture antigravity\n"
@@ -279,6 +280,7 @@ def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
             "CLIENTS=antigravity REQUESTED_CLIENTS=antigravity TRANSPORT=shim CLIENT_ONLY=''\n"
             "CLIENT_DAEMON_URL=http://127.0.0.1:9 SHIM_OK=1 SHIM_PATH=pseudolife-mcp\n"
             "ensure_shim() { :; }\ndesktop_token_source() { :; }\ndesktop_tokens_source() { :; }\n"
+            "client_token_file() { :; }\n"
             "native_helper() { [ \"$1\" != credentials ] || return 137; cat >/dev/null; return 1; }\n"
         )
         opening, closing = "for selected_client in antigravity; do\n", "done\n"
@@ -667,7 +669,7 @@ def test_installers_wire_claude_desktop_through_the_shared_register_script() -> 
         assert "sanitized environment" in text, rel   # the why, in the script
         # The token VALUE reaches the registrar only by env-var NAME, so it
         # never appears on a command line or in the config file.
-        assert "--token-from-env PSEUDOLIFE_DESKTOP_TOKEN_SOURCE" in text.replace(
+        assert "--token-from-env PSEUDOLIFE_INSTALLER_TOKEN" in text.replace(
             '", "', " ").replace('"', ""), rel
         assert "--token " not in text and '"--token"' not in text, rel
         assert "PSEUDOLIFE_MCP_TOKEN=" not in text.split("claude-desktop", 1)[1].split(

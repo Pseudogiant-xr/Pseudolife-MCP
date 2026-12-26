@@ -8,6 +8,7 @@ pub mod bank_address;
 #[cfg(test)]
 #[path = "../../shared/bank_for_tests.rs"]
 mod bank_for_tests;
+mod bank_login;
 pub mod bank_store;
 pub mod board;
 pub mod cache;
@@ -19,6 +20,7 @@ pub mod daemon_url;
 mod entropy_source_tests;
 mod errors;
 pub mod extractor_shim;
+mod fault;
 #[cfg(test)]
 #[path = "../../shared/float_repr_cases.rs"]
 mod float_repr_cases;

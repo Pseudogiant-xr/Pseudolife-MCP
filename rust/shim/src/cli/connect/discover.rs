@@ -191,13 +191,23 @@ pub(super) fn credential(env: &Dict) -> Result<Option<Cred>, Refusal> {
     Ok(None)
 }
 
+/// Whether the entry names this token file, or the same login for the target
+/// in that bank's own folder, where `update` and the installers put it.
+fn names_login(env: &Dict, ctx: &Ctx, token_file: &str) -> bool {
+    get_str(env, FILE_KEY).is_some_and(|held| {
+        held == token_file
+            || (get_str(env, URL_KEY) == Some(ctx.url.as_str())
+                && crate::bank_login::same(&ctx.url, held, token_file))
+    })
+}
+
 fn registration_edits(env: &Dict, ctx: &Ctx) -> Result<Edits, Refusal> {
     let mut edits = Vec::new();
     if get_str(env, URL_KEY) != Some(ctx.url.as_str()) {
         edits.push((URL_KEY.to_owned(), Some(ctx.url.clone())));
     }
     if let Some(token_file) = &ctx.token_file {
-        if get_str(env, FILE_KEY) != Some(token_file.as_str()) {
+        if !names_login(env, ctx, token_file) {
             edits.push((FILE_KEY.to_owned(), Some(token_file.clone())));
         }
         if pyjson::has(env, TOKEN_KEY) {
@@ -225,7 +235,7 @@ fn settings_edits(env: &Dict, ctx: &Ctx, fallback: Option<&str>) -> Edits {
         .as_deref()
         .or(if has_credential { None } else { fallback });
     if let Some(wanted) = wanted.filter(|w| !w.is_empty())
-        && get_str(env, FILE_KEY) != Some(wanted)
+        && !names_login(env, ctx, wanted)
     {
         edits.push((FILE_KEY.to_owned(), Some(wanted.to_owned())));
     }

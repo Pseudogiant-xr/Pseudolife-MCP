@@ -827,11 +827,22 @@ fn native_refusal_cleanup_keeps_token_and_names_recovery() {
     assert_owner_only(&target);
 }
 
+/// Every file below `~/.pseudolife-mcp` but those that belong to the folder
+/// of a bank's address: the address itself and the folder's lock.
 fn token_files(home: &Path) -> Vec<PathBuf> {
-    let directory = home.join(".pseudolife-mcp");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&directory)
-        .map(|entries| entries.map(|e| e.unwrap().path()).collect())
-        .unwrap_or_default();
+    let mut found = Vec::new();
+    let mut folders = vec![home.join(".pseudolife-mcp")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !["pseudolife-bank-address", ".pseudolife-setup.lock"].contains(&name) {
+                found.push(path);
+            }
+        }
+    }
     found.sort();
     found
 }
@@ -859,7 +870,18 @@ fn pair_mints_an_owner_only_token_and_sends_only_its_hash() {
     let mut pair = command(&home.0, "pair");
     pair.args([fixture.url.as_str(), "abcd-efgh-jkmn"]);
     let output = run(pair, b"");
-    let file = home.0.join(".pseudolife-mcp").join("laptop.token");
+    let address = pseudolife_stdio::bank_address::Address::parse(&fixture.url).unwrap();
+    let file = home
+        .0
+        .join(".pseudolife-mcp")
+        .join("banks")
+        .join(address.key())
+        .join("laptop.token");
+    assert_eq!(
+        std::fs::read_to_string(file.with_file_name("pseudolife-bank-address")).ok(),
+        Some(format!("{address}\n")),
+        "the folder names its bank"
+    );
     assert_output(
         &output,
         0,

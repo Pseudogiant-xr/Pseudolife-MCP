@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=8
+NATIVE_INSTALLER_PROTOCOL=9
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1791,7 +1791,7 @@ client_only_preflight() {
         else
             NATIVE_HOST_CHANGING=1
             token_report=$(printf '%s\n' "$token_value" |
-                native_helper credentials write-token-file --path "$TOKEN_FILE") || true
+                native_helper credentials write-token-file --path "$TOKEN_FILE" --daemon-url "$DAEMON_URL") || true
             token_value=""
             case "$token_report" in
                 *'"written"'*) step "Wrote the token file $TOKEN_FILE (owner-only; the token is not shown)." ;;
@@ -3394,22 +3394,9 @@ done
 # Claude Desktop launches MCP servers with a sanitized environment, so a
 # token-gated daemon needs a token FILE path on the entry — never the value,
 # and never an OS env var, which Desktop cannot see (2026-09-19 incident).
-# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise, when any token is
-# configured for the daemon, use a private default path. The registrar
-# WRITES that file (owner-only) from the token source below, or migrates a
-# literal already in the entry, and never points the entry at a file it did
-# not write or validate.
-desktop_token_file() {
-    if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-        echo "$PSEUDOLIFE_MCP_TOKEN_FILE"
-        return 0
-    fi
-    if [ -z "${PSEUDOLIFE_MCP_TOKEN:-}" ] && [ -z "${PSEUDOLIFE_MCP_TOKENS:-}" ] &&
-        [ -z "$(get_env PSEUDOLIFE_MCP_TOKEN)" ] && [ -z "$(get_env PSEUDOLIFE_MCP_TOKENS)" ]; then
-        return 0
-    fi
-    echo "$HOME/.pseudolife-mcp/claude-desktop.token"
-}
+# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise the registrar puts
+# the daemon's token for Claude Desktop into the folder of this bank, and
+# never points the entry at a file it did not write or validate.
 # The singular daemon token, from the installer's environment or ops/.env
 # (a per-principal PSEUDOLIFE_MCP_TOKENS map names no single value to copy).
 desktop_token_source() {
@@ -3482,9 +3469,10 @@ register_client() {
     fi
 }
 # <<< client registration helpers <<<
-# Board credentials for the Claude Code and Gemini shims: an owner-only token
-# file per client holding its principal's own PSEUDOLIFE_MCP_TOKENS entry,
-# else the singular token; the shim re-reads it per call. Claude Code also
+# Board credentials for the Claude Code, Gemini and Antigravity shims: an
+# owner-only token file per client, in the folder of this bank, holding its
+# principal's own PSEUDOLIFE_MCP_TOKENS entry, else the singular token; the
+# shim re-reads it per call. Claude Code also
 # gets a private directory for its board address, keyed by session id so
 # `claude --resume <id>` keeps it. The plugin's hooks read the Claude Code
 # process environment, not the registration, so they get the file through
@@ -3494,16 +3482,15 @@ CLIENT_DAEMON_URL="${DAEMON_URL:-$(get_env PSEUDOLIFE_MCP_DAEMON_URL)}"
 CLIENT_DAEMON_URL="${CLIENT_DAEMON_URL:-http://127.0.0.1:8765}"
 CLAUDE_AGENT_STATE_DIR="$HOME/.pseudolife-mcp/claude-code-agents"
 CLAUDE_JSON="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
-client_token_file() {  # $1 = principal; echoes the token file it wrote or kept, or nothing
+client_token_file() {  # $1 = principal; echoes its token file for this bank, or nothing
     [ "$TRANSPORT" = shim ] || return 0
-    client_target="$HOME/.pseudolife-mcp/$1.token"
     # The value rides process-scoped env vars, never an argument.
     client_output=$(PSEUDOLIFE_INSTALLER_TOKEN="$(desktop_token_source)" \
         PSEUDOLIFE_INSTALLER_TOKENS="$(desktop_tokens_source)" \
-        native_helper credentials token-file \
-        --principal "$1" --path "$client_target") || true
+        native_helper credentials bank-login \
+        --principal "$1" --daemon-url "$CLIENT_DAEMON_URL") || true
     case "$client_output" in
-        *'"ready"'*) printf '%s\n' "$client_target" ;;
+        *'"ready"'*) printf '%s' "$client_output" | native_helper json-field path ;;
         *'"tokenless"'*) ;;
         *) echo "WARNING: could not write the $1 token file ($client_output); its registration gets no board credential." >&2 ;;
     esac
@@ -3568,21 +3555,20 @@ for selected_client in $CLIENTS; do
         if [ -n "${CLIENT_ONLY:-}" ]; then
             ag_args+=(--token-file "$TOKEN_FILE")
         else
-            ag_args+=(--path "$HOME/.pseudolife-mcp/antigravity-local.token")
+            # An entry that names a bank already keeps it.
+            ag_token_file="$(client_token_file antigravity)"
+            if [ -z "$ag_token_file" ] && client_requires_bearer; then
+                warn_client_failure antigravity "The daemon requires a bearer token, and the client credential file could not be prepared. Repair its credential setup and rerun the installer."
+                continue
+            fi
+            ag_args+=(--token-file "$ag_token_file" --keep)
         fi
-        ag_token=""
-        ag_tokens=""
-        if [ -z "$CLIENT_ONLY" ]; then
-            ag_token="$(desktop_token_source)"
-            ag_tokens="$(desktop_tokens_source)"
-        fi
-        if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
+        if ag_report=$(native_helper "${ag_args[@]}"); then
             step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
         else
             ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
             warn_client_failure antigravity "${ag_why:-The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun.}"
         fi
-        unset ag_token ag_tokens
         continue
     fi
     if [ "$selected_client" = claude-desktop ]; then
@@ -3599,33 +3585,31 @@ for selected_client in $CLIENTS; do
             warn_client_failure claude-desktop "pseudolife-mcp shim installation did not yield a usable executable — Claude Desktop not wired. Re-run once the native client installs."
             continue
         fi
-        token_file="$(desktop_token_file)"
         token_source=""
         tokens_source=""
         desktop_args=(--command "$SHIM_PATH" --writer-id claude-desktop)
         if [ -n "${CLIENT_ONLY:-}" ]; then
             # The operator's file as it is: a remote daemon's token is never copied.
             desktop_args+=(--daemon-url "$CLIENT_DAEMON_URL" --token-file "$TOKEN_FILE")
-        elif [ -n "$token_file" ]; then
-            if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-                desktop_args+=(--token-file "$token_file")
-            else
-                desktop_args+=(--default-token-file "$token_file")
-            fi
+        else
+            desktop_args+=(--daemon-url "$CLIENT_DAEMON_URL")
             # The token value rides a process-scoped env var the registrar
             # reads by NAME — never a command-line argument, never printed.
             token_source="$(desktop_token_source)"
             tokens_source="$(desktop_tokens_source)"
-            if [ -n "$token_source" ]; then
-                desktop_args+=(--token-from-env PSEUDOLIFE_DESKTOP_TOKEN_SOURCE)
-            elif [ -n "$tokens_source" ]; then
-                desktop_args+=(--tokens-from-env PSEUDOLIFE_DESKTOP_TOKENS_SOURCE)
+            if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
+                desktop_args+=(--token-file "$PSEUDOLIFE_MCP_TOKEN_FILE")
+                if [ -n "$token_source" ]; then
+                    desktop_args+=(--token-from-env PSEUDOLIFE_INSTALLER_TOKEN)
+                elif [ -n "$tokens_source" ]; then
+                    desktop_args+=(--tokens-from-env PSEUDOLIFE_INSTALLER_TOKENS)
+                fi
             else
-                echo "WARNING: the daemon is token-gated but no token source is set (environment or ops/.env) — the registrar can only reuse a credential already in the Desktop entry. If registration fails, configure a singular token or exactly one claude-desktop principal in PSEUDOLIFE_MCP_TOKENS." >&2
+                desktop_args+=(--own-bank)
             fi
         fi
-        if PSEUDOLIFE_DESKTOP_TOKEN_SOURCE="$token_source" \
-                PSEUDOLIFE_DESKTOP_TOKENS_SOURCE="$tokens_source" \
+        if PSEUDOLIFE_INSTALLER_TOKEN="$token_source" \
+                PSEUDOLIFE_INSTALLER_TOKENS="$tokens_source" \
                 native_helper claude-desktop "${desktop_args[@]}"; then
             MCP_CLAUDE_DESKTOP=shim-env
         else
@@ -4093,7 +4077,9 @@ for selected_client in $CLIENTS; do
         # pipefail would read the CLI's SIGPIPE as a mismatch.
         if [ -n "${CLIENT_ONLY:-}" ]; then
             claude_registration_now=$(claude mcp get pseudolife-memory 2>/dev/null || true)
-            case "$claude_registration_now" in *"$CLIENT_DAEMON_URL"*) ;; *)
+            claude_registration_now=$(printf '%s\n' "$claude_registration_now" |
+                native_helper credentials names-address --daemon-url "$CLIENT_DAEMON_URL") || true
+            case "$claude_registration_now" in *'"named"'*) ;; *)
                 if client_connect_checked claude; then
                     warn_client_failure claude "The existing Claude Code registration does not name the daemon at $CLIENT_DAEMON_URL, and pseudolife-mcp connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE in the entry it names."
                 else
@@ -4451,6 +4437,15 @@ if [ -z "$CLIENT_ONLY" ]; then
         setup_test_login
     fi
 fi
+
+# >>> app logins >>>
+# Every app's login lies in the folder of its bank, whichever bank that is.
+# An app set up by an earlier release moves there by itself, and one that
+# lost its login gets a kept one back. One line for each app that changed.
+if [ "$TRANSPORT" = shim ] && [ -n "${SHIM_PATH:-}" ]; then
+    native_helper app-logins | while IFS= read -r login_line; do step "$login_line"; done || true
+fi
+# <<< app logins <<<
 
 # >>> client-only claude hook >>>
 # A client-only install's Claude Code session hook (deferred from section

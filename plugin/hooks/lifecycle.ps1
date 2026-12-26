@@ -358,12 +358,21 @@ function Assert-PseudolifeAncestors([IO.FileInfo]$Item, [string]$Refusal) {
 # the daemon address: the same rule as token_for_address in the .sh hooks. A
 # token file that Pseudolife stores for a bank lies beside
 # pseudolife-bank-address, which holds that bank's address in one line.
-# Without that file, or when all of it is the address in use in the spelling
+# Without that file (but not in a folder `banks/<20 hexadecimal digits>`, where
+# it has to be), or when all of it is the address in use in the spelling
 # Pseudolife stores, this decides alone; anything else the native client
 # answers (rust/shim/src/bank_store.rs), and only its exact line counts.
 function Assert-PseudolifeTokenAddress([string]$File, [string]$TokenFile, [string]$DaemonUrl) {
-    $beside = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $File) 'pseudolife-bank-address') -Force -ErrorAction SilentlyContinue
-    if (-not $beside) { return }
+    $folder = Split-Path -Parent $File
+    try {
+        $beside = Get-Item -LiteralPath (Join-Path $folder 'pseudolife-bank-address') -Force -ErrorAction Stop
+    } catch [Management.Automation.ItemNotFoundException] {
+        # In a folder that Pseudolife made for a bank, that file was lost.
+        if ($folder -notmatch '[\\/]banks[\\/][0-9a-f]{20}\z') { return }
+        throw 'The file that names the address of the configured credential file is missing.'
+    } catch {
+        throw 'The file that names the address of the configured credential file cannot be read.'
+    }
     $stored = ''
     if (-not $beside.PSIsContainer -and $beside.Length -le 1024 -and
         -not ($beside.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

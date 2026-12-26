@@ -124,7 +124,7 @@ fn eprint(text: &str) {
 pub(super) use pseudolife_shared::py_repr::printable;
 
 /// `principals.valid_principal_name`: `[a-z0-9][a-z0-9._-]{0,63}`.
-fn valid_principal_name(name: &str) -> bool {
+pub(in crate::cli) fn valid_principal_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     (1..=64).contains(&bytes.len())
         && matches!(bytes[0], b'a'..=b'z' | b'0'..=b'9')

@@ -7,7 +7,8 @@ pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
-    CredentialCheck, ProbeFailure, verify_installer_credential, wait_for_credential,
+    CredentialCheck, ProbeFailure, configure_credential_file_kept, verify_installer_credential,
+    wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
@@ -415,7 +416,12 @@ pub fn plan_replace(
     }
     let mut literal = None;
     if let Some(path) = token_file {
-        after.insert(FILE_KEY.to_owned(), json!(absolute(path)?));
+        let path = absolute(path)?;
+        // The same login in the folder of the target's own bank stays.
+        let held = before.get(FILE_KEY).and_then(Value::as_str);
+        if !held.is_some_and(|held| crate::bank_login::same(&url, held, &path.to_string_lossy())) {
+            after.insert(FILE_KEY.to_owned(), json!(path));
+        }
     } else if !before.contains_key(FILE_KEY)
         && let Some(token) = before
             .get(TOKEN_KEY)

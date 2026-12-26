@@ -197,6 +197,32 @@ pub async fn configure_credential_file(
         config,
         installer_connection,
         verify_installer_credential,
+        None,
+    )
+    .await
+}
+
+/// Where a token that the installer brought is kept, once the daemon at the
+/// address accepted it: the file for Codex to name.
+pub(crate) type Keep<'a> = &'a dyn Fn(&str, &str) -> Result<PathBuf, String>;
+
+/// [`configure_credential_file`], with the installer's token kept by `keep`
+/// instead of in Codex's own copy.
+pub(crate) async fn configure_credential_file_kept(
+    client: &mut impl Rpc,
+    home: &Path,
+    cwd: &Path,
+    installer_connection: Option<(&str, Option<&str>)>,
+    keep: Keep<'_>,
+) -> Result<Value, SetupError> {
+    configure_credential_file_with_check(
+        client,
+        home,
+        cwd,
+        None,
+        installer_connection,
+        verify_installer_credential,
+        Some(keep),
     )
     .await
 }
@@ -208,6 +234,7 @@ async fn configure_credential_file_with_check(
     config: Option<Value>,
     installer_connection: Option<(&str, Option<&str>)>,
     check: impl AsyncFnOnce(&TokenFor) -> Result<(), SetupError>,
+    keep: Option<Keep<'_>>,
 ) -> Result<Value, SetupError> {
     let config = match config {
         Some(value) => value,
@@ -263,7 +290,13 @@ async fn configure_credential_file_with_check(
             CredentialProvider::new(Some(token.to_owned()), None)
                 .map_err(|_| SetupError("The installer-provided daemon credential is invalid."))?;
             check(&bank_store::given(&url, token)).await?;
-            literal = Some(token.to_owned());
+            match keep {
+                Some(keep) => {
+                    let file = keep(&url, token).map_err(SetupError::detail)?;
+                    source = Some(file.to_string_lossy().into_owned());
+                }
+                None => literal = Some(token.to_owned()),
+            }
         }
         selected_url = Some(url);
     }
@@ -407,6 +440,7 @@ mod tests {
                     let (url, token) = (pair.url(), pair.token());
                     installer_check_result(url, async |_| probe(url, token).await).await
                 },
+                None,
             )
             .await
         }

@@ -280,3 +280,28 @@ fn a_saved_connection_without_a_token_is_not_given_one() {
         codex::connection_bytes(BANK, "")
     );
 }
+
+/// The token that a registration holds itself, for a comparison only.
+#[test]
+fn a_registration_can_hold_a_token_itself() {
+    for (server, held) in [
+        (
+            json!({"command": "x", "env": {TOKEN_KEY: "t-env"}}),
+            Some("t-env"),
+        ),
+        (
+            json!({"url": BANK, "http_headers": {"authorization": "Bearer t-header"}}),
+            Some("t-header"),
+        ),
+        (
+            json!({"url": BANK, "http_headers": {"Authorization": "Basic x"}}),
+            None,
+        ),
+        (json!({"url": BANK, "bearer_token_env_var": "TOKEN"}), None),
+        (json!({"command": "x", "env": {FILE_KEY: "/x.token"}}), None),
+    ] {
+        let entry = entry(&server);
+        assert_eq!(entry.token().as_deref(), held, "{server}");
+        assert!(!format!("{entry:?}").contains("t-"), "{server}");
+    }
+}
