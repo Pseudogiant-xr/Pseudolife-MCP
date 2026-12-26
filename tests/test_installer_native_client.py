@@ -1597,8 +1597,9 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             assert config.read_bytes() == saved
             last = json.loads(update().stdout)["clients"]["shim"]
             assert last["state"] == "installed:" + version
-            assert not runtime.exists(), last["pruned"]
-            assert all(row[1:5] == (1, True, True, True) for row in outcomes), outcomes
+            # As text: pytest shortens other values, and the reason with them.
+            assert not runtime.exists(), str(last["pruned"])
+            assert all(row[1:5] == (1, True, True, True) for row in outcomes), str(outcomes)
             gemini.rename(tmp_path / "gemini.json")
             config.write_bytes(saved)
 

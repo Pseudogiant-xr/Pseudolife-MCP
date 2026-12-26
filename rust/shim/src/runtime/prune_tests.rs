@@ -687,15 +687,24 @@ fn a_linux_runtime_started_while_the_scan_waits_is_evidence() {
     let old = f.install("1.0.0");
     f.install("1.0.1");
     let proc = FakeProc::new(&f);
-    // In the first scan `other` runs another program, 7 has exited and 9 is
-    // not there. The order of a directory differs between file systems, so
-    // `other` and the process without an image also change places.
-    for (pid, other, exiting) in [(5, 5, 8), (8, 8, 5), (7, 5, 8), (9, 5, 8)] {
-        proc.remove(9);
-        proc.set(5, 'R', None);
+    // In the first scan 5 runs another program, 7 has exited and 9 is not
+    // there. That scan ends at `exiting`, and file systems list a directory by
+    // name, by age or by a hash, so many names of both ages let some of these
+    // scans read 5 and 7 before it.
+    for (pid, exiting) in [5, 7, 9]
+        .into_iter()
+        .flat_map(|pid| (10..34).map(move |exiting| (pid, exiting)))
+    {
+        let older = exiting % 2 == 0;
+        if older {
+            proc.set(exiting, 'R', None);
+        }
+        proc.set(5, 'S', Some(Path::new("/bin/sh")));
         proc.set(7, 'Z', None);
-        proc.set(8, 'R', None);
-        std::os::unix::fs::symlink("/bin/sh", proc.0.join(other.to_string()).join("exe")).unwrap();
+        proc.remove(9);
+        if !older {
+            proc.set(exiting, 'R', None);
+        }
         let (rows, _) = proc.scan(|_| {
             proc.remove(exiting);
             proc.set(pid, 'S', Some(&old.executable()));
