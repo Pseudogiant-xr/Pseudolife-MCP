@@ -8,7 +8,7 @@ it, so one digest proves the published image is the built one:
 
     python rust/ci/release_image.py check --archive <tar> --digest <sha256:...> --image <name:tag>
         refuse an archive that does not hold the image the build reported, or
-        whose provenance attestation does not name it
+        whose provenance record has any other form than that build makes
     python rust/ci/release_image.py push --archive <tar> --digest <sha256:...> --image <name:tag>
         check it, copy it to the registry with every digest preserved, read
         the tag back, and refuse unless it names that same digest
@@ -29,8 +29,7 @@ import sys
 import tarfile
 
 
-# The predicate type of a provenance statement, before its version.
-PROVENANCE = "https://slsa.dev/provenance/"
+PROVENANCE = "https://slsa.dev/provenance/v1"
 
 
 class Refused(Exception):
@@ -43,37 +42,97 @@ def digest_of(reference: str) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
-def check_provenance(archive: Path, digest: str, image: str) -> None:
-    """Require, for every image in the archive, an attestation linked to it
-    whose provenance lists exactly that image, once, by name and digest. The
-    platform a subject's name ends in is not compared: the digest decides. A
-    push writes the subject from the tag; an export into an archive leaves it
-    empty unless it is given a name."""
-    name, _, tag = image.rpartition(":")
-    with tarfile.open(archive) as stream:
-        def blob(wanted: str) -> dict:
-            return json.load(stream.extractfile("blobs/" + wanted.replace(":", "/")))
+def differences(found: object, expected: object, where: str) -> list[str]:
+    """Each place where two JSON values differ, with both values."""
+    if found == expected:
+        return []
+    if isinstance(found, dict) and isinstance(expected, dict):
+        return ([f"{where}.{key} is missing" for key in expected.keys() - found.keys()]
+                + [f"{where}.{key} is {json.dumps(found[key])}, expected nothing"
+                   for key in found.keys() - expected.keys()]
+                + [line for key in expected.keys() & found.keys()
+                   for line in differences(found[key], expected[key], f"{where}.{key}")])
+    if isinstance(found, list) and isinstance(expected, list) and len(found) == len(expected):
+        return [line for number, pair in enumerate(zip(found, expected))
+                for line in differences(*pair, f"{where}[{number}]")]
+    return [f"{where} is {json.dumps(found)}, expected {json.dumps(expected)}"]
 
-        attested, images = set(), set()
-        for entry in blob(digest)["manifests"]:
-            notes = entry.get("annotations", {})
-            if notes.get("vnd.docker.reference.type") != "attestation-manifest":
-                images.add(entry["digest"])
-                continue
-            # The image this attestation belongs to; what it says of another
-            # one does not count.
-            linked = notes["vnd.docker.reference.digest"]
-            for layer in blob(entry["digest"])["layers"]:
-                if not layer.get("annotations", {}).get("in-toto.io/predicate-type", "").startswith(PROVENANCE):
-                    continue
-                subjects = [(subject["name"].split("?")[0], subject["digest"])
-                            for subject in blob(layer["digest"])["subject"]]
-                if subjects != [(f"pkg:docker/{name}@{tag}", {"sha256": linked.removeprefix("sha256:")})]:
-                    raise Refused(f"the archive's provenance does not name {image} alone: "
-                                  f"for {linked} it lists {subjects}")
-                attested.add(linked)
-    if not images or attested != images:
-        raise Refused(f"the archive's provenance does not name {image} for every image it holds")
+
+def check_provenance(archive: Path, digest: str, image: str) -> None:
+    """Require the record `rust-image-build` makes: an index of one Linux
+    x86_64 image and one attestation of it, whose only statement is a
+    provenance that lists exactly that image, once, by name and digest. The
+    index, the attestation and the statement are compared whole with that form,
+    which was read from the archive of run 51845255416 (BuildKit v0.35.2, 26
+    December 2026); a BuildKit that writes another one is refused before the approval,
+    until this form is updated. Only the inside of the statement's predicate is
+    not compared: it tells how and in which run the image was built, so it
+    differs in every run."""
+    name, _, tag = image.rpartition(":")
+    manifest_type = "application/vnd.oci.image.manifest.v1+json"
+
+    def refuse(lines: list[str]) -> None:
+        raise Refused(f"the archive's provenance does not name {image} in the form this release builds: "
+                      + "; ".join(sorted(lines)))
+
+    def parsed(data: bytes) -> dict:
+        def once(pairs: list) -> dict:
+            if len(dict(pairs)) != len(pairs):
+                raise ValueError(f"a key is there twice among {[key for key, _ in pairs]}")
+            return dict(pairs)
+        return json.loads(data, object_pairs_hook=once)
+
+    def descriptor(kind: str, data: bytes) -> dict:
+        return {"mediaType": kind, "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "size": len(data)}
+
+    def require(found: dict, expected: dict, where: str) -> None:
+        if lines := differences(found, expected, where):
+            refuse(lines)
+
+    with tarfile.open(archive) as stream:
+        def blob(wanted: str) -> bytes:
+            return stream.extractfile("blobs/" + wanted.replace(":", "/")).read()
+
+        def listed(entries: list, names: list[str], where: str) -> list[bytes]:
+            """The bytes of what a list names, which must be as many as `names`."""
+            if len(entries) != len(names):
+                refuse([f"{where} lists {len(entries)}, expected {len(names)} ({' and '.join(names)})"])
+            return [blob(entry["digest"]) for entry in entries]
+
+        index = parsed(blob(digest))
+        built, attestation = listed(index["manifests"], ["the image", "its attestation"], "index.manifests")
+        manifest = descriptor(manifest_type, built)
+        require(index, {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {**manifest, "platform": {"architecture": "amd64", "os": "linux"}},
+                {**descriptor(manifest_type, attestation),
+                 "annotations": {"vnd.docker.reference.digest": manifest["digest"],
+                                 "vnd.docker.reference.type": "attestation-manifest"},
+                 "platform": {"architecture": "unknown", "os": "unknown"}},
+            ],
+        }, "index")
+        attested = parsed(attestation)
+        provenance, = listed(attested["layers"], ["the provenance"], "attestation.layers")
+        require(attested, {
+            "schemaVersion": 2,
+            "mediaType": manifest_type,
+            "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
+            "config": {**descriptor("application/vnd.oci.empty.v1+json", b"{}"), "data": "e30="},
+            "layers": [{**descriptor("application/vnd.in-toto+json", provenance),
+                        "annotations": {"in-toto.io/predicate-type": PROVENANCE}}],
+            "subject": manifest,
+        }, "attestation")
+        statement = parsed(provenance)
+        statement["predicate"] = {key: "not compared" for key, _ in statement["predicate"].items()}
+        require(statement, {
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": PROVENANCE,
+            "subject": [{"name": f"pkg:docker/{name}@{tag}?platform=linux%2Famd64",
+                         "digest": {"sha256": manifest["digest"].removeprefix("sha256:")}}],
+            "predicate": {"buildDefinition": "not compared", "runDetails": "not compared"},
+        }, "statement")
 
 
 def check(archive: Path, digest: str, image: str) -> None:
@@ -84,7 +143,7 @@ def check(archive: Path, digest: str, image: str) -> None:
         raise Refused(f"the archive holds {found}, not the {digest} the image build reported")
     try:
         check_provenance(archive, digest, image)
-    except (KeyError, TypeError, ValueError, tarfile.TarError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError, tarfile.TarError) as error:
         raise Refused(f"the archive's provenance cannot be read ({error!r})") from error
     print(f"the archive holds {digest}, attested as {image}")
 

@@ -211,9 +211,12 @@ would admit the job unapproved. The image jobs wait for `approve`: `images`
 builds and publishes the PostgreSQL image, and `rust-image` publishes the
 archive `rust-image-build` made. `rust/ci/release_image.py` refuses an
 archive whose digest is not the one the build reported or whose provenance
-attestation does not name the image it publishes, copies it with every
+record differs from the form that build makes, copies it with every
 digest preserved (the image and its provenance attestation), and refuses
-unless the tag then names that digest, which the marker records. The
+unless the tag then names that digest, which the marker records.
+`rust-image-build` runs the same check, so a new BuildKit that writes
+another form stops the release before the approval, with the places that
+differ in the log, until the form in the script is updated. The
 `release-ready` job requires successful
 `rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.

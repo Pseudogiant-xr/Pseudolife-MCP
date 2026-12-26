@@ -1,4 +1,5 @@
 """The image a release publishes after the approval is the one it built before."""
+import copy
 import hashlib
 import io
 import json
@@ -12,31 +13,50 @@ import release_image
 IMAGE = "ghcr.io/owner/pseudolife-daemon-rust:1.2.3"
 SUBJECT = "pkg:docker/ghcr.io/owner/pseudolife-daemon-rust@1.2.3?platform=linux%2Famd64"
 OTHER = "sha256:" + "0" * 64
+PARTS = ("statement", "attestation", "index")
 
 
-def oci_archive(path, subject=SUBJECT, attested=None, linked=None, also=(), predicate="https://slsa.dev/provenance/v1",
-                attestation=True):
-    """An OCI archive as BuildKit exports it; returns the digest of its index."""
+def oci_archive(path, edit=None, encode=json.dumps):
+    """An OCI archive in the form of the one hosted run 51845255416 made;
+    returns the digest of its index and the index. `edit(part, value)` may
+    change each part of the provenance record before the next one names it."""
     blobs = {}
 
-    def add(value):
-        data = json.dumps(value).encode()
-        blobs["sha256:" + hashlib.sha256(data).hexdigest()] = data
-        return "sha256:" + hashlib.sha256(data).hexdigest()
+    def add(kind, value, part=None):
+        if part and edit:
+            edit(part, value)
+        data = (encode if part else json.dumps)(value).encode()
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        blobs[digest] = data
+        return {"mediaType": kind, "digest": digest, "size": len(data)}
 
-    image = add({"layers": []})
-    subjects = [] if subject is None else [
-        {"name": subject, "digest": {"sha256": (attested or image).removeprefix("sha256:")}}]
-    subjects += [{"name": name, "digest": {"sha256": (digest or image).removeprefix("sha256:")}} for name, digest in also]
-    statement = add({"subject": subjects, "predicate": {}})
-    manifests = [{"digest": image, "platform": {"os": "linux", "architecture": "amd64"}}]
-    if attestation:
-        manifests.append({
-            "digest": add({"layers": [{"digest": statement,
-                                       "annotations": {"in-toto.io/predicate-type": predicate}}]}),
-            "annotations": {"vnd.docker.reference.type": "attestation-manifest",
-                            "vnd.docker.reference.digest": linked or image}})
-    index = add({"manifests": manifests})
+    manifest = "application/vnd.oci.image.manifest.v1+json"
+    image = add(manifest, {"layers": []})
+    statement = add("application/vnd.in-toto+json", {
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "subject": [{"name": SUBJECT, "digest": {"sha256": image["digest"].removeprefix("sha256:")}}],
+        "predicate": {"buildDefinition": {"buildType": "docker"}, "runDetails": {"builder": {"id": "run 1"}}},
+    }, "statement")
+    attestation = add(manifest, {
+        "schemaVersion": 2,
+        "mediaType": manifest,
+        "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
+        "config": {**add("application/vnd.oci.empty.v1+json", {}), "data": "e30="},
+        "layers": [{**statement, "annotations": {"in-toto.io/predicate-type": "https://slsa.dev/provenance/v1"}}],
+        "subject": dict(image),
+    }, "attestation")
+    index = add("application/vnd.oci.image.index.v1+json", {
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [
+            {**image, "platform": {"architecture": "amd64", "os": "linux"}},
+            {**attestation,
+             "annotations": {"vnd.docker.reference.digest": image["digest"],
+                             "vnd.docker.reference.type": "attestation-manifest"},
+             "platform": {"architecture": "unknown", "os": "unknown"}},
+        ],
+    }, "index")["digest"]
     with tarfile.open(path, "w") as stream:
         for digest, data in blobs.items():
             member = tarfile.TarInfo("blobs/" + digest.replace(":", "/"))
@@ -108,30 +128,124 @@ def test_an_archive_that_leads_with_another_image_is_refused(run, capsys, comman
     assert f"not the {built} the image build reported" in capsys.readouterr().err
 
 
+def renamed(old, new):
+    return lambda part, value: part == "statement" and value["subject"][0].update(name=SUBJECT.replace(old, new))
+
+
+def also(name, digest=None):
+    def edit(part, value):
+        if part == "statement":
+            own = value["subject"][0]["digest"]
+            value["subject"].append({"name": name, "digest": {"sha256": digest} if digest else own})
+    return edit
+
+
+def linked_to_another(part, value):
+    if part == "index":
+        value["manifests"][1]["annotations"]["vnd.docker.reference.digest"] = OTHER
+
+
 @pytest.mark.parametrize("command", ["check", "push"])
-@pytest.mark.parametrize("contents", [
+@pytest.mark.parametrize("edit, shown", [
     # What an export without a name leaves (run 51841620237).
-    {"subject": None},
-    {"subject": SUBJECT.replace("@1.2.3", "@1.2.4")},
-    {"subject": SUBJECT.replace("ghcr.io/owner", "ghcr.io/other")},
-    {"attested": OTHER},
-    # The statement names the image, but is attached to another one.
-    {"linked": OTHER},
-    {"attested": OTHER, "linked": OTHER},
-    # It names the image, and lists something else beside it.
-    {"also": [(SUBJECT, None)]},
-    {"also": [(SUBJECT, OTHER)]},
-    {"also": [(SUBJECT.replace("ghcr.io/owner", "ghcr.io/other"), None)]},
-    {"also": [(SUBJECT.replace("@1.2.3", "@1.2.4"), None)]},
-    {"predicate": "https://spdx.dev/Document"},
-    {"attestation": False},
-], ids=["no-subject", "another-version", "another-repository", "another-digest", "linked-to-another",
-        "about-another", "named-twice", "right-and-wrong-digest", "a-second-image", "two-versions",
-        "not-provenance", "no-attestation"])
-def test_an_image_its_provenance_does_not_name_is_refused(run, capsys, command, contents):
-    code, output, skopeo, _ = run(command, **contents)
-    assert (code, output) == (1, None)
-    assert "copy" not in skopeo.calls and f"does not name {IMAGE}" in capsys.readouterr().err
+    (lambda part, value: part == "statement" and value["subject"].clear(), "statement.subject is [], expected [{"),
+    (renamed("@1.2.3", "@1.2.4"), '@1.2.4?platform=linux%2Famd64", expected "pkg:docker/'),
+    (renamed("ghcr.io/owner", "ghcr.io/other"), "statement.subject[0].name is "),
+    (renamed("?", "?digest=sha256%3A" + "0" * 64 + "&"), "statement.subject[0].name is "),
+    (renamed("amd64", "arm64"), "statement.subject[0].name is "),
+    (lambda part, value: part == "statement" and value["subject"][0].update(digest={"sha256": "0" * 64}),
+     "statement.subject[0].digest.sha256 is "),
+    (lambda part, value: part == "statement" and value["subject"][0].update(uri="pkg:docker/another"),
+     'statement.subject[0].uri is "pkg:docker/another", expected nothing'),
+    (also(SUBJECT), "statement.subject is [{"),
+    (also(SUBJECT, "0" * 64), "statement.subject is [{"),
+    (also(SUBJECT.replace("ghcr.io/owner", "ghcr.io/other")), "statement.subject is [{"),
+    (also(SUBJECT.replace("@1.2.3", "@1.2.4")), "statement.subject is [{"),
+    (lambda part, value: part == "attestation" and value["subject"].update(digest=OTHER),
+     "attestation.subject.digest is "),
+    (linked_to_another, "index.manifests[1].annotations.vnd.docker.reference.digest is "),
+    (lambda part, value: part == "attestation" and value["layers"].append(value["layers"][0]),
+     "attestation.layers lists 2, expected 1 (the provenance)"),
+    (lambda part, value: part == "index" and value["manifests"].append(value["manifests"][1]),
+     "index.manifests lists 3, expected 2 (the image and its attestation)"),
+    (lambda part, value: part == "index" and value["manifests"].pop(),
+     "index.manifests lists 1, expected 2 (the image and its attestation)"),
+], ids=["no-subject", "another-version", "another-repository", "digest-in-the-name", "another-platform",
+        "another-digest", "another-in-a-new-field", "named-twice", "right-and-wrong-digest", "a-second-image",
+        "two-versions", "attestation-of-another", "linked-to-another", "two-statements", "two-attestations",
+        "no-attestation"])
+def test_a_record_that_names_anything_but_the_image_is_refused_and_shown(run, capsys, command, edit, shown):
+    code, output, skopeo, _ = run(command, edit=edit)
+    assert (code, output) == (1, None) and "copy" not in skopeo.calls
+    message = capsys.readouterr().err
+    assert f"does not name {IMAGE} in the form this release builds: " in message and shown in message
+
+
+def places(value, path=()):
+    """The path of every value in a part of the record, but not inside its predicate."""
+    yield path
+    if path[-2:-1] != ("predicate",) and isinstance(value, (dict, list)):
+        for key in value if isinstance(value, dict) else range(len(value)):
+            yield from places(value[key], (*path, key))
+
+
+def test_every_place_of_the_record_is_compared(run, tmp_path):
+    """Change, remove and add something at each place: no field is exempt
+    because nobody thought of it."""
+    record = {}
+    oci_archive(tmp_path / "form.tar", lambda part, value: record.update({part: copy.deepcopy(value)}))
+    accepted, tried = [], 0
+    for part in PARTS:
+        for path in places(record[part]):
+            for change in ("change", "remove", "add"):
+                applied = []
+
+                def edit(at, value):
+                    if at != part:
+                        return
+                    *parents, last = ("root", *path)
+                    holder = {"root": value}
+                    for key in parents:
+                        holder = holder[key]
+                    if change == "add" and isinstance(holder[last], dict):
+                        holder[last]["new"] = OTHER
+                    elif change == "add" and isinstance(holder[last], list):
+                        holder[last].append(copy.deepcopy(holder[last][0]))
+                    elif change == "remove" and path:
+                        del holder[last]
+                    elif change == "change" and not isinstance(holder[last], (dict, list)):
+                        holder[last] = holder[last] + 1 if isinstance(holder[last], int) else holder[last] + "x"
+                    else:
+                        return
+                    applied.append(path)
+                # What is inside the two halves of the predicate differs in every run.
+                inside = "predicate" in path[:-1]
+                code = run("check", edit=edit)[0]
+                if applied and not (inside and change != "remove"):
+                    tried += 1
+                    if code != 1:
+                        accepted.append((part, path, change))
+    assert not accepted
+    assert tried == 99  # so a walk that stops early is noticed
+
+
+def test_what_the_predicate_says_of_the_run_is_not_compared(run):
+    # A release event writes other details there than a build-only run.
+    def edit(part, value):
+        if part == "statement":
+            value["predicate"]["buildDefinition"]["internalParameters"] = {"github_event_name": "release"}
+            value["predicate"]["runDetails"]["builder"]["id"] = "run 2"
+    assert run("check", edit=edit)[0] == 0
+
+
+@pytest.mark.parametrize("command", ["check", "push"])
+def test_a_key_written_twice_is_refused(run, capsys, command):
+    # A reader that takes the first one would see the other image.
+    def encode(value):
+        return json.dumps(value).replace('"subject": [', '"subject": [{"name": "another"}], "subject": [')
+    code, output, skopeo, _ = run(command, encode=encode)
+    assert (code, output) == (1, None) and "copy" not in skopeo.calls
+    assert "a key is there twice" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fault", [{"changed_by_registry": b"re-encoded"}, {"copy_fails": True}],
