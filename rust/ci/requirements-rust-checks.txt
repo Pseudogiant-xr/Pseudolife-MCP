@@ -1,4 +1,4 @@
-# What the Rust job's port-inventory and producer-census checks import, with
+# What the Rust job's port-inventory and harness unit checks import, with
 # their dependency closure and every file's hash, at the versions that step
 # resolved on 11 December 2026 (rust.yml run 48807637531, Linux and Windows;
 # psycopg resolved to 3.3.10 there, not requirements-tests.txt's 3.3.9).

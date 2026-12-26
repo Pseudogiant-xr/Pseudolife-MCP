@@ -2309,7 +2309,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
     # and were run by no lane before (found in the same sweep).
     job = workflow()["jobs"]["rust"]
     assert set(job["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
-    step = next(step for step in job["steps"] if step.get("name") == "Check port inventories and producer census")
+    step = next(step for step in job["steps"] if step.get("name") == "Check port inventories and harness units")
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
