@@ -792,7 +792,10 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     assert guard not in [step.get("name") for step in steps]
     cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"].pop("save-if") is False
-    assert steps == [step for step in base["steps"] if step.get("name") != guard]
+    ordinary_steps = [dict(step) for step in base["steps"] if step.get("name") != guard]
+    base_cache = next(step for step in ordinary_steps if uses_action(step, "Swatinem/rust-cache"))
+    base_cache["with"] = {key: value for key, value in base_cache["with"].items() if key != "save-if"}
+    assert steps == ordinary_steps
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
     upload = next(step for step in base["steps"] if uses_action(step, "actions/upload-artifact"))
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")

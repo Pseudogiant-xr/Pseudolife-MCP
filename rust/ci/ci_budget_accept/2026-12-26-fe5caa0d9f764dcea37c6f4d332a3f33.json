@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "1672297d0f64efa8",
+  "fingerprint": "c4842110ba1dad5e",
+  "reason": "Same steps. Its rust-cache step now saves from master only and skips a save elsewhere; reading is unchanged. A pull request whose Cargo.lock differs from master's starts each later push from master's copy: about 1 minute more on Linux, none measurable on Windows (13 such jobs against 39 exact ones, 24 to 26 December 2026)."
+}

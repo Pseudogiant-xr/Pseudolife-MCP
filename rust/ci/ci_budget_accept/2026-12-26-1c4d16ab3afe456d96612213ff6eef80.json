@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate-harness",
+  "before": "3b1c5a81ce4b48d4",
+  "fingerprint": "79fcfa5c82722f65",
+  "reason": "Same steps. Its rust-cache step now saves from master only and skips a save elsewhere; reading is unchanged, and it compiles 1 or 2 crates instead of 256 when master's copy is there."
+}
