@@ -43,7 +43,14 @@ function textOf(html: string, id: string): string {
   const at = html.indexOf(`id="${id}"`);
   expect(at, id).toBeGreaterThan(-1);
   const from = html.indexOf(">", at) + 1;
-  return html.slice(from, html.indexOf("</p>", from)).replace(/<[^>]*>/g, "");
+  let text = "";
+  let inTag = false;
+  for (const c of html.slice(from, html.indexOf("</p>", from))) {
+    if (c === "<") inTag = true;
+    else if (inTag) inTag = c !== ">";
+    else text += c;
+  }
+  return text;
 }
 
 const pressed = (html: string) =>
