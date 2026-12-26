@@ -9,10 +9,6 @@ set -euo pipefail
 # is 9 to 16 of the suite's 37 to 55 minutes of tests (batch runs of 24 to 26
 # December 2026), and with --dist loadfile a file stays on one worker, so it
 # goes first, and the files beside it fill the other worker for about as long.
-# It starts git processes all the time, and the client's runtime prune gives up
-# when any process is just exiting (issue #2490), so a file that needs the
-# prune to succeed stays out of half 1: test_installer_native_client.py failed
-# there in the second trial run (51951622525).
 half_1=(
     tests/test_integrate_script.py
     tests/test_installer_native_client_ps.py
