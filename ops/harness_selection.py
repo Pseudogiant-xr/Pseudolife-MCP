@@ -21,6 +21,9 @@ NATIVE_PROGRAMS = frozenset({
     "rust/daemon/harness/graph_store.py", "rust/daemon/harness/principals.py",
     "rust/daemon/harness/gen_graph_unicode.py",
 })
+# The Rust checks, in one job or in two halves: the tests, and lint with the
+# Python checks.
+RUST_JOBS = ("rust", "rust-lint")
 PARITY_JOBS = ("parity-checks", "parity-selfhosted")
 # Setup actions run no test. Each is read by its name when it is pinned by a
 # full commit sha, as rust/ci/workflow_pins.py requires of every action; a
@@ -37,9 +40,11 @@ PINNED_ACTION = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@[0-9a-f
 DEPINFO = "ops/codeql_depinfo.py"
 JOB_PROGRAMS = {
     "scope": {"rust/ci/parity_scope.py", "ops/ci_batch_passed.py"},
+    # Both layouts are read, one job or two halves: this reader is the
+    # controller's, and the batch that changes the layout differs from it.
     "rust": {"rust/ci/pr_precheck.py", "rust/ci/pr_precheck_run.py",
-             "rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py",
-             DEPINFO},
+             "rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py", DEPINFO},
+    "rust-lint": {"rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py", DEPINFO},
     "candidate": {DEPINFO},
     "candidate-harness": {DEPINFO},
     "stress-candidate": {DEPINFO},
@@ -231,9 +236,9 @@ def _classify_line(job, text, words, *, directory="."):
         raise SelectionError("test/script working-directory must be the explicit repository root; "
                              "put it in a root-directory step without cd or Set-Location")
     if _is_pytest(words):
-        if job not in ("rust", *PARITY_JOBS):
+        if job not in (*RUST_JOBS, *PARITY_JOBS):
             raise SelectionError("pytest is not classified as a test runner in this job")
-        _pytest(words, filtered=job != "rust")
+        _pytest(words, filtered=job not in RUST_JOBS)
         return
     if "pytest" in words:
         raise SelectionError("unsupported pytest launcher")
@@ -664,11 +669,12 @@ def recipe(read, tree_paths):
     audited = _audit_jobs(workflow)
     rust_paths = set()
     rust_locations = {}
-    for where, words, _ in audited.get("rust", []):
-        if _is_pytest(words):
-            for path in _pytest(words):
-                rust_paths.add(path)
-                rust_locations[path] = where
+    for job in RUST_JOBS:
+        for where, words, _ in audited.get(job, []):
+            if _is_pytest(words):
+                for path in _pytest(words):
+                    rust_paths.add(path)
+                    rust_locations[path] = where
     if not rust_paths:
         raise SelectionError("the Rust job declares no readable pytest selections")
     missing = sorted(rust_paths - set(listed))
