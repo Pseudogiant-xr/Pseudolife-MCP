@@ -689,11 +689,11 @@ fn a_linux_runtime_started_while_the_scan_waits_is_evidence() {
     let proc = FakeProc::new(&f);
     // In the first scan 5 runs another program, 7 has exited and 9 is not
     // there. That scan ends at `exiting`, and file systems list a directory by
-    // name, by age or by a hash, so many names of both ages let some of these
-    // scans read 5 and 7 before it.
+    // name, by age or by a hash, so names from both sides and of both ages let
+    // some of these scans read 5 and 7 before it (a hash can rarely miss).
     for (pid, exiting) in [5, 7, 9]
         .into_iter()
-        .flat_map(|pid| (10..34).map(move |exiting| (pid, exiting)))
+        .flat_map(|pid| (10..22).chain(80..92).map(move |exiting| (pid, exiting)))
     {
         let older = exiting % 2 == 0;
         if older {
