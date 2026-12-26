@@ -104,10 +104,13 @@ def test_other_names_pass(path, text):
     assert names_in(path, text) == []
 
 
-# What the Rust job's two Nextest steps build. A test that exists in the
-# second alone (tests/board_without_delivery.rs) is in no listing of the first.
-BUILDS = (("--all-targets",),
-          ("--no-default-features", "-p", CLIENT, "--lib", "--test", "board_*", "--test", "board_without_delivery"))
+# What the Nextest step of each half of the Rust checks builds, by the value
+# that half gives PL_LIST_IGNORED_TESTS (rust.yml, jobs `rust` and
+# `rust-lint`). A test that exists in the second alone
+# (tests/board_without_delivery.rs) is in no listing of the first.
+BUILDS = {"default": ("--all-targets",),
+          "no-default-features": ("--no-default-features", "-p", CLIENT, "--lib", "--test", "board_*",
+                                  "--test", "board_without_delivery")}
 
 
 def nextest_ignored(listing: str) -> dict[str, list[str]]:
@@ -117,19 +120,18 @@ def nextest_ignored(listing: str) -> dict[str, list[str]]:
 
 
 def test_every_ignored_test_is_run_or_listed_with_its_reason():
-    if os.environ.get("PL_LIST_IGNORED_TESTS") != "1":
-        pytest.skip("the Rust job's step lists the ignored tests of the programs it built")
-    left = []
-    for build in BUILDS:
-        programs = nextest_ignored(subprocess.run(
-            ["cargo", "nextest", "list", "--locked", *build, "--message-format", "json"],
-            cwd=REPO / "rust", check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout)
-        # An empty or renamed listing is not a clean one.
-        assert set(database_tests.CLIENT_TESTS) <= set(programs[CLIENT]), build
-        assert DAEMON not in programs or set(database_tests.BANK_TESTS) <= set(programs[DAEMON]), build
-        assert DAEMON in programs or build != BUILDS[0]
-        left += [test for program, tests in programs.items() for test in ignored_tests.unexplained(program, tests)]
-    assert not left, ignored_tests.refusal(sorted(set(left)))
+    asked = os.environ.get("PL_LIST_IGNORED_TESTS")
+    if asked is None:
+        pytest.skip("each half of the Rust checks lists the ignored tests of the programs it built")
+    programs = nextest_ignored(subprocess.run(
+        ["cargo", "nextest", "list", "--locked", *BUILDS[asked], "--message-format", "json"],
+        cwd=REPO / "rust", check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout)
+    # An empty or renamed listing is not a clean one.
+    assert set(database_tests.CLIENT_TESTS) <= set(programs[CLIENT])
+    assert DAEMON not in programs or set(database_tests.BANK_TESTS) <= set(programs[DAEMON])
+    assert DAEMON in programs or asked != "default"
+    left = [test for program, tests in programs.items() for test in ignored_tests.unexplained(program, tests)]
+    assert not left, ignored_tests.refusal(sorted(left))
 
 
 def test_an_ignored_test_nothing_runs_is_named():

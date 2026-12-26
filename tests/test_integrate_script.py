@@ -6045,15 +6045,17 @@ def test_a_member_that_pushed_after_build_joins_a_later_batch(world, capsys):
 
 
 def _rust_job_pytest_paths() -> list[str]:
-    """Every path the pytest commands of rust.yml's `rust` job name."""
+    """Every path the pytest commands of the two halves of rust.yml's Rust
+    checks name (`rust` and `rust-lint`)."""
     import yaml
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "rust.yml").read_text(encoding="utf-8"))
     paths = []
-    for step in workflow["jobs"]["rust"]["steps"]:
-        for line in (step.get("run") or "").splitlines():
-            words = line.split()
-            if "pytest" in words:
-                paths += [w for w in words[words.index("pytest") + 1:] if w.startswith("rust/")]
+    for job in ("rust", "rust-lint"):
+        for step in workflow["jobs"][job]["steps"]:
+            for line in (step.get("run") or "").splitlines():
+                words = line.split()
+                if "pytest" in words:
+                    paths += [w for w in words[words.index("pytest") + 1:] if w.startswith("rust/")]
     return paths
 
 
@@ -6070,11 +6072,12 @@ def test_harness_agreement_guards_run_for_non_docs_guard_lanes():
 
 
 def test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness():
-    """The reverse of the check above: a test CI's `rust` job runs is also
+    """The reverse of the check above: a test CI's Rust checks run is also
     in the batch's local harness run, which has the bench login hosted
     runners lack, so its database cases run somewhere routinely."""
     paths = _rust_job_pytest_paths()
-    assert "rust/daemon/harness/board/test_boundary.py" in paths  # the parse found the steps
+    # The parse found the steps of both halves.
+    assert {"rust/daemon/harness/board/test_boundary.py", "rust/daemon/harness/test_quiet_tests.py"} <= set(paths)
     missing = sorted(set(paths) - set(integrate.RUST_HARNESS))
     assert missing == [], f"add to RUST_HARNESS in ops/integrate.py: {missing}"
 
