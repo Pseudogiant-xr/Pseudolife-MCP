@@ -520,7 +520,7 @@ pub(crate) fn judging_policy(config: &Config, ex: &Compat, prompt: &str) -> Valu
     json!({
         "version": 1,
         "prompt": prompt,
-        "deep_dream": signed_deep_dream(&config.memory.deep_dream),
+        "deep_dream": signed_deep_dream(&config.deep_dream),
         "model": ex.model,
         "endpoint": ex.base_url,
         "max_tokens": ex.max_tokens,
@@ -728,7 +728,7 @@ impl Review {
         let policy = judging_policy(config, ex, queue.prompt());
         Review {
             queue,
-            cfg: config.memory.deep_dream.clone(),
+            cfg: config.deep_dream.clone(),
             pending,
             current_model,
             request_policy: fingerprint(&policy),

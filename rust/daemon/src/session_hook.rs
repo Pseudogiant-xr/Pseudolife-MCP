@@ -410,7 +410,7 @@ async fn session_start_context(
             } else {
                 crate::briefing::session_briefing(
                     ready,
-                    &app.service.config,
+                    &app.service.runtime_config(),
                     &crate::briefing::BriefingOptions {
                         project: crate::briefing::project_name(project),
                         ..crate::briefing::HOOK_OPTIONS
@@ -685,7 +685,7 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         if !is_continued(q.source) {
             let health = crate::dream::service::review_queue_health(
                 ready,
-                &app.service.config,
+                &app.service.runtime_config(),
                 crate::episodes::now(),
                 false,
             )
