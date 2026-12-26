@@ -50,9 +50,9 @@ commands).
 *live* or *restart required*:
 
 - **Live:** everything in the **Extractor**, **Dream** and **Deep dream**
-  groups and the **Dreamer** card, the four settings under **Retention**, the
-  surprise gate, and the retention times of the retrieval log and of the
-  outcome signals. The next dream, judge run, status read or sweep uses the
+  groups and the **Dreamer** card while no provider key is set (next point),
+  the four settings under **Retention**, the surprise gate, and the retention
+  times of the retrieval log and of the outcome signals. The next dream, judge run, status read or sweep uses the
   new value. One that is already running finishes with the settings it started
   with, a judge switched from `auto` to `off` included. Two things to know:
   while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
@@ -61,24 +61,21 @@ commands).
   to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
   switching dreaming off stops the periodic check, while a session that closes
   and a dream you start yourself still run.
-- **Restart required while a key is set:** the settings that name an endpoint
-  with a key, because the daemon reads its keys only when it starts. With a
-  key for the extractor or its fallback, these are the Extractor group's
-  source, endpoint URLs, model names, mode, timeout and token budget. The URLs
-  and models of the three judges wait as one group while a key is set for any
-  judge, for the extractor or for its fallback. If the new address has another
-  key, or none, change the key first, then recreate the container ([the
+- **Restart required while a provider key is set:** the same three groups and
+  the **Dreamer** card, all of them, switching dreaming on or off included. The
+  daemon reads its keys only when it starts, so while it has one, for the
+  extractor, its fallback or a judge, dreams and judges keep the settings it
+  started with. If a new address has another key, or none, change the key
+  first, then recreate the container ([the
   command](dreaming.md#upgrading-the-extractor--bigger-local-models) is under
   *Via env*): one that is only started again keeps the key it was created with.
-  The model and the effort on the **Dreamer** card stay live, with one
-  exception: clearing the model waits too while no other setting names one.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,
   Recall, MCP payloads and the rest). It is saved at once and used from the
   next daemon start; until then the Console shows the saved value beside the
   running one, and how to restart this daemon: `docker restart
-  pseudolife-mcp-daemon` for the container (or the command that recreates it,
-  while a setting of an endpoint with a key waits as well), or stopping it and
-  starting it again the way it was started outside Docker.
+  pseudolife-mcp-daemon` for the container (while a provider key is set, the
+  command that recreates it), or stopping it and starting it again the way it
+  was started outside Docker.
 
 A value edited in the file by hand always waits for a restart, also in the
 live groups.

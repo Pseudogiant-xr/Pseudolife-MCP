@@ -18,10 +18,6 @@ export interface Knob {
   step?: number;
   options?: string[];
   restart?: boolean;
-  /** It waits because the daemon holds a key for the endpoint it describes. */
-  keyed?: boolean;
-  /** Live, but an emptied one waits: until the restart nothing else names a model. */
-  clear_waits?: boolean;
   help?: string;
   /** "url": the server refuses anything but an http(s) URL. */
   format?: string;
@@ -42,6 +38,8 @@ export interface KnobGroup {
 export interface ConfigResponse {
   config_path?: string;
   groups: KnobGroup[];
+  /** The daemon has a provider key; absent otherwise. It reads its keys only when it starts. */
+  key_set?: boolean;
 }
 
 /** POST /api/config */
@@ -51,6 +49,8 @@ export interface ConfigWriteResult {
   config_path?: string;
   /** Absolute path of the timestamped backup, null on a first write. */
   backup?: string | null;
+  /** As in ConfigResponse, but of now: the page may have been read before the daemon had its key. */
+  key_set?: boolean;
   error?: string;
 }
 

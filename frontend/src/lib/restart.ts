@@ -35,7 +35,7 @@ function reinstall(version: string | null | undefined): string {
 }
 
 /**
- * The step when a setting waits because of a key. Key and address take effect
+ * The step while the daemon has a provider key. Key and address take effect
  * together, and a container started again keeps the environment it was created
  * with, a key among it. So this names one way only, the one that creates the
  * container anew: beside it, a plain restart would be the easier command and
@@ -55,12 +55,13 @@ function keyedStep(health: Health | null | undefined): string {
 }
 
 /**
- * The restart step; commands sit between backticks. `waiting` is everything
- * that waits for the restart, not only what the last save added: the reader
- * takes one step for all of it, and one setting with a key decides which.
+ * The restart step; commands sit between backticks. While the daemon has a
+ * provider key (`keySet`) it is the same one for every setting, also one that
+ * has nothing to do with a provider: a new address may wait beside it, saved
+ * from another page.
  */
-export function restartStep(health: Health | null | undefined, waiting: Knob[]): string {
-  return waiting.some((k) => k.keyed || k.clear_waits) ? keyedStep(health) : plainStep(health);
+export function restartStep(health: Health | null | undefined, keySet: boolean): string {
+  return keySet ? keyedStep(health) : plainStep(health);
 }
 
 function plainStep(health: Health | null | undefined): string {
@@ -93,8 +94,8 @@ export function nameSome(names: string[]): string {
 }
 
 /** The page's one line about everything that waits, or "" when nothing does. */
-export function waitingLine(waiting: Knob[], health: Health | null | undefined): string {
+export function waitingLine(waiting: Knob[], health: Health | null | undefined, keySet: boolean): string {
   if (!waiting.length) return "";
   const n = waiting.length === 1 ? "1 saved setting waits" : `${waiting.length} saved settings wait`;
-  return `${n} for a daemon restart: ${nameSome(waiting.map((k) => k.label || k.path))}. ${restartStep(health, waiting)}`;
+  return `${n} for a daemon restart: ${nameSome(waiting.map((k) => k.label || k.path))}. ${restartStep(health, keySet)}`;
 }

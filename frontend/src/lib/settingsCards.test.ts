@@ -27,8 +27,8 @@ const override = (extra: Partial<Knob> = {}): Knob => ({
   ...extra,
 });
 
-function card(modelKnob: Knob | undefined, clearNote = ""): string {
-  return render(DreamerCard, { props: { status, modelKnob, clearNote, waiting: [], blocked: false, onsaved: () => {} } }).body;
+function card(modelKnob: Knob | undefined, clearNote = "", keySet = false): string {
+  return render(DreamerCard, { props: { status, modelKnob, clearNote, keySet, blocked: false, onsaved: () => {} } }).body;
 }
 
 /** The opening tag that holds `needle`. */
@@ -82,16 +82,14 @@ describe("the Dreamer card", () => {
     expect(card(override({ restart: true, saved: null }), "no extractor")).not.toContain("dreamer-model-clear");
   });
 
-  it("says before the click that Default waits, and shows the clearing as waiting after it", () => {
+  it("says before the click that a pick waits because a key is set, and names the one step while it does", () => {
     store.health.data = { status: "ok", version: "0.33.0", build: { source: "release" } };
-    const before = card(override({ clear_waits: true }));
-    expect(textOf(before, "dreamer-model-clear")).toMatch(/"Default" waits for a daemon restart/);
-    expect(textOf(before, "dreamer-timing")).toMatch(/counts from the next dream/);
-    const after = card(override({ clear_waits: true, saved: null }));
+    const before = card(override({ restart: true }), "", true);
+    expect(textOf(before, "dreamer-timing")).toMatch(/^A provider key is set, so a pick .* waits for a daemon restart/);
+    const after = card(override({ restart: true, saved: null }), "", true);
     expect(pressed(after)).toEqual(expect.arrayContaining(["Default"]));
     expect(textOf(after, "dreamer-model-waits")).toMatch(/until then the daemon runs with claude-opus-5\. .*--reinstall --daemon-only --tag 0\.33\.0/);
     expect(after).not.toMatch(/docker restart/);
-    expect(after).not.toContain("dreamer-model-clear");
   });
 
   it("gives the field for another model the same descriptions, and keeps its button focusable", () => {

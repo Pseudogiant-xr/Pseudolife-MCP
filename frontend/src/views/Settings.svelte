@@ -14,7 +14,7 @@
   import InlineCode from "../components/insight/InlineCode.svelte";
   import Modal from "../components/Modal.svelte";
   import { ApiError, softError } from "../lib/api/client";
-  import { configApi, type ConfigResponse, type DreamerStatus, type Knob } from "../lib/api/config";
+  import { configApi, type ConfigResponse, type ConfigWriteResult, type DreamerStatus, type Knob } from "../lib/api/config";
   import {
     backupName,
     buildPatch,
@@ -27,7 +27,6 @@
     rowState,
     saveMessage,
     SOURCE_PATH,
-    waitingAfter,
     withDraft,
     type DiffRow,
     type Draft,
@@ -64,6 +63,7 @@
       config = c;
       dream = d;
       dreamFailed = failed;
+      keyAnswered = false;
       error = null;
     } catch (e) {
       if (mine !== seq) return;
@@ -84,7 +84,15 @@
 
   const knobAt = (path: string) => config?.groups.flatMap((g) => g.knobs).find((k) => k.path === path);
   const waiting = $derived(config ? waitingForRestart(config.groups) : []);
-  const waitingText = $derived(waitingLine(waiting, store.health.data));
+  // The page may be older than the daemon's key; the answer to a save is not.
+  let keyAnswered = $state(false);
+  const keySet = $derived(config?.key_set === true || keyAnswered);
+  const waitingText = $derived(waitingLine(waiting, store.health.data, keySet));
+
+  function saved(r: ConfigWriteResult) {
+    if (r.key_set) keyAnswered = true;
+    refresh();
+  }
 
   const knobCount = $derived(config ? config.groups.reduce((n, g) => n + g.knobs.length, 0) : 0);
   $effect(() => {
@@ -151,14 +159,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; waiting: Knob[]; restart: boolean; endpoint: string } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; endpoint: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
     const patch = buildPatch(pending.edits);
     const note = config ? endpointNoteFor(config.groups, patch) : "";
-    review = { rows: diffRows(pending.edits), patch, waiting: waitingAfter(config?.groups ?? [], patch), restart, endpoint: note };
+    review = { rows: diffRows(pending.edits), patch, restart, endpoint: note };
     reviewOpen = true;
   }
 
@@ -178,7 +186,7 @@
       toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       const bak = backupName(r.backup);
       if (bak) toast(`Backup written: ${bak}`, "info", 5000);
-      refresh();
+      saved(r);
     } catch (e) {
       toast(actionError(e, "Save"), "danger");
     } finally {
@@ -227,9 +235,9 @@
         modelKnob={knobAt(OVERRIDE_PATH)}
         effortKnob={knobAt(EFFORT_PATH)}
         clearNote={config ? clearedModelNote(config.groups) : ""}
-        {waiting}
+        {keySet}
         blocked={unsaved}
-        onsaved={refresh}
+        onsaved={saved}
       />
     {:else if dreamFailed}
       <p class="caption">The dreamer's status could not be read, so its card is hidden. The settings below still load and save.</p>
@@ -326,7 +334,7 @@
       <p class="warn-line restart-step"><InlineCode text={review.endpoint} /></p>
     {/if}
     {#if review.restart}
-      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data, review.waiting)} /></p>
+      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data, keySet)} /></p>
     {/if}
   {/if}
   {#snippet actions()}

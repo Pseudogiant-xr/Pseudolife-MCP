@@ -2846,19 +2846,6 @@ pub fn build_extractor_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<Stri
     Extractor::NoOp
 }
 
-/// Whether [`build_extractor_with_fallback_using`] answers the no-op
-/// extractor under these settings: a dream then acknowledges its memories
-/// without facts. In mode `fallback` it never does; without a fallback it is
-/// an error there, and nothing is acknowledged.
-pub(crate) fn builds_none(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> bool {
-    let r = resolve_endpoints_with(cfg, env);
-    match r.mode.as_str() {
-        "fallback" => false,
-        "primary" => !r.has_primary(),
-        _ => !r.has_primary() && !r.has_fallback(),
-    }
-}
-
 pub fn build_extractor(cfg: &DreamConfig) -> Extractor {
     build_extractor_with(cfg, &process_env)
 }

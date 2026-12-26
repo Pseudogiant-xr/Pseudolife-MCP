@@ -16,7 +16,9 @@
 //! PyYAML reads it: `yaml_load.rs`). The live knobs (`apply_live`, `restart:
 //! false` in the table) go into a new runtime snapshot, built before the file
 //! changes and published after it: `applied`. Other knobs answer
-//! `restart_required` and show their `saved` value until the next start.
+//! `restart_required` and show their `saved` value until the next start. While
+//! the daemon has a provider key, the dreamer's settings are among those
+//! (`waits`), and both answers carry `key_set`.
 //!
 //! The table's `restart` flags are this daemon's own since the Console's
 //! promise was checked against them (#2550); `live_table_tests` holds them to
@@ -62,75 +64,40 @@ fn any_set(env: Env, names: &[&str]) -> bool {
         .any(|name| env(name).is_some_and(|v| !v.is_empty()))
 }
 
-/// Whether the extractor or its fallback has a key.
-fn extractor_key(cfg: &Config, env: Env) -> bool {
+/// Whether the daemon has a key for a provider: the extractor's, its
+/// fallback's or a judge's. It reads its keys only when it starts and no
+/// setting changes one, so the answer holds until the restart.
+fn key_set(cfg: &Config, env: Env) -> bool {
     let file = |key: &Option<String>| key.as_deref().is_some_and(|k| !k.is_empty());
     any_set(
         env,
         &[
             "PSEUDOLIFE_DREAM_API_KEY",
             "PSEUDOLIFE_DREAM_FALLBACK_API_KEY",
+            "PSEUDOLIFE_JUDGE_API_KEY",
+            "PSEUDOLIFE_JUDGE_SECOND_API_KEY",
+            "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
         ],
     ) || file(&cfg.dream.extractor_api_key)
         || file(&cfg.dream.fallback_api_key)
 }
 
-/// Whether a saved value of `path` waits for a restart because a key is set
-/// for its endpoint. The daemon reads its keys only when it starts, and an
-/// address takes effect together with its key. What describes one endpoint
-/// waits together: a new model name must not reach the old address either.
-///
-/// The extractor and its fallback count as one, because the settings source,
-/// the mode and the limits belong to both. The judges count as one, and wait
-/// for the extractor's key too: a judge without a URL of its own is asked at
-/// the first judge's or the extractor's. The Dreamer card's model and effort
-/// are not among them (but see [`clear_waits`]).
-fn keyed(cfg: &Config, env: Env, path: &str) -> bool {
-    match path {
-        "memory.dream.extractor_source"
-        | "memory.dream.extractor_base_url"
-        | "memory.dream.extractor_model"
-        | "memory.dream.extractor_timeout_seconds"
-        | "memory.dream.extractor_max_tokens"
-        | "memory.dream.extractor_mode"
-        | "memory.dream.fallback_base_url"
-        | "memory.dream.fallback_model" => extractor_key(cfg, env),
-        "memory.deep_dream.judge_url"
-        | "memory.deep_dream.judge_model"
-        | "memory.deep_dream.judge_second_url"
-        | "memory.deep_dream.judge_second_model"
-        | "memory.deep_dream.judge_third_url"
-        | "memory.deep_dream.judge_third_model" => {
-            extractor_key(cfg, env)
-                || any_set(
-                    env,
-                    &[
-                        "PSEUDOLIFE_JUDGE_API_KEY",
-                        "PSEUDOLIFE_JUDGE_SECOND_API_KEY",
-                        "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
-                    ],
-                )
-        }
-        _ => false,
-    }
+/// The groups that decide what a dream or a judge does, whom it asks and for
+/// what. The Dreamer card's two settings are in the first.
+const DREAMER_GROUPS: [&str; 3] = ["Extractor", "Dream", "Deep dream"];
+
+/// Whether a saved value of `knob` waits for a restart. An address takes
+/// effect together with its key, so while a key is set ([`key_set`]) the
+/// dreamer's settings all wait, and dreams and judges run with the settings
+/// the daemon started with. One rule for all of them: which endpoint a
+/// setting reaches depends on the others, and a part that counted at once
+/// would run beside a part that waits.
+fn waits(knob: &Knob, key_set: bool) -> bool {
+    knob.restart() || (key_set && DREAMER_GROUPS.contains(&knob.group.as_str()))
 }
 
-/// The Dreamer card's model: live, also while the endpoint settings wait.
-const CARD_MODEL: &str = "memory.dream.extractor_model_override";
-
-/// Whether clearing the Dreamer card's model waits for a restart with the
-/// endpoint settings: a key is set for the extractor, and without that model
-/// the running settings leave dreams no extractor. A dream would go through
-/// new memories without extracting facts, and a model name saved beside the
-/// clearing does not count before the restart. Whatever else decides this
-/// waits itself while the key is set, so the answer holds until the restart
-/// or another pick on the card.
-fn clear_waits(cfg: &Config, env: Env) -> bool {
-    use crate::dream::extractor::builds_none;
-    let mut cleared = cfg.dream.clone();
-    cleared.extractor_model_override = None;
-    extractor_key(cfg, env) && !builds_none(&cfg.dream, env) && builds_none(&cleared, env)
-}
+/// Said beside each setting that waits only because of a key.
+const KEY_HELP: &str = " While a provider key is set, a change here counts after a daemon restart.";
 
 /// A string setting without a value: null in the file, and possibly "" in
 /// the running settings.
@@ -142,25 +109,6 @@ fn unset(v: &Value) -> bool {
 fn as_running(saved: &Value, running: &Value) -> bool {
     py_eq(saved, running) || (unset(saved) && unset(running))
 }
-
-/// What the Console says beside a setting that waits because of a key.
-fn keyed_help(path: &str) -> String {
-    let whose = if path.starts_with("memory.dream.") {
-        "the extractor or its fallback"
-    } else {
-        "a judge or the extractor"
-    };
-    format!(
-        " A key is set for {whose}, and the daemon reads its keys only when it starts, so a change \
-         here waits for a restart. If a new address has another key, or none, change the key before \
-         you restart; one in a Docker env file changes only when the container is recreated."
-    )
-}
-
-/// Said beside the Dreamer card's model while clearing it would wait.
-const CLEAR_HELP: &str = " Clearing it waits for a restart: until then nothing else names a model, \
-                          and a key is set, so the endpoint settings wait too. Another model \
-                          counts at once.";
 
 pub(crate) fn knobs() -> &'static [Knob] {
     static KNOBS: OnceLock<Vec<Knob>> = OnceLock::new();
@@ -650,33 +598,23 @@ fn node_value(node: &Node) -> Value {
 pub(crate) fn read_config(cfg: &Config, env: Env, data_dir: &Path) -> Value {
     let config_path = config_path_for(env, data_dir);
     let saved = saved_file(&config_path);
+    let key_set = key_set(cfg, env);
     let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
     for knob in knobs() {
         let current = running(cfg, knob);
         let mut item = knob.item.clone();
         item.insert("value".into(), current.clone());
-        let keyed = keyed(cfg, env, knob.path());
-        if keyed {
-            item.insert("restart".into(), json!(true));
-            item.insert("keyed".into(), json!(true));
-            if let Some(Value::String(help)) = item.get_mut("help") {
-                help.push_str(&keyed_help(knob.path()));
-            }
-        }
-        let clear_waits = knob.path() == CARD_MODEL && clear_waits(cfg, env);
-        if clear_waits {
-            item.insert("clear_waits".into(), json!(true));
-            if let Some(Value::String(help)) = item.get_mut("help") {
-                help.push_str(CLEAR_HELP);
-            }
-        }
-        if (knob.restart() || keyed || clear_waits)
-            && !crate::mutants::active("config-read-no-saved")
+        let waits = waits(knob, key_set);
+        item.insert("restart".into(), json!(waits));
+        if waits
+            && !knob.restart()
+            && let Some(Value::String(help)) = item.get_mut("help")
         {
+            help.push_str(KEY_HELP);
+        }
+        if waits && !crate::mutants::active("config-read-no-saved") {
             let shown = nested_get(&saved, knob.path())
-                .and_then(|node| coerce(knob, &node_value(node)).ok())
-                // Of the card's model only the clearing waits.
-                .filter(|v| !clear_waits || unset(v));
+                .and_then(|node| coerce(knob, &node_value(node)).ok());
             if let Some(v) = shown
                 && !as_running(&v, &current)
             {
@@ -688,13 +626,17 @@ pub(crate) fn read_config(cfg: &Config, env: Env, data_dir: &Path) -> Value {
             None => groups.push((knob.group.clone(), vec![Value::Object(item)])),
         }
     }
-    json!({
+    let mut page = json!({
         "config_path": config_path,
         "groups": groups
             .into_iter()
             .map(|(name, knobs)| json!({"name": name, "knobs": knobs}))
             .collect::<Vec<_>>(),
-    })
+    });
+    if key_set {
+        page["key_set"] = json!(true);
+    }
+    page
 }
 
 // ── write_config ───────────────────────────────────────────────────────────
@@ -834,7 +776,8 @@ fn io_text(e: &std::io::Error) -> String {
 
 /// `write_config`: validate the `{dotted.path: value}` patch, merge it into
 /// config.yaml (a timestamped backup first, then an atomic replace), and
-/// answer `{applied, restart_required, config_path, backup}`.
+/// answer `{applied, restart_required, config_path, backup}`, and `key_set`
+/// while the daemon has a provider key.
 pub(crate) fn write_config(
     service: &crate::service::Service,
     env: Env,
@@ -910,15 +853,12 @@ fn write_config_inner(
     // The settings this save will publish, whole before the file changes:
     // what can fail fails here, with the file and the daemon untouched. The
     // write lock keeps any other save from publishing in between.
+    let key_set = service.is_some_and(|service| key_set(&service.runtime_config(), env));
     let next = service.map(|service| {
         let mut next = (*service.runtime_config()).clone();
-        let kept = clear_waits(&next, env);
-        let waits = |path: &str, node: &Node| {
-            keyed(&next, env, path) || (kept && path == CARD_MODEL && unset(&node_value(node)))
-        };
         let now: Vec<_> = coerced
             .iter()
-            .filter(|(path, node)| !waits(path, node))
+            .filter(|(path, _)| knob(path).is_some_and(|k| !waits(k, key_set)))
             .cloned()
             .collect();
         let applied = apply_live(&mut next, &now);
@@ -972,7 +912,7 @@ fn write_config_inner(
         // A restart knob saved back to the value the daemon runs with waits
         // for nothing.
         applied.extend(coerced.iter().filter_map(|(path, node)| {
-            let knob = knob(path).filter(|k| k.restart() || keyed(&next, env, path))?;
+            let knob = knob(path).filter(|k| waits(k, key_set))?;
             as_running(&node_value(node), &running(&next, knob)).then(|| (*path).to_string())
         }));
         service.publish_config(next);
@@ -983,12 +923,17 @@ fn write_config_inner(
         .map(|(path, _)| *path)
         .filter(|path| !applied.iter().any(|p| p == path))
         .collect();
-    Ok(json!({
+    let mut answer = json!({
         "applied": applied,
         "restart_required": restart,
         "config_path": shown,
         "backup": backup,
-    }))
+    });
+    // A page read before the daemon had its key learns of it here.
+    if key_set {
+        answer["key_set"] = json!(true);
+    }
+    Ok(answer)
 }
 
 /// The knobs that switch the sweep on.

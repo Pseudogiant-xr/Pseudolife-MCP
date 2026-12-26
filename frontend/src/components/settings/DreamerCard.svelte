@@ -8,7 +8,7 @@
   // (said before the click) and which saved pick still waits for one.
   import InlineCode from "../insight/InlineCode.svelte";
   import { softError } from "../../lib/api/client";
-  import { configApi, type DreamerStatus, type Knob } from "../../lib/api/config";
+  import { configApi, type ConfigWriteResult, type DreamerStatus, type Knob } from "../../lib/api/config";
   import {
     chosen,
     clearWarning,
@@ -35,7 +35,7 @@
     modelKnob,
     effortKnob,
     clearNote = "",
-    waiting,
+    keySet = false,
     blocked,
     onsaved,
   }: {
@@ -45,11 +45,12 @@
     effortKnob?: Knob;
     /** What "Default" would leave dreams without (`clearedModelNote`). */
     clearNote?: string;
-    /** Every setting that waits for a restart, on the card or not. */
-    waiting: Knob[];
+    /** The daemon has a provider key. */
+    keySet?: boolean;
     /** The knob editor has unsaved edits. */
     blocked: boolean;
-    onsaved: () => void;
+    /** The daemon's answer to a pick it saved. */
+    onsaved: (r: ConfigWriteResult) => void;
   } = $props();
 
   const health = $derived(store.health.data);
@@ -57,9 +58,9 @@
   const model = $derived(chosen("model", status, modelKnob));
   const effort = $derived(chosen("effort", status, effortKnob));
   const extraEffort = $derived(customEffort(effort));
-  const timing = $derived(pickTiming([modelKnob, effortKnob]));
-  const modelWaits = $derived(waitingPick("model", status, modelKnob, health, waiting));
-  const effortWaits = $derived(waitingPick("effort", status, effortKnob, health, waiting));
+  const timing = $derived(pickTiming([modelKnob, effortKnob], keySet));
+  const modelWaits = $derived(waitingPick("model", status, modelKnob, health, keySet));
+  const effortWaits = $derived(waitingPick("effort", status, effortKnob, health, keySet));
   const clearing = $derived(clearWarning(status, modelKnob, clearNote));
   const primary = $derived(primaryModel(status));
   const answering = $derived(primaryHealth(status));
@@ -94,9 +95,9 @@
         return;
       }
       // The daemon's answer decides what the page may promise.
-      const said = pickMessage(kind, value, r, status, health, waiting, knob, clearNote);
+      const said = pickMessage(kind, value, r, status, health, clearNote);
       toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
-      onsaved();
+      onsaved(r);
     } catch (e) {
       toast(actionError(e, "Save"), "danger");
     } finally {

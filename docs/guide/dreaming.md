@@ -330,7 +330,7 @@ paired test, and not comparable to the ceiling's re-based 0.731), so point
 at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
-*From the Console (no restart, unless a key is set):* the **Extractor** group in the Cortex
+*From the Console (no restart, unless a provider key is set):* the **Extractor** group in the Cortex
 Console's Settings view edits the endpoint, model, timeout, and token budget.
 A saved change counts from the next dream; one that is already running
 finishes with the settings it started with, and so does a judge. (The
@@ -352,30 +352,32 @@ extract no facts.
 The API keys (primary and fallback) are not on the panel either way: each
 comes from its env variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The daemon reads
-its keys only when it starts, so while one is set the panel marks the
-group's endpoint settings "restart required" and a change there waits for a
-restart. If the new address has another key, or none, change the key first,
-then recreate the container (the command is under *Via env* below): one that is
-only started again keeps the key it was created with. Where a stack manager
-holds the key, change it there and redeploy the stack.
+its keys only when it starts, so while one is set, also a judge's, the panel
+marks all settings of the three groups and the Dreamer card "restart required"
+and a change there waits for a restart. If the new address has another key, or
+none, change the key first, then recreate the container (the command is under
+*Via env* below): one that is only started again keeps the key it was created
+with. Where a stack manager holds the key, change it there and redeploy the
+stack.
 
-The *model alone* needs no source flip and no restart: the **Dreamer** card at
-the top of the same view writes a model-only override
+The *model alone* needs no source flip: the **Dreamer** card at the top of the
+same view writes a model-only override
 (`memory.dream.extractor_model_override`) that wins over both owners while the
-endpoint wiring keeps its owner. Clearing it with "Default" waits for the
-restart too while a key is set and no other setting names a model, because
-dreams would have no extractor until then.
+endpoint wiring keeps its owner. Without a provider key it needs no restart
+either.
 
 The optional `llm` driver of `memory_recall` (Recall group, off by default)
 does not follow the settings source: a `PSEUDOLIFE_DREAM_*` variable that is
 set always wins there. If you use it and move the extractor to another provider
-from the Console, change or remove the variables too, before the restart.
+from the Console, change or remove the variables too, which takes effect when
+the container is recreated.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
 (`pseudolife-mcp update --reinstall --daemon-only --tag <the running version>`
 on a release install; a checkout deploy reruns `ops/update.sh` or
-`ops/update.ps1`):
+`ops/update.ps1`). A variable that the shell you run this in exports wins over
+the same one in `ops/.env`, an API key included, so unset it there first:
 
 ```dotenv
 # ops/.env — point dream consolidation at a local model server.
@@ -633,7 +635,8 @@ ignores it and caches as before.
 
    The shim also honors a concrete `claude-*` model named per request, so
    the Console's **Dreamer** card switches the dreamer for the next dream
-   (one that is running keeps its model) — one click
+   (one that is running keeps its model; [with a provider
+   key](#upgrading-the-extractor--bigger-local-models) after a restart) — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -709,8 +712,8 @@ ignores it and caches as before.
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
    force a side. While the "Settings source" of the Console's Extractor panel
    is `env`, the default, this variable wins. With `config` the panel's mode
-   counts, from the next dream on (after a restart while a key is set for one
-   of the endpoints), and the endpoints it uses have to be filled in there too.
+   counts, from the next dream on (after a restart while a provider key is
+   set), and the endpoints it uses have to be filled in there too.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -735,7 +738,7 @@ key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
 this page set neither. When you point an endpoint at another server, in the
 environment or in the Console's Extractor panel, change or remove its key
-too, before the restart that a change of an endpoint with a key waits for. A
+too, before the restart that a change waits for while a key is set. A
 fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
@@ -802,8 +805,8 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` live, from the next dream on,
-exactly like the Claude presets.
+`gpt-6.2-sol` / `gpt-6.3-astra` live, from the next dream on
+(with a provider key after a restart), exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
@@ -850,7 +853,8 @@ with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 default, so what the dreamer spends there is decided outside this repo. To
 pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
-the **Effort** row on the Dreamer card; no restart). A set value rides every primary
+the **Effort** row on the Dreamer card; no restart unless a provider key is
+set). A set value rides every primary
 extractor request as `reasoning_effort`:
 
 - the Claude CLI shim maps it to `claude --effort`
@@ -1499,9 +1503,9 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key, a
-key of the second or third opinion, or a key of the extractor is set, a change
-of any judge's URL or model waits for a daemon restart. That model must
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that or any
+other provider key is set, a change of a judge's settings waits for a daemon
+restart. That model must
 answer with JSON only: a reply with text around its JSON is refused, in
 every mode, and the rows stay pending (see
 [Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).
@@ -1870,7 +1874,7 @@ Step C drains. It carries:
   opinion that fails counts for its judge, and `last_error` says which. A
   sweep without an error clears it, and so does a daemon restart. A saved
   change of an Extractor, Dream or Deep dream setting starts the count again
-  at the next sweep, and while dreaming is switched off it is empty, because
+  at the next sweep once the change counts, and while dreaming is switched off it is empty, because
   no judge runs;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
