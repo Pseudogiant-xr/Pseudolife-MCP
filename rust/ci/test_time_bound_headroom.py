@@ -16,7 +16,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 SLOWEST = {
     "rust.yml rust (batch, push, nightly)": (72.0, 45052267402),
     "rust.yml rust (ordinary pull request)": (90.5, 45106587399),
-    "ci.yml test-lite-windows": (36.4, 45747873168),
+    "ci.yml test-lite-windows half": (18.1, 51949119198),
     "parity_scope.py cli job_timeout": (31.3, 43476090949),
 }
 
@@ -35,7 +35,7 @@ def bounds() -> dict[str, int]:
     return {
         "rust.yml rust (batch, push, nightly)": int(found.group(3)),
         "rust.yml rust (ordinary pull request)": int(found.group(1)),
-        "ci.yml test-lite-windows": int(ci["jobs"]["test-lite-windows-half"]["timeout-minutes"]),
+        "ci.yml test-lite-windows half": int(ci["jobs"]["test-lite-windows-half"]["timeout-minutes"]),
         "parity_scope.py cli job_timeout": int(cli.group(1)),
     }
 

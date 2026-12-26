@@ -7,7 +7,7 @@ log for the cancelled job: nothing said which test hung or where.
 test item (setup + call + teardown) outlives it. The dump is diagnostic
 only: the test keeps running and can still pass. It works from inside
 xdist workers too (checked 2026-09-25 with ``-n 2 --dist loadfile``).
-``ops/ci_tests.sh`` ends pytest at 50 minutes with SIGABRT inside the step,
+``ops/ci_tests.sh`` ends pytest at its own bound with SIGABRT inside the step,
 so a hang fails the step (keeping its log) instead of being cancelled with
 the job, and every pytest process dumps its stacks as it dies (checked
 2026-09-25 on Linux: ``timeout`` exits 124 after the dump). Neither helps
@@ -80,10 +80,11 @@ def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():
     assert _CI_SETUP_ALLOWANCE_S + bound + grace <= min(jobs)
 
 
-# The slowest legitimate pytest run in the `test` job, 2 xdist workers on a
-# 4-CPU ubuntu-latest runner: 30:35, the slowest of three batch runs on
-# 2026-11-24/25 (jobs 138165166960, 139459508063, 139591914723).
-_SLOWEST_RUN_S = 30 * 60 + 35
+# The slowest legitimate pytest run of a half of the suite, 2 xdist workers on
+# a 4-CPU ubuntu-latest runner: half 1 is as long as test_integrate_script.py,
+# which took 15.6 min in the slowest of seven batch runs of 24 to 26 December
+# 2026 (run 51813211767).
+_SLOWEST_RUN_S = 15 * 60 + 36
 
 
 def test_the_bound_clears_the_slowest_run_with_headroom():
