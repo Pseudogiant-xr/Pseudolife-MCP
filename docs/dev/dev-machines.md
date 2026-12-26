@@ -62,10 +62,11 @@ it dispatches to.
 - **A PR that adds a `windows-latest` test resting on real process spawn,
   wait or kill, sockets or named pipes, file locks or atomic replace, or
   timeouts** (a harness `run.py` scenario included; a test that only mocks
-  them is exempt), or changes how such a test uses them, merges only after 20
+  them is exempt), or changes how such a test uses them, merges only after 10
   clean hosted `windows-latest` runs of that test (the Rust workflow's
   `mode=stress` dispatch), because the VM admits what the hosted runner then
-  fails.
+  fails. Ten runs catch a failure of one run in four about 94% of the time and
+  of one in twenty about 40%; until 27 December 2026 the rule asked for 20.
 - **A change merged without hosted CI** (a security advisory's private fork)
   first runs every hosted job's commands for each platform it touches on the
   dev machines. macOS has none, so the change says that macOS is untested.

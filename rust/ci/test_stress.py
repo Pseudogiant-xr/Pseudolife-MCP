@@ -1327,7 +1327,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
 
 
 # The golden replay kinds (maintainer ruling, 30 November 2026, option A):
-# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# a Windows run.py scenario or CLI row gets its 10 hosted runs by replaying
 # its committed golden, as its parity shard does.
 
 

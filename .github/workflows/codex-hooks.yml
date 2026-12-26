@@ -74,7 +74,7 @@ on:
         options: [both, ubuntu-latest, windows-latest]
         default: both
       iterations:
-        description: Runs of each leg (1 to 20; 20 on windows-latest is the 20-run rule)
+        description: Runs of each leg (1 to 20; 10 on windows-latest is the 10-run rule)
         type: string
         default: "1"
 

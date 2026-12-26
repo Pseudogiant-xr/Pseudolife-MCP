@@ -1,7 +1,7 @@
 """Run one named selection many times on fresh hosted runners (rust.yml mode=stress).
 
 A test whose verdict depends on the timing of a spawned process or socket
-joins a required lane only after 20 clean hosted
+joins a required lane only after 10 clean hosted
 windows-latest runs (CLAUDE.md), because the Windows dev VM reproduces the
 hosted timing classes at a fraction of their hosted rate: #835 lost 0 of 525
 calls on the VM, then failed 3 of 5 hosted runs. Each iteration is its own

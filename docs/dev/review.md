@@ -67,13 +67,12 @@ the confirmed blockers together and run the tests.
 what a security, merge or release gate accepts, and any command or
 instruction that somebody will follow.
 
-- **After round one**, one fresh reviewer checks the code and test changes
-  since the reviewed head and the behaviour they can affect. A fix of wording
-  alone needs no round: the owner checks each claim against its source and
-  runs the affected tests.
-- **After round two, a third round needs a behaviour change.** When the fixes
-  touch only tests, comments, wording or evidence, the owner checks them,
-  watches a changed test fail, and the reviews end.
+- **Another round needs a behaviour change.** When a round's fixes change
+  behaviour, one fresh reviewer checks the code and test changes since the
+  reviewed head and the behaviour they can affect.
+- **When the fixes touch only tests, comments, wording or evidence, the reviews
+  end.** The owner checks each claim against its source, watches a changed test
+  fail and runs the affected tests.
 - **What fails review twice comes out.** When a second round faults the same
   part again, remove it or replace it with something simpler. Patching it
   again needs a reason, written in the PR, why the change cannot do without
@@ -93,7 +92,9 @@ Why the round rules have this shape: in the 60 pull requests merged up to
 26 December 2026, 27 of 53 first rounds and 20 of 48 second rounds found a
 behaviour fault. Of 51 later rounds, one or two found a new fault in the
 original change, 17 or 18 found one in an earlier round's fix, and the others
-found only tests, wording or evidence, or nothing.
+found only tests, wording or evidence, or nothing. In the ten pull requests
+whose first round led only to test, wording or evidence fixes, the second found
+no product fault.
 
 ## Decisions and record
 

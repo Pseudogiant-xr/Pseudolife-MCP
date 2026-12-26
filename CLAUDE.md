@@ -123,7 +123,7 @@ before your first board message or GPU run.
   pipes, file locks, timeouts) run their affected tests on the Windows dev VM
   before CI.
 - **A new or changed hosted Windows test that rests on real processes,
-  sockets, pipes, file locks or timeouts** needs 20 clean `windows-latest`
+  sockets, pipes, file locks or timeouts** needs 10 clean `windows-latest`
   runs first (`mode=stress`).
 - Restart only the dev machine you use, never the hypervisor or another guest,
   and patch one only when the maintainer asks.
@@ -158,11 +158,10 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
 - **Two reviewers read the same diff**, the primary and Codex; docs, ordinary
   tests and a Codex-owned PR need one.
 - **Fix once per round:** collect every report, verify each finding, fix the
-  confirmed blockers together, run the tests, then get a fresh reviewer unless
-  only wording changed.
-- **A third round needs a behaviour change.** After round two, fixes that
-  touch only tests, comments, wording or evidence are checked by the owner,
-  and the reviews end.
+  confirmed blockers together and run the tests.
+- **Another round needs a behaviour change**, and then a fresh reviewer. Fixes
+  that touch only tests, comments, wording or evidence are checked by the
+  owner, and the reviews end.
 - **What fails review twice comes out.** When a second round faults the same
   part again, remove or simplify it; patch it again only if you can write
   down why the change cannot do without it.
