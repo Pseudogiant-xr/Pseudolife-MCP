@@ -215,14 +215,23 @@ pub(crate) fn exact_duplicate_pairs(
     pairs
 }
 
+/// A pair for the review queue, `(from_id, into_id)`, and why it is there.
+pub(crate) type Unsure = ((i64, i64), &'static str);
+
 /// What the pairs of [`exact_duplicate_pairs`] are, in their order.
 pub(crate) struct Duplicates {
     /// One name in two spellings: folded without a verdict.
     pub same: Vec<(i64, i64)>,
-    /// The rest, for the review queue, each with why it is there.
-    pub unsure: Vec<((i64, i64), &'static str)>,
+    /// The rest, for the review queue ([`limit_unsure`] says which a pass
+    /// files).
+    pub unsure: Vec<Unsure>,
 }
 
+/// How many new pairs of one set of words a pass files. Names whose only
+/// ASCII word is a year or a product pair up with each other, so `n` of them
+/// make `n(n-1)/2` pairs. Six names fit whole; the limit is per set, so one
+/// large set holds up no other, and the rest of it waits for later passes.
+pub(crate) const SAME_WORDS_PER_PASS: usize = 20;
 /// How the reason of each such pair begins. The merge judge does not accept
 /// them on its own (`judge.rs` `merge_accept_refusal`).
 pub(crate) const SAME_WORDS: &str = "same-words";
@@ -255,35 +264,52 @@ pub(crate) enum Apart {
 /// spelling of a name folds while any two of them are told apart, since
 /// folding both into a third would join them; those pairs are unsure. A pair
 /// of different names that filing refuses for every filer (`merge_veto`, a
-/// variant conflict: `1.2` and `2.1`) is in neither list.
+/// variant conflict: `1.2` and `2.1`) is in neither list. `held_names` are the
+/// names, as `same_name::signs` has them, two spellings of which a verdict on
+/// record tells apart: it holds when an entity it was given on is gone.
 pub(crate) fn split_duplicates(
     entities: &[Entity],
     pairs: Vec<(i64, i64)>,
+    held_names: &HashSet<String>,
     told_apart: impl Fn(i64, i64) -> Apart,
 ) -> Duplicates {
-    let paired: HashSet<i64> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
     let keys: HashMap<i64, String> = entities
         .iter()
-        .filter(|e| paired.contains(&e.id))
         .map(|e| (e.id, crate::same_name::key(&e.display)))
         .collect();
-    let judged: Vec<((i64, i64), Apart)> = pairs
-        .into_iter()
-        .map(|p| (p, told_apart(p.0, p.1)))
-        .collect();
-    let held: HashSet<&String> = judged
+    // Every spelling of each name a pair could fold, not the pairs alone:
+    // two spellings need not share their ASCII words (a composed and a
+    // decomposed letter leave different ones).
+    let mut spellings: HashMap<&String, Vec<&Entity>> = pairs
         .iter()
-        .filter(|((a, b), apart)| {
-            matches!(apart, Apart::FormerName | Apart::Pair) && keys[a] == keys[b]
+        .filter(|(a, b)| keys[a] == keys[b])
+        .map(|(a, _)| (&keys[a], Vec::new()))
+        .collect();
+    for e in entities {
+        if let Some(own) = spellings.get_mut(&keys[&e.id]) {
+            own.push(e);
+        }
+    }
+    let held: HashSet<&String> = spellings
+        .into_iter()
+        .filter(|(_, own)| {
+            own.iter().enumerate().any(|(n, a)| {
+                // Verdicts are on canonical names.
+                held_names.contains(&crate::same_name::signs(&a.canonical))
+                    || own[n + 1..]
+                        .iter()
+                        .any(|b| matches!(told_apart(a.id, b.id), Apart::FormerName | Apart::Pair))
+            })
         })
-        .map(|((a, _), _)| &keys[a])
+        .map(|(key, _)| key)
         .collect();
     let disp: HashMap<i64, &str> = entities
         .iter()
         .map(|e| (e.id, e.display.as_str()))
         .collect();
     let (mut same, mut unsure) = (Vec::new(), Vec::new());
-    for &((a, b), apart) in &judged {
+    for (a, b) in pairs {
+        let apart = told_apart(a, b);
         if apart == Apart::Pair {
             continue;
         }
@@ -300,6 +326,37 @@ pub(crate) fn split_duplicates(
         }
     }
     Duplicates { same, unsure }
+}
+
+/// The `unsure` pairs of a pass, then those that wait for a later one. A pass
+/// has the pairs with a proposal (`filed`) and, of each set of words, up to
+/// [`SAME_WORDS_PER_PASS`] new ones, two spellings of one name first. What a
+/// pass files is `filed` in the next, so each pair has its turn.
+pub(crate) fn limit_unsure(
+    entities: &[Entity],
+    mut unsure: Vec<Unsure>,
+    filed: impl Fn(i64, i64) -> bool,
+) -> (Vec<Unsure>, Vec<(i64, i64)>) {
+    let disp: HashMap<i64, &str> = entities
+        .iter()
+        .map(|e| (e.id, e.display.as_str()))
+        .collect();
+    unsure.sort_by_key(|&(_, reason)| reason == DIFFERENT_NAMES);
+    let mut new: HashMap<BTreeSet<String>, usize> = HashMap::new();
+    let mut waiting = Vec::new();
+    unsure.retain(|&((a, b), _)| {
+        if filed(a, b) {
+            return true;
+        }
+        // Both names have the same words.
+        let n = new.entry(full_token_set(disp[&a])).or_default();
+        *n += 1;
+        if *n > SAME_WORDS_PER_PASS {
+            waiting.push((a, b));
+        }
+        *n <= SAME_WORDS_PER_PASS
+    });
+    (unsure, waiting)
 }
 
 // ── numpy / CPython numerics ─────────────────────────────────────────────

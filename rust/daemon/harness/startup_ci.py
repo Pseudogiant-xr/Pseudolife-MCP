@@ -201,6 +201,10 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::names::an_entity_just_merged_into_is_not_deleted_as_junk",
     "dream::judge::merge_queue_tests::names::a_name_a_third_entity_answers_to_is_queued",
     "dream::judge::merge_queue_tests::names::a_junk_delete_counts_links_and_facts_again",
+    "dream::judge::merge_queue_tests::names::a_name_told_apart_holds_the_spellings_that_share_no_words",
+    "dream::judge::merge_queue_tests::names::many_names_with_the_same_words_are_queued_over_several_passes",
+    "dream::judge::merge_queue_tests::names::the_orphan_sweep_leaves_an_entity_whose_pairs_wait",
+    "dream::judge::merge_queue_tests::names::the_junk_judge_leaves_an_entity_with_an_alias",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",

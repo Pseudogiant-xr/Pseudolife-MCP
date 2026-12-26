@@ -448,6 +448,61 @@ fn variant_boundaries_take_dotted_and_dotless_i() {
     }
 }
 
+/// A pass takes no more than its share of the new pairs of one set of words,
+/// two spellings of one name first; what has a proposal costs nothing, other
+/// words have their own share, and every pair has its turn.
+#[test]
+fn a_pass_takes_a_share_of_each_set_of_words() {
+    let named = |id: i64, display: &str| Entity {
+        id,
+        canonical: format!("e{id}"),
+        display: display.into(),
+    };
+    // Nine names with one word (36 pairs), then two with another.
+    let mut entities: Vec<Entity> = (0..7)
+        .map(|i| named(i, &format!("v {}", "+".repeat(i as usize))))
+        .collect();
+    entities.extend([named(7, "\u{e9} v"), named(8, "\"\u{e9} v\"")]);
+    entities.extend([named(20, "C"), named(21, "C++")]);
+    let held = split_duplicates(
+        &entities,
+        exact_duplicate_pairs(&entities, &BTreeMap::new()),
+        &HashSet::new(),
+        |a, b| {
+            if (a.min(b), a.max(b)) == (7, 8) {
+                Apart::FormerName
+            } else {
+                Apart::No
+            }
+        },
+    );
+    assert_eq!((held.same.len(), held.unsure.len()), (0, 37));
+    let all: HashSet<(i64, i64)> = held.unsure.iter().map(|&(p, _)| p).collect();
+
+    let mut filed: HashSet<(i64, i64)> = HashSet::new();
+    for (pass, share) in [("first", 21), ("second", 16), ("third", 0)] {
+        let has = |a: i64, b: i64| filed.contains(&(a, b));
+        let (listed, waiting) = limit_unsure(&entities, held.unsure.clone(), has);
+        assert_eq!(listed.len() + waiting.len(), all.len(), "{pass}");
+        let new: Vec<(i64, i64)> = listed
+            .iter()
+            .map(|&(p, _)| p)
+            .filter(|p| !filed.contains(p))
+            .collect();
+        assert_eq!(
+            (listed.len(), new.len()),
+            (filed.len() + share, share),
+            "{pass}"
+        );
+        if pass == "first" {
+            assert_eq!(new[0], (8, 7), "two spellings of one name come first");
+            assert!(new.contains(&(21, 20)), "other words are not held up");
+        }
+        filed.extend(new);
+    }
+    assert_eq!(filed, all);
+}
+
 /// Values from CPython 3.11's `_ID_KEYED_ENTITY.match`.
 #[test]
 fn id_keyed_matches_python() {
