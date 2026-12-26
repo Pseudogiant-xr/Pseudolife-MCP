@@ -2664,26 +2664,33 @@ def test_every_rust_cache_hashes_only_the_pinned_toolchain():
         assert keep["shell"] == "pwsh" and keep["run"] == steps_by_name("parity-checks")[TOOLCHAIN_STEP]["run"]
 
 
+# What both halves of the Rust checks install into the job's own Python, in
+# their shared setup. A package either half needs is added here and there.
+RUST_PYTHON = ["rust/ci/requirements-mcp.txt", "rust/ci/requirements-rust-checks.txt"]
+
+
 def test_both_rust_halves_have_the_same_python_before_repository_code_runs():
     """The one job these halves came from installed its packages once, for
     every later step. A half that installs its own share breaks steps that
     never say what they need: the early golden replay's environment inherits
     psutil, PyYAML and psycopg (review round 1), and the ignored-tests check
     needs pytest."""
-    installed = {}
+    fix = "install a new package in both halves' shared setup, and add it to RUST_PYTHON"
     for name in ("rust", "rust-lint"):
-        files = []
+        installed = []
         for step in workflow()["jobs"][name]["steps"]:
             script = step.get("run") or ""
-            own = re.findall(r"^python -m pip install --require-hashes --only-binary=:all: -r (\S+)$", script, re.M)
+            # Whatever the flags: every requirement file and package named.
+            own = [word for line in re.findall(r"^\s*python -m pip install (.*)$", script, re.M)
+                   for word in line.split() if not word.startswith("-")]
             if own:
-                assert "if" not in step and "continue-on-error" not in step, (name, step["name"])
-                files += own
+                assert "if" not in step and "continue-on-error" not in step, (
+                    f"{name}: {step['name']!r} installs {own} only sometimes; both halves need the same packages always")
+                installed += own
             elif re.search(r"^\s*(?:& )?(?:python|\$\S*[Pp]ython\S*) (?:-m (?:pytest|rust|ops)\b|\S+\.py\b|-m venv\b)", script, re.M):
-                assert len(files) == 2, (name, step["name"], "runs before the packages are installed")
-        installed[name] = files
-    assert installed["rust"] == installed["rust-lint"] == [
-        "rust/ci/requirements-mcp.txt", "rust/ci/requirements-rust-checks.txt"]
+                assert installed == RUST_PYTHON, (
+                    f"{name}: {step['name']!r} runs with {installed} installed, not {RUST_PYTHON}: {fix}")
+        assert installed == RUST_PYTHON, f"{name} installs {installed}, not {RUST_PYTHON}: {fix}"
 
 
 def test_a_job_installs_pytest_before_it_runs_pytest():
