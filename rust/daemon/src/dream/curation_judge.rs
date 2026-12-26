@@ -1190,9 +1190,9 @@ fn answer(pairs: &[(&str, Value)]) -> Map<String, Value> {
 /// `deep_dream_judge_curation()`: never fails into the sweep.
 pub(crate) async fn deep_dream_judge_curation(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let config = service.runtime_config();
     let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return answer(&[("judged", json!(0)), ("skipped", json!("judges_disabled"))]);
@@ -1204,7 +1204,7 @@ pub(crate) async fn deep_dream_judge_curation(
         return answer(&[("judged", json!(0)), ("skipped", json!("disabled"))]);
     }
     let mut reopened = 0i64;
-    match curation_tick(service, &config, stop, &mut reopened).await {
+    match curation_tick(service, config, stop, &mut reopened).await {
         Ok(out) => out,
         Err(e) if e == STOPPED => answer(&[("judged", json!(0)), ("skipped", json!("stopping"))]),
         Err(e) => {

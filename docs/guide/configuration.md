@@ -64,18 +64,21 @@ commands).
 - **Restart required while a key is set:** the settings that name an endpoint
   with a key, because the daemon reads its keys only when it starts. With a
   key for the extractor or its fallback, these are the Extractor group's
-  source, endpoint URLs, model names, mode, timeout and token budget; with a
-  key for a judge, that judge's URL and model. If the new address has another
-  key, or none, change the key before you restart; `docker restart` keeps a key
-  from the env file, so a key changed there needs the container recreated
-  ([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
-  under *Via env*). The model and the effort on the **Dreamer** card stay live.
+  source, endpoint URLs, model names, mode, timeout and token budget. The URLs
+  and models of the three judges wait as one group while a key is set for any
+  judge, for the extractor or for its fallback. If the new address has another
+  key, or none, change the key first, then recreate the container ([the
+  command](dreaming.md#upgrading-the-extractor--bigger-local-models) is under
+  *Via env*): one that is only started again keeps the key it was created with.
+  The model and the effort on the **Dreamer** card stay live, with one
+  exception: clearing the model waits too while no other setting names one.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,
   Recall, MCP payloads and the rest). It is saved at once and used from the
   next daemon start; until then the Console shows the saved value beside the
   running one, and how to restart this daemon: `docker restart
-  pseudolife-mcp-daemon` for the container, or stopping it and starting it
-  again the way it was started outside Docker.
+  pseudolife-mcp-daemon` for the container (or the command that recreates it,
+  while a setting of an endpoint with a key waits as well), or stopping it and
+  starting it again the way it was started outside Docker.
 
 A value edited in the file by hand always waits for a restart, also in the
 live groups.

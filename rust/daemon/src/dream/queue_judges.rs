@@ -553,9 +553,9 @@ fn zero(key: &str, v: Value) -> Map<String, Value> {
 /// answer's `error` field.
 pub(crate) async fn deep_dream_judge_junk(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let config = service.runtime_config();
     let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
@@ -564,7 +564,7 @@ pub(crate) async fn deep_dream_judge_junk(
         return zero("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => junk_tick(service, &config, &ready, stop).await,
+        Ok(ready) => junk_tick(service, config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1299,9 +1299,9 @@ fn second_distinct_from(first_served: Option<&str>, row: &Row, configured2: Opti
 /// answer's `error` field.
 pub(crate) async fn deep_dream_judge_links(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let config = service.runtime_config();
     let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
@@ -1310,7 +1310,7 @@ pub(crate) async fn deep_dream_judge_links(
         return zero("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => link_tick(&config, &ready, stop).await,
+        Ok(ready) => link_tick(config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {

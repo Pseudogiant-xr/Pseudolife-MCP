@@ -1486,9 +1486,9 @@ pub(crate) fn check_stop(stop: &watch::Receiver<bool>) -> Result<(), String> {
 /// initialization runs inside the judge's `try`, as Python's does.
 pub(crate) async fn deep_dream_judge(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let config = service.runtime_config();
     let cfg = &config.deep_dream;
     let one = |k: &str, v: Value| {
         let mut m = Map::new();
@@ -1503,7 +1503,7 @@ pub(crate) async fn deep_dream_judge(
         return one("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => judge_tick(service, &config, &ready, stop).await,
+        Ok(ready) => judge_tick(service, config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {

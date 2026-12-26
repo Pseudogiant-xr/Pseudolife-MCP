@@ -457,11 +457,11 @@ async fn observe(svc: &Arc<Service>, seen: Seen) -> Value {
             // A judge that runs meets the missing bank instead.
             let skipped = |m: Map<String, Value>| m.get("skipped").cloned();
             json!([
-                skipped(judge::deep_dream_judge(svc, &stop).await),
-                skipped(queue_judges::deep_dream_judge_links(svc, &stop).await),
-                skipped(queue_judges::deep_dream_judge_junk(svc, &stop).await),
-                skipped(curation_judge::deep_dream_judge_curation(svc, &stop).await),
-                skipped(candidates::deep_dream_judge_candidates(svc, &stop).await),
+                skipped(judge::deep_dream_judge(svc, &config, &stop).await),
+                skipped(queue_judges::deep_dream_judge_links(svc, &config, &stop).await),
+                skipped(queue_judges::deep_dream_judge_junk(svc, &config, &stop).await),
+                skipped(curation_judge::deep_dream_judge_curation(svc, &config, &stop).await),
+                skipped(candidates::deep_dream_judge_candidates(svc, &config, &stop).await),
             ])
         }
         Seen::Sweep => json!(crate::background::sweep_interval(&config).map(|d| d.as_secs_f64())),
@@ -947,17 +947,25 @@ fn the_settings_of_an_endpoint_with_a_key_wait_together() {
         "memory.dream.fallback_base_url",
         "memory.dream.fallback_model",
     ];
-    let judge = |n: &str| ["url", "model"].map(|w| format!("memory.deep_dream.judge{n}_{w}"));
-    let dream = DREAM.map(String::from);
-    let (first, second, third) = (judge(""), judge("_second"), judge("_third"));
-    let cases: [(&str, &str, &[String]); 9] = [
-        ("PSEUDOLIFE_DREAM_API_KEY", "", &dream),
-        ("PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "", &dream),
-        ("", "memory: {dream: {extractor_api_key: k}}\n", &dream),
-        ("", "memory: {dream: {fallback_api_key: k}}\n", &dream),
-        ("PSEUDOLIFE_JUDGE_API_KEY", "", &first),
-        ("PSEUDOLIFE_JUDGE_SECOND_API_KEY", "", &second),
-        ("PSEUDOLIFE_JUDGE_THIRD_API_KEY", "", &third),
+    // One group: a judge without a URL of its own is asked at the first
+    // judge's or the extractor's.
+    const JUDGES: [&str; 6] = [
+        "memory.deep_dream.judge_url",
+        "memory.deep_dream.judge_model",
+        "memory.deep_dream.judge_second_url",
+        "memory.deep_dream.judge_second_model",
+        "memory.deep_dream.judge_third_url",
+        "memory.deep_dream.judge_third_model",
+    ];
+    let all = [&DREAM[..], &JUDGES[..]].concat();
+    let cases: [(&str, &str, &[&str]); 9] = [
+        ("PSEUDOLIFE_DREAM_API_KEY", "", &all),
+        ("PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "", &all),
+        ("", "memory: {dream: {extractor_api_key: k}}\n", &all),
+        ("", "memory: {dream: {fallback_api_key: k}}\n", &all),
+        ("PSEUDOLIFE_JUDGE_API_KEY", "", &JUDGES),
+        ("PSEUDOLIFE_JUDGE_SECOND_API_KEY", "", &JUDGES),
+        ("PSEUDOLIFE_JUDGE_THIRD_API_KEY", "", &JUDGES),
         ("", "memory: {dream: {extractor_api_key: ''}}\n", &[]),
         ("", "", &[]),
     ];
@@ -996,6 +1004,155 @@ fn the_settings_of_an_endpoint_with_a_key_wait_together() {
                 assert_eq!(shown(path).get("saved"), None, "{label}: {path}");
             }
         }
-        assert_eq!(waited, waiting.iter().cloned().collect(), "{label}");
+        let waiting: BTreeSet<String> = waiting.iter().map(|p| (*p).to_string()).collect();
+        assert_eq!(waited, waiting, "{label}");
+    }
+}
+
+/// Another provider in one save: new address, new model name, and the Dreamer
+/// card, the only one that names a model, cleared. Address and name wait for
+/// the restart; if the clearing counted at once, dreams would have no
+/// extractor until then and acknowledge memories without facts. So it waits
+/// too, wherever nothing else would serve; elsewhere it stays live.
+#[tokio::test]
+async fn clearing_the_card_model_waits_where_nothing_else_names_one() {
+    use crate::dream::extractor::{Extractor, build_extractor_with_fallback_using};
+    const CARD: &str = "memory.dream.extractor_model_override";
+    const URL: &str = "memory.dream.extractor_base_url";
+    const MODEL: &str = "memory.dream.extractor_model";
+    const KEY: (&str, &str) = ("PSEUDOLIFE_DREAM_API_KEY", "k");
+    const FALLBACK: &str = "fallback_base_url: 'http://127.0.0.1:9/f/v1', fallback_model: f";
+    let named = "extractor_source: config, extractor_base_url: 'http://127.0.0.1:9/v1'";
+    // The environment, the endpoint settings, and whether the clearing waits.
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], String, bool);
+    let cases: [Case; 12] = [
+        ("key in the environment", &[KEY], named.into(), true),
+        (
+            "key in the file",
+            &[],
+            format!("{named}, extractor_api_key: k"),
+            true,
+        ),
+        (
+            "the fallback's key",
+            &[("PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "k")],
+            named.into(),
+            true,
+        ),
+        (
+            "half a fallback",
+            &[KEY],
+            format!("{named}, fallback_base_url: 'http://127.0.0.1:9/f/v1'"),
+            true,
+        ),
+        (
+            "a fallback that mode primary never asks",
+            &[KEY],
+            format!("{named}, extractor_mode: primary, {FALLBACK}"),
+            true,
+        ),
+        (
+            "the environment's address without a model",
+            &[KEY, ("PSEUDOLIFE_DREAM_BASE_URL", "http://127.0.0.1:9/v1")],
+            "extractor_source: env".into(),
+            true,
+        ),
+        (
+            "the environment's model",
+            &[
+                KEY,
+                ("PSEUDOLIFE_DREAM_BASE_URL", "http://127.0.0.1:9/v1"),
+                ("PSEUDOLIFE_DREAM_MODEL", "m"),
+            ],
+            "extractor_source: env".into(),
+            false,
+        ),
+        (
+            "a model in the endpoint settings",
+            &[KEY],
+            format!("{named}, extractor_model: m"),
+            false,
+        ),
+        (
+            "a fallback in mode auto",
+            &[KEY],
+            format!("{named}, {FALLBACK}"),
+            false,
+        ),
+        (
+            "mode fallback",
+            &[KEY],
+            format!("{named}, extractor_mode: fallback, {FALLBACK}"),
+            false,
+        ),
+        (
+            "no address either",
+            &[KEY],
+            "extractor_source: config".into(),
+            false,
+        ),
+        ("no key", &[], named.into(), false),
+    ];
+    let away = |card: Value| [(URL, json!("http://127.0.0.1:9/new/v1")), (MODEL, json!("n")), (CARD, card)];
+    for (n, (label, vars, yaml, waits)) in cases.into_iter().enumerate() {
+        let env = |name: &str| {
+            let var = vars.iter().find(|(k, _)| *k == name);
+            var.map(|(_, v)| (*v).to_string())
+        };
+        let object = |pairs: &[(&str, Value)]| -> Value {
+            let pairs = pairs.iter().map(|(k, v)| ((*k).to_string(), v.clone()));
+            Value::Object(pairs.collect())
+        };
+        let mut backwards = away(Value::Null);
+        backwards.reverse();
+        // In one save, in either order, or the endpoint first and then the
+        // card, as the page advises; or the card alone.
+        let ways: [Vec<Value>; 4] = [
+            vec![object(&away(Value::Null))],
+            vec![object(&backwards)],
+            vec![object(&away(Value::Null)[..2]), json!({CARD: null})],
+            vec![json!({CARD: ""})],
+        ];
+        for (way, saves) in ways.into_iter().enumerate() {
+            let said = format!("{label}, way {way}");
+            let yaml = format!("memory: {{dream: {{{yaml}, extractor_model_override: m}}}}\n");
+            let d = daemon(&format!("card-{n}-{way}"), &yaml);
+            let write = |patch: &Value| super::write_config(&d.svc, &env, patch).unwrap();
+            let shown = || -> Value {
+                let page = super::read_config(&d.svc.runtime_config(), &env, &d.dir);
+                let groups = page["groups"].as_array().unwrap();
+                let mut all = groups.iter().flat_map(|g| g["knobs"].as_array().unwrap());
+                all.find(|k| k["path"] == CARD).unwrap().clone()
+            };
+            let card = || d.svc.runtime_config().dream.extractor_model_override.clone();
+            let nothing = |x: &Extractor| x.as_compat().is_none();
+            assert_eq!(shown().get("clear_waits").is_some(), waits, "{said}: before");
+            assert_eq!(shown()["restart"], false, "{said}: another model is live");
+            let mut answer = Value::Null;
+            for save in &saves {
+                answer = write(save);
+            }
+            let held = answer["restart_required"].as_array().unwrap();
+            assert_eq!(held.contains(&json!(CARD)), waits, "{said}: {answer}");
+            assert_eq!(card().is_some(), waits, "{said}");
+            if waits {
+                let config = d.svc.runtime_config();
+                let built = build_extractor_with_fallback_using(&config.dream, &env, 0.0).await;
+                assert!(!nothing(&built.unwrap().0), "{said}: no extractor");
+                assert_eq!(shown().get("saved"), Some(&Value::Null), "{said}");
+                // Taken back, it waits for nothing.
+                assert_eq!(write(&json!({CARD: "m"}))["restart_required"], json!([]), "{said}");
+                assert_eq!(shown().get("saved"), None, "{said}: taken back");
+                assert_eq!(write(&json!({CARD: null}))["applied"], json!([]), "{said}");
+            } else {
+                assert_eq!(shown().get("saved"), None, "{said}");
+            }
+            // After the restart the clearing counts, with what was saved beside it.
+            assert_eq!(loaded(&d.dir).dream.extractor_model_override, None, "{said}");
+            // Another model counts at once, also over a clearing that waits.
+            assert_eq!(write(&json!({CARD: "other"}))["applied"], json!([CARD]), "{said}");
+            assert_eq!(card().as_deref(), Some("other"), "{said}");
+            assert_eq!(shown().get("saved"), None, "{said}: another");
+        }
     }
 }

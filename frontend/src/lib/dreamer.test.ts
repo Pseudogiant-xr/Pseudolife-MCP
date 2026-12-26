@@ -4,6 +4,7 @@ import type { Health } from "./api/types";
 import {
   chosen,
   clearedModelNote,
+  clearWarning,
   customEffort,
   customModel,
   DREAMER_EFFORTS,
@@ -114,34 +115,34 @@ describe("dreamer card facts", () => {
     for (const g of [groups("config", "small"), groups("env", null), groups("config", null, null)]) expect(clearedModelNote(g)).toBe("");
 
     const cleared = { applied: [OVERRIDE_PATH], restart_required: [] };
-    const said = pickMessage("model", null, cleared, status({ extractor_source: "config" }), null, note);
+    const said = pickMessage("model", null, cleared, status({ extractor_source: "config" }), null, [], undefined, note);
     expect(said).toEqual({ text: `Dreamer model cleared. ${note}`, tone: "warn" });
-    expect(pickMessage("model", "m2", cleared, status({ extractor_source: "config" }), null, note).text).toMatch(/name m2\.$/);
-    expect(pickMessage("model", null, cleared, status({ extractor_source: "config" }), null).text).toMatch(/the model of the endpoint settings\.$/);
-    expect(pickMessage("model", null, cleared, status({ extractor_source: "env" }), null).text).toMatch(/If those name no model, dreams extract no facts/);
+    expect(pickMessage("model", "m2", cleared, status({ extractor_source: "config" }), null, [], undefined, note).text).toMatch(/name m2\.$/);
+    expect(pickMessage("model", null, cleared, status({ extractor_source: "config" }), null, []).text).toMatch(/the model of the endpoint settings\.$/);
+    expect(pickMessage("model", null, cleared, status({ extractor_source: "env" }), null, []).text).toMatch(/If those name no model, dreams extract no facts/);
   });
 
   it("says from when a pick counts only when the daemon took it over", () => {
     const applied = (path: string) => ({ applied: [path], restart_required: [] });
-    const model = pickMessage("model", "claude-opus-5", applied(OVERRIDE_PATH), status(), null);
+    const model = pickMessage("model", "claude-opus-5", applied(OVERRIDE_PATH), status(), null, []);
     expect(model).toEqual({
       text: "Dreamer model saved: from the next dream on, requests to the primary endpoint name claude-opus-5.",
       tone: "ok",
     });
-    expect(pickMessage("model", null, applied(OVERRIDE_PATH), status(), null).text).toMatch(
+    expect(pickMessage("model", null, applied(OVERRIDE_PATH), status(), null, []).text).toMatch(
       /next dream on, requests to the primary endpoint name the model of the endpoint settings/,
     );
-    expect(pickMessage("effort", "low", applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, requests to the primary endpoint ask for low effort/);
-    expect(pickMessage("effort", null, applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, requests to the primary endpoint name no effort/);
+    expect(pickMessage("effort", "low", applied(EFFORT_PATH), status(), null, []).text).toMatch(/next dream on, requests to the primary endpoint ask for low effort/);
+    expect(pickMessage("effort", null, applied(EFFORT_PATH), status(), null, []).text).toMatch(/next dream on, requests to the primary endpoint name no effort/);
   });
 
   it("names the restart and its command, and promises no dream, when the answer has the path in restart_required", () => {
     const waits = (path: string) => ({ applied: [], restart_required: [path] });
     const cases = [
-      pickMessage("model", "claude-opus-5-6", waits(OVERRIDE_PATH), status(), container),
-      pickMessage("model", null, waits(OVERRIDE_PATH), status(), container),
-      pickMessage("effort", "high", waits(EFFORT_PATH), status(), container),
-      pickMessage("effort", null, waits(EFFORT_PATH), status(), container),
+      pickMessage("model", "claude-opus-5-6", waits(OVERRIDE_PATH), status(), container, []),
+      pickMessage("model", null, waits(OVERRIDE_PATH), status(), container, []),
+      pickMessage("effort", "high", waits(EFFORT_PATH), status(), container, []),
+      pickMessage("effort", null, waits(EFFORT_PATH), status(), container, []),
     ];
     for (const m of cases) {
       expect(m.tone).toBe("warn");
@@ -153,7 +154,7 @@ describe("dreamer card facts", () => {
   });
 
   it("promises nothing when the answer names the path in neither list", () => {
-    expect(pickMessage("model", "claude-opus-5", {}, status(), container)).toEqual({
+    expect(pickMessage("model", "claude-opus-5", {}, status(), container, [])).toEqual({
       text: "Dreamer model saved to config.yaml.",
       tone: "ok",
     });
@@ -161,15 +162,45 @@ describe("dreamer card facts", () => {
 
   it("never says which endpoint or model will serve: the primary may be down, or answer with another model", () => {
     for (const value of ["claude-opus-5", null]) {
-      const { text } = pickMessage("model", value, { applied: [OVERRIDE_PATH] }, status({ primary_healthy: false }), null);
+      const { text } = pickMessage("model", value, { applied: [OVERRIDE_PATH] }, status({ primary_healthy: false }), null, []);
       expect(text).not.toMatch(/extracts with|serves|is asked/);
     }
   });
 
   it("says that the fallback runs the dreams while the mode is fallback", () => {
-    const m = pickMessage("model", "claude-opus-5", { applied: [OVERRIDE_PATH] }, status({ extractor_mode: "fallback" }), null);
+    const m = pickMessage("model", "claude-opus-5", { applied: [OVERRIDE_PATH] }, status({ extractor_mode: "fallback" }), null, []);
     expect(m.text).toMatch(/dreams run on the fallback/);
     expect(m.text).not.toMatch(/from the next dream on/);
+  });
+});
+
+describe("clearing the model while it is the only one named and a key is set", () => {
+  const s = status({ model_override: "m", extractor_source: "config" });
+  const knob = (extra: Partial<Knob> = {}): Knob => ({
+    path: OVERRIDE_PATH, type: "string", restart: false, clear_waits: true, value: "m", ...extra,
+  });
+  const waits = { applied: [], restart_required: [OVERRIDE_PATH] };
+
+  it("is said to wait before the click, and another model to count at once", () => {
+    expect(clearWarning(s, knob(), "")).toMatch(/^"Default" waits for a daemon restart, .* Another model counts from the next dream\.$/);
+    expect(clearWarning(s, knob(), "no extractor")).toMatch(/waits for a daemon restart\. The endpoint settings name no model, .* after the restart: fill in/);
+    expect(clearWarning(s, knob({ clear_waits: undefined }), "no extractor")).toMatch(/"Default" leaves dreams without an extractor/);
+    expect(clearWarning(s, knob({ clear_waits: undefined }), "")).toBe("");
+    expect(clearWarning(s, knob({ saved: null }), "")).toBe("");
+    expect(pickTiming([knob()])).toMatch(/counts from the next dream/);
+  });
+
+  it("names the one step for what waits, before and after a refresh", () => {
+    const step = /recreate the daemon's container/;
+    const said = pickMessage("model", null, waits, s, container, [], knob());
+    expect(said.text).toMatch(/waits for a daemon restart, and the daemon keeps the current one/);
+    expect(said.text).toMatch(step);
+    expect(said.text).not.toMatch(/docker restart/);
+    expect(pickMessage("model", null, waits, s, container, [], knob(), "none").text).toMatch(/fill in the model in the Extractor group before it/);
+    expect(pickMessage("model", null, waits, status({ extractor_source: "env" }), container, [], knob()).text).toMatch(/If those name no model/);
+    const line = waitingPick("model", s, knob({ saved: null }), container, []);
+    expect(line).toMatch(step);
+    expect(line).not.toMatch(/docker restart/);
   });
 });
 
@@ -189,16 +220,16 @@ describe("a pick that waits for a daemon restart", () => {
     expect(chosen("model", running, waiting)).toBe("claude-opus-5-6");
     expect(chosen("model", running, knob())).toBe("claude-opus-5");
     expect(chosen("model", running, undefined)).toBe("claude-opus-5");
-    expect(waitingPick("model", running, waiting, container)).toBe(
+    expect(waitingPick("model", running, waiting, container, [])).toBe(
       "Saved: claude-opus-5-6. It waits for a daemon restart; until then the daemon runs with claude-opus-5. " +
         "On the daemon's host, run `docker restart pseudolife-mcp-daemon`.",
     );
-    expect(waitingPick("model", running, knob(), container)).toBe("");
-    expect(waitingPick("model", running, undefined, container)).toBe("");
+    expect(waitingPick("model", running, knob(), container, [])).toBe("");
+    expect(waitingPick("model", running, undefined, container, [])).toBe("");
   });
 
   it("can be a cleared override", () => {
-    const line = waitingPick("model", running, knob({ saved: null }), container);
+    const line = waitingPick("model", running, knob({ saved: null }), container, []);
     expect(line).toMatch(/^Saved: no override \(the model of the endpoint settings\)\. /);
     expect(chosen("model", running, knob({ saved: null }))).toBeNull();
   });

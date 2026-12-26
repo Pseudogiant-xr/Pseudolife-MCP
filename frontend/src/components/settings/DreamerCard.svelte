@@ -11,6 +11,7 @@
   import { configApi, type DreamerStatus, type Knob } from "../../lib/api/config";
   import {
     chosen,
+    clearWarning,
     customEffort,
     customModel,
     DREAMER_EFFORTS,
@@ -34,6 +35,7 @@
     modelKnob,
     effortKnob,
     clearNote = "",
+    waiting,
     blocked,
     onsaved,
   }: {
@@ -43,6 +45,8 @@
     effortKnob?: Knob;
     /** What "Default" would leave dreams without (`clearedModelNote`). */
     clearNote?: string;
+    /** Every setting that waits for a restart, on the card or not. */
+    waiting: Knob[];
     /** The knob editor has unsaved edits. */
     blocked: boolean;
     onsaved: () => void;
@@ -54,9 +58,9 @@
   const effort = $derived(chosen("effort", status, effortKnob));
   const extraEffort = $derived(customEffort(effort));
   const timing = $derived(pickTiming([modelKnob, effortKnob]));
-  const modelWaits = $derived(waitingPick("model", status, modelKnob, health));
-  const effortWaits = $derived(waitingPick("effort", status, effortKnob, health));
-  const clearWarning = $derived(model && clearNote ? 'The endpoint settings name no model, so "Default" leaves dreams without an extractor. Fill in the model in the Extractor group first.' : "");
+  const modelWaits = $derived(waitingPick("model", status, modelKnob, health, waiting));
+  const effortWaits = $derived(waitingPick("effort", status, effortKnob, health, waiting));
+  const clearing = $derived(clearWarning(status, modelKnob, clearNote));
   const primary = $derived(primaryModel(status));
   const answering = $derived(primaryHealth(status));
   const last = $derived(status.last_dream_extractor ?? null);
@@ -78,7 +82,8 @@
       toast("Save or discard the pending edits below first.", "warn");
       return;
     }
-    const patch = pickPatch(kind, value, status, kind === "model" ? modelKnob : effortKnob);
+    const knob = kind === "model" ? modelKnob : effortKnob;
+    const patch = pickPatch(kind, value, status, knob);
     if (!patch) return;
     busy = kind;
     try {
@@ -89,7 +94,7 @@
         return;
       }
       // The daemon's answer decides what the page may promise.
-      const said = pickMessage(kind, value, r, status, health, clearNote);
+      const said = pickMessage(kind, value, r, status, health, waiting, knob, clearNote);
       toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       onsaved();
     } catch (e) {
@@ -181,7 +186,7 @@
         aria-pressed={model === null}
         title="Clear the override: requests name the model of the endpoint settings"
         aria-disabled={busy !== null}
-        aria-describedby={clearWarning ? "dreamer-model-clear" : undefined}
+        aria-describedby={clearing ? "dreamer-model-clear" : undefined}
         onclick={() => pick("model", null)}>Default</button
       >
       {#each DREAMER_MODELS as m (m.id)}
@@ -191,7 +196,7 @@
       {/each}
     </div>
     {#if modelWaits}<p class="warn-line" id="dreamer-model-waits"><InlineCode text={modelWaits} /></p>{/if}
-    {#if clearWarning}<p class="warn-line" id="dreamer-model-clear"><InlineCode text={clearWarning} /></p>{/if}
+    {#if clearing}<p class="warn-line" id="dreamer-model-clear"><InlineCode text={clearing} /></p>{/if}
     {#if note}
       <p class="caption">{DREAMER_MODELS.find((m) => m.id === model)?.label}: {note}</p>
     {:else if model}

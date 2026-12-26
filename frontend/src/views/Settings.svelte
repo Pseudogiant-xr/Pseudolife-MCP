@@ -27,7 +27,7 @@
     rowState,
     saveMessage,
     SOURCE_PATH,
-    waits,
+    waitingAfter,
     withDraft,
     type DiffRow,
     type Draft,
@@ -83,7 +83,8 @@
   });
 
   const knobAt = (path: string) => config?.groups.flatMap((g) => g.knobs).find((k) => k.path === path);
-  const waiting = $derived(config ? waitingLine(waitingForRestart(config.groups), store.health.data) : "");
+  const waiting = $derived(config ? waitingForRestart(config.groups) : []);
+  const waitingText = $derived(waitingLine(waiting, store.health.data));
 
   const knobCount = $derived(config ? config.groups.reduce((n, g) => n + g.knobs.length, 0) : 0);
   $effect(() => {
@@ -150,14 +151,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; waiting: Knob[]; endpoint: string } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; waiting: Knob[]; restart: boolean; endpoint: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
     const patch = buildPatch(pending.edits);
     const note = config ? endpointNoteFor(config.groups, patch) : "";
-    review = { rows: diffRows(pending.edits), patch, waiting: pending.edits.filter(waits).map((e) => e.knob), endpoint: note };
+    review = { rows: diffRows(pending.edits), patch, waiting: waitingAfter(config?.groups ?? [], patch), restart, endpoint: note };
     reviewOpen = true;
   }
 
@@ -218,7 +219,7 @@
       </p>
     {/if}
 
-    {#if waiting}<p class="warn-line"><InlineCode text={waiting} /></p>{/if}
+    {#if waitingText}<p class="warn-line"><InlineCode text={waitingText} /></p>{/if}
 
     {#if dream?.primary_url}
       <DreamerCard
@@ -226,6 +227,7 @@
         modelKnob={knobAt(OVERRIDE_PATH)}
         effortKnob={knobAt(EFFORT_PATH)}
         clearNote={config ? clearedModelNote(config.groups) : ""}
+        {waiting}
         blocked={unsaved}
         onsaved={refresh}
       />
@@ -323,7 +325,7 @@
     {#if review.endpoint}
       <p class="warn-line restart-step"><InlineCode text={review.endpoint} /></p>
     {/if}
-    {#if review.waiting.length}
+    {#if review.restart}
       <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data, review.waiting)} /></p>
     {/if}
   {/if}

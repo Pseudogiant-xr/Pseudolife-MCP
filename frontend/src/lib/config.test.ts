@@ -20,6 +20,7 @@ import {
   rowState,
   sameValue,
   saveMessage,
+  waitingAfter,
   withDraft,
 } from "./config";
 
@@ -340,9 +341,44 @@ describe("save outcome", () => {
         const keyedGroup = { ...g, knobs: g.knobs.map((k) => (k.path === path ? { ...k, restart: true, keyed: true } : k)) };
         return saveMessage({ applied: [], restart_required: [path] }, [keyedGroup], container, { [path]: "http://b/v1" }).text;
       };
-      expect(said("env")).toMatch(/1 waits for a daemon restart .*still wins over a saved endpoint setting.*change the key first.*docker restart pseudolife-mcp-daemon/);
+      expect(said("env")).toMatch(/1 waits for a daemon restart .*still wins over a saved endpoint setting.*change the key first.*update --reinstall/);
+      expect(said("env")).not.toMatch(/docker restart/);
       expect(said("config")).not.toMatch(/still wins/);
       expect(said("config")).toMatch(/change the key first/);
+    });
+
+    // The page must not name `docker restart` because the last save is a
+    // harmless one: the setting with a key still waits.
+    it("names one step for everything that waits, also from an earlier save", () => {
+      const url: Knob = { path: "memory.dream.extractor_base_url", type: "string", restart: true, keyed: true, value: "http://a/v1", saved: "http://b/v1" };
+      const page = [{ name: "Extractor", knobs: [url] }, ...groups];
+      const later = { applied: [], restart_required: [restartK.path] };
+      const patch = { [restartK.path]: 30 };
+      expect(waitingAfter(page, patch).map((k) => k.path)).toEqual([url.path, restartK.path]);
+      const said = saveMessage(later, page, container, patch).text;
+      expect(said).toMatch(/1 waits for a daemon restart \(Rerank top n\)/);
+      expect(said).toMatch(/update --reinstall/);
+      expect(said).not.toMatch(/docker restart/);
+      // Taken back in the same save, it waits no longer.
+      const back = { ...patch, [url.path]: "http://a/v1" };
+      expect(waitingAfter(page, back).map((k) => k.path)).toEqual([restartK.path]);
+      expect(saveMessage({ applied: [url.path], restart_required: [restartK.path] }, page, container, back).text).toMatch(/docker restart/);
+    });
+
+    it("lets a cleared model wait where the daemon says so, and only the clearing", () => {
+      const model: Knob = { path: "memory.dream.extractor_model_override", type: "string", restart: false, clear_waits: true, value: "m" };
+      expect(needsRestart([{ knob: model, value: null }])).toBe(true);
+      expect(needsRestart([{ knob: model, value: "n" }])).toBe(false);
+      expect(needsRestart([{ knob: { ...model, clear_waits: undefined }, value: null }])).toBe(false);
+      expect(diffRows([{ knob: model, value: null }])[0]).toMatchObject({ old: "m", new: "not set", restart: true });
+    });
+
+    it("says from when dreams lack an extractor when that waits for the restart", () => {
+      const [g] = extractor("config", { extractor_model: null, extractor_model_override: "m" });
+      const clear = { "memory.dream.extractor_model_override": null };
+      const waiting = { ...g, knobs: g.knobs.map((k) => (k.path in clear ? { ...k, clear_waits: true } : k)) };
+      expect(endpointNoteFor([waiting], clear)).toMatch(/dreams have no extractor after the restart: they go through/);
+      expect(endpointNoteFor([g], clear)).toMatch(/dreams have no extractor: they go through/);
     });
 
     it("goes by the source the same save leaves", () => {

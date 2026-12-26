@@ -8,7 +8,7 @@
 
 import type { ConfigWriteResult, Knob, KnobGroup } from "./api/config";
 import type { Health } from "./api/types";
-import { nameSome, restartStep } from "./restart";
+import { nameSome, pendingRestart, restartStep } from "./restart";
 
 /**
  * What an edit is measured against: the value saved in config.yaml for a
@@ -156,7 +156,15 @@ export function buildPatch(edits: Edit[]): Record<string, unknown> {
 
 /** Saved back to the value the daemon runs with, a restart knob waits for nothing. */
 export function waits(e: Edit): boolean {
-  return e.knob.restart === true && !sameValue(e.knob, e.value, e.knob.value);
+  const marked = e.knob.restart === true || (e.knob.clear_waits === true && unsetString(e.value));
+  return marked && !sameValue(e.knob, e.value, e.knob.value);
+}
+
+/** Every setting that waits for a restart once `patch` is saved, those of earlier saves among them. */
+export function waitingAfter(groups: KnobGroup[], patch: Record<string, unknown>): Knob[] {
+  return groups
+    .flatMap((g) => g.knobs)
+    .filter((knob) => (Object.hasOwn(patch, knob.path) ? waits({ knob, value: patch[knob.path] }) : pendingRestart(knob)));
 }
 
 export function needsRestart(edits: Edit[]): boolean {
@@ -296,6 +304,12 @@ function configStep(groups: KnobGroup[], patch: Patch): string {
   return `The source "config" ignores the variables, so fill in ${fields} here before you switch to it, or in the same save.`;
 }
 
+/** " after the restart" when a setting that decides about the endpoint waits for one: until then the daemon has what it had. */
+function fromWhen(groups: KnobGroup[], patch: Patch): string {
+  const decides = (path: string) => ENDPOINT_SETTINGS.has(path) || path === SOURCE_PATH || path === dream("extractor_model_override");
+  return waitingAfter(groups, patch).some((k) => decides(k.path)) ? " after the restart" : "";
+}
+
 /** Said beside the endpoint settings, before a save; "" when they count as they are and name an endpoint. */
 export function endpointNote(groups: KnobGroup[], patch: Patch): string {
   const source = sourceAfter(groups, patch);
@@ -304,10 +318,10 @@ export function endpointNote(groups: KnobGroup[], patch: Patch): string {
   }
   const missing = source && lacks(groups, patch);
   if (missing === "primary") {
-    return 'The settings source is "config" and no endpoint URL with a model is filled in here, so dreams have no extractor: they go through new memories without extracting facts from them, and do not come back to them. Fill in the endpoint URL and the model.';
+    return 'The settings source is "config" and no endpoint URL with a model is filled in here, so dreams have no extractor' + fromWhen(groups, patch) + ": they go through new memories without extracting facts from them, and do not come back to them. Fill in the endpoint URL and the model.";
   }
   if (missing === "fallback") {
-    return 'The settings source is "config" and the extractor mode is "fallback", but no fallback URL with a model is filled in here, so every dream fails. Fill them in, or choose another mode.';
+    return 'The settings source is "config" and the extractor mode is "fallback", but no fallback URL with a model is filled in here, so every dream fails' + fromWhen(groups, patch) + ". Fill them in, or choose another mode.";
   }
   return "";
 }
@@ -363,7 +377,9 @@ export function saveMessage(
   const unserved = underEnvironment ? "" : endpointNoteFor(groups, patch);
   if (unserved) said.push(unserved);
   if (waits.length) {
-    said.push(restartStep(health, knobs.filter((k) => waits.includes(k.path))));
+    // One step for everything that waits, also from earlier saves.
+    const earlier = (k: Knob) => pendingRestart(k) && !applied.includes(k.path);
+    said.push(restartStep(health, knobs.filter((k) => waits.includes(k.path) || earlier(k))));
   }
   return { text: said.join(" "), tone: said.length > 1 ? "warn" : "ok" };
 }

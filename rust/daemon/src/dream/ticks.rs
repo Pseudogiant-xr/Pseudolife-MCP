@@ -148,11 +148,11 @@ pub async fn sweep(
         let failures = &ready.dream_run.judge_failures;
         failures.record(judge, answer, asked, crate::episodes::now());
     };
-    // What runs when a judge is asked. Each takes its own snapshot a moment
-    // later; a save in between counts one failure less, never one too many.
+    // Each judge runs with the settings of the moment it is asked, and its
+    // failure counts under the same ones: one snapshot for both.
     let running = || svc.runtime_config();
     let asked = running();
-    let judged = super::judge::deep_dream_judge(svc, stop).await;
+    let judged = super::judge::deep_dream_judge(svc, &asked, stop).await;
     kept("merge", &judged, &asked);
     if super::judge::worth_logging(&judged) {
         log_value("deep-dream judge", &Value::Object(judged));
@@ -163,7 +163,7 @@ pub async fn sweep(
     // The review-queue judges, each a bounded, mode-gated batch that never
     // fails the tick.
     let asked = running();
-    let links = super::queue_judges::deep_dream_judge_links(svc, stop).await;
+    let links = super::queue_judges::deep_dream_judge_links(svc, &asked, stop).await;
     kept("link", &links, &asked);
     if super::queue_judges::worth_logging(&links) {
         log_value("deep-dream judge_links", &Value::Object(links));
@@ -172,7 +172,7 @@ pub async fn sweep(
         return Ok(());
     }
     let asked = running();
-    let junk = super::queue_judges::deep_dream_judge_junk(svc, stop).await;
+    let junk = super::queue_judges::deep_dream_judge_junk(svc, &asked, stop).await;
     kept("junk", &junk, &asked);
     if super::queue_judges::worth_logging(&junk) {
         log_value("deep-dream judge_junk", &Value::Object(junk));
@@ -181,7 +181,7 @@ pub async fn sweep(
         return Ok(());
     }
     let asked = running();
-    let curation = super::curation_judge::deep_dream_judge_curation(svc, stop).await;
+    let curation = super::curation_judge::deep_dream_judge_curation(svc, &asked, stop).await;
     kept("curation", &curation, &asked);
     if super::queue_judges::worth_logging(&curation) {
         log_value("deep-dream judge_curation", &Value::Object(curation));
@@ -190,7 +190,7 @@ pub async fn sweep(
         return Ok(());
     }
     let asked = running();
-    let candidates = super::candidates::deep_dream_judge_candidates(svc, stop).await;
+    let candidates = super::candidates::deep_dream_judge_candidates(svc, &asked, stop).await;
     kept("candidate", &candidates, &asked);
     if super::queue_judges::worth_logging(&candidates) {
         log_value("deep-dream judge_candidates", &Value::Object(candidates));
@@ -477,17 +477,13 @@ mod tests {
     /// reader's reach; this is about looking twice.)
     #[test]
     fn a_run_takes_the_running_settings_once_where_it_starts() {
-        const STARTS: [(&str, usize); 6] = [
-            ("candidates.rs", 1),     // the candidate judge
-            ("curation_judge.rs", 1), // the curation judge
-            ("deep.rs", 1),           // `memory_dream(action="deep")`
-            ("judge.rs", 1),          // the merge judge
-            ("queue_judges.rs", 2),   // the junk judge, the link judge
+        const STARTS: [(&str, usize); 2] = [
+            ("deep.rs", 1), // `memory_dream(action="deep")`
             // The MCP dream; status, pull and commit.
             ("service.rs", 2),
         ];
         // The tick: the analyzer pass, the deep tick, the switch between two
-        // steps, what a judge is asked under (for its count of failures),
+        // steps, what a judge is asked under (and its failure counted),
         // whether a dream is due and the dream (twice: taken, and compared
         // after the wait); and the dream a closed session starts.
         const TICKS: usize = 7;

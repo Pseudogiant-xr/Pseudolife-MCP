@@ -10,11 +10,13 @@
   Console says so before the save.** The daemon reads its keys only when it
   starts. While a key is set for the extractor or its fallback, the group's
   source, addresses, model names, mode, timeout and token budget are marked
-  "restart required", and so are a judge's address and model while that judge
-  has a key. The Dreamer card's model and effort still count from the next
-  dream. If the new address has another key, or none, change the key first: the
-  Console names the step for this daemon, because `docker restart` keeps a key
-  from the env file.
+  "restart required", and so are the judges' addresses and models while a key
+  is set for a judge or the extractor. The Dreamer card's model and effort
+  still count from the next dream; only clearing the model waits too while no
+  other setting names one, so that dreams keep their extractor until the
+  restart. If the new address has another key, or none, change the key first:
+  the Console names the one step for this daemon, which recreates a container,
+  because one that is only started again keeps the key it was created with.
 - **Switching dreaming on or off and its check interval need no restart
   either.** Switched on, dreaming starts with the next check, at most one
   interval away. Switched off, the periodic check starts no further dream or

@@ -4889,13 +4889,21 @@ env variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The daemon reads
 its keys only when it starts, so while one is set the panel marks the
 group's endpoint settings "restart required" and a change there waits for a
-restart. If the new address has another key, or none, change the key first; one
-in the env file changes only when the container is recreated (the command is
-under *Via env* below), because `docker restart` keeps it. The *model alone*
+restart. If the new address has another key, or none, change the key first,
+then recreate the container (the command is under *Via env* below): one that is
+only started again keeps the key it was created with. Where a stack manager
+holds the key, change it there and redeploy the stack. The *model alone*
 needs no source flip and no restart: the **Dreamer** card at the top of the
 same view writes a model-only override
 (`memory.dream.extractor_model_override`) that wins over both owners while the
-endpoint wiring keeps its owner.
+endpoint wiring keeps its owner. Clearing it with "Default" waits for the
+restart too while a key is set and no other setting names a model, because
+dreams would have no extractor until then.
+
+The optional `llm` driver of `memory_recall` (Recall group, off by default)
+does not follow the settings source: a `PSEUDOLIFE_DREAM_*` variable that is
+set always wins there. If you use it and move the extractor to another provider
+from the Console, change or remove the variables too, before the restart.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
@@ -6023,10 +6031,9 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key is
-set, a change of `judge_url` or `judge_model` waits for a daemon restart (the
-second and the third opinion follow the same rule with their own keys). That
-model must
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key, a
+key of the second or third opinion, or a key of the extractor is set, a change
+of any judge's URL or model waits for a daemon restart. That model must
 answer with JSON only: a reply with text around its JSON is refused, in
 every mode, and the rows stay pending (see
 [Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).
@@ -7139,18 +7146,21 @@ commands).
 - **Restart required while a key is set:** the settings that name an endpoint
   with a key, because the daemon reads its keys only when it starts. With a
   key for the extractor or its fallback, these are the Extractor group's
-  source, endpoint URLs, model names, mode, timeout and token budget; with a
-  key for a judge, that judge's URL and model. If the new address has another
-  key, or none, change the key before you restart; `docker restart` keeps a key
-  from the env file, so a key changed there needs the container recreated
-  ([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
-  under *Via env*). The model and the effort on the **Dreamer** card stay live.
+  source, endpoint URLs, model names, mode, timeout and token budget. The URLs
+  and models of the three judges wait as one group while a key is set for any
+  judge, for the extractor or for its fallback. If the new address has another
+  key, or none, change the key first, then recreate the container ([the
+  command](dreaming.md#upgrading-the-extractor--bigger-local-models) is under
+  *Via env*): one that is only started again keeps the key it was created with.
+  The model and the effort on the **Dreamer** card stay live, with one
+  exception: clearing the model waits too while no other setting names one.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,
   Recall, MCP payloads and the rest). It is saved at once and used from the
   next daemon start; until then the Console shows the saved value beside the
   running one, and how to restart this daemon: `docker restart
-  pseudolife-mcp-daemon` for the container, or stopping it and starting it
-  again the way it was started outside Docker.
+  pseudolife-mcp-daemon` for the container (or the command that recreates it,
+  while a setting of an endpoint with a key waits as well), or stopping it and
+  starting it again the way it was started outside Docker.
 
 A value edited in the file by hand always waits for a restart, also in the
 live groups.

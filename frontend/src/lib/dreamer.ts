@@ -108,7 +108,8 @@ function named(kind: Kind, v: Pick): string {
  * it; in `fallback` mode the primary is not asked at all. `clearNote` is what
  * a cleared model leaves behind when the endpoint settings name none
  * (`clearedModelNote`); while the environment may name one, the page cannot
- * know, and says what follows if it does not.
+ * know, and says what follows if it does not. `waiting` is what waits for a
+ * restart already (`waitingForRestart`), and `knob` the setting picked.
  */
 export function pickMessage(
   kind: Kind,
@@ -116,16 +117,20 @@ export function pickMessage(
   r: ConfigWriteResult,
   s: DreamerStatus | null,
   health: Health | null | undefined,
+  waiting: Knob[],
+  knob?: Knob,
   clearNote = "",
 ): SaveNote {
   const v = norm(value);
+  const clearsModel = kind === "model" && !v;
   const path = kind === "model" ? OVERRIDE_PATH : EFFORT_PATH;
   const what = kind === "model" ? "Dreamer model" : "Dreamer effort";
   if (r.restart_required?.includes(path)) {
-    return {
-      text: `${what} saved: ${named(kind, v)}. It waits for a daemon restart, and the daemon keeps the current one until then. ${restartStep(health)}`,
-      tone: "warn",
-    };
+    const said = [`${what} saved: ${named(kind, v)}. It waits for a daemon restart, and the daemon keeps the current one until then.`];
+    if (clearsModel && clearNote) said.push(FILL_IN);
+    else if (clearsModel && s?.extractor_source !== "config") said.push("If those name no model, dreams extract no facts after the restart until one is set.");
+    said.push(restartStep(health, knob ? [...waiting, knob] : waiting));
+    return { text: said.join(" "), tone: "warn" };
   }
   if (!r.applied?.includes(path)) return { text: `${what} saved to config.yaml.`, tone: "ok" };
   if (s?.extractor_mode === "fallback") {
@@ -134,7 +139,6 @@ export function pickMessage(
       tone: "ok",
     };
   }
-  const clearsModel = kind === "model" && !v;
   if (clearsModel && clearNote) return { text: `${what} cleared. ${clearNote}`, tone: "warn" };
   const names =
     kind === "model"
@@ -156,11 +160,27 @@ export function clearedModelNote(groups: KnobGroup[]): string {
   return note === endpointNote(groups, {}) ? "" : note;
 }
 
-/** The card's line for a pick that waits for a restart, or "" when none does. */
-export function waitingPick(kind: Kind, s: DreamerStatus | null, knob: Knob | undefined, health: Health | null | undefined): string {
+const FILL_IN =
+  "The endpoint settings name no model, so dreams have no extractor after the restart: fill in the model in the Extractor group before it.";
+
+/**
+ * Said beside "Default" before the click: that the clearing waits while no
+ * other setting names a model (`clear_waits`), and that nothing names one
+ * after it (`clearNote`). "" when neither holds or nothing is there to clear.
+ */
+export function clearWarning(s: DreamerStatus | null, knob: Knob | undefined, clearNote: string): string {
+  if (!chosen("model", s, knob)) return "";
+  const waits = knob?.clear_waits === true;
+  if (waits && clearNote) return `"Default" waits for a daemon restart. ${FILL_IN}`;
+  if (waits) return '"Default" waits for a daemon restart, because until then no other setting names a model. Another model counts from the next dream.';
+  return clearNote ? 'The endpoint settings name no model, so "Default" leaves dreams without an extractor. Fill in the model in the Extractor group first.' : "";
+}
+
+/** The card's line for a pick that waits for a restart, or "" when none does. `waiting` is everything that waits. */
+export function waitingPick(kind: Kind, s: DreamerStatus | null, knob: Knob | undefined, health: Health | null | undefined, waiting: Knob[]): string {
   if (!knob || !pendingRestart(knob)) return "";
   const saved = named(kind, chosen(kind, s, knob));
-  return `Saved: ${saved}. It waits for a daemon restart; until then the daemon runs with ${named(kind, running(kind, s))}. ${restartStep(health)}`;
+  return `Saved: ${saved}. It waits for a daemon restart; until then the daemon runs with ${named(kind, running(kind, s))}. ${restartStep(health, [...waiting, knob])}`;
 }
 
 /** What a pick will do, said before the click. "" when the settings could not be read. */

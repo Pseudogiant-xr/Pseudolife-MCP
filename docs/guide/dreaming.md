@@ -339,13 +339,21 @@ env variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The daemon reads
 its keys only when it starts, so while one is set the panel marks the
 group's endpoint settings "restart required" and a change there waits for a
-restart. If the new address has another key, or none, change the key first; one
-in the env file changes only when the container is recreated (the command is
-under *Via env* below), because `docker restart` keeps it. The *model alone*
+restart. If the new address has another key, or none, change the key first,
+then recreate the container (the command is under *Via env* below): one that is
+only started again keeps the key it was created with. Where a stack manager
+holds the key, change it there and redeploy the stack. The *model alone*
 needs no source flip and no restart: the **Dreamer** card at the top of the
 same view writes a model-only override
 (`memory.dream.extractor_model_override`) that wins over both owners while the
-endpoint wiring keeps its owner.
+endpoint wiring keeps its owner. Clearing it with "Default" waits for the
+restart too while a key is set and no other setting names a model, because
+dreams would have no extractor until then.
+
+The optional `llm` driver of `memory_recall` (Recall group, off by default)
+does not follow the settings source: a `PSEUDOLIFE_DREAM_*` variable that is
+set always wins there. If you use it and move the extractor to another provider
+from the Console, change or remove the variables too, before the restart.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
@@ -1473,10 +1481,9 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key is
-set, a change of `judge_url` or `judge_model` waits for a daemon restart (the
-second and the third opinion follow the same rule with their own keys). That
-model must
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key, a
+key of the second or third opinion, or a key of the extractor is set, a change
+of any judge's URL or model waits for a daemon restart. That model must
 answer with JSON only: a reply with text around its JSON is refused, in
 every mode, and the rows stay pending (see
 [Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).

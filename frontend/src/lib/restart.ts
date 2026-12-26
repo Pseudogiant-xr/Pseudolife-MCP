@@ -25,33 +25,42 @@ export function daemonKind(health: Health | null | undefined): DaemonKind {
 const DOCKER = "`docker restart pseudolife-mcp-daemon`";
 const BY_HAND = "stop the daemon and start it again the way it was started";
 
+const KEY_FIRST = "If a new address has another key, or none, change the key first";
+const KEPT = "a restart alone keeps the old one";
+const STACK = "If a stack manager holds the key, change it there and redeploy the stack instead.";
+const CHECKOUT = "`ops/update.sh` or `ops/update.ps1`";
+
+function reinstall(version: string | null | undefined): string {
+  return `\`pseudolife-mcp update --reinstall --daemon-only --tag ${version || "<the running version>"}\``;
+}
+
 /**
- * What comes before the restart when a setting waits because of a key: key
- * and address take effect together. `docker restart` keeps the container's
- * environment, so a key changed in the env file needs the container
- * recreated. "" when no such setting is among `waiting`.
+ * The step when a setting waits because of a key. Key and address take effect
+ * together, and a container started again keeps the environment it was created
+ * with, a key among it. So this names one way only, the one that creates the
+ * container anew: beside it, a plain restart would be the easier command and
+ * the wrong one.
  */
-function keyStep(health: Health | null | undefined, waiting: Knob[]): string {
-  if (!waiting.some((k) => k.keyed)) return "";
-  const first = "If a new address has another key, or none, change the key first";
-  const recreate = "`pseudolife-mcp update --reinstall --daemon-only";
-  const kept = "`docker restart` keeps a key from the env file, so after a change there recreate the container instead";
+function keyedStep(health: Health | null | undefined): string {
   switch (daemonKind(health)) {
     case "container":
-      return `${first}: ${kept}, with ${recreate}${health?.version ? ` --tag ${health.version}` : ""}\`. `;
+      return `${KEY_FIRST}. Then recreate the daemon's container, because ${KEPT}: on its host, run ${reinstall(health?.version)}. ${STACK}`;
+    case "checkout":
+      return `${KEY_FIRST}. If the daemon runs in Docker, then recreate its container, because ${KEPT}: on its host, run ${CHECKOUT} from the checkout. ${STACK} Outside Docker, ${BY_HAND}.`;
     case "native":
-      return `${first}, where the daemon gets it: its environment or its config file. `;
+      return `${KEY_FIRST}, where the daemon gets it: its environment or, for the extractor and its fallback, also its config file. Then, on the daemon's host, ${BY_HAND}.`;
     default:
-      return `${first}. In Docker, ${kept}: ${recreate}\` on a release install, \`ops/update.sh\` or \`ops/update.ps1\` from a checkout. `;
+      return `${KEY_FIRST}. If the daemon runs in Docker, then recreate its container, because ${KEPT}: on its host, run ${reinstall(health?.version)}, or ${CHECKOUT} from a checkout. ${STACK} Outside Docker, ${BY_HAND}.`;
   }
 }
 
 /**
- * The restart step for the settings in `waiting`; commands sit between
- * backticks. One sentence, and before it the key's when one of them needs it.
+ * The restart step; commands sit between backticks. `waiting` is everything
+ * that waits for the restart, not only what the last save added: the reader
+ * takes one step for all of it, and one setting with a key decides which.
  */
-export function restartStep(health: Health | null | undefined, waiting: Knob[] = []): string {
-  return keyStep(health, waiting) + plainStep(health);
+export function restartStep(health: Health | null | undefined, waiting: Knob[]): string {
+  return waiting.some((k) => k.keyed || k.clear_waits) ? keyedStep(health) : plainStep(health);
 }
 
 function plainStep(health: Health | null | undefined): string {

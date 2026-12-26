@@ -764,9 +764,9 @@ fn zero(key: &str, v: Value) -> Map<String, Value> {
 /// `deep_dream_judge_candidates()`: never fails into the sweep.
 pub(crate) async fn deep_dream_judge_candidates(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let config = service.runtime_config();
     let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return zero("skipped", json!("judges_disabled"));
@@ -774,7 +774,7 @@ pub(crate) async fn deep_dream_judge_candidates(
     if !matches!(cfg.candidate_judge_mode.as_str(), "shadow" | "auto") {
         return zero("skipped", json!("disabled"));
     }
-    let result = candidate_tick(service, &config, stop).await;
+    let result = candidate_tick(service, config, stop).await;
     match result {
         Ok(out) => out,
         Err(e) if e == STOPPED => zero("skipped", json!("stopping")),
