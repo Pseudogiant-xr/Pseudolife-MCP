@@ -6119,7 +6119,7 @@ those votes with no model call.
 
 - A row the gate refused for a lasting reason (no distinct model, an unknown
   second served model, a name veto, a variant conflict, an analyzer-filed
-  row) is left for a human.
+  or `same-words` row) is left for a human.
 - A graph-snapshot failure instead sends the row back to its first opinion
   next tick.
 - A recorded second or third vote whose endpoint has since reported serving
@@ -6411,9 +6411,9 @@ though the live gate, which reads the judging memo while the row is
 pending, may still apply it until `review_rejudge` re-asks it.
 
 The accept side also replays, from the audit row, the refusals the live
-accept path applies whatever the votes say: an analyzer-filed proposal, a
-name veto and a variant conflict are left for a human, so they never count
-as what `auto` would have applied. Not replayed:
+accept path applies whatever the votes say: an analyzer-filed or
+`same-words` proposal, a name veto and a variant conflict are left for a
+human, so they never count as what `auto` would have applied. Not replayed:
 
 - the `low_differential` exclusion (computed from the evidence at judging
   time), so the accept side still counts a few rows `auto` would skip;
@@ -6475,7 +6475,8 @@ A dry-run (default) returns a preview of what it would change:
 
 - re-scored edges;
 - hard type-violation edges queued for supersession;
-- exact-duplicate entity pairs queued for merging;
+- exact-duplicate entity pairs an apply merges (`would_merge`), and pairs it
+  files in the review queue instead (`would_merge_propose`);
 - semantic link *candidates* across sessions (each with truncated context
   snippets; items the apply path would dedupe are flagged
   `already_proposed`).
@@ -6485,8 +6486,8 @@ Adding `apply=True` does three things, in order:
 1. It dumps the five graph tables to a JSON forensic record under
    `data_dir/graph_snapshots/` (refusing with `snapshot_failed` if it
    can't).
-2. It commits the safe self-clean (re-score + supersede violations + merge
-   exact dups).
+2. It commits the self-clean (re-score + supersede violations + merge exact
+   duplicates + delete empty junk).
 3. It returns `candidates` for review.
 
 The agent then drives Step C in the same session (see the `/dream` flow in
@@ -6498,6 +6499,30 @@ The agent then drives Step C in the same session (see the `/dream` flow in
   accept/reject before anything reaches live edges;
 - record clearly-distinct pairs with
   `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+**What merges without a verdict.** With `memory.deep_dream.auto_apply_safe`
+on (the default), an apply merges two entities by itself only when they have
+the same name in two spellings: letter case, quotation marks around the
+whole name, and which single separator joins two words (white space or one of
+`- _ / . :`) make no difference. `release 0.32.0` and `"Release-0.32.0"`
+merge. Single quotation marks count when the name ends in a digit, because
+the last one may be a unit (`'90s panel 6'`). Every other sign, every letter of every script, the word order and a
+separator between two digits count, so `C` and `C++`, `Müller GmbH` and
+`Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
+but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
+queue with the reason `same-words`, unless a merge veto refuses the pair (two
+different versions, for example): those just stay two entities. The merge judge
+does not accept a `same-words` row on its own. A pair that was already queued
+for another reason (`write-dedup`, for example) keeps that reason, and in
+`judge_mode: auto` two judges can accept it like any other. A pair that was dismissed or
+rejected is never merged this way. A merge deletes one of the two entities;
+only a backup brings it back.
+
+**What is deleted without a verdict.** An apply deletes an entity with a
+pending junk proposal when it holds next to nothing. It counts the links and
+facts again as it deletes, and leaves an entity with an alias alone: an alias
+is what a merge leaves of the entity it took in, so what is there may be the
+other's.
 
 **After an entity merge.** Since 2026-12-11 every merge (an accepted
 proposal, the merge judge's accept, the exact-duplicate merge or the
@@ -15890,14 +15915,16 @@ in a contender, not in `current`, when trust is low.
 
 Entity dedup is where an automatic graph quietly eats itself: fold
 `band.py` into `band` once and every fact attached to either becomes
-ambiguous. Merges here are **proposals**, not actions. They queue in the
+ambiguous. Merges here are **proposals**, not actions, with one exception:
+the deep dream merges two spellings of the same name by itself, unless you
+turn that off (`memory.deep_dream.auto_apply_safe`). Proposals queue in the
 **review queue** (the Console's Review view, or
 `memory_graph_review`), carry their evidence, and are subject to
 **merge vetoes** — name-shape rules that block a bad **fold direction** at
 filing time. Accepting or rejecting one writes an audit-stamped row in
 `merge_decisions`, marked `decided_by=agent` over MCP or `human` via the
 Console. A background judge may attach a *verdict* to a pending proposal;
-the verdict is a lead, never a decision
+by default the verdict is a lead, not a decision
 ([dreaming — deep dream](dreaming.md#deep-dream--full-corpus-graph-consolidation)).
 
 ### Staleness as a serving decision
@@ -16197,7 +16224,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Provenance tiers** (`user` > `action` > `agent` > `assistant` origin on every write) | A planted `agent`-origin claim cannot silently supersede a user-stated value. `assistant` is the floor tier — a fact the assistant itself stated in a turn, reachable only from a dream whose extraction prompt asks for a `speaker` label — and it cannot supersede a value of **any** other origin: it parks as a contender, and that rule is not gated on `protect_provenance`. The rule covers **scalar and set-valued slots** alike — an assistant claim cannot convert a scalar slot to a set, cannot join a member set any other tier built (it parks), and cannot retract a member it did not put there (the retraction is dropped). Keys on *who asserted*, not on what the text says | On |
 | **Contender parking** | A conflicting value is parked *against* the **slot** rather than taking `current`: `memory_fact_get` shows both, `memory_search` flags the slot `contested`, and `memory_fact_resolve` settles it. Poison must win an explicit decision, not a similarity contest | On |
 | **Consolidation quarantine** (the two-man rule, `memory.dream.quarantine_low_trust`) | The dream's privilege-escalation step: an untrusted agent-tier claim parks as a **contender** instead of taking `current`, promotable only by an explicit human resolve or an independent second witness | **Off** — opt-in |
-| **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges are **proposals** carrying their evidence; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (review required by default; `auto` is opt-in) |
+| **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
 | **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |

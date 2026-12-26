@@ -1893,3 +1893,38 @@ async fn recorded_votes_apply_once_the_tiebreak_is_automatic() {
     })
     .await;
 }
+
+/// Two accepts merge a pair in automatic mode, but not one the deep dream
+/// queued because its names have the same words and are not one name.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_same_words_pair_is_never_accepted_by_the_judge() {
+    let yes = |model| vec![votes(model, [("A", accept(0.95)), ("D", accept(0.95))])];
+    let script = vec![("first", yes("judge-one")), ("second", yes("judge-two"))];
+    scenario(
+        "judge-merge-same-words",
+        judges("auto"),
+        script,
+        async |b| {
+            b.propose(&["A", "D"]).await;
+            sql_exec(
+                b.client(),
+                "UPDATE entity_proposals SET reason = 'same-words: fixture' WHERE reason = 'A'",
+                &[],
+            )
+            .await;
+            b.tick(&["first A D"], &[("judged", 2), ("auto_accepted", 0)])
+                .await;
+            b.tick(
+                &["second A D"],
+                &[("second_opinions", 2), ("auto_accepted", 1)],
+            )
+            .await;
+            let left = super::entity_rows(b.client()).await;
+            assert_eq!(left.len(), 1, "{left:?}");
+            assert!(super::entity_exists(b.client(), b.entities["Alpha Node"]).await);
+            assert!(super::entity_exists(b.client(), b.entities["Alpha Service"]).await);
+        },
+    )
+    .await;
+}
