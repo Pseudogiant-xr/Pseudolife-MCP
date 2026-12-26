@@ -1093,7 +1093,13 @@ async fn clearing_the_card_model_waits_where_nothing_else_names_one() {
         ),
         ("no key", &[], named.into(), false),
     ];
-    let away = |card: Value| [(URL, json!("http://127.0.0.1:9/new/v1")), (MODEL, json!("n")), (CARD, card)];
+    let away = |card: Value| {
+        [
+            (URL, json!("http://127.0.0.1:9/new/v1")),
+            (MODEL, json!("n")),
+            (CARD, card),
+        ]
+    };
     for (n, (label, vars, yaml, waits)) in cases.into_iter().enumerate() {
         let env = |name: &str| {
             let var = vars.iter().find(|(k, _)| *k == name);
@@ -1124,9 +1130,19 @@ async fn clearing_the_card_model_waits_where_nothing_else_names_one() {
                 let mut all = groups.iter().flat_map(|g| g["knobs"].as_array().unwrap());
                 all.find(|k| k["path"] == CARD).unwrap().clone()
             };
-            let card = || d.svc.runtime_config().dream.extractor_model_override.clone();
+            let card = || {
+                d.svc
+                    .runtime_config()
+                    .dream
+                    .extractor_model_override
+                    .clone()
+            };
             let nothing = |x: &Extractor| x.as_compat().is_none();
-            assert_eq!(shown().get("clear_waits").is_some(), waits, "{said}: before");
+            assert_eq!(
+                shown().get("clear_waits").is_some(),
+                waits,
+                "{said}: before"
+            );
             assert_eq!(shown()["restart"], false, "{said}: another model is live");
             let mut answer = Value::Null;
             for save in &saves {
@@ -1141,16 +1157,28 @@ async fn clearing_the_card_model_waits_where_nothing_else_names_one() {
                 assert!(!nothing(&built.unwrap().0), "{said}: no extractor");
                 assert_eq!(shown().get("saved"), Some(&Value::Null), "{said}");
                 // Taken back, it waits for nothing.
-                assert_eq!(write(&json!({CARD: "m"}))["restart_required"], json!([]), "{said}");
+                assert_eq!(
+                    write(&json!({CARD: "m"}))["restart_required"],
+                    json!([]),
+                    "{said}"
+                );
                 assert_eq!(shown().get("saved"), None, "{said}: taken back");
                 assert_eq!(write(&json!({CARD: null}))["applied"], json!([]), "{said}");
             } else {
                 assert_eq!(shown().get("saved"), None, "{said}");
             }
             // After the restart the clearing counts, with what was saved beside it.
-            assert_eq!(loaded(&d.dir).dream.extractor_model_override, None, "{said}");
+            assert_eq!(
+                loaded(&d.dir).dream.extractor_model_override,
+                None,
+                "{said}"
+            );
             // Another model counts at once, also over a clearing that waits.
-            assert_eq!(write(&json!({CARD: "other"}))["applied"], json!([CARD]), "{said}");
+            assert_eq!(
+                write(&json!({CARD: "other"}))["applied"],
+                json!([CARD]),
+                "{said}"
+            );
             assert_eq!(card().as_deref(), Some("other"), "{said}");
             assert_eq!(shown().get("saved"), None, "{said}: another");
         }
