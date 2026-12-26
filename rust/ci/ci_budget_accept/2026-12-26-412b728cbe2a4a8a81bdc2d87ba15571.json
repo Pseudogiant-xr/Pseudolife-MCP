@@ -4,5 +4,5 @@
   "job": "candidate",
   "before": "91d7455f2eb9e503",
   "fingerprint": "645c7a19f38c0eb5",
-  "reason": "Same steps. Its rust-cache step now saves from master only and skips a save elsewhere; with master's copy kept, the Windows build takes about 8 minutes where it took 14 to 18 without one."
+  "reason": "Same steps. Its rust-cache step now saves from master only and skips a save elsewhere; with master's copy kept, the Windows build takes 8 to 12 minutes where it took 12 to 19 without one (7 and 6 runs, 24 to 26 December 2026)."
 }
