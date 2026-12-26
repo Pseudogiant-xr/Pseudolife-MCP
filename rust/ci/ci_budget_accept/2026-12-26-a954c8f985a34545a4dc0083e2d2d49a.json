@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows-half",
+  "before": null,
+  "fingerprint": "be18d24cf0ebf96c",
+  "reason": "New matrix job made of the former test-lite-windows job: the same steps, the tests divided by the two lists in its matrix. Its two runs are priced by the estimates in ci_budget.json (19.6 and 18.6 minutes)."
+}

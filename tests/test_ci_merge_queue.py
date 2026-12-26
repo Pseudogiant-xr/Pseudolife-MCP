@@ -74,8 +74,10 @@ def test_every_required_check_reports_under_its_pull_request_name():
     assert REQUIRED_CHECKS <= check_names(load("ci.yml")) | check_names(load("rust.yml"))
     ci = load("ci.yml")
     assert "name" not in ci["jobs"]["test"]
-    # The suite job decides only on scope's output, never on the event name.
-    assert "event_name" not in ci["jobs"]["test"]["if"]
+    # The suite's gate and its halves decide only on scope's output, never on
+    # the event name.
+    for job in ("test", "test-half"):
+        assert "event_name" not in ci["jobs"][job]["if"], job
 
 
 def test_every_check_the_spec_asks_to_require_exists():
@@ -320,7 +322,7 @@ def test_no_run_selects_frozen_tests():
     assert "weekly" not in steps
     assert steps["push"]["if"] == "github.event_name == 'schedule' && github.ref == 'refs/heads/master'"
     assert not {"include_frozen", "cut"} & set(jobs["scope"]["outputs"])
-    assert "PSEUDOLIFE_CI_INCLUDE_FROZEN" not in jobs["test"]["env"]
+    assert "PSEUDOLIFE_CI_INCLUDE_FROZEN" not in jobs["test-half"]["env"]
 
 
 @pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch", "merge_group"])
@@ -334,11 +336,16 @@ BATCH_PASSED = "fromJSON(needs.scope.outputs.batch_passed || '[]')"
 def test_the_fast_lanes_skip_every_suite_lane_and_keep_guards():
     jobs = load("ci.yml")["jobs"]
     assert "test-lite-linux" not in jobs
-    for name in ("test", "test-lite-windows", "test-lite-macos"):
-        assert jobs[name]["needs"] == "scope", name
+    for name, runs in (("test", "test-half"), ("test-lite-windows", "test-lite-windows-half"),
+                       ("test-lite-macos", "test-lite-macos")):
+        assert jobs[runs]["needs"] == "scope", name
         python = "needs.scope.outputs.python != 'false'"
-        assert jobs[name]["if"] == ("${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && " + python + " "
-                                    f"&& !contains({BATCH_PASSED}, '{name}') }}}}"), name
+        decides = (f"needs.scope.outputs.push_passed != 'true' && {python} "
+                   f"&& !contains({BATCH_PASSED}, '{name}') }}}}")
+        assert jobs[runs]["if"] == "${{ !cancelled() && " + decides, name
+        # A gate runs exactly when its halves do; `test`, the required check,
+        # also reports in a cancelled run.
+        assert jobs[name]["if"] == ("${{ always() && " if name == "test" else "${{ !cancelled() && ") + decides, name
     assert jobs["guards"]["if"] == "needs.scope.outputs.python == 'false'"
     # Docs skip these jobs. Other changes retain the same-tree batch reuse
     # on push and the exact successful-push reuse on schedule.

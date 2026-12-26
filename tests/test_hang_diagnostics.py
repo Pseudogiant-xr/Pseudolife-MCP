@@ -36,7 +36,10 @@ def _faulthandler_timeout() -> float:
 
 def _shortest_ci_job_timeout_seconds() -> int:
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
-    minutes = [int(job["timeout-minutes"]) for job in jobs.values() if "timeout-minutes" in job]
+    # Only jobs that run tests: a gate of a few seconds has nothing to dump.
+    minutes = [int(job["timeout-minutes"]) for job in jobs.values() if "timeout-minutes" in job
+               and any("pytest" in step.get("run", "") or "ci_tests.sh" in step.get("run", "")
+                       for step in job.get("steps") or [])]
     assert minutes, "no timeout-minutes in ci.yml"
     return min(minutes) * 60
 

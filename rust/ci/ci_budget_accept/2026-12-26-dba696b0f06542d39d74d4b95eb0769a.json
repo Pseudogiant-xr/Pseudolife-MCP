@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-half",
+  "before": null,
+  "fingerprint": "0c93836477c46825",
+  "reason": "New matrix job made of the former test job: the same steps, the tests divided by one list in ops/ci_tests.sh. Its two runs are priced by the estimates in ci_budget.json (17.5 and 15.3 minutes)."
+}

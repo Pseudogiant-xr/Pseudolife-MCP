@@ -2,6 +2,31 @@
 # Keep the full Linux suite and its exit status while recording runner evidence.
 set -euo pipefail
 
+# CI runs the suite in two halves side by side (ci.yml's `test-half`):
+# `--half 1` runs the files below, `--half 2` every other test file, so a new
+# file needs no entry and none can fall between the halves. Without --half,
+# the whole suite. The list balances the time: test_integrate_script.py alone
+# is 11 to 16 of the suite's 37 to 55 minutes of tests (batch runs of 24 to 26
+# December 2026), and with --dist loadfile a file stays on one worker, so it
+# goes first, and the files beside it fill the other worker for about as long.
+half_1=(
+    tests/test_integrate_script.py
+    tests/test_installer_native_client_ps.py
+    tests/test_installer_client_only_ps_native.py
+    tests/test_installer_native_client.py
+    tests/test_wsl_suite_launcher.py
+    tests/test_installer_bank_question_native.py
+)
+selection=()
+if [[ "${1:-}" == --half ]]; then
+    case "${2:-}" in
+        1) selection=("${half_1[@]}") ;;
+        2) selection=("${half_1[@]/#/--ignore=}") ;;
+        *) echo "ci_tests: --half takes 1 or 2, not '${2:-}'" >&2; exit 2 ;;
+    esac
+    shift 2
+fi
+
 mkdir -p ci-results
 python - <<'PY' > ci-results/runtime.json
 import importlib.metadata
@@ -82,7 +107,8 @@ set +e
 /usr/bin/time -v -o ci-results/process.txt \
     timeout --signal=ABRT --kill-after=60s 50m \
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2 --dist loadfile -ra \
-    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "$@"
+    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml \
+    ${selection[@]+"${selection[@]}"} "$@"
 test_status=$?
 if (( ${#profile[@]} )) && [[ -f ci-results/profile/manifest.json ]]; then
     python evals/suite_profile_summary.py --profile-dir ci-results/profile \

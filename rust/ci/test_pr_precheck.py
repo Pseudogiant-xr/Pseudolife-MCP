@@ -248,7 +248,7 @@ def test_prechecks_are_ordinary_pr_only_and_keep_python_dependencies_isolated():
 def test_precheck_data_tests_join_the_native_windows_lite_selection():
     import yaml
     jobs = yaml.safe_load((precheck.ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-    scripts = "\n".join(step.get("run", "") for step in jobs["test-lite-windows"]["steps"])
+    scripts = "\n".join(half["tests"] for half in jobs["test-lite-windows-half"]["strategy"]["matrix"]["include"])
     assert "rust/ci/test_pr_precheck.py" in scripts and "rust/ci/test_pr_precheck_run.py" in scripts
 
 

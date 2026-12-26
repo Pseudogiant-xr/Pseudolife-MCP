@@ -4,11 +4,12 @@
 #   * test            — full suite vs the production-parity PG 18 service
 #                       container (pgvector image, same as the Docker tier
 #                       since the 2026-08-14 16→18 bump) on the test tooling
-#                       alone;
+#                       alone, in two halves (`test-half`) side by side;
 #   * test-lite-windows — the product paths that differ on Windows (embedded
 #                       provider, shim daemon spawn, credential ACLs, the
 #                       msvcrt locks) on a real Windows runner, with no
-#                       retries. Windows runners cannot host service
+#                       retries, in two halves (`test-lite-windows-half`).
+#                       Windows runners cannot host service
 #                       containers at all, so embedded PG is the only
 #                       Postgres coverage possible there; the FULL suite on
 #                       Windows stays future work (embedder wall-time).
@@ -394,11 +395,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m rust.ci.pr_hygiene
 
-  test:
+  test-half:
+    # The full suite in two halves side by side; `test` below is the check
+    # that needs both. ops/ci_tests.sh holds the one list that divides them:
+    # half 1 runs the files on it, half 2 everything else, a new file
+    # included.
+    name: test half ${{ matrix.half }}
     needs: scope
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
+    strategy:
+      # One half's failure must not hide the other's.
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     runs-on: ubuntu-latest
     # ops/ci_tests.sh bounds pytest at 50 min (its comment names the
     # 2026-11-24/25 measurements); the installs, the native build and
@@ -521,22 +532,167 @@ jobs:
         env:
           OMP_NUM_THREADS: "2"
           PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
-        run: bash ops/ci_tests.sh
+        run: bash ops/ci_tests.sh --half ${{ matrix.half }}
 
       - name: Upload test diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: test-diagnostics
+          name: test-diagnostics-${{ matrix.half }}
           path: ci-results/
           retention-days: 14
           if-no-files-found: warn
 
-  test-lite-windows:
+  test:
+    # The required check of the full suite, under the name the ruleset asks for.
+    # The same condition as the halves', so it is skipped when they are
+    # skipped on purpose: a passed `test` means that the tests ran, which a
+    # master push, the nightly and a rebuilt batch rely on. always(): it must
+    # also report when a half failed, was cancelled or never started.
+    needs: [scope, test-half]
+    if: ${{ always() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # ops/integrate.py reads a gate that failed at this step as cancelled,
+      # not failing, as it does for the Parity gates in rust.yml.
+      - name: A needed job was cancelled
+        if: ${{ contains(needs.*.result, 'cancelled') }}
+        run: exit 1
+      - name: Require both halves to pass
+        if: ${{ !contains(needs.*.result, 'cancelled') }}
+        env:
+          HALVES: ${{ needs.test-half.result }}
+        run: |
+          if [ "$HALVES" != success ]; then
+            echo "::error::a half of test did not pass (result: $HALVES); its own job, 'test half 1' or 'test half 2', says why"
+            exit 1
+          fi
+
+  test-lite-windows-half:
+    # The Windows product paths in two halves side by side, divided by the
+    # lists below; `test-lite-windows` is the check that needs both.
+    name: test-lite-windows half ${{ matrix.half }}
     needs: scope
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') }}
+    strategy:
+      # One half's failure must not hide the other's.
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+        # What each half runs. A file belongs to one half, with every pick
+        # and --deselect of it; tests/test_ci_windows_lanes.py keeps it so.
+        # About 12 minutes of tests each, by the times of eight batch runs of
+        # 24 to 26 December 2026 (test_integrate_script 8, prune_worktrees 5.5).
+        include:
+          - half: 1
+            tests: >-
+              tests/test_scheduled_task_lock.py
+              tests/test_installer_reruns_native.py
+              tests/test_installer_client_update_schedule.py
+              tests/test_codeql_depinfo.py
+              tests/test_integrate_script.py::test_the_far_half_checks_exactly_the_batch_head_in_its_gate_copy
+              tests/test_integrate_script.py::test_the_far_half_withholds_credentials_from_cargo
+              tests/test_integrate_script.py::test_the_far_half_withholds_what_the_local_check_withholds
+              tests/test_integrate_script.py::test_the_far_half_tags_its_verdict_with_the_runs_nonce
+              tests/test_integrate_script.py::test_a_killed_runs_leftovers_are_swept_by_the_next
+              tests/test_integrate_script.py::test_a_trailing_separator_keeps_the_gate_beside_the_clone
+              tests/test_integrate_script.py::test_the_next_batch_reuses_the_gate_copy_clean
+              tests/test_integrate_script.py::test_the_far_half_reports_cargos_own_exit
+              tests/test_integrate_script.py::test_a_bundle_that_is_not_the_batch_head_is_refused_before_cargo
+              tests/test_integrate_script.py::test_a_base_origin_lacks_is_refused
+              tests/test_integrate_script.py::test_a_clone_that_cannot_reach_origin_is_refused
+              tests/test_integrate_script.py::test_no_usable_bundle_is_refused
+              tests/test_integrate_script.py::test_only_an_integrate_ref_is_taken
+              tests/test_integrate_script.py::test_a_held_gate_lock_waits_then_refuses
+              tests/test_integrate_script.py::test_build_and_the_far_half_agree_end_to_end
+              tests/test_integrate_script.py::test_the_harness_far_half_runs_the_batch_tests_with_its_services_up
+              tests/test_integrate_script.py::test_a_failing_batch_test_is_pytests_exit_and_the_services_still_stop
+              tests/test_integrate_script.py::test_services_that_do_not_start_are_not_run_and_are_stopped
+              tests/test_integrate_script.py::test_a_machine_without_a_services_hook_is_not_run
+              tests/test_integrate_script.py::test_the_harness_far_half_refuses_a_bundle_that_is_not_the_batch_head
+              tests/test_integrate_script.py::test_the_harness_far_half_tags_its_verdict_with_the_runs_nonce
+              tests/test_integrate_script.py::test_harness_far_half_scrubs_ambient_environment_before_member_code
+              tests/test_integrate_script.py::test_harness_far_half_refuses_junctions_without_touching_the_target
+              tests/test_integrate_script.py::test_harness_far_half_cleans_an_ordinary_untracked_file
+              tests/test_integrate_script.py::test_harness_controller_ships_its_lock_helper_over_stdin
+              tests/test_integrate_script.py::test_database_lock_excludes_another_worker_and_names_holder
+              tests/test_integrate_script.py::test_database_lock_owner_death_stops_its_child_before_reuse
+              tests/test_integrate_script.py::test_database_lock_wrapper_preserves_exit_and_releases
+              tests/test_integrate_script.py::test_database_lock_free_handle_overwrites_old_metadata
+              tests/test_harness_database_turn.py
+              tests/test_harness_database_turn_native.py
+              tests/test_harness_selection.py
+              tests/test_integrate_script.py::test_harness_environment_cleanup_removes_only_its_own_created_path
+              tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_a_link_without_touching_its_target
+              tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_an_active_process
+              tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_an_owned_child_without_an_argv_path
+              tests/test_integrate_script.py::test_harness_environment_cannot_retain_a_removed_dependency
+              tests/test_integrate_script.py::test_service_managing_harness_refuses_a_missing_turn_marker
+              tests/test_integrate_script.py::test_harness_far_half_requires_every_unittest_command_to_execute_and_pass
+              tests/test_integrate_script.py::test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one
+              tests/test_integrate_script.py::test_harness_far_half_refuses_a_pytest_selection_that_collects_nothing
+              tests/test_integrate_script.py::test_harness_far_half_refuses_an_unknown_unit_runner_before_services
+              tests/test_integrate_script.py::test_harness_far_half_refuses_an_unpinned_fixture_requirement_before_services
+              tests/test_integrate_script.py::test_harness_database_lock_covers_services_and_releases_after_failure
+              tests/test_integrate_script.py::test_harness_waiting_for_worker_database_turn_leaves_suite_lock_free
+              tests/test_integrate_script.py::test_the_harness_runs_on_the_dev_machine_and_open_checks_its_result
+              tests/test_integrate_script.py::test_a_drive_under_the_floor_is_not_run_never_a_red_batch
+              tests/test_integrate_script.py::test_a_held_full_suite_lock_is_not_run
+              tests/test_integrate_script.py::test_a_suite_that_starts_during_the_check_waits_for_it
+              tests/test_integrate_script.py::test_a_hook_a_batch_left_in_the_clone_does_not_run
+              tests/test_integrate_script.py::test_a_no_hooks_path_that_exists_is_refused
+          - half: 2
+            tests: >-
+              tests/test_schema_version.py
+              tests/test_installer_claude_profile_native.py
+              tests/test_installer_client_only_native.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
+              tests/test_installer_client_only_ps_native.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
+              tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
+              tests/test_shim_python.py
+              tests/test_shim_cutover.py
+              tests/test_shim_autostart_native_default.py
+              tests/test_prune_worktrees.py
+              tests/test_ops_install_worktree_retention.py
+              tests/test_runner_cleanup.py
+              tests/test_selfhosted_windows_scripts.py
+              tests/test_windowless_children.py
+              tests/test_installer_engine_native.py
+              tests/test_installer_retired_daemon.py
+              tests/test_installer_py_launcher_ps_native.py
+              tests/test_installer_unattended_native.py
+              tests/test_installer_resources_native.py
+              tests/test_installer_clone_authority.py
+              tests/test_installer_lite.py
+              tests/test_installer_client_engine.py
+              tests/test_installer_native_client_ps.py
+              rust/ci/test_pr_precheck.py
+              rust/ci/test_pr_precheck_run.py
+              tests/test_claude_shim_windows_prompt.py
+              tests/test_suite_lock.py::test_contention_errors_read_as_busy
+              tests/test_suite_lock.py::test_any_other_lock_error_is_raised_instead_of_waited_on
+              tests/test_suite_lock.py::test_a_ticket_counts_while_its_owner_holds_it
+              tests/test_suite_lock.py::test_a_full_run_takes_the_lock_and_records_its_holder
+              tests/test_suite_lock.py::test_a_second_process_waits_then_takes_the_lock_on_release
+              tests/test_suite_lock.py::test_the_lock_is_released_when_its_holder_crashes
+              tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
+              tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
+              tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
+              tests/test_client_install_ux.py::test_installer_ps1_parses
+              tests/test_client_install_ux.py::test_install_ps1_update_line_names_the_launcher_until_path_finds_it
+              tests/test_client_install_ux.py::test_installers_support_codex_hook_on_windows
+              tests/test_installer_plugin_native.py::test_fresh_machine_gets_marketplace_and_plugin
+              tests/test_codex_hooks.py::test_native_hook_rejects_broadened_managed_connection_acl
+              tests/test_codex_hooks.py::test_plugin_native_windows_prompt_context
+              tests/test_codex_hooks.py::test_native_session_start_sends_the_plugin_version
+              tests/test_codex_hooks.py::test_native_tight_hooks_print_nothing_for_a_down_loopback_daemon
+              tests/test_codex_hooks.py::test_native_probe_failure_makes_todays_request
+              tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_accepts_late
+              tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_answers_late
+              tests/test_codex_hooks.py::test_native_probe_sends_nothing_and_the_request_follows
+              tests/test_codex_hooks.py::test_native_other_hooks_are_not_probed
     runs-on: windows-latest
     # No embedding model is loaded. On 2026-11-18 batches #1735 and #1737
     # finished in 29m35s and 29m31s. Both #1742 attempts hit 30 minutes
@@ -704,117 +860,37 @@ jobs:
         run: >-
           python -m pytest -ra --durations=30
           --junitxml=ci-results/test-lite-windows.xml
-          tests/test_schema_version.py
-          tests/test_installer_claude_profile_native.py
-          tests/test_installer_client_only_native.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
-          tests/test_installer_client_only_ps_native.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
-          tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
-          tests/test_shim_python.py
-          tests/test_shim_cutover.py
-          tests/test_shim_autostart_native_default.py
-          tests/test_prune_worktrees.py
-          tests/test_ops_install_worktree_retention.py
-          tests/test_runner_cleanup.py
-          tests/test_selfhosted_windows_scripts.py
-          tests/test_windowless_children.py
-          tests/test_scheduled_task_lock.py
-          tests/test_installer_reruns_native.py
-          tests/test_installer_engine_native.py
-          tests/test_installer_retired_daemon.py
-          tests/test_installer_py_launcher_ps_native.py
-          tests/test_installer_unattended_native.py
-          tests/test_installer_client_update_schedule.py
-          tests/test_installer_resources_native.py
-          tests/test_installer_clone_authority.py
-          tests/test_installer_lite.py
-          tests/test_installer_client_engine.py
-          tests/test_installer_native_client_ps.py
-          tests/test_codeql_depinfo.py
-          rust/ci/test_pr_precheck.py
-          rust/ci/test_pr_precheck_run.py
-          tests/test_integrate_script.py::test_the_far_half_checks_exactly_the_batch_head_in_its_gate_copy
-          tests/test_integrate_script.py::test_the_far_half_withholds_credentials_from_cargo
-          tests/test_integrate_script.py::test_the_far_half_withholds_what_the_local_check_withholds
-          tests/test_integrate_script.py::test_the_far_half_tags_its_verdict_with_the_runs_nonce
-          tests/test_integrate_script.py::test_a_killed_runs_leftovers_are_swept_by_the_next
-          tests/test_integrate_script.py::test_a_trailing_separator_keeps_the_gate_beside_the_clone
-          tests/test_integrate_script.py::test_the_next_batch_reuses_the_gate_copy_clean
-          tests/test_integrate_script.py::test_the_far_half_reports_cargos_own_exit
-          tests/test_integrate_script.py::test_a_bundle_that_is_not_the_batch_head_is_refused_before_cargo
-          tests/test_integrate_script.py::test_a_base_origin_lacks_is_refused
-          tests/test_integrate_script.py::test_a_clone_that_cannot_reach_origin_is_refused
-          tests/test_integrate_script.py::test_no_usable_bundle_is_refused
-          tests/test_integrate_script.py::test_only_an_integrate_ref_is_taken
-          tests/test_integrate_script.py::test_a_held_gate_lock_waits_then_refuses
-          tests/test_integrate_script.py::test_build_and_the_far_half_agree_end_to_end
-          tests/test_integrate_script.py::test_the_harness_far_half_runs_the_batch_tests_with_its_services_up
-          tests/test_integrate_script.py::test_a_failing_batch_test_is_pytests_exit_and_the_services_still_stop
-          tests/test_integrate_script.py::test_services_that_do_not_start_are_not_run_and_are_stopped
-          tests/test_integrate_script.py::test_a_machine_without_a_services_hook_is_not_run
-          tests/test_integrate_script.py::test_the_harness_far_half_refuses_a_bundle_that_is_not_the_batch_head
-          tests/test_integrate_script.py::test_the_harness_far_half_tags_its_verdict_with_the_runs_nonce
-          tests/test_integrate_script.py::test_harness_far_half_scrubs_ambient_environment_before_member_code
-          tests/test_integrate_script.py::test_harness_far_half_refuses_junctions_without_touching_the_target
-          tests/test_integrate_script.py::test_harness_far_half_cleans_an_ordinary_untracked_file
-          tests/test_integrate_script.py::test_harness_controller_ships_its_lock_helper_over_stdin
-          tests/test_integrate_script.py::test_database_lock_excludes_another_worker_and_names_holder
-          tests/test_integrate_script.py::test_database_lock_owner_death_stops_its_child_before_reuse
-          tests/test_integrate_script.py::test_database_lock_wrapper_preserves_exit_and_releases
-          tests/test_integrate_script.py::test_database_lock_free_handle_overwrites_old_metadata
-          tests/test_harness_database_turn.py
-          tests/test_harness_database_turn_native.py
-          tests/test_harness_selection.py
-          tests/test_integrate_script.py::test_harness_environment_cleanup_removes_only_its_own_created_path
-          tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_a_link_without_touching_its_target
-          tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_an_active_process
-          tests/test_integrate_script.py::test_harness_environment_cleanup_refuses_an_owned_child_without_an_argv_path
-          tests/test_integrate_script.py::test_harness_environment_cannot_retain_a_removed_dependency
-          tests/test_integrate_script.py::test_service_managing_harness_refuses_a_missing_turn_marker
-          tests/test_integrate_script.py::test_harness_far_half_requires_every_unittest_command_to_execute_and_pass
-          tests/test_integrate_script.py::test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one
-          tests/test_integrate_script.py::test_harness_far_half_refuses_a_pytest_selection_that_collects_nothing
-          tests/test_integrate_script.py::test_harness_far_half_refuses_an_unknown_unit_runner_before_services
-          tests/test_integrate_script.py::test_harness_far_half_refuses_an_unpinned_fixture_requirement_before_services
-          tests/test_integrate_script.py::test_harness_database_lock_covers_services_and_releases_after_failure
-          tests/test_integrate_script.py::test_harness_waiting_for_worker_database_turn_leaves_suite_lock_free
-          tests/test_integrate_script.py::test_the_harness_runs_on_the_dev_machine_and_open_checks_its_result
-          tests/test_integrate_script.py::test_a_drive_under_the_floor_is_not_run_never_a_red_batch
-          tests/test_integrate_script.py::test_a_held_full_suite_lock_is_not_run
-          tests/test_integrate_script.py::test_a_suite_that_starts_during_the_check_waits_for_it
-          tests/test_integrate_script.py::test_a_hook_a_batch_left_in_the_clone_does_not_run
-          tests/test_integrate_script.py::test_a_no_hooks_path_that_exists_is_refused
-          tests/test_claude_shim_windows_prompt.py
-          tests/test_suite_lock.py::test_contention_errors_read_as_busy
-          tests/test_suite_lock.py::test_any_other_lock_error_is_raised_instead_of_waited_on
-          tests/test_suite_lock.py::test_a_ticket_counts_while_its_owner_holds_it
-          tests/test_suite_lock.py::test_a_full_run_takes_the_lock_and_records_its_holder
-          tests/test_suite_lock.py::test_a_second_process_waits_then_takes_the_lock_on_release
-          tests/test_suite_lock.py::test_the_lock_is_released_when_its_holder_crashes
-          tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
-          tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
-          tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
-          tests/test_client_install_ux.py::test_installer_ps1_parses
-          tests/test_client_install_ux.py::test_install_ps1_update_line_names_the_launcher_until_path_finds_it
-          tests/test_client_install_ux.py::test_installers_support_codex_hook_on_windows
-          tests/test_installer_plugin_native.py::test_fresh_machine_gets_marketplace_and_plugin
-          tests/test_codex_hooks.py::test_native_hook_rejects_broadened_managed_connection_acl
-          tests/test_codex_hooks.py::test_plugin_native_windows_prompt_context
-          tests/test_codex_hooks.py::test_native_session_start_sends_the_plugin_version
-          tests/test_codex_hooks.py::test_native_tight_hooks_print_nothing_for_a_down_loopback_daemon
-          tests/test_codex_hooks.py::test_native_probe_failure_makes_todays_request
-          tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_accepts_late
-          tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_answers_late
-          tests/test_codex_hooks.py::test_native_probe_sends_nothing_and_the_request_follows
-          tests/test_codex_hooks.py::test_native_other_hooks_are_not_probed
+          ${{ matrix.tests }}
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: test-lite-windows-results
+          name: test-lite-windows-results-${{ matrix.half }}
           path: ci-results/
           retention-days: 14
           if-no-files-found: warn
+
+  test-lite-windows:
+    # Both halves of the Windows product paths, under the one name readers
+    # know. The same condition as the halves', so it is skipped when they are
+    # skipped on purpose and passes only when both passed. No ruleset asks for
+    # it, so unlike `test` it needs no always(): a cancelled run cancels the
+    # halves, which say so themselves, and ops/integrate.py reads a second
+    # gate that fails in a cancelled run as a real failure.
+    needs: [scope, test-lite-windows-half]
+    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both halves to pass
+        env:
+          HALVES: ${{ needs.test-lite-windows-half.result }}
+        run: |
+          if [ "$HALVES" != success ]; then
+            echo "::error::a half of test-lite-windows did not pass (result: $HALVES); its own job, 'test-lite-windows half 1' or 'test-lite-windows half 2', says why"
+            exit 1
+          fi
 
   test-lite-macos:
     needs: scope

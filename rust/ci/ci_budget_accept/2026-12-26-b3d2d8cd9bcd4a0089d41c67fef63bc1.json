@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "6d3685c5e2e74096",
+  "fingerprint": "983ec2658f29104f",
+  "reason": "Now the gate of the two halves: two short shell steps in place of the suite, which moved to test-half."
+}

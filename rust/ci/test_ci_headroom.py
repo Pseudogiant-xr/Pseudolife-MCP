@@ -202,6 +202,32 @@ def test_two_artifacts_in_one_job_window_are_not_guessed_between():
     assert ci_headroom.artifact_for(job, [dict(one, name="test-lite-windows-results")]) is None
 
 
+def test_each_half_of_the_suite_reads_its_own_artifact():
+    # Both halves run and upload at the same time, so only the name tells
+    # their diagnostics apart.
+    window = {"started_at": "2026-12-28T03:00:00Z", "completed_at": "2026-12-28T03:20:00Z"}
+    both = [{"name": f"test-diagnostics-{half}", "created_at": "2026-12-28T03:19:00Z", "id": half} for half in (1, 2)]
+    for half in (1, 2):
+        assert ci_headroom.artifact_for({**window, "name": f"test half {half}"}, both)["id"] == half
+    assert ci_headroom.artifact_for({**window, "name": "test"}, both) is None
+
+
+def test_a_run_from_before_the_halves_is_not_measured_against_the_gate():
+    # `test` was the whole suite and is now a gate of a few seconds: its old
+    # half-hour runs, read the day after the change or kept in the issue,
+    # are no near miss of the gate's five minutes.
+    ci = copy.deepcopy(CI)
+    ci["jobs"]["test"] = {"runs-on": "ubuntu-latest", "timeout-minutes": 5, "steps": [{"run": "true"}]}
+    today = bounds(ONE_BOUND, ci=ci)
+    assert [f for f in read(today).findings if f.job == "test" and f.kind == "job"] == []
+    before = copy.deepcopy(CI)
+    before["jobs"]["test"]["timeout-minutes"] = 65
+    kept = [f for f in read(bounds(ONE_BOUND, ci=before)).findings if f.job == "test" and f.kind == "job"]
+    assert kept and [ci_headroom.still_holds(today, f) for f in kept] == [None] * len(kept)
+    # A run close to today's bound still counts, also one stopped just past it.
+    assert not ci_headroom.outlived(5.2, 5)
+
+
 # --- bounds -------------------------------------------------------------------
 
 def test_the_rust_job_bound_follows_the_run():

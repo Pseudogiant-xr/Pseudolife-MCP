@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "99f1e9287cd4b6f2",
+  "fingerprint": "bfab31f2e38423c8",
+  "reason": "Now the gate of the two halves: one short shell step in place of the tests, which moved to test-lite-windows-half."
+}

@@ -35,7 +35,7 @@ def bounds() -> dict[str, int]:
     return {
         "rust.yml rust (batch, push, nightly)": int(found.group(3)),
         "rust.yml rust (ordinary pull request)": int(found.group(1)),
-        "ci.yml test-lite-windows": int(ci["jobs"]["test-lite-windows"]["timeout-minutes"]),
+        "ci.yml test-lite-windows": int(ci["jobs"]["test-lite-windows-half"]["timeout-minutes"]),
         "parity_scope.py cli job_timeout": int(cli.group(1)),
     }
 

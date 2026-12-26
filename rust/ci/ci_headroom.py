@@ -268,9 +268,12 @@ def read_members(archive: bytes) -> dict[str, str]:
 def artifact_for(job: dict, artifacts: list[dict]) -> dict | None:
     """The diagnostics artifact this job attempt uploaded: every attempt
     uploads one under the same name, so it is the one created while the job
-    ran (it uploads in its last steps)."""
+    ran (it uploads in its last steps). A half of the suite (`test half 1`)
+    adds its number to the name, because both run at the same time."""
+    half = re.search(r" half (\d+)$", job.get("name", ""))
+    name = f"{DIAGNOSTICS}-{half.group(1)}" if half else DIAGNOSTICS
     start, end = parse_time(job["started_at"]), parse_time(job["completed_at"]) + timedelta(minutes=2)
-    found = [artifact for artifact in artifacts if artifact.get("name") == DIAGNOSTICS
+    found = [artifact for artifact in artifacts if artifact.get("name") == name
              and not artifact.get("expired") and artifact.get("created_at")
              and start <= parse_time(artifact["created_at"]) <= end]
     return found[0] if len(found) == 1 else None
@@ -349,6 +352,14 @@ class Bounds:
         return shape, bound, note
 
 
+def outlived(minutes: float, bound: float) -> bool:
+    """A job is stopped at its bound, so one that ran for twice today's bound
+    ran under an older, larger one and says nothing about this one: `test`
+    was the whole suite until its halves took it over and left that name to
+    a gate of a few seconds."""
+    return minutes > 2 * bound
+
+
 def ran(job: dict) -> bool:
     """A job that started on a runner: one cancelled while it waited for one
     has no steps, and its times are the queue's."""
@@ -395,7 +406,7 @@ def examine(bounds: Bounds, workflow: str, run: dict, jobs: list[dict],
         # bound nor the job timeout, which no longer allows for its workload.
         if pytest is not None and pytest.selection not in bounds.pytest:
             continue
-        if minutes >= THRESHOLD * bound:
+        if minutes >= THRESHOLD * bound and not outlived(minutes, bound):
             reading.findings.append(Finding(kind="job", minutes=round(minutes, 2), bound=bound, note=note, **common))
         if pytest is not None:
             limit = float(bounds.pytest[pytest.selection])
@@ -418,6 +429,8 @@ def still_holds(bounds: Bounds, finding: Finding) -> Finding | None:
         if placed is None or placed[1] is None:
             return None
         bound, note = placed[1], placed[2]
+        if outlived(finding.minutes, bound):
+            return None
     if finding.minutes < THRESHOLD * bound:
         return None
     return Finding(**{**asdict(finding), "bound": bound, "note": note})

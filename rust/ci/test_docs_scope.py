@@ -20,7 +20,9 @@ from rust.ci.parity_scope import DOCUMENT_DIRECTORY_EXCLUSIONS, RUST_PLAN_DOCS
 
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = "refs/heads/master"
-CI_JOBS = ("guards", "test", "test-lite-windows", "test-lite-macos",
+# The two suites that run in halves, and the gates that carry their names.
+HALVED = {"test": "test-half", "test-lite-windows": "test-lite-windows-half"}
+CI_JOBS = ("guards", *HALVED, *HALVED.values(), "test-lite-macos",
            "test-windows-nightly", "frontend")
 RUST_JOBS = ("rust", "rust-lint", "candidate", "candidate-harness", "fixtures", "daemon-image")
 RUST_CHECKS = ("Rust / ubuntu-latest", "Rust / windows-latest",
@@ -284,11 +286,12 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
     rust_outputs = {"full": str(full).lower(), "rust": str(rust).lower()}
 
     fast = {"frontend"}
-    python_checks = {"test", "test-lite-windows", "test-lite-macos"}
+    python_checks = PYTHON_LANES
     rust_only = case in ("rust-only-push", "rust-plan-api-failure")
     ci_expected = {"guards"} if expected == "docs" else fast | ({"guards"} if rust_only else python_checks)
     if case == "batch-passed":
-        ci_expected.remove("test")
+        # The gate passed there, so neither it nor its halves run again.
+        ci_expected -= {"test", "test-half"}
     assert selected_lanes("ci.yml", CI_JOBS, "push", ci) == ci_expected
     assert ci.get("rust_only") == ("true" if rust_only else None)
     assert selected_lanes("rust.yml", RUST_JOBS, "push", rust_outputs) == (
@@ -637,7 +640,7 @@ def test_the_contract_pins_reach_a_shallow_checkout(tmp_path, monkeypatch):
 
 GUIDE = "docs/guide/dreaming.md"
 RUST_FILE = "rust/shim/src/first.rs"
-PYTHON_LANES = {"test", "test-lite-windows", "test-lite-macos"}
+PYTHON_LANES = {*HALVED, *HALVED.values(), "test-lite-macos"}
 ALL_GUARDS = {*docs_scope.GUARDS_STEPS}
 
 

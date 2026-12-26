@@ -1006,8 +1006,8 @@ COVERED = {
          "interrupted_first_publication_needs_no_cleanup_to_be_readable "
          "first_upgrade_distinguishes_a_visible_choice_from_a_failed_save", MACOS_CLIENT),
     # The rust job's own OSes (ubuntu-latest, windows-latest) run "Check all targets".
-    ("ci.yml", "test", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
-    ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-lite-windows-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-windows-nightly", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     # The real-Codex hook nightly's client, on the Rust job's OSes.
     ("codex-hooks.yml", "hooks", "Build the native client the hook test runs"): (CLIENT_CMD, ALL),
