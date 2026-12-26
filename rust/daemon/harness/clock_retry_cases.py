@@ -39,6 +39,8 @@ from rust.harness_support.database_guard import assert_disposable_database
 pg = pgdisposable.Slice.from_env("pgs")
 PHASES = ("initial", "clock-corrected", "column-dropped", "retry", "healthy-clock-broken", "healthy")
 GOLDEN = HERE / "goldens" / "clock-retry.json"
+# The ignored test this script runs with a bank.
+RUST_TEST = "service::tests::db_clock_reseed_retry"
 CONFIG = """embedding:
   model_name: fixture-clock-retry
   backend: onnx
@@ -102,7 +104,7 @@ def invoke(binary, kind, dsn, home, model, phases, output, mutant=None):
     for key in list(env):
         if key.startswith("PL_") and key != "PL_HARNESS_SLICE" and not key.startswith("PL_PGS_CLOCK_"):
             env.pop(key)
-    command = [str(binary), "--exact", "service::tests::db_clock_reseed_retry", "--nocapture"]
+    command = [str(binary), "--ignored", "--exact", RUST_TEST, "--nocapture"]
     if mutant:
         env["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
     run = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, timeout=120)

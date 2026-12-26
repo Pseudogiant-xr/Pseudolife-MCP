@@ -12,7 +12,7 @@ mod cancellation;
 mod catalogue;
 mod difflib;
 pub mod dispatch;
-mod envelope;
+pub(crate) mod envelope;
 #[cfg(test)]
 mod handle_tests;
 pub mod identity;

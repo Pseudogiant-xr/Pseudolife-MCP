@@ -282,11 +282,8 @@ def _frozen_base(tmp_path, files, *, mode="100644", ci_scope=True):
     ([], False),
     (["docs/guide.md"], False), (["tests/test_feature.py"], False),
     (["docs/guide.md", "tests/test_feature.py", "changelog.d/note.md"], False),
-    (["docs/guide.md", "rust/producer-census.json"], False),
-    (["rust/CUTOVER.md", "rust/producer-census.json"], False),
-    (["rust/producer-census.json"], True),
-    (["docs/guide.md", "rust/producer-census.json.bak"], True),
-    (["docs/guide.md", "rust/producer-census.json", "pseudolife_memory/doctor_cli.py"], True),
+    (["rust/CUTOVER.md"], False),
+    (["docs/guide.md", "rust/contract-inventory.json"], True),
     (["pseudolife_memory/doctor_cli.py"], True), (["rust/shim/src/main.rs"], True),
     (["tests/test_runtime_seed.py"], True),
     # Markdown under evals/ waits on the head's own scope verdict (below);
@@ -575,9 +572,9 @@ def test_a_selector_verdict_of_the_wrong_shape_is_unread(integrate, monkeypatch,
 
 
 def test_an_always_skipped_diff_needs_no_actions_metadata(integrate, monkeypatch, tmp_path):
-    # Docs beside the generated census skip the Rust lanes whatever the docs
-    # lane does, so admission reads no run, as before.
-    out, _ = _frozen_base(tmp_path, ["docs/guide.md", "rust/producer-census.json"])
+    # Docs skip the Rust lanes whatever the docs lane does, so admission
+    # reads no run.
+    out, _ = _frozen_base(tmp_path, ["docs/guide.md"])
     monkeypatch.setattr(integrate, "_out", out)
     monkeypatch.setattr(integrate, "git", lambda *args, **kwargs:
                         SimpleNamespace(returncode=0, stdout="merged-tree\n"))

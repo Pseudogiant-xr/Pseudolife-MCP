@@ -529,10 +529,10 @@ async fn required_modes_name_invalid_root_without_exposing_its_path() {
 }
 
 #[tokio::test]
+#[ignore = "run by hand with pg_tls.py, which starts a PostgreSQL container"]
 async fn disposable_postgres_tls_matrix() {
-    let Ok(path) = std::env::var("PSEUDOLIFE_TEST_TLS_CASES") else {
-        return;
-    };
+    let path = std::env::var("PSEUDOLIFE_TEST_TLS_CASES")
+        .expect("pg_tls.py supplies the cases in PSEUDOLIFE_TEST_TLS_CASES");
     let cases: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).expect("TLS case file")).unwrap();
     let mut failures = Vec::new();

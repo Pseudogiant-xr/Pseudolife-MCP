@@ -2,9 +2,15 @@
 
 Each test here is ``#[ignore]``: an ordinary Cargo run reports it as ignored,
 and one asked for without its bank, a table or a right panics naming what is
-missing. ``startup_ci.py`` part 2 runs them on Linux from the executables the
+missing. CI runs them on Linux in a step of their own ("Daemon and client
+database tests", ``test_database_tests_ci.py``) from the executables the
 Fixtures job built, and a group passes only when exactly the tests it names
-ran and passed.
+ran and passed. By hand, with the test login's environment set:
+
+  python rust/daemon/harness/schema_ci.py --build-only --test-bin-out daemon.txt
+  python rust/daemon/harness/schema_ci.py --build-only --client --test-bin-out client.txt
+  python rust/daemon/harness/database_tests.py --rust-test-bin "$(cat daemon.txt)" \
+      --client-test-bin "$(cat client.txt)" --out database-tests.json
 
 The tests of one group share a bank and run one after another: they take the
 same writer lease and change the same passkeys, so in parallel processes 19
@@ -12,7 +18,9 @@ of 38 failed (23 December 2026, #2504).
 """
 from __future__ import annotations
 
+import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
@@ -21,6 +29,10 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import ignored_tests
+import schema_cases
+import writer_session_cases
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -91,18 +103,24 @@ TRACE_TESTS = (
     "read::cortex_search::tests::served_facts_recovers_abandoned_writer_transaction",
 )
 # Run by writer_session_cases.py, which plays the second writer.
-WRITER_TESTS = ("service::tests::db_writer_session_phases",)
+WRITER_TESTS = (writer_session_cases.RUST_TEST,)
 DAEMON_TESTS = (*BANK_TESTS, *ROLE_TESTS, *EMPTY_TESTS, *TRACE_TESTS, *WRITER_TESTS)
 
 # Opens a bank once, which creates its tables.
-CREATE_BANK = "storage::tests::db_open_once_for_state_compare"
-# The client's library test executable, beside the daemon's.
-CLIENT_TEST_BIN = "pseudolife-stdio-lib-test"
+CREATE_BANK = schema_cases.RUST_TEST
 # The longest group took 47 s on a Linux dev box (23 December 2026), most of
-# it retry windows the tests wait out; a hang ends well inside the part-2
-# step's 26 minutes.
-GROUP_TIMEOUT_S = 300
+# it retry windows the tests wait out. A group that hangs ends early enough
+# for the others to run inside the step's 10 minutes; writer_session_cases.py
+# ends its own test after 300 s.
+GROUP_TIMEOUT_S = 150
 WRITER_TIMEOUT_S = 330
+
+
+def make_runnable(binary: Path) -> None:
+    """Restore the right to run ``binary``, which an artifact download drops.
+    One that may be run already is left alone: it can belong to another user."""
+    if not os.access(binary, os.X_OK):
+        binary.chmod(binary.stat().st_mode | 0o100)
 
 
 def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, dsn: str) -> dict:
@@ -112,9 +130,12 @@ def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, ds
     child[variable] = dsn
     command = [str(binary), "--include-ignored", "--exact", *tests, "--test-threads=1"]
     try:
+        make_runnable(binary)
         run = subprocess.run(command, cwd=REPO, env=child, capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
         code, out, err = run.returncode, run.stdout, run.stderr
+    except OSError as error:  # missing, or not ours to run: this group's failure only
+        code, out, err = None, "", f"{binary.name} cannot be run ({type(error).__name__}: {error.strerror})\n"
     except subprocess.TimeoutExpired as expired:
         code = None
         out, err = (stream.decode("utf-8", "replace") if isinstance(stream, bytes) else stream or ""
@@ -129,6 +150,40 @@ def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, ds
         print(out.replace(dsn, "<bank>"), end="")
         print(err.replace(dsn, "<bank>"), end="", file=sys.stderr)
     return {"exit_code": code, "passed": len(passed), "accepted": accepted}
+
+
+def without_a_database(program: str, binary: Path, env: dict) -> dict:
+    """With no database named, every test a script runs must fail, for that reason.
+
+    One that passes would pass in CI as well on the day its script stops
+    naming a database, or names it wrong. So might one that fails for want of
+    something else, which its script still supplies on that day. The names are
+    the executable's own, so a test that is ignored and run by nothing is
+    refused here too."""
+    make_runnable(binary)
+    ignored = ignored_tests.ignored_in(binary)
+    tests = [test for test in ignored if ignored_tests.run_in_ci(program, test)]
+    left = ignored_tests.unexplained(program, ignored)
+    # Nor may a test reach one through the login its script creates banks with.
+    child = {key: value for key, value in env.items() if not key.startswith(("PL_", "PSEUDOLIFE_"))}
+    run = subprocess.run([str(binary), "--ignored", "--exact", *tests], cwd=REPO, env=child, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
+    failed = re.search(r"^test result: FAILED\. 0 passed; (\d+) failed;", run.stdout, re.M)
+    passed = re.findall(r"^test (\S+) \.\.\. ok$", run.stdout, re.M)
+    said = dict(re.findall(r"^---- (\S+) stdout ----$(.*?)(?=^---- |^failures:$|\Z)", run.stdout, re.M | re.S))
+    other = [test for test in tests if test not in passed and "names no test database" not in said.get(test, "")]
+    accepted = not left and not other and failed is not None and int(failed[1]) == len(tests)
+    if left:
+        print(ignored_tests.refusal(left), file=sys.stderr)
+    for test in passed:
+        print(f"{test} passed without a database: take it from bank_for_tests, which panics when none is named",
+              file=sys.stderr)
+    for test in other:
+        print(f"{test} failed for another reason than its missing database: take the database first, so that "
+              "this run can tell", file=sys.stderr)
+    if not accepted:
+        print(run.stdout[-2000:], run.stderr[-2000:], sep="\n", file=sys.stderr)
+    return {"exit_code": run.returncode, "failed": int(failed[1]) if failed else None, "accepted": accepted}
 
 
 @contextmanager
@@ -150,7 +205,6 @@ def role_bank():
     It lives on a throwaway server of its own, so the login every other step
     of the shard uses gains no right."""
     sys.path.insert(0, str(REPO))
-    import psycopg
     from psycopg import sql
     from rust.ci import disposable_postgres
     login, name = "pl_role_tests", "pl_cf_w1a_roles"
@@ -159,14 +213,14 @@ def role_bank():
     server = disposable_postgres.start(Path.home(), "pl-cli-lease-postgres-roles-")
     try:
         password = secrets.token_hex(16)
-        with psycopg.connect(server.url("postgres"), autocommit=True) as conn:
+        with server.connect() as conn:
             conn.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEROLE PASSWORD {}").format(
                 sql.Identifier(login), sql.Literal(disposable_postgres.scram_verifier(password))))
             # Without it PostgreSQL 16 and later let a role's creator manage
             # the role but not act as it.
             conn.execute(sql.SQL("ALTER ROLE {} SET createrole_self_grant = 'set'").format(sql.Identifier(login)))
             conn.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(name), sql.Identifier(login)))
-        with psycopg.connect(server.url(name), autocommit=True) as conn:
+        with server.connect(name) as conn:
             conn.execute("CREATE EXTENSION vector")
         yield f"postgresql://{login}:{password}@{server.host}:{server.port}/{name}"
     finally:
@@ -185,11 +239,15 @@ def writer_session(binary: Path, env: dict) -> dict:
     return {"exit_code": code, "accepted": code == 0}
 
 
-def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
+def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str, dict]:
     """Every group, whatever the others did; a group that cannot be set up
-    fails under its own name."""
-    if os.name != "nt" and client.is_file():
-        client.chmod(client.stat().st_mode | 0o100)  # an artifact download drops it
+    fails under its own name. ``output`` is written after each group, so a
+    run that is cut off still says which ones finished."""
+    def daemon_without_a_database():
+        return {"daemon_without_a_database": without_a_database(ignored_tests.DAEMON, binary, env)}
+
+    def client_without_a_database():
+        return {"client_without_a_database": without_a_database(ignored_tests.CLIENT, client, env)}
 
     def shared_bank():
         with bank(pg, "w1a") as dsn:
@@ -214,13 +272,33 @@ def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
         return {"writer_tests": writer_session(binary, env)}
 
     result: dict[str, dict] = {}
-    for group in (shared_bank, role_tests, empty_tests, trace_tests, writer_tests):
+    for group in (daemon_without_a_database, client_without_a_database, shared_bank, role_tests, empty_tests,
+                  trace_tests, writer_tests):
         try:
             result.update(group())
         except Exception as error:  # noqa: BLE001 - reported, and the run fails
             print(f"{group.__name__} could not run: {type(error).__name__}: {error}", file=sys.stderr)
             result[group.__name__] = {"error": type(error).__name__, "accepted": False}
+        output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"database tests: {group.__name__} done", flush=True)
     refused = [name for name, value in result.items() if not value["accepted"]]
     print(f"database tests: FAIL ({', '.join(refused)})" if refused else "database tests: all ran and passed",
           flush=True)
     return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0], allow_abbrev=False)
+    parser.add_argument("--rust-test-bin", type=Path, required=True, help="the daemon's test executable")
+    parser.add_argument("--client-test-bin", type=Path, required=True, help="the client's library test executable")
+    parser.add_argument("--out", type=Path, required=True, help="result JSON path")
+    args = parser.parse_args(argv)
+    import pgdisposable
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="-1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    result = run_all(args.rust_test_bin.resolve(), args.client_test_bin.resolve(), env, pgdisposable,
+                     args.out.resolve())
+    return int(not all(value["accepted"] for value in result.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

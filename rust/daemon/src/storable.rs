@@ -123,3 +123,41 @@ pub(crate) async fn fits(
     let advice = format!("{field} {how} bytes, and up to {ALWAYS_FIT} always fit. {advice}");
     Err(Refusal { field, advice }.into())
 }
+
+/// A note's texts, its own one named `field`. PostgreSQL indexes the source,
+/// so a long one is tried in a row always rolled back.
+pub(crate) async fn note(
+    db: &Client,
+    field: &'static str,
+    note: &str,
+    source: &str,
+    tags: &[String],
+) -> Result<(), ToolError> {
+    const NOTE: &str = "INSERT INTO entries (band, text, embedding, ts, source) \
+         VALUES ('', '', array_fill(0::real, ARRAY[1024])::vector, 0, $1)";
+    text(&[(field, note), ("source", source)])?;
+    for tag in tags {
+        text(&[("tags", tag)])?;
+    }
+    if source.len() <= ALWAYS_FIT {
+        return Ok(());
+    }
+    let tried = crate::txn::run(db, |c| async move {
+        c.execute(NOTE, &[&source]).await?;
+        Err::<(), Option<tokio_postgres::Error>>(None)
+    })
+    .await;
+    match tried {
+        Err(Some(e)) if e.code() == Some(&SqlState::PROGRAM_LIMIT_EXCEEDED) => {
+            let field = "source";
+            let takes = source.len();
+            let advice = format!(
+                "source is too long: it takes {takes} bytes, and up to {ALWAYS_FIT} always fit. \
+                 Shorten it, or put its text in the note."
+            );
+            Err(Refusal { field, advice }.into())
+        }
+        Err(Some(e)) => Err(crate::fact_set::internal_cause(e)),
+        _ => Ok(()),
+    }
+}

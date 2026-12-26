@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::episodes::Caller;
 use crate::http::{App, RequestBody, json_response, read_body};
-use crate::store::{self, ToolError};
+use crate::mcp::dispatch::ToolError;
+use crate::store;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -79,5 +80,6 @@ pub async fn call(app: &App, path: &str, h: &HeaderMap, body: &mut RequestBody) 
                 }),
             )
         }
+        Err(e) => json_response(400, &crate::mcp::envelope::error_payload(name, &e)),
     }
 }

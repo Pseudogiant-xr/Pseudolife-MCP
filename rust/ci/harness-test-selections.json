@@ -150,6 +150,10 @@
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
     },
+    "rust/daemon/harness/test_database_tests_ci.py": {
+      "kind": "native",
+      "reason": "Runs database_tests.py: the daemon's and client's #[ignore] database tests on the parity job's own PostgreSQL and the Fixtures job's two test executables (#2504). It fails rather than skips in Actions and skips elsewhere, so it belongs only to the Linux cli-startup parity lane."
+    },
     "rust/daemon/harness/test_dream_cursor_cancel.py": {
       "kind": "native",
       "reason": "Requires the parity lane supplied sent-YAML or dream-contract executable."

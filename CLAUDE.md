@@ -236,11 +236,11 @@ touched, with no retrofit sweep.
   handles `cargo check`; a Rust-only batch's `suite` runs only its
   real-client tests), because that costs less than one CI run and the suite never
   collects `rust/`.
-- Nothing is fixed inside a batch except the generated census commit (a
+- Nothing is fixed inside a batch except the generated metadata commit (a
   conflicting member or a red batch's culprit is dropped with a comment,
-  and a census-only conflict is regenerated and a compatible budget-only
-  one normalized, not a drop), and it merges with a merge commit, never
-  squash, so GitHub marks its members merged.
+  and a compatible budget-only conflict is normalized, not a drop), and it
+  merges with a merge commit, never squash, so GitHub marks its members
+  merged.
 - **A batch built again after a drop** (`build --after-drop`) skips the
   suite and harness gates, never the compile check, under the
   conditions of `docs/dev/merge-batches.md` "After a drop" (read before

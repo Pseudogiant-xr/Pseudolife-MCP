@@ -9,6 +9,9 @@ mod auth;
 mod background;
 mod background_sessions;
 mod bank;
+#[cfg(test)]
+#[path = "../../shared/bank_for_tests.rs"]
+mod bank_for_tests;
 mod board;
 mod briefing;
 mod command_line;
@@ -74,7 +77,6 @@ mod principal_activity;
 #[cfg(feature = "principal-harness")]
 mod principal_probe;
 mod principals;
-mod py_repr_unicode14;
 mod pyjson;
 mod read;
 mod recall;

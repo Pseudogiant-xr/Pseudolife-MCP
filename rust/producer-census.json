@@ -6,16 +6,16 @@
     "docs/2026-06-21-fresh-eyes-review.md": "044e4de4fbd781656ff1d1228d6612d81e346c612d4219e34e3272353d7bb94a",
     "docs/2026-06-21-neural-memory-investigation.md": "3f3c15b4ca46cdada987b91b8f5811da8dcc44555057f10504ff21a079007e51",
     "docs/README.md": "b46529c26c0ac1f237feb33905b3b846dc6ab429e5f8dc04331ba9a5b96d0a53",
-    "docs/atlas/README.md": "9bb4d361f3ef4967be475e1a9aecf16b71767a04b3a8b64d081e279e7350d667",
+    "docs/atlas/README.md": "ed64cfd1da400474b47f2ede6a66b0a694e1576a65c0b87184b54d7f3533b3c1",
     "docs/atlas/atlas.html": "a6b4c8f505d05c9c176fc7eb24b72e47b186c0c8e172ce61ac07cdf5e4cc94cb",
-    "docs/atlas/atlas.json": "1c8ef5858a193baab1197a4a7b8eeb6d2903b1c993c0aeda170509763e61ac64",
+    "docs/atlas/atlas.json": "066d0465a46fd936e5edad8e92b0f4ad10d354113e299a56b8e17b9397185e5f",
     "docs/cortex-mcp-spec.md": "43fba1fe5e5cd3710f59d7e99b414f7b78ea15eaa70b620b23716f3fae308d32",
-    "docs/dev/ci-budget.md": "64cb931bdcc8ca581ff20818cf41653caf9b156dd5db6b4ed8c07a959587fd58",
+    "docs/dev/ci-budget.md": "ab84c9fbe6fc09d988df548d3aac378f6a7709b5ebce4b250f07c365a251bce5",
     "docs/dev/dev-machines.md": "47eb61eb85f48af851031cde108761d4bfb806aed30b10a2f093bc11caafbc05",
     "docs/dev/glossary.md": "23d7e082465bdbb994f976a56e680da4e30aa49de87848b0fac41567254f1341",
     "docs/dev/hosted-acceptance.md": "fc9a67683640296cabbea3f4a89a60bad2660981b82140b96a50399e732676ba",
     "docs/dev/install-ux.md": "167dcf4b0b275720370b785f67726d6f499a7e7df06327ff097dfee1846fe590",
-    "docs/dev/merge-batches.md": "c10df70b9fb6830bf055985bdaf166cc8ed5a0f23026c7a1537aea5bbf3dba68",
+    "docs/dev/merge-batches.md": "f8b3bf270359de8aacf316b1c39fa8f29e84145ceac9457dcfb055a0b948d0d8",
     "docs/dev/native-client-updates.md": "bf67774de2c7e33f9910cb5475f5b266d63265a96d47fa252c927fece052af68",
     "docs/dev/native-runtimes.md": "5ecebf4f4496e960e633b3eeddff0c93e2805b5e94f0babf94bee9d52ed1cc4f",
     "docs/dev/python-retirement.md": "90ad3be14c5e8cec656e1dfcaa3b95729e4ee99eab983e448904858f43ce8de8",
@@ -26,7 +26,7 @@
     "docs/guide/agent-isolation.md": "feafdf27c4420735a2ba9f21f12febaef2a7c6368268dfe9543dac8a316b6c37",
     "docs/guide/benchmarks.md": "ce54bd5cc0217910cd6f81b2e624d841d1d0ef14d5db7027a092022f906ac3e0",
     "docs/guide/comparison.md": "f175db416ebb7b2a9f57d11f911244437dc9d67ccabed5fbcba70eb9deb71663",
-    "docs/guide/configuration.md": "b69a572e756bebb4bbc56dc8d16a522288ce78c6a246a77851a8e44946338855",
+    "docs/guide/configuration.md": "b6eea3124209b7e1b245daecdef4880c5a3b3f54ca5fb3e6fce3364530453215",
     "docs/guide/coordination-recovery.md": "84709e3a8d5e8fac278e50097e82de0d169d59fba9904a00c7b31a84bbd796af",
     "docs/guide/dreaming.md": "c6e74f527da5c7d251f7a29723bb5ae4aba3cacea85f6196d6d5f91129c4cfb4",
     "docs/guide/episodes.md": "1c6133f5ef5a6803e7e525cabecfa06f13afc5782b2fea520ef396481054bb3c",
@@ -220,13 +220,13 @@
     "evals/codex_shim.py": "d73ad19bcd2d2b44c1eb7ef837a7f58a19b65d42dc2ac1383b48719dee091708",
     "examples/.mcp.json": "3bf6f87abe3636cb9f9ed590efe2227cd05eb5a9be72d993c6b0aa6191a503a5",
     "examples/CLAUDE.memory.md": "1ccb3d4b9f57ce34401df6bbba8c265fc962d64ada8bc2c87155107e38ed9679",
-    "examples/commands/dream.md": "874b42cb80c98c1e73ce1b9d5401036c22827439f58e87be08dd18afba2b4915",
+    "examples/commands/dream.md": "95a4a62ea89693b81498561eb569a46d24b9f30de417b1584f3d0c43bcda066c",
     "examples/hook-instructions.md": "5ccb5e7d55701afaab48681ce2c8505cc506d883365fa9a075a4ae92a4531808",
     "frontend/dist/assets/Geist-LICENSE.txt": "930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137",
     "frontend/dist/assets/index-DjKwtDQK.js": "ea3efd08a90f2e19729a3bd51be985e125d8e8279572169733bdb9ca4219b9c0",
     "frontend/dist/index.html": "1d08b30e874ab3f579c08232a8d71cc4cafb8d009ffee7fa720dc22401735b81",
     "frontend/dist/theme.js": "f2399e3aaa94b61d639937aab791511ef83efb27276330b82324a21be9eea17e",
-    "ops/.env.example": "8237cfdb2c7e9d0597d8c9b1e7d07090fbe6d8bcc10bc22dca489a50d7ecf6f8",
+    "ops/.env.example": "4e2fe97f1d3284d328f70154d3e5cc1bcdd198fb7a676426afef41fdfdfcfb42",
     "ops/Dockerfile.daemon-rust": "665c422365575333c6b77037848c2fd33ca232bf31b05d1f354279dfa16abb5e",
     "ops/Dockerfile.extractor": "8317327c2642ee630e1ec4bfb341af2865e3ada4b90130a6797b198ddc254ee1",
     "ops/Dockerfile.pg": "643492030cc3a221c4daf9d0d9205a858c10f8df8649865143ac443379f11373",
@@ -241,8 +241,8 @@
     "ops/acceptance/sanitize.py": "aa4ccaa114cd1aa371f51b778761c4b3167c3f0f548ab7f72ab0a7ee31dbb6be",
     "ops/add-user-path.ps1": "4ec89d4411fd4a2275313193d96682d76b20c7dd4bddf15a57f4acfcc58d7822",
     "ops/assemble_changelog.py": "5462bfcb97a59e280311f0a1628e406fd3a47a45ed3ef39418e1e263b422fb38",
-    "ops/backup.ps1": "bb5cecf2d8f634105c685d8b8ecb6449fd454555e78515eff3a553bf6bff1331",
-    "ops/backup.sh": "9a1d6a3cfbee762bff9e8a1058155df904809b6833533bbcbc7a4d4430ccd9cb",
+    "ops/backup.ps1": "02c3dde10ea97db962e14b0f2e837f7e14638afef215a4111f24608406a82b5b",
+    "ops/backup.sh": "2ffcdb36b86affb6774537a838142920769ae65e7133b88aa5f13c61449b086f",
     "ops/batch_timeline.py": "dc8140968be897f9db79287355f41eb5ab6a017b0a6372c0927dacbc210968be",
     "ops/ci_batch_passed.py": "d46e67db42324f9c5754a5791354836cc974b81b40ea15c058c70b8da8e2d3cf",
     "ops/ci_push_passed.py": "569048b24c7daa095b4f1a85822280c249cd0750c09ea46a69a14990e2e44bdf",
@@ -252,14 +252,14 @@
     "ops/compact-docker-vhdx.ps1": "3aa564ef7824cec3f08b785322df2bc65e4fafed6339926bb21299c56bcc6257",
     "ops/dev-database-lock.ps1": "259a5c310babeeab2ede9252cf3c67875fa629c4e4e1097f4262cdc1759881c2",
     "ops/dev-tmp-space.sh": "0efb4077dc2866309d19e7957abf5797fa6b126610458b8fb5482b83a880d19e",
-    "ops/docker-compose.ghcr.yml": "0ab2db9c7128d6383635655afe350088b51aca75f1008aeeba61654362b5fccd",
+    "ops/docker-compose.ghcr.yml": "d6b9fcd59f3f33e900adefc7056788bf00181185e1417c2f9bb4023d8de82564",
     "ops/docker-compose.rust-daemon.yml": "cf89652f998e67dfc1d8d9d0e3fabb8599145103369fc5f8f0fd64fc11b1fc68",
     "ops/docker-compose.rust-ghcr.yml": "67e65fb5aa2b79c912f9a71e3f4121cccae9cee3dbed15fbe770e3ea98b449e7",
     "ops/docker-compose.rust-shadow.yml": "d64328f58e81f65190d1e04ad5858ccd5af4d65a1629d68d4e6f5783c444d02f",
     "ops/docker-compose.rust.yml": "0661c72e13ec841d7ad2744fec271b67e4ac5c038ded86e4ca953f740113434b",
     "ops/docker-compose.stack-extractor.yml": "2af67c750ef93efe2528d7936ff2a8e5d3bd97c6d27721f41467ad79a1126091",
-    "ops/docker-compose.stack.yml": "1a5652863c9d66b0ec5836daee303ae74c394dd2ba2e07612c24c9e1e4cc8855",
-    "ops/docker-compose.yml": "10dd96acf0e00508161131fe35fc601eb029e39fd1bcf29bb840ac7e6d132fb2",
+    "ops/docker-compose.stack.yml": "1fa12102d1dd547b846fc849c0e7c178c1c132a107b6f4661bb9227bf9824d79",
+    "ops/docker-compose.yml": "df3d772ba3343e6b5b348dfb9d406e0b1b1d1aa73c7537ee48ddaecaffc32989",
     "ops/extractor_catalogue.toml": "fef87bf74419615150adb9c005a979701c89d7b061c2885ec45a139c18508271",
     "ops/gen_extractor_catalogue.py": "770e4b1a480ede7c214f830807deb3fbe86b65ee28cac1408c77a49631878606",
     "ops/gen_llms_txt.py": "2b9e37a9888c7c65f4c633f81161e35f7b0acf1b183852891c81528b40370223",
@@ -278,7 +278,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "347ec7c584ac4a84887ad7941f84ce4dabfc94cd90223896fcacea7735b3d9a5",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "e565de4a6f75d07cd98c1f79df77612ff2936385cdb0ecd3bd8cb05f32d32819",
+    "ops/integrate.py": "db07b7833635d83a4d820702af255796a9218e0d9f4dbb81771d85b024b73fb4",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/pg-image-identity.json": "589fc63f03a5de31d89095edb0289f0905c92f5648ed64d23532258ee68df940",
@@ -319,8 +319,8 @@
     "ops/wsl-suite.sh": "0748d0c4505551c8c345abd06e3aaf87bcd172425edc986f89d0d8d753f004dc",
     "ops/wslconfig.example": "3f5fe471082489b2efe1a68b3ddee60138a00f7cb75dbd179b6f550e3b898720",
     "plugin/.claude-plugin/plugin.json": "026758428663d17b6345b2a614f856487f79bee078cfd29077ae154f4e863d6e",
-    "plugin/README.md": "43b815b8d574f4871a00d8860fa073cc6d039f8236e5cf6e29b88a55707de181",
-    "plugin/commands/dream.md": "b2f71fdf8944f60e3f37b43bfc73729c1c827155528497690a3a1414b2c5d19a",
+    "plugin/README.md": "9a805fca04b5afa67abbb867676afad760f1bacf9074355380ebd08bb769f4a0",
+    "plugin/commands/dream.md": "0324cb10c30b1efcb26bbbfc45eec6a20b6ca8ca2a69c387d831646e9518259d",
     "plugin/commands/memory-status.md": "21e6aa3fe0d91951b81e9dd1273cf082b3d39bb9efb1916d179f8b08c93142b2",
     "plugin/hooks/coordination-prompt.sh": "8421b66269e3700bbec629b65c9aa26e2d6e414df2a5d67c1c964ec4051183b3",
     "plugin/hooks/coordination-start.sh": "20b346df6b9e51dab919afe48343f1872db878d54d3305148bcef5d1f3d8b521",
@@ -332,14 +332,14 @@
     "plugin/hooks/subagent-board-guard.sh": "a0b6e32be59a744a362033af06bd3647ad0ad86b46b0ad62d8cc84331b22a2c1",
     "plugin/hooks/subagent-board.sh": "77193793c65245e34fc18bfb22e4727df90995c5621a822ef6f921f243098f1d",
     "plugin/hooks/user-prompt-submit.sh": "39c583c145c97e9c0fea6a9b36ea9c2e879a1bd4733a6362a493d4a194750ba9",
-    "plugin/release.json": "b8f4f6672be8fe6b6b9d53a61d3f9571b69f91873def7c6e31133059ddb75eaf",
+    "plugin/release.json": "7c23604e88c1eb219b375516a2aba2c989ef9a0754151cb47f2ad3dcbedf3de5",
     "pseudolife_memory/coordination.py": "4a2893528b850112ebb7464c0f18282b5c4c7ff1bdd20e15d0d3434d6a0b2643",
     "pseudolife_memory/mcp_server.py": "7554893c368b1330134dddb2fb7b9f2f0b3f9ab722ddd8d5850d0acf78a362d6",
     "pseudolife_memory/utils/config.py": "72f527f3926bb3ec87300cf3414adfed7b583285cc7a0bc6307734d30f55f197",
     "pseudolife_memory/web/api.py": "56c42c40090f1460696576c995007e211b22d12fda256acb3e85da5a35b6f52d",
     "pseudolife_memory/web/routes.py": "5c40b6df4a1b6db200bf84a93c6a83ab2f3ab1d98e0bed02f0de4f9102793d20",
     "rust/contract-inventory.json": "27555edf13a3f8c27cae2c68fa0cf6e5d11f5695fe3ecb28563a6cb97f1d09cc",
-    "rust/shim/src/argv.rs": "0273c36c6b105f38ec77692a9835868bf9695dd31920cdda3b98926f9dfbf5bb",
+    "rust/shim/src/argv.rs": "3102d8414ceba5fa25247881985b9fccc57ec29aa7eefee90066756a7508dc7e",
     "rust/shim/src/bank_address.rs": "e9dca64cbf2e537def0004f9c7ab1750394d8ed3ef8d31d7962899229ae057fd",
     "rust/shim/src/bank_store.rs": "65ea7b0f516f281659b0b6ae0137decf4b44fb70518c29f370c077eb80dba328",
     "rust/shim/src/board.rs": "5baf7d1a47460b295ab6a7191ac1b0184f7b20397ca5848b9246d6aa6c4dd6b9",
@@ -360,8 +360,8 @@
     "rust/shim/src/board/t3_exec.rs": "65ba9be2296ad7aa6c31b01d75905be99762a750f7f480ab662b1b755419f35b",
     "rust/shim/src/board/turns.rs": "761eb0e423157d7495c235dc03dbb18e4fb31f8b96e4c3dd920158a0ffce2ed3",
     "rust/shim/src/cache.rs": "4012cd8e2900971431c5af52e2b6a1b0c5000566390dd9f37553fddd4d6bc336",
-    "rust/shim/src/cli.rs": "a67c29625702c9f82b9c151908b1ff87285c07f74154888d64105479eb04d7ce",
-    "rust/shim/src/cli/backup/archive.rs": "b4dab12a272a5a428694253371f6402603d7893fbaa37a670c5d19ece2ba4bd6",
+    "rust/shim/src/cli.rs": "e94cb3fb28d4366d6bef9e93b99d450211b77c4013dde4e558ac4b605dad5401",
+    "rust/shim/src/cli/backup/archive.rs": "3e6e08e0d18b6f3169c2038911b9282f9aa8ca5da2d593fc39affbc595227eed",
     "rust/shim/src/cli/backup/args.rs": "7e25e3abebdf37a3d25094931a92bb56fc1538e11479292fa78704443a3b65a4",
     "rust/shim/src/cli/backup/conninfo.rs": "971f74e850966208f6cd0263d5a63bda097486d88aeff18a554dcc70721b9af6",
     "rust/shim/src/cli/backup/dump.rs": "b089f02b27794fa98f8433a255c11560e629263d44c889faa7d445576a308e22",
@@ -428,7 +428,7 @@
     "rust/shim/src/cli/doctor/handshake.rs": "54c580f0063e838fab86da2c716894648a425a213697d444509aa100d12a53a0",
     "rust/shim/src/cli/doctor/mod.rs": "e4b70ac0f55d0fb614e2f5ce3efeada2deba089a7d48629301ea806798ef9b66",
     "rust/shim/src/cli/doctor/probes.rs": "bb3125030f5b6b696a5cda371ebd108a8ba38198e1dc901ad12c8b2228f5d464",
-    "rust/shim/src/cli/doctor/proof.rs": "d6b165b326e75b158c7c86e73772f618d7411142fc56a4bc33067f4d6b217b21",
+    "rust/shim/src/cli/doctor/proof.rs": "010405e7c4ba4b832301b62239afc3a09d6e2aaf3f97efca4e9fe6b8e3b9ea23",
     "rust/shim/src/cli/doctor/proof_diagnostics.rs": "211bdb9072a840db3aade9033735b3de03e74ac1cae5c880a66e82232004d9f9",
     "rust/shim/src/cli/doctor/proof_process.rs": "9c485255fcae4fb13cec74bf377f4c3d321d779ff024678ae8f34d760373ec3a",
     "rust/shim/src/cli/doctor/pyenv.rs": "d9a40175085bd046cfaa126d47b109e06706ee9763642b2a43a097d83d8b17dd",
@@ -503,7 +503,7 @@
     "rust/shim/src/cli/maintainer/display.rs": "b55bf2685c29cb1d81832603f04ec51feaac0d441aec86267de446d9c8253a34",
     "rust/shim/src/cli/maintainer/enrol-code_help.txt": "1b300737f44015150588b4586a608e789ec824201f4e4c25b12c2565ce2b7f57",
     "rust/shim/src/cli/maintainer/list_help.txt": "8d1eb0914dc6caed3df8c972fbb2a02df8fccea6aa75b51c18421fcbce2aa36d",
-    "rust/shim/src/cli/maintainer/mod.rs": "d6268bbd09ea90215c02b23e885a371b9eadb669b118c8e53112f37f3c9e4483",
+    "rust/shim/src/cli/maintainer/mod.rs": "dd4644965da8b5ebed1b9e883d08edd73516ae114dd3384ee3fba53f5f1fb23f",
     "rust/shim/src/cli/maintainer/reset_help.txt": "b065874821dc2db18d6cf7eeebd9ca403bd6a4640071d04d5a395b684dde3d12",
     "rust/shim/src/cli/maintainer/revoke_help.txt": "ecbc7de2a0c468639452db1df4f70d7637256ec5c8f0480f15c404703f23d89c",
     "rust/shim/src/cli/maintainer/setup/config.rs": "45eb8f656a920179156b404c38fc4df26ef476af3c6c291d9e77db7022f46969",
@@ -511,7 +511,6 @@
     "rust/shim/src/cli/maintainer/setup/mod.rs": "18645a5c136911565d14bf6022bc3b0d946461f5170712ea9937e8cb9b32ba74",
     "rust/shim/src/cli/maintainer/setup/system.rs": "8cbe0a164d3eacfa61ca6a65f2cb030828de6cb5c6d2e03b35cb8ac0ce5034d6",
     "rust/shim/src/cli/maintainer/setup/tailnet.rs": "e8d87e8cd187f78b6031a5157aa427e84d2af4d2b72662b4b4e040f711acd1a2",
-    "rust/shim/src/cli/maintainer/sqlstate.rs": "93c917253bd8692f6eb8bdad923f808545f77b1e3cb3e33c5790f9b179d2fdb1",
     "rust/shim/src/cli/maintainer/top_help.txt": "206d1f9cb021ff363cafb643157eeedbf9a5dfe2d744dd9578e7594acfa0dc12",
     "rust/shim/src/cli/migrate_flat.rs": "3758e7ddeb4d463bd326dd66cd54b75c73efb0ff35f75f209529bfec50d7087c",
     "rust/shim/src/cli/move_cli.rs": "88f7a5753a51efe38debf1a207ec81b14026fe3db4433c5c54a26cdbc2bf1f5b",
@@ -520,20 +519,19 @@
     "rust/shim/src/cli/ownership/provision-daemon-models.sh": "4ed7d79e7a1a3f57dfda2e046a5a3ee9c5f215005d43f228e50a1869169a1358",
     "rust/shim/src/cli/ownership/tests.rs": "89d212f9d3c510f68ffe3ba37492724025ff46e7af5df876aae8c006f7b0639f",
     "rust/shim/src/cli/pairing/invite.rs": "b898fa84d29f97f82f55e5f94f5c4a9e23345e04b901a5cdd07c91b1c067d5e5",
-    "rust/shim/src/cli/pairing/invite_db.rs": "8bddacfdad7c86a408fc96b9a8f6e5001ded8141fa01e5d6036dbc7c308448c9",
+    "rust/shim/src/cli/pairing/invite_db.rs": "c9b038add9ee34d22950f1a158d85cedf99214094902ceb46f0fd9ef4be09d75",
     "rust/shim/src/cli/pairing/invite_help.txt": "b5bdd61622278b0de84f4720b91b6864142ebe6ebc4601c23dc2f2da057fd6da",
     "rust/shim/src/cli/pairing/invite_transport.rs": "e4acc286c5bb0ae858e224377a5a3984449ca9e8d4957b098ac0109183ef0a3f",
-    "rust/shim/src/cli/pairing/mod.rs": "dc635dcd19e87765b341fc8dbd7351accac14525769f188ab988514b944798f2",
+    "rust/shim/src/cli/pairing/mod.rs": "d6bd425d34ffd1c9d6ffe50a6d6794d601ebad3456bcc270ba83b047c9d5c170",
     "rust/shim/src/cli/pairing/net.rs": "61098e41ff65b55be166af0664d0e453b342d0ed2249bf49e533003095b2df90",
     "rust/shim/src/cli/pairing/pair.rs": "c7c088202b0c3c4845fbd854679ed86a5f339ad18f61e92b2a90e18c8a33ae99",
     "rust/shim/src/cli/pairing/pair_help.txt": "1f2f3a4a1f89d49f024353fa60036229f387d94ef8870fac8c689a3039623633",
     "rust/shim/src/cli/pairing/prompt.rs": "4ea6729cded8f94c69844047eb63117aa685602d4e138a14707ba7025544e6d1",
-    "rust/shim/src/cli/pairing/sqlstate.rs": "a71a70c58d4ab4edc437c82b34447d4778e7be2e7b2a770e0af4f3b27f1bb31d",
     "rust/shim/src/cli/pairing/token_file.rs": "ea47ec7490e40680425572673fe65b2f784dc865d5cb5ba8fbe238eb2870693c",
     "rust/shim/src/cli/pairing/url.rs": "f42e7a8459092efd3f8604b4e3f19dbd7b5faafeab82db001eb8ad97cc8398f8",
     "rust/shim/src/cli/program_lookup.rs": "8428c2068950f756acdc3a6de445f13dfd5f31f354bd1153cd9668aa6338b585",
     "rust/shim/src/cli/project_name.rs": "a2fd63306829744deb19e1737efeffc196f39cbe7eefe6177c48bc65333be37e",
-    "rust/shim/src/cli/pyjson.rs": "edc48cb4f3ce57a92bdd40b9bc61d5ae6ed1e5a8fd67fae668144821d3197126",
+    "rust/shim/src/cli/pyjson.rs": "c7941bcd725fa9f97aa0c13aae79bb6152aafd2fd13dd0123a9141bd0d287d1b",
     "rust/shim/src/cli/restore_cli/args.rs": "3b06906005d35a4545db4c199c8a3f3c0c75c4edac20d058ede172b15411bdfc",
     "rust/shim/src/cli/restore_cli/bank.rs": "8cdaa3f6a39016948127daea5dc8df4c3caf110081a41c17897f5697d2a94ab9",
     "rust/shim/src/cli/restore_cli/child_window.rs": "5022b0c996102c0f01fae43e1c2a72c2bebeea1d1f2bc7c00ae887912a24b577",
@@ -627,8 +625,8 @@
     "rust/shim/src/extractor_shim/restart.rs": "8bc2fe5f01f304df1a683595c8b5c26dc03dd778ba0eb0205a16be3f6168c796",
     "rust/shim/src/extractor_shim/tool_preamble.txt": "bf23e1413f76e349563368df84da07a57ce33cc5dbd795218a32a70b489aacdb",
     "rust/shim/src/extractor_shim/tools.rs": "53fa2e0a24cb81bc14b290179a8c5d5a6745cb23a1efe683d37cb7c2fd6bb8d2",
-    "rust/shim/src/lib.rs": "a8e2f9656ac40764a51ee089fc0d08acad0c5904103889dedfcbf71a174954d5",
-    "rust/shim/src/lifecycle.rs": "1d938b9612c551c92791e8d01ce14cb5a6993f07111859fa8860a106f8d1ecec",
+    "rust/shim/src/lib.rs": "4c31ab14472746058f4185cb0845d44b82ad17d304f9b3658f9cc6073cd61ba3",
+    "rust/shim/src/lifecycle.rs": "d97de97c222ab266d67ab0d84e6bda1d57581cca56b5278bc0f87361264373e2",
     "rust/shim/src/lifecycle_executable.rs": "da0f66066d4e12bd383ce4b505c0882425a8897a2ca6c548a2b6e7b3246f6995",
     "rust/shim/src/main.rs": "080b3fa0c52c09fa8b434ae8c2665944c54871ca04db9857b83e3532b60c4abf",
     "rust/shim/src/maintainer_sent.rs": "26a539f852d669eb93f1a99d4f96f757ea74c548fde1d3830e2dba6dbe661af3",
@@ -652,7 +650,7 @@
     "rust/shim/src/runtime/registrations.rs": "73cbe48daa01168a7662ba5b5488fadd29945adb3588331ea9e4396cf4e1f11e",
     "rust/shim/src/runtime/tests.rs": "61e6a7db13068a45ae27a0624578a4102e19f4357c13fa3141664497f4af060a",
     "rust/shim/src/sent_config.rs": "1131bd4e1204051f37adcf86dedf23a0f7f719141482cf8bbcf0357ff91bd4e2",
-    "rust/shim/src/sent_json.rs": "61e47aeeae9ffebf79f88a01f32853f7283ba0a13993f4c535b15bdcdf313792",
+    "rust/shim/src/sent_json.rs": "3fe64b0fdf27cfc6bebd80efaaf1ea79ce9b855bcaa96b6930359ba34deb352b",
     "rust/shim/src/sent_jsonb.rs": "d9265b4adb2842160310fd5410bd8c9224933bf09acce6ff48143d21022cc46e",
     "rust/shim/src/sent_serve.rs": "335fd96af4c5eac802e5102f09154552e32705899bc81f990ae95ddba0dd0234",
     "rust/shim/src/setup/codex.rs": "cada5b6124252184175db0db92a1424171846e1b5c6e50cc40dc060fa371136e",
@@ -776,7 +774,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5711",
+          "location": "docs/guide/configuration.md:5716",
           "shape": {
             "argv_source": "backup --data-dir '<lite-data-dir>' --out '<new-backup-dir>'",
             "channel": "argv",
@@ -922,7 +920,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5603",
+          "location": "docs/guide/configuration.md:5608",
           "shape": {
             "argv_source": "backup",
             "channel": "argv",
@@ -933,7 +931,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5703",
+          "location": "docs/guide/configuration.md:5708",
           "shape": {
             "argv_source": "backup \\",
             "channel": "argv",
@@ -956,6 +954,28 @@
         {
           "evidence": "documented",
           "location": "docs/guide/remote-bank.md:1334",
+          "shape": {
+            "argv_source": "backup",
+            "channel": "argv",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "examples/commands/dream.md:29",
+          "shape": {
+            "argv_source": "backup",
+            "channel": "argv",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:27",
           "shape": {
             "argv_source": "backup",
             "channel": "argv",
@@ -1205,7 +1225,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6775",
+          "location": "docs/guide/configuration.md:6780",
           "shape": {
             "argv_source": "board-audit",
             "channel": "argv",
@@ -1216,7 +1236,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6779",
+          "location": "docs/guide/configuration.md:6784",
           "shape": {
             "argv_source": "board-audit redact",
             "channel": "argv",
@@ -2998,7 +3018,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:54",
+          "location": "rust/shim/src/cli/doctor/proof.rs:51",
           "shape": {
             "argv_source": "doctor --disposable-proof with an explicit disposable PSEUDOLIFE_TEST_DATABASE_URL), or install the native daemon; nothing was changed.\"})",
             "channel": "argv",
@@ -3182,7 +3202,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5772",
+          "location": "docs/guide/configuration.md:5777",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3208,7 +3228,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6283",
+          "location": "docs/guide/configuration.md:6288",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3219,7 +3239,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6581",
+          "location": "docs/guide/configuration.md:6586",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3230,7 +3250,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6690",
+          "location": "docs/guide/configuration.md:6695",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3882,7 +3902,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5780",
+          "location": "docs/guide/configuration.md:5785",
           "shape": {
             "argv_source": "export",
             "channel": "argv",
@@ -4535,7 +4555,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5794",
+          "location": "docs/guide/configuration.md:5799",
           "shape": {
             "argv_source": "import <archive.zip>",
             "channel": "argv",
@@ -5246,7 +5266,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6786",
+          "location": "docs/guide/configuration.md:6791",
           "shape": {
             "argv_source": "invite",
             "channel": "argv",
@@ -5257,7 +5277,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6791",
+          "location": "docs/guide/configuration.md:6796",
           "shape": {
             "argv_source": "invite --list",
             "channel": "argv",
@@ -5272,7 +5292,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6792",
+          "location": "docs/guide/configuration.md:6797",
           "shape": {
             "argv_source": "invite --someone-else",
             "channel": "argv",
@@ -6065,7 +6085,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6778",
+          "location": "docs/guide/configuration.md:6783",
           "shape": {
             "argv_source": "lease run",
             "channel": "argv",
@@ -8243,7 +8263,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5828",
+          "location": "docs/guide/configuration.md:5833",
           "shape": {
             "argv_source": "update --checkout <repo>",
             "channel": "argv",
@@ -8260,7 +8280,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5876",
+          "location": "docs/guide/configuration.md:5881",
           "shape": {
             "argv_source": "update --tag <version>",
             "channel": "argv",
@@ -8277,7 +8297,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5929",
+          "location": "docs/guide/configuration.md:5934",
           "shape": {
             "argv_source": "update --checkout <repo>",
             "channel": "argv",
@@ -8294,7 +8314,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5994",
+          "location": "docs/guide/configuration.md:5999",
           "shape": {
             "argv_source": "update --checkout <repo>",
             "channel": "argv",
@@ -8311,7 +8331,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5997",
+          "location": "docs/guide/configuration.md:6002",
           "shape": {
             "argv_source": "update --engine rust --checkout <repo>",
             "channel": "argv",
@@ -8331,7 +8351,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6217",
+          "location": "docs/guide/configuration.md:6222",
           "shape": {
             "argv_source": "update --env-file <original-file>",
             "channel": "argv",
@@ -8348,7 +8368,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6225",
+          "location": "docs/guide/configuration.md:6230",
           "shape": {
             "argv_source": "update --env-file <bearer-file> --tag <version> --reinstall --daemon-only --allow-auth-change",
             "channel": "argv",
@@ -8377,7 +8397,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6241",
+          "location": "docs/guide/configuration.md:6246",
           "shape": {
             "argv_source": "update --checkout <repo> --daemon-only --env-file <repo>/ops/.env --allow-auth-change",
             "channel": "argv",
@@ -8403,7 +8423,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6512",
+          "location": "docs/guide/configuration.md:6517",
           "shape": {
             "argv_source": "update --schedule 04:30 --daemon-url http://<daemon-host>:8765   # once, on the client machine",
             "channel": "argv",
@@ -8423,7 +8443,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6513",
+          "location": "docs/guide/configuration.md:6518",
           "shape": {
             "argv_source": "update --unattended --daemon-url http://<daemon-host>:8765       # what that run does",
             "channel": "argv",
@@ -10436,7 +10456,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5819",
+          "location": "docs/guide/configuration.md:5824",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10447,7 +10467,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5853",
+          "location": "docs/guide/configuration.md:5858",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10458,7 +10478,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5860",
+          "location": "docs/guide/configuration.md:5865",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -10473,7 +10493,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5869",
+          "location": "docs/guide/configuration.md:5874",
           "shape": {
             "argv_source": "update --clients-only --daemon-url https://bank.example.com",
             "channel": "argv",
@@ -10491,7 +10511,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5875",
+          "location": "docs/guide/configuration.md:5880",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10502,7 +10522,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5877",
+          "location": "docs/guide/configuration.md:5882",
           "shape": {
             "argv_source": "update --check",
             "channel": "argv",
@@ -10517,7 +10537,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5879",
+          "location": "docs/guide/configuration.md:5884",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -10532,7 +10552,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5919",
+          "location": "docs/guide/configuration.md:5924",
           "shape": {
             "argv_source": "update --daemon-url https://memory.example.com",
             "channel": "argv",
@@ -10547,7 +10567,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5927",
+          "location": "docs/guide/configuration.md:5932",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10558,7 +10578,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5999",
+          "location": "docs/guide/configuration.md:6004",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10569,7 +10589,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6005",
+          "location": "docs/guide/configuration.md:6010",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10580,7 +10600,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6095",
+          "location": "docs/guide/configuration.md:6100",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -10595,7 +10615,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6102",
+          "location": "docs/guide/configuration.md:6107",
           "shape": {
             "argv_source": "update --clients-only && pseudolife-mcp update",
             "channel": "argv",
@@ -10610,7 +10630,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6284",
+          "location": "docs/guide/configuration.md:6289",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10621,7 +10641,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6294",
+          "location": "docs/guide/configuration.md:6299",
           "shape": {
             "argv_source": "update --daemon-only",
             "channel": "argv",
@@ -10636,7 +10656,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6295",
+          "location": "docs/guide/configuration.md:6300",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10647,7 +10667,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6317",
+          "location": "docs/guide/configuration.md:6322",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10658,7 +10678,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6325",
+          "location": "docs/guide/configuration.md:6330",
           "shape": {
             "argv_source": "update --schedule 03:30   # once: a daily task (Windows) or systemd --user timer (Linux)",
             "channel": "argv",
@@ -10676,7 +10696,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6326",
+          "location": "docs/guide/configuration.md:6331",
           "shape": {
             "argv_source": "update --unattended       # what that run does; exit 0 updated, 3 current, 4 held off",
             "channel": "argv",
@@ -10691,7 +10711,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6327",
+          "location": "docs/guide/configuration.md:6332",
           "shape": {
             "argv_source": "update --unschedule",
             "channel": "argv",
@@ -10706,7 +10726,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6342",
+          "location": "docs/guide/configuration.md:6347",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10717,7 +10737,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6403",
+          "location": "docs/guide/configuration.md:6408",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10728,7 +10748,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6497",
+          "location": "docs/guide/configuration.md:6502",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10739,7 +10759,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6514",
+          "location": "docs/guide/configuration.md:6519",
           "shape": {
             "argv_source": "update --unschedule",
             "channel": "argv",
@@ -10754,7 +10774,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6524",
+          "location": "docs/guide/configuration.md:6529",
           "shape": {
             "argv_source": "update --unattended",
             "channel": "argv",
@@ -10769,7 +10789,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6532",
+          "location": "docs/guide/configuration.md:6537",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -10784,7 +10804,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6671",
+          "location": "docs/guide/configuration.md:6676",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -10795,7 +10815,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6680",
+          "location": "docs/guide/configuration.md:6685",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -10810,7 +10830,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6725",
+          "location": "docs/guide/configuration.md:6730",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11263,7 +11283,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/README.md:313",
+          "location": "plugin/README.md:314",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -12480,7 +12500,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6373",
+          "location": "docs/guide/configuration.md:6378",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12496,7 +12516,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6419",
+          "location": "docs/guide/configuration.md:6424",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12512,7 +12532,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6436",
+          "location": "docs/guide/configuration.md:6441",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12528,7 +12548,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6775",
+          "location": "docs/guide/configuration.md:6780",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12544,7 +12564,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6782",
+          "location": "docs/guide/configuration.md:6787",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12560,7 +12580,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6792",
+          "location": "docs/guide/configuration.md:6797",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13514,7 +13534,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6419",
+          "location": "docs/guide/configuration.md:6424",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13785,7 +13805,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6775",
+          "location": "docs/guide/configuration.md:6780",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13868,7 +13888,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6373",
+          "location": "docs/guide/configuration.md:6378",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13881,7 +13901,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6436",
+          "location": "docs/guide/configuration.md:6441",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -14068,7 +14088,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6782",
+          "location": "docs/guide/configuration.md:6787",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -14191,7 +14211,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6766",
+          "location": "docs/guide/configuration.md:6771",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -14207,7 +14227,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6768",
+          "location": "docs/guide/configuration.md:6773",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -14874,7 +14894,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6768",
+          "location": "docs/guide/configuration.md:6773",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -14975,7 +14995,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6766",
+          "location": "docs/guide/configuration.md:6771",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15097,7 +15117,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6763",
+          "location": "docs/guide/configuration.md:6768",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15681,7 +15701,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6763",
+          "location": "docs/guide/configuration.md:6768",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16423,7 +16443,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6760",
+          "location": "docs/guide/configuration.md:6765",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16439,7 +16459,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6761",
+          "location": "docs/guide/configuration.md:6766",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -17826,7 +17846,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6761",
+          "location": "docs/guide/configuration.md:6766",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19130,7 +19150,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6760",
+          "location": "docs/guide/configuration.md:6765",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -20880,7 +20900,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -21826,7 +21846,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -22931,7 +22951,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6776",
+          "location": "docs/guide/configuration.md:6781",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -22963,7 +22983,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:252",
+          "location": "plugin/README.md:253",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -22987,7 +23007,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6776",
+          "location": "docs/guide/configuration.md:6781",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23035,7 +23055,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:252",
+          "location": "plugin/README.md:253",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23967,7 +23987,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23983,7 +24003,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23999,7 +24019,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -24015,7 +24035,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6777",
+          "location": "docs/guide/configuration.md:6782",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -24103,7 +24123,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -24116,7 +24136,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6777",
+          "location": "docs/guide/configuration.md:6782",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -24163,7 +24183,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -24184,7 +24204,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25243,7 +25263,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6052",
+          "location": "docs/guide/configuration.md:6057",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25259,7 +25279,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6250",
+          "location": "docs/guide/configuration.md:6255",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25271,7 +25291,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6251",
+          "location": "docs/guide/configuration.md:6256",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25286,7 +25306,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6252",
+          "location": "docs/guide/configuration.md:6257",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25301,7 +25321,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6253",
+          "location": "docs/guide/configuration.md:6258",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25316,7 +25336,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6322",
+          "location": "docs/guide/configuration.md:6327",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25332,7 +25352,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6331",
+          "location": "docs/guide/configuration.md:6336",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25344,7 +25364,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6332",
+          "location": "docs/guide/configuration.md:6337",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25359,7 +25379,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6337",
+          "location": "docs/guide/configuration.md:6342",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25523,7 +25543,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6252",
+          "location": "docs/guide/configuration.md:6257",
           "shape": {
             "channel": "config",
             "complete": true,
@@ -25571,7 +25591,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6251",
+          "location": "docs/guide/configuration.md:6256",
           "shape": {
             "channel": "config",
             "complete": true,
@@ -25606,7 +25626,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6253",
+          "location": "docs/guide/configuration.md:6258",
           "shape": {
             "channel": "config",
             "complete": true,
@@ -25629,7 +25649,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6052",
+          "location": "docs/guide/configuration.md:6057",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25642,7 +25662,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6322",
+          "location": "docs/guide/configuration.md:6327",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25655,7 +25675,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6337",
+          "location": "docs/guide/configuration.md:6342",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25732,7 +25752,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6332",
+          "location": "docs/guide/configuration.md:6337",
           "shape": {
             "channel": "config",
             "complete": true,
@@ -26269,7 +26289,7 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "forwarded_from_tool": "memory_agents",
-          "location": "docs/guide/configuration.md:6780",
+          "location": "docs/guide/configuration.md:6785",
           "mapping_source": "pseudolife_memory/coordination.py:835",
           "shape": {
             "channel": "body",
@@ -26561,7 +26581,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:579",
+          "location": "rust/shim/src/cli/doctor/proof.rs:576",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -27597,7 +27617,7 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "forwarded_from_tool": "memory_agents",
-          "location": "docs/guide/configuration.md:6780",
+          "location": "docs/guide/configuration.md:6785",
           "mapping_source": "pseudolife_memory/coordination.py:835",
           "shape": {
             "channel": "body",
@@ -27623,7 +27643,7 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "forwarded_from_tool": "memory_agents",
-          "location": "docs/guide/configuration.md:6782",
+          "location": "docs/guide/configuration.md:6787",
           "mapping_source": "pseudolife_memory/coordination.py:835",
           "shape": {
             "channel": "body",
@@ -27655,7 +27675,7 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "forwarded_from_tool": "memory_agents",
-          "location": "docs/guide/configuration.md:6788",
+          "location": "docs/guide/configuration.md:6793",
           "mapping_source": "pseudolife_memory/coordination.py:835",
           "shape": {
             "channel": "body",
@@ -28393,7 +28413,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6421",
+          "location": "docs/guide/configuration.md:6426",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28423,7 +28443,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/README.md:272",
+          "location": "plugin/README.md:273",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28438,7 +28458,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/README.md:282",
+          "location": "plugin/README.md:283",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28453,7 +28473,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/README.md:295",
+          "location": "plugin/README.md:296",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29362,7 +29382,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/README.md:271",
+          "location": "plugin/README.md:272",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29461,7 +29481,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5551",
+          "location": "docs/guide/configuration.md:5556",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29474,7 +29494,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5619",
+          "location": "docs/guide/configuration.md:5624",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29487,7 +29507,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5655",
+          "location": "docs/guide/configuration.md:5660",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29650,7 +29670,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5553",
+          "location": "docs/guide/configuration.md:5558",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -33412,7 +33432,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:266",
+          "location": "plugin/README.md:267",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33667,7 +33687,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5979",
+          "location": "docs/guide/configuration.md:5984",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36957,7 +36977,7 @@
           "shape": {
             "channel": "environment",
             "complete": false,
-            "expression": "-0.32.0}",
+            "expression": "-0.33.0}",
             "omitted_optional": null,
             "parameters": {}
           },
@@ -37953,7 +37973,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:522",
+          "location": "rust/shim/src/cli/doctor/proof.rs:519",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38195,7 +38215,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5861",
+          "location": "docs/guide/configuration.md:5866",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38208,7 +38228,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5980",
+          "location": "docs/guide/configuration.md:5985",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38221,7 +38241,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6490",
+          "location": "docs/guide/configuration.md:6495",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38234,7 +38254,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6526",
+          "location": "docs/guide/configuration.md:6531",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38465,7 +38485,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:349",
+          "location": "plugin/README.md:350",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -40043,20 +40063,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5693",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/configuration.md:5703",
+          "location": "docs/guide/configuration.md:5698",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -40082,7 +40089,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5710",
+          "location": "docs/guide/configuration.md:5713",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -40095,7 +40102,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5811",
+          "location": "docs/guide/configuration.md:5715",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/configuration.md:5816",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -41135,7 +41155,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:281",
+          "location": "rust/shim/src/cli/doctor/proof.rs:278",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -41148,7 +41168,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:521",
+          "location": "rust/shim/src/cli/doctor/proof.rs:518",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -41901,7 +41921,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:5714",
+          "location": "docs/guide/configuration.md:5719",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -42264,7 +42284,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6406",
+          "location": "docs/guide/configuration.md:6411",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42537,7 +42557,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:523",
+          "location": "rust/shim/src/cli/doctor/proof.rs:520",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42550,7 +42570,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:90",
+          "location": "rust/shim/src/cli/doctor/proof.rs:87",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42947,7 +42967,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:532",
+          "location": "rust/shim/src/cli/doctor/proof.rs:529",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43110,7 +43130,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6310",
+          "location": "docs/guide/configuration.md:6315",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44423,7 +44443,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:533",
+          "location": "rust/shim/src/cli/doctor/proof.rs:530",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45410,7 +45430,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6220",
+          "location": "docs/guide/configuration.md:6225",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45423,7 +45443,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6433",
+          "location": "docs/guide/configuration.md:6438",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45436,7 +45456,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6442",
+          "location": "docs/guide/configuration.md:6447",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45449,20 +45469,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6470",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/configuration.md:6786",
+          "location": "docs/guide/configuration.md:6475",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45476,6 +45483,19 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "location": "docs/guide/configuration.md:6791",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/configuration.md:6796",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45917,7 +45937,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:344",
+          "location": "plugin/README.md:345",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45930,7 +45950,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:351",
+          "location": "plugin/README.md:352",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47011,7 +47031,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:534",
+          "location": "rust/shim/src/cli/doctor/proof.rs:531",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47024,7 +47044,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:902",
+          "location": "rust/shim/src/cli/doctor/proof.rs:899",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47811,20 +47831,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6220",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/configuration.md:6786",
+          "location": "docs/guide/configuration.md:6225",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47838,6 +47845,19 @@
           "dynamic": "unresolved",
           "evidence": "documented",
           "location": "docs/guide/configuration.md:6791",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/configuration.md:6796",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48905,19 +48925,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6433",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
           "location": "docs/guide/configuration.md:6438",
           "shape": {
             "channel": "environment",
@@ -48931,7 +48938,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6442",
+          "location": "docs/guide/configuration.md:6443",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48944,7 +48951,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6457",
+          "location": "docs/guide/configuration.md:6447",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48957,7 +48964,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6489",
+          "location": "docs/guide/configuration.md:6462",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/configuration.md:6494",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49227,7 +49247,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:344",
+          "location": "plugin/README.md:345",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49240,7 +49260,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:352",
+          "location": "plugin/README.md:353",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52310,7 +52330,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:535",
+          "location": "rust/shim/src/cli/doctor/proof.rs:532",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52350,7 +52370,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6279",
+          "location": "docs/guide/configuration.md:6284",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54924,7 +54944,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:821",
+          "location": "docs/dev/merge-batches.md:773",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55084,7 +55104,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:784",
+          "location": "docs/dev/merge-batches.md:736",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55099,7 +55119,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:793",
+          "location": "docs/dev/merge-batches.md:745",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55189,7 +55209,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5442",
+          "location": "ops/integrate.py:5209",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55204,7 +55224,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5683",
+          "location": "ops/integrate.py:5450",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55486,7 +55506,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:134",
+          "location": "rust/shim/src/cli/doctor/proof.rs:131",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55499,7 +55519,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:54",
+          "location": "rust/shim/src/cli/doctor/proof.rs:51",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55609,7 +55629,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:6648",
+          "location": "ops/integrate.py:6412",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -57199,7 +57219,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/proof.rs:274",
+          "location": "rust/shim/src/cli/doctor/proof.rs:271",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -57838,7 +57858,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6737",
+          "location": "docs/guide/configuration.md:6742",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -58860,7 +58880,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6737",
+          "location": "docs/guide/configuration.md:6742",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59484,7 +59504,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6738",
+          "location": "docs/guide/configuration.md:6743",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -60105,7 +60125,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/README.md:250",
+          "location": "plugin/README.md:251",
           "method": null,
           "shape": {
             "channel": "body",
@@ -62154,7 +62174,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6776",
+          "location": "docs/guide/configuration.md:6781",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -63932,7 +63952,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/README.md:298",
+          "location": "plugin/README.md:299",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64040,7 +64060,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6734",
+          "location": "docs/guide/configuration.md:6739",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64052,7 +64072,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64220,7 +64240,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6734",
+          "location": "docs/guide/configuration.md:6739",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64232,7 +64252,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64397,7 +64417,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6782",
+          "location": "docs/guide/configuration.md:6787",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -64566,7 +64586,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/README.md:286",
+          "location": "plugin/README.md:287",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65086,7 +65106,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6780",
+          "location": "docs/guide/configuration.md:6785",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65116,7 +65136,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6780",
+          "location": "docs/guide/configuration.md:6785",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65148,7 +65168,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6788",
+          "location": "docs/guide/configuration.md:6793",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65614,7 +65634,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "examples/commands/dream.md:65",
+          "location": "examples/commands/dream.md:77",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65633,7 +65653,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:63",
+          "location": "plugin/commands/dream.md:75",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65973,7 +65993,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6760",
+          "location": "docs/guide/configuration.md:6765",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66839,7 +66859,7 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:24",
+          "location": "examples/commands/dream.md:35",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66860,7 +66880,7 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:28",
+          "location": "examples/commands/dream.md:39",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66883,7 +66903,7 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:32",
+          "location": "examples/commands/dream.md:43",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66904,7 +66924,7 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:55",
+          "location": "examples/commands/dream.md:67",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66925,7 +66945,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:22",
+          "location": "plugin/commands/dream.md:33",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66946,7 +66966,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:26",
+          "location": "plugin/commands/dream.md:37",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66969,7 +66989,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:30",
+          "location": "plugin/commands/dream.md:41",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66990,7 +67010,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:53",
+          "location": "plugin/commands/dream.md:65",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -67789,7 +67809,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:58",
+          "location": "plugin/commands/dream.md:70",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -67802,7 +67822,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:61",
+          "location": "plugin/commands/dream.md:73",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -68112,7 +68132,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -68233,7 +68253,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "examples/commands/dream.md:126",
+          "location": "examples/commands/dream.md:137",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -68254,7 +68274,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:124",
+          "location": "plugin/commands/dream.md:135",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -68941,7 +68961,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "examples/commands/dream.md:144",
+          "location": "examples/commands/dream.md:155",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -68966,7 +68986,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:142",
+          "location": "plugin/commands/dream.md:153",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -69026,7 +69046,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6739",
+          "location": "docs/guide/configuration.md:6744",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69049,7 +69069,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6770",
+          "location": "docs/guide/configuration.md:6775",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69547,7 +69567,32 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:101",
+          "location": "examples/commands/dream.md:109",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "src",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "accept_merge"
+              },
+              "proposal_id": {
+                "expression": "..."
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "examples/commands/dream.md:112",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69566,56 +69611,6 @@
               },
               "proposal_id": {
                 "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:102",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "proposal_id",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "dismiss_pair"
-              },
-              "dst": {
-                "expression": "..."
-              },
-              "src": {
-                "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:110",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "dst",
-              "proposal_id",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "src",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "list"
               }
             }
           }
@@ -69627,108 +69622,6 @@
             "channel": "parameters",
             "complete": true,
             "omitted_optional": [
-              "dst",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "src",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "accept_junk"
-              },
-              "proposal_id": {
-                "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:118",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "dst",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "src",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "reject_entity"
-              },
-              "proposal_id": {
-                "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:129",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "dst",
-              "proposal_id",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "restore_slot"
-              },
-              "src": {
-                "literal": "<entity>|<attribute>"
-              },
-              "store": {
-                "expression": "'lesson' | 'world'"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:73",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "dst",
-              "proposal_id",
-              "proposal_ids",
-              "relation",
-              "scope",
-              "src",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "propose"
-              },
-              "proposals": {
-                "expression": "[{src, relation, dst, rationale}]"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "examples/commands/dream.md:77",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
               "proposal_id",
               "proposal_ids",
               "proposals",
@@ -69751,59 +69644,7 @@
         },
         {
           "evidence": "documented",
-          "location": "examples/commands/dream.md:97",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "dst",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "src",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "accept_merge"
-              },
-              "proposal_id": {
-                "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "plugin/commands/dream.md:100",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "proposal_id",
-              "proposal_ids",
-              "proposals",
-              "relation",
-              "scope",
-              "store"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "dismiss_pair"
-              },
-              "dst": {
-                "expression": "..."
-              },
-              "src": {
-                "expression": "..."
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "plugin/commands/dream.md:108",
+          "location": "examples/commands/dream.md:121",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69826,7 +69667,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:111",
+          "location": "examples/commands/dream.md:124",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69851,7 +69692,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:116",
+          "location": "examples/commands/dream.md:128",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69876,7 +69717,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:127",
+          "location": "examples/commands/dream.md:140",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69903,7 +69744,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:71",
+          "location": "examples/commands/dream.md:85",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69928,7 +69769,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:75",
+          "location": "examples/commands/dream.md:89",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69955,7 +69796,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:95",
+          "location": "plugin/commands/dream.md:107",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69980,7 +69821,7 @@
         },
         {
           "evidence": "documented",
-          "location": "plugin/commands/dream.md:99",
+          "location": "plugin/commands/dream.md:110",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -69998,6 +69839,185 @@
                 "literal": "reject_entity"
               },
               "proposal_id": {
+                "expression": "..."
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:111",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "proposal_id",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "dismiss_pair"
+              },
+              "dst": {
+                "expression": "..."
+              },
+              "src": {
+                "expression": "..."
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:119",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_id",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "src",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "list"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:122",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "src",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "accept_junk"
+              },
+              "proposal_id": {
+                "expression": "..."
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:126",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "src",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "reject_entity"
+              },
+              "proposal_id": {
+                "expression": "..."
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:138",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_id",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "restore_slot"
+              },
+              "src": {
+                "literal": "<entity>|<attribute>"
+              },
+              "store": {
+                "expression": "'lesson' | 'world'"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:83",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "dst",
+              "proposal_id",
+              "proposal_ids",
+              "relation",
+              "scope",
+              "src",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "propose"
+              },
+              "proposals": {
+                "expression": "[{src, relation, dst, rationale}]"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "plugin/commands/dream.md:87",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "proposal_id",
+              "proposal_ids",
+              "proposals",
+              "relation",
+              "scope",
+              "store"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "dismiss_pair"
+              },
+              "dst": {
+                "expression": "..."
+              },
+              "src": {
                 "expression": "..."
               }
             }
@@ -70548,7 +70568,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/README.md:286",
+          "location": "plugin/README.md:287",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -70561,7 +70581,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/README.md:288",
+          "location": "plugin/README.md:289",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -71125,7 +71145,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6764",
+          "location": "docs/guide/configuration.md:6769",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -71299,7 +71319,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/configuration.md:6799",
+          "location": "docs/guide/configuration.md:6804",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -72698,7 +72718,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:60",
+          "location": "plugin/commands/dream.md:72",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -72809,7 +72829,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:61",
+          "location": "plugin/commands/dream.md:73",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -73483,7 +73503,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:133",
+          "location": "plugin/commands/dream.md:144",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -73626,7 +73646,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/commands/dream.md:134",
+          "location": "plugin/commands/dream.md:145",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -73837,7 +73857,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:5956",
+      "location": "docs/guide/configuration.md:5961",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file <dump> --state-archive <state.tgz>",
@@ -73858,7 +73878,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:6170",
+      "location": "docs/guide/configuration.md:6175",
       "name": "directly",
       "shape": {
         "argv_source": "directly ; it now runs the launcher /home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp, so it follows updates",
@@ -73872,7 +73892,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:6721",
+      "location": "docs/guide/configuration.md:6726",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file <dump> --state-archive <state.tgz>",
@@ -74071,7 +74091,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "config",
-      "location": "docs/guide/configuration.md:6792",
+      "location": "docs/guide/configuration.md:6797",
       "name": "CoordinationConfig.not_owner_principals",
       "shape": {
         "channel": "config",
@@ -74365,7 +74385,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:797",
+      "location": "docs/dev/merge-batches.md:749",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -74379,7 +74399,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:813",
+      "location": "docs/dev/merge-batches.md:765",
       "name": "PSEUDOLIFE_SUITE_CARGO_TARGET_DIR",
       "shape": {
         "channel": "environment",
@@ -74393,7 +74413,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:863",
+      "location": "docs/dev/merge-batches.md:815",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -74795,7 +74815,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/configuration.md:5832",
+      "location": "docs/guide/configuration.md:5837",
       "name": "PSEUDOLIFE_NATIVE_UPDATE",
       "shape": {
         "channel": "environment",
@@ -80511,7 +80531,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:184",
+      "location": "ops/integrate.py:181",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -80525,7 +80545,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5593",
+      "location": "ops/integrate.py:5360",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -82135,7 +82155,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:122",
+      "location": "rust/shim/src/cli/doctor/proof.rs:119",
       "name": "PSEUDOLIFE_DAEMON_ONNX_DIR",
       "shape": {
         "channel": "environment",
@@ -82149,7 +82169,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:524",
+      "location": "rust/shim/src/cli/doctor/proof.rs:521",
       "name": "PSEUDOLIFE_DAEMON_ONNX_DIR",
       "shape": {
         "channel": "environment",
@@ -82163,7 +82183,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:526",
+      "location": "rust/shim/src/cli/doctor/proof.rs:523",
       "name": "PSEUDOLIFE_DAEMON_RERANK_DIR",
       "shape": {
         "channel": "environment",
@@ -82177,7 +82197,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:529",
+      "location": "rust/shim/src/cli/doctor/proof.rs:526",
       "name": "PSEUDOLIFE_DAEMON_ORT_THREADS",
       "shape": {
         "channel": "environment",
@@ -82191,7 +82211,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:531",
+      "location": "rust/shim/src/cli/doctor/proof.rs:528",
       "name": "PSEUDOLIFE_DAEMON_DEBUG_BOARD",
       "shape": {
         "channel": "environment",
@@ -82205,7 +82225,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:59",
+      "location": "rust/shim/src/cli/doctor/proof.rs:56",
       "name": "PSEUDOLIFE_DAEMON_ONNX_DIR",
       "shape": {
         "channel": "environment",
@@ -82219,7 +82239,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:84",
+      "location": "rust/shim/src/cli/doctor/proof.rs:81",
       "name": "PSEUDOLIFE_DAEMON_ONNX_DIR",
       "shape": {
         "channel": "environment",
@@ -82233,7 +82253,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/doctor/proof.rs:89",
+      "location": "rust/shim/src/cli/doctor/proof.rs:86",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -83843,7 +83863,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/proof.rs:579",
+      "location": "rust/shim/src/cli/doctor/proof.rs:576",
       "method": "POST",
       "name": "/api/coordination/context",
       "shape": {
@@ -83857,7 +83877,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/proof.rs:584",
+      "location": "rust/shim/src/cli/doctor/proof.rs:581",
       "method": "GET",
       "name": "/health",
       "shape": {
@@ -83871,7 +83891,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/proof.rs:655",
+      "location": "rust/shim/src/cli/doctor/proof.rs:652",
       "method": "POST",
       "name": "/api/coordination/{action}",
       "shape": {
@@ -84373,7 +84393,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:5601",
+      "location": "docs/guide/configuration.md:5606",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84387,7 +84407,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:5864",
+      "location": "docs/guide/configuration.md:5869",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84401,7 +84421,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:5875",
+      "location": "docs/guide/configuration.md:5880",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84415,7 +84435,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:5915",
+      "location": "docs/guide/configuration.md:5920",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84429,7 +84449,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6260",
+      "location": "docs/guide/configuration.md:6265",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84443,7 +84463,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6286",
+      "location": "docs/guide/configuration.md:6291",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84457,7 +84477,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6320",
+      "location": "docs/guide/configuration.md:6325",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84471,7 +84491,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6338",
+      "location": "docs/guide/configuration.md:6343",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84485,7 +84505,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6351",
+      "location": "docs/guide/configuration.md:6356",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84499,7 +84519,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6529",
+      "location": "docs/guide/configuration.md:6534",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84513,7 +84533,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6537",
+      "location": "docs/guide/configuration.md:6542",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84527,7 +84547,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/configuration.md:6546",
+      "location": "docs/guide/configuration.md:6551",
       "method": null,
       "name": "/health",
       "shape": {
@@ -88870,7 +88890,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:5888",
+      "location": "docs/guide/configuration.md:5893",
       "name": "maintainer",
       "shape": {
         "argv_source": "maintainer setup",
@@ -88882,7 +88902,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:6112",
+      "location": "docs/guide/configuration.md:6117",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim install-autostart",
@@ -88894,7 +88914,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/configuration.md:6194",
+      "location": "docs/guide/configuration.md:6199",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim restart-autostart codex   # or claude; --name for another registration",
@@ -89790,7 +89810,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:708",
+      "location": "docs/dev/merge-batches.md:660",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -89806,7 +89826,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:710",
+      "location": "docs/dev/merge-batches.md:662",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -89822,7 +89842,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:798",
+      "location": "docs/dev/merge-batches.md:750",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED",
       "shape": {
         "channel": "environment",
@@ -89838,7 +89858,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:803",
+      "location": "docs/dev/merge-batches.md:755",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -90622,7 +90642,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "ops/integrate.py:180",
+      "location": "ops/integrate.py:177",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -92805,7 +92825,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5672",
+      "location": "ops/integrate.py:5439",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -92821,7 +92841,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5684",
+      "location": "ops/integrate.py:5451",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -94644,7 +94664,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:1191",
+      "location": "docs/dev/merge-batches.md:1141",
       "reason": "forwarded parameters"
     },
     {
@@ -94654,14 +94674,26 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:496",
+      "location": "docs/dev/merge-batches.md:492",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:797",
+      "location": "docs/dev/merge-batches.md:749",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/dev/merge-batches.md:765",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/dev/merge-batches.md:773",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
     },
     {
       "dynamic": "unresolved",
@@ -94670,19 +94702,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:813",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:821",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:863",
+      "location": "docs/dev/merge-batches.md:815",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
@@ -96979,37 +96999,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5551",
+      "location": "docs/guide/configuration.md:5556",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BACKUP_MIRROR"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5601",
+      "location": "docs/guide/configuration.md:5606",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5619",
+      "location": "docs/guide/configuration.md:5624",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BACKUP_MIRROR"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5655",
+      "location": "docs/guide/configuration.md:5660",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BACKUP_MIRROR"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5693",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5703",
+      "location": "docs/guide/configuration.md:5698",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
@@ -97021,79 +97035,85 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5710",
+      "location": "docs/guide/configuration.md:5713",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5711",
+      "location": "docs/guide/configuration.md:5715",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:5716",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:backup"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5794",
+      "location": "docs/guide/configuration.md:5799",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:import"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5811",
+      "location": "docs/guide/configuration.md:5816",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5828",
+      "location": "docs/guide/configuration.md:5833",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5832",
+      "location": "docs/guide/configuration.md:5837",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_UPDATE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5861",
+      "location": "docs/guide/configuration.md:5866",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5864",
+      "location": "docs/guide/configuration.md:5869",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5875",
+      "location": "docs/guide/configuration.md:5880",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5876",
+      "location": "docs/guide/configuration.md:5881",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5915",
+      "location": "docs/guide/configuration.md:5920",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5929",
+      "location": "docs/guide/configuration.md:5934",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5956",
+      "location": "docs/guide/configuration.md:5961",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:restore"
     },
@@ -97104,25 +97124,25 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5979",
+      "location": "docs/guide/configuration.md:5984",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DOCKER"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5980",
+      "location": "docs/guide/configuration.md:5985",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5994",
+      "location": "docs/guide/configuration.md:5999",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:5997",
+      "location": "docs/guide/configuration.md:6002",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
@@ -97134,121 +97154,115 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6052",
+      "location": "docs/guide/configuration.md:6057",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6052",
+      "location": "docs/guide/configuration.md:6057",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.unattended_daemon"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6170",
+      "location": "docs/guide/configuration.md:6175",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:directly"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6217",
+      "location": "docs/guide/configuration.md:6222",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6220",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6220",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/configuration.md:6225",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6241",
+      "location": "docs/guide/configuration.md:6225",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6230",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6250",
+      "location": "docs/guide/configuration.md:6246",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:update"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6255",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6251",
+      "location": "docs/guide/configuration.md:6256",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6252",
+      "location": "docs/guide/configuration.md:6257",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6253",
+      "location": "docs/guide/configuration.md:6258",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6260",
+      "location": "docs/guide/configuration.md:6265",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6286",
+      "location": "docs/guide/configuration.md:6291",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6310",
+      "location": "docs/guide/configuration.md:6315",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6320",
+      "location": "docs/guide/configuration.md:6325",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6322",
+      "location": "docs/guide/configuration.md:6327",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6322",
+      "location": "docs/guide/configuration.md:6327",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.unattended_daemon"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6331",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:UpdatesConfig"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6332",
+      "location": "docs/guide/configuration.md:6336",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
@@ -97260,44 +97274,44 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6337",
+      "location": "docs/guide/configuration.md:6342",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:UpdatesConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6342",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.unattended_daemon"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6338",
+      "location": "docs/guide/configuration.md:6343",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6351",
+      "location": "docs/guide/configuration.md:6356",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6369",
+      "location": "docs/guide/configuration.md:6374",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6373",
+      "location": "docs/guide/configuration.md:6378",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6373",
+      "location": "docs/guide/configuration.md:6378",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.daemon_notice_principals"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6406",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
     },
     {
       "dynamic": "unresolved",
@@ -97307,39 +97321,27 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6419",
+      "location": "docs/guide/configuration.md:6411",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6424",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6419",
+      "location": "docs/guide/configuration.md:6424",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.allowed_principals"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6433",
+      "location": "docs/guide/configuration.md:6438",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6433",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6436",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:CoordinationConfig"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6436",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:CoordinationConfig.daemon_notice_principals"
     },
     {
       "dynamic": "unresolved",
@@ -97349,13 +97351,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6442",
+      "location": "docs/guide/configuration.md:6441",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:CoordinationConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6441",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:CoordinationConfig.daemon_notice_principals"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6443",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/configuration.md:6447",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6442",
+      "location": "docs/guide/configuration.md:6447",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
@@ -97367,357 +97387,357 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6457",
+      "location": "docs/guide/configuration.md:6462",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6470",
+      "location": "docs/guide/configuration.md:6475",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6489",
+      "location": "docs/guide/configuration.md:6494",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6490",
+      "location": "docs/guide/configuration.md:6495",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6512",
+      "location": "docs/guide/configuration.md:6517",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6513",
+      "location": "docs/guide/configuration.md:6518",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6526",
+      "location": "docs/guide/configuration.md:6531",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6529",
+      "location": "docs/guide/configuration.md:6534",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6537",
+      "location": "docs/guide/configuration.md:6542",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6546",
+      "location": "docs/guide/configuration.md:6551",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6707",
+      "location": "docs/guide/configuration.md:6712",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6721",
+      "location": "docs/guide/configuration.md:6726",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6727",
+      "location": "docs/guide/configuration.md:6732",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6734",
+      "location": "docs/guide/configuration.md:6739",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/lessons/restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6734",
+      "location": "docs/guide/configuration.md:6739",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/world/restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6737",
+      "location": "docs/guide/configuration.md:6742",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/curation/retired"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6737",
+      "location": "docs/guide/configuration.md:6742",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/graph/communities"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6738",
+      "location": "docs/guide/configuration.md:6743",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/graph/proposal-evidence"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6760",
+      "location": "docs/guide/configuration.md:6765",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6760",
+      "location": "docs/guide/configuration.md:6765",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.runs_keep"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6761",
+      "location": "docs/guide/configuration.md:6766",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6761",
+      "location": "docs/guide/configuration.md:6766",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.chronicle"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6763",
+      "location": "docs/guide/configuration.md:6768",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6763",
+      "location": "docs/guide/configuration.md:6768",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.judge_mode"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6764",
+      "location": "docs/guide/configuration.md:6769",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6764",
+      "location": "docs/guide/configuration.md:6769",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig.enabled"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6764",
+      "location": "docs/guide/configuration.md:6769",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig.retention_days"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6764",
+      "location": "docs/guide/configuration.md:6769",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig.use_window_seconds"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6764",
+      "location": "docs/guide/configuration.md:6769",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_outcome"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6766",
+      "location": "docs/guide/configuration.md:6771",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CortexConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6766",
+      "location": "docs/guide/configuration.md:6771",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CortexConfig.read_tracking"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6768",
+      "location": "docs/guide/configuration.md:6773",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CortexConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6768",
+      "location": "docs/guide/configuration.md:6773",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CortexConfig.pin_constraints"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6770",
+      "location": "docs/guide/configuration.md:6775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6770",
+      "location": "docs/guide/configuration.md:6775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryConfig.compaction"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6770",
+      "location": "docs/guide/configuration.md:6775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/lessons/restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6770",
+      "location": "docs/guide/configuration.md:6775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/world/restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6770",
+      "location": "docs/guide/configuration.md:6775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_forget"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6772",
+      "location": "docs/guide/configuration.md:6777",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6775",
+      "location": "docs/guide/configuration.md:6780",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6775",
+      "location": "docs/guide/configuration.md:6780",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.audit_retention_days"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6776",
+      "location": "docs/guide/configuration.md:6781",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryPolicyConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6776",
+      "location": "docs/guide/configuration.md:6781",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryPolicyConfig.ab_arms"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6776",
+      "location": "docs/guide/configuration.md:6781",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/episode/start"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6776",
+      "location": "docs/guide/configuration.md:6781",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6777",
+      "location": "docs/guide/configuration.md:6782",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6777",
+      "location": "docs/guide/configuration.md:6782",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig.enabled"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6780",
+      "location": "docs/guide/configuration.md:6785",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:agents"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6780",
+      "location": "docs/guide/configuration.md:6785",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6782",
+      "location": "docs/guide/configuration.md:6787",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6782",
+      "location": "docs/guide/configuration.md:6787",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.wake"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6782",
+      "location": "docs/guide/configuration.md:6787",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6782",
+      "location": "docs/guide/configuration.md:6787",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_agents"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6786",
+      "location": "docs/guide/configuration.md:6791",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6786",
+      "location": "docs/guide/configuration.md:6791",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6788",
+      "location": "docs/guide/configuration.md:6793",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6791",
+      "location": "docs/guide/configuration.md:6796",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6791",
+      "location": "docs/guide/configuration.md:6796",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6792",
+      "location": "docs/guide/configuration.md:6797",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/configuration.md:6792",
+      "location": "docs/guide/configuration.md:6797",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:config:CoordinationConfig.not_owner_principals"
     },
@@ -110211,29 +110231,29 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "examples/commands/dream.md:101",
+      "location": "examples/commands/dream.md:112",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "examples/commands/dream.md:126",
+      "location": "examples/commands/dream.md:137",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_forget"
     },
     {
       "dynamic": "unresolved",
-      "location": "examples/commands/dream.md:144",
+      "location": "examples/commands/dream.md:155",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_graph_review"
     },
     {
       "dynamic": "unresolved",
-      "location": "examples/commands/dream.md:144",
+      "location": "examples/commands/dream.md:155",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "examples/commands/dream.md:65",
+      "location": "examples/commands/dream.md:77",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
@@ -114433,19 +114453,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:184",
+      "location": "ops/integrate.py:181",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_RUST_CHECK_WHERE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5593",
+      "location": "ops/integrate.py:5360",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:6648",
+      "location": "ops/integrate.py:6412",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
@@ -116052,69 +116072,63 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:250",
+      "location": "plugin/README.md:251",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/memory-policy"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:252",
+      "location": "plugin/README.md:253",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryPolicyConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:252",
+      "location": "plugin/README.md:253",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryPolicyConfig.variant"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:266",
+      "location": "plugin/README.md:267",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DIGEST_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:286",
+      "location": "plugin/README.md:287",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_agents"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:286",
+      "location": "plugin/README.md:287",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_message"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:288",
+      "location": "plugin/README.md:289",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_message"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:298",
+      "location": "plugin/README.md:299",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/hook/subagent"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:344",
+      "location": "plugin/README.md:345",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:344",
+      "location": "plugin/README.md:345",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "plugin/README.md:349",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
@@ -116124,13 +116138,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:351",
+      "location": "plugin/README.md:350",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/README.md:352",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/README.md:352",
+      "location": "plugin/README.md:353",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
@@ -116142,31 +116162,36 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:124",
+      "location": "plugin/commands/dream.md:110",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/commands/dream.md:135",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_forget"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:133",
+      "location": "plugin/commands/dream.md:144",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_world_search"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:134",
+      "location": "plugin/commands/dream.md:145",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_world_set"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:142",
+      "location": "plugin/commands/dream.md:153",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_graph_review"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:142",
+      "location": "plugin/commands/dream.md:153",
       "reason": "forwarded parameters"
     },
     {
@@ -116189,38 +116214,33 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:58",
+      "location": "plugin/commands/dream.md:70",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_fact_set"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:60",
+      "location": "plugin/commands/dream.md:72",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_set_add"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:61",
+      "location": "plugin/commands/dream.md:73",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_fact_set"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:61",
+      "location": "plugin/commands/dream.md:73",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_set_remove"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:63",
+      "location": "plugin/commands/dream.md:75",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "plugin/commands/dream.md:99",
-      "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
@@ -118885,167 +118905,167 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:122",
+      "location": "rust/shim/src/cli/doctor/proof.rs:119",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:134",
+      "location": "rust/shim/src/cli/doctor/proof.rs:131",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:274",
+      "location": "rust/shim/src/cli/doctor/proof.rs:271",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:_PSEUDOLIFE_PRODUCTION_DB"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:281",
+      "location": "rust/shim/src/cli/doctor/proof.rs:278",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:521",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:522",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_CONFIG"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:523",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:524",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:526",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_RERANK_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:529",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ORT_THREADS"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:531",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_DEBUG_BOARD"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:532",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_HOST"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:533",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_PORT"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:534",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:535",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_RELEASE_CHECK"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:54",
+      "location": "rust/shim/src/cli/doctor/proof.rs:51",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:doctor"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:54",
+      "location": "rust/shim/src/cli/doctor/proof.rs:51",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:579",
+      "location": "rust/shim/src/cli/doctor/proof.rs:518",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:context"
+      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:579",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/api/coordination/context"
+      "location": "rust/shim/src/cli/doctor/proof.rs:519",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_CONFIG"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:579",
-      "reason": "built URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:584",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:59",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:655",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/api/coordination/{action}"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:655",
-      "reason": "built URL, forwarded request action/body"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:84",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:89",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_MODELS_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:90",
+      "location": "rust/shim/src/cli/doctor/proof.rs:520",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/proof.rs:902",
+      "location": "rust/shim/src/cli/doctor/proof.rs:521",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:523",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_RERANK_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:526",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ORT_THREADS"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:528",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_DEBUG_BOARD"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:529",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_HOST"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:530",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_PORT"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:531",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:532",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_RELEASE_CHECK"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:56",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:576",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "coordination:context"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:576",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/coordination/context"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:576",
+      "reason": "built URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:581",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:652",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/coordination/{action}"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:652",
+      "reason": "built URL, forwarded request action/body"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:81",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:86",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_MODELS_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:87",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/proof.rs:899",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },

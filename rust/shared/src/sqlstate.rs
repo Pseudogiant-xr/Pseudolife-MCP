@@ -1,13 +1,13 @@
 //! The exception class psycopg raises for a server error, by SQLSTATE: what
-//! `maintainer_cli.main` prints as `error: <class>; check ...`.
+//! both programs name in a failure instead of the server's own text.
 //!
 //! `CODES` is psycopg 3.3.4's `psycopg.errors._sqlcodes` (every five-symbol
 //! code, sorted), and `BASES` its `_base_exc_map`, the fallback for codes it
-//! does not know (`_class_for_state` / `get_base_exception`). Generated from
-//! the installed package; regenerate both when the oracle's psycopg changes.
+//! does not know (`_class_for_state` / `get_base_exception`).
 
-/// `type(exc).__name__` of the error psycopg raises for `sqlstate`.
-pub(super) fn class_name(sqlstate: &str) -> &'static str {
+/// `type(exc).__name__` of the error psycopg raises for `sqlstate`. An error
+/// without a code is not one of the server's; its name is the caller's to say.
+pub fn class_name(sqlstate: &str) -> &'static str {
     let sqlstate = sqlstate.to_ascii_uppercase();
     if let Ok(index) = CODES.binary_search_by(|(code, _)| (*code).cmp(sqlstate.as_str())) {
         return CODES[index].1;
@@ -315,6 +315,26 @@ const BASES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// Every row of both tables, as psycopg 3.3.4 has them: one line
+    /// `CODE Class` for each, `CODES` first.
+    #[test]
+    fn the_tables_are_psycopgs() {
+        let mut digest = Sha256::new();
+        for (code, class) in CODES.iter().chain(BASES) {
+            digest.update(format!("{code} {class}\n"));
+        }
+        let hex: String = digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "55413414de9d1b91d79105aeb1b118a1cd6edd62c94397f01baac37c872f69dc"
+        );
+    }
 
     /// Expected classes recorded from psycopg's own `_class_for_state`.
     #[test]
@@ -327,6 +347,7 @@ mod tests {
             ("57P04", "DatabaseDropped"),
             ("57P05", "IdleSessionTimeout"),
             ("55P03", "LockNotAvailable"),
+            ("42P01", "UndefinedTable"),
             ("57014", "QueryCanceled"),
             ("P0001", "RaiseException"),
             ("XX000", "InternalError_"),
@@ -338,6 +359,10 @@ mod tests {
             ("23999", "IntegrityError"),
             ("0A999", "NotSupportedError"),
             ("ZZ999", "DatabaseError"),
+            ("08ZZZ", "OperationalError"),
+            ("5", "DatabaseError"),
+            ("P", "ProgrammingError"),
+            ("é", "DatabaseError"),
             ("", "DatabaseError"),
         ] {
             assert_eq!(class_name(code), class, "{code}");

@@ -303,6 +303,11 @@ async fn a_write_takes_the_handle_as_memory_store_does() {
             "memory_world_set",
             json!({"entity": "a", "attribute": "is", "value": "b\0c"}),
         ),
+        ("memory_store", json!({"text": "b\0c"})),
+        (
+            "memory_supersede",
+            json!({"old_text": "New memory_supersede control", "new_text": "b\0c"}),
+        ),
     ] {
         try_call(&f.app, tool, with(refused, handle), none)
             .await

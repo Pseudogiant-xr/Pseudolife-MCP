@@ -1,6 +1,6 @@
 [package]
 name = "pseudolife-daemon"
-version = "0.32.0"
+version = "0.33.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -78,10 +78,9 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dy
 ndarray = "=0.16.1"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["fancy-regex"] }
 # The shared native-runtime provisioner (rust/shared/native_provision.rs):
-# archives are .tar.gz or .zip.
+# archives are .tar.gz.
 flate2.workspace = true
 tar.workspace = true
-zip.workspace = true
 # PDF text through PDFium, bound at runtime to the pinned library
 # (src/native/pdfium.rs); no image support.
 pdfium-render = { version = "=0.9.4", default-features = false, features = ["thread_safe", "pdfium_latest"] }

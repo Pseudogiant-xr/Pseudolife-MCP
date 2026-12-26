@@ -644,7 +644,7 @@ async fn rows_lost_while_disconnected_come_back_with_the_next_change() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_shadow_reloads_what_a_save_wrote() {
     use crate::service::shadow_refresh_tests::{Shadow, fixture_model};
-    let (dsn, model) = (fixture_dsn(), fixture_model().unwrap());
+    let (dsn, model) = (fixture_dsn(), fixture_model());
     let mut shadow = Shadow::open(&dsn, &model).await;
     let side = Side::open().await;
     side.seed(0, 5).await;

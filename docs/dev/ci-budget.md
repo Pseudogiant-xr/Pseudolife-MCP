@@ -47,7 +47,7 @@ weekly reference used 106 hosted jobs and about 842 runner-minutes; these
 were outside the pull-request budget. Removing it saves that scheduled
 work without lowering the remaining test coverage budgets. The deletion
 has a null-fingerprint acceptance, and the changed Parity gate and Rust
-inventory step have their own acceptances. The integration census updates
+inventory step have their own acceptances. A batch's generated commit updates
 the shared fingerprint baseline; an author branch does not regenerate it.
 
 1. Make the change and push it. Since 2026-10-29 an ordinary pull request
@@ -73,8 +73,8 @@ the shared fingerprint baseline; an author branch does not regenerate it.
    every job whose definition differs from its merge base's, in the
    workflows of both the head's and the merge base's budget. `check` names
    the same jobs: the baseline it reads is always the merge base's (the
-   gate refuses a branch that edits it), and every commit on master is a
-   batch's census point, where that baseline matches the workflows. A
+   gate refuses a branch that edits it), and every batch lands on master
+   with that baseline matching the workflows. A
    record holds only while master leaves that job alone: once a batch
    moves the job's baseline, the gate drops the pull request until it
    merges master and records the job again with `accept`, whose `before`

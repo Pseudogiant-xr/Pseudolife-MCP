@@ -40,6 +40,8 @@ from session_fixture import EPOCH_META_KEY, HLC_META_KEY, seed_bank, with_meta
 from rust.harness_support.database_guard import assert_disposable_database
 
 pg = pgdisposable.Slice.from_env("pgs")
+# The ignored test this script runs with a bank and a second writer.
+RUST_TEST = "service::tests::db_writer_session_phases"
 PHASES = ("initial", "death", "handover", "held", "released")
 CONFIG = """embedding:
   model_name: fixture-writer-session
@@ -159,7 +161,7 @@ def invoke(binary, kind, dsn, home, model, phases, output, gate, mutant=None):
     for key in list(env):
         if key.startswith("PL_") and key != "PL_HARNESS_SLICE" and not key.startswith("PL_PGS_WRITER_"):
             env.pop(key)
-    command = [str(binary), "--ignored", "--exact", "service::tests::db_writer_session_phases", "--nocapture"]
+    command = [str(binary), "--ignored", "--exact", RUST_TEST, "--nocapture"]
     if mutant:
         env["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
     run = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, timeout=300)

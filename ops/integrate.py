@@ -38,12 +38,9 @@ on that exact head with the real native client built from it (the launcher
 builds it on an integrate/* branch; #1634), records both results, pushes the
 branch, opens the batch pull request, and
 comments on each dropped member naming what it collided with (removing its
-label). `build` then regenerates the producer census
-(`rust/producer-census.json`) on the batch head with the head's own
-`rust/producer_census.py` and commits it as the batch's one generated
-commit when it changed, so no member ever regenerates it; when the script
-fails there, the members whose own diff changes the census inputs are
-dropped like a conflict. When the batch changes anything under rust/,
+label). `build` then refreshes the derived CI budget fingerprints on the
+batch head and commits them as the batch's one generated commit when they
+changed. When the batch changes anything under rust/,
 `build` last runs CI's compile step there (`RUST_CHECK`), since neither the
 suite nor the harness run compiles Rust; a failure drops nothing, keeps the
 branch for bisecting and is recorded in the plan, and `open` refuses it.
@@ -101,23 +98,22 @@ VERSION_LINE_RE = re.compile(r'version\s*=\s*"([^"]*)"\s*$')
 BATCH_RE = re.compile(r"^integrate/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 STACKED_RE = re.compile(r"^stacked/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 MARKER_RE = r"^(<<<<<<<|>>>>>>>)( |$)"
-CENSUS = "rust/producer_census.py"
-CENSUS_JSON = "rust/producer-census.json"
 CI_BUDGET = "rust/ci/ci_budget.json"
 CI_BUDGET_CODE = "rust/ci/ci_budget.py"
 CI_SCOPE_CODE = "rust/ci/parity_scope.py"
 CI_FINGERPRINTS = "rust/ci/ci_budget_fingerprints.json"
 CI_ACCEPT = "rust/ci/ci_budget_accept"
-# The subject of the batch's one generated commit (see _regenerate_census).
-CENSUS_SUBJECT = "Regenerate producer census and CI metadata for this batch"
+# The subject of the batch's one generated commit (see _regenerate_metadata).
+GENERATED_SUBJECT = "Regenerate CI metadata for this batch"
+# The producer census is no longer rebuilt or checked, but the batch that
+# lands this has a base whose rust/ci/docs_scope.py still imports its script.
+CENSUS = "rust/producer_census.py"
 # The Python tests under rust/ that the local full suite never collects
 # (pytest's testpaths is tests/) and that need no built Rust binary: the
 # pytest steps of rust.yml's `rust` job plus the eval parity shard's
 # `pytest rust/ci`. #877 broke rust/daemon/harness/test_w2e_lifecycle.py and
-# passed its batch's local suite this way (2026-10-21). Census currency is
-# not among them: `build` regenerates the census and `open` runs CI's own
-# verdict, `producer_census.py --ci-check`. 767 tests, about 140 s natively
-# on Windows (2026-10-21).
+# passed its batch's local suite this way (2026-10-21). 767 tests, about
+# 140 s natively on Windows (2026-10-21).
 # Every pytest path of the `rust` job is here (a test pins it): hosted CI has
 # no disposable-bank login, so a harness database case skips there and runs
 # routinely only in this run. `--require-databases` makes such a case fail,
@@ -144,6 +140,7 @@ RUST_HARNESS = (
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
     "rust/daemon/harness/test_schema_guards.py",
     "rust/daemon/harness/test_startup_ci.py", "rust/daemon/harness/test_startup_parts.py",
+    "rust/daemon/harness/test_quiet_tests.py",
     "rust/daemon/harness/test_w2d_rerank_check.py",
     "rust/cli_harness/test_update_row.py",
     "rust/cli_harness/test_cli_harness.py",
@@ -164,8 +161,8 @@ RUST_CHECK_DIR = "rust"
 RUST_CHECK_COMMAND = "cargo check --workspace --all-targets --locked"
 RUST_CHECK = tuple(RUST_CHECK_COMMAND.split())
 # The check runs member build scripts and proc macros, so credential-shaped
-# variables are withheld, as from the census script: by name, and any value
-# carrying URL credentials (a database DSN with its password). The rest
+# variables are withheld: by name, and any value carrying URL credentials (a
+# database DSN with its password). The rest
 # passes through (CARGO_TARGET_DIR, the toolchain's and the linker's
 # variables), since an allowlist would break builds on hosts it was not
 # written on; it still runs as the operator, as the full suite does.
@@ -323,9 +320,7 @@ class Plan:
     merged: list[Member] = field(default_factory=list)
     dropped: list[Dropped] = field(default_factory=list)
     markers: list[str] = field(default_factory=list)
-    census_commit: str = ""   # the generated census commit, when there is one
-    census_drift: list[str] = field(default_factory=list)   # manual shapes it withdrew
-    census_conflicts: list[int] = field(default_factory=list)   # members regenerated after a conflict
+    generated_commit: str = ""   # the generated metadata commit, when there is one
     # Members whose head the batch already contained when `build` reached
     # them (a stacked child merged first, or a head already on master): no
     # merge commit of their own, so `open` and `merge` do not demand one.
@@ -348,8 +343,7 @@ class Plan:
     stacked_source: StackSource | None = None
     rust_check_recipe: str = ""
     # Each member head `build` judged by the pull request checks: (its pull
-    # request number, why it fails them, or "" when it passed), so a merge
-    # round after a census drop does not ask GitHub again. A build-time
+    # request number, why it fails them, or "" when it passed). A build-time
     # record: never saved.
     hygiene: dict = field(default_factory=dict)
 
@@ -388,8 +382,6 @@ class Plan:
             del data["rust_check_where"]
         if not data["after_drop"]:
             del data["after_drop"]
-        if not data["census_conflicts"]:
-            del data["census_conflicts"]
         del data["hygiene"]
         for key in ("stacked_parent", "stacked_source", "rust_check_recipe"):
             if not data[key]:
@@ -409,6 +401,8 @@ class Plan:
             names = {f.name for f in fields(cls)}
             return {k: v for k, v in row.items() if k in names}
 
+        if "census_commit" in raw:   # a plan built before the census was retired
+            raw["generated_commit"] = raw["census_commit"]
         raw = known(Plan, raw)
         for key, cls in (("stacked_parent", StackParent), ("stacked_source", StackSource)):
             if raw.get(key) is not None:
@@ -2081,27 +2075,6 @@ def _metadata_target(root: Path, relative: str) -> Path:
     return target
 
 
-def _merge_census_conflict(base_sha: str, conflicted: list[str]) -> bool:
-    # Budget normalization completes its merge itself, so mixed conflicts
-    # still drop. Never accept a placeholder when master has no generator.
-    if conflicted != [CENSUS_JSON] or _census_inputs(base_sha) is None:
-        return False
-    stages = _out("ls-files", "--stage", "--", CENSUS_JSON).splitlines()
-    if (len(stages) != 3
-            or any(line.split()[0] not in ("100644", "100755") for line in stages)):
-        return False
-    root = Path(_out("rev-parse", "--show-toplevel")).resolve()
-    target = _metadata_target(root, CENSUS_JSON)
-    if not target.is_file():
-        return False
-    # Deterministic placeholder only: _merge_batch must regenerate the head
-    # before it can save a plan, and rebuilds without the culprits on failure.
-    git("checkout", "--ours", "--", CENSUS_JSON)
-    git("add", "--", CENSUS_JSON)
-    git("commit", "--no-edit")
-    return True
-
-
 def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
     tools = _budget_tools(plan.base_sha)
     if tools is None:
@@ -2310,7 +2283,6 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
     freeze = _freeze_module(plan.base_sha, plan.merged, plan.head)
     members = {m.sha: m for m in plan.merged if m.number not in plan.contained}
     seen: set[str] = set()
-    generated = 0
     for commit in _out("rev-list", "--first-parent", "--reverse",
                        f"{plan.base_sha}..{plan.head}").split():
         parents = _out("rev-list", "--parents", "-n", "1", commit).split()[1:]
@@ -2328,8 +2300,8 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
                             "restore the label if the maintainer's exception stands")
             continue
         subject = _out("log", "-1", "--format=%s", commit)
-        if len(parents) == 1 and subject == CENSUS_SUBJECT and generated == 0:
-            generated += 1
+        # The commit `build` made and recorded, whatever another one calls itself.
+        if len(parents) == 1 and commit == plan.generated_commit:
             frozen = _frozen_refusal(freeze, commit, ())
             if frozen:
                 return f"the generated commit {commit[:12]} changes the frozen package: {frozen}"
@@ -2683,7 +2655,7 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
     fork, bot = hygiene.from_fork(event), hygiene.opened_by_bot(event)
     # The merge tree, as CI's merge checkout is the head merged with its
     # base: a conflicting merge still writes one (its conflicted files with
-    # markers), and a member merged after a census or budget conflict needs
+    # markers), and a member merged after a budget conflict needs
     # a verdict too.
     merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages",
                  plan.base_sha, m.sha, check=False)
@@ -2841,17 +2813,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             print(f"  merged #{m.number} {m.sha[:12]} {m.title}")
             continue
         conflicted = _out("diff", "--name-only", "--diff-filter=U").splitlines()
-        if _merge_census_conflict(plan.base_sha, conflicted):
-            if _undo_merge_if_frozen(plan, m, freeze):
-                continue
-            if _undo_merge_if_harness_incomplete(plan, m, before):
-                continue
-            if _undo_merge_if_budget_unaccepted(plan, m, before):
-                continue
-            _admit(plan, m)
-            plan.census_conflicts.append(m.number)
-            print(f"  merged #{m.number} {m.sha[:12]}; census conflict awaits regeneration")
-            continue
         if _merge_budget_conflict(plan.base_sha, conflicted):
             if _undo_merge_if_frozen(plan, m, freeze):
                 continue
@@ -2894,181 +2855,28 @@ def _undo_merge_if_harness_incomplete(plan: Plan, member: Member, before: str) -
     return False
 
 
-# The census script is member code, so it runs without the operator's tokens
-# in its environment: only what Python and git need to start, on Windows or
-# POSIX. (It still runs as the operator, as the full suite does.)
-CENSUS_ENV = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
-              "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LANG", "LC_ALL",
-              "PYTHONUTF8", "PYTHONIOENCODING")
-
-
-def _census_module(base_sha: str):
-    """Load the census module from the base commit, or return None.
-
-    A stacked build uses the open parent's head. Its rebuild uses merged master.
-    """
-    shown = git("show", f"{base_sha}:{CENSUS}", check=False)
-    if shown.returncode != 0:
-        return None
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "producer_census.py"
-        path.write_text(shown.stdout, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location("_batch_producer_census", path)
-        module = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(module)
-        except (Exception, SystemExit) as exc:
-            raise Refusal(f"{BASE}'s own {CENSUS} fails to load ({exc!r}); the census "
-                          f"is broken on {BASE} itself, so fix it there before "
-                          "building") from None
-    return module
-
-
-def _census_inputs(base_sha: str) -> set[str] | None:
-    """Read CURRENCY_INPUTS from the base commit's census module, when present.
-
-    This includes the open parent's code during a stacked build. The script
-    itself is an input, so edits by members of the batch being built are caught.
-    """
-    module = _census_module(base_sha)
-    return None if module is None else set(module.CURRENCY_INPUTS)
-
-
-def _census_drift(rev: str) -> set[str]:
-    """The paths whose trusted manual shapes the census committed at `rev`
-    withdrew (its `manual_drift`), parsed as data; empty when it has none."""
-    shown = git("show", f"{rev}:{CENSUS_JSON}", check=False)
-    if shown.returncode != 0:
-        return set()
-    try:
-        drift = json.loads(shown.stdout).get("manual_drift")
-    except (ValueError, AttributeError, RecursionError):
-        return set()
-    if not isinstance(drift, list):
-        return set()
-    return {d["path"] for d in drift
-            if isinstance(d, dict) and isinstance(d.get("path"), str)}
-
-
-def _census_run(root: Path, *args: str, event: dict | None = None
-                ) -> subprocess.CompletedProcess:
-    """Run the batch head's census script, member code, with only the
-    environment Python and git need (CENSUS_ENV) and, for `--ci-check`, the
-    GitHub event CI would give it."""
-    env = {k: v for k, v in os.environ.items() if k.upper() in CENSUS_ENV}
-    with tempfile.TemporaryDirectory() as tmp:
-        if event is not None:
-            path = Path(tmp) / "event.json"
-            path.write_text(json.dumps(event), encoding="utf-8")
-            env["GITHUB_EVENT_PATH"] = str(path)
-        return _run([sys.executable, CENSUS, *args], check=False, cwd=root, env=env)
-
-
-def _census_ci_fails(root: Path, plan: Plan) -> bool:
-    """Would CI's producer census check fail on HEAD, the batch's pull
-    request? Runs the step CI runs, `rust/producer_census.py --ci-check`,
-    with the event of a pull request from the batch branch on its base,
-    which CI gates on census currency whatever the diff."""
-    # A stacked head must pass the same strict currency check as the real
-    # batch. Only the simulated event uses the eventual integration prefix.
-    ref = PREFIX + plan.branch.removeprefix(STACKED_PREFIX) if plan.stacked_parent else plan.branch
-    event = {"pull_request": {"base": {"sha": plan.base_sha}, "head": {"ref": ref}}}
-    proc = _census_run(root, "--ci-check", event=event)
-    if proc.returncode == 1 and "producer census is stale" in proc.stderr:
-        return True
-    if proc.returncode != 0:
-        raise Refusal(f"`python {CENSUS} --ci-check` failed ({proc.returncode}) on "
-                      f"the batch head: {proc.stderr.strip() or proc.stdout.strip()}")
-    return False
-
-
-def _census_failure(proc: subprocess.CompletedProcess, root: Path) -> str:
-    """The census script's failure in one line, its last output line, with
-    this machine's paths replaced: it is posted on a public pull request."""
-    lines = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
-    text = lines[-1].strip() if lines else ""
-    for path, name in ((root, "<checkout>"), (Path.home(), "<home>")):
-        for form in {str(path), path.as_posix()}:
-            text = re.sub(re.escape(form), name, text, flags=re.IGNORECASE)
-    return f"exit {proc.returncode}" + (f": {text[:300]}" if text else "")
-
-
-def _regenerate_census(plan: Plan) -> str | None:
-    """Regenerate the producer census on HEAD with the head's own script and
-    commit it as the batch's one generated commit when it changed: derived
-    data, so no member is edited and no member ever has to regenerate it
-    (#960 and #974 each went stale three times on 2026-10-26 doing so).
-    Returns the script's failure, leaving HEAD as it was, or None."""
+def _regenerate_metadata(plan: Plan) -> None:
+    """Refresh the CI budget's derived metadata on HEAD and commit it as the
+    batch's one generated commit when it changed; no member code is edited."""
     root = Path(_out("rev-parse", "--show-toplevel")).resolve()
-    census_needed = _census_inputs(plan.base_sha) is not None
-    if census_needed:
-        if not (root / CENSUS).is_file():
-            return f"the batch head has no {CENSUS}"
-        proc = _census_run(root)
-        if proc.returncode != 0:
-            git("reset", "-q", "--hard", "HEAD")
-            return _census_failure(proc, root)
-    # Staged first: when a member deleted the census, the rewrite is untracked
-    # and an unstaged diff would never show (or commit) it.
-    if (root / CENSUS_JSON).is_file():
-        git("add", "--", CENSUS_JSON)
-    census_changed = _out("diff", "--name-only", "HEAD").splitlines()
-    if any(path != CENSUS_JSON for path in census_changed):
-        git("reset", "-q", "--hard", "HEAD")
-        raise Refusal(f"`python {CENSUS}` on the batch head changed "
-                      f"{', '.join(census_changed)}, not only {CENSUS_JSON}; "
-                      "nothing was committed. Find the member that made it do so "
-                      "and leave it out of the next build")
     try:
-        budget_paths = _regenerate_budget(plan, root)
+        paths = _regenerate_budget(plan, root)
     except Refusal:
         git("reset", "-q", "--hard", "HEAD")
         raise
     changed = _out("diff", "--name-only", "HEAD").splitlines()
-    if not changed:
-        # A member's own census can already be current and still withdraw
-        # manual shapes master's had not.
-        plan.census_drift = sorted(_census_drift("HEAD") - _census_drift(plan.base_sha))
-        return None
-    if set(changed) - ({CENSUS_JSON} | budget_paths):
+    if other := sorted(set(changed) - paths):
         git("reset", "-q", "--hard", "HEAD")
-        raise Refusal(f"`python {CENSUS}` on the batch head changed "
-                      f"{', '.join(changed)}, outside the declared generated metadata; "
-                      "nothing was committed. Find the member that made it do so "
-                      "(run it on each member's head) and leave it out of the next build")
-    git("commit", "-q", "-m", CENSUS_SUBJECT, "-m",
-        "Generated producer census and CI fingerprint metadata on the batch head; "
-        "authored budgets and reviewed reasons were preserved, and no member code was edited.", "--", *changed)
-    if census_needed and _census_ci_fails(root, plan):
-        raise Refusal(f"the census `python {CENSUS}` just wrote on the batch head is "
-                      "already stale by its own `--ci-check`, so the script does not "
-                      f"reproduce its output: if a member changes {CENSUS}, leave it "
-                      "out of the next build; otherwise fix the script on master")
-    plan.census_commit = _out("rev-parse", "HEAD")
-    plan.census_drift = sorted(_census_drift("HEAD") - _census_drift(plan.base_sha))
-    print(f"  regenerated CI metadata in {plan.census_commit[:12]}")
-    return None
-
-
-def _census_reason(member: Member, files: list[str], failure: str,
-                   culprits: list[Member]) -> str:
-    others = [f"#{m.number}" for m in culprits if m is not member]
-    also = (f"; {' and '.join(others)} also change{'s' if len(others) == 1 else ''} "
-            "them and left this batch too" if others else "")
-    return (f"changes the producer census inputs ({', '.join(files)}), and "
-            f"`python {CENSUS}` fails on the batch head ({failure}){also}; make it run "
-            f"on this branch merged with {BASE}, rerun its targeted tests, then "
-            "re-apply the label")
-
-
-def _remerge(plan: Plan, members: list[Member], dropped: list[Dropped],
-             out: set[int], freeze=None, prepass: _Prepass | None = None) -> None:
-    """Merge `members` but `out` again from the base, in their order."""
-    git("reset", "-q", "--hard", plan.base_sha)
-    plan.merged, plan.dropped, plan.contained, plan.carried = [], list(dropped), [], []
-    plan.census_conflicts = []
-    _merge_members(plan, [m for m in members if m.number not in out], freeze, prepass)
-    _record_carried(plan, prepass)
+        raise Refusal(f"refreshing the CI metadata on the batch head changed {', '.join(other)}, "
+                      "outside the declared generated metadata; nothing was committed. Find what "
+                      "changed it in this checkout, then build again")
+    if not changed:
+        return
+    git("commit", "-q", "-m", GENERATED_SUBJECT, "-m",
+        "Generated CI fingerprint metadata on the batch head; authored budgets and "
+        "reviewed reasons were preserved, and no member code was edited.", "--", *changed)
+    plan.generated_commit = _out("rev-parse", "HEAD")
+    print(f"  regenerated CI metadata in {plan.generated_commit[:12]}")
 
 
 def _record_carried(plan: Plan, prepass: _Prepass | None) -> None:
@@ -3082,10 +2890,8 @@ def _record_carried(plan: Plan, prepass: _Prepass | None) -> None:
 
 
 def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
-    """Merge the members, then regenerate derived CI metadata on the head
-    (see `_regenerate_census`). When the head's census script fails, the
-    members whose own diff changes the census inputs leave and the rest
-    merge again from the base. Nothing else is added inside a batch."""
+    """Merge the members, then refresh the derived CI metadata on the head
+    (see `_regenerate_metadata`). Nothing else is added inside a batch."""
     # The freeze judges the whole listing (and the open pull requests it
     # carries) before the cut search narrows it to one member.
     try:
@@ -3099,38 +2905,12 @@ def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
     prepass = _freeze_prepass(plan, freeze, members)
     judged = (freeze, prepass)
     members = _release_cut_alone(plan, members, prepass.refused)
-    cut_drops = list(plan.dropped)
     _merge_members(plan, members, freeze, prepass)
     _harness_recipe(_out("rev-parse", "HEAD"))
     _record_carried(plan, prepass)
     _refuse_a_cut_beside_others(plan)
-    inputs = _census_inputs(plan.base_sha)
-    if not plan.merged or inputs is None and _budget_tools(plan.base_sha) is None:
-        return judged    # master has no supported generated metadata
-    drops: list[Dropped] = []
-    # Each round drops at least one member, so this ends. A member a dropped
-    # one had kept out (a conflict with it) merges in the next round, and is
-    # searched like the rest.
-    while plan.merged and (failure := _regenerate_census(plan)) is not None:
-        culprits = [(m, sorted(_changed(m.sha, plan.base_sha) & inputs)) for m in plan.merged]
-        culprits = [(m, files) for m, files in culprits if files]
-        if not culprits:
-            without = (" without the members that change its inputs" if drops else
-                       f", and no member's own diff changes {', '.join(sorted(inputs))}")
-            raise Refusal(f"`python {CENSUS}` fails on the batch head ({failure}){without}. "
-                          f"Run it on {REMOTE}/{BASE}: if it fails there too, the cause is "
-                          "master or this machine; otherwise run it on each member's head "
-                          "and leave out the one that breaks it")
-        left = [m for m, _ in culprits]
-        for m, files in culprits:
-            drops.append(Dropped(m, _census_reason(m, files, failure, left)))
-            print(f"  dropped #{m.number}: {drops[-1].reason}")
-        out = {d.member.number for d in drops}
-        print("  merging again without " + ", ".join(f"#{n}" for n in sorted(out)))
-        _remerge(plan, members, cut_drops + drops, out, freeze, prepass)
-        _refuse_a_cut_beside_others(plan)
-    for number in plan.census_conflicts:
-        print(f"  Regenerated census conflict for #{number}")
+    if plan.merged:
+        _regenerate_metadata(plan)
     return judged
 
 
@@ -3156,11 +2936,9 @@ def _new_markers(base_sha: str) -> list[str]:
 
 
 def _touches_rust(base_sha: str, head: str) -> bool:
-    """Does the batch change anything under rust/ but the generated census,
-    which also changes when only scanned files outside rust/ did?"""
+    """Does the batch change anything under rust/?"""
     changed = _out("diff", "--name-only", "--no-renames", base_sha, head).splitlines()
-    return any(path.startswith(RUST_CHECK_DIR + "/") and path != CENSUS_JSON
-               for path in changed)
+    return any(path.startswith(RUST_CHECK_DIR + "/") for path in changed)
 
 
 def _rust_check_env() -> dict[str, str]:
@@ -3506,8 +3284,7 @@ def _rust_check_cell(plan: Plan) -> str:
             return f"passed at `{record.head}`{where}, same tree `{record.tree}`"
         return f"passed at `{plan.head}`{where}, run by `build`"
     if plan.rust_check == "not needed":
-        return (f"not needed, the batch changes nothing under `{RUST_CHECK_DIR}/` "
-                "but the generated census")
+        return f"not needed, the batch changes nothing under `{RUST_CHECK_DIR}/`"
     return "<run by `build`>"
 
 
@@ -3519,9 +3296,9 @@ def _rust_check_cell(plan: Plan) -> str:
 # passes for the jobs still running, but only when the dropped pull request
 # shares no file with any remaining member or with code every test shares.
 AFTER_DROP_DOC = 'docs/dev/merge-batches.md, "After a drop"'
-# What the batch's own generated commit rewrites (_regenerate_census and
-# _regenerate_budget): not a member's change, so not compared.
-AFTER_DROP_GENERATED = (CENSUS_JSON, CI_FINGERPRINTS)
+# What the batch's own generated commit rewrites (_regenerate_budget): not a
+# member's change, so not compared.
+AFTER_DROP_GENERATED = (CI_FINGERPRINTS,)
 AFTER_DROP_GENERATED_PREFIXES = (f"{CI_ACCEPT}/imported-",)
 # Dependency manifests and lock files, by file name.
 AFTER_DROP_MANIFESTS = frozenset({"pyproject.toml", "uv.lock", "setup.py", "setup.cfg",
@@ -4962,20 +4739,11 @@ def body(plan: Plan, suite: str | None = None, harness: str | None = None) -> st
     if plan.dropped:
         lines += ["", "## Dropped", ""]
         lines += [f"- #{d.member.number}: {d.reason}" for d in plan.dropped]
-    if plan.census_commit or plan.census_drift or plan.census_conflicts:
-        lines += ["", "## Generated CI metadata", ""]
-        if plan.census_commit:
-            lines += [f"`{plan.census_commit}` refreshes derived producer-census/CI-budget metadata "
-                      "for this head in the batch's one generated commit. Authored budgets and "
-                      "reviewed acceptance reasons are preserved; no member code was edited."]
-        for number in plan.census_conflicts:
-            lines += [f"Regenerated census conflict for #{number} on the batch head."]
-        if plan.census_drift:
-            lines += [""] * bool(plan.census_commit) + [
-                      "Trusted manual shapes withdrawn because a member changed "
-                      "their source: " + ", ".join(f"`{p}`" for p in plan.census_drift)
-                      + ". Review each construction and refresh its `MANUAL_SHA256` "
-                      "fingerprint in a follow-up pull request (`rust/producer-census.md`)."]
+    if plan.generated_commit:
+        lines += ["", "## Generated CI metadata", "",
+                  f"`{plan.generated_commit}` refreshes the derived CI metadata for this "
+                  "head in the batch's one generated commit. Authored budgets and reviewed "
+                  "acceptance reasons are preserved; no member code was edited."]
     if plan.after_drop:
         lines += ["", "## After a drop", "",
                   f"Built with `build --after-drop {plan.after_drop['batch']}` "
@@ -5005,7 +4773,7 @@ def body(plan: Plan, suite: str | None = None, harness: str | None = None) -> st
         "`integrate/*` runs only the fast lanes.",
         "- A red batch is bisected locally (master plus half the members); the "
         f"culprit is dropped with a comment and loses `{plan.label}`, and nothing "
-        "is fixed inside the batch (the generated census commit is not a fix).",
+        "is fixed inside the batch (the generated metadata commit is not a fix).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -5332,8 +5100,7 @@ def build(args: argparse.Namespace) -> int:
               f", but it would not run: {cause}" if cause else "")
         rust = (f"would run `{RUST_CHECK_COMMAND}` in {RUST_CHECK_DIR}/ on the batch head{on}"
                 if _touches_rust(base_sha, plan.head) else
-                f"no Rust compile check: the batch changes nothing under {RUST_CHECK_DIR}/ "
-                "but the census")
+                f"no Rust compile check: the batch changes nothing under {RUST_CHECK_DIR}/")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
         verdict, why = (None, "") if plan.after_drop else _rust_only(plan)
@@ -5352,9 +5119,9 @@ def build(args: argparse.Namespace) -> int:
               f"  {plan.title}\n\n{body(plan)}")
         _report_drops(plan, None, True)
         return 0
-    # After the census, on the branch it leaves: a failure drops nothing and
-    # keeps the branch for bisecting, and `open` refuses the plan. Saved
-    # first, so a check that is interrupted still leaves a plan to refuse.
+    # After the generated commit, on the branch it leaves: a failure drops
+    # nothing and keeps the branch for bisecting, and `open` refuses the plan.
+    # Saved first, so a check that is interrupted still leaves a plan to refuse.
     plan.rust_check = "not run: `build` stopped during the check"
     if parent:
         plan.rust_check_recipe = _rust_check_recipe()
@@ -5376,7 +5143,7 @@ def build(args: argparse.Namespace) -> int:
     rust = (f"passed at {checked[:8]}"
             + (f" on the {plan.rust_check_where}" if plan.rust_check_where not in ("", "local")
                else "") if plan.rust_check == "passed" else
-            f"not needed, nothing under {RUST_CHECK_DIR}/ but the census changed")
+            f"not needed, nothing under {RUST_CHECK_DIR}/ changed")
     print(f"\nRust compile check (`{RUST_CHECK_COMMAND}` in {RUST_CHECK_DIR}/): {rust}.")
     if plan.stacked_source:
         print(f"verified stacked head {source.head} has the same tree {plan.stacked_source.tree}")
@@ -6050,13 +5817,6 @@ def open_(args: argparse.Namespace) -> int:
             raise Refusal(f"{REMOTE}/{BASE} moved since {branch} was built; switch "
                           f"back with `git switch --detach {REMOTE}/{BASE}`, remove "
                           "the local branch and build again")
-        # `build` regenerates the census; this catches a plan built without it.
-        if (_census_inputs(plan.base_sha) is not None
-                and _census_ci_fails(Path(_out("rev-parse", "--show-toplevel")), plan)):
-            raise Refusal(f"CI's producer census check would fail on {plan.head[:12]}: "
-                          "the census is stale on the batch head. Switch back with "
-                          f"`git switch --detach {REMOTE}/{BASE}`, remove the local "
-                          "branch and build again, which regenerates it")
         _refuse_red_members(plan)
     if url is None:
         try:
@@ -6637,7 +6397,11 @@ def _docs_scope(master: str, head: str, preview: str) -> tuple[bool, bool]:
 # 32-bit process on 64-bit Windows), and a guard's child that asks which
 # build this host runs (the PowerShell installer's Get-NativeTarget) finds
 # none without them. They carry no credential.
-DOCS_GUARD_ENV = CENSUS_ENV + ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
+# The rest is what Python and git need to start.
+DOCS_GUARD_ENV = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+                  "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LANG", "LC_ALL",
+                  "PYTHONUTF8", "PYTHONIOENCODING",
+                  "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
 
 
 def _docs_guard_env(home: Path, parent_env: Mapping[str, str]) -> dict[str, str]:
@@ -6649,7 +6413,7 @@ def _docs_guard_env(home: Path, parent_env: Mapping[str, str]) -> dict[str, str]
     return env
 
 
-def _docs_guards(number: int, master: str, preview: str) -> bool:
+def _docs_guards(number: int, master: str, preview: str) -> None:
     with tempfile.TemporaryDirectory(prefix="integrate-docs-") as temporary:
         root = Path(temporary) / "tree"
         git("-c", f"core.hooksPath={Path(temporary) / 'no-hooks'}", "worktree", "add",
@@ -6663,12 +6427,6 @@ def _docs_guards(number: int, master: str, preview: str) -> bool:
                 raise Refusal(f"doc guards failed on the test merge of #{number} (pytest exit "
                               f"{result.returncode}); fix the failure below and retry\n"
                               f"{result.stdout}{result.stderr}")
-            census = _census_run(root, "--ci-check", event={"before": master})
-            if census.returncode:
-                raise Refusal(f"the producer census check failed on the test merge of #{number}; "
-                              f"use a batch to regenerate the census\n{census.stdout}{census.stderr}")
-            return any(line.startswith("producer census is stale (report only)")
-                       for line in census.stdout.splitlines())
         finally:
             git("worktree", "remove", "--force", str(root))
 
@@ -6698,7 +6456,7 @@ def merge_docs(args: argparse.Namespace) -> int:
     if not merge_is_docs:
         raise Refusal(f"#{number}'s test merge into {BASE} is not docs-only; use an integration batch")
     print(f"Merge only after confirming #{number} is independent of other open pull requests.")
-    census_drift = _docs_guards(number, master, preview)
+    _docs_guards(number, master, preview)
     _refuse_docs_during_batch(master)
     current = _docs_pr_view(number)
     # GitHub's metadata may catch up to the base we tested while the guards run.
@@ -6732,8 +6490,6 @@ def merge_docs(args: argparse.Namespace) -> int:
     except Refusal as exc:
         print(f"integrate: {exc}. Check master CI at {commit} immediately.", file=sys.stderr)
         return 1
-    if census_drift:
-        print("This merge leaves the producer census stale. The next integration batch regenerates it.")
     return 0
 
 
@@ -6761,11 +6517,6 @@ def _stacked_status(master: str) -> None:
 
 
 def status(args: argparse.Namespace) -> int:
-    branch = git("symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
-    plan = Plan.load(branch) if branch.startswith(PREFIX) else None
-    if plan and plan.head == _out("rev-parse", "HEAD"):
-        for number in plan.census_conflicts:
-            print(f"Regenerated census conflict for #{number} on {plan.head[:12]}")
     git("fetch", "-q", REMOTE, BASE)
     base_sha = _out("rev-parse", f"{REMOTE}/{BASE}")
     _stacked_status(base_sha)
@@ -6780,8 +6531,6 @@ def status(args: argparse.Namespace) -> int:
         moved = "" if head == m.sha else f" (fetched head {head[:12]} differs)"
         clean, files = _merge_tree(base_sha, head)
         merge = "merges cleanly" if clean else f"conflicts with master in {', '.join(files)}"
-        if files == [CENSUS_JSON] and _census_inputs(base_sha) is not None:
-            merge = "census-only conflict with master; the batch will regenerate it"
         draft = " draft," if m.draft else ""
         shown = (f" (report-only red, not counted: {', '.join(m.report_only_red)})"
                  if m.report_only_red else "")

@@ -17,7 +17,7 @@ W1A = ('tokens', 'tokenless', 'pair-budget', 'config', 'extractor', 'db-down',
 EXCEPTIONS = {
     'w2d_search': {
         'rerank-differential': 'w2d_rerank_check.py needs the matching cross-encoder ONNX export and Python checkpoint; not provisioned in hosted CI.',
-        'pg-unit-fixtures': 'PG-backed Rust unit fixtures return early without their DSNs; default nextest is not database parity evidence.',
+        'pg-unit-fixtures': 'PG-backed Rust unit fixtures are ignored in an ordinary run and need a script that supplies their bank; default nextest is not database parity evidence.',
     },
     'w1a': {
         'tokens': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',

@@ -534,8 +534,7 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     _configure(seed)
     (seed / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
     (seed / "README.md").write_text("readme\n", encoding="utf-8")
-    # The workspace manifest the Rust compile check runs beside (the census
-    # does not scan it).
+    # The workspace manifest the Rust compile check runs beside.
     (seed / "rust").mkdir()
     (seed / "rust" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
     # Master as it was while the frozen package existed: a base with neither
@@ -686,19 +685,12 @@ def _docs_preview(world, head, *, preview_head=None):
     return base, tree
 
 
-# What rust/ci/docs_scope.py imports from the census module, stubbed: the
-# extension set, and the pinned-commit fetch that a test world's history
-# never needs (it reads no frozen package source).
-_CENSUS_IMPORTS = "EXTENSIONS = set()\ndef fetch_frozen_sources(root=None):\n    return True\n"
-
-
 @pytest.fixture
 def docs_world(world, monkeypatch):
     # The disposable origin carries the same classifier as CI in production.
     files = {path: (ROOT / path).read_text(encoding="utf-8")
              for path in integrate.DOCS_SCOPE_FILES}
-    files.update({integrate.CENSUS: _CENSUS_IMPORTS, "tests/__init__.py": "",
-                  "tests/test_docs.py": "def test_docs(): pass\n"})
+    files.update({"tests/__init__.py": "", "tests/test_docs.py": "def test_docs(): pass\n"})
     world.advance_master(files)
     _doc_targets(monkeypatch, ("tests/test_docs.py",))
     return world
@@ -1180,19 +1172,6 @@ def test_merge_docs_refuses_when_the_shared_scope_breaks(docs_world, capsys, fai
     assert not world.gh.mutations()
 
 
-def test_merge_docs_reports_census_drift_after_a_successful_merge(docs_world, capsys):
-    world = docs_world
-    world.advance_master({integrate.CENSUS: _CENSUS_IMPORTS + """
-import sys
-if __name__ == "__main__":
-    assert sys.argv[1:] == ["--ci-check"]
-    print("producer census is stale (report only); regenerate before using it in a port slice")
-"""})
-    _docs_preview(world, _docs_pr(world))
-    assert integrate.main(["merge-docs", "42"]) == 0
-    assert "The next integration batch regenerates it" in capsys.readouterr().out
-
-
 def test_merge_docs_isolates_the_doc_guard_environment(docs_world, capsys, monkeypatch):
     world = docs_world
     monkeypatch.setenv("GH_TOKEN", "synthetic-test-value")
@@ -1213,7 +1192,6 @@ def test_doc_guards_use_a_synthetic_username(monkeypatch):
     run = Mock(return_value=ok)
     monkeypatch.setattr(integrate, "git", Mock(return_value=ok))
     monkeypatch.setattr(integrate, "_run", run)
-    monkeypatch.setattr(integrate, "_census_run", Mock(return_value=ok))
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", caller)
         integrate._docs_guards(42, "master", "preview")
@@ -1240,7 +1218,6 @@ def test_doc_guards_keep_the_windows_architecture_and_still_drop_tokens(monkeypa
     run = Mock(return_value=ok)
     monkeypatch.setattr(integrate, "git", Mock(return_value=ok))
     monkeypatch.setattr(integrate, "_run", run)
-    monkeypatch.setattr(integrate, "_census_run", Mock(return_value=ok))
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", caller)
         integrate._docs_guards(42, "master", "preview")
@@ -1250,16 +1227,6 @@ def test_doc_guards_keep_the_windows_architecture_and_still_drop_tokens(monkeypa
     # The near misses: a look-alike name and the operator's tokens stay out.
     for name in ("PROCESSOR_ARCHITECTURE_TOKEN", "PROCESSOR_IDENTIFIER", "GH_TOKEN", "PSEUDOLIFE_MCP_TOKEN"):
         assert name not in env
-
-
-def test_merge_docs_refuses_a_hard_census_failure(docs_world, capsys):
-    world = docs_world
-    world.advance_master({integrate.CENSUS:
-                          _CENSUS_IMPORTS + "if __name__ == '__main__': raise SystemExit(1)\n"})
-    _docs_preview(world, _docs_pr(world))
-    assert integrate.main(["merge-docs", "42"]) == 2
-    assert "producer census check failed" in capsys.readouterr().err
-    assert not world.gh.mutations()
 
 
 @pytest.mark.parametrize(("reply", "reason"), [
@@ -1428,7 +1395,7 @@ def test_plan_load_ignores_unknown_fields_at_every_dataclass_level(tmp_path, mon
 def _second_parents(origin: Path, branch: str) -> list[str]:
     """The heads merged into `branch`, in merge order (origin is bare)."""
     log = _git(origin, "log", "--first-parent", "--format=%P", f"master..{branch}")
-    # A generated census commit merges nothing, so it has no second parent.
+    # The generated commit merges nothing, so it has no second parent.
     return [line.split()[1] for line in reversed(log.splitlines()) if " " in line]
 
 
@@ -3314,7 +3281,7 @@ def test_an_unreadable_base_can_be_repaired_by_a_readable_batch_head(tmp_path, m
 
 
 @pytest.mark.parametrize("invalid", [False, True])
-def test_census_conflict_resolution_still_checks_the_tentative_harness_selection(monkeypatch, invalid):
+def test_budget_conflict_resolution_still_checks_the_tentative_harness_selection(monkeypatch, invalid):
     from types import SimpleNamespace
 
     member = integrate.Member(12, "new test", "a" * 40, "https://github.example/pr/12", "NONE", "passing")
@@ -3332,7 +3299,7 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
                         lambda plan, m: plan.hygiene.setdefault(m.sha, (m.number, ""))[1])
 
     def out(*args):
-        return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
+        return current[0] if args == ("rev-parse", "HEAD") else integrate.CI_BUDGET
     def git(*args, **kwargs):
         if args[:2] == ("reset", "--hard"):
             assert args[2] == before
@@ -3349,18 +3316,18 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
             raise integrate.Refusal("RUST_HARNESS omits the new test")
     monkeypatch.setattr(integrate, "_out", out)
     monkeypatch.setattr(integrate, "git", git)
-    monkeypatch.setattr(integrate, "_merge_census_conflict", resolve)
+    monkeypatch.setattr(integrate, "_merge_budget_conflict", resolve)
     monkeypatch.setattr(integrate, "_harness_recipe", recipe)
 
     integrate._merge_members(plan, [member], freeze=object(), prepass=SimpleNamespace(refused={}))
 
     if invalid:
-        assert not plan.merged and not plan.census_conflicts
+        assert not plan.merged
         assert len(plan.dropped) == 1 and plan.dropped[0].member == member
         assert "RUST_HARNESS omits" in plan.dropped[0].reason
         assert current[0] == before
     else:
-        assert plan.merged == [member] and plan.census_conflicts == [member.number]
+        assert plan.merged == [member]
         assert not plan.dropped and current[0] == merged
     assert calls == [before, merged]
 
@@ -3469,11 +3436,7 @@ def test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips():
     # Without w2e lifecycle this would miss #877's break again.
     assert "rust/daemon/harness/test_w2e_lifecycle.py" in paths
     assert "rust/daemon/harness/test_profile_bank.py" in paths
-    # Census currency is CI's `--ci-check` verdict, not a test, so nothing
-    # under rust/ fails on a branch that leaves the census to the batch.
-    assert "committed_census_matches_current_tree" not in workflow
     assert "--deselect" not in integrate.RUST_HARNESS
-    assert "python rust/producer_census.py --ci-check" in workflow
 
 
 def _rust_member(world, number: int = 10, text: str = "pub fn record() {}\n") -> str:
@@ -3614,7 +3577,7 @@ def test_a_failed_check_sends_the_operator_to_master_before_bisecting(world, cap
                                                                      monkeypatch):
     # cargo's words cannot tell the batch from the machine: a lock file two
     # members left inconsistent fails like a download, and a missing linker
-    # prints "could not compile". Master decides, as for the census.
+    # prints "could not compile". Master decides.
     _rust_member(world)
     monkeypatch.setenv("FAKE_CARGO_EXIT", "101")
     monkeypatch.setenv("FAKE_CARGO_OFFLINE", "1")
@@ -5582,72 +5545,7 @@ try {
     assert lock.read_bytes() == b""
 
 
-# The real census module with only its snapshot cut down to its input
-# hashes and manual drift (the real SCOPES, EXTENSIONS, producer_paths and
-# manual_drift, with no contract sources), so the census `build` writes and
-# the `--ci-check` decision `open` makes are the real ones.
-_CENSUS_STUB = """\
-import functools, importlib.util, os
-from pathlib import Path
-
-if __name__ == "__main__" and "GH_TOKEN" in os.environ:
-    raise SystemExit("the census ran with the operator's GH_TOKEN")
-spec = importlib.util.spec_from_file_location("census_real", {real!r})
-census = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(census)
-ROOT = Path(__file__).resolve().parents[1]
-CURRENCY_INPUTS = census.CURRENCY_INPUTS
-census.CONTRACT_SOURCES = CONTRACT_SOURCES = ()
-census.MANUAL_SHA256 = MANUAL_SHA256 = {{}}
-producer_paths = census.producer_paths
-census.OUTPUT = ROOT / "rust/producer-census.json"
-census.snapshot = lambda: {{
-    "input_sha256": census.input_hashes(ROOT, census.producer_paths(ROOT)),
-    "manual_drift": census.manual_drift(ROOT),
-    "surface": [], "inventory_gaps": [], "no_observed_producer": [], "unresolved": []}}
-census.ci_currency_required = functools.partial(census.ci_currency_required, ROOT)
-
-if __name__ == "__main__":
-    census.main()
-"""
-
-
-def _stub(manual: dict[str, str] | None = None) -> str:
-    text = _CENSUS_STUB.format(real=str(ROOT / "rust" / "producer_census.py"))
-    if manual:
-        text = text.replace("MANUAL_SHA256 = {}", f"MANUAL_SHA256 = {manual!r}")
-    return text
-
-
-def _census(**scanned: str) -> str:
-    """The census `rust/producer_census.py` would write for these `ops/*.sh`
-    (a name with a slash is a path as it stands)."""
-    import hashlib
-    hashes = {(name if "/" in name else f"ops/{name}.sh"):
-              hashlib.sha256(text.encode()).hexdigest()
-              for name, text in sorted(scanned.items())}
-    return json.dumps({"input_sha256": hashes, "manual_drift": [], "surface": [],
-                       "inventory_gaps": [], "no_observed_producer": [],
-                       "unresolved": []}, indent=2) + "\n"
-
-
-def _with_census(world, stub: str | None = None) -> None:
-    """Master gains the census module, the port inventory it reads, a
-    scanned `ops/tool.sh` and a census current for it."""
-    world.advance_master({"rust/producer_census.py": stub or _stub(), "ops/tool.sh": "t\n",
-                          "rust/producer-census.json": _census(tool="t\n"),
-                          "rust/contract-inventory.json": "{}\n"})
-    if stub:   # a custom stub writes its own census (or none, if it is broken)
-        census = world.seed / "rust" / "producer-census.json"
-        before = census.read_text(encoding="utf-8")
-        subprocess.run([sys.executable, "rust/producer_census.py"], cwd=world.seed,
-                       capture_output=True)
-        after = census.read_text(encoding="utf-8")
-        if after != before:
-            world.advance_master({"rust/producer-census.json": after})
-
-
-def _census_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]]]:
+def _own_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]]]:
     """(sha, subject, files) of the batch's own commits that merge nothing."""
     log = _git(origin, "log", "--first-parent", "--no-merges", "--format=%H %s",
                f"master..{branch}")
@@ -5659,98 +5557,39 @@ def _census_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]
     return commits
 
 
-def _census_at(origin: Path, branch: str) -> str:
-    return _git(origin, "show", f"{branch}:rust/producer-census.json") + "\n"
+def _lane_change(world) -> str:
+    """#10 changes a CI lane with a reviewed reason, so the batch refreshes the fingerprints."""
+    base, step = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    world.gh.add(10, sha)
+    return sha
 
 
-def test_the_batch_regenerates_a_census_its_members_staled(world, capsys):
-    # #960 and #974 on 2026-10-26: a member touching a hashed file had to
-    # regenerate the census, and then went stale whenever master moved.
-    # Now no member regenerates it; the batch does, in one commit of its own.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    sha11 = world.pr(11, {"b.txt": "b\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11]
-    (sha, subject, files), = _census_commits(world.origin, branch)
-    assert subject == integrate.CENSUS_SUBJECT and files == ["rust/producer-census.json"]
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-    assert world.gh.bodies("comment") == [] and world.gh.bodies("edit") == []
-    (_, create_body), = world.gh.bodies("create")
-    assert "## Generated CI metadata" in create_body and sha in create_body
-    assert f"regenerated CI metadata in {sha[:12]}" in capsys.readouterr().out
-    # The generated census alone is no Rust change: nothing to compile.
-    assert world.cargo_calls() == []
-    assert "changes nothing under `rust/`" in create_body
-
-
-def test_a_member_whose_census_master_staled_still_lands(world, capsys):
-    # #865 on 2026-10-20 and #974 three times on 2026-10-26: a member's own
-    # regenerated census went stale when master moved, and the batch dropped
-    # or held it. Regenerating on the batch head keeps every member in.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n",
-                          "rust/producer-census.json": _census(tool="t\n", ten="10\n")})
-    world.advance_master({"ops/other.sh": "o\n"})        # census now stale on master
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    sha12 = world.pr(12, {"rust/contract-inventory.json": '{"tools": []}\n'})
-    for n, sha in ((10, sha10), (11, sha11), (12, sha12)):
-        world.gh.add(n, sha)
-
-    assert _publish(world) == 0, capsys.readouterr()
+@pytest.mark.parametrize("subject", [integrate.GENERATED_SUBJECT, "Regenerate producer census and CI metadata for this batch"])
+def test_the_batch_commits_its_refreshed_metadata_once(world, capsys, monkeypatch, subject):
+    # The second subject is what a batch built before the census was retired
+    # carries: that batch is the one that lands the retirement. The commit is
+    # known by the ID the plan records, not by its subject.
+    sha10 = _lane_change(world)
+    with monkeypatch.context() as older_tool:
+        older_tool.setattr(integrate, "GENERATED_SUBJECT", subject)
+        assert _build() == 0, capsys.readouterr()
+    if subject != integrate.GENERATED_SUBJECT:   # and its plan names the commit so
+        saved = _plan_file(world)
+        saved.write_text(saved.read_text(encoding="utf-8").replace('"generated_commit"', '"census_commit"'),
+                         encoding="utf-8")
+    assert _open(world) == 0, capsys.readouterr()
 
     branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11, sha12]
-    assert len(_census_commits(world.origin, branch)) == 1
-    assert _census_at(world.origin, branch) == _census(
-        tool="t\n", ten="10\n", other="o\n", eleven="11\n")
-    assert world.gh.bodies("comment") == [] and world.gh.bodies("edit") == []
-
-
-def _conflicting_censuses(world, *, source_conflict=False, broken=False):
-    _with_census(world)
-    first = {"ops/ten.sh": "10\n",
-             "rust/producer-census.json": _census(tool="t\n", ten="10\n")}
-    second = {"ops/eleven.sh": "11\n",
-              "rust/producer-census.json": _census(tool="t\n", eleven="11\n")}
-    if source_conflict:
-        first["a.txt"], second["a.txt"] = "first\n", "second\n"
-    if broken:
-        second["rust/producer_census.py"] = (
-            'raise SystemExit("conflicting census regeneration broken")\n' + _stub())
-    heads = [world.pr(10, first), world.pr(11, second)]
-    for number, sha in zip((10, 11), heads):
-        world.gh.add(number, sha)
-    return heads
-
-
-def test_census_only_conflicts_are_regenerated_and_keep_the_batch_shape(world, capsys):
-    heads = _conflicting_censuses(world)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == heads
-    (sha, subject, files), = _census_commits(world.origin, branch)
-    assert subject == integrate.CENSUS_SUBJECT and files == [integrate.CENSUS_JSON]
-    expected = _census(tool="t\n", ten="10\n", eleven="11\n")
-    assert _census_at(world.origin, branch) == expected
-    subprocess.run([sys.executable, integrate.CENSUS], cwd=world.work, check=True,
-                   capture_output=True)
-    assert (world.work / integrate.CENSUS_JSON).read_text(encoding="utf-8") == expected
-    assert _git(world.work, "status", "--porcelain") == ""
-    assert _plan(world)["census_conflicts"] == [11]
-    assert "Regenerated census conflict for #11" in capsys.readouterr().out
+    (sha, written, files), = _own_commits(world.origin, branch)
+    assert written == subject and files == [integrate.CI_FINGERPRINTS]
+    assert _second_parents(world.origin, branch) == [sha10]
     (_, created), = world.gh.bodies("create")
-    assert "Regenerated census conflict for #11" in created
-    assert not world.gh.bodies("comment")
-    assert integrate.main(["status"]) == 0
-    assert "Regenerated census conflict for #11" in capsys.readouterr().out
-    # A valid published batch still refuses a second generated non-merge commit.
-    _git(world.work, "commit", "--allow-empty", "-qm", integrate.CENSUS_SUBJECT)
+    assert "## Generated CI metadata" in created and sha in created
+    assert f"regenerated CI metadata in {sha[:12]}" in capsys.readouterr().out
+    # The published batch still refuses a second commit under that subject.
+    _git(world.work, "commit", "--allow-empty", "-qm", subject)
     plan = integrate.Plan.load(branch)
     plan.head = _git(world.work, "rev-parse", "HEAD")
     plan.save()
@@ -5758,246 +5597,65 @@ def test_census_only_conflicts_are_regenerated_and_keep_the_batch_shape(world, c
     assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
 
 
-def test_census_plus_source_conflict_still_drops_the_member(world, capsys):
-    first, second = _conflicting_censuses(world, source_conflict=True)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [first]
-    (args, comment), = world.gh.bodies("comment")
-    assert args[2] == "11" and "a.txt" in comment and "conflicts with #10" in comment
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-@pytest.mark.parametrize("stage", [1, 2, 3])
-def test_census_conflict_rejects_non_regular_index_stages(world, monkeypatch, stage):
-    _with_census(world)
-    original = integrate._out
-
-    def index(*args):
-        if args == ("ls-files", "--stage", "--", integrate.CENSUS_JSON):
-            return "\n".join(f"{'120000' if n == stage else '100644'} {'a' * 40} {n}\t"
-                             + integrate.CENSUS_JSON for n in (1, 2, 3))
-        return original(*args)
-
-    monkeypatch.setattr(integrate, "_out", index)
-    assert not integrate._merge_census_conflict(
-        _git(world.work, "rev-parse", "HEAD"), [integrate.CENSUS_JSON])
-    assert _git(world.work, "status", "--porcelain") == ""
-
-
-def test_census_conflict_regeneration_failure_rebuilds_without_resolved_members(world, capsys):
-    _conflicting_censuses(world, broken=True)
-    third = world.pr(12, {"b.txt": "retained\n"})
-    world.gh.add(12, third)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [third]
-    assert _census_at(world.origin, branch) == _census(tool="t\n")
-    comments = {args[2]: text for args, text in world.gh.bodies("comment")}
-    assert set(comments) == {"10", "11"}
-    assert all("conflicting census regeneration broken" in text for text in comments.values())
-    assert not _plan(world).get("census_conflicts")
-    (_, created), = world.gh.bodies("create")
-    assert "Regenerated census conflict" not in created
-
-
-@pytest.mark.parametrize("files", [
-    {"b.txt": "b\n"},                                   # nothing the census hashes
-    {"ops/tool.sh.bak": "x\n"},                         # a near miss beside a hashed file
-    {"ops/ten.sh": "10\n",                              # a member with a current census
-     "rust/producer-census.json": _census(tool="t\n", ten="10\n")},
-])
-def test_a_current_census_adds_no_commit(world, capsys, files):
-    _with_census(world)
-    sha10 = world.pr(10, files)
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10]
-    assert _census_commits(world.origin, branch) == []
-    (_, create_body), = world.gh.bodies("create")
-    assert "## Generated CI metadata" not in create_body
-
-
-def test_the_census_runs_without_the_operators_credentials(world, capsys, monkeypatch):
-    # Member code: the stub exits non-zero if it sees GH_TOKEN, which `build`
-    # would take as a broken census and refuse.
-    monkeypatch.setenv("GH_TOKEN", "operator-secret")
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-def test_a_member_that_breaks_the_census_is_dropped(world, capsys):
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          'raise SystemExit("census broken")\n' + _stub()})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha11]
-    assert _census_at(world.origin, branch) == _census(tool="t\n", eleven="11\n")
-    (args, body), = world.gh.bodies("comment")
-    assert args[2] == "10" and "rust/producer_census.py" in body
-    assert "census broken" in body
-    (edit_args, _), = world.gh.bodies("edit")
-    assert edit_args[2] == "10"
-
-
-def test_a_census_breaker_a_conflict_hid_is_dropped_too(world, capsys):
-    # #10 and #11 both break the census script and conflict with each other,
-    # so #11 merges only once #10 has left; it must leave too, and #12 lands.
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          'raise SystemExit("broken by 10")\n' + _stub()})
-    sha11 = world.pr(11, {"rust/producer_census.py":
-                          'raise SystemExit("broken by 11")\n' + _stub()})
-    sha12 = world.pr(12, {"ops/twelve.sh": "12\n"})
-    for n, sha in ((10, sha10), (11, sha11), (12, sha12)):
-        world.gh.add(n, sha)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha12]
-    comments = {args[2]: body for args, body in world.gh.bodies("comment")}
-    assert set(comments) == {"10", "11"}
-    assert "broken by 10" in comments["10"] and "broken by 11" in comments["11"]
-
-
-def test_a_member_deleting_the_census_gets_it_back_in_the_batch(world, capsys):
-    # The census is the batch's to write: a member deleting it does not
-    # leave the batch without one (an untracked rewrite would never be pushed).
-    _with_census(world)
-    (world.seed / "rust" / "producer-census.json").unlink()
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-def test_a_census_broken_on_master_refuses_the_build(world, capsys):
-    # No member changes the census inputs, so no member is to blame.
-    _with_census(world, 'raise SystemExit("census broken")\n')
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _build() == 2
-    err = capsys.readouterr().err
-
-    assert "census broken" in err and "master" in err
-    assert _git(world.work, "branch", "--list", "integrate/*") == ""
-
-
-def test_open_refuses_a_batch_whose_census_is_stale(world, capsys, monkeypatch):
-    # A plan built without regenerating the census (an older script) is
-    # caught before the push: CI gates every batch on census currency.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-    real = integrate._regenerate_census
-    monkeypatch.setattr(integrate, "_regenerate_census", lambda plan: None)
-    assert _build() == 0
-    monkeypatch.setattr(integrate, "_regenerate_census", real)
-    capsys.readouterr()
-
+def test_a_commit_the_build_did_not_make_is_refused_whatever_its_subject(world, capsys):
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    assert _build() == 0, capsys.readouterr()
+    (world.work / "slipped-in.txt").write_text("unreviewed\n", encoding="utf-8")
+    _git(world.work, "add", "slipped-in.txt")
+    _git(world.work, "commit", "-qm", integrate.GENERATED_SUBJECT)
+    plan = integrate.Plan.load(f"integrate/{DATE}-batch-1")
+    plan.head = _git(world.work, "rev-parse", "HEAD")
+    plan.save()
     assert _open(world) == 2
-    err = capsys.readouterr().err
-
-    assert "census" in err and "build again" in err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
+    assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
 
 
-def test_without_a_census_on_master_nothing_is_regenerated(world, capsys):
-    sha10 = world.pr(10, {"rust/producer_census.py": _stub(), "ops/tool.sh": "t\n",
-                          "rust/producer-census.json": _census(tool="t\n"),
-                          "rust/contract-inventory.json": "{}\n"})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
+def test_a_change_outside_the_generated_metadata_stops_the_build(world, capsys, monkeypatch):
+    _lane_change(world)
+    regenerate = integrate._regenerate_budget
 
+    def and_more(plan, root):
+        (root / "a.txt").write_text("changed beside it\n", encoding="utf-8")
+        return regenerate(plan, root)
+
+    monkeypatch.setattr(integrate, "_regenerate_budget", and_more)
+    assert _build() == 2
+    assert "a.txt, outside the declared generated metadata" in capsys.readouterr().err
+    assert _git(world.work, "status", "--porcelain") == ""
+    assert _own_commits(world.work, "HEAD") == []
+
+
+def test_current_metadata_adds_no_commit(world, capsys):
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     assert _publish(world) == 0, capsys.readouterr()
+    assert _own_commits(world.origin, f"integrate/{DATE}-batch-1") == []
+    (_, created), = world.gh.bodies("create")
+    assert "## Generated CI metadata" not in created
 
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11]
-    assert _census_commits(world.origin, branch) == []
 
-
-def test_the_batch_lists_the_manual_shapes_its_census_withdrew(world, capsys):
-    # A member changing a source with a trusted manual shape makes the
-    # regenerated census withdraw that shape (manual_drift); the batch says
-    # so, since no member's own diff shows it. Drift master already had is
-    # not this batch's.
-    import hashlib
-    _with_census(world, _stub({"ops/tool.sh": hashlib.sha256(b"t\n").hexdigest(),
-                               "ops/old.sh": "0" * 64}))
-    sha10 = world.pr(10, {"ops/tool.sh": "changed\n"})
-    world.gh.add(10, sha10)
-
+def test_a_stale_producer_census_is_left_alone(world, capsys):
+    # Nothing rebuilds or checks it any more, and nothing runs its script.
+    world.advance_master({integrate.CENSUS: "raise SystemExit('the census script ran')\n",
+                          "rust/producer-census.json": "{}\n"})
+    world.gh.add(10, world.pr(10, {"ops/ten.sh": "10\n"}))
     assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    drift = json.loads(_census_at(world.origin, branch))["manual_drift"]
-    assert {d["path"] for d in drift} == {"ops/tool.sh", "ops/old.sh"}
-    (_, create_body), = world.gh.bodies("create")
-    metadata_section = create_body.split("## Generated CI metadata", 1)[1].split("\n## ", 1)[0]
-    assert "`ops/tool.sh`" in metadata_section and "ops/old.sh" not in metadata_section
+    assert _own_commits(world.origin, f"integrate/{DATE}-batch-1") == []
 
 
-def test_withdrawn_manual_shapes_are_listed_without_a_census_commit(world, capsys):
-    # The member regenerated its own census, current on the batch head, so
-    # `build` commits nothing; the withdrawn shape is still the batch's news.
-    import hashlib
-    _with_census(world, _stub({"ops/tool.sh": hashlib.sha256(b"t\n").hexdigest()}))
-    world.pr(10, {"ops/tool.sh": "changed\n"})
-    subprocess.run([sys.executable, "rust/producer_census.py"], cwd=world.seed,
-                   check=True, capture_output=True)
-    sha10 = world.pr(10, {}, base="HEAD")
-    world.gh.add(10, sha10)
-
+def test_a_member_may_delete_the_producer_census(world, capsys):
+    # The builder that rebuilt it dropped such a member.
+    world.advance_master({integrate.CENSUS: "CURRENCY_INPUTS = set()\n", "rust/producer-census.json": "{}\n"})
+    for path in (integrate.CENSUS, "rust/producer-census.json"):
+        (world.seed / path).unlink()
+    sha = world.pr(10, {"ops/ten.sh": "10\n"})
+    assert integrate.CENSUS not in _git(world.origin, "ls-tree", "-r", "--name-only", sha).splitlines()
+    world.gh.add(10, sha)
     assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_commits(world.origin, branch) == []
-    (_, create_body), = world.gh.bodies("create")
-    metadata_section = create_body.split("## Generated CI metadata", 1)[1].split("\n## ", 1)[0]
-    assert "`ops/tool.sh`" in metadata_section and "one generated commit" not in metadata_section
+    assert _second_parents(world.origin, f"integrate/{DATE}-batch-1") == [sha]
 
 
-def test_a_census_failure_posts_no_path_of_this_machine(world, capsys):
-    # The failure lands in a public comment; the checkout's path is replaced.
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          "raise SystemExit('cannot read ' + __file__)\n" + _stub()})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    (args, body), = world.gh.bodies("comment")
-    assert args[2] == "10" and "cannot read <checkout>" in body
-    assert str(world.work.parent).lower() not in body.lower()
-    assert world.work.parent.as_posix().lower() not in body.lower()
-
-
-def test_a_dry_run_shows_the_census_commit_and_leaves_nothing(world, capsys):
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
+def test_a_dry_run_shows_the_generated_commit_and_leaves_nothing(world, capsys):
+    _lane_change(world)
     master = _git(world.work, "rev-parse", "origin/master")
 
     assert _build("--dry-run") == 0
@@ -6007,30 +5665,6 @@ def test_a_dry_run_shows_the_census_commit_and_leaves_nothing(world, capsys):
     assert _git(world.work, "rev-parse", "HEAD") == master
     assert _git(world.work, "status", "--porcelain") == ""
     assert _git(world.work, "branch", "--list", "integrate/*") == ""
-
-
-def test_census_inputs_come_from_masters_census_module(world):
-    spec = importlib.util.spec_from_file_location(
-        "census_for_test", ROOT / "rust" / "producer_census.py")
-    census = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(census)
-    first = _git(world.work, "rev-list", "--max-parents=0", "HEAD")
-    _with_census(world)
-    base = _git(world.work, "rev-parse", "origin/master")
-    # The checked-out tree's script lists one more input than master's.
-    stub = world.work / "rust" / "producer_census.py"
-    stub.write_text(stub.read_text(encoding="utf-8")
-                    + 'CURRENCY_INPUTS = CURRENCY_INPUTS | {"extra.txt"}\n',
-                    encoding="utf-8")
-    _git(world.work, "commit", "-q", "-am", "a member widens the census inputs")
-
-    assert integrate._census_inputs(base) == set(census.CURRENCY_INPUTS)
-    assert integrate._census_inputs(first) is None
-
-
-def test_a_census_too_deep_to_parse_lists_no_drift(world):
-    world.advance_master({"rust/producer-census.json": "[" * 200000})
-    assert integrate._census_drift(_git(world.work, "rev-parse", "origin/master")) == set()
 
 
 @pytest.mark.parametrize("rollup, expected", [
@@ -6763,8 +6397,8 @@ def test_a_criss_cross_member_cannot_revert_a_frozen_file_unseen(world, capsys):
 
 
 def test_open_refuses_a_batch_commit_that_is_neither_a_member_merge_nor_generated(world, capsys, monkeypatch):
-    # Reviewer of bf3de877 (S3): the census script is member code; a commit
-    # it makes on its own becomes part of the built head and was never judged.
+    # Reviewer of bf3de877 (S3): a commit made beside the merges becomes part
+    # of the built head and was never judged.
     sha = world.pr(10, {"b.txt": "b\n"})
     world.gh.add(10, sha)
     original = integrate._merge_members
@@ -6777,8 +6411,7 @@ def test_open_refuses_a_batch_commit_that_is_neither_a_member_merge_nor_generate
         _git(world.work, "commit", "-qm", "rogue")
         return result
 
-    # A stray commit before build records its head, as a member's census
-    # script committing on its own would leave one.
+    # A stray commit before build records its head.
     monkeypatch.setattr(integrate, "_merge_members", rogue)
     assert _build() == 0, capsys.readouterr()
     capsys.readouterr()
@@ -7585,27 +7218,6 @@ def _ci_budget(test: float = 1.0, lint: float = 1.0) -> str:
 
 
 _COMBINED_DROP = "dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept covers (ci.yml/test: "
-
-
-def test_a_census_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
-    # Conductor round 2: the census-conflict path keeps a merge, so it must
-    # run the per-merge check too. #11 conflicts only in the census, and its
-    # workflow edit merges with #10's into a definition neither accepted.
-    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
-    _with_census(world)
-    _ci_master(world, base)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n", "rust/producer-census.json": _census(tool="t\n", ten="10\n"),
-                          ".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n", "rust/producer-census.json": _census(tool="t\n", eleven="11\n"),
-                          ".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "census conflict awaits" not in out, out
-    assert _COMBINED_DROP in out, out
 
 
 def test_a_budget_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
@@ -8686,6 +8298,19 @@ def test_after_drop_refuses_a_file_the_dropped_and_a_remaining_member_share(worl
     assert _build("--after-drop", "900") == 2
 
     assert "dropped #11 and #12 both change README.md" in capsys.readouterr().err
+
+
+def test_after_drop_compares_what_members_change_in_the_producer_census(world, capsys):
+    # The batch no longer rewrites it, so an edit to it is a member's own.
+    census = "rust/producer-census.json"
+    world.advance_master({census: "a\n" * 9})
+    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
+                                11: {census: "b\n" + "a\n" * 8, "c.txt": "c\n"},
+                                12: {census: "a\n" * 8 + "b\n", "d.txt": "d\n"}})
+
+    assert _build("--after-drop", "900") == 2
+
+    assert f"dropped #11 and #12 both change {census}" in capsys.readouterr().err
 
 
 def test_after_drop_refuses_heads_that_differ_beyond_the_dropped_files(world, capsys):
@@ -10077,10 +9702,7 @@ def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
 # 2026); locally `suite` and `open` ask for exactly what they did before.
 
 GUIDE = "docs/guide/dreaming.md"
-DOCS_CLASSIFIER = {**{path: (ROOT / path).read_text(encoding="utf-8") for path in integrate.DOCS_SCOPE_FILES},
-                   # The census module `build` also runs: here it regenerates nothing.
-                   integrate.CENSUS: "EXTENSIONS = {'.md'}\nCURRENCY_INPUTS = set()\n"
-                                     "def fetch_frozen_sources(root=None):\n    return True\n"}
+DOCS_CLASSIFIER = {path: (ROOT / path).read_text(encoding="utf-8") for path in integrate.DOCS_SCOPE_FILES}
 
 
 def _rust_docs_batch(world) -> None:
@@ -12179,8 +11801,7 @@ def test_master_commits_merged_forward_into_a_member_are_not_counted(world, caps
     assert "checked #10 " in out and "2 commit(s): noreply addresses" in out
 
 
-def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
-    # A census drop merges the rest again from the base; the verdicts carry.
+def test_the_checks_run_once_per_member_and_the_plan_does_not_keep_them(world, capsys):
     world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
     plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1",
@@ -12188,9 +11809,8 @@ def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
     members = integrate.ready(LABEL, plan.base_sha)
     _git(world.work, "switch", "-q", "--detach", plan.base_sha)
     integrate._merge_members(plan, members)
-    integrate._remerge(plan, members, [], {10})
     compares = [args for args, _ in world.gh.calls if args[0] == "api" and "/compare/" in args[1]]
-    assert len(compares) == 2 and [m.number for m in plan.merged] == [11]
+    assert len(compares) == 2 and [m.number for m in plan.merged] == [10, 11]
     assert capsys.readouterr().out.count("pull request checks passed") == 2
     # A build-time record: the saved plan does not carry it.
     plan.save()
@@ -12212,7 +11832,7 @@ def test_no_merge_site_admits_a_member_the_checks_did_not_pass(world, monkeypatc
         integrate._merge_members(plan, members)
     source = Path(integrate.__file__).read_text(encoding="utf-8")
     body = source[source.index("def _merge_members("):source.index("def _undo_merge_if_harness_incomplete(")]
-    assert "plan.merged.append" not in body and body.count("_admit(plan, m)") == 4
+    assert "plan.merged.append" not in body and body.count("_admit(plan, m)") == 3
 
 
 def test_build_judges_members_with_pr_hygiene_evaluate(world, capsys, monkeypatch):

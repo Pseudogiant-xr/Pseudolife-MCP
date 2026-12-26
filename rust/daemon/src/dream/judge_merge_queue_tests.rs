@@ -33,7 +33,7 @@ use crate::service::Service;
 use crate::storage::graph::{self, norm_name};
 
 fn fixture_dsn() -> String {
-    let dsn = std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable fixture bank DSN");
+    let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
     assert!(
         matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")

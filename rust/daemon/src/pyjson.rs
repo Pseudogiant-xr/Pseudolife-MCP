@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn float_repr_matches_full_cpython_table() {
-        let table = include_str!("../../shared/cli_audit_float_repr.tsv");
+        let table = include_str!("../../shared/testdata/cli_audit_float_repr.tsv");
         let mut checked = 0;
         let mut mismatches = Vec::new();
         for line in table.lines().filter(|line| !line.starts_with('#')) {

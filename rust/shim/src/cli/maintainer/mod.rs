@@ -3,7 +3,7 @@
 mod bank;
 mod display;
 pub mod setup;
-mod sqlstate;
+use pseudolife_shared::sqlstate;
 use std::{
     ffi::OsString,
     io::{self, Write},

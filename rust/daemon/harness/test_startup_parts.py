@@ -195,7 +195,7 @@ class StartupParts(unittest.TestCase):
         self.assertTrue(guarded)
 
     def test_part_two_runs_every_check_after_a_failed_one(self):
-        # One run shows every failure, the 42 database tests' (#2504) too.
+        # One run shows every failure.
         cells, retry = "startup_cases.py", "clock_retry_cases.py"
         for failing, guard_code in (((cells,), 0), ((retry,), 0), ((cells, retry), 0), ((), 1), ((cells, retry), 1)):
             with self.subTest(failing=failing, guard_code=guard_code):

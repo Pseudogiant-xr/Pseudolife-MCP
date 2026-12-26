@@ -8,7 +8,7 @@
 #
 #   ops/backup.sh                  # dump into <repo>/data/backups
 #   ops/backup.sh --keep-days 30
-#   ops/backup.sh --keep-days 0   # remove every backup a day old or more
+#   ops/backup.sh --keep-days 0   # remove every backup a day old or more (on macOS: every earlier one)
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
 #   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
@@ -187,7 +187,7 @@ for d in "$OUT_DIR" ${MIRROR_DIR:+"$MIRROR_DIR"}; do
     done
     for f in "$d"/pseudolife_memory-*.sql.gz; do
         n="$(basename "$f")"
-        if [ -f "$f" ] && [ "$f" != "$out" ] && [[ $n =~ $legacy_re ]]; then
+        if [ -f "$f" ] && [ "$n" != "$(basename "$out")" ] && [[ $n =~ $legacy_re ]]; then
             legacy="$legacy$n"$'\t'"$f"$'\n'
         fi
     done
@@ -287,25 +287,37 @@ fi
 # daemon happens to be stopped (the skip is loud).
 state_out="$OUT_DIR/pseudolife_state-$stamp.tgz"
 state_tmp="/tmp/pl_state-$stamp.tgz"
+copied=0
+state_tmp_gone() { docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" > /dev/null 2>&1 || true; }
+trap state_tmp_gone EXIT # also when the run is cancelled meanwhile
+if docker exec "$DAEMON_CONTAINER" sh -c "tar czf $state_tmp -C /data ." \
+    && docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out.part"; then copied=1; fi
+state_tmp_gone
+trap - EXIT
+if [ "$copied" -eq 0 ] || [ ! -s "$state_out.part" ]; then
+    # A piece would only fill the disk; one that cannot be removed ages out.
+    copied=0; rm -f "$state_out.part" 2>/dev/null || true
+fi
 # Its name only once it is whole, as for the dump: the mirror, a restore and
 # the rotation go by the name.
-if docker exec "$DAEMON_CONTAINER" sh -c "tar czf $state_tmp -C /data ." \
-    && docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out.part" \
-    && [ -s "$state_out.part" ] \
-    && mv -f "$state_out.part" "$state_out"; then
+if [ "$copied" -eq 1 ] && mv -f "$state_out.part" "$state_out"; then
     echo "State volume -> $state_out"
 else
-    echo "WARNING: STATE VOLUME NOT BACKED UP (config.yaml, graph snapshots and any files from before schema v57 live there; is the daemon running?)" >&2
+    echo "WARNING: STATE VOLUME NOT BACKED UP (config.yaml, graph snapshots and any files from before schema v57 live there). Is the daemon running, and is there room for the archive in $OUT_DIR and in the container? The older state archives are kept until a run makes a new one." >&2
 fi
-docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" > /dev/null 2>&1 || true
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
 # already having a bad day. A held row-count gate skips it all, and so does
 # --no-rotate: a restore's safety backup must not remove what it restores.
+# A run that made no state tar removes none, here and on the mirror, so the
+# last one stays whatever its age.
+keep_states=""
+[ -e "$state_out" ] || keep_states='pseudolife_state-*.tgz'
 if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_state-*.tgz.part' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_state-*.tgz.part' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" ! -name "$keep_states" -mtime +"$KEEP_DAYS" -exec rm -f {} + \
+        || echo "WARNING: could not remove older backups from $OUT_DIR" >&2
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with
@@ -320,14 +332,12 @@ if [ -n "$MIRROR_DIR" ]; then
         { [ -f "$MIRROR_DIR/$2" ] && [ "$(wc -c < "$MIRROR_DIR/$2")" -eq "$(wc -c < "$1")" ]; } 2>/dev/null
     }
     renamed() { whole "$1" "$2" && [ ! -e "$MIRROR_DIR/$2.part" ]; }
-    clear_old_parts() { # what a killed run left: exactly our names, from before yesterday by our own clock
-        local f day yesterday # a run that began before midnight may still be copying
-        yesterday="$(date -d yesterday +%Y%m%d 2>/dev/null || date -v-1d +%Y%m%d 2>/dev/null || echo 0)"
+    clear_old_parts() { # what a killed run left: exactly our names, and nobody has written to it for a week by the file's own time
+        local f
         local part_re='^pseudolife_(memory-[0-9]{8}-[0-9]{6}\.sql\.gz|state-[0-9]{8}-[0-9]{6}\.tgz|manifest-[0-9]{8}-[0-9]{6}\.json)\.part$'
         for f in "$MIRROR_DIR"/pseudolife_*.part; do
-            if [[ ${f##*/} =~ $part_re ]]; then
-                day="${f##*/pseudolife_}"; day="${day#*-}"; day="${day%%-*}"
-                [ "$day" -ge "$yesterday" ] || rm -f "$f" 2>/dev/null || true
+            if [[ ${f##*/} =~ $part_re ]] && [ -n "$(find "$f" -maxdepth 0 -mtime +6 2>/dev/null)" ]; then
+                rm -f "$f" 2>/dev/null || true
             fi
         done
     }
@@ -374,9 +384,9 @@ if [ -n "$MIRROR_DIR" ]; then
                         [ -e "$f" ] && [ -n "$(find "$f" -maxdepth 0 -mtime +"$KEEP_DAYS")" ] || continue
                     fi
                     n="${f##*/}"
-                    # shellcheck disable=SC2254  # $own is a pattern
+                    # shellcheck disable=SC2254  # $own and $keep_states are patterns
                     case "$n" in
-                        $own) continue ;;
+                        $own | $keep_states) continue ;;
                         pseudolife_memory-*) ;;
                         *)  # A state tar or manifest goes with its dump, never before it,
                             # nor while another run is still copying that dump.

@@ -466,16 +466,13 @@ mod tests {
     }
 
     fn test_dsn() -> String {
-        std::env::var("PL_W1A_TEST_DSN")
-            .ok()
-            .filter(|d| !d.is_empty())
-            .expect("PL_W1A_TEST_DSN must name a disposable bank")
+        crate::bank_for_tests::CURRENT.dsn()
     }
 
-    /// Against a bank at v58 (PL_W1A_TEST_DSN): upserts move times forward
+    /// Against a bank at v58: upserts move times forward
     /// and add counts, and the prune keeps the newest rows within retention.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_write_batch_upserts_and_prunes() {
         let dsn = test_dsn();
         let (mut c, t) = crate::storage::connect(
