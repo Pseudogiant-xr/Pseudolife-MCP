@@ -16,7 +16,7 @@ OTHER = "sha256:" + "0" * 64
 PARTS = ("statement", "attestation", "index")
 
 
-def oci_archive(path, edit=None, encode=json.dumps):
+def oci_archive(path, edit=None, encode=json.dumps, index_as=None):
     """An OCI archive in the form of the one hosted run 51845255416 made;
     returns the digest of its index and the index. `edit(part, value)` may
     change each part of the provenance record before the next one names it."""
@@ -59,6 +59,7 @@ def oci_archive(path, edit=None, encode=json.dumps):
     }, "index")["digest"]
     with tarfile.open(path, "w") as stream:
         for digest, data in blobs.items():
+            digest = index_as if index_as and digest == index else digest
             member = tarfile.TarInfo("blobs/" + digest.replace(":", "/"))
             member.size = len(data)
             stream.addfile(member, io.BytesIO(data))
@@ -165,11 +166,11 @@ def linked_to_another(part, value):
      "attestation.subject.digest is "),
     (linked_to_another, "index.manifests[1].annotations.vnd.docker.reference.digest is "),
     (lambda part, value: part == "attestation" and value["layers"].append(value["layers"][0]),
-     "attestation.layers lists 2, expected 1 (the provenance)"),
+     "attestation.layers is [{"),
     (lambda part, value: part == "index" and value["manifests"].append(value["manifests"][1]),
-     "index.manifests lists 3, expected 2 (the image and its attestation)"),
+     "index.manifests is [{"),
     (lambda part, value: part == "index" and value["manifests"].pop(),
-     "index.manifests lists 1, expected 2 (the image and its attestation)"),
+     "index.manifests[1].digest is missing"),
 ], ids=["no-subject", "another-version", "another-repository", "digest-in-the-name", "another-platform",
         "another-digest", "another-in-a-new-field", "named-twice", "right-and-wrong-digest", "a-second-image",
         "two-versions", "attestation-of-another", "linked-to-another", "two-statements", "two-attestations",
@@ -189,15 +190,15 @@ def places(value, path=()):
             yield from places(value[key], (*path, key))
 
 
-def test_every_place_of_the_record_is_compared(run, tmp_path):
+def test_every_place_of_the_record_is_compared_and_shown(run, tmp_path, capsys):
     """Change, remove and add something at each place: no field is exempt
-    because nobody thought of it."""
+    because nobody thought of it, and the refusal says where to look."""
     record = {}
     oci_archive(tmp_path / "form.tar", lambda part, value: record.update({part: copy.deepcopy(value)}))
     accepted, tried = [], 0
     for part in PARTS:
         for path in places(record[part]):
-            for change in ("change", "remove", "add"):
+            for change in ("change", "fraction", "remove", "add"):
                 applied = []
 
                 def edit(at, value):
@@ -213,6 +214,8 @@ def test_every_place_of_the_record_is_compared(run, tmp_path):
                         holder[last].append(copy.deepcopy(holder[last][0]))
                     elif change == "remove" and path:
                         del holder[last]
+                    elif change == "fraction" and isinstance(holder[last], int):
+                        holder[last] = float(holder[last])
                     elif change == "change" and not isinstance(holder[last], (dict, list)):
                         holder[last] = holder[last] + 1 if isinstance(holder[last], int) else holder[last] + "x"
                     else:
@@ -221,12 +224,14 @@ def test_every_place_of_the_record_is_compared(run, tmp_path):
                 # What is inside the two halves of the predicate differs in every run.
                 inside = "predicate" in path[:-1]
                 code = run("check", edit=edit)[0]
+                near = part + "".join(f"[{key}]" if isinstance(key, int) else f".{key}"
+                                      for key in (path if change in ("add", "fraction") else path[:-1]))
                 if applied and not (inside and change != "remove"):
                     tried += 1
-                    if code != 1:
+                    if code != 1 or near not in capsys.readouterr().err.partition("this release builds: ")[2]:
                         accepted.append((part, path, change))
     assert not accepted
-    assert tried == 99  # so a walk that stops early is noticed
+    assert tried == 106  # so a walk that stops early is noticed
 
 
 def test_what_the_predicate_says_of_the_run_is_not_compared(run):
@@ -238,6 +243,20 @@ def test_what_the_predicate_says_of_the_run_is_not_compared(run):
     assert run("check", edit=edit)[0] == 0
 
 
+def test_a_refusal_shows_the_differences_of_every_part(run, capsys):
+    # A new BuildKit may change more than one; one refused release shows all.
+    assert run("check", edit=lambda part, value: value.update(new=part))[0] == 1
+    message = capsys.readouterr().err
+    assert all(f'{part}.new is "{part}", expected nothing' in message for part in PARTS)
+
+
+def test_an_index_under_another_digest_is_refused(run, capsys):
+    # skopeo may follow the digest to another file of the archive than this script read.
+    other = "sha256:" + hashlib.sha256(b"another index").hexdigest()
+    assert run("check", other, leads_with=b"another index", index_as=other)[0] == 1
+    assert "the index is " in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("command", ["check", "push"])
 def test_a_key_written_twice_is_refused(run, capsys, command):
     # A reader that takes the first one would see the other image.
@@ -245,7 +264,7 @@ def test_a_key_written_twice_is_refused(run, capsys, command):
         return json.dumps(value).replace('"subject": [', '"subject": [{"name": "another"}], "subject": [')
     code, output, skopeo, _ = run(command, encode=encode)
     assert (code, output) == (1, None) and "copy" not in skopeo.calls
-    assert "a key is there twice" in capsys.readouterr().err
+    assert "statement cannot be read: a key is there twice" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fault", [{"changed_by_registry": b"re-encoded"}, {"copy_fails": True}],

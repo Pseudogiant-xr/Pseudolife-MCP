@@ -64,45 +64,62 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
     provenance that lists exactly that image, once, by name and digest. The
     index, the attestation and the statement are compared whole with that form,
     which was read from the archive of run 51845255416 (BuildKit v0.35.2, 26
-    December 2026); a BuildKit that writes another one is refused before the approval,
-    until this form is updated. Only the inside of the statement's predicate is
-    not compared: it tells how and in which run the image was built, so it
-    differs in every run."""
+    December 2026); a BuildKit that writes another one is refused before the
+    approval, until this form is updated. The refusal shows the differences in
+    all three parts, up to a part that cannot be read. Key order and spacing do
+    not count. Only the inside of the statement's predicate is not compared: it
+    tells how and in which run the image was built, so it differs in every run."""
     name, _, tag = image.rpartition(":")
     manifest_type = "application/vnd.oci.image.manifest.v1+json"
+    wrong: list[str] = []
 
-    def refuse(lines: list[str]) -> None:
+    def refuse(*lines: str) -> None:
+        wrong.extend(lines)
         raise Refused(f"the archive's provenance does not name {image} in the form this release builds: "
-                      + "; ".join(sorted(lines)))
+                      + "; ".join(wrong))
 
-    def parsed(data: bytes) -> dict:
+    def parsed(data: bytes, where: str) -> dict:
         def once(pairs: list) -> dict:
             if len(dict(pairs)) != len(pairs):
                 raise ValueError(f"a key is there twice among {[key for key, _ in pairs]}")
             return dict(pairs)
-        return json.loads(data, object_pairs_hook=once)
+        try:
+            # A fraction stays text, so 2.0 is not the 2 that is expected.
+            part = json.loads(data.decode("utf-8"), object_pairs_hook=once, parse_float=str)
+        except ValueError as error:
+            refuse(f"{where} cannot be read: {error}")
+        if not isinstance(part, dict):
+            refuse(f"{where} is not an object")
+        return part
 
     def descriptor(kind: str, data: bytes) -> dict:
         return {"mediaType": kind, "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "size": len(data)}
 
-    def require(found: dict, expected: dict, where: str) -> None:
-        if lines := differences(found, expected, where):
-            refuse(lines)
+    def compare(found: dict, expected: dict, where: str) -> None:
+        wrong.extend(sorted(differences(found, expected, where)))
 
     with tarfile.open(archive) as stream:
-        def blob(wanted: str) -> bytes:
-            return stream.extractfile("blobs/" + wanted.replace(":", "/")).read()
+        def blob(wanted: object, where: str) -> bytes:
+            """The bytes a digest names, without which nothing after it can be read."""
+            path = f"blobs/{wanted}".replace(":", "/")
+            data = stream.extractfile(path).read() if path in stream.getnames() else b""
+            if "sha256:" + hashlib.sha256(data).hexdigest() != wanted:
+                refuse(f"{where} is {json.dumps(wanted)}, which names nothing in the archive")
+            return data
 
-        def listed(entries: list, names: list[str], where: str) -> list[bytes]:
-            """The bytes of what a list names, which must be as many as `names`."""
-            if len(entries) != len(names):
-                refuse([f"{where} lists {len(entries)}, expected {len(names)} ({' and '.join(names)})"])
-            return [blob(entry["digest"]) for entry in entries]
+        def listed(part: dict, key: str, number: int, where: str) -> bytes:
+            """The bytes of one entry of the list `key`."""
+            entries = part.get(key)
+            entry = entries[number] if isinstance(entries, list) and len(entries) > number else None
+            if not isinstance(entry, dict) or "digest" not in entry:
+                refuse(f"{where}.{key}[{number}].digest is missing")
+            return blob(entry["digest"], f"{where}.{key}[{number}].digest")
 
-        index = parsed(blob(digest))
-        built, attestation = listed(index["manifests"], ["the image", "its attestation"], "index.manifests")
+        index = parsed(blob(digest, "the index"), "index")
+        built = listed(index, "manifests", 0, "index")
+        attestation = listed(index, "manifests", 1, "index")
         manifest = descriptor(manifest_type, built)
-        require(index, {
+        compare(index, {
             "schemaVersion": 2,
             "mediaType": "application/vnd.oci.image.index.v1+json",
             "manifests": [
@@ -113,9 +130,9 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
                  "platform": {"architecture": "unknown", "os": "unknown"}},
             ],
         }, "index")
-        attested = parsed(attestation)
-        provenance, = listed(attested["layers"], ["the provenance"], "attestation.layers")
-        require(attested, {
+        attested = parsed(attestation, "attestation")
+        provenance = listed(attested, "layers", 0, "attestation")
+        compare(attested, {
             "schemaVersion": 2,
             "mediaType": manifest_type,
             "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
@@ -124,15 +141,18 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
                         "annotations": {"in-toto.io/predicate-type": PROVENANCE}}],
             "subject": manifest,
         }, "attestation")
-        statement = parsed(provenance)
-        statement["predicate"] = {key: "not compared" for key, _ in statement["predicate"].items()}
-        require(statement, {
+        statement = parsed(provenance, "statement")
+        if isinstance(statement.get("predicate"), dict):
+            statement["predicate"] = dict.fromkeys(statement["predicate"], "not compared")
+        compare(statement, {
             "_type": "https://in-toto.io/Statement/v1",
             "predicateType": PROVENANCE,
             "subject": [{"name": f"pkg:docker/{name}@{tag}?platform=linux%2Famd64",
                          "digest": {"sha256": manifest["digest"].removeprefix("sha256:")}}],
             "predicate": {"buildDefinition": "not compared", "runDetails": "not compared"},
         }, "statement")
+    if wrong:
+        refuse()
 
 
 def check(archive: Path, digest: str, image: str) -> None:
@@ -143,7 +163,7 @@ def check(archive: Path, digest: str, image: str) -> None:
         raise Refused(f"the archive holds {found}, not the {digest} the image build reported")
     try:
         check_provenance(archive, digest, image)
-    except (AttributeError, KeyError, TypeError, ValueError, tarfile.TarError) as error:
+    except tarfile.TarError as error:
         raise Refused(f"the archive's provenance cannot be read ({error!r})") from error
     print(f"the archive holds {digest}, attested as {image}")
 
