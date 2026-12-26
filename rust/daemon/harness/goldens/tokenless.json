@@ -3068,7 +3068,7 @@
         "value": null
        },
        {
-        "help": "Model id the endpoint expects \u2014 any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name \u2014 or the Codex CLI shim (:8086) a gpt-* name \u2014 switches the served model per request; pick the dreamer here without restarting the shim. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects \u2014 any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name \u2014 or the Codex CLI shim (:8086) a gpt-* name \u2014 switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
         "label": "Model name",
         "path": "memory.dream.extractor_model",
         "restart": false,
