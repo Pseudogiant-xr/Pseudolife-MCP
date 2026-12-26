@@ -78,8 +78,8 @@ instruction that somebody will follow.
   part again, remove it or replace it with something simpler. Patching it
   again needs a reason, written in the PR, why the change cannot do without
   it. Removing product behaviour is a behaviour change, so it is reviewed.
-- **Round three reads the whole change** against master, not only the last
-  fix, because a review of the last fix cannot see what the earlier rounds
+- **Round three, and any later one, reads the whole change** against master,
+  not only the last fix, because a review of the last fix cannot see what the earlier rounds
   missed.
 - **A behaviour blocker at round three or later stops the work.** Give the
   maintainer the failing case, the evidence and the options before another

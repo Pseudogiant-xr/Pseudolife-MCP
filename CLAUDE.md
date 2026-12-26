@@ -34,8 +34,8 @@ itself (`tests/test_claude_md_citations.py`).
 5. **A change that moves a committed golden** on purpose updates it in the same
    PR and says so (`rust/cli_harness/README.md` "Goldens after the freeze").
 6. **Deploy only via `pseudolife-mcp update`** (`docs/dev/deploy.md`). Never run
-   `docker compose down -v`, `docker volume rm` or `docker system prune
-   --volumes`, which can delete the bank.
+   `docker compose down -v`, `docker volume rm`, `docker volume prune` or
+   `docker system prune --volumes`, because the bank is a Docker volume.
 7. **Before adding a CI job, shard or time bound**, read
    `docs/dev/ci-budget.md`, because every job shares 20 hosted slots.
 
@@ -73,8 +73,8 @@ within `type(scope):`. Releases go through the `release-procedure` skill.
 
 ## Running tests
 
-Read `docs/dev/testing.md` before a full suite, a platform-specific change or
-a merge of master with conflicts.
+Read `docs/dev/testing.md` before a full suite, a docs-only or platform-specific
+change, or a merge of master with conflicts.
 
 - **Select** the touched test files, the tests that reach the change through
   imports or fixtures, and the tests that name a changed path, command or
@@ -135,7 +135,9 @@ before your first board message or GPU run.
 - Keep one Rust `target/` per worktree, because cargo can report another
   checkout's binary as yours from a shared one.
 - When all your work has merged, with nothing stacked on it, run `python
-  ops/prune_worktrees.py --mine --apply`.
+  ops/prune_worktrees.py --mine --apply`. Read `docs/dev/worktree-retention.md`
+  before removing a worktree by hand, because a junction in it can take the
+  data behind it along.
 
 ## Stopping processes (shared host)
 
@@ -144,7 +146,8 @@ a PID (with its tree) whose start time you recorded and re-check just before.
 A lost process is yours only by a marker that only your run carries. Never stop
 by image name, a shared attribute or a command-line pattern
 (`taskkill /IM`, `Stop-Process -Name`, `pkill`, `killall`), because that takes
-other sessions' processes too. If you cannot prove it, ask on the board.
+other sessions' processes too. In Git Bash `$!` is not the Windows PID; `cat
+/proc/$!/winpid` is. If you cannot prove it, ask on the board.
 
 ## Review discipline
 

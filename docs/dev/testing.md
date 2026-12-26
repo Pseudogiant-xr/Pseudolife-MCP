@@ -1,7 +1,8 @@
 # Local test runs
 
 The detail behind `CLAUDE.md` ("Running tests"). Read it before a full
-suite, a platform-specific change or a merge of master with conflicts.
+suite, a docs-only or platform-specific change, or a merge of master with
+conflicts.
 Machines and launchers are in [dev-machines.md](dev-machines.md), batches in
 [merge-batches.md](merge-batches.md).
 
