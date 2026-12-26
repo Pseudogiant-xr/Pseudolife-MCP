@@ -450,22 +450,11 @@ impl Nondumpable {
     }
 }
 
-/// The live table as pruning reads it. A same-account process caught between
-/// exit and reaping (another test's child) briefly reads as an unreadable
-/// image, which refuses pruning by design, so a scan that hits one is
-/// retried; a refusal that persists is the answer.
+/// The live table as pruning reads it, other tests' exiting children included.
 #[cfg(target_os = "linux")]
 fn live_linux_rows() -> Result<Vec<Process>> {
-    let mut last = Ok(vec![]);
-    for _ in 0..10 {
-        let mut rows = vec![];
-        last = verify_process_evidence(&mut rows).map(|()| rows);
-        if last.is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    last
+    let mut rows = vec![];
+    verify_process_evidence(&mut rows).map(|()| rows)
 }
 
 #[cfg(target_os = "linux")]
@@ -514,6 +503,247 @@ fn a_nondumpable_linux_process_leaves_removal_to_the_usage_lock() {
     let report = f.prune(Ok(evidence()));
     assert_eq!(report["removed"], json!([old.path]), "{report}");
     assert!(current.path.is_dir());
+}
+
+/// A `/proc` of plain files, read by the real scan. A test changes it in the
+/// pause between two scans, as the kernel does.
+#[cfg(target_os = "linux")]
+struct FakeProc(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl FakeProc {
+    fn new(f: &Fixture) -> Self {
+        let path = f.path.join("proc");
+        fs::create_dir(&path).unwrap();
+        // Not a process, and never read as one.
+        fs::create_dir(path.join("self")).unwrap();
+        Self(path)
+    }
+
+    /// The process `pid` in `state`, with `image` or, as while it exits, none.
+    fn set(&self, pid: u32, state: char, image: Option<&Path>) {
+        self.remove(pid);
+        let path = self.0.join(pid.to_string());
+        fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join("stat"),
+            format!("{pid} (a name) R) {state} 1 2 3"),
+        )
+        .unwrap();
+        if let Some(image) = image {
+            std::os::unix::fs::symlink(image, path.join("exe")).unwrap();
+        }
+    }
+
+    fn remove(&self, pid: u32) {
+        let path = self.0.join(pid.to_string());
+        if path.is_symlink() {
+            fs::remove_file(&path).unwrap();
+        } else if path.exists() {
+            fs::remove_dir_all(&path).unwrap();
+        }
+    }
+
+    /// The scan's answer and how often it paused; `change` runs in each pause,
+    /// with the number of that pause.
+    fn scan(&self, change: impl Fn(u32)) -> (Result<Vec<Process>>, u32) {
+        let mut pauses = 0;
+        let mut rows = vec![];
+        let result = linux_process_images(&self.0, &mut rows, || {
+            pauses += 1;
+            change(pauses);
+            Ok(vec![])
+        });
+        (result.map(|()| rows), pauses)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn only_processes(processes: Vec<Process>) -> Result<Evidence> {
+    Ok(Evidence {
+        processes,
+        registrations: BTreeSet::new(),
+        tunnels: BTreeSet::new(),
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_process_that_exits_during_the_scan_does_not_stop_pruning() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    f.install("1.0.1");
+    let proc = FakeProc::new(&f);
+    let image = Path::new("/usr/bin/unrelated");
+    type End<'a> = (&'a str, &'a dyn Fn());
+    let ends: [End; 2] = [
+        ("gone", &|| proc.remove(7)),
+        ("a zombie", &|| proc.set(7, 'Z', None)),
+    ];
+    for (state, (end, exit)) in ['R', 'X'].into_iter().flat_map(|s| ends.map(|e| (s, e))) {
+        proc.set(5, 'S', Some(image));
+        proc.set(7, state, None);
+        // The image is missing in the first two scans.
+        let (rows, pauses) = proc.scan(|pause| {
+            if pause == 2 {
+                exit();
+            }
+        });
+        assert_eq!(rows.unwrap(), [(5, 0, image.to_owned())], "{state} {end}");
+        assert_eq!(pauses, 2, "{state} {end}");
+    }
+    // One that has exited already needs no second scan.
+    proc.set(7, 'Z', None);
+    let (rows, pauses) = proc.scan(|_| ());
+    assert_eq!((rows.unwrap().len(), pauses), (1, 0));
+    // The kernel cuts a name at 15 bytes, here within its last character.
+    fs::write(proc.0.join("7/stat"), b"7 (fifteen bytes \xc3) Z 1 2 3").unwrap();
+    let (rows, pauses) = proc.scan(|_| ());
+    assert_eq!((rows.unwrap().len(), pauses), (1, 0));
+    let report = f.prune(proc.scan(|_| ()).0.and_then(only_processes));
+    assert_eq!(report["removed"], json!([old.path]), "{report}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_image_that_stays_unreadable_still_blocks_pruning() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    f.install("1.0.1");
+    let proc = FakeProc::new(&f);
+    // One bound for the whole scan, however many processes have no image.
+    for pid in 1..=40 {
+        proc.set(pid, ['R', 'S', 'D', 'X'][pid as usize % 4], None);
+    }
+    let (rows, pauses) = proc.scan(|_| ());
+    assert_eq!(pauses, LINUX_SCANS_AGAIN);
+    assert!(LINUX_SCAN_PAUSE * LINUX_SCANS_AGAIN <= std::time::Duration::from_millis(500));
+    let report = f.prune(rows.and_then(only_processes));
+    assert_eq!(
+        report["error"],
+        json!("a live process image is unreadable; no runtime was removed")
+    );
+    assert_eq!(report["removed"], json!([]), "{report}");
+    assert!(old.path.is_dir());
+    // Nor does a state that cannot be read say that the process has exited.
+    for pid in 1..=40 {
+        proc.remove(pid);
+    }
+    for stat in ["", "7 (cut off"] {
+        proc.set(7, 'Z', None);
+        fs::write(proc.0.join("7/stat"), stat).unwrap();
+        assert!(proc.scan(|_| ()).0.is_err(), "{stat:?}");
+    }
+    proc.set(7, 'Z', None);
+    fs::remove_file(proc.0.join("7/stat")).unwrap();
+    fs::create_dir(proc.0.join("7/stat")).unwrap();
+    assert!(proc.scan(|_| ()).0.is_err(), "an unreadable stat");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_pid_reused_during_the_scan_is_read_as_the_new_process() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    f.install("1.0.1");
+    let proc = FakeProc::new(&f);
+    // The new owner of the number runs from the old runtime.
+    proc.set(7, 'R', None);
+    let (rows, _) = proc.scan(|_| proc.set(7, 'S', Some(&old.executable())));
+    let report = f.prune(rows.and_then(only_processes));
+    assert_eq!(report["removed"], json!([]), "{report}");
+    assert_eq!(report["held"][0]["path"], json!(old.path), "{report}");
+    assert!(old.path.is_dir());
+    // One that is exiting itself starts from nothing too.
+    proc.set(7, 'R', None);
+    let (rows, _) = proc.scan(|pause| match pause {
+        1 => proc.set(7, 'D', None),
+        _ => proc.set(7, 'S', Some(&old.executable())),
+    });
+    assert_eq!(rows.unwrap(), [(7, 0, old.executable())]);
+    // `X` can be a live process whose other thread is running a new image.
+    proc.set(7, 'X', None);
+    let (rows, _) = proc.scan(|_| proc.set(7, 'S', Some(&old.executable())));
+    assert_eq!(rows.unwrap(), [(7, 0, old.executable())]);
+    // Another account's process is no evidence, as in a first scan. The first
+    // process belongs to root, except where the tests run in their own container.
+    let first = Path::new("/proc/1");
+    let ours = rustix::process::getuid().as_raw();
+    if fs::metadata(first).is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == ours) {
+        return;
+    }
+    proc.set(7, 'R', None);
+    let (rows, _) = proc.scan(|_| {
+        proc.remove(7);
+        std::os::unix::fs::symlink(first, proc.0.join("7")).unwrap();
+    });
+    assert_eq!(rows.unwrap(), []);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_runtime_started_while_the_scan_waits_is_evidence() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    f.install("1.0.1");
+    let proc = FakeProc::new(&f);
+    // In the first scan 5 runs another program, 7 has exited and 9 is not
+    // there. That scan ends at `exiting`, and file systems list a directory by
+    // name, by age or by a hash, so names from both sides and of both ages let
+    // some of these scans read 5 and 7 before it (a hash can rarely miss).
+    for (pid, exiting) in [5, 7, 9]
+        .into_iter()
+        .flat_map(|pid| (10..22).chain(80..92).map(move |exiting| (pid, exiting)))
+    {
+        let older = exiting % 2 == 0;
+        if older {
+            proc.set(exiting, 'R', None);
+        }
+        proc.set(5, 'S', Some(Path::new("/bin/sh")));
+        proc.set(7, 'Z', None);
+        proc.remove(9);
+        if !older {
+            proc.set(exiting, 'R', None);
+        }
+        let (rows, _) = proc.scan(|_| {
+            proc.remove(exiting);
+            proc.set(pid, 'S', Some(&old.executable()));
+        });
+        let report = f.prune(rows.and_then(only_processes));
+        assert_eq!(report["removed"], json!([]), "{pid}: {report}");
+        assert_eq!(
+            report["held"][0]["path"],
+            json!(old.path),
+            "{pid}: {report}"
+        );
+    }
+}
+
+/// Only the table shows another account's processes, so it is read again too.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linux_process_table_is_read_again_after_a_pause() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    f.install("1.0.1");
+    let proc = FakeProc::new(&f);
+    proc.set(7, 'R', None);
+    let mut rows = vec![(3, 1, PathBuf::from("/bin/gone"))];
+    linux_process_images(&proc.0, &mut rows, || {
+        proc.set(7, 'Z', None);
+        Ok(vec![(4, 1, old.executable())])
+    })
+    .unwrap();
+    assert_eq!(rows, [(4, 1, old.executable())]);
+    let report = f.prune(only_processes(rows));
+    assert_eq!(report["held"][0]["path"], json!(old.path), "{report}");
+    // A table that cannot be read refuses, as at the start.
+    proc.set(7, 'R', None);
+    let refused = linux_process_images(&proc.0, &mut vec![], || {
+        proc.set(7, 'Z', None);
+        Err("unreadable".into())
+    });
+    assert!(refused.is_err());
 }
 
 /// The live table of this Mac, as `ps` prints it to this account, is
