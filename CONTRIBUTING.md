@@ -148,9 +148,10 @@ daemon processes.
 Finish review fixes and targeted validation before queueing a required full
 run. Keep the suite lock, one local slot, CPU-only execution, PostgreSQL
 preflight and fingerprint guard, and avoid overlapping saturating work.
-Follow [the project validation rules](CLAUDE.md#running-tests) for docs-only
-and test-only changes, merges from master, review fixes after a passing full
-run, and integration batches.
+Follow [the project validation rules](CLAUDE.md#running-tests) and
+[their detail](docs/dev/testing.md) for docs-only changes, merges from master
+and review fixes after a passing full run, and
+[merge batches](docs/dev/merge-batches.md) for integration batches.
 
 `tests/conftest.py` enforces the lock for full runs (all of `tests/`, half
 or more of its files, or a `-k`/`-m` that only excludes): it takes
@@ -252,9 +253,9 @@ tests/`). CI's fast lanes and `guards` still have to pass before merge.
 Some contributors dogfood the server while hacking on it. Two standing rules
 from hard experience:
 
-- **Never `docker compose down -v`, `docker volume rm`, or
-  `docker system prune --volumes`** — the bank lives in external volumes and
-  these delete it.
+- **Never `docker compose down -v`, `docker volume rm`, `docker volume prune`
+  or `docker system prune --volumes`** — the bank is a Docker volume. It is
+  declared external, so the first skips it, but do not rely on that.
 - **Back up before risky changes**: `ops/backup.ps1` (Windows) or
   `ops/backup.sh` (Linux/macOS). Deploy daemon changes with
   `ops/update.ps1` / `ops/update.sh`, which backs up first and tags a

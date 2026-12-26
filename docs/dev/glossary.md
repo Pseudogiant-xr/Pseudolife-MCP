@@ -1,8 +1,7 @@
 # Glossary
 
 Use these terms, and only these, with the maintainer, in PR bodies and in
-commit messages. `CLAUDE.md` ("Glossary") keeps the few it uses itself and
-points here for the rest.
+commit messages (`CLAUDE.md`, "Glossary").
 
 - **continuum / bands**: the associative store's layout; default one flat
   band (`preset: flat`), the 8-band `working`→`forever` continuum opt-in.

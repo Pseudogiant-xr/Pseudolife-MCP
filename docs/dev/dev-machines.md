@@ -1,9 +1,8 @@
 # Dev machines and suite launchers
 
 Where development work runs on the maintainer's setup, and how the
-full-suite launchers behave. The rules themselves (one full suite per
-machine, never the live bank, leases, restarts) are in `CLAUDE.md`; this
-page holds the detail behind them. Machine names, addresses, SSH aliases,
+full-suite launchers behave. `CLAUDE.md` holds the short rules; this page
+holds the rest of them and the detail. Machine names, addresses, SSH aliases,
 lease names and test-database settings live only in private config (the
 maintainer's `~/.ssh/config`, `~/.pseudolife-mcp/locks/full-suite.remote`,
 each machine's `~/.config/pseudolife-suite/env` and `full-suite.lease`) and
@@ -47,6 +46,34 @@ at once in any mix (a full suite or a batch's `harness`
 gate, on two Linux boxes or a Linux box and the Windows VM), never three.
 Nothing enforces that limit: `ops/remote-suite.ps1` checks only the machine
 it dispatches to.
+
+## Rules for using them
+
+- **They are development tools, not merge gates**, with three exceptions.
+  Windows-sensitive Rust changes (`cfg(windows)` or `windows-sys`, process
+  spawn, wait or kill, sockets or named pipes, file locks or atomic replace,
+  timeouts, Windows parity slices) build and run their affected test binaries
+  and harness slices on the Windows VM before CI. A Windows change whose
+  effect cannot be bounded takes the VM's native full suite. A second or
+  deterministic Windows-only CI failure goes to the VM.
+- **A Windows-only hosted CI failure gets one rerun** on the current merge
+  ref, naming the test and its flake issue (open one if none exists), unless
+  its signature is deterministic. On the VM, loop it as "Sharing" says.
+- **A PR that adds a `windows-latest` test resting on real process spawn,
+  wait or kill, sockets or named pipes, file locks or atomic replace, or
+  timeouts** (a harness `run.py` scenario included; a test that only mocks
+  them is exempt), or changes how such a test uses them, merges only after 20
+  clean hosted `windows-latest` runs of that test (the Rust workflow's
+  `mode=stress` dispatch), because the VM admits what the hosted runner then
+  fails.
+- **A change merged without hosted CI** (a security advisory's private fork)
+  first runs every hosted job's commands for each platform it touches on the
+  dev machines. macOS has none, so the change says that macOS is untested.
+- **No automatic restarts:** patch the VM only when the maintainer asks, and
+  restart only the dev machine you use, never the hypervisor or another
+  guest.
+- A PR cites the run by role with its commit, command and result, never by
+  name or address.
 
 ## Test databases
 
@@ -219,8 +246,44 @@ for when the results can carry to an integration batch.
 
 ## Sharing
 
-The rules are in `CLAUDE.md` ("Sharing the machine"); this section holds the
-knobs and procedures they point at.
+`CLAUDE.md` ("Sharing the machine") holds the short rules. These complete
+them, and the knobs and procedures follow.
+
+- **Suite notices.** The suite lock is mirrored as the board lease
+  `full-suite` (`full-suite@<name>` on a dev machine), which tells every peer
+  whose status shows `suite=running`, `suite=queued` or `gpu=`, or whose park
+  names that lease. Such a run needs no hand-written notice. A run the mirror
+  does not cover (lock off, no bearer, a GPU launch outside `Start-Qwen`, any
+  saturating window) is announced by a `SUITE-START` message to those peers
+  with pid, worktree, ETA and a stop switch (a sentinel file), and ended with
+  a `SUITE-END`.
+- **Before saturating work** (stress loops, benchmark sweeps, a model server,
+  a large in-memory eval), also look for that machine's `suite=running` on
+  the board, and stop at once if its suite starts. The overlap causes timing
+  flakes and os error 1455.
+- **Mail** goes to a conductor or the session that launched you only for a
+  ruling you need, an answer it asked for, a credential or data-safety event,
+  or a finished PR.
+- **A symptom with evidence of shared impact** (a hung interpreter, os error
+  1455, a silent daemon, a failure in peers' runs too) goes to the peers
+  before you debug it. A failure only your change explains is yours.
+- **Waking.** A park does not keep a listener alive. Follow the warning the
+  daemon returns with it; without one, arm `pseudolife-mcp wait-mail` or the
+  Codex doorbell, or say `next-turn-only` in the park.
+- **Stopping processes.** Record the PID and start time at launch
+  (PowerShell `(Start-Process ... -PassThru).Id`; in Git Bash `$!` is an
+  MSYS PID and the Windows one is `cat /proc/$!/winpid`), re-check both just
+  before `taskkill /PID <pid> /T /F` (Git Bash: `taskkill //PID <pid> //T
+  //F`), and don't stop when either differs. A process that left your tree is
+  yours only by a marker unique to your run (a run id in its arguments, your
+  own harness home), never by the shared worktree path; exclude the searcher
+  and its parent. A server that a tool you don't control started is stopped
+  through that tool or its owner.
+- **Disk.** Check free space on every volume a build or long run writes to.
+  Below 8 GB start nothing heavy, free only your own caches and tell the
+  maintainer or your launching session. Read
+  [worktree-retention.md](worktree-retention.md) before pruning anything by
+  hand.
 
 - **Linux temporary storage.** Keep checkouts, Cargo targets, environments,
   bundles, archives and saved evidence under the home directory. Check the
