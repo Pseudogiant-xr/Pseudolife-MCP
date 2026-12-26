@@ -22,6 +22,5 @@ changing one:
    order; `bands=` filtering on the holding band, not the stale
    `entry.bank`; live reads of supersession flags) and preserve each, or
    change it consciously and say so in the commit.
-4. **Get an independent review before commit** (`/code-review` medium or a
-   reviewer subagent), as `CLAUDE.md` "Review discipline" requires for perf,
-   cache and index changes.
+4. **Give steps 1 to 3 to the pull request's reviewers** (`CLAUDE.md`
+   "Review discipline"), who check the enumeration against the code.

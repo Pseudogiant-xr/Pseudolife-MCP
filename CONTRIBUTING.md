@@ -148,9 +148,10 @@ daemon processes.
 Finish review fixes and targeted validation before queueing a required full
 run. Keep the suite lock, one local slot, CPU-only execution, PostgreSQL
 preflight and fingerprint guard, and avoid overlapping saturating work.
-Follow [the project validation rules](CLAUDE.md#running-tests) for docs-only
-and test-only changes, merges from master, review fixes after a passing full
-run, and integration batches.
+Follow [the project validation rules](CLAUDE.md#running-tests) and
+[their detail](docs/dev/testing.md) for docs-only and test-only changes, merges
+from master and review fixes after a passing full run, and
+[merge batches](docs/dev/merge-batches.md) for integration batches.
 
 `tests/conftest.py` enforces the lock for full runs (all of `tests/`, half
 or more of its files, or a `-k`/`-m` that only excludes): it takes
