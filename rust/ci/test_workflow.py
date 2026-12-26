@@ -45,6 +45,7 @@ def test_config_knob_golden_write_opt_in_is_manual():
 RUST_SETUP = (
     "Bind the selected Python interpreter for Rust fixtures",
     "Install the Python SDK fixture dependency",
+    "Install the Python packages of the Rust checks",
     "Install pinned nextest in the runner temporary directory",
 )
 RUST_CHECKS = {
@@ -2661,6 +2662,28 @@ def test_every_rust_cache_hashes_only_the_pinned_toolchain():
             expected += f" && ({cache['if']})"
         assert keep["if"] == expected, name
         assert keep["shell"] == "pwsh" and keep["run"] == steps_by_name("parity-checks")[TOOLCHAIN_STEP]["run"]
+
+
+def test_both_rust_halves_have_the_same_python_before_repository_code_runs():
+    """The one job these halves came from installed its packages once, for
+    every later step. A half that installs its own share breaks steps that
+    never say what they need: the early golden replay's environment inherits
+    psutil, PyYAML and psycopg (review round 1), and the ignored-tests check
+    needs pytest."""
+    installed = {}
+    for name in ("rust", "rust-lint"):
+        files = []
+        for step in workflow()["jobs"][name]["steps"]:
+            script = step.get("run") or ""
+            own = re.findall(r"^python -m pip install --require-hashes --only-binary=:all: -r (\S+)$", script, re.M)
+            if own:
+                assert "if" not in step and "continue-on-error" not in step, (name, step["name"])
+                files += own
+            elif re.search(r"^\s*(?:& )?(?:python|\$\S*[Pp]ython\S*) (?:-m (?:pytest|rust|ops)\b|\S+\.py\b|-m venv\b)", script, re.M):
+                assert len(files) == 2, (name, step["name"], "runs before the packages are installed")
+        installed[name] = files
+    assert installed["rust"] == installed["rust-lint"] == [
+        "rust/ci/requirements-mcp.txt", "rust/ci/requirements-rust-checks.txt"]
 
 
 def test_a_job_installs_pytest_before_it_runs_pytest():

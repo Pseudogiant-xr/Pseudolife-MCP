@@ -310,6 +310,13 @@ jobs:
         name: Install the Python SDK fixture dependency
         working-directory: .
         run: 'python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-mcp.txt'
+      # In both halves, before any of the repository's Python runs. The early
+      # golden replay needs these too: its environment lists only what it adds
+      # to them (requirements-precheck.txt).
+      - &rust_python_packages
+        name: Install the Python packages of the Rust checks
+        working-directory: .
+        run: 'python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt'
       # Linux only since 30 November 2026 (maintainer ruling): an ordinary
       # PR replays no golden on Windows, where the replay and its setup took
       # 17.4 hosted minutes on #2076's run 46256278905 (job 141325572914:
@@ -539,8 +546,6 @@ jobs:
         env:
           PL_LIST_IGNORED_TESTS: default
         run: |
-          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/daemon/harness/test_quiet_tests.py
           exit $LASTEXITCODE
       # The loopback bind override's absence from production builds is
@@ -576,6 +581,7 @@ jobs:
       - *rust_python
       - *rust_python_binding
       - *rust_sdk_fixture
+      - *rust_python_packages
       - name: Check generated daemon schema
         working-directory: .
         shell: pwsh
@@ -592,8 +598,6 @@ jobs:
         working-directory: .
         shell: pwsh
         run: |
-          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/test_contract_inventory.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
           exit $LASTEXITCODE
       - name: ported-row-ci-inventory
