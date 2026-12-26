@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import InlineCode from "./insight/InlineCode.svelte";
   import { dismissToast, toasts } from "../lib/overlay.svelte";
 </script>
 
@@ -7,7 +8,7 @@
   {#each toasts as t (t.id)}
     <div class="toast {t.tone}">
       <span class="dot {t.tone === 'info' ? 'assoc' : t.tone}" aria-hidden="true"></span>
-      <span class="msg">{t.message}</span>
+      <span class="msg"><InlineCode text={t.message} /></span>
       <button type="button" class="close" aria-label="Dismiss" onclick={() => dismissToast(t.id)}>
         <Icon name="close" size={12} />
       </button>

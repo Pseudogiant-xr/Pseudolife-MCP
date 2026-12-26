@@ -9,9 +9,11 @@
 //! [`ALERT_AFTER`] sweeps. The sweep is its only writer.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
+
+use crate::config::Config;
 
 /// Failed sweeps in a row before a judge is worth a person's attention: one
 /// failure is a restart or a busy model, and the next sweep retries.
@@ -99,8 +101,16 @@ impl Cause {
     }
 }
 
+/// Each judge's run of failures, with the settings of its last sweep. They
+/// can change while the daemon runs (#2550): a count made under other settings
+/// says nothing of the judge that runs now.
 #[derive(Default)]
-pub struct JudgeFailures(Mutex<BTreeMap<&'static str, Failure>>);
+pub struct JudgeFailures(Mutex<BTreeMap<&'static str, (Arc<Config>, Failure)>>);
+
+/// Whether a judge is asked the same way under both.
+fn same_judge(a: &Config, b: &Config) -> bool {
+    a.dream == b.dream && a.deep_dream == b.deep_dream
+}
 
 impl JudgeFailures {
     /// Take one sweep's `answer` of `judge`. Any answer without an error
@@ -110,8 +120,15 @@ impl JudgeFailures {
     /// turned off is not failing. (A sweep whose whole budget went to one
     /// opinion ends the run of another it did not ask; that one is asked
     /// again once the backlog is through.) A sweep cut short by shutdown
-    /// says nothing.
-    pub(crate) fn record(&self, judge: &'static str, answer: &Map<String, Value>, now: f64) {
+    /// says nothing. `config` is what ran when the judge was asked: a run of
+    /// failures under other settings ends there.
+    pub(crate) fn record(
+        &self,
+        judge: &'static str,
+        answer: &Map<String, Value>,
+        config: &Arc<Config>,
+        now: f64,
+    ) {
         if answer.get("skipped").and_then(Value::as_str) == Some("stopping") {
             return;
         }
@@ -138,24 +155,28 @@ impl JudgeFailures {
             return;
         }
         let last_error = errors.join("; ");
-        let consecutive = failures.get(judge).map_or(0, |f| f.consecutive) + 1;
-        failures.insert(
-            judge,
-            Failure {
-                consecutive,
-                last_error,
-                last_error_at: now,
-                next_step,
-            },
-        );
+        let before = failures
+            .get(judge)
+            .filter(|(under, _)| same_judge(under, config));
+        let consecutive = before.map_or(0, |(_, f)| f.consecutive) + 1;
+        let failure = Failure {
+            consecutive,
+            last_error,
+            last_error_at: now,
+            next_step,
+        };
+        failures.insert(judge, (config.clone(), failure));
     }
 
-    /// The failing judges, in the sweep's order.
-    pub(crate) fn failing(&self) -> Vec<(&'static str, Failure)> {
+    /// The judges that fail under `config`, the running settings, in the
+    /// sweep's order.
+    pub(crate) fn failing(&self, config: &Config) -> Vec<(&'static str, Failure)> {
         let failures = self.0.lock().expect("judge failures lock");
         JUDGES
             .into_iter()
-            .filter_map(|j| failures.get(j).map(|f| (j, f.clone())))
+            .filter_map(|j| failures.get(j).map(|f| (j, f)))
+            .filter(|(_, (under, _))| same_judge(under, config))
+            .map(|(j, (_, f))| (j, f.clone()))
             .collect()
     }
 }
@@ -200,6 +221,10 @@ pub(crate) fn reasons(failing: &[(&'static str, Failure)]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn running() -> Arc<Config> {
+        Arc::default()
+    }
+
     fn answer(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
     }
@@ -213,13 +238,13 @@ mod tests {
     fn a_judge_is_named_after_three_failed_sweeps_in_a_row() {
         let f = JudgeFailures::default();
         for n in 1..=4u32 {
-            f.record("link", &failed(), f64::from(n));
-            let now = f.failing();
+            f.record("link", &failed(), &running(), f64::from(n));
+            let now = f.failing(&running());
             assert_eq!(now.len(), 1);
             assert_eq!((now[0].0, now[0].1.consecutive), ("link", n));
             assert_eq!(reasons(&now).is_empty(), n < ALERT_AFTER, "sweep {n}");
         }
-        let now = f.failing();
+        let now = f.failing(&running());
         assert_eq!(
             reasons(&now),
             ["the link judge has failed 4 sweeps in a row, last with: HTTP Error 500"]
@@ -229,6 +254,32 @@ mod tests {
             json!({"link": {"consecutive": 4, "last_error": "HTTP Error 500",
                             "last_error_at": 4.0}})
         );
+    }
+
+    /// A count belongs to the settings it was made under. Two failures of one
+    /// endpoint and one of the next are not three in a row, and nothing is
+    /// said of the new settings before a sweep has used them, nor by a call
+    /// that began under the old ones and ended after the save.
+    #[test]
+    fn a_save_starts_the_count_again() {
+        let f = JudgeFailures::default();
+        let (old, mut new) = (running(), Config::default());
+        new.deep_dream.judge_url = Some("http://b.example/v1".into());
+        let new = Arc::new(new);
+        for n in 1..=3 {
+            f.record("merge", &failed(), &old, f64::from(n));
+        }
+        assert_eq!(f.failing(&old)[0].1.consecutive, 3);
+        assert!(f.failing(&new).is_empty(), "before the next sweep");
+        f.record("merge", &failed(), &new, 4.0);
+        assert_eq!(f.failing(&new)[0].1.consecutive, 1);
+        // Saved again while the judge ran: the answer is the old settings'.
+        f.record("merge", &failed(), &new, 5.0);
+        assert!(f.failing(&old).is_empty(), "a late answer");
+        // Dreaming switched off: no judge runs, so none is failing.
+        let mut off = (*new).clone();
+        off.dream.enabled = false;
+        assert!(f.failing(&off).is_empty(), "off");
     }
 
     /// The near misses: a judge that answers, has nothing to ask or is
@@ -242,14 +293,14 @@ mod tests {
             json!({"judged": 2, "second_opinion_error": null}),
         ] {
             let f = JudgeFailures::default();
-            f.record("merge", &failed(), 1.0);
-            f.record("merge", &failed(), 2.0);
-            f.record("junk", &failed(), 2.0);
+            f.record("merge", &failed(), &running(), 1.0);
+            f.record("merge", &failed(), &running(), 2.0);
+            f.record("junk", &failed(), &running(), 2.0);
             let stopping = answer(json!({"judged": 0, "skipped": "stopping"}));
-            f.record("merge", &stopping, 3.0);
-            assert_eq!(f.failing()[0].1.consecutive, 2, "{fine}");
-            f.record("merge", &answer(fine.clone()), 4.0);
-            let left: Vec<_> = f.failing().into_iter().map(|(j, _)| j).collect();
+            f.record("merge", &stopping, &running(), 3.0);
+            assert_eq!(f.failing(&running())[0].1.consecutive, 2, "{fine}");
+            f.record("merge", &answer(fine.clone()), &running(), 4.0);
+            let left: Vec<_> = f.failing(&running()).into_iter().map(|(j, _)| j).collect();
             assert_eq!(left, ["junk"], "{fine}");
         }
     }
@@ -260,9 +311,9 @@ mod tests {
     fn a_later_opinion_that_fails_counts_and_is_named() {
         let f = JudgeFailures::default();
         let a = answer(json!({"judged": 5, "second_opinion_error": "HTTP Error 502"}));
-        f.record("merge", &a, 1.0);
+        f.record("merge", &a, &running(), 1.0);
         assert_eq!(
-            f.failing()[0].1.last_error,
+            f.failing(&running())[0].1.last_error,
             "second opinion: HTTP Error 502"
         );
         let both = answer(json!({
@@ -270,8 +321,8 @@ mod tests {
             "second_opinion_error": "HTTP Error 502",
             "third_opinion_error": "HTTP Error 503"
         }));
-        f.record("merge", &both, 2.0);
-        let now = f.failing()[0].1.clone();
+        f.record("merge", &both, &running(), 2.0);
+        let now = f.failing(&running())[0].1.clone();
         assert_eq!(
             (now.consecutive, now.last_error.as_str()),
             (
@@ -296,9 +347,14 @@ mod tests {
         for (field, which) in [("error", ""), ("second_opinion_error", "second opinion: ")] {
             let f = JudgeFailures::default();
             for n in 1..=3 {
-                f.record("merge", &answer(json!({field: refused})), f64::from(n));
+                f.record(
+                    "merge",
+                    &answer(json!({field: refused})),
+                    &running(),
+                    f64::from(n),
+                );
             }
-            let now = f.failing();
+            let now = f.failing(&running());
             let step = view(&now)["merge"]["next_step"]
                 .as_str()
                 .unwrap()
@@ -317,8 +373,8 @@ mod tests {
         // An endpoint that sends the same sentence is not a refused reply.
         let f = JudgeFailures::default();
         let said = format!("judge_merges failed: HTTP Error 500: {refused}");
-        f.record("merge", &answer(json!({"error": said})), 1.0);
-        let now = view(&f.failing());
+        f.record("merge", &answer(json!({"error": said})), &running(), 1.0);
+        let now = view(&f.failing(&running()));
         assert_eq!(now["merge"]["last_error"], "HTTP Error 500");
         assert!(now["merge"].get("next_step").is_none(), "{now}");
     }
@@ -383,9 +439,9 @@ mod tests {
                     let f = JudgeFailures::default();
                     let a = answer(json!({"judged": 0, field: format!("{label}{error}")}));
                     for n in 1..=3 {
-                        f.record("merge", &a, f64::from(n));
+                        f.record("merge", &a, &running(), f64::from(n));
                     }
-                    let now = f.failing();
+                    let now = f.failing(&running());
                     let words = now[0].1.last_error.strip_prefix(which).unwrap();
                     assert!(own.contains(&words), "{field} {error:?}: {words:?}");
                     let all = format!("{} {:?}", view(&now), reasons(&now)).to_lowercase();

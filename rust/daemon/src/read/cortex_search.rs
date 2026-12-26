@@ -58,8 +58,7 @@ pub struct CortexKnobs {
 impl CortexKnobs {
     /// The knobs from the loaded config (`CortexConfig`, `memory.search.stale_policy`,
     /// `memory.bm25.cortex_enabled`, `memory.traces.enabled`, `memory.retrieval_log.enabled`).
-    pub fn from_config(c: &crate::config::Config) -> CortexKnobs {
-        let m = &c.memory;
+    pub fn from_config(m: &crate::config::MemoryConfig) -> CortexKnobs {
         let b = &m.bm25;
         CortexKnobs {
             enabled: m.cortex.enabled,
