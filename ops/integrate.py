@@ -58,7 +58,6 @@ from __future__ import annotations
 import argparse
 import base64
 import ast
-import copy
 import datetime as dt
 import functools
 import importlib.util
@@ -85,16 +84,14 @@ STACKED_PREFIX = "stacked/"
 # so a lone ready one (an urgent fix, a revert, a release cut) gets its full
 # CI as a batch of one instead of merging directly.
 MIN_MEMBERS = 1
-# A release cut (a member changing the release version: the native client
-# crate's, rust/shim/Cargo.toml, or project.version in pyproject.toml while
-# the wheel is published; _changes_release_version) is batched alone: the
-# release is tagged at the batch's merge, so whatever shares the batch ships
-# in that release, while its notes are the fragments
+# A release cut (a member changing the release version, the native client
+# crate's in rust/shim/Cargo.toml; _changes_release_version) is batched
+# alone: the release is tagged at the batch's merge, so whatever shares the
+# batch ships in that release, while its notes are the fragments
 # the cut folded; a change merged beside the cut would ship with its
 # fragment unfolded, described under the next release. For the same reason
 # a cut must fold every fragment on master (_release_cut_alone).
 CHANGELOG_FRAGMENTS = "changelog.d"
-VERSION_LINE_RE = re.compile(r'version\s*=\s*"([^"]*)"\s*$')
 BATCH_RE = re.compile(r"^integrate/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 STACKED_RE = re.compile(r"^stacked/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 MARKER_RE = r"^(<<<<<<<|>>>>>>>)( |$)"
@@ -272,7 +269,6 @@ class Member:
     labeled_at: str | None = None
     draft: bool = False
     checks_why: str = ""   # for `unverified`: the read that failed; for `failing`: the red checks
-    report_only_red: tuple[str, ...] = ()   # red REPORT_ONLY_CHECK runs, shown, not counted
     snapshot_required: bool | None = None
     # Not required only because the head's own Rust run showed its scope
     # skipped the Rust lanes: `open` reads that run again before publishing.
@@ -280,7 +276,6 @@ class Member:
     snapshot: str = "not required"
     snapshot_why: str = ""
     rust_jobs: str = ""
-    labels: tuple[str, ...] = ()   # label names, for the Python freeze exception
 
 
 @dataclass
@@ -322,10 +317,6 @@ class Plan:
     # them (a stacked child merged first, or a head already on master): no
     # merge commit of their own, so `open` and `merge` do not demand one.
     contained: list[int] = field(default_factory=list)
-    # Pull requests whose own labelled change to the frozen package is in the
-    # batch through another member's merge (a stacked child) although they
-    # did not merge themselves: `open` and `merge` read their labels again.
-    carried: list[int] = field(default_factory=list)
     # `passed` or `not needed`, which `open` accepts, or `failed: ...` or
     # `not run: ...`; empty for a plan built before the check existed.
     rust_check: str = ""
@@ -370,11 +361,9 @@ class Plan:
         path = Plan.path(self.branch)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = asdict(self)
-        # Left out when empty, so the loader before `carried` existed
-        # (Plan(**raw)) still reads the plan: a revert of the change that
-        # added it, landed as a batch, runs that loader at `open`.
-        if not data["carried"]:
-            del data["carried"]
+        # Left out when empty, so a loader from before the field existed
+        # still reads the plan: a revert of the change that added it, landed
+        # as a batch, runs that loader at `open`.
         if not data["rust_check_where"]:
             del data["rust_check_where"]
         if not data["after_drop"]:
@@ -433,13 +422,6 @@ _clock = time.monotonic
 # (PASSING, above).
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 CANCELLED = "CANCELLED"
-# (workflow name, check-name prefix) of the one report-only check on a
-# member's head: rust.yml's frozen-probes job, "Frozen judge probes (report
-# only) / <os>", which runs only on ordinary pull requests, gates nothing
-# and is shown but never counted, because a lost probe runner (issue #1519)
-# says nothing about the change. A test pins that only that job produces
-# the prefix. `merge` does not use it: the probe never runs in a batch.
-REPORT_ONLY_CHECK = ("Rust shim", "Frozen judge probes (report only) / ")
 # GitHub reports a job that ran past its timeout-minutes as CANCELLED, not
 # TIMED_OUT, and the runner annotates it with this message (jobs
 # 116301727515 and 116323387861, 2026-10-15: "The job has exceeded the
@@ -514,20 +496,6 @@ def _has_snapshot_selector(base: str) -> bool:
     # A pre-feature base has no checkpoint to require. A failed Git read
     # raises instead of being mistaken for an absent selector.
     return bool(_out("ls-tree", base, "--", SNAPSHOT_SELECTOR))
-
-
-@functools.lru_cache(maxsize=None)
-def _base_has_snapshot_admission(base: str) -> bool:
-    """Read the frozen builder's Member schema without executing its code."""
-    try:
-        tree = ast.parse(_out("show", f"{base}:ops/integrate.py"))
-    except (Refusal, SyntaxError) as exc:
-        raise Refusal(_unread("the base builder's admission schema", exc)
-                      + "; fix that read and retry open") from None
-    return any(isinstance(node, ast.ClassDef) and node.name == "Member" and any(
-        isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
-        and field.target.id == "snapshot_required" for field in node.body)
-        for node in tree.body)
 
 
 def _snapshot_requirement(member: Member, base: str,
@@ -746,30 +714,12 @@ def _checks(rollup: list[dict] | None) -> str:
     return _checks_why(rollup)[0]
 
 
-def _report_only(check: dict) -> bool:
-    """Whether a rollup entry is the report-only check: an Actions check run
-    of exactly REPORT_ONLY_CHECK's workflow whose name starts with its prefix."""
-    workflow, prefix = REPORT_ONLY_CHECK
-    return (check.get("__typename") != "StatusContext" and "context" not in check
-            and check.get("workflowName") == workflow
-            and str(check.get("name") or "").startswith(prefix))
-
-
-def _report_only_red(rollup: list[dict] | None) -> tuple[str, ...]:
-    """The report-only checks whose latest run did not pass, by name."""
-    return tuple(sorted({_check_name(check) for check in _latest_checks(rollup)
-                         if _report_only(check) and not _unfinished(check)
-                         and _check_state(check) not in PASSING}))
-
-
 def _checks_why(rollup: list[dict] | None) -> tuple[str, str]:
-    """(one word for a head's CI, why) over every check but the report-only
-    one (REPORT_ONLY_CHECK, which `_report_only_red` lists separately); for
-    `failing` the why names the red checks."""
-    counted = [check for check in rollup or [] if not _report_only(check)]
-    word, why = _counted_checks_why(counted if rollup else rollup)
+    """(one word for a head's CI, why); for `failing` the why names the red
+    checks."""
+    word, why = _counted_checks_why(rollup)
     if word == "failing" and not why:
-        red = sorted({_check_name(check) for check in _standing_failures(counted)})
+        red = sorted({_check_name(check) for check in _standing_failures(rollup)})
         why = ", ".join(red)
     return word, why
 
@@ -787,11 +737,10 @@ def _counted_checks_why(rollup: list[dict] | None) -> tuple[str, str]:
     (`_gate_cancelled`); any other failure is `failing` before any read.
 
     A failure is counted unless a run of the same check finished after it
-    started (`_standing_failures`): a head carries one run per event for
-    workflows such as Python freeze, so a failure made before a
-    `freeze-exception` label is superseded by the labelled event's run,
-    while a newer failure still outweighs an older success, and an older
-    run that is still going hides nothing."""
+    started (`_standing_failures`): a head can carry several runs of one
+    workflow, so a failure a later run replaced does not count, while a
+    newer failure still outweighs an older success, and an older run that
+    is still going hides nothing."""
     if not rollup:
         return "none", ""
     failures = _standing_failures(rollup)
@@ -1063,9 +1012,8 @@ def _gate_cancelled(check: dict, runs: dict, probes: dict,
       definitions agree and both match the checkout's cancel contract.
       A leg may also run no step at all in an attempt that concluded
       `cancelled` (cancelled while starting, so it gave no verdict);
-    - no other job in the run attempt failed, timed out or needs action
-      (the report-only check aside, REPORT_ONLY_CHECK), and none the gate
-      needs is unfinished;
+    - no other job in the run attempt failed, timed out or needs action,
+      and none the gate needs is unfinished;
     - a job it needs, and nothing outside its needs, was cancelled, and no
       such job ran past its timeout.
 
@@ -1157,9 +1105,6 @@ def _gate_cancelled(check: dict, runs: dict, probes: dict,
             named = owners(str(other["name"]))
             if other.get("id") == meta.get("id") or (len(named) == 1 and named <= shapes.keys()):
                 continue                    # a leg of this gate, read above
-            if _report_only({"workflowName": check.get("workflowName"),
-                             "name": other.get("name")}):
-                continue                    # shown, never counted (REPORT_ONLY_CHECK)
             conclusion = other.get("conclusion")
             if conclusion is not None and conclusion not in _NO_VERDICT:
                 return False, ""            # a job of the run failed
@@ -1188,11 +1133,6 @@ def _gate_cancelled(check: dict, runs: dict, probes: dict,
     return verdict
 
 
-def _unfinished(check: dict) -> bool:
-    return (check.get("status") not in (None, "COMPLETED")
-            or _check_state(check) in ("", "PENDING", "EXPECTED"))
-
-
 def _check_name(check: dict) -> str:
     return check.get("name") or check.get("context") or "an unnamed check"
 
@@ -1212,7 +1152,7 @@ def _labeled_at(number: int, label: str) -> str | None:
 
 def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None = None) -> list[Member]:
     """Open labelled pull requests on master, in label-applied order."""
-    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels"
+    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup"
     rows = json.loads(gh("pr", "list", "--state", "open", "--label", label,
                          "--base", BASE, "--limit", "100", "--json", fields) or "[]")
     if exclude:
@@ -1222,10 +1162,7 @@ def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None =
         checks, why = _checks_why(r.get("statusCheckRollup"))
         members.append(Member(number=r["number"], title=r["title"], sha=r["headRefOid"],
                               url=r["url"], review=r.get("reviewDecision") or "NONE",
-                              checks=checks, draft=bool(r.get("isDraft")), checks_why=why,
-                              report_only_red=_report_only_red(r.get("statusCheckRollup")),
-                              labels=tuple(label.get("name", "") for label in r.get("labels") or []
-                                           if isinstance(label, dict))))
+                              checks=checks, draft=bool(r.get("isDraft")), checks_why=why))
     base_sha = base_sha or _out("rev-parse", f"{REMOTE}/{BASE}")
     for m, row in zip(members, rows):
         jobs = {c.get("name"): c for c in _latest_checks(row.get("statusCheckRollup") or [])}
@@ -1356,21 +1293,6 @@ def _not_ready(m: Member) -> str | None:
     return None
 
 
-def _project_version(rev: str) -> str | None:
-    """`project.version` in pyproject.toml at `rev`, read as text (no tomllib
-    on Python 3.10): the first `version = "..."` line of the [project] table."""
-    shown = git("show", f"{rev}:pyproject.toml", check=False)
-    if shown.returncode != 0:
-        return None
-    in_project = False
-    for line in shown.stdout.splitlines():
-        if line.startswith("["):
-            in_project = line.strip() == "[project]"
-        elif in_project and (match := VERSION_LINE_RE.match(line)):
-            return match.group(1)
-    return None
-
-
 @functools.lru_cache(maxsize=1)
 def _release_version_reader():
     # Load this controller's reader (rust/ci/release_version.py beside it),
@@ -1404,16 +1326,11 @@ def _native_version(rev: str) -> str | None:
 
 
 def _changes_release_version(base: str, head: str) -> bool:
-    """Whether `head` changes the release version against `base`: the native
-    one, or pyproject.toml's while the wheel is published. Each counts only
-    where both revisions carry it, so a revision before the crate existed is
-    no signal, and neither is the pull request that deletes pyproject.toml
-    with the package (it changes no version)."""
-    for read in (_native_version, _project_version):
-        versions = read(base), read(head)
-        if None not in versions and versions[0] != versions[1]:
-            return True
-    return False
+    """Whether `head` changes the release version against `base`. It counts
+    only where both revisions carry one, so a revision before the crate
+    existed is no signal."""
+    versions = _native_version(base), _native_version(head)
+    return None not in versions and versions[0] != versions[1]
 
 
 def _fragments(rev: str) -> set[str]:
@@ -1462,7 +1379,7 @@ def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None)
             f"rerun the cut's pinned tests, then re-apply the label{fact}")
 
 
-def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:
+def _release_cut_alone(plan: Plan, members: list[Member]) -> list[Member]:
     """The members to merge: all of them, or only the first ready release cut
     (a member whose own diff changes the release version), with the others
     left out keeping their labels.
@@ -1471,26 +1388,16 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
     whatever shares the batch ships in the release, but only the fragments
     the cut folded are its notes. For the same reason a cut that would leave
     a fragment unfolded on the batch head (one that landed on master after
-    the cut was folded, or one the cut adds) is left out, with what to do.
-    A cut the freeze refuses (``refused``: its own change, or one its head
-    carries) is not chosen: it is dropped with the rest of the merge, and the
-    other members batch as usual."""
-    refused = refused or {}
+    the cut was folded, or one the cut adds) is left out, with what to do."""
     for m in members:
         if _not_ready(m) or _fetch_head(m.number) != m.sha:
-            continue
-        # The same test _merge_members leaves a member out by (its own entry,
-        # or _carried: a refused one its head carries that does not merely
-        # wait on a labelled parent). A cut skipped here for any other reason
-        # would still merge there, beside the other members.
-        if m.sha in refused or _carried(refused, m):
             continue
         base = _out("merge-base", plan.base_sha, m.sha)
         if not _changes_release_version(base, m.sha):
             continue
-        # Likewise a cut that fails the pull request checks. Only the cut is
-        # judged here; the rest are judged as they merge, so a check that
-        # cannot run on a member this cut defers does not stop it.
+        # A cut that fails the pull request checks is not chosen. Only the
+        # cut is judged here; the rest are judged as they merge, so a check
+        # that cannot run on a member this cut defers does not stop it.
         if _hygiene_verdict(plan, m):
             continue
         reason = _unfolded_reason(plan.base_sha, m, plan.stacked_parent)
@@ -1498,7 +1405,7 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
             plan.dropped.append(Dropped(m, reason))
             print(f"  dropped #{m.number}: {reason}")
             # Another cut among the rest is still batched alone.
-            return _release_cut_alone(plan, [other for other in members if other is not m], refused)
+            return _release_cut_alone(plan, [other for other in members if other is not m])
         for other in members:
             if other is not m:
                 plan.dropped.append(Dropped(
@@ -1564,9 +1471,15 @@ def _data_module(source: str, name: str):
     return module
 
 
+# What `build` calls in the base's ci_budget.py.
+_BUDGET_READER = ("definition_fingerprints", "parse_fingerprint_baseline", "parse_acceptance_document",
+                  "approval_reason", "merge_budget_data")
+
+
 @functools.lru_cache(maxsize=None)
 def _budget_tools(base_sha: str):
-    """The base commit's budget reader/resolver, frozen by immutable commit ID.
+    """The base commit's budget reader, frozen by immutable commit ID; None
+    for a base without one.
 
     A stacked build uses the open parent's head. Its rebuild uses merged master.
     """
@@ -1575,19 +1488,12 @@ def _budget_tools(base_sha: str):
         return None
     try:
         module = _data_module(source, "_batch_ci_budget")
-        supported = all(hasattr(module, name) for name in (
-            "definition_fingerprints", "parse_fingerprint_baseline", "parse_acceptance_document",
-            "parse_acceptance", "approval_reason", "scope_matrix", "fingerprints", "UNRESOLVED",
-            "budget_data", "merge_budget_data"))
-        if not supported:
-            if _budget_text(base_sha, CI_FINGERPRINTS) is not None:
-                raise ValueError("master's fingerprint baseline has no compatible reader")
-            return None  # The initial format migration is bootstrapped on its own head.
-        scope = _budget_text(base_sha, CI_SCOPE_CODE)
-        resolver = _data_module(scope, "_batch_parity_scope") if scope is not None else None
     except (Exception, SystemExit) as error:
         raise Refusal(f"{BASE}'s CI budget reader cannot load ({type(error).__name__}); fix it on {BASE} before building") from None
-    return module, resolver, scope
+    if lacking := [name for name in _BUDGET_READER if not hasattr(module, name)]:
+        raise Refusal(f"{BASE}'s CI budget reader has no {', '.join(lacking)}, which build calls; "
+                      f"fix it on {BASE} before building")
+    return module
 
 
 def _budget_records(rev: str, module) -> list[dict]:
@@ -1658,14 +1564,13 @@ def _budget_names(rev: str) -> set:
     return set(data or {})
 
 
-def _budget_base_baselines(base_sha: str, module) -> dict | None:
-    """The batch base's generated baseline, or None when the base predates
-    generated baselines (no file). A file that exists is parsed, so a
-    malformed one (JSON null included) refuses the build: it is the base's."""
+def _budget_base_baselines(base_sha: str, module) -> dict:
+    """The batch base's generated baseline. One that is missing or malformed
+    (JSON null included) refuses the build: it is the base's."""
     try:
         text = _budget_text(base_sha, CI_FINGERPRINTS)
         if text is None:
-            return None
+            raise ValueError(f"{CI_FINGERPRINTS} is missing")
         baselines = module.parse_fingerprint_baseline(json.loads(text))
         _budget_check_names(baselines)
         return baselines
@@ -1683,13 +1588,13 @@ def _budget_base_scope(base_sha: str, module) -> set:
     except ValueError as error:
         raise Refusal(f"the batch base {base_sha[:12]}'s CI budget cannot be read ({error}); "
                       "fix it there before building") from None
-    return names | set(_budget_base_baselines(base_sha, module) or {})
+    return names | set(_budget_base_baselines(base_sha, module))
 
 
-def _budget_base_state(base_sha: str, names, module) -> tuple[dict | None, dict]:
-    """The batch base's generated baseline (None before baselines were
-    generated) and lane definitions. They are the base's, so one that cannot
-    be read refuses the build rather than dropping a member."""
+def _budget_base_state(base_sha: str, names, module) -> tuple[dict, dict]:
+    """The batch base's generated baseline and lane definitions. They are the
+    base's, so one that cannot be read refuses the build rather than dropping
+    a member."""
     baselines = _budget_base_baselines(base_sha, module)
     try:
         definitions, _, _ = _budget_definitions(base_sha, names, module)
@@ -1720,22 +1625,21 @@ def _budget_fix(lanes, checked: bool = False) -> str:
     return f"merge {BASE} into the PR, rerun {commands}, push, then re-apply the label"
 
 
-def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value,
-                       generated: bool = True) -> str:
+def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value) -> str:
     befores = sorted({str(row.get("before") or "none") for row in records
                       if not row.get("legacy") and row.get("workflow") == name
                       and row.get("job") == job and row.get("fingerprint") == value})
     said = f"its accept names before {', '.join(befores)}" if befores else "it has no accept"
-    moved = (f"the base's baseline is now {landed or 'none'}" if generated and landed != recorded
+    moved = (f"the base's baseline is now {landed or 'none'}" if landed != recorded
              else "the base has since changed the job's definition")
     return f"{name}/{job}: the PR changed it from baseline {recorded or 'none'}, {moved}; {said}"
 
 
-def _budget_base_holds(value, at_base, base_baselines, landed) -> bool:
+def _budget_base_holds(value, at_base, landed) -> bool:
     """Whether the batch base already holds a member's definition of a lane
     (both made the same edit, or both removed the job): merged, it is no
     change, so nothing of the member's lands there."""
-    return value == at_base and (base_baselines is None or landed == at_base)
+    return value == at_base and landed == at_base
 
 
 def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
@@ -1743,10 +1647,9 @@ def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     merge base with the batch base and the base does not already hold, each
     with ``sha``'s definition (None for a removed job). It only names which
     members touched a lane; what lands is judged on the merged head."""
-    tools = _budget_tools(base_sha)
-    if tools is None:
+    module = _budget_tools(base_sha)
+    if module is None:
         return {}
-    module = tools[0]
     common = _out("merge-base", base_sha, sha)
     names = _budget_names(sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
     current, _, _ = _budget_definitions(sha, names, module)
@@ -1755,8 +1658,8 @@ def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     return {f"{name}/{job}": current[name].get(job) for name in names
             for job in current[name].keys() | previous[name].keys()
             if current[name].get(job) != previous[name].get(job)
-            and not _budget_base_holds(current[name].get(job), at_base[name].get(job), base_baselines,
-                                       (base_baselines or {}).get(name, {}).get(job))}
+            and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                       base_baselines.get(name, {}).get(job))}
 
 
 def _budget_unaccepted(rev: str, recorded: dict, module) -> tuple[dict[str, tuple], list[dict]]:
@@ -1787,9 +1690,8 @@ def _budget_uncovered(plan: Plan, rev: str) -> tuple[dict[str, tuple], list[dict
     the plan by the object ids of ``rev``'s budget inputs, which (with the
     base, which fixes the baseline and the reader) decide it: the batch so
     far before a merge is the head after the previous one, and the backstop
-    reads the last merged head again. Only called once the base is known to
-    have a readable baseline."""
-    module = _budget_tools(plan.base_sha)[0]
+    reads the last merged head again."""
+    module = _budget_tools(plan.base_sha)
     recorded = _budget_base_baselines(plan.base_sha, module)
     key = _out("ls-tree", rev, "--", *_BUDGET_INPUTS)
     lines = key.splitlines()
@@ -1823,12 +1725,9 @@ def _undo_merge_if_budget_unaccepted(plan: Plan, member: Member, before: str) ->
     helper moves a member's new matrix job. Judged on the merged trees, so
     a stacked child or a change the base already holds is no collision.
     True when it was undone."""
-    tools = _budget_tools(plan.base_sha)
-    if tools is None:
+    module = _budget_tools(plan.base_sha)
+    if module is None:
         return False
-    module = tools[0]
-    if _budget_base_baselines(plan.base_sha, module) is None:
-        return False   # before generated baselines there is no baseline to bind; legacy reasons were judged per member
     if not _out("diff", "--name-only", before, "HEAD", "--", *_BUDGET_INPUTS):
         return False
     try:
@@ -1899,15 +1798,13 @@ def _budget_combination(plan: Plan, member: Member, lanes: dict[str, tuple], rec
             + "; " + "; and ".join(steps))
 
 
-def _budget_head_refusal(plan: Plan, module) -> str | None:
+def _budget_head_refusal(plan: Plan) -> str | None:
     """What `ci_budget.py check` would refuse on the merged head before its
     baseline is regenerated: every lane whose definition differs from the
     base's baseline with no accept binding the two. The member checks and
     the per-merge check should leave nothing here; this backstop keeps a
     path they miss from landing an unaccepted lane under a regenerated
     baseline."""
-    if _budget_base_baselines(plan.base_sha, module) is None:
-        return None   # baselines are not generated yet; legacy reasons were verified per member
     try:
         lanes, _ = _budget_uncovered(plan, "HEAD")
     except (ValueError, TypeError, KeyError):
@@ -1936,90 +1833,55 @@ def _budget_head_refusal(plan: Plan, module) -> str | None:
     return ". ".join(parts) + ". Nothing was committed"
 
 
-def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
-    """Verify every changed lane's reason before a generated baseline can cover it."""
-    tools = _budget_tools(base_sha)
-    if tools is None:
-        return []
-    module, resolver, base_scope = tools
+def _refuse_unreviewed_lanes(base_sha: str, member: Member) -> None:
+    """Raise ValueError unless every lane the member changed has a reviewed
+    reason that still binds on the batch base, before a generated baseline
+    can cover it."""
+    module = _budget_tools(base_sha)
+    if module is None:
+        return
     common = _out("merge-base", base_sha, member.sha)
     # An author cannot make a changed lane look measured by regenerating this file.
-    if (_budget_text(base_sha, CI_FINGERPRINTS) is not None
-            and _budget_text(common, CI_FINGERPRINTS) != _budget_text(member.sha, CI_FINGERPRINTS)):
+    if _budget_text(common, CI_FINGERPRINTS) != _budget_text(member.sha, CI_FINGERPRINTS):
         raise ValueError("PR changed generated fingerprints; restore the baseline and run ci_budget.py accept")
     names = _budget_names(member.sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
-    data = _budget_json(member.sha, CI_BUDGET)
-    before = _budget_json(common, CI_BUDGET)
-    current, raw, scope = _budget_definitions(member.sha, names, module)
+    data = _budget_json(member.sha, CI_BUDGET) or {}
+    for name, entry in sorted(data.items()):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{CI_BUDGET} entry {name} is not a JSON object")
+        if "fingerprints" in entry or "accepted" in entry:
+            raise ValueError(f"PR holds legacy CI budget fields; merge {BASE} into it and record an acceptance fragment")
+    current, _, _ = _budget_definitions(member.sha, names, module)
     previous, _, _ = _budget_definitions(common, names, module)
     records = _budget_records(member.sha, module)
-    baseline_document = _budget_json(common, CI_FINGERPRINTS)
-    baselines = module.parse_fingerprint_baseline(baseline_document) if baseline_document is not None else {}
+    document = _budget_json(common, CI_FINGERPRINTS)
+    baselines = module.parse_fingerprint_baseline(document) if document is not None else {}
     # The member's lanes are what it changed since its merge base, but they
     # land on the batch base: an accept holds only while the base has not
     # moved the lane since then (#2210).
     base_baselines, at_base = _budget_base_state(base_sha, names, module)
-    imported = []
     missing: list[str] = []   # every job without a reviewed reason, named at once
     stale: list[str] = []     # every job the base moved since the merge base
-    forked: list[str] = []    # every job judged against a pre-baseline merge base
+    forked: list[str] = []    # every job judged against a merge base without a baseline
     for name in sorted(names):
-        entry = (data or {}).get(name, {})
-        old_entry = (before or {}).get(name, {})
-        if not isinstance(entry, dict) or not isinstance(old_entry, dict):
-            raise ValueError(f"{CI_BUDGET} entry {name} is not a JSON object")
-        legacy = "fingerprints" in old_entry
-        if not legacy and ("fingerprints" in entry or "accepted" in entry):
-            raise ValueError("PR reintroduced legacy CI budget fields; record an acceptance fragment")
-        recorded = old_entry.get("fingerprints", {}) if legacy else baselines.get(name, {})
-        landed = (base_baselines or {}).get(name, {})
+        recorded, landed = baselines.get(name, {}), base_baselines.get(name, {})
         # A lane the base already holds exactly as the member has it (both
         # removed it, say) is no change once merged.
-        changed = {job for job in current[name].keys() | previous[name].keys()
-                   if current[name].get(job) != previous[name].get(job)
-                   and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
-                                              base_baselines, landed.get(job))}
-        if base_baselines is not None and changed and (legacy or baseline_document is None):
-            # A legacy reason was reviewed before generated baselines existed,
-            # so nothing ties it to the baseline the batch base records.
-            forked.extend(f"{name}/{job}" for job in sorted(changed))
-            continue
-        moved = {job for job in changed if at_base[name].get(job) != previous[name].get(job)
-                 or base_baselines is not None and landed.get(job) != recorded.get(job)}
-        stale.extend(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job),
-                                        current[name].get(job), base_baselines is not None)
-                     for job in sorted(moved))
-        changed -= moved
-        legacy_actual = module.fingerprints(raw[name])
-        if legacy and name == "rust.yml" and any(module.scope_matrix(raw[name]["jobs"].get(job, {})) for job in changed):
-            if resolver is None or scope is None or scope.replace("\r\n", "\n") != (base_scope or "").replace("\r\n", "\n"):
-                raise ValueError("legacy parity resolver differs; merge master and record an acceptance fragment")
-            legacy_actual = module.fingerprints(resolver.resolve(copy.deepcopy(raw[name])))
-        for job in sorted(changed):
+        for job in sorted(job for job in current[name].keys() | previous[name].keys()
+                          if current[name].get(job) != previous[name].get(job)
+                          and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                                     landed.get(job))):
             value = current[name].get(job)
-            reason = module.approval_reason(records, name, job, recorded.get(job), value)
-            if reason is None and legacy:
-                expected = legacy_actual.get(job)
-                if value is not None and (expected == module.UNRESOLVED or entry.get("fingerprints", {}).get(job) != expected):
-                    raise ValueError(f"{name}/{job} has unverified legacy cost data; run ci_budget.py accept")
-                reason = next((row.get("reason") for row in entry.get("accepted", [])
-                               if row.get("job") == job and row.get("fingerprint") == expected
-                               and isinstance(row.get("reason"), str) and row["reason"].strip()), None)
-                runs = entry.get("measured_on", [])
-                if reason is None and runs != old_entry.get("measured_on", []) and len(runs) >= 2:
-                    reason = "Re-measured from hosted runs " + ", ".join(map(str, runs))
-                if reason:
-                    imported.append({"workflow": name, "job": job,
-                                     "fingerprint": expected or previous[name].get(job), "reason": reason})
-            if reason is None:
+            if document is None:
+                # Nothing at the merge base says what an accept's `before`
+                # was reviewed against, not even that the job had none.
+                forked.append(f"{name}/{job}")
+            elif at_base[name].get(job) != previous[name].get(job) or landed.get(job) != recorded.get(job):
+                stale.append(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job), value))
+            elif module.approval_reason(records, name, job, recorded.get(job), value) is None:
                 missing.append(f"{name}/{job}")
-        if legacy:
-            existing = {json.dumps(row, sort_keys=True) for row in old_entry.get("accepted", [])}
-            imported.extend({"workflow": name, **row} for row in entry.get("accepted", [])
-                            if json.dumps(row, sort_keys=True) not in existing)
     problems = []
-    if forked or stale:
-        target, wait = _budget_target(base_sha)
+    target, wait = _budget_target(base_sha) if forked or stale else ("", "")
     if forked:
         problems.append(f"{', '.join(forked)} changed on a branch forked before CI budget baselines were "
                         f"generated, so no reviewed reason binds them to the baseline {target} records; "
@@ -2034,18 +1896,12 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
                         "run ci_budget.py accept" + (" for each" if len(missing) > 1 else ""))
     if problems:
         raise ValueError(". ".join(problems))
-    # Historical records remain audit evidence, never fresh cost approvals.
-    unique = {json.dumps(row, sort_keys=True): row for row in imported}
-    for row in unique.values():
-        module.parse_acceptance(row, legacy=True)
-    return list(unique.values())
 
 
 def _merge_budget_conflict(base_sha: str, conflicted: list[str]) -> bool:
-    tools = _budget_tools(base_sha)
-    if tools is None or conflicted != [CI_BUDGET]:
+    module = _budget_tools(base_sha)
+    if module is None or conflicted != [CI_BUDGET]:
         return False
-    module = tools[0]
     try:
         stages = [json.loads(_out("show", f":{stage}:{CI_BUDGET}")) for stage in (1, 2, 3)]
         merged = module.merge_budget_data(*stages)
@@ -2071,10 +1927,9 @@ def _metadata_target(root: Path, relative: str) -> Path:
 
 
 def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
-    tools = _budget_tools(plan.base_sha)
-    if tools is None:
+    module = _budget_tools(plan.base_sha)
+    if module is None:
         return set()
-    module = tools[0]
     data = _budget_json("HEAD", CI_BUDGET)
     if data is None:
         raise Refusal("the merged head removed its CI budget; restore it before building")
@@ -2082,224 +1937,45 @@ def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
         definitions, _, _ = _budget_definitions("HEAD", data, module)
         document = {"schema": 1, "workflows": definitions}
         module.parse_fingerprint_baseline(document)
-        if refusal := _budget_head_refusal(plan, module):
+        if refusal := _budget_head_refusal(plan):
             raise Refusal(refusal)
-        payloads = {CI_FINGERPRINTS: document}
-        authored = module.budget_data(data)
-        if authored != data:
-            payloads[CI_BUDGET] = authored
-        for member in plan.merged:
-            imported = _budget_member_evidence(plan.base_sha, member)
-            if imported:
-                path = f"{CI_ACCEPT}/imported-{member.sha}.json"
-                payloads[path] = {"schema": 1, "legacy": True, "source_head": member.sha, "accepted": imported}
-        serialized = {path: json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
-                      for path, value in payloads.items()}
-        targets = {path: _metadata_target(root, path) for path in serialized}
+        text = json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        target = _metadata_target(root, CI_FINGERPRINTS)
     except (ValueError, TypeError, KeyError) as error:
         raise Refusal(f"CI budget metadata cannot be derived ({error}); fix the member before building") from None
-    created = []
+    created = not target.exists()
     try:
-        for path, text in serialized.items():
-            target = targets[path]
-            if not target.exists():
-                created.append(target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8", newline="\n")
-            git("add", "--", path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        git("add", "--", CI_FINGERPRINTS)
     except (OSError, Refusal):
         git("reset", "-q", "--hard", "HEAD")
-        for target in created:
-            if target.is_file() and target.resolve().is_relative_to(root):
-                target.unlink()
+        if created and target.is_file() and target.resolve().is_relative_to(root):
+            target.unlink()
         raise Refusal("generated CI metadata could not be written; check the checkout's disk and permissions") from None
-    return set(serialized)
+    return {CI_FINGERPRINTS}
 
 
-FREEZE_GUARD = "rust/ci/python_freeze.py"
-
-
-def _guard_text(rev: str) -> str | None:
-    shown = git("show", f"{rev}:{FREEZE_GUARD}", check=False)
-    return shown.stdout if shown.returncode == 0 else None
-
-
-FROZEN_PACKAGE = "pseudolife_memory"
-
-
-class _RetiredFreeze:
-    """The Python freeze once the package is deleted: a base with neither
-    the guard nor the package has nothing left to freeze, so every change
-    is admitted. Same interface as the guard module the callers load."""
-
-    EXCEPTION_LABEL = "freeze-exception"
-
-    @staticmethod
-    def changed_paths(root: Path, base: str, head: str) -> list[str] | None:
-        try:
-            result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, head],
-                                    cwd=root, capture_output=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if result.returncode != 0:
-            return None
-        return [path for path in result.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
-
-    @staticmethod
-    def frozen_paths(paths: list[str]) -> list[str]:
-        return []
-
-    @staticmethod
-    def refusal(paths: list[str]) -> str:
-        return ""
-
-
-def _package_at(rev: str) -> bool:
-    """Whether `rev`'s tree still holds the frozen package's directory."""
-    return bool(_out("ls-tree", "--name-only", rev, "--", FROZEN_PACKAGE))
-
-
-def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
-    """The base commit's copy of the Python freeze guard, loaded in this process.
-
-    A stacked build uses the open parent's head, which includes unmerged code.
-    Its rebuild judges admission again with merged master. An earlier member
-    merged into the batch being built cannot decide a later one's admission.
-
-    A base without it refuses, with one exception told apart by history,
-    not presence: when no commit in the base's history ever touched the
-    guard, this is the batch that introduces it (the guard and this check
-    land together, so `open` and `merge` run this code against a master
-    that has never had it). Its members are then judged with the one copy
-    the members carry, which the batch head (``head``, when given) must
-    still hold. Anything else, a master that had the guard and lost it
-    above all, refuses: admitting Python changes silently is the one
-    outcome this must not have.
-
-    The pull request that deletes the package removes the guard with it:
-    a base that has neither (``_package_at``) gets ``_RetiredFreeze``,
-    which freezes nothing. A base that lost the guard but still holds the
-    package refuses as before."""
-    text = _guard_text(base_sha)
-    if text is None and not _package_at(base_sha):
-        return _RetiredFreeze
-    if text is None:
-        # --full-history: default history simplification follows only the
-        # parent a merge is TREESAME to, so a guard dropped while resolving a
-        # merge would read as never added. A shallow clone may hide both.
-        if _out("rev-parse", "--is-shallow-repository") == "true":
-            raise Refusal(f"this checkout is a shallow clone, so it cannot tell whether {BASE} "
-                          f"ever had {FREEZE_GUARD}; run `git fetch --unshallow {REMOTE}` "
-                          "and try again")
-        if _out("rev-list", "-1", "--full-history", base_sha, "--", FREEZE_GUARD):
-            raise Refusal(f"{BASE} has no {FREEZE_GUARD} although it had one, so the Python "
-                          "freeze cannot be applied to this batch; restore it on master. The "
-                          "pull request that deletes pseudolife_memory/ removes this check "
-                          "in the same change")
-        copies: dict[str, list[Member]] = {}
-        for m in members:
-            carried = _guard_text(m.sha)
-            if carried is not None:
-                copies.setdefault(carried, []).append(m)
-        if not copies:
-            raise Refusal(f"{BASE} has never had {FREEZE_GUARD} and no member adds it, so "
-                          "the Python freeze cannot be applied; build with master's own "
-                          "ops/integrate.py, or include the pull request that adds the guard")
-        if len(copies) > 1:
-            numbers = ", ".join(f"#{m.number}" for carriers in copies.values() for m in carriers)
-            raise Refusal(f"the members introducing {FREEZE_GUARD} ({numbers}) carry different "
-                          "copies of it; batch one copy at a time")
-        (text, carriers), = copies.items()
-        if head and _guard_text(head) != text:
-            raise Refusal(f"this batch introduces {FREEZE_GUARD} with #{carriers[0].number}'s "
-                          "copy, but its head holds another; rebuild it")
-        print(f"  {BASE} has never had {FREEZE_GUARD}: this batch introduces it, so its "
-              f"members are judged with the copy #{carriers[0].number} adds")
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "python_freeze.py"
-        path.write_text(text, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location("_batch_python_freeze", path)
-        module = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(module)
-        except (Exception, SystemExit) as exc:
-            raise Refusal(f"{BASE}'s own {FREEZE_GUARD} fails to load ({exc!r}); fix it on "
-                          f"{BASE} before building") from None
-    return module
-
-
-def _frozen_refusal(freeze, commit: str, labels) -> str | None:
-    """Why a merge commit on the batch branch may not stay: what it changes
-    against its first parent touches the frozen Python package and the
-    member does not carry the exception label. Judged on the merge itself,
-    not on a merge-base diff: with two merge bases, `git merge-base` reports
-    one, and a member can set a frozen file back with an empty diff from it.
-    The `Python freeze` check is early feedback on the pull request; this is
-    the gate, since the batch is exempt from that check and a member's own
-    run can be absent, queued or cancelled."""
-    paths = freeze.changed_paths(Path.cwd(), f"{commit}^1", commit)   # the checkout `build` runs in
-    if paths is None:
-        return "its change could not be read for the Python freeze check; rebuild once git can read it"
-    refused = freeze.frozen_paths(paths)
-    if refused and freeze.EXCEPTION_LABEL not in labels:
-        return freeze.refusal(refused)
-    return None
-
-
-def _undo_merge_if_frozen(plan: Plan, m: Member, freeze) -> bool:
-    """Drop the merge just made for ``m`` when it changes frozen paths
-    without the label; True when it was undone."""
-    frozen = _frozen_refusal(freeze, "HEAD", m.labels)
-    if not frozen:
-        return False
-    git("reset", "-q", "--hard", "HEAD^1")
-    plan.dropped.append(Dropped(m, frozen))
-    print(f"  dropped #{m.number}: {frozen}")
-    return True
-
-
-def _labels_now(number: int) -> tuple[str, ...]:
-    view = json.loads(gh("pr", "view", str(number), "--json", "labels") or "{}")
-    return tuple(label.get("name", "") for label in view.get("labels") or [] if isinstance(label, dict))
-
-
-def _batch_freeze_refusal(plan: Plan) -> str | None:
-    """Why the built batch may not be published or merged, judged on the
-    batch as a whole with master's guard: every commit since its base must
-    be a member's merge or the one generated commit, the generated commit
-    touches nothing frozen, and a member merge that changes frozen paths
-    still carries the exception label (read again now: it may have been
-    removed since `build`). A member whose head the batch already
-    contained has no merge of its own: its changes entered under the
-    containing member's merge, judged with that member's labels."""
+def _batch_shape_refusal(plan: Plan) -> str | None:
+    """Why the built batch may not be published or merged: what it holds
+    must be what was reviewed. Every commit since its base must be a
+    member's merge or the one generated commit, and every member must be in
+    it. A member whose head the batch already contained has no merge of its
+    own: its changes entered under the containing member's merge."""
     if not _is_ancestor(plan.base_sha, plan.head):
         return (f"{plan.branch}'s head {plan.head[:12]} does not descend from its base "
                 f"{plan.base_sha[:12]}; rebuild it")
-    freeze = _freeze_module(plan.base_sha, plan.merged, plan.head)
-    members = {m.sha: m for m in plan.merged if m.number not in plan.contained}
+    members = {m.sha for m in plan.merged if m.number not in plan.contained}
     seen: set[str] = set()
     for commit in _out("rev-list", "--first-parent", "--reverse",
                        f"{plan.base_sha}..{plan.head}").split():
         parents = _out("rev-list", "--parents", "-n", "1", commit).split()[1:]
         if len(parents) == 2 and parents[1] in members:
-            m = members[parents[1]]
-            seen.add(m.sha)
-            first = _frozen_refusal(freeze, commit, (freeze.EXCEPTION_LABEL,))
-            if first:   # unreadable
-                return f"#{m.number}'s merge {commit[:12]}: {first}"
-            if _frozen_refusal(freeze, commit, ()):
-                frozen = _frozen_refusal(freeze, commit, _labels_now(m.number))
-                if frozen:
-                    return (f"#{m.number} no longer carries the {freeze.EXCEPTION_LABEL} label its "
-                            f"Python change was admitted with: {frozen}; rebuild without it, or "
-                            "restore the label if the maintainer's exception stands")
+            seen.add(parents[1])
             continue
         subject = _out("log", "-1", "--format=%s", commit)
         # The commit `build` made and recorded, whatever another one calls itself.
         if len(parents) == 1 and commit == plan.generated_commit:
-            frozen = _frozen_refusal(freeze, commit, ())
-            if frozen:
-                return f"the generated commit {commit[:12]} changes the frozen package: {frozen}"
             continue
         return (f"commit {commit[:12]} ({subject!r}) on {plan.branch} is neither a member merge "
                 "nor the one generated commit; nothing is fixed inside a batch, so rebuild it")
@@ -2307,21 +1983,6 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
                and not (m.number in plan.contained and _is_ancestor(m.sha, plan.head))]
     if missing:
         return f"the batch lacks the merges of {', '.join(missing)}; rebuild it"
-    for m in plan.merged:
-        if _own_frozen_refusal(freeze, plan.base_sha, m, (freeze.EXCEPTION_LABEL,)):
-            return f"#{m.number}'s change could not be read for the Python freeze check; rebuild it"
-        if _own_frozen_refusal(freeze, plan.base_sha, m, ()):
-            frozen = _own_frozen_refusal(freeze, plan.base_sha, m, _labels_now(m.number))
-            if frozen:
-                return (f"#{m.number}'s own change touches the frozen package without the "
-                        f"{freeze.EXCEPTION_LABEL} label: {frozen}; rebuild without it, or "
-                        "restore the label if the maintainer's exception stands")
-    for number in plan.carried:
-        if freeze.EXCEPTION_LABEL not in _labels_now(number):
-            return (f"#{number}'s change to the frozen package is in this batch through a stacked "
-                    f"pull request, and #{number} no longer carries the {freeze.EXCEPTION_LABEL} "
-                    "label it was admitted with; rebuild without the stack, or restore the label "
-                    "if the maintainer's exception stands")
     return None
 
 
@@ -2329,21 +1990,10 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     return git("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
 
 
-# The one frozen-package file a release cut changed (the packaged compose
-# copy): the only package path a cut may change, label or no label. Read only
-# for a base that still carries the freeze; master has deleted the package.
-CUT_FROZEN_FILES = frozenset({"pseudolife_memory/compose/docker-compose.yml"})
-# The open pull requests build lists to find any a member's head carries; a
-# listing that reaches this many may be cut off, so build refuses.
+# The open pull requests read in one listing (every open batch, or any a
+# member's head carries); one that reaches this many may be cut off, and is
+# refused where a missing row matters.
 OPEN_PR_LIMIT = 500
-
-
-def _own_frozen_paths(freeze, base_sha: str, sha: str) -> list[str] | None:
-    """The frozen paths a pull request's own change against master touches
-    (from its merge base); None when it cannot be read."""
-    common = git("merge-base", base_sha, sha, check=False)
-    paths = freeze.changed_paths(Path.cwd(), common.stdout.strip(), sha) if common.returncode == 0 else None
-    return None if paths is None else freeze.frozen_paths(paths)
 
 
 def _has_commit(sha: str) -> bool:
@@ -2351,184 +2001,46 @@ def _has_commit(sha: str) -> bool:
 
 
 def _open_rows() -> list[dict]:
-    """Every open pull request, whatever its base: one a member's head
-    carries is judged on its own change. Fails closed on a failed or
-    possibly cut-off listing, since a missing row is a parent unjudged."""
+    """Every open pull request, whatever its base, for `build --expect` to
+    find any a member's head carries. Fails closed on a failed or possibly
+    cut-off listing, since a missing row is a pull request carried unseen."""
     try:
         text = gh("pr", "list", "--state", "open", "--limit", str(OPEN_PR_LIMIT), "--json",
-                  "number,headRefOid,labels")
+                  "number,headRefOid")
     except Refusal as error:
-        raise Refusal(f"build lists every open pull request, to judge any a member's head carries "
-                      f"for the Python freeze, and that listing failed: {error}; rerun once "
+        raise Refusal("build --expect lists every open pull request, to find any a member's head "
+                      f"carries, and that listing failed: {error}; rerun once "
                       "`gh pr list --state open` works (`gh auth status`, the network)") from None
     rows = json.loads(text or "[]")
     if len(rows) >= OPEN_PR_LIMIT:
         raise Refusal(f"the listing of open pull requests reached its limit of {OPEN_PR_LIMIT}, so an "
-                      "open pull request a member's head carries could be missing from it and go "
-                      "unjudged by the Python freeze; raise OPEN_PR_LIMIT in ops/integrate.py and rebuild")
+                      "open pull request a member's head carries could be missing from it; raise "
+                      "OPEN_PR_LIMIT in ops/integrate.py and rebuild")
     return rows
 
 
 def _fetch_listed(members: list[Member]) -> None:
-    """Fetch each listed head not yet local, so the freeze can read it."""
+    """Fetch each listed head not yet local, so it can be judged."""
     for m in members:
         if not _has_commit(m.sha):
             git("fetch", "-q", REMOTE, f"pull/{m.number}/head", check=False)
 
 
-class _Prepass:
-    """What the freeze decided before anything merges, for every listed
-    member and every open pull request a member's head carries:
-    ``refused`` (sha -> (number, reason, keep the label)) and ``exceptions``
-    (sha -> (number, frozen paths)) for the labelled changes to the package."""
-
-    def __init__(self):
-        self.refused: dict[str, tuple[int, str, bool]] = {}
-        self.exceptions: dict[str, tuple[int, set[str]]] = {}
-
-
-def _freeze_prepass(plan: Plan, freeze, members: list[Member]) -> _Prepass:
-    """Each pull request is judged on its own change, whichever merge carries
-    it. A member's head can carry open pull requests that are not listed
-    (no batch label, or not ready): those are found among the open pull
-    requests whose head is in a member's history, and judged the same way."""
-    result = _Prepass()
-    listed = {m.number for m in members}
-    _fetch_listed(members)
-    # A listed head that cannot be had (it moved after listing) is left to
-    # _merge_members, which drops it as moved; nothing of it can merge.
-    present = [m for m in members if _has_commit(m.sha)]
-    judged: list[tuple[Member, bool]] = [(m, True) for m in present]
-    history: set[str] = set()
-    for m in present:
-        history.update(_out("rev-list", m.sha, f"^{plan.base_sha}").split())
-    heads = {m.sha for m in present}
-    for row in _open_rows():
-        head = row.get("headRefOid") or ""
-        # Whatever its base: a parent stacked on another branch is carried
-        # all the same. A head a member has is judged as that member.
-        if row.get("number") in listed or head not in history or head in heads:
-            continue
-        labels = tuple(label.get("name", "") for label in row.get("labels") or [] if isinstance(label, dict))
-        judged.append((Member(number=row["number"], title="", sha=head, url="", review="", checks="",
-                              labels=labels), False))
-    own: dict[str, list[str]] = {}
-    for m, is_member in judged:
-        paths = _own_frozen_paths(freeze, plan.base_sha, m.sha)
-        if paths is None:
-            # The checkout's fault or the branch's, not the change's: no
-            # comment, no label removed, and nothing is built.
-            raise Refusal(f"#{m.number}'s change against {BASE} could not be read for the Python "
-                          f"freeze check (git merge-base or diff of {m.sha[:12]} failed): the batch "
-                          "checkout is shallow or missing objects (fetch with full history), or the "
-                          f"branch has no history in common with {BASE} (remove `{plan.label}` from "
-                          f"#{m.number} until it does); no label was changed")
-        own[m.sha] = paths
-        beyond = sorted(set(paths) - CUT_FROZEN_FILES)
-        if paths and beyond and _is_release_cut(plan.base_sha, m):
-            result.refused[m.sha] = (m.number, (
-                f"it is a release cut, and its change against {BASE} also changes "
-                f"{', '.join(beyond)} inside the frozen Python package, where a cut may change only "
-                f"{', '.join(sorted(CUT_FROZEN_FILES))} (the version cut), label or no label: move "
-                f"that change to its own pull request, then re-apply `{plan.label}`"), False)
-        elif paths and freeze.EXCEPTION_LABEL in m.labels:
-            result.exceptions[m.sha] = (m.number, set(paths))
-    for m, is_member in judged:
-        paths = own[m.sha]
-        if not paths or freeze.EXCEPTION_LABEL in m.labels or m.sha in result.refused:
-            continue
-        # A stacked child whose frozen files are exactly a labelled
-        # parent's (nothing frozen changes from that parent's head to its
-        # own) waits for that parent, keeping its label, rather than being
-        # told to rewrite in Rust a change it did not make. One that edits
-        # them further has a Python change of its own, refused below.
-        parents = [number for sha, (number, _) in result.exceptions.items()
-                   if sha != m.sha and _is_ancestor(sha, m.sha) and _frozen_between(freeze, sha, m.sha) == []]
-        if parents:
-            names = ", ".join(f"#{number}" for number in parents)
-            result.refused[m.sha] = (m.number, (
-                f"its own change against {BASE} holds {names}'s labelled change to the frozen "
-                f"Python package, since it is stacked on {names}; it joins once {names} has "
-                f"landed, or carries `{freeze.EXCEPTION_LABEL}` itself if the maintainer rules "
-                "the exception covers it"), True)
-            continue
-        reason = freeze.refusal(paths)
-        if is_member and set(paths) <= CUT_FROZEN_FILES and _is_release_cut(plan.base_sha, m):
-            # Not "do it in Rust": a cut may still edit the packaged compose
-            # copy, under an exception only the maintainer grants, per cut.
-            reason += (f" This is a release cut, which may still edit that version file under an "
-                       f"exception only the maintainer grants: once the maintainer has ruled it for "
-                       f"this cut, it carries `{freeze.EXCEPTION_LABEL}` (applied by the maintainer, "
-                       f"or by the conductor after that ruling), then re-apply `{plan.label}`")
-        result.refused[m.sha] = (m.number, reason, False)
-    return result
-
-
-def _frozen_between(freeze, a: str, b: str) -> list[str] | None:
-    """The frozen paths that differ between two commits; None when unread."""
-    paths = freeze.changed_paths(Path.cwd(), a, b)
-    return None if paths is None else freeze.frozen_paths(paths)
-
-
-def _own_frozen_refusal(freeze, base_sha: str, m: Member, labels) -> str | None:
-    """Why a member's own change against master (from its merge base) may
-    not land: it touches the frozen package without the exception label.
-    Judged per pull request, whichever merge carries the change: a stacked
-    child merged first carries its parent's change, and the parent still
-    needs its own label."""
-    common = git("merge-base", base_sha, m.sha, check=False)
-    paths = (freeze.changed_paths(Path.cwd(), common.stdout.strip(), m.sha)
-             if common.returncode == 0 else None)
-    if paths is None:
-        return "its change could not be read for the Python freeze check; rebuild once git can read it"
-    refused = freeze.frozen_paths(paths)
-    if refused and freeze.EXCEPTION_LABEL not in labels:
-        return freeze.refusal(refused)
-    return None
-
-
-def _carried(refused: dict, m: Member) -> list[int]:
-    """The refused pull requests ``m``'s head carries. A waiting entry (keep)
-    only waits on a labelled parent, and its frozen files are that parent's:
-    carrying it carries nothing unruled."""
-    return [number for sha, (number, _, keep) in refused.items()
-            if not keep and sha != m.sha and _is_ancestor(sha, m.sha)]
-
-
-def _carried_reason(freeze, carried: list[int]) -> str:
-    names = ", ".join(f"#{number}" for number in carried)
-    return (f"its head carries {names}'s change to the frozen Python package, which "
-            f"{names} is not labelled `{freeze.EXCEPTION_LABEL}` for; it joins once "
-            f"{names} lands, leaves the stack, or the maintainer rules {names}'s change "
-            "an exception")
-
-
-def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
-                stack: StackParent | None = None) -> list[str]:
+def _once_ready(base_sha: str, m: Member, stack: StackParent | None = None) -> list[str]:
     """What would still refuse a member that sits this batch out as not
     ready, once it is: the checks `_merge_members` runs only after
     readiness, judged against master alone. Without this, a pending replay
-    hides a budget or freeze refusal until the replay has finished."""
+    hides a budget refusal until the replay has finished."""
     if not _has_commit(m.sha):
         return [f"its listed head {m.sha[:12]} is not in this checkout (it moved after listing), "
                 "so it was not judged further; rebuild to judge it"]
     reasons: list[str] = []
-    # The freeze's own verdict, as `_merge_members` would give it; the merge
-    # check below would only repeat it, and for a child waiting on a
-    # labelled parent would contradict it.
-    judged = False
-    if m.sha in prepass.refused:
-        reasons.append(prepass.refused[m.sha][1])
-        judged = True
-    if carried := _carried(prepass.refused, m):
-        reasons.append(_carried_reason(freeze, carried))
-        judged = True
     if _is_release_cut(base_sha, m):
         unfolded = _unfolded_reason(base_sha, m, stack)
         if unfolded:
             reasons.append(unfolded)
     try:
-        _budget_member_evidence(base_sha, m)
+        _refuse_unreviewed_lanes(base_sha, m)
     except (ValueError, TypeError, KeyError, Refusal) as error:
         reasons.append(f"CI budget metadata refused: {error}")
     try:
@@ -2546,21 +2058,16 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
             reasons.append(f"its merge onto {BASE} conflicts in {', '.join(files) or 'files git did not name'}")
     elif merged.returncode != 0 or not lines:
         reasons.append(f"its merge onto {BASE} could not be computed ({merged.stderr.strip() or 'no tree'})")
-    elif not judged:
-        frozen = _frozen_between(freeze, base_sha, lines[0])
-        if frozen is None:
-            reasons.append(f"its merge onto {BASE} could not be read for the Python freeze check")
-        elif frozen and freeze.EXCEPTION_LABEL not in m.labels:
-            reasons.append(freeze.refusal(frozen))
     return list(dict.fromkeys(reasons))
 
 
-def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass,
+def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]],
                        stack: StackParent | None = None) -> None:
     """Report only: it never refuses, so a build it follows stands as built."""
+    _fetch_listed([m for m, _ in waiting])
     for m, _ in waiting:
         try:
-            later = _once_ready(base_sha, m, freeze, prepass, stack)
+            later = _once_ready(base_sha, m, stack)
         except Refusal as error:
             later = [f"it could not be judged further ({error})"]
         print(f"  #{m.number}, once ready: " + ("nothing else refuses it" if not later else
@@ -2736,15 +2243,7 @@ def _admit(plan: Plan, m: Member) -> None:
     plan.merged.append(m)
 
 
-def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Prepass | None = None) -> None:
-    freeze = freeze or _freeze_module(plan.base_sha, members)
-    # Every pull request's own change is judged before anything merges
-    # (_freeze_prepass, over the whole listing when _merge_batch gives it),
-    # so a member whose head carries a refused one (a stacked child over a
-    # parent still waiting on its CI, or not listed at all) is left out too,
-    # whichever order they were labelled in.
-    prepass = prepass or _freeze_prepass(plan, freeze, members)
-    own = prepass.refused
+def _merge_members(plan: Plan, members: list[Member]) -> None:
     for m in members:
         reason = _not_ready(m)
         if reason:
@@ -2756,24 +2255,13 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 m, f"head moved from {m.sha[:12]} to {head[:12]} after listing; "
                    "rebuild to include it", comment=False))
             continue
-        if m.sha in own:
-            _, reason, keep = own[m.sha]
-            plan.dropped.append(Dropped(m, reason, comment=not keep))
-            print(f"  {'left out' if keep else 'dropped'} #{m.number}: {reason}")
-            continue
-        carried = _carried(own, m)
-        if carried:
-            reason = _carried_reason(freeze, carried)
-            plan.dropped.append(Dropped(m, reason, comment=False))
-            print(f"  left out #{m.number}: {reason}")
-            continue
         reason = _hygiene_verdict(plan, m)
         if reason:
             plan.dropped.append(Dropped(m, reason, comment=False))
             print(f"  left out #{m.number}: {reason}")
             continue
         try:
-            _budget_member_evidence(plan.base_sha, m)
+            _refuse_unreviewed_lanes(plan.base_sha, m)
         except (ValueError, TypeError, KeyError) as error:
             reason = f"CI budget metadata refused: {error}"
             plan.dropped.append(Dropped(m, reason))
@@ -2798,8 +2286,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             print(f"  merged #{m.number} {m.sha[:12]} {m.title} (already contained)")
             continue
         if proc.returncode == 0:
-            if _undo_merge_if_frozen(plan, m, freeze):
-                continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
@@ -2809,8 +2295,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             continue
         conflicted = _out("diff", "--name-only", "--diff-filter=U").splitlines()
         if _merge_budget_conflict(plan.base_sha, conflicted):
-            if _undo_merge_if_frozen(plan, m, freeze):
-                continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
@@ -2874,39 +2358,36 @@ def _regenerate_metadata(plan: Plan) -> None:
     print(f"  regenerated CI metadata in {plan.generated_commit[:12]}")
 
 
-def _record_carried(plan: Plan, prepass: _Prepass | None) -> None:
-    """The labelled exceptions in the batch head that did not merge themselves."""
-    if prepass is None:
-        return
-    merged = {m.number for m in plan.merged}
-    head = _out("rev-parse", "HEAD")
-    plan.carried = sorted({number for sha, (number, _) in prepass.exceptions.items()
-                           if number not in merged and _is_ancestor(sha, head)})
+def _refuse_unrelated(plan: Plan, members: list[Member]) -> None:
+    """Refuse the build when a member's change cannot be told from the base:
+    the checkout's fault or the branch's, not the change's, so no label is
+    removed and nothing is posted. A listed head that cannot be had (it moved
+    after listing) is left to _merge_members, which leaves it out as moved."""
+    _fetch_listed(members)
+    for m in members:
+        if _has_commit(m.sha) and git("merge-base", plan.base_sha, m.sha, check=False).returncode != 0:
+            raise Refusal(f"#{m.number} has no history in common with {BASE} in this checkout (git merge-base "
+                          f"of {m.sha[:12]} failed): the batch checkout is shallow or missing objects (fetch "
+                          f"with full history), or the branch really is unrelated (remove `{plan.label}` from "
+                          f"#{m.number} until it is not); no label was changed")
 
 
-def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
+def _merge_batch(plan: Plan, members: list[Member]) -> None:
     """Merge the members, then refresh the derived CI metadata on the head
     (see `_regenerate_metadata`). Nothing else is added inside a batch."""
-    # The freeze judges the whole listing (and the open pull requests it
-    # carries) before the cut search narrows it to one member.
     try:
         _harness_recipe(plan.base_sha)
     except Refusal as error:
         print(f"warning: base {plan.base_sha[:12]} has unreadable harness coverage: {error}; "
               "members may repair it, but the completed head must read cleanly", file=sys.stderr)
     _hygiene()   # loaded before the first merge, if build has not loaded it
-    _fetch_listed(members)       # the first landing reads the guard the members carry
-    freeze = _freeze_module(plan.base_sha, members)
-    prepass = _freeze_prepass(plan, freeze, members)
-    judged = (freeze, prepass)
-    members = _release_cut_alone(plan, members, prepass.refused)
-    _merge_members(plan, members, freeze, prepass)
+    _refuse_unrelated(plan, members)
+    members = _release_cut_alone(plan, members)
+    _merge_members(plan, members)
     _harness_recipe(_out("rev-parse", "HEAD"))
-    _record_carried(plan, prepass)
     _refuse_a_cut_beside_others(plan)
     if plan.merged:
         _regenerate_metadata(plan)
-    return judged
 
 
 def _refuse_a_cut_beside_others(plan: Plan) -> None:
@@ -4857,8 +4338,8 @@ def _open_stack_parent(open_prs: list[tuple[int, str, str, str]], master: str) -
     if not _is_ancestor(master, head):
         raise Refusal(f"#{number} does not contain current {REMOTE}/{BASE}; wait for it to merge "
                       "and build from the new master")
-    if frozen := _batch_freeze_refusal(plan):
-        raise Refusal(f"parent batch #{number}: {frozen}")
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(f"parent batch #{number}: {stray}")
     return plan
 
 
@@ -5022,17 +4503,7 @@ def build(args: argparse.Namespace) -> int:
         for m, reason in waiting:
             print(f"  #{m.number} {reason}")
         if waiting:
-            # Report only: what cannot be judged is said, and this still
-            # returns 0 as it did before the report existed.
-            try:
-                _fetch_listed(members)
-                freeze = _freeze_module(base_sha, members)
-                stub = Plan(branch=f"{PREFIX}{args.date}-batch-0", base_sha=base_sha, label=args.label)
-                prepass = _freeze_prepass(stub, freeze, members)
-            except Refusal as error:
-                print(f"  (what would refuse them once ready could not be judged: {error})")
-            else:
-                _report_once_ready(base_sha, waiting, freeze, prepass, stack)
+            _report_once_ready(base_sha, waiting, stack)
         return 0
     n = max(_used_numbers(args.date, stacked=bool(parent)), default=0) + 1
     prefix = STACKED_PREFIX if parent else PREFIX
@@ -5045,9 +4516,8 @@ def build(args: argparse.Namespace) -> int:
     else:
         git("switch", "-q", "-c", plan.branch, base_sha)
     done = False
-    judged = None
     try:
-        judged = _merge_batch(plan, members)
+        _merge_batch(plan, members)
         if args.expect is not None:
             # Before anything is saved, commented or checked: the finally
             # below removes the branch this run made.
@@ -5080,8 +4550,8 @@ def build(args: argparse.Namespace) -> int:
 
     for d in plan.dropped:
         print(f"  left out #{d.member.number}: {d.reason}")
-    if waiting and judged:
-        _report_once_ready(base_sha, waiting, *judged, stack)
+    if waiting:
+        _report_once_ready(base_sha, waiting, stack)
     if len(plan.merged) < MIN_MEMBERS:
         merged = ", ".join(f"#{m.number}" for m in plan.merged) or "none"
         print(f"{merged} merged cleanly; no batch built.")
@@ -5639,17 +5109,9 @@ def _refuse_red_members(plan: Plan) -> None:
     A moved head with required snapshot evidence needs a fresh build."""
     for m in plan.merged:
         if m.snapshot_required is None and _has_snapshot_selector(plan.base_sha):
-            if _base_has_snapshot_admission(plan.base_sha):
-                raise Refusal("the plan lacks the base builder's snapshot admission; rebuild the batch")
+            raise Refusal(f"the plan holds no snapshot admission for #{m.number}; rebuild the batch")
         view = json.loads(gh("pr", "view", str(m.number), "--json",
                              "headRefOid,statusCheckRollup"))
-        if m.snapshot_required is None and _has_snapshot_selector(plan.base_sha):
-            # The batch can carry the first admission-aware opener while
-            # its master's builder still writes plans without these fields.
-            m.snapshot_required, why = _snapshot_requirement(m, plan.base_sha,
-                                                             view.get("statusCheckRollup"))
-            if m.snapshot_required is None:
-                raise Refusal(f"#{m.number}: {why}; nothing was opened, fix the cause and retry open")
         if view["headRefOid"] != m.sha:
             if plan.stacked_source:
                 raise Refusal(f"#{m.number}'s head moved since the stacked rebuild; build and gate normally")
@@ -5767,9 +5229,8 @@ def open_(args: argparse.Namespace) -> int:
     if head != plan.head:
         raise Refusal(f"{branch} moved from {plan.head[:12]} to {head[:12]} after "
                       "build; nothing is fixed inside a batch, so rebuild it")
-    frozen = _batch_freeze_refusal(plan)
-    if frozen:
-        raise Refusal(frozen)
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(stray)
     open_prs = _open_batches()
     others = [(n, name) for n, name, _, _ in open_prs if name != plan.branch]
     if others:
@@ -6147,9 +5608,8 @@ def _merge_checked(plan: Plan, view: dict, report: list[str] | None, reread: boo
     n = plan.pr
     if reread:
         report = _refuse_unmergeable(plan, view)
-    frozen = _batch_freeze_refusal(plan)
-    if frozen:
-        raise Refusal(frozen)
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(stray)
     # Every alert dismissed as used in tests, by `merge` or by hand, must
     # still be test code at the batch head (issue #2201).
     _refuse_outlived_test_dismissals(
@@ -6203,9 +5663,8 @@ def merge(args: argparse.Namespace) -> int:
         except CodeScanningRed as red:
             # Only code scanning's result stands between the batch and its
             # merge: dismiss its alerts when every one is test code.
-            frozen = _batch_freeze_refusal(plan)
-            if frozen:
-                raise Refusal(frozen) from None
+            if stray := _batch_shape_refusal(plan):
+                raise Refusal(stray) from None
             print(f"{red}; judging its open alerts")
             view, dismissed = _dismiss_test_alerts(plan)
             report, reread = None, True
@@ -6529,9 +5988,7 @@ def status(args: argparse.Namespace) -> int:
         clean, files = _merge_tree(base_sha, head)
         merge = "merges cleanly" if clean else f"conflicts with master in {', '.join(files)}"
         draft = " draft," if m.draft else ""
-        shown = (f" (report-only red, not counted: {', '.join(m.report_only_red)})"
-                 if m.report_only_red else "")
-        print(f"#{m.number} {m.sha[:12]}{moved}:{draft} {merge}; CI {m.checks}{shown}; "
+        print(f"#{m.number} {m.sha[:12]}{moved}:{draft} {merge}; CI {m.checks}; "
               f"review {m.review}; labelled {m.labeled_at or 'at an unknown time'} "
               f"- {m.title}")
         print(f"  {m.rust_jobs}; snapshot {m.snapshot}")
