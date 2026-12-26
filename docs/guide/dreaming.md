@@ -1676,7 +1676,7 @@ While first opinions wait, these second opinions take at most half of each
 batch.
 
 **The junk judge** (`junk_judge_mode`). `auto` deletes only under an
-evidence bar. Like the merge and store-curation judges, it reads only a
+evidence bar, and it leaves an entity with an alias alone. Like the merge and store-curation judges, it reads only a
 reply that is wholly JSON
 ([below](#judge-replies-must-be-wholly-json)).
 
@@ -1710,7 +1710,7 @@ Two mechanical additions stop the queues refilling:
 - **Analyzer duplicates.** Ordinary sweeps file a bounded slice of the
   Console's analyzer duplicate findings into the merge and link queues
   (`analyzer_file_duplicates`, on by default); a deep apply still performs
-  its full pass. Settling an analyzer link also closes its duplicate
+  its full pass, without the `same-words` pairs it leaves for a later apply. Settling an analyzer link also closes its duplicate
   finding, with bounded reconciliation for earlier terminal decisions.
   `judges_enabled=false` also stops this ordinary-sweep filing and
   reconciliation; explicit deep apply retains its separate switches.
@@ -1993,8 +1993,13 @@ queue with the reason `same-words`, unless a merge veto refuses the pair (two
 different versions, for example): those just stay two entities. The merge judge
 does not accept a `same-words` row on its own. A pair that was already queued
 for another reason (`write-dedup`, for example) keeps that reason, and in
-`judge_mode: auto` two judges can accept it like any other. A pair that was dismissed or
-rejected is never merged this way. A merge deletes one of the two entities;
+`judge_mode: auto` two judges can accept it like any other. An apply never merges a pair
+that was dismissed or rejected, and while two spellings of a name are told apart,
+it merges no spelling of that name. The merge judge does not look at the other
+spellings: in `judge_mode: auto` it can still accept a pair of them that was
+queued for another reason. An apply files at most 20 new `same-words` pairs
+per set of words; the rest follow in later applies, or sooner from the sweep's
+own bounded slice of analyzer duplicates. A merge deletes one of the two entities;
 only a backup brings it back.
 
 **What is deleted without a verdict.** An apply deletes an entity with a

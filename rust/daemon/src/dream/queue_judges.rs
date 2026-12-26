@@ -738,6 +738,13 @@ async fn junk_tick(
                     && v.confidence >= cfg.junk_delete_min_confidence
                     && under_bar
                 {
+                    if let Some(entity) = vi(p, "entity_id")
+                        && crate::storage::graph::has_alias(c, entity)
+                            .await
+                            .map_err(internal)?
+                    {
+                        return Ok((true, false));
+                    }
                     if snap.is_none() {
                         *snap = Some(
                             super::deep::write_graph_snapshot_body(
