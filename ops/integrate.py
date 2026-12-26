@@ -4703,7 +4703,12 @@ def _after_drop_merge(plan: Plan, view: dict, *,
         if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
             continue
         unexpanded = _after_drop_unexpanded(check, new)
-        if unexpanded is not None and not _unfinished(unexpanded):
+        # Only once every run of its workflow here has finished: until then
+        # another run of it (a manual one) could hold the skip while the
+        # batch's own has yet to report the leg.
+        own = [r for r in runs if r.get("name") == check.get("workflowName")]
+        if (unexpanded is not None and own
+                and all((r.get("status") or "").upper() == "COMPLETED" for r in own)):
             refusal = _after_drop_skipped(dict(unexpanded, name=name), new, plan)
             if refusal:
                 raise Refusal(refusal)

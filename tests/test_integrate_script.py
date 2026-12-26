@@ -9270,10 +9270,39 @@ def test_after_drop_refuses_a_matrix_leg_nothing_stands_for(world, capsys, gate,
     assert _merge_calls(world) == []
 
 
-def test_after_drop_refuses_a_skipped_matrix_leg_in_a_run_with_a_cancelled_job(world, capsys):
-    _halves_after_a_failure(world, capsys, *CI_HALVES[1], _run("scope"), _run("test-lite-macos", "CANCELLED"))
+def _leg_after_a_failure(world, capsys, *checks: dict) -> str:
+    """Only the matrix leg failed on #900's head, so only it is judged; #901's
+    head has its skipped template and `checks`."""
+    _, template, leg = CI_HALVES[1]
+    lanes = [_run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")]
+    return _after_drop_opened(world, capsys, [*lanes, _run(template, "SKIPPED"), *checks],
+                              rollup=[_run("scope"), *lanes, _run(leg, "FAILURE")])
 
-    assert integrate.main(["merge"]) == 2 and _merge_calls(world) == []
+
+def test_after_drop_refuses_a_skipped_matrix_leg_without_a_successful_scope(world, capsys):
+    _leg_after_a_failure(world, capsys)
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "test-lite-windows half 2 did not pass on #900's head and was skipped on #901's head" in err
+    assert "scope job did not succeed (missing)" in err and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("workflow, merges", [("CI", False), ("Rust shim", True)])
+def test_after_drop_waits_for_every_run_of_a_skipped_matrix_legs_workflow(world, capsys, workflow, merges):
+    # Review of 57a0a989e: the skip can be another run's of the same workflow
+    # while the batch's own run has not reported the leg yet. A run of another
+    # workflow cannot report it, so nothing waits for that one.
+    head = _leg_after_a_failure(world, capsys, _run("scope"))
+    world.gh.run_lists[head].append({"status": "IN_PROGRESS", "name": workflow, "databaseId": 2})
+
+    code = integrate.main(["merge"])
+
+    err = capsys.readouterr().err
+    assert code == (0 if merges else 2), err
+    if not merges:
+        assert "test-lite-windows half 2 (not reported here yet" in err and _merge_calls(world) == []
 
 
 def test_after_drop_demands_a_success_of_a_matrix_leg_when_skips_do_not_pass(world, capsys, monkeypatch):
