@@ -14,7 +14,8 @@ import sys
 import pytest
 import yaml
 
-from workflow_pins import parse_requirements, pinned_action, uses_action
+from workflow_pins import (DOWNLOADERS, LOOPBACK, _dialects, parse_requirements, pinned_action, scan,
+                           uses_action, workflow_parts)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +47,7 @@ RUST_CHECKS = (
     "Check formatting", "Check all targets", "Clippy", "Nextest",
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
-    "Nextest without default features",
+    "Nextest without default features", "Check no database test can go quiet",
 )
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
@@ -66,6 +67,8 @@ RUST_CHECK_CONDITIONS = {
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
+    "Check no database test can go quiet":
+        f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} && {COMPILED_NO_DEFAULT} }}}}",
 }
 # The no-default Nextest runs only the tests codex-delivery changes (30
 # November 2026): the board module's unit tests and every tests/board_*.rs
@@ -169,10 +172,11 @@ def test_default_feature_members_counts_implicit_path_members(tmp_path):
     write(tmp_path / "skipped/Cargo.toml", '[package]\nname = "skipped"\n[features]\ndefault = ["z"]\nz = []\n')
     # a's default is empty, so switching it off changes nothing.
     assert default_feature_members(tmp_path) == ["b", "c"]
-    # Today's workspace: the shim, the daemon and the implicit extractor
-    # fixtures crate; only the shim declares a default feature.
+    # Today's workspace: the shim, the daemon, the library they share and the
+    # implicit extractor fixtures crate; only the shim declares a default feature.
     names = sorted(manifest["package"]["name"] for manifest in workspace_manifests())
-    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-stdio"]
+    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-shared",
+                     "pseudolife-stdio"]
     assert default_feature_members() == ["pseudolife-stdio"]
 
 
@@ -789,15 +793,13 @@ def test_shards_cover_both_systems_and_build_once():
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
     # The client's executable, for its database tests (#2504), travels in the
-    # same artifact under the name startup_ci.py part 2 looks for.
+    # same artifact (test_database_tests_lane.py: the step that runs it).
     client = fixture_steps["Build the client library test executable"]
     assert client["if"] == "runner.os == 'Linux'"
     require_command(commands(client["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
-    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
-    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
-    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
-    assert f"rust/target/storage-test/{name}" in fixture_steps[
+    assert "-Destination 'rust/target/storage-test/pseudolife-stdio-lib-test'" in client["run"]
+    assert "rust/target/storage-test/pseudolife-stdio-lib-test" in fixture_steps[
         "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
@@ -853,6 +855,78 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
     check_executable_coverage(jobs)
+
+
+def pinned_downloads():
+    """(workflow, job, step, the command's words) of every download a run:
+    script makes from another host."""
+    found = []
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for script in workflow_parts(path.read_text(encoding="utf-8"))[1]:
+            for dialect in _dialects(script) or ():
+                if dialect == "python":
+                    continue
+                for command in scan(script.text, dialect):
+                    words = [word.text for word in command.words]
+                    if words and words[0].lower() in DOWNLOADERS and any(
+                            "://" in word and not LOOPBACK.match(word) for word in words):
+                        found.append((path.name, script.job, script.step, words))
+    return found
+
+
+def test_every_pinned_download_tries_again():
+    # One 504 from the server of the pinned test runner failed a whole Rust
+    # job before it compiled anything (issue #2563).
+    downloads = pinned_downloads()
+    assert {(name, job) for name, job, _, _ in downloads} == {
+        ("rust.yml", "rust"), ("rust.yml", "stress-build"), ("rust.yml", "stress")}
+    assert len(downloads) == 6  # Windows and Linux in each
+    for name, job, step, words in downloads:
+        options = dict(zip(words, words[1:]))
+        where = f"{name} {job} {step!r}"
+        assert words[0] == "curl" and "--fail" in words, where
+        # Without --retry-all-errors curl gives up at once on a refused
+        # connection; PowerShell's -MaximumRetryCount only covers HTTP errors.
+        assert int(options["--retry"]) >= 3 and "--retry-all-errors" in words, where
+        assert {"--connect-timeout", "--max-time", "--retry-max-time"} <= set(words), where
+
+
+# It rests on a real server and process, and curl's options mean the same on
+# both systems, so Windows' runners are not asked to prove it too.
+@pytest.mark.skipif(sys.platform == "win32", reason="curl's retry options are proved on Linux")
+def test_a_pinned_download_survives_a_short_outage(tmp_path):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    answers = []
+
+    class Outage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            answers.append(self.path)
+            if len(answers) == 1:
+                self.send_error(504)
+            elif len(answers) == 2:
+                self.close_connection = True  # no answer at all
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"archive")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Outage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        words = pinned_downloads()[0][3]
+        words[words.index("--retry-delay") + 1] = "1"  # the test need not wait out the real pauses
+        words[words.index("--output") + 1] = str(tmp_path / "archive")
+        words[-1] = f"http://127.0.0.1:{server.server_port}/archive"
+        result = subprocess.run([*words, "--noproxy", "*"], capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "archive").read_bytes() == b"archive" and len(answers) == 3
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_red_rust_job_reports_every_lint_and_test_failure():
@@ -1328,12 +1402,6 @@ CODE_CHANGES = [
 @pytest.mark.parametrize("files", DOCS_ONLY_CHANGES)
 def test_scope_skips_a_documentation_only_pull_request(monkeypatch, files, event):
     assert run_scope(monkeypatch, event, files) == ["full=true", "rust=false"]
-
-
-@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-def test_legacy_scope_keeps_census_companion_when_docs_plan_is_unavailable(monkeypatch, event):
-    assert run_scope(monkeypatch, event, ["docs/status.md", "rust/producer-census.json"]) == [
-        "full=true", "rust=false"]
 
 
 @pytest.mark.parametrize("event, ref, full", [
@@ -2346,6 +2414,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
         "${{ !cancelled() && (github.event_name == 'schedule' || "
         "(github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) "
         "&& (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') "
+        "&& inputs.selfhosted_runners != '[]' "
         "&& needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' "
         "&& needs.fixtures.result == 'success' }}")
     assert "pull_request" not in lane["if"] and "'push'" not in lane["if"]
@@ -2353,7 +2422,7 @@ def test_selfhosted_lane_never_touches_a_required_check():
     trial = workflow()[True]["workflow_dispatch"]["inputs"]["selfhosted_runners"]
     assert trial["type"] == "string" and trial["required"] is False
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("inputs.selfhosted_runners") == 2
+    assert text.count("inputs.selfhosted_runners") == 3
 
 
 def test_both_lanes_upload_under_distinct_names():

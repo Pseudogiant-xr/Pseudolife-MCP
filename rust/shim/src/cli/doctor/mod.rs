@@ -235,15 +235,19 @@ pub(super) fn run(values: Vec<OsString>) -> Option<ExitCode> {
     ))
 }
 
-/// The environment overrides a registration supplies, and its source label.
-pub(super) type Registration = (Vec<(String, String)>, Option<String>);
+/// The environment overrides a registration supplies, and one line for each
+/// saved login that is for another address than this shell names.
+pub(super) type Registration = (Vec<(String, String)>, Vec<String>);
 
 /// `doctor_cli.registration_credentials(os.environ)` for another command
-/// (`console`): the first usable overrides and source label. This compatibility
-/// caller does not display doctor's per-file findings; an unreadable Claude
-/// registration does not hide an independent usable Codex credential.
+/// (`console`): the first usable overrides. This compatibility caller does not
+/// display doctor's per-file findings; an unreadable Claude registration does
+/// not hide an independent usable Codex credential.
 pub(super) fn registration_credentials() -> Option<Registration> {
-    clients::registration_credentials(&Env::default(), &mut Vec::new()).ok()
+    let mut left_out = Vec::new();
+    clients::registration_credentials(&Env::default(), &mut Vec::new(), &mut left_out)
+        .ok()
+        .map(|(overrides, _)| (overrides, left_out))
 }
 
 /// Python truthiness of a JSON value.
@@ -590,6 +594,50 @@ fn dreams(health: Option<&Map<String, Value>>) -> Value {
     }
 }
 
+/// The step for a Codex plugin copy that is missing or differs from the
+/// daemon's hooks, when its marketplace follows the release tag `pinned`.
+/// Codex's plugin manager would only fetch that release again (#2314). The
+/// clients' update moves the marketplace to the daemon's release; it is told
+/// which, as [`version_recovery`] does, since a plain one follows the newest
+/// and stops once the daemon runs that. Where the marketplace follows that
+/// release already, the update may have nothing to move, so the reinstall is
+/// named too, and where the steps end. Why the copy differs is not guessed
+/// at: a changed file, a daemon built from a checkout and another client's
+/// copy look alike from here. Only the user's own `config.toml` is read; when
+/// another Codex layer sets the marketplace too, the update leaves it and
+/// says so. `None` for any other verdict, whose own detail stands.
+fn pinned_copy_advice(checked: &Value, pinned: &str, daemon_version: &str) -> Option<String> {
+    const REINSTALL: &str =
+        "reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp)";
+    if checked["source"] != "plugin" {
+        return None;
+    }
+    let target = crate::setup::codex::marketplace::release_ref(daemon_version);
+    let tag = target
+        .as_ref()
+        .map_or(String::new(), |_| format!(" --tag {daemon_version}"));
+    let update = format!("run pseudolife-mcp update --clients-only{tag}");
+    let found = match checked["state"].as_str()? {
+        "plugin-managed" => {
+            return Some(format!(
+                "Codex runs the plugin's hooks but its copy is missing, and its marketplace follows release {pinned}; {update}, which installs the copy again; if it is still missing, {REINSTALL}, then inspect /hooks"
+            ));
+        }
+        "behind" => "Codex's plugin scripts are behind the daemon's",
+        "stale" => "Codex's hook definition differs from the daemon's or could not be verified",
+        _ => return None,
+    };
+    Some(if target.as_deref() == Some(pinned) {
+        format!(
+            "{found}, and its marketplace already follows the daemon's release {pinned}; {update}, which checks the copy against that release and fetches it again if it is another; if the copy still differs from the daemon's, {REINSTALL}, then review /hooks. If it differs even then, the copy is that release and nothing in Codex is left to repair"
+        )
+    } else {
+        format!(
+            "{found}, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to the release it installs or says why it leaves them, then review /hooks"
+        )
+    })
+}
+
 /// `daemon_version` and `codex_hooks` from a `status: ok` health answer.
 async fn health_details(
     health: &Map<String, Value>,
@@ -616,8 +664,15 @@ async fn health_details(
                     }
                     None => {
                         let state = checked["state"].as_str().unwrap_or("unknown");
-                        match checked["detail"]
-                            .as_str()
+                        let pinned = crate::setup::codex::marketplace::pinned_release(
+                            &crate::runtime::registrations::codex_home(),
+                        );
+                        let advice = pinned.and_then(|pinned| {
+                            pinned_copy_advice(&checked, &pinned, &daemon_version)
+                        });
+                        match advice
+                            .as_deref()
+                            .or(checked["detail"].as_str())
                             .filter(|detail| !detail.is_empty())
                         {
                             Some(detail) => format!("{state}: {detail}"),
@@ -788,14 +843,16 @@ async fn diagnose(
         env.set(key, value.clone());
     }
     let mut registration_findings = Vec::new();
+    let mut left_out = Vec::new();
     let (overrides, credential_source) =
-        match clients::registration_credentials(&env, &mut registration_findings) {
+        match clients::registration_credentials(&env, &mut registration_findings, &mut left_out) {
             Ok(found) => found,
             Err(error) => {
                 registration_findings.push(error);
                 (Vec::new(), None)
             }
         };
+    let left_out = (!left_out.is_empty()).then(|| left_out.join("; "));
     let registrations_unread = (!registration_findings.is_empty()).then(|| {
         registration_findings
             .iter()
@@ -970,6 +1027,9 @@ async fn diagnose(
             "registrations",
             json!(format!("could not read client registrations: {cause}")),
         );
+    }
+    if let Some(line) = &left_out {
+        put(&mut report, "saved_login", json!(line));
     }
     if let Some(cause) = &connection_problem {
         put(
@@ -1218,10 +1278,14 @@ async fn diagnose(
         && credential_source.is_none()
     {
         put(&mut report, "error", json!("BearerMissing"));
-        let recovery = if let Some(cause) = &registrations_unread {
-            format!("{BEARER_MISSING} Could not read client registrations: {cause}")
-        } else {
-            BEARER_MISSING.to_owned()
+        let recovery = match (&left_out, &registrations_unread) {
+            (Some(line), _) => format!(
+                "The daemon requires bearer authentication (/health reports auth=true) and doctor has no login for it: {line}. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding this daemon's token>, or unset PSEUDOLIFE_MCP_DAEMON_URL to check the daemon of that entry, and retry. If the entry is meant for this daemon, set PSEUDOLIFE_MCP_DAEMON_URL in it."
+            ),
+            (None, Some(cause)) => {
+                format!("{BEARER_MISSING} Could not read client registrations: {cause}")
+            }
+            (None, None) => BEARER_MISSING.to_owned(),
         };
         put(&mut report, "recovery", json!(recovery));
     } else if let Some(health) = present {
@@ -1415,6 +1479,60 @@ mod tests {
             "The shim is pseudolife-mcp 0.25.0 but the daemon is 0.25.1. Run pseudolife-mcp update --clients-only --tag 0.25.1 (the daemon's release as a new shim runtime beside the running one; no session has to close), or update the daemon with pseudolife-mcp update; then start a new session and retry."
         );
         assert!(!text.contains("update_clients.py"), "{text}");
+    }
+
+    #[test]
+    fn a_pinned_copys_advice_fits_its_marketplace_and_leaves_other_verdicts() {
+        let advice = |state: &str, pinned: &str, daemon: &str| {
+            let checked = json!({"state": state, "source": "plugin", "detail": "d"});
+            pinned_copy_advice(&checked, pinned, daemon)
+        };
+        const REINSTALL: &str =
+            "with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp)";
+        for state in ["plugin-managed", "behind", "stale"] {
+            let text = advice(state, "v0.31.0", "0.32.0").unwrap();
+            assert!(text.contains("follows release v0.31.0"), "{text}");
+            assert!(
+                text.contains("; run pseudolife-mcp update --clients-only --tag 0.32.0, which"),
+                "{text}"
+            );
+            // A version no release carries (none read, a build suffix) is no tag.
+            for daemon in ["unknown", "0.32.0+local"] {
+                let text = advice(state, "v0.31.0", daemon).unwrap();
+                assert!(
+                    text.contains("; run pseudolife-mcp update --clients-only, which"),
+                    "{text}"
+                );
+            }
+            // The marketplace is at the daemon's release already: the update
+            // moves nothing, so the reinstall is named too.
+            let text = advice(state, "v0.32.0", "0.32.0").unwrap();
+            assert!(!text.contains("moves the marketplace"), "{text}");
+            assert!(text.contains(REINSTALL), "{text}");
+        }
+        for state in ["behind", "stale"] {
+            // The copy can be that release and differ all the same, from a
+            // daemon built from a checkout: the steps have an end.
+            let text = advice(state, "v0.32.0", "0.32.0").unwrap();
+            assert!(
+                text.ends_with(
+                    "then review /hooks. If it differs even then, the copy is that release and nothing in Codex is left to repair"
+                ),
+                "{text}"
+            );
+            // Hooks the user installed by hand follow no marketplace.
+            let manual = json!({"state": state, "source": "manual", "detail": "d"});
+            assert_eq!(pinned_copy_advice(&manual, "v0.31.0", "0.32.0"), None);
+        }
+        for state in [
+            "current",
+            "needs-approval",
+            "unknown",
+            "failed",
+            "not-configured",
+        ] {
+            assert_eq!(advice(state, "v0.31.0", "0.32.0"), None, "{state}");
+        }
     }
 
     #[test]

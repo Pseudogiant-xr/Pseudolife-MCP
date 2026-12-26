@@ -36,21 +36,15 @@ mod host_tests;
 #[cfg(test)]
 mod recovery_db_tests;
 #[cfg(test)]
+mod roster_db_tests;
+#[cfg(test)]
 mod succession_db_tests;
 #[cfg(test)]
 mod t3_db_tests;
 
-// The shim's byte-exact credential-shape guard and its pinned CPython 3.11
-// Unicode tables, compiled into this crate from the same source files.
-#[path = "../../../shim/src/cli/lease/operator/secrets.rs"]
-mod secrets;
-#[path = "../../../shim/src/board/unicode14.rs"]
-#[allow(dead_code)]
-mod unicode14;
-// The shim's exact file-claim names (`repository_claims.file_claim_name`).
-#[path = "../../../shim/src/board/claim_name.rs"]
-#[allow(dead_code)]
-mod claim_name;
+// The credential-shape guard, CPython 3.11's Unicode tables and the file-claim
+// names (`repository_claims.file_claim_name`) are the client's too.
+use pseudolife_shared::{claim_name, secrets, unicode14};
 
 use crate::auth::PrincipalStore;
 use crate::config::CoordinationConfig;

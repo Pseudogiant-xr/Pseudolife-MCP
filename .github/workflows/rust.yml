@@ -27,7 +27,7 @@ on:
       # its runner is online but the watcher keeps it out of the variable, so
       # nightlies never route to it until one dispatched run has passed there.
       selfhosted_runners:
-        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS'
+        description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS; [] starts none, empty takes that variable'
         type: string
         required: false
       # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
@@ -91,11 +91,7 @@ jobs:
     # 2026-10-16 a CLAUDE.md-only PR
     # (#782) queued the whole ~33-job matrix behind the account's 20-job cap.
     # No hosted step here reads docs outside rust/, and the W2-D docs seed
-    # runs locally, not in CI. The producer census does scan docs, so
-    # ops/integrate.py build commits a regenerated rust/producer-census.json
-    # to a batch that changes them. The regenerated census beside docs
-    # counts as docs-only on a pull request or merge group. A direct
-    # docs-only push reports currency in the Scope job summary.
+    # runs locally, not in CI.
     #
     # Master pushes (2026-10-24): a batch merges with a merge commit whose
     # tree is its head's (ops/integrate.py merge refuses otherwise), so
@@ -346,8 +342,6 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python rust/producer_census.py --ci-check
           exit $LASTEXITCODE
       - name: ported-row-ci-inventory
         working-directory: .
@@ -425,20 +419,25 @@ jobs:
           # by their timeout on 2026-10-15; whether rust-cache's save also
           # runs after a timeout cancellation is not yet observed here.
           cache-on-failure: true
+      # The download tries again after a server error, a refused connection or
+      # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
+      # still decides what is installed. The stress jobs run this same script.
       - name: Install pinned nextest in the runner temporary directory
         id: install_nextest
         shell: pwsh
-        run: |
+        run: &install_nextest |
           $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
           New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
           if ($IsWindows) {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 300 --connect-timeout 30 --max-time 120 --output $nextestArchive 'https://get.nexte.st/0.9.146/windows'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
             Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
           } else {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 300 --connect-timeout 30 --max-time 120 --output $nextestArchive 'https://get.nexte.st/0.9.146/linux'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
             tar -xzf $nextestArchive -C $nextestRoot
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -468,7 +467,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
       - name: Clippy
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
         run: cargo clippy --locked --all-targets -j 4 -- -D warnings
@@ -485,7 +484,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_harness.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
       - name: Provision the pinned PDFium library for the PDF tests
         id: pdfium
         # It builds only pseudolife-daemon, so a default-feature compile
@@ -622,7 +621,7 @@ jobs:
       - name: Check no test-only file is compiled into non-test code
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
@@ -638,6 +637,21 @@ jobs:
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
+      # A database test is #[ignore], so one that no script runs would never
+      # run and nobody would see it (#2557). This asks every program both
+      # Nextest steps built for its ignored tests: each must be run by a
+      # script of CI's or be listed with its reason
+      # (rust/daemon/harness/ignored_tests.py). The same file searches the
+      # Rust sources for test database names.
+      - name: Check no database test can go quiet
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.check_no_default.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PL_LIST_IGNORED_TESTS: '1'
+        run: |
+          python -m pytest -q rust/daemon/harness/test_quiet_tests.py
+          exit $LASTEXITCODE
       # The loopback bind override's absence from production builds is
       # asserted at the bind decision itself: daemon/tests/security_startup.rs
       # under Nextest above (a debug build, both OSes) and the release-artifact
@@ -819,7 +833,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       - name: Check Windows release client DLL imports
         if: runner.os == 'Windows'
         working-directory: .
@@ -924,7 +938,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}
@@ -1629,6 +1643,25 @@ jobs:
           if (-not $IsWindows) { chmod +x $candidate }
           python rust/daemon/harness/startup_ci.py --no-build --rust-test-bin $candidate --part 2 --out (Join-Path $env:RUNNER_TEMP 'daemon-startup-parity-part2.json')
           exit $LASTEXITCODE
+      # The daemon's and client's database tests (#2504), apart from the two
+      # parts so that a check there that fails, or hangs until its step's
+      # limit, cannot keep them from running (#2557). The job's 75 minutes
+      # hold the schema step's 10, both parts' 26 and still this step's
+      # usual one: 56 s for the first 42 on a Linux dev box (24 December
+      # 2026). A pytest file for the reason "Board database regressions"
+      # gives. Linux only: the tests end database sessions and wait on
+      # timeouts, so a Windows leg first needs 20 clean hosted runs (CLAUDE.md).
+      - name: Daemon and client database tests
+        if: ${{ !cancelled() && matrix.suite == 'cli-startup' && runner.os == 'Linux' && steps.startup_setup.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_DATABASE_TESTS_DAEMON: rust/target/storage-test/pseudolife-daemon-storage-test
+          PL_DATABASE_TESTS_CLIENT: rust/target/storage-test/pseudolife-stdio-lib-test
+          PL_DATABASE_TESTS_OUT: ${{ runner.temp }}/daemon-startup-parity-database-tests.json
+        run: |
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_database_tests_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-and-client-database-tests.xml')
+          exit $LASTEXITCODE
       - name: Retain daemon resident startup parity
         if: always() && matrix.suite == 'cli-startup'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1729,8 +1762,9 @@ jobs:
     # nightly still covers master). It stays off until the repository variable
     # PARITY_SELFHOSTED_RUNNERS lists the registered runners (JSON, such as
     # ["linux", "windows"]); a job for an unregistered label would queue for
-    # a day.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
+    # a day. A manual run that asks for [] skips it: GitHub fails a job whose
+    # matrix has an empty list.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ci')) && (inputs.selfhosted_runners != '' || vars.PARITY_SELFHOSTED_RUNNERS != '') && inputs.selfhosted_runners != '[]' && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && needs.fixtures.result == 'success' }}
     name: Parity self-hosted / ${{ matrix.runner }} / ${{ matrix.suite }}
     needs: [scope, candidate, candidate-harness, fixtures]
     continue-on-error: true
@@ -1785,7 +1819,12 @@ jobs:
         run: python rust/daemon/test_container.py
       - name: Build the CPU image without publishing
         if: steps.image-inputs.outputs.needed == 'true'
-        run: docker build --progress=plain -f ops/Dockerfile.daemon-rust -t w3j-daemon-rust:prep --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false --build-arg BUILD_SOURCE=ci .
+        # From files only their owner can read, as a checkout made under umask
+        # 077 has them (#2548): the daemon's account must still read them.
+        run: |
+          chmod -R go= frontend/dist plugin/hooks rust/daemon/src/storage/schema_meta.rs
+          docker build --progress=plain -f ops/Dockerfile.daemon-rust -t w3j-daemon-rust:prep --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false --build-arg BUILD_SOURCE=ci .
+          docker run --rm --network none --user 10001:10001 --entrypoint sh w3j-daemon-rust:prep -c 'test -s /app/static/index.html && unreadable=$(find /app ! -readable) && test -z "$unreadable"'
       - name: Check the installed native CLI without network access
         if: steps.image-inputs.outputs.needed == 'true'
         # migrate-flat --docker runs as below: under docker-init, the daemon account, the
@@ -2000,22 +2039,7 @@ jobs:
           cache-on-failure: true
       - name: Install pinned nextest in the runner temporary directory
         shell: pwsh
-        run: |
-          $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
-          New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
-          if ($IsWindows) {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
-            Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
-          } else {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
-            tar -xzf $nextestArchive -C $nextestRoot
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $nextestRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: *install_nextest
       - name: Build the selected test binaries into a nextest archive
         shell: pwsh
         run: |
@@ -2095,7 +2119,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared -- cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       # No DLL-import guard here: the candidate job runs it on every tree a
       # batch or push builds, and a stress loop tests behaviour, not
       # packaging. The batch controller classifies only master's guard sites
@@ -2181,7 +2205,7 @@ jobs:
       # reruns the same command, all fresh, in about a second).
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-shim-harness-${{ runner.os }}
@@ -2272,22 +2296,7 @@ jobs:
       - name: Install pinned nextest in the runner temporary directory
         if: env.STRESS_KIND == 'cargo'
         shell: pwsh
-        run: |
-          $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
-          New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
-          if ($IsWindows) {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
-            Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
-          } else {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
-            tar -xzf $nextestArchive -C $nextestRoot
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $nextestRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: *install_nextest
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: env.STRESS_KIND == 'cargo'
         with:

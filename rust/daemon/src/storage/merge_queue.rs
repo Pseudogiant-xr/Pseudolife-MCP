@@ -162,7 +162,7 @@ async fn canonical(c: &Client, id: i64) -> anyhow::Result<Option<String>> {
     )
 }
 
-struct Fold<'c> {
+pub(super) struct Fold<'c> {
     c: &'c Client,
     from: i64,
     into: i64,
@@ -174,13 +174,14 @@ struct Fold<'c> {
 }
 
 /// Move or close every proposal row naming `from` before `from` is folded
-/// into `into` (see the module comment).
-pub(crate) async fn rehome(
-    c: &Client,
+/// into `into` (see the module comment). Returns the fold, for the records
+/// its edges need.
+pub(super) async fn rehome<'c>(
+    c: &'c Client,
     from: i64,
     into: i64,
     cause: MergeCause<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Fold<'c>> {
     let label = format!(
         "the merge of {} into {} ({})",
         py_repr(&display(c, Some(from)).await?.unwrap_or_default()),
@@ -205,7 +206,48 @@ pub(crate) async fn rehome(
         .await?;
     }
     rehome_link_proposals(&fold).await?;
-    rehome_entity_proposals(&fold).await
+    rehome_entity_proposals(&fold).await?;
+    Ok(fold)
+}
+
+impl Fold<'_> {
+    /// The record of an edge the fold joined to its duplicate and left with
+    /// no evidence row (`graph::join_duplicate_edges`): a `moved` row, which
+    /// counts nowhere, naming the `entries` its evidence named and `without`,
+    /// the one of the two edges that had none. Written while both edges are
+    /// still there.
+    pub(super) async fn unsourced_edge(
+        &self,
+        kept: i64,
+        folded: i64,
+        without: i64,
+        entries: &[i64],
+    ) -> anyhow::Result<()> {
+        let r = self
+            .c
+            .query_one(
+                "SELECT src_id, relation, dst_id, confidence FROM edges WHERE id = $1",
+                &[&kept],
+            )
+            .await?;
+        let (src, dst) = (
+            display(self.c, Some(r.get(0))).await?,
+            display(self.c, Some(r.get(2))).await?,
+        );
+        let relation: String = r.get(1);
+        let entries: Vec<String> = entries.iter().map(i64::to_string).collect();
+        let reason = format!(
+            "edge #{kept} {} -[{relation}]-> {} joined with edge #{folded} by {}: its recorded \
+             sources (entries {}) no longer decide whether a forget retires it, because edge \
+             #{without} had none recorded",
+            py_repr(src.as_deref().unwrap_or_default()),
+            py_repr(dst.as_deref().unwrap_or_default()),
+            self.label,
+            entries.join(", ")
+        );
+        let score = Some(r.get::<_, f32>(3));
+        audit(self, None, &src, &dst, "moved", score, &reason, &None).await
+    }
 }
 
 /// One `merge_decisions` row the fold writes for a proposal it moves or

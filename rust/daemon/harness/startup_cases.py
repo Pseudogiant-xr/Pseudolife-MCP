@@ -39,6 +39,8 @@ from rust.harness_support.bank_fixture import assert_fixture_database
 
 pg = pgdisposable.Slice.from_env("pgs")
 GOLDEN = HERE / "goldens" / "startup-hydration.json"
+# The ignored test this script runs with a seeded bank.
+RUST_TEST = "startup::tests::db_startup_inputs_dump"
 # Multi-band presets and retention policies other than balanced are retired
 # (R11, maintainer 2026-11-02) and refuse Rust startup (run.py's retired-layout
 # refusals), so the custom cases run one balanced band: a stored band name
@@ -102,7 +104,6 @@ NORMALIZERS = {
     "refusal.entries.band": "cosmetic seating repair precedes a later required-loader/HLC refusal; still exact in cross-arm DB diff",
 }
 MUTANTS = {
-    "startup-skip-world": ("preset-rename", "/startup/world:"),
     "startup-hlc-zero": ("preset-rename", "/startup/hlc_highwater:"),
     "startup-drop-tombstones": ("preset-rename", "/startup/metadata/episode_tombstones/"),
     "startup-skip-stamp": ("preset-rename", "/rows/public.entries/rows:"),
@@ -127,7 +128,7 @@ def invoke(binary, kind, dsn, home, output, mutant=None, case=None):
             "PL_PGS_CASE",
         }:
             env.pop(key)
-    argv = [str(binary), "--exact", "startup::tests::db_startup_inputs_dump", "--nocapture"]
+    argv = [str(binary), "--ignored", "--exact", RUST_TEST, "--nocapture"]
     if mutant:
         env["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
     start = time.time()

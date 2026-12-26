@@ -1,5 +1,5 @@
 //! UTF-8 CLI streams and scalar argv at Python oracle 1d444aa1bc432431e5fcbc07a55e1fe661c0f8e4.
-use std::fmt::Write as _;
+use pseudolife_shared::py_repr::repr as mode_repr;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -60,53 +60,6 @@ fn text_bytes(text: &str) -> Vec<u8> {
     }
 }
 
-fn mode_repr(mode: &str) -> String {
-    let quote = if mode.contains('\'') && !mode.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut result = String::new();
-    result.push(quote);
-    for character in mode.chars() {
-        match character {
-            '\\' => result.push_str("\\\\"),
-            '\t' => result.push_str("\\t"),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            value if value == quote => {
-                result.push('\\');
-                result.push(value);
-            }
-            value
-                if crate::board::claims::forbidden(value)
-                    || matches!(
-                        value,
-                        '\u{a0}' | '\u{1680}' | '\u{2000}'
-                            ..='\u{200a}'
-                                | '\u{2028}'
-                                | '\u{2029}'
-                                | '\u{202f}'
-                                | '\u{205f}'
-                                | '\u{3000}'
-                    ) =>
-            {
-                let point = value as u32;
-                if point <= 0xff {
-                    let _ = write!(result, "\\x{point:02x}");
-                } else if point <= 0xffff {
-                    let _ = write!(result, "\\u{point:04x}");
-                } else {
-                    let _ = write!(result, "\\U{point:08x}");
-                }
-            }
-            value => result.push(value),
-        }
-    }
-    result.push(quote);
-    result
-}
-
 /// Handle leaves before daemon attachment; default/shim/channel keep the proxy path.
 pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
     let mode = mode.unwrap_or("shim");
@@ -152,13 +105,20 @@ pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
             std::env::args_os().skip(2).collect(),
         )));
     }
-    if matches!(mode, "shim" | "channel") {
+    // The two proxy modes have no options of their own, so their help is the
+    // overview.
+    let proxy = matches!(mode, "shim" | "channel");
+    let proxy_help = proxy
+        && std::env::args_os()
+            .nth(2)
+            .is_some_and(|argument| argument == "--help" || argument == "-h");
+    if proxy && !proxy_help {
         return None;
     }
     if matches!(mode, "briefing" | "prompt-hook") {
         return Some(briefing_hook::run(mode));
     }
-    if matches!(mode, "help" | "-h" | "--help") {
+    if proxy_help || matches!(mode, "help" | "-h" | "--help") {
         return Some(
             if io::stdout().lock().write_all(&text_bytes(HELP)).is_ok() {
                 ExitCode::SUCCESS

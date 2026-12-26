@@ -290,11 +290,24 @@ fn own_url(port: u16, named: Option<&str>) -> String {
         .filter(|url| url.starts_with("http://") && url.ends_with(&format!(":{port}")))
         .unwrap_or_else(|| format!("http://127.0.0.1:{port}"))
 }
-
+/// This shell's login, when it is for the daemon at `url`: the login goes
+/// with the address the shell names beside it, or with the default one.
+fn own_login(
+    url: &str,
+    shell: impl Fn(&str) -> Option<OsString>,
+) -> Option<crate::credentials::CredentialProvider> {
+    let named = shell("PSEUDOLIFE_MCP_DAEMON_URL")
+        .filter(|named| !named.is_empty())
+        .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.into());
+    crate::bank_address::same(named.to_str()?, url)
+        .then(|| crate::credentials::CredentialProvider::from_lookup(url, shell).ok())?
+}
+/// The Console name the daemon on this computer's `port` runs with, asked
+/// with this shell's login; `None` without one for that daemon.
 pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
     let named = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL").ok();
     let url = own_url(port, named.as_deref());
-    let provider = crate::credentials::CredentialProvider::from_environment(&url).ok()?;
+    let provider = own_login(&url, |key| std::env::var_os(key))?;
     let snapshot = provider.snapshot().ok()?;
     let token = snapshot.token()?;
     let (status, value) = get(&url, "/api/maintainer", Some(token)).await?;
@@ -379,6 +392,31 @@ mod tests {
         }
         println!("https://login.tailscale.com/fixture-enable");
         std::thread::sleep(Duration::from_secs(60));
+    }
+    #[test]
+    fn the_running_name_is_asked_with_this_daemons_own_login() {
+        let login = |url: &str, named: Option<&str>| {
+            own_login(url, |key| match key {
+                "PSEUDOLIFE_MCP_DAEMON_URL" => named.map(OsString::from),
+                "PSEUDOLIFE_MCP_TOKEN" => Some("fixture-login".into()),
+                _ => None,
+            })
+            .and_then(|provider| provider.snapshot().unwrap().token().map(str::to_owned))
+        };
+        let (own, given) = ("http://127.0.0.1:9000", Some("fixture-login".to_owned()));
+        for named in ["http://127.0.0.1:9000", "HTTP://127.0.0.1:09000/"] {
+            assert_eq!(login(own, Some(named)), given, "{named}");
+        }
+        for named in [
+            Some("https://bank.example.com"),
+            Some("http://127.0.0.1:9001"),
+            Some("nonsense"),
+            Some(""),
+            None,
+        ] {
+            assert_eq!(login(own, named), None, "{named:?}");
+        }
+        assert_eq!(login(crate::daemon_url::DEFAULT_URL, None), given);
     }
     #[tokio::test]
     async fn timeout_preserves_the_enable_link_and_reaps_its_child() {

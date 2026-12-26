@@ -2,7 +2,8 @@
 
 > Historical design. The 14 November 2026 decision in [CUTOVER.md](../CUTOVER.md)
 > retired the lite tier. The PostgreSQL implementation described below was
-> removed. PDFium still uses the shared native provisioner.
+> removed. The daemon still installs PDFium and its models with the shared
+> native provisioner (`rust/shared/native_provision.rs`).
 
 The Rust daemon refuses to start without `PSEUDOLIFE_MCP_DATABASE_URL`, but
 the README Quickstart installs the lite tier, where Python starts an embedded

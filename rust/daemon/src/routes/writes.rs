@@ -215,6 +215,23 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
     match path.as_str() {
         "/api/facts/set" => {
             let confidence = float(b.get("confidence").unwrap_or(&json!(0.8)))?;
+            let mut raw = Map::new();
+            for key in ["entity", "attribute", "value"] {
+                let v = match &b[key] {
+                    Value::String(_) => continue,
+                    // The bank keeps no text for these two.
+                    v @ (Value::Null | Value::Object(_)) => {
+                        let not = if v.is_null() { "null" } else { "an object" };
+                        let code = crate::storable::CODE;
+                        let text = format!("{code}: {key} must be text, not {not}");
+                        return Err(Failure(400, text));
+                    }
+                    // Zero as stored, however small it was written.
+                    v @ Value::Number(_) if kind(v) == "float" => json!(float(v)?),
+                    v => v.clone(),
+                };
+                raw.insert(key.into(), v);
+            }
             let authority = label(&b, "authority")?;
             let distortion = label(&b, "distortion_tolerance")?;
             let mut a = crate::fact_set::CortexWriteArgs::new(
@@ -222,11 +239,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                 &strip(&b["attribute"])?,
                 &strip(&b["value"])?,
             );
-            for key in ["entity", "attribute", "value"] {
-                if !b[key].is_string() {
-                    a.raw.insert(key.into(), b[key].clone());
-                }
-            }
+            a.raw = raw;
             a.confidence = confidence;
             a.support = Some(strip(&defaulted(&b, "origin", "agent"))?);
             a.freshness_class = strip(&defaulted(&b, "freshness_class", "auto"))?;

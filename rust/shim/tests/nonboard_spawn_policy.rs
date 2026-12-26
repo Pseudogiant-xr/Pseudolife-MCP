@@ -1,6 +1,6 @@
 mod auth_fixture;
 mod common;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::{
     credentials::CredentialProvider,
     lifecycle::{DaemonLaunch, Runtime, SessionIdentity},
@@ -52,7 +52,10 @@ fn available_daemon_initializes_without_a_python_runtime() {
     let fixture = common::Fixture::start();
     let mut shim = common::Shim::start_with_env(
         &fixture.url,
-        &[("PSEUDOLIFE_MCP_PYTHON", "absent-fixture-python")],
+        &[
+            ("PSEUDOLIFE_MCP_PYTHON", "absent-fixture-python"),
+            PATIENT_PROBE,
+        ],
     );
     shim.send(json!({"jsonrpc":"2.0","id":"open","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"no-python-startup","version":"1"}}}));
     assert!(shim.receive().get("result").is_some());

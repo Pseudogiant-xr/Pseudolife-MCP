@@ -24,8 +24,11 @@
 #
 # ⚠️  TWO VOLUMES HOLD STATE. The bank volume (default `pseudolife-mcp-bank`) is
 #     the canonical bank (entries + facts + graph). The state volume (default
-#     `pseudolife-mcp-state`) holds the cortex and graph snapshots (and any
-#     pre-v57 ChromaDB store; ingested documents are in the bank since v57). To rebuild images (e.g. CVE hardening) use `up -d
+#     `pseudolife-mcp-state`) holds the daemon's config.yaml, the deep dream's
+#     graph snapshots, a custom hook-instructions.md, the record of the last
+#     backup and any files from before schema v57 (facts and documents are in
+#     the bank).
+#     To rebuild images (e.g. CVE hardening) use `up -d
 #     --build` or `stop`/`start` — these keep both volumes. NEVER use `down -v`,
 #     `docker volume rm`, or `docker system prune --volumes`: they DELETE state.
 #     (Both volumes are `external` below so `down -v` skips them, but the manual
@@ -97,7 +100,7 @@ services:
   pseudolife-daemon:
     # Keep this tag in step with the package version in pyproject.toml; the
     # update scripts read it from here (single source of truth for deploys).
-    image: pseudolife-daemon:0.32.0
+    image: pseudolife-daemon:0.33.0
     container_name: pseudolife-mcp-daemon
     restart: unless-stopped
     security_opt:
@@ -252,8 +255,9 @@ services:
       - pseudolife_data:/data
 
   # CPU LLM extractor for dream consolidation. Default-on (single-writer cortex):
-  # without it, the cortex is populated only by explicit memory_fact_set, and the
-  # daemon logs a startup warning. Internal-only — the daemon reaches it by service
+  # without it, the cortex is populated only by explicit memory_fact_set, and
+  # /health's "extractor" reads "stalled" once dreams stop reaching it ("none"
+  # when none is configured). Internal-only — the daemon reaches it by service
   # name on the compose network; never published to host (no `ports:`).
   pseudolife-extractor:
     build:
@@ -322,8 +326,8 @@ volumes:
   pseudolife_pgdata:
     external: true
     name: ${PSEUDOLIFE_BANK_VOLUME:-pseudolife-mcp-bank}
-  # Daemon state (neural weights + cortex snapshot). External for the
-  # same reason as the bank — survives any container teardown/rebuild.
+  # Daemon state (config.yaml and graph snapshots; see the header). External
+  # for the same reason as the bank — survives any container teardown/rebuild.
   #   docker volume create pseudolife-mcp-state
   pseudolife_data:
     external: true

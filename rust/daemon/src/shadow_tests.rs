@@ -12,7 +12,7 @@ fn entry(id: i64, band: &str) -> Entry {
         embedding: vec![0.5; 4],
         band: band.into(),
         stored_band: band.into(),
-        text: format!("entry {id}"),
+        text: format!("entry {id}").into(),
         ts: 100.0 + id as f64,
         source: "user".into(),
         ..Default::default()
@@ -69,7 +69,7 @@ fn only_telemetry_columns_count_as_unchanged_content() {
     fresh.last_logical_turn = Some(4);
     assert!(same_content(&resident, &hydrated(fresh)));
     let edits: [fn(&mut Entry); 14] = [
-        |e| e.text.push('!'),
+        |e| e.text = "other".into(),
         |e| e.embedding[0] = 0.25,
         |e| e.stored_band = "other".into(),
         |e| e.surprise_value = 0.5,
@@ -121,43 +121,22 @@ fn seating_moves_only_when_a_band_overflows() {
     ));
 }
 
-// ---- database: a disposable bank named by PL_SHADOW_REFRESH_DSN ----------
+// ---- database: a disposable bank -------------------------------------------
 
 /// One test at a time: they share the disposable bank and its lease (the
 /// service-level tests in `service_shadow_tests.rs` too).
 pub(crate) static DB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Set by the CI step that supplies the database: a skipped test would
-/// count as passed, so with it set every database test runs or panics.
-pub(crate) fn required() -> bool {
-    std::env::var_os("PL_SHADOW_REFRESH_REQUIRED").is_some_and(|v| v == "1")
-}
-
-pub(crate) fn test_dsn() -> Option<String> {
-    let dsn = std::env::var("PL_SHADOW_REFRESH_DSN")
-        .ok()
-        .filter(|d| !d.is_empty());
-    match &dsn {
-        None if required() => {
-            panic!("PL_SHADOW_REFRESH_REQUIRED=1 but PL_SHADOW_REFRESH_DSN is unset or empty")
-        }
-        None => eprintln!("PL_SHADOW_REFRESH_DSN unset: skipping database test"),
-        Some(dsn) => assert!(
-            crate::storage::parse_dsn(dsn)
-                .unwrap()
-                .get_dbname()
-                .is_some_and(|name| name.starts_with("pl_cf_")),
-            "the shadow refresh tests clear their bank: name a disposable pl_cf_ database"
-        ),
-    }
-    dsn
+pub(crate) fn test_dsn() -> String {
+    crate::bank_for_tests::SHADOW.dsn()
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_candidate_edges_preserve_decimal_confidence() {
     // Exercises dream::candidates::load_inputs here because the hosted
     // PostgreSQL lane selects this module's db_ tests.
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _serial = DB.lock().await;
     let fixture = Fixture::open(&dsn, MemoryConfig::default()).await;
     let client = fixture.writer.client();
@@ -479,8 +458,9 @@ fn two_bands(first_capacity: usize) -> MemoryConfig {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_telemetry_change_patches_the_bank_in_place() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -521,8 +501,9 @@ async fn db_telemetry_change_patches_the_bank_in_place() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_counters_change_reloads_only_the_counters() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -553,8 +534,9 @@ async fn db_counters_change_reloads_only_the_counters() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_added_entry_is_appended_and_searchable() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -585,7 +567,7 @@ async fn db_added_entry_is_appended_and_searchable() {
         };
         let ranked = crate::search::rank(&bank, &query, &params, None, &[], None);
         let top = ranked.hits[0].entry().expect("an entry hit");
-        assert_eq!(bank.entries[top].text, "gamma");
+        assert_eq!(*bank.entries[top].text, "gamma");
     }
     fx.assert_matches_rebuild(&resident).await;
     // Nothing changed since: the next refresh does nothing.
@@ -595,8 +577,9 @@ async fn db_added_entry_is_appended_and_searchable() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_content_change_and_deletion_rebuild_only_the_bank() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -624,8 +607,9 @@ async fn db_content_change_and_deletion_rebuild_only_the_bank() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_commit_during_a_refresh_forces_another() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -685,8 +669,9 @@ async fn db_commit_during_a_refresh_forces_another() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_episode_and_meta_changes_rebuild_the_write_state_only() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -724,8 +709,9 @@ async fn db_episode_and_meta_changes_rebuild_the_write_state_only() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_multi_band_banks_patch_only_while_seating_is_score_free() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     // Within capacity: telemetry is patched, an addition rebuilds (seating
     // orders by stored band before id).
@@ -769,8 +755,9 @@ async fn db_multi_band_banks_patch_only_while_seating_is_score_free() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_meta_commit_between_the_reads_is_refreshed() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -799,8 +786,9 @@ async fn db_meta_commit_between_the_reads_is_refreshed() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_pending_flat_migration_refuses_the_refresh() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -819,4 +807,66 @@ async fn db_pending_flat_migration_refuses_the_refresh() {
         Outcome::Partial(_) => panic!("a pending flat migration was served incrementally"),
     }
     fx.close().await;
+}
+
+/// One canonical row with a full-size vector and a clock stamp, for the
+/// facts, world_facts and lessons tables alike.
+pub(crate) fn canonical_row(table: &str, n: usize, hlc: (i64, i32)) -> String {
+    format!(
+        "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, status, \
+                              confidence, asserted_at, last_confirmed, embedding, hlc_phys, hlc_logical) \
+             VALUES ('e{n}', 'a', 'e{n}', 'a', 'v', 'current', 1, 5, 5, \
+                     array_fill(0.123456789::real, ARRAY[{DIM}])::vector, {}, {});",
+        hlc.0, hlc.1
+    )
+}
+
+/// Startup checks every canonical row and keeps none: the stores hold them.
+/// Kept as JSON, these 96 rows took about 9 MB.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+async fn db_startup_state_keeps_no_canonical_rows() {
+    let dsn = test_dsn();
+    let _guard = DB.lock().await;
+    let fx = Fixture::open(&dsn, flat()).await;
+    for table in ["facts", "world_facts", "lessons"] {
+        for n in 0..32 {
+            fx.exec(&canonical_row(table, n, (100 + n as i64, 0))).await;
+        }
+    }
+    let (_, startup) = fx.resident_with(async {}).await;
+    assert_eq!(startup.stamps.lessons, (131, 0), "the rows were read");
+    let held = crate::test_alloc::held_by(startup);
+    assert!(held < 96 * 1024, "startup holds {held} bytes for 96 rows");
+    fx.close().await;
+}
+
+/// A cold start seeds the clock from the newest row of whichever store holds
+/// it, also when the stored mark cannot be read at the first attempt.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+async fn db_cold_start_seeds_the_clock_from_every_store() {
+    let dsn = test_dsn();
+    let _guard = DB.lock().await;
+    let tables = ["facts", "world_facts", "lessons"];
+    for newest in tables {
+        let fx = Fixture::open(&dsn, flat()).await;
+        fx.exec(
+            "INSERT INTO meta (key, value) VALUES ('coordination_hlc_highwater', '\"malformed\"')",
+        )
+        .await;
+        for table in tables {
+            let stamp = if table == newest { 500 } else { 100 };
+            fx.exec(&canonical_row(table, 1, (stamp, 7))).await;
+            fx.exec(&canonical_row(table, 2, (50, 9))).await;
+        }
+        let (_, startup) = fx.resident_with(async {}).await;
+        assert!(startup.reseed(&fx.reader).await.is_err(), "{newest}");
+        assert!(startup.clock_state().hlc_reseed_pending, "{newest}");
+        fx.exec("UPDATE meta SET value = '[200, 1]' WHERE key = 'coordination_hlc_highwater'")
+            .await;
+        startup.reseed(&fx.reader).await.unwrap();
+        assert_eq!(startup.clock_state().hlc_highwater, (500, 7), "{newest}");
+        fx.close().await;
+    }
 }

@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const HERE: &str = "http://127.0.0.1:8765";
 const THERE: &str = "https://bank.example.com:443";
 
-struct Home(PathBuf);
+pub(crate) struct Home(pub(crate) PathBuf);
 impl Home {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "pseudolife-bank-store-{}",
             uuid::Uuid::new_v4().simple()

@@ -110,7 +110,7 @@ Each change waits for hosted CI once, on its batch:
   is served or installed (`plugin/`, `ops/`, `evals/prompts/`,
   `examples/CLAUDE.memory.md`); a symlink; and a diff or a test selection it
   cannot read. The Rust lanes run as for any Rust change.
-- **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
+- **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. One exception: a pull request that changes a document a Rust source reads (`rust_reads` in `rust/ci/docs_scope.py` finds them by the path in the source; in December 2026 only `docs/guide/dreaming.md`) also runs the Rust job and the daemon image's static checks, and the required checks judge the Rust job; a batch of documents that carries one runs every Rust lane. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The nightly still runs the lanes a docs push skipped.
 - **A master push from an integration batch** skips what that batch already passed on the same code.
   `ops/integrate.py merge` merges a batch with a merge commit only while
   master is its base or an ancestor of its head, so the commit pushed to
@@ -383,15 +383,11 @@ that base just as CI does. Runtime edits already present on master do not
 turn a remaining docs-only or test-only diff into a replay requirement.
 Conflicting heads follow the existing merge/drop path rather than wait for
 replay evidence that GitHub cannot produce: compatible budget-only conflicts retain
-the existing normalization and use the batch's replay, census-only conflicts
-are regenerated on the batch head, and other conflicts
+the existing normalization and use the batch's replay, and other conflicts
 are dropped. A diff whose Rust lanes the Rust workflow's scope skips needs
 no replay: admission asks the frozen base's `pull_request_skips_rust` in
 `rust/ci/docs_scope.py`, the predicate the scope job decides with, about
-the net diff and its file modes. Documentation accompanied only by the
-generated `rust/producer-census.json` is skipped whatever the scope job's
-docs lane does, so it is admitted at once; census alone or alongside
-runtime edits still requires replay. A diff only the docs lane skips, such
+the net diff and its file modes. A diff only the docs lane skips, such
 as Markdown under `evals/`, is admitted once the latest attempt of the
 head's newest pull-request run of the Rust workflow has finished
 successfully with its `Scope` job passed and its Rust job skipped
@@ -525,7 +521,7 @@ another still succeeds and gates the wrong set.
   `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`
   from the controller checkout before it checks out any member. Not
   checked: commits already on the base, and the batch's own merge commits
-  and generated census commit, which `build` makes under the local git
+  and generated commit, which `build` makes under the local git
   identity.
 - **`--expect <PR,PR...>`** names the members the batch must hold. A named
   pull request that sits out stops `build` before any merge; after the
@@ -582,57 +578,13 @@ landed, reruns its targeted tests, and re-applies the label. If no member
 merges cleanly, no batch is built, the collisions are reported at once and
 the local branch is deleted.
 
-The producer census (`rust/producer-census.json`) is derived data: `python
-rust/producer_census.py` writes it from the tracked files it scans. A pull
-request that committed a regenerated census went stale whenever master
-changed any of those files, and had to merge master forward and regenerate
-before a batch would take it (#960 and #974 three times each on
-2026-10-26). So no pull request regenerates it. After merging the members,
-`build` runs the batch head's census script and refreshes CI budget
-fingerprints from workflow definitions parsed as data. Changed generated
-files share the batch's one generated commit (`Regenerate producer census
-and CI metadata for this batch`); no member code is edited. This extends
-the derived-data exception to "nothing is fixed inside a batch"
-(maintainer, 2026-10-27; CI metadata extended 2026-11-05). The batch pull
-request names that commit under `## Generated CI metadata` and lists any
-trusted manual shape the new census
-withdrew because a member changed its source (`manual_drift`), since no
-member's own diff shows it; review those and refresh their fingerprints in
-a follow-up pull request (`rust/producer-census.md`).
-
-A conflict only in `rust/producer-census.json` keeps the member: `build`
-checks that the census is a regular, unredirected file, takes the batch's
-side as a temporary value, completes the member merge, then requires the
-batch-head regeneration above to succeed. The plan, build output and batch
-body name each member whose census conflict was regenerated. A failed
-regeneration drops the census-input members and rebuilds from master,
-naming the actual failure; no temporary resolution is published. Census
-plus budget or source conflicts still drop the member.
-
-CI's Rust jobs run `python rust/producer_census.py --ci-check`. It fails a
-stale census on an `integrate/*` pull request whatever its diff, and on a
-master push or merge group whose diff changes the census inputs (the census
-module's `CURRENCY_INPUTS`: the census, its script and the port inventory).
-An ordinary pull request's drift is only reported, so master moving never
-turns a member's own CI red. A batch whose census `build` regenerated
-changes the census, so the master push that merges it checks it again.
-
-If the census script fails on the batch head, `build` drops the members
-whose own diff changes the census inputs, naming the failure, and merges
-the rest again from master; `open` comments on and unlabels each, as after a
-conflict. If no member changes the inputs, or the script still fails
-without them, `build` refuses and names where to look: master, this
-machine or a member's head. Before
-the push, `open` runs CI's check on the batch head and refuses if it would
-fail, so a plan built without the regeneration cannot reach CI.
-
-The census script is member code, so `build` (including `--dry-run`)
-executes it on this machine, as the full suite will. It runs with only the
-environment Python and git need to start, without tokens such as
-`GH_TOKEN`. The list of inputs is read from master's copy of the script and
-the drift from the committed census files, parsed as data, so no member
-code runs inside `ops/integrate.py` itself. With no census on master
-no census is regenerated.
+After merging the members, `build` refreshes the CI budget fingerprints
+from workflow definitions parsed as data and commits them, when they
+changed, as the batch's one generated commit (`Regenerate CI metadata for
+this batch`); no member code is edited. This is the derived-data
+exception to "nothing is fixed inside a batch" (maintainer, 2026-10-27; CI
+metadata extended 2026-11-05). The batch pull request names that commit under
+`## Generated CI metadata`.
 
 CI lane reasons live in independent `rust/ci/ci_budget_accept/*.json`
 fragments, written by `python rust/ci/ci_budget.py accept`. Authors leave
@@ -686,10 +638,10 @@ batch together: on
 2026-10-28 #991 changed `record()`'s signature, #994 called it the old way,
 and batch #1017 failed hosted CI with E0061. So when the batch diff against
 master changes anything under `rust/` (which holds every workspace Cargo
-file) other than the generated census, `build` runs CI's own compile step on
+file), `build` runs CI's own compile step on
 the batch head, `cargo check --workspace --all-targets --locked` from
-`rust/` (where rustup reads `rust-toolchain.toml`), after the census. It
-took 48 s cold and under a second warm on the maintainer's Windows host.
+`rust/` (where rustup reads `rust-toolchain.toml`), after the generated
+commit. It took 48 s cold and under a second warm on the maintainer's Windows host.
 
 **Where it runs.** The maintainer's host is not for heavy work (his rule,
 16 November 2026). When the private `rust-check.remote` beside
@@ -758,7 +710,7 @@ plan says. Notes:
   That matters only for a batch that reverts this change.
 - It runs member build scripts and proc macros, as the full suite runs
   member code, with the operator's environment minus credential-shaped
-  variables, as the census script runs without tokens: names with `TOKEN`,
+  variables: names with `TOKEN`,
   `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH`, `DSN` or `DATABASE_URL`, or
   ending in `KEY`, `KEY_ID` or `PAT`, and any value with credentials in a
   URL (a database DSN with its password, or a proxy with one).
@@ -979,7 +931,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    the members, then the half that fails, until one member is left. Drop
    that culprit with a comment on its pull request and remove its label,
    switch back to `origin/master`, remove the local batch branch and build
-   again. Nothing is fixed inside a batch; the generated census commit is
+   again. Nothing is fixed inside a batch; the generated metadata commit is
    not a fix.
 
    Some failures only hosted CI shows, because the batch is the first full
@@ -997,9 +949,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
 4. CI on the batch pull request is the combined check of its members and
    their only full CI; no member is ever merged directly. If master moves
    before the merge, merge it forward only under the `merge-forward`
-   skill's exceptions, regenerating the producer census in the merge
-   commit as the skill says (CI gates every batch on its currency);
-   otherwise close the batch and build the next one.
+   skill's exceptions; otherwise close the batch and build the next one.
 5. The batch pull request gets the usual review pass before the merge
    click and the ruleset's approving review. Its members were reviewed on
    their own, so the batch review checks that its members and merged heads
@@ -1020,7 +970,7 @@ python ops/integrate.py harness
 `build --stacked` verifies the sole open batch's plan, local branch, and
 published head. It starts from that head and uses the normal admission and
 build checks, excluding members already in the parent batch. During this
-build the freeze, census, and budget tools come from the open parent's head,
+build the freeze and budget tools come from the open parent's head,
 which includes code that has yet to merge. The resulting
 `stacked/<date>-batch-N` branch stays local and `open` refuses it. The gates
 run on that commit with the usual recipes, including the native client in
@@ -1035,7 +985,7 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 ```
 
 The first command rebuilds the integration batch on current master. It
-judges admission again with the freeze, census, and budget tools from merged
+judges admission again with the freeze and budget tools from merged
 master, then compares the complete Git trees, including generated files.
 A different tree needs an ordinary build and fresh gates. A closed unmerged parent, a moved
 head, a missing plan, or a dirty checkout also prevents reuse. A successful
@@ -1142,8 +1092,8 @@ refuses, naming the one that failed and building nothing, unless all hold:
 - the new head differs from the closed one only in the dropped members'
   files and the batch's generated metadata.
 
-The generated metadata the batch's own census commit rewrites
-(`rust/producer-census.json`, `rust/ci/ci_budget_fingerprints.json` and
+The generated metadata the batch's own commit rewrites
+(`rust/ci/ci_budget_fingerprints.json` and
 the imported accept records) is left out of these comparisons; a member's
 own edit to `rust/ci/ci_budget.json` or another accept record is not. The
 plan keeps what it relied on (the closed batch's number and head, the

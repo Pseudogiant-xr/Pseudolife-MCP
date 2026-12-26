@@ -201,8 +201,9 @@ and v4 stay in the tree as the gates' pre arms; `sonnet_extractor_v3.md` is
 an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
-set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start), then restart the shim. For an autostart
+set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in the shim's settings file
+(`ops/.env` for an autostart that an installer made; the task and unit read it
+at every start), then restart the shim. For an autostart
 the native client registered, that is `systemctl --user restart` on Linux
 and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
 install-autostart` command the first line of that file's shim block names
@@ -406,7 +407,8 @@ is up the installer asks the server from inside the daemon container and
 warns, marking the extractor endpoint `[!]` in its summary, when it cannot
 reach it. A key the server needs goes in `PSEUDOLIFE_DREAM_API_KEY` by hand,
 outside the managed block; the installer never takes one on its command
-line. A model id or URL is held to letters, digits and `. _ : / @ + -`, and
+line. When you name another server, change or remove its key too. A model id
+or URL is held to letters, digits and `. _ : / @ + -`, and
 a URL carrying `user:password@` is refused.
 
 The names used until 2026-09-28, `sonnet-only`, `sonnet-fallback`,
@@ -469,7 +471,8 @@ judge's model). `pseudolife-mcp update` on the machine that runs the daemon
 is all Pseudolife needs: no setting to edit and no shim to restart, except
 where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
 for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+line says so and names the update. If the line stays after the update, the
+shim may [still run the old CLI](#after-an-update-of-the-codex-cli).
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -504,9 +507,9 @@ for a shim from an earlier release that keeps running.
   successor by name, which an older shim runs as named: `gpt-6.1-terra` in
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
-  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
+  `memory.deep_dream`. In the `openai-fallback` mode the daemon's health
+  check carries the key too, and dreams stay on the fallback while the
+  shim's `/health` fails.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -688,7 +691,9 @@ existing single-extractor behavior.
 primary only and is never sent to the fallback. The fallback sends its own
 key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
-this page set neither. A fallback that needs the primary's credential, such
+this page set neither. When you point an endpoint at another server, in the
+environment or in the Console's Extractor panel, change or remove its key
+too. A fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
 
@@ -755,10 +760,7 @@ Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
 `gpt-6.2-sol` / `gpt-6.3-astra` live,
-exactly like the Claude presets. On Windows the shim
-finds the official installer's `codex.exe` on its own (the
-`%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
-on auto-update — the shim re-resolves the newest at every start).
+exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
@@ -775,6 +777,24 @@ pass.)
 No shim is required for any endpoint that already speaks
 `/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
 directly via the env triple in the previous sections.
+
+### After an update of the Codex CLI
+
+The shim looks for the Codex CLI once, when it starts, and keeps that path. An
+update that replaces the program in place needs nothing more. When the update
+put it in another folder, start the shim again; an autostart does that when
+you restart the computer and sign in. At its start the shim takes the first of
+these:
+
+1. the path it was given: `--cli`, then `PSEUDOLIFE_CODEX_SHIM_CLI` in its
+   settings file (`ops/.env` for an autostart that an installer made), then
+   `PSEUDOLIFE_SHIM_CODEX_CLI` in its environment. A Linux autostart writes the
+   path into the settings file. If the CLI has moved since, correct it there:
+   the shim does not start while the path names a missing program;
+2. a `codex` on `PATH`, even when a newer one is installed elsewhere;
+3. on Windows, the newest `codex.exe` under
+   `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
+   version in a folder of its own.
 
 ## Reasoning effort — the dreamer's thinking budget
 
@@ -802,9 +822,12 @@ Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
 flag for a pinned default without touching daemon config. A native
-autostart also reads it from `ops/.env`
+autostart also reads it from its settings file
 (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. That
+file is `ops/.env` for an autostart that an installer made. One you made with
+`install-autostart` reads the `--env-file` you gave, else the `ops/.env` of its
+`--repo`, else `~/.pseudolife-mcp/extractor-shims.env`. A
 request's value wins over the launch flag, and the launch flag over the
 default model's `high`.
 
@@ -877,6 +900,9 @@ daemon restart forgets them):
   `literal_exempt_confirmed` counts the adds the literal gate let through
   because they named a current list item exactly (only while
   `known_members_window` is above 0), reported the same way.
+  When a run could not store a claim or an event, its own result also has
+  `claims_not_stored`, how many, and `not_stored`, which names the field of
+  each one, and its note's id when it is known.
 
 The record is cleared by the guard that holds the flight, however the pass
 ends, so `running` never outlives the run. The Console's Observatory shows
@@ -951,9 +977,10 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`,
-    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
-    also when the fallback then failed too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, its own `auth_refused`,
+    `cli_error`, `codex_refused_shim_model`, or the probe's own HTTP or
+    transport failure, also when the fallback then failed too), or the
+    extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
@@ -979,7 +1006,8 @@ stall record and reports it:
     beside a fallback; with no fallback, each sweep tick makes one while a
     stall it could close is open and no pass is due. Each request has a 3 s
     timeout, and a check can make two (`/health`, then `/models` where
-    `/health` is a 404). Session start never checks.
+    `/health` is a 404). One that is redirected after carrying the key is
+    made again without it, inside the same 3 s. Session start never checks.
   - So once the primary answers, the stall closes at the next sweep tick
     (or, beside a fallback, the next status read): within one sweep
     interval (600 s by default), plus the
@@ -991,9 +1019,12 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends no API key, so a primary that wants one even for
-    `/health` and `/models` answers 401 and is never closed by a check; its
-    next dream closes it.
+  - The check sends the primary's own API key, as its extract calls do, when
+    the primary has a model name, and does not send it to the fallback. A
+    redirect of that request is not followed: the check is made again
+    without the key, as for a server that has none. In mode `fallback`, where
+    no dream goes to the primary, the check carries no key, so a primary that
+    wants one for `/health` shows `primary_healthy: false` there.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -1009,11 +1040,20 @@ stall record and reports it:
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
-  sign-in error in its answer), `probe_refused` (the primary probe's
-  401/403; the probe sends no API key, so this says nothing of the key, and
-  the fix is to let `/health` and `/models` answer without one or to set
-  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
-  resolve from the daemon), `unreachable` (any other transport failure),
+  sign-in error in its answer, or the primary probe's 401/403 for the key it
+  sent; a server that takes the key for its model and refuses it on `/health`
+  serves dreams with the extractor mode set to `primary` and the daemon
+  recreated, since that mode makes no check before a dream),
+  `probe_refused` (the primary probe's 401/403 when no key went with it: set
+  the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is set,
+  the server redirected the check. If it redirects every request, set
+  `PSEUDOLIFE_DREAM_BASE_URL` to the API address on the server it redirects
+  to, keeping the path and not `/health`: `http://host/v1` becomes
+  `https://host/v1`. Do that only if that server is yours or your provider's.
+  If it redirects nothing but the health check, set the extractor mode to
+  `primary` instead; dreams follow no redirect, so that mode helps only
+  there. Recreate the daemon after either change), `connection_refused`,
+  `timeout`, `unresolved` (the host name does not resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
   (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
   old for it, or the plan has no such model), `codex_refused_shim_model` (the
@@ -1669,7 +1709,9 @@ the lines after it and the closing fence on a line of its own.
 - **In every mode:** the reading does not depend on the judge's mode, so
   `shadow` (the default for all three) refuses the same replies and records
   no verdicts.
-- **Where it shows:** only in the daemon log and in the queues, whose rows
+- **Where it shows:** in the dream status (`judge_failures`, with the fix as
+  `next_step`; after three sweeps in a row also as a reason for attention
+  and at session start), in the daemon log and in the queues, whose rows
   stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
   growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
   judge failed:` or `deep-dream curation judge failed:`, followed by an
@@ -1766,11 +1808,24 @@ Step C drains. It carries:
 - `pending` counts for the merge, junk and link queues;
 - the age of the oldest pending merge proposal (`oldest_merge_age_days`)
   and of the oldest one no judge has recorded a verdict on
-  (`oldest_unjudged_merge_age_days`);
+  (`oldest_unjudged_merge_age_days`), and of the oldest pending link and
+  junk proposal (`oldest_link_age_days`, `oldest_junk_age_days`);
 - the configured mode of every judge (`judges_enabled`, `judge_mode`,
   `link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
   `candidate_judge_mode`);
-- `attention: {needed, reasons}`;
+- `judge_failures`: for each judge (`merge`, `link`, `junk`, `curation`,
+  `candidate`) whose last sweep failed, how many sweeps in a row
+  (`consecutive`), the last error and when (`last_error`,
+  `last_error_at`), and for a refused reply what to change (`next_step`).
+  `last_error` is always one of the daemon's own phrases: an HTTP status, a
+  time-out, a connection that was refused, failed or closed early, or a
+  reply that was not only JSON; for anything else it points to the daemon
+  log. The error's full text is only in the daemon log. A second or third
+  opinion that fails counts for its judge, and `last_error` says which. A
+  sweep without an error clears it, and so does a daemon restart;
+- `attention: {needed, reasons, queues, seen}`, where `queues` names the
+  ones that wait too long or hold too much, and `seen` those among them
+  whose judge applies verdicts and has been through what is late;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -1831,26 +1886,34 @@ fails the status call (a failure is an `error` field). The store-curation
 listing is not counted: it is recomputed on demand and capped at
 `curation_top_k` per store, so it cannot pile up.
 
-**When attention is needed.** Attention covers the merge queue, the one
-that piled up; the junk and link counts are reported only. It is needed
-when either rule holds (0 disables either rule):
+**When attention is needed.** The merge, link and junk queues are each held
+to the same two rules, and the judges to a third. Attention is needed when
+any of them holds (`review_queue_alert_pending: 0` turns the first off,
+`review_queue_alert_age_days: 0` the second):
 
-- the pending merge queue reaches
-  `memory.deep_dream.review_queue_alert_pending` (default 500) in any mode;
-- at least `review_queue_alert_min_pending` (default 100) merges wait and
-  one of them has waited longer than `review_queue_alert_age_days` (default
-  14). The merge measured is the oldest pending merge while no judge applies
-  merge verdicts (`judge_mode` `off` or `shadow`, or
-  `judges_enabled: false`), or the oldest merge no judge has recorded a
-  verdict on in `auto-reject` / `auto`, which catches a judge that is
-  configured but not running.
+- a queue reaches `memory.deep_dream.review_queue_alert_pending` proposals
+  (default 500) in any mode;
+- at least `review_queue_alert_min_pending` (default 100) proposals wait in
+  a queue and one of them has waited longer than
+  `review_queue_alert_age_days` (default 14), whether or not a judge has
+  seen it. The reason says which it is: a judge that applies verdicts
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
+  judged it, because it does not run, fails, has not come to it yet, or
+  has to judge it again after its model or policy changed; one that has
+  seen it without settling it, so that it waits for a further opinion or a
+  person; or a judge that is `off` or in `shadow`;
+- a judge has failed three sweeps in a row. The reason carries its last
+  error.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
-naming the count, the oldest age, the merge judge's mode and the remedy
-(`/dream`, and the judge modes or the judge endpoint); the plugin's hook,
-which reports the session's start source, leaves it out on a resume or
-compaction.
+naming each waiting queue's count, oldest age and judge mode, each failing
+judge, and the remedy (`/dream`, and for a judge that is off, in `shadow` or
+behind, its mode or its endpoint); the plugin's hook, which reports the session's start source,
+leaves it out on a resume or compaction.
+
+Contested facts are not one of these queues: no judge settles them, and a
+search marks each one for `memory_fact_resolve`.
 
 The defaults come from the live bank: a triage settled the merge queue on
 2026-09-02, and by 2026-09-29 it held 1,016 pending proposals (the merge

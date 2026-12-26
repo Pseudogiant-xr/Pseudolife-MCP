@@ -1761,13 +1761,33 @@ impl Store {
             "agent_id<>$1".to_string(),
             "credential_hash IS NOT NULL".to_string(),
         ];
-        let mut values: Vec<String> = vec![agent_id.to_string()];
-        for (key, value) in [("project", project), ("task", task)] {
-            if let Some(v) = value {
-                let s = check_value(v, MAX_SCOPE, key, true)?;
-                values.push(s.to_string());
-                clauses.push(format!("{key}=${}", values.len()));
-            }
+        let mut values: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> =
+            vec![Box::new(agent_id.to_string())];
+        if let Some(v) = project {
+            // Sessions of one project spell its name in more than one letter
+            // case, and each must see what the others hold (#1724). Compared
+            // here, because which letters the server's lower() folds depends
+            // on the locale the bank was created with.
+            let name = super::text::casefold(check_value(v, MAX_SCOPE, "project", true)?);
+            let spellings: Vec<String> = client
+                .query(
+                    "SELECT DISTINCT project FROM coordination_agents \
+                     WHERE credential_hash IS NOT NULL",
+                    &[],
+                )
+                .await?
+                .iter()
+                .map(|r| r.get::<_, String>(0))
+                .filter(|p| super::text::casefold(p) == name)
+                .collect();
+            values.push(Box::new(spellings));
+            clauses.push(format!("project=ANY(${})", values.len()));
+        }
+        if let Some(v) = task {
+            values.push(Box::new(
+                check_value(v, MAX_SCOPE, "task", true)?.to_string(),
+            ));
+            clauses.push(format!("task=${}", values.len()));
         }
         let now = now();
         let n = values.len();
@@ -1793,7 +1813,7 @@ impl Store {
             n + 5
         );
         let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-            values.iter().map(|v| v as _).collect();
+            values.iter().map(|v| v.as_ref() as _).collect();
         let windows = (now, now - ATTACHED_IDLE_WINDOW, now - ACTIVE_WINDOW);
         let page = limit + 1;
         params.push(&windows.0);
@@ -1812,7 +1832,7 @@ impl Store {
             clauses.join(" AND ")
         );
         let mut idle_params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-            values.iter().map(|v| v as _).collect();
+            values.iter().map(|v| v.as_ref() as _).collect();
         idle_params.push(&windows.0);
         idle_params.push(&windows.1);
         idle_params.push(&windows.2);

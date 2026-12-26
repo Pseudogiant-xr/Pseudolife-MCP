@@ -880,18 +880,17 @@ impl Service {
                 Some((rows, current)) => (Arc::new(rows), current),
                 None => (old.episodes.clone(), old.current_episode.clone()),
             };
-            let cortex_rows = match &mut refresh.cortex {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.cortex.clone(),
-            };
-            let world_rows = match &mut refresh.world {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.world.clone(),
-            };
-            let lesson_rows = match &mut refresh.lessons {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.lessons.clone(),
-            };
+            // A store that was not reloaded keeps its newest stamp.
+            let mut stamps = old.stamps;
+            if let Some((_, newest)) = &refresh.cortex {
+                stamps.cortex = *newest;
+            }
+            if let Some((_, newest)) = &refresh.world {
+                stamps.world = *newest;
+            }
+            if let Some((_, newest)) = &refresh.lessons {
+                stamps.lessons = *newest;
+            }
             let metadata = refresh
                 .metadata
                 .take()
@@ -900,9 +899,7 @@ impl Service {
             Arc::new(StartupState::from_parts(
                 episodes,
                 current_episode,
-                cortex_rows,
-                world_rows,
-                lesson_rows,
+                stamps,
                 metadata,
             ))
         } else {
@@ -2510,8 +2507,7 @@ mod tests {
     }
 
     fn identity_test_dsn() -> String {
-        let dsn =
-            std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable identity fixture DSN");
+        let dsn = crate::bank_for_tests::SERVICE.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
         assert!(
             matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -3419,10 +3415,9 @@ mod tests {
     // A real Service with the existing tiny CPU ONNX fixture exercises the
     // clock-only fast path without loading or encoding a real model.
     #[tokio::test]
+    #[ignore = "run by clock_retry_cases.py with a disposable PostgreSQL bank"]
     async fn db_clock_reseed_retry() {
-        let Ok(dsn) = std::env::var("PL_PGS_CLOCK_RETRY_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::CLOCK_RETRY.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -3454,14 +3449,18 @@ mod tests {
                 String::from_utf8_lossy(&result.stderr)
             );
         }
-        fn retained(ready: &Ready) -> Value {
-            json!({"startup": ready.startup.dump(), "entries": ready.bank.read().expect("bank lock").entries_dump()})
+        async fn retained(ready: &Ready) -> Value {
+            json!({"startup": ready.startup.dump(ready.storage.client()).await.unwrap(), "entries": ready.bank.read().expect("bank lock").entries_dump()})
         }
         let first = service.ensure_init().await;
         let first_ready = service.inner.lock().await.ready.clone();
+        let first_retained = match first_ready.as_deref() {
+            Some(ready) => Some(retained(ready).await),
+            None => None,
+        };
         let mut attempts = vec![json!({
             "ok": first.is_ok(), "error": first.err(),
-            "retained": first_ready.as_deref().map(retained), "same_as_first": null,
+            "retained": first_retained, "same_as_first": null,
         })];
         let storage = service
             .snapshot()
@@ -3514,12 +3513,18 @@ mod tests {
                             "embedder": Arc::ptr_eq(&original.embedder, &ready.embedder),
                         })
                     });
-                    json!({"ok": true, "startup": ready.startup.dump(),
+                    json!({"ok": true,
+                           "startup": ready.startup.dump(ready.storage.client()).await.unwrap(),
                            "entries": ready.bank.read().expect("bank lock").entries_dump(), "same_as_first": same})
                 }
-                Err(error) => json!({"ok": false, "error": error,
-                    "retained": service.inner.lock().await.ready.as_deref().map(retained),
-                    "same_as_first": null}),
+                Err(error) => {
+                    let ready = service.inner.lock().await.ready.clone();
+                    let retained = match ready.as_deref() {
+                        Some(ready) => Some(retained(ready).await),
+                        None => None,
+                    };
+                    json!({"ok": false, "error": error, "retained": retained, "same_as_first": null})
+                }
             });
             dump_db(phase);
         }
@@ -3552,10 +3557,9 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let dsn = std::env::var("PL_PGS_WRITER_DSN")
-            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
+        let dsn = crate::bank_for_tests::WRITER_SESSION.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

@@ -1,5 +1,5 @@
 mod auth_fixture;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::{
     credentials::CredentialProvider,
     lifecycle::{Runtime, SessionIdentity, post_episode, probe_health},
@@ -89,6 +89,7 @@ fn startup_stderr(body: &str) -> String {
         .env("PSEUDOLIFE_AGENT_STATE_DIR", &home.0)
         .env("PSEUDOLIFE_MCP_DAEMON_URL", url)
         .env("PSEUDOLIFE_MCP_NO_SPAWN", "1")
+        .env(PATIENT_PROBE.0, PATIENT_PROBE.1)
         .output()
         .unwrap();
     assert!(
@@ -110,7 +111,7 @@ fn test_shim_accept_health_says_one_line_when_it_is_not_the_daemon_version() {
     let stderr = startup_stderr("{\"version\":\"0.1.0\"}");
     assert_eq!(stderr.lines().count(), 1);
     assert!(stderr.starts_with(
-        "[shim] this shim is pseudolife-mcp 0.32.0 but the daemon at http://127.0.0.1:"
+        "[shim] this shim is pseudolife-mcp 0.33.0 but the daemon at http://127.0.0.1:"
     ));
     assert!(stderr.contains("is 0.1.0 — run pseudolife-mcp update --clients-only --tag 0.1.0"));
     assert!(stderr.ends_with(if cfg!(windows) {
@@ -123,7 +124,7 @@ fn test_shim_accept_health_says_one_line_when_it_is_not_the_daemon_version() {
 fn test_shim_accept_health_is_quiet_when_versions_match_or_are_unknown() {
     for body in [
         "{}",
-        "{\"version\":\"0.32.0\"}",
+        "{\"version\":\"0.33.0\"}",
         "{\"version\":\"malformed value\"}",
         "{\"version\":7}",
     ] {

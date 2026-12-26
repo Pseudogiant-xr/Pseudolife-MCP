@@ -17,7 +17,7 @@ W1A = ('tokens', 'tokenless', 'pair-budget', 'config', 'extractor', 'db-down',
 EXCEPTIONS = {
     'w2d_search': {
         'rerank-differential': 'w2d_rerank_check.py needs the matching cross-encoder ONNX export and Python checkpoint; not provisioned in hosted CI.',
-        'pg-unit-fixtures': 'PG-backed Rust unit fixtures return early without their DSNs; default nextest is not database parity evidence.',
+        'pg-unit-fixtures': 'PG-backed Rust unit fixtures are ignored in an ordinary run and need a script that supplies their bank; default nextest is not database parity evidence.',
     },
     'w1a': {
         'tokens': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
@@ -41,25 +41,6 @@ EXCEPTIONS = {
         'windows': {},
     },
     'w1a_selections': {},
-    'daemon_scenarios': {
-        'pairing': 'Live only (B5, W2F-PAIRING-HTTP): it redeems invites Python seeds on the '
-                   'template, so its codes and token hashes exist only for that run; the evidence '
-                   'is a Linux dev-box live run (D6/D11). Pairing refusals stay in CI through '
-                   'pair-budget, body-pair-budget and the security corpus, and the routes/pair.rs '
-                   'tests cover the two-slot gate, refunds and disconnect ownership on both OSes.',
-        'console-signin': 'Live only (B5, CONSOLE-SIGNIN): its sessions and sign-in codes carry the '
-                          'template clock, and the codes, session ids and expiries the routes mint are '
-                          'the run\'s own; the evidence is a Linux dev-box live run (D6/D11). The '
-                          'routes/signin.rs and console_sessions.rs unit tests cover the gate\'s '
-                          'session call sites, the operator allowlist, staleness and every refusal on '
-                          'both OSes.',
-        'console-passkey-signin': 'Live only (B5, blocker 8): each arm signs its own '
-                                  'daemon-issued challenges, and the sessions, nonces and '
-                                  "expiries are the run's own; the evidence is a local live run "
-                                  'cited in the PR (D6/D11). The routes/signin_passkey_tests.rs '
-                                  'unit tests cover every refusal before the bank, the 8 KiB '
-                                  'body, the issue cap and /health on both OSes.',
-    },
     'cli_case_selections': {
         'windows-backup-zero-retention-clock-race': {
             'platform': 'windows', 'mode': 'both', 'row': 'backup',

@@ -45,11 +45,10 @@ fn admit_port(value: Option<&str>, actions: bool) -> Result<u16, String> {
     Ok(port)
 }
 
-/// `PL_W2F_BOARD_DSN`, checked: a `pl_cf_w2f_` database on 127.0.0.1 at
+/// The board's bank, checked: a `pl_cf_w2f_` database on 127.0.0.1 at
 /// [`admitted_port`].
 pub(crate) fn board_dsn() -> String {
-    let dsn =
-        std::env::var("PL_W2F_BOARD_DSN").expect("board.boundary supplies the disposable DSN");
+    let dsn = crate::bank_for_tests::BOARD.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).unwrap();
     assert!(
         parsed

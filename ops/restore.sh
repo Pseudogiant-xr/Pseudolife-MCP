@@ -12,8 +12,8 @@
 #                                         #   restore, start daemon, health.
 #   ops/restore.sh --apply --state-archive <pseudolife_state-*.tgz>
 #                                         # ALSO replace the daemon state
-#                                         # volume (cortex/graph snapshots,
-#                                         # pre-v57 documents) from a
+#                                         # volume (config.yaml, graph
+#                                         # snapshots, pre-v57 files) from a
 #                                         # backup.sh state tar. Opt-in: a
 #                                         # DB-only restore must not clobber
 #                                         # current state.
@@ -91,7 +91,7 @@ if [ -n "$STATE_ARCHIVE" ]; then
     img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")" \
         || { echo "cannot inspect $DAEMON_CONTAINER, whose image reads the state archive. Nothing was changed." >&2; exit 1; }
     dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
-    name="$(basename "$STATE_ARCHIVE")"
+    name="${STATE_ARCHIVE##*/}"
     if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
         -c 'tar tzf "$1" > /dev/null && tar tzRf "$1" | awk "END { exit !(NR > 1 && /Block of NULs/) }"' \
         _ "/pl_backup/$name"; then
@@ -102,7 +102,7 @@ if [ -n "$STATE_ARCHIVE" ]; then
 else
     newest_state="$(ls -1t "$repo/data/backups"/pseudolife_state-*.tgz 2>/dev/null | head -1 || true)"
     if [ -n "$newest_state" ]; then
-        echo "==> Note: state archives exist (newest: $(basename "$newest_state")); pass --state-archive to restore the cortex/graph snapshots (and pre-v57 documents) too."
+        echo "==> Note: state archives exist (newest: $(basename "$newest_state")); pass --state-archive to restore the daemon's config.yaml and graph snapshots (and any files from before schema v57) too."
     fi
 fi
 

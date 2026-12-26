@@ -13,13 +13,11 @@ import sys
 
 from ops import ci_batch_passed
 from ops.ci_batch_passed import BATCH_PREFIX, MASTER, ApiError, github_get
-from rust.producer_census import EXTENSIONS as CENSUS_EXTENSIONS, fetch_frozen_sources
 
 from .parity_scope import (RUST_PLAN_DOCS, is_docs, is_documentation_excluded, is_documentation_path,
                            plain_path)
 
 ROOT = Path(__file__).resolve().parents[2]
-CENSUS = "rust/producer-census.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 # What ci.yml's "Classify the change" step calls Rust-only, in its own words
 # (test_docs_scope.py keeps the two equal).
@@ -35,7 +33,7 @@ RUST_ONLY = re.compile(r"(rust/|\.github/workflows/rust\.yml$|CHANGELOG\.md$|cha
 # 2026). A Rust-only batch's verdict is ci.yml's and does not read this.
 RUST_TREES = re.compile(
     r"rust/(?:(?:cli_harness|daemon|dossiers|evidence|extractor_harness|parity|shared|shim)/.+"
-    r"|ci/test_\w+\.py|ci/(?:.+/)?[^/]+\.json|producer-census\.json|split_parity\.py|Cargo\.(?:toml|lock)|\.gitattributes|\.gitignore)")
+    r"|ci/test_\w+\.py|ci/(?:.+/)?[^/]+\.json|split_parity\.py|Cargo\.(?:toml|lock)|\.gitattributes|\.gitignore)")
 # The files in those trees that the suite itself loads: modules and sources
 # its shared helpers read, the schema its test databases are built from, and
 # the two rust/ci test files its Windows lane runs. test_docs_scope.py derives
@@ -75,16 +73,13 @@ DIRECTORY_READERS = {
         RERANK_READER,
     ),
 }
-CENSUS_READERS = (
-    "rust/test_producer_census.py::test_current_tree_census_has_real_producer_floors",
-    "rust/test_producer_census.py::test_snapshot_is_independent_of_source_commit_history",
-)
 PLAN_READER = "rust/ci/test_parity_scope.py::test_the_plan_pages_counted_as_docs_are_read_by_no_code"
+CONTRACT_READER = "rust/test_contract_inventory.py"
 PARITY_READERS = (
     "rust/ci/test_parity_ledger.py::test_the_committed_register_is_the_pointer_and_a_valid_directory",
     "rust/ci/test_parity_ledger.py::test_the_committed_directory_renders_and_parses_back_to_itself",
     "rust/ci/test_parity_ledger.py::test_the_rendered_register_is_what_readers_get",
-    "rust/test_contract_inventory.py",
+    CONTRACT_READER,
 )
 READER_FILE = re.compile(r"tests/(?:[a-zA-Z0-9_-]+/)*test_[a-zA-Z0-9_]+\.py")
 TEST_TARGET = re.compile(
@@ -122,21 +117,15 @@ def reader_targets(file: str, names: list[str]) -> set[str]:
     return targets
 
 
-def documentation_only(paths: Iterable[str], *, allow_generated_census: bool = False) -> bool:
-    """True for a nonempty docs diff, optionally with the batch's census."""
-    docs = False
-    for path in paths:
-        if is_docs(path) and not is_documentation_excluded(path):
-            docs = True
-        elif not (allow_generated_census and path == CENSUS):
-            return False
-    return docs
+def documentation_only(paths: Iterable[str]) -> bool:
+    """True for a nonempty docs diff."""
+    paths = list(paths)
+    return bool(paths) and all(is_docs(path) and not is_documentation_excluded(path) for path in paths)
 
 
 def pull_request_docs(paths: list[str], regular: bool) -> bool:
     """The documentation shortcut's path rule for a pull request's net diff."""
-    docs = [path for path in paths if path != CENSUS]
-    return regular and bool(docs) and all(map(is_documentation_path, docs))
+    return regular and bool(paths) and all(map(is_documentation_path, paths))
 
 
 def pull_request_skips_rust(paths: list[str], regular: bool, *, docs_lane: bool = True) -> bool:
@@ -148,7 +137,34 @@ def pull_request_skips_rust(paths: list[str], regular: bool, *, docs_lane: bool 
     frozen base's copy, so admission never waits for a replay CI skipped."""
     if docs_lane and pull_request_docs(paths, regular):
         return True
-    return bool(paths) and regular and documentation_only(paths, allow_generated_census=True)
+    return bool(paths) and regular and documentation_only(paths)
+
+
+def rust_reads(paths: Iterable[str]) -> list[str]:
+    """The documents among ``paths`` that a Rust source reads from the
+    checkout, as the dreaming guide's test does (issue #2186). A pull request
+    that changes one runs the Rust job, whatever else is documentation.
+
+    Read from the sources, so a new reader needs no entry here: a string
+    literal in a .rs file under rust/ that ends in ``../<path>``, or in
+    ``../<folder>`` for a folder above it, or that is exactly ``<path>`` (for
+    a document in a folder; "README.md" alone names many a fixture's own
+    file). Not seen: a path put together from smaller pieces, and a crate's
+    own document named from inside the crate (``../README.md``)."""
+    found = []
+    for path in paths:
+        folders = [str(parent) for parent in PurePosixPath(path).parents][:-1]
+        literals = [f'../{path}"', *(f'../{folder}{end}' for folder in folders for end in ('"', '/"'))]
+        if folders:
+            literals.append(f'"{path}"')
+        scan = subprocess.run(["git", "grep", "-q", "-F", "-f", "-", "--", ":(glob)rust/**/*.rs"],
+                              cwd=ROOT, input=("\n".join(literals) + "\n").encode("utf-8"),
+                              capture_output=True, timeout=45)
+        if scan.returncode not in (0, 1):
+            raise ValueError("could not search the Rust sources for the changed documents")
+        if scan.returncode == 0:
+            found.append(path)
+    return found
 
 
 def rust_docs_accepts(path: str) -> bool:
@@ -163,7 +179,7 @@ def rust_docs_accepts(path: str) -> bool:
 
 
 def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
-    """The documents (and any census) of a net diff that changes Rust and
+    """The documents of a net diff that changes Rust and
     documentation and nothing else, or [] for every other diff.
 
     Each path must be one the documentation classifier accepts, or one ci.yml
@@ -175,7 +191,7 @@ def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
         return []
     if all(map(RUST_ONLY.match, paths)) or pull_request_docs(paths, regular):
         return []
-    return [path for path in paths if path == CENSUS or is_documentation_path(path)]
+    return [path for path in paths if is_documentation_path(path)]
 
 
 def git(*args: str) -> str:
@@ -301,10 +317,6 @@ def doc_tests(paths: list[str]) -> list[str]:
             readers.update(tests)
     if "rust/daemon/divergences.md" in paths:
         readers.add(DIVERGENCE_POINTER_READER)
-    if CENSUS in paths or any(
-            path.startswith(("docs/", "examples/")) and PurePosixPath(path).suffix in CENSUS_EXTENSIONS
-            for path in paths):
-        readers.update(CENSUS_READERS)
     if RUST_PLAN_DOCS.intersection(paths):
         readers.add(PLAN_READER)
     if "rust/PARITY.md" in paths or any(path.startswith("rust/parity/") for path in paths):
@@ -386,21 +398,22 @@ def run_beside(tests: list[str]) -> list[str]:
     return [test for test in tests if test.split("::", 1)[0] not in whole]
 
 
-def report_census(env: Mapping[str, str]) -> None:
-    # --ci-check reports drift for a push that changes only docs. Its
-    # currency gate still applies to batch PRs and census/inventory changes.
-    # The scope job's two-commit checkout lacks the census's pinned frozen
-    # sources; fetch that one commit first.
-    fetch_frozen_sources(ROOT)
-    result = subprocess.check_output([sys.executable, str(ROOT / "rust/producer_census.py"), "--ci-check"],
-                                     cwd=ROOT, env=env, timeout=60, encoding="utf-8")
-    print(result, end="")
-    with Path(env["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-        summary.write(f"### Producer census\n\n{result}\n")
+def fetch_contract_pins() -> None:
+    """Fetch the commits CONTRACT_READER reads old tests and sources from,
+    into a shallow checkout that lacks them."""
+    from rust.contract_inventory import ORACLE, PHASE1_ORACLE
+    for pin in (ORACLE, PHASE1_ORACLE):
+        if subprocess.run(["git", "cat-file", "-e", f"{pin}^{{commit}}"], cwd=ROOT, capture_output=True).returncode:
+            subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin", pin],
+                           cwd=ROOT, check=True, timeout=120)
 
 
 def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[bool, bool]:
-    """Return whether to run full lanes and whether to run Rust lanes."""
+    """Return whether to run full lanes and whether to run Rust lanes.
+
+    A pull request of documents alone skips the Rust lanes unless a Rust
+    source reads one of them (`rust_reads`). The master push of such a change
+    still skips them: its pull request ran them, and the nightly does."""
     event = env.get("EVENT_NAME")
     try:
         if docs is None:
@@ -408,9 +421,11 @@ def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[boo
         if docs:
             # For a pull request, pull_request_skips_rust with its docs lane.
             if event == "push":
-                report_census(env)
                 return True, False
-            return bool(env.get("HEAD_REF", "").startswith(BATCH_PREFIX)), False
+            read = rust_reads(pull_request_changes(env)[0])
+            if read:
+                print(f"The Rust job runs: a Rust source reads {', '.join(read)}")
+            return bool(env.get("HEAD_REF", "").startswith(BATCH_PREFIX)), bool(read)
         if event == "pull_request":
             base = "HEAD^1"
         elif event == "merge_group" and env.get("MERGE_GROUP_BASE_REF") == MASTER:
@@ -427,8 +442,8 @@ def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[boo
             # Here the documentation lane was not selected: its rule or its
             # test selection failed, so only the narrower rule may skip.
             skips = (pull_request_skips_rust(paths, regular, docs_lane=False) if event == "pull_request"
-                     else regular and documentation_only(paths, allow_generated_census=True))
-            return not ordinary, not skips
+                     else regular and documentation_only(paths))
+            return not ordinary, not skips or bool(rust_reads(filter(is_documentation_path, paths)))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
         print(f"Rust scope unavailable: {error}", file=sys.stderr)
     return True, True
@@ -448,10 +463,8 @@ def main() -> None:
             print(f"docs: this job's other steps run {len(tests) - len(beside)} of the {len(tests)} selected "
                   f"targets: {', '.join(sorted(set(tests) - set(beside)))}", flush=True)
             tests = beside
-        if any(test.startswith("rust/test_producer_census.py") for test in tests):
-            # The guards job's one-commit checkout lacks the census's pinned
-            # frozen sources; fetch that one commit for its readers.
-            fetch_frozen_sources(ROOT)
+        if CONTRACT_READER in tests:
+            fetch_contract_pins()
         raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *tests], cwd=ROOT))
     decision, tests = docs_selection(os.environ)
     if args.workflow == "ci":
