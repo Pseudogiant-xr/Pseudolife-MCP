@@ -397,6 +397,14 @@ jobs:
           # by their timeout on 2026-10-15; whether rust-cache's save also
           # runs after a timeout cancellation is not yet observed here.
           cache-on-failure: true
+          # Only master saves this cache and the two release builds' caches;
+          # pull requests and batches read them. A copy saved under a pull
+          # request can be read by that pull request alone, and the store
+          # holds 10 GB for all: on 2026-12-25 about 20 GB were written in
+          # under two hours, 1.4 GB by each pull request whose Cargo.lock
+          # differed from master's, and pushed out master's release caches,
+          # so the next five batches compiled 298 crates each instead of 2.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       # The download tries again after a server error, a refused connection or
       # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
       # still decides what is installed. The stress jobs run this same script.
@@ -880,6 +888,9 @@ jobs:
           workspaces: rust
           shared-key: shim-release
           cache-on-failure: true
+          # Master alone saves (the Rust job's rust-cache step says why): its
+          # nightly runs this job every night.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build candidate
         run: cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
       # The compiler's dep-info for every non-test unit of the compile above
@@ -985,6 +996,9 @@ jobs:
           workspaces: rust
           shared-key: shim-harness
           cache-on-failure: true
+          # Master alone saves (the Rust job's rust-cache step says why): its
+          # nightly runs this job every night.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build embedding candidate
         run: cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
       # The compiler's dep-info for every non-test unit of the compile above
