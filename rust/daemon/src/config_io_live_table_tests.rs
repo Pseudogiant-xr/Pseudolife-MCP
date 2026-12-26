@@ -982,7 +982,6 @@ fn while_a_key_is_set_every_setting_of_the_dreamer_waits() {
             answer
         };
         assert_eq!(said(&page()), key_set, "{label}: the page");
-        let start = d.svc.runtime_config();
         let mut waited = Map::new();
         let mut live = BTreeSet::new();
         for k in knobs() {
@@ -1017,8 +1016,9 @@ fn while_a_key_is_set_every_setting_of_the_dreamer_waits() {
         }
         assert_eq!(live, BTreeSet::from(LIVE), "{label}");
         assert_eq!(waited.len(), 47, "{label}");
-        // All of them in one save: dreams and judges run on as they started,
-        // and the next start reads every one.
+        // All of them in one save: dreams and judges run on as before it, and
+        // the next start reads every one.
+        let start = d.svc.runtime_config();
         let answer = write(&Value::Object(waited.clone()));
         assert_eq!(answer["applied"], json!([]), "{label}");
         let now = d.svc.runtime_config();
