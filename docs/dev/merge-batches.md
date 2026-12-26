@@ -299,40 +299,13 @@ unrelated branch) refuses the whole build and changes no label. A member
 whose head the batch already holds (a stacked child merged first, a head
 already on master) makes no merge commit; it is recorded as contained, and
 its changes count under the merge that brought them. Subject to the snapshot
-checkpoint below, pending, cancelled, green or no checks admit it: a run
-cancelled by hand or by a re-trigger gave no verdict. GitHub also reports a
-job that ran past its `timeout-minutes` as cancelled, so the script reads
-the annotations of the latest attempt of each cancelled job: the runner's
-timeout message counts as failing, since the head likely hangs, and
-annotations it cannot read leave the pull request out of this batch as
-`unverified` until a retry reads them. A gate job (one that runs under
-`always()` and needs other jobs, such as `Parity / <os>`) still runs after a
-cancel and fails because the jobs it needs did not pass. The Parity gate's
-first step, "A needed job was cancelled" (`if: ${{ contains(needs.*.result,
-'cancelled') }}`, `run: exit 1`), fails exactly then and skips the verdict
-step, which reaches the same result. The gate counts as cancelled only when
-all of these hold: in the workflow file at the head commit, the gate has
-that exact step (only `name`, `id`, that `if` and that `run`), every gate
-step is a `run` step with a unique literal name, the gate sets no
-`defaults`, `env`, `container` or `services`, and its other settings and the
-workflow's `defaults` and `env` equal the checkout's copy; that step is, by
-position and name, the only one that failed, on every failed leg of the gate
-in that run attempt, listed in the rollup or not, except a leg that ran no
-step at all in a run attempt that itself concluded `cancelled` (a cancel
-that lands while the gate is starting fails it before any step, so it gave
-no verdict); no other job in that run attempt failed, timed out or needs
-action; and the jobs it needs include a cancelled one, none unfinished and
-none that ran past its timeout. A head that changes the gate's settings
-therefore stays failing until that change is on master. A head whose gate
-has no such step, from before the step was added, stays failing, because
-there a broken verdict script and a cancel fail the same step. The script
-reads the head's workflow because the API does not name the merge ref GitHub
-ran a pull request's workflow from, and refuses the downgrade when the run
-lists a job that file does not define. A failure the checkout's own
-workflows define no gate for is failing without any API read. Any other gate
-failure is failing, and a run, job or step list it cannot read is
-`unverified`, naming the read that failed. `merge` still counts a cancelled
-or failed check on the batch itself as red.
+checkpoint below, pending, green or no checks admit it. A cancelled check
+gave no verdict, and GitHub also reports a job that ran past its
+`timeout-minutes` as cancelled, so a head with one sits the batch out
+without a comment, keeps its label, and joins a later batch once the check
+is rerun. Rerunning the cancelled run clears it, because GitHub then lists
+only the new attempt; a separate later run of the same check does not.
+`merge` still counts a cancelled or failed check on the batch itself as red.
 
 ### Own-head snapshot checkpoint
 
@@ -450,10 +423,10 @@ another still succeeds and gates the wrong set.
   the batch changes anything under `rust/`, it last runs the Rust compile
   check (below) and exits 1 if that fails. A labelled pull request that sits
   the batch out as not ready (a draft, a pending replay, a failing or
-  unreadable CI record) is also judged as if it were ready, against master
-  alone, and `build` prints what would still refuse it (`#N, once ready:
-  ...`, or "nothing else refuses it"): every CI budget job missing an accept
-  record, a release cut's unfolded fragments, and a conflict with master (a
+  cancelled check) is also judged as if it were ready, against master alone,
+  and `build` prints what would still refuse it (`#N, once ready: ...`, or
+  "nothing else refuses it"): every CI budget job missing an accept record,
+  a release cut's unfolded fragments, and a conflict with master (a
   compatible one only in the budget file is normalized, so it is not shown).
   A conflict with another member shows only once it merges. The report never
   refuses the build.
@@ -535,13 +508,13 @@ another still succeeds and gates the wrong set.
   review link and CI plus the suite and Rust harness results, and comments
   on each dropped member.
 
-Drafts, heads with failing CI and heads that moved after listing are left
-out without a comment. A member that conflicts is dropped: the script
-aborts that merge, and `open` comments on the pull request naming what it
-collided with (master itself, or the earlier members that touch the
-conflicted files) and removes its label, so the next batch does not pick
-it up again; a dropped member whose head moved since `build` keeps its
-label and gets no comment. Its author merges master forward once the collision has
+Drafts, heads with failing or cancelled CI and heads that moved after
+listing are left out without a comment. A member that conflicts is dropped:
+the script aborts that merge, and `open` comments on the pull request naming
+what it collided with (master itself, or the earlier members that touch the
+conflicted files) and removes its label, so the next batch does not pick it
+up again; a dropped member whose head moved since `build` keeps its label
+and gets no comment. Its author merges master forward once the collision has
 landed, reruns its targeted tests, and re-applies the label. If no member
 merges cleanly, no batch is built, the collisions are reported at once and
 the local branch is deleted.

@@ -268,7 +268,7 @@ class Member:
     checks: str
     labeled_at: str | None = None
     draft: bool = False
-    checks_why: str = ""   # for `unverified`: the read that failed; for `failing`: the red checks
+    checks_why: str = ""   # for `failing` and `cancelled`: which checks
     snapshot_required: bool | None = None
     # Not required only because the head's own Rust run showed its scope
     # skipped the Rust lanes: `open` reads that run again before publishing.
@@ -416,20 +416,11 @@ _sleep = time.sleep
 _clock = time.monotonic
 
 # Conclusions that are a known failure on a member's own head. CANCELLED is
-# not one: a run cancelled by hand (maintainer, 2026-10-29: cancel CI that is
-# not part of a batch) or by a re-trigger gave no verdict, and the batch's CI
-# is its members' CI. `merge` still counts a cancelled batch check as red
-# (PASSING, above).
+# not one, but it gave no verdict either, and GitHub reports a job that ran
+# past its timeout-minutes the same way: a head with one waits for a rerun.
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 CANCELLED = "CANCELLED"
-# GitHub reports a job that ran past its timeout-minutes as CANCELLED, not
-# TIMED_OUT, and the runner annotates it with this message (jobs
-# 116301727515 and 116323387861, 2026-10-15: "The job has exceeded the
-# maximum execution time of 25m0s"; runners in 2023-24 wrote "The job
-# running on runner <name> has exceeded ..."). Such a head likely hangs, so
-# it stays a known failure.
-TIMEOUT_ANNOTATION = re.compile(
-    r"The job (running on runner .+ )?has exceeded the maximum execution time")
+_ACTIONS_RUN = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 _ACTIONS_JOB = re.compile(r"/actions/runs/\d+/job/(\d+)(?:[?#].*)?$")
 SNAPSHOT_WORKFLOW = ".github/workflows/rust.yml"
 SNAPSHOT_JOBS = ("Rust / ubuntu-latest", "Rust / windows-latest")
@@ -709,79 +700,48 @@ def _check_state(check: dict) -> str:
 
 
 def _checks(rollup: list[dict] | None) -> str:
-    """One word for a head's CI: green, pending, cancelled, unverified,
-    failing or none (`_checks_why`)."""
+    """One word for a head's CI: green, pending, cancelled, failing or none
+    (`_checks_why`)."""
     return _checks_why(rollup)[0]
 
 
 def _checks_why(rollup: list[dict] | None) -> tuple[str, str]:
-    """(one word for a head's CI, why); for `failing` the why names the red
-    checks."""
-    word, why = _counted_checks_why(rollup)
-    if word == "failing" and not why:
-        red = sorted({_check_name(check) for check in _standing_failures(rollup)})
-        why = ", ".join(red)
-    return word, why
-
-
-def _counted_checks_why(rollup: list[dict] | None) -> tuple[str, str]:
-    """(one word for a head's CI, why): green, pending, cancelled,
-    unverified, failing or none; `failing` and `unverified` keep a member
-    out of a batch, and for `unverified` the why names the read that failed.
-
-    A cancelled Actions job that is the latest attempt of its check is read
-    for the runner's timeout annotation: a timeout is `failing`, and
-    annotations that cannot be read leave the head `unverified` (retry).
-    A FAILURE of a gate job counts as cancelled when it failed at its
-    cancelled-need step only because jobs it needs were cancelled
-    (`_gate_cancelled`); any other failure is `failing` before any read.
+    """(one word for a head's CI, why): green, pending, cancelled, failing or
+    none. `failing` and `cancelled` keep a member out of a batch, and the why
+    names the checks.
 
     A failure is counted unless a run of the same check finished after it
     started (`_standing_failures`): a head can carry several runs of one
     workflow, so a failure a later run replaced does not count, while a
     newer failure still outweighs an older success, and an older run that
-    is still going hides nothing."""
+    is still going hides nothing. Every cancelled check counts, whatever
+    other runs of it say: GitHub does not tell which run came later (a
+    partial rerun copies the jobs that had passed under new job numbers),
+    but after a rerun it lists only that run's new attempt, so rerunning
+    the cancelled run clears it. A gate such as `Parity / <os>` fails
+    because a job it needs was cancelled, so the why of a failing head
+    names the cancelled checks too."""
     if not rollup:
         return "none", ""
-    failures = _standing_failures(rollup)
-    if any(_check_state(check) != "FAILURE"
-           or not _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-           for check in failures):
-        return "failing", ""                # no gate's failure: nothing to read
-    local: dict = {}
-    if failures:
-        local = _local_workflows()
-        gates = _local_gates(local)
-        if not all(_gate_named(check, gates) for check in failures):
-            return "failing", ""            # the checkout defines no such gate
-    latest = {id(check) for check in _latest_checks(rollup)}
-    pending = cancelled = False
-    unread = ""                             # the first read that failed
-    runs: dict = {}
-    probes: dict = {}
-    for check in failures:
-        verdict, why = _gate_cancelled(check, runs, probes, local)
-        if verdict is False:
-            return "failing", ""
-        cancelled = True
-        unread = unread or (why if verdict is None else "")
+    red = {_check_name(check) for check in _standing_failures(rollup)}
+    stopped = _cancelled_checks(rollup)
+    if red:
+        return "failing", ", ".join(sorted(red)) + (
+            f"; cancelled on the same head: {stopped}, so rerun the whole cancelled run first" if stopped else "")
+    if stopped:
+        return "cancelled", stopped
+    return ("pending" if any(_unfinished(check) for check in rollup) else "green"), ""
+
+
+def _cancelled_checks(rollup: list[dict]) -> str:
+    """Every cancelled check, by the run whose rerun clears it."""
+    runs: dict[str, set[str]] = {}
     for check in rollup:
         if _check_state(check) == CANCELLED:
-            if id(check) not in latest:
-                continue                    # an attempt a rerun replaced
-            job = _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-            if not job:
-                cancelled = True            # no Actions job: no annotations
-                continue
-            timed_out, why = _probe_timeout(job.group(1), probes)
-            if timed_out:
-                return "failing", ""
-            cancelled = True
-            unread = unread or (why if timed_out is None else "")
-    pending = any(_unfinished(check) for check in rollup
-                  if _check_state(check) != CANCELLED)
-    return (("unverified", unread) if unread else ("pending", "") if pending
-            else ("cancelled", "") if cancelled else ("green", ""))
+            run = _ACTIONS_RUN.search(check.get("detailsUrl") or "")
+            runs.setdefault(run.group(1) if run else "", set()).add(_check_name(check))
+    return "; ".join(", ".join(sorted(names)) + (f" in run {run}" if run else "")
+                     for run, names in sorted(runs.items()))
 
 
 def _unread(what: str, exc: BaseException) -> str:
@@ -791,70 +751,16 @@ def _unread(what: str, exc: BaseException) -> str:
     else:
         cause = f"unexpected reply: {type(exc).__name__}: {exc}"
     return f"{what} could not be read ({cause})"
-
-
-def _probe_timeout(job_id: str, probes: dict) -> tuple[bool | None, str]:
-    """Whether a cancelled Actions job ran past its timeout-minutes, from the
-    runner's annotation read by the job's id (its check-run id); None (with
-    why) when the annotations cannot be read. `probes` caches the answer by
-    job id within one `_checks_why`."""
-    if job_id in probes:
-        return probes[job_id]
-    try:
-        # Every page (a job's own annotations can come first), one JSON
-        # string per message so a multi-line message is matched whole.
-        out = gh("api", f"repos/{{owner}}/{{repo}}/check-runs/{job_id}/annotations",
-                 "--paginate", "--jq", ".[].message | @json")
-        messages = [json.loads(line) for line in out.splitlines() if line.strip()]
-        answer: tuple[bool | None, str] = (
-            any(isinstance(m, str) and TIMEOUT_ANNOTATION.match(m) for m in messages), "")
-    except (Refusal, ValueError) as exc:
-        answer = (None, _unread(f"the annotations of job {job_id}", exc))
-    probes[job_id] = answer
-    return answer
-
-
-# A gate job runs under `always()` and fails unless the jobs it needs passed,
-# so a cancel that stopped those jobs still leaves it FAILURE: rust.yml's
-# `Parity / <os>` on #1059's head 3dda95a1 (run 40992819326, job
-# 123859514294, 2026-10-30) failed only because `Rust / <os>` was cancelled.
-# Its check run carries no cause (annotation "Process completed with exit
-# code 1"), so the cause is read from the workflow, the job's steps and the
-# run's jobs. Without `always()` a job is skipped once its run is cancelled,
-# so it cannot fail this way and its FAILURE stays its own.
-_ALWAYS = re.compile(r"\balways\(\s*\)")
 _EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
-# The gate step that fails exactly when a job it needs was cancelled (and
-# skips the verdict step then), so a failure there has no other cause; a
-# gate without it fails at its verdict, which a broken verdict script would
-# do as well (Codex's repro on #1068: a `throw` there beside a cancelled
-# need), so it is never downgraded. Only these keys, which change nothing
-# the step does beyond its condition and command.
-CANCEL_STEP_IF = "${{ contains(needs.*.result, 'cancelled') }}"
-CANCEL_STEP_RUN = "exit 1"
-CANCEL_STEP_KEYS = {"name", "id", "if", "run"}
-# Gate job keys that change how a step starts (its directory, shell,
-# environment or machine) before its script runs, so the cancelled-need
-# step could fail on them: a gate carrying any is never downgraded. Its
-# other keys, and the workflow's `defaults` and `env`, must equal the
-# checkout's copy, which the gate already runs under.
-GATE_STEP_SETTINGS = {"defaults", "env", "container", "services"}
-WORKFLOW_STEP_SETTINGS = ("defaults", "env")
-# The runner's own first step: workflow step i (from 0) is API step i + 2.
-SETUP_STEP = "Set up job"
-# A job conclusion that is no failure on the head: a skip the gate admits or
-# rejects by design, or a cancel (whose timeout is read separately).
-_NO_VERDICT = {"success", "skipped", "neutral", "cancelled"}
 
 
 def _yaml():
     try:
-        import yaml   # PyYAML, a project dependency; only a failed check needs it
+        import yaml   # PyYAML, a project dependency
     except ImportError:
-        raise Refusal("telling a gate failed by cancelled jobs from a real failure "
-                      "reads the workflow with PyYAML, a project dependency this "
-                      "Python lacks; nothing was changed: run `python -m pip install "
-                      "pyyaml` (or use the project's environment) and try again") from None
+        raise Refusal("reading a workflow file needs PyYAML, a project dependency this Python "
+                      "lacks; nothing was changed: run `python -m pip install pyyaml` (or use "
+                      "the project's environment) and try again") from None
     return yaml
 
 
@@ -894,10 +800,6 @@ def _needs(job: dict) -> set[str]:
     return {needs} if isinstance(needs, str) else {str(n) for n in needs}
 
 
-def _is_gate(job: dict) -> bool:
-    return bool(_needs(job)) and bool(_ALWAYS.search(str(job.get("if", ""))))
-
-
 def _local_workflows() -> dict[str, dict]:
     """This checkout's workflows by workflow name. `build` reads them on
     origin/master and `open` on the batch branch, whose members can add or
@@ -913,224 +815,6 @@ def _local_workflows() -> dict[str, dict]:
             continue                        # unreadable here: no gate seen
         workflows.setdefault(str(data.get("name") or f".github/workflows/{path.name}"), data)
     return workflows
-
-
-def _local_gates(workflows: dict[str, dict]) -> list[tuple[str, re.Pattern]]:
-    """(workflow name, run-name pattern) of every gate job in the checkout's
-    workflows, the filter that keeps a plain failure from any API read. A
-    gate only the member's head defines is not seen, so its failure stays
-    failing."""
-    return [(name, _job_pattern(job_id, job))
-            for name, data in workflows.items()
-            for job_id, job in data["jobs"].items() if _is_gate(job)]
-
-
-def _gate_named(check: dict, gates: list[tuple[str, re.Pattern]]) -> bool:
-    return any(workflow == check.get("workflowName") and pattern.fullmatch(_check_name(check))
-               for workflow, pattern in gates)
-
-
-def _is_cancel_step(step: dict) -> bool:
-    """Named, with exactly `if: CANCEL_STEP_IF` and `run: exit 1`, and no key
-    but CANCEL_STEP_KEYS."""
-    return (set(step) <= CANCEL_STEP_KEYS and isinstance(step.get("name"), str)
-            and isinstance(step.get("if"), str) and step["if"].strip() == CANCEL_STEP_IF
-            and isinstance(step.get("run"), str) and step["run"].strip() == CANCEL_STEP_RUN)
-
-
-def _gate_steps(head: dict, gate_id: str, local: dict | None) -> tuple[list[str], int] | None:
-    """(the gate's step names, its cancelled-need step's index) when the
-    gate at the head can only fail that step on a cancel: no key in
-    GATE_STEP_SETTINGS, its other keys but `steps` and the workflow's
-    `defaults` and `env` equal to `local` (the checkout's copy), every step a
-    `run` step (no action, so no pre or post step) with a unique literal
-    name, and exactly one cancelled-need step. None otherwise."""
-    gate = head["jobs"][gate_id]
-    mine = (local or {}).get("jobs", {}).get(gate_id)
-    if not isinstance(mine, dict) or GATE_STEP_SETTINGS & set(gate):
-        return None
-    if ({k: v for k, v in gate.items() if k != "steps"}
-            != {k: v for k, v in mine.items() if k != "steps"}):
-        return None
-    if any(head.get(key) != local.get(key) for key in WORKFLOW_STEP_SETTINGS):
-        return None
-    steps = gate.get("steps")
-    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-        return None
-    names = [s.get("name") for s in steps]
-    if (any(not isinstance(n, str) or "${{" in n for n in names)
-            or len(set(names)) != len(names)
-            or any("uses" in s or not isinstance(s.get("run"), str) for s in steps)):
-        return None
-    cancels = [i for i, s in enumerate(steps) if _is_cancel_step(s)]
-    return (names, cancels[0]) if len(cancels) == 1 else None
-
-
-def _failed_at_cancel_step(steps: list, names: list[str], index: int) -> bool:
-    """Whether a gate job's API steps are the workflow's, in place, and the
-    one that failed is its cancelled-need step: API step 1 is the runner's
-    SETUP_STEP, workflow step i is API step i + 2 under its own name, and
-    every other step succeeded or skipped."""
-    ran = {int(step["number"]): (str(step["name"]), step.get("conclusion")) for step in steps}
-    if ran.get(1, ("",))[0] != SETUP_STEP:
-        return False
-    if any(ran.get(i + 2, ("",))[0] != name for i, name in enumerate(names)):
-        return False
-    failed = [number for number, (_, c) in ran.items() if c not in ("success", "skipped")]
-    return failed == [index + 2] and ran[index + 2][1] == "failure"
-
-
-def _static_parity_peer(gate_id: str, jobs: dict) -> str | None:
-    """Match the same verdict split into two static required check names."""
-    systems = {"parity": "ubuntu-latest", "parity-windows": "windows-latest"}
-    if gate_id not in systems or not systems.keys() <= jobs.keys():
-        return None
-    for job_id, system in systems.items():
-        job = jobs[job_id]
-        if job.get("name") != f"Parity / {system}" or job.get("runs-on") != system or "strategy" in job:
-            return None
-    common = [{k: v for k, v in jobs[job_id].items() if k not in ("name", "runs-on")}
-              for job_id in systems]
-    return next(job_id for job_id in systems if job_id != gate_id) if common[0] == common[1] else None
-
-
-def _gate_cancelled(check: dict, runs: dict, probes: dict,
-                    local: dict[str, dict]) -> tuple[bool | None, str]:
-    """Whether a FAILURE check is a gate that failed only because jobs it
-    needs were cancelled, with why when that cannot be read. All must hold:
-
-    - its job in the workflow file at the run's head commit runs under
-      `always()`, has `needs` and can fail its cancelled-need step on
-      nothing but a cancel (`_gate_steps`, against the checkout's copy in
-      `local`). GitHub runs a pull request's workflow from its merge ref,
-      which the API does not name, so every job the run lists must match a
-      job of that file, or the downgrade is refused;
-    - that step is, by position and name, the only one that failed, on this
-      leg and on every other failed leg of the gate in the run attempt,
-      whether the rollup lists that leg or not (`_failed_at_cancel_step`).
-      The two static Parity jobs count as legs only when their verdict
-      definitions agree and both match the checkout's cancel contract.
-      A leg may also run no step at all in an attempt that concluded
-      `cancelled` (cancelled while starting, so it gave no verdict);
-    - no other job in the run attempt failed, timed out or needs action,
-      and none the gate needs is unfinished;
-    - a job it needs, and nothing outside its needs, was cancelled, and no
-      such job ran past its timeout.
-
-    False when that is not proven; None when GitHub's record cannot be read.
-    `runs` caches each run attempt's and job's read, `probes` the timeout
-    reads."""
-    job = _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-    if not job:
-        return False, ""
-
-    def job_meta(job_id: str) -> dict:
-        if ("job", job_id) not in runs:
-            runs[("job", job_id)] = json.loads(
-                gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}"))
-        return runs[("job", job_id)]
-
-    what = f"job {job.group(1)}"
-    try:
-        meta = job_meta(job.group(1))
-        key = (int(meta["run_id"]), int(meta["run_attempt"]))
-        if key not in runs:
-            what = f"run {key[0]}"
-            run = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{key[0]}"))
-            path, head = str(run["path"]).split("@", 1)[0], str(meta["head_sha"])
-            what = f"{path} at {head[:12]}"
-            data = _workflow(gh("api", "-H", "Accept: application/vnd.github.raw+json",
-                                f"repos/{{owner}}/{{repo}}/contents/{path}?ref={head}"), what)
-            what = f"the jobs of run {key[0]} attempt {key[1]}"
-            out = gh("api", "--paginate",
-                     f"repos/{{owner}}/{{repo}}/actions/runs/{key[0]}/attempts/{key[1]}/jobs"
-                     # 100 a page made GitHub answer 502 on every try for a
-                     # 140-job attempt (run 40995606796, 2026-10-30); 50 worked.
-                     "?per_page=50", "--jq", ".jobs[] | @json")
-            # The run's record describes its latest attempt only.
-            ended = run.get("conclusion") if int(run.get("run_attempt") or 0) == key[1] else None
-            runs[key] = (data, [json.loads(line) for line in out.splitlines() if line.strip()],
-                         ended)
-        data, listed, ended = runs[key]
-        defs = data["jobs"]
-        what = f"the jobs of run {key[0]} attempt {key[1]}"
-        patterns = {job_id: _job_pattern(job_id, d) for job_id, d in defs.items()}
-
-        def owners(name: str) -> set[str]:
-            return {job_id for job_id, p in patterns.items() if p.fullmatch(name)}
-
-        gate = owners(str(meta["name"]))
-        if len(gate) != 1:
-            return False, ""                # not one job of this workflow
-        gate_id = gate.pop()
-        definition = defs[gate_id]
-        needs = _needs(definition)
-        shape = _gate_steps(data, gate_id, local.get(str(check.get("workflowName"))))
-        if not _is_gate(definition) or shape is None:
-            return False, ""                # no gate, or none that names a cancel
-        shapes = {gate_id: shape}
-        peer = _static_parity_peer(gate_id, defs)
-        if peer is not None:
-            peer_shape = _gate_steps(data, peer, local.get(str(check.get("workflowName"))))
-            if peer_shape is not None:
-                shapes[peer] = peer_shape
-        if any(not owners(str(other["name"])) for other in listed):
-            return False, ""                # the run is not this file's
-        legs = [(str(meta["id"]), gate_id)] + [
-            (str(other["id"]), next(iter(named))) for other in listed
-            if len(named := owners(str(other["name"]))) == 1 and named <= shapes.keys()
-            and other.get("id") != meta.get("id")
-            and other.get("conclusion") is not None
-            and other.get("conclusion") not in _NO_VERDICT]
-        stepless = []
-        for leg, owner in legs:
-            names, index = shapes[owner]
-            what = f"job {leg}"
-            leg_meta = job_meta(leg)
-            steps = leg_meta.get("steps")
-            if steps == [] and ended == "cancelled" and leg_meta.get("conclusion") == "failure":
-                # Cancelling the attempt while this leg was starting failed it
-                # before any step ran (#1074's 7cb16da6), so it gave no
-                # verdict; the needed jobs below still decide.
-                stepless.append(leg)
-                continue
-            if not isinstance(steps, list) or not steps:
-                return None, f"the steps of job {leg} could not be read (none listed)"
-            what = f"the steps of job {leg}"
-            if not _failed_at_cancel_step(steps, names, index):
-                return False, ""            # this leg failed for another reason
-        what = f"the jobs of run {key[0]} attempt {key[1]}"
-        cancelled = []
-        for other in listed:
-            named = owners(str(other["name"]))
-            if other.get("id") == meta.get("id") or (len(named) == 1 and named <= shapes.keys()):
-                continue                    # a leg of this gate, read above
-            conclusion = other.get("conclusion")
-            if conclusion is not None and conclusion not in _NO_VERDICT:
-                return False, ""            # a job of the run failed
-            if not named & needs:
-                continue
-            if conclusion is None:
-                return False, ""            # a needed job never finished
-            if conclusion == "cancelled" and named <= needs:
-                cancelled.append(str(other["id"]))
-    except (Refusal, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return None, _unread(what, exc)
-    if not cancelled:
-        if stepless:
-            # The cancel reached only the gate: nothing failed, but no
-            # verdict was given either, so a rerun of its CI decides.
-            return None, (f"gate job {stepless[0]} was cancelled before it ran a step "
-                          "and no job it needs was cancelled (rerun its CI)")
-        return False, ""                    # no needed job was cancelled
-    verdict: tuple[bool | None, str] = (True, "")
-    for job_id in cancelled:
-        timed_out, why = _probe_timeout(job_id, probes)
-        if timed_out:
-            return False, ""
-        if timed_out is None and verdict[0]:
-            verdict = (None, why)
-    return verdict
 
 
 def _check_name(check: dict) -> str:
@@ -1169,7 +853,7 @@ def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None =
         m.rust_jobs = "; ".join(f"{name}: {_check_state(jobs[name]).lower() or str(jobs[name].get('status', 'pending')).lower()}"
                               if name in jobs else f"{name}: absent"
                               for name in ("Rust / ubuntu-latest", "Rust / windows-latest"))
-        if not m.draft and m.checks not in ("failing", "unverified"):
+        if not m.draft and m.checks not in ("failing", "cancelled"):
             m.snapshot_required, why = _snapshot_requirement(
                 m, base_sha, row.get("statusCheckRollup"))
             m.snapshot, m.snapshot_why = _snapshot_state(
@@ -1275,19 +959,20 @@ def _collision(member: Member, conflicted: list[str], merged: list[Member],
 def _not_ready(m: Member) -> str | None:
     """Why a labelled pull request sits this batch out, keeping its label.
 
-    Other CI can be pending, cancelled or absent: the batch's CI is its
-    CI. The own-head snapshot checkpoint must finish when required, and a
-    failing head is a known failure and waits."""
+    Other CI can be pending or absent: the batch's CI is its CI. The
+    own-head snapshot checkpoint must finish when required, a failing head
+    is a known failure and waits, and a cancelled check waits for a rerun."""
     if m.draft:
         return "is a draft"
     if m.checks == "failing":
         red = f" ({m.checks_why})" if m.checks_why else ""
         return (f"CI on its head is failing{red}; it joins a batch once a rerun of "
                 "the failed job passes or a push replaces that head")
-    if m.checks == "unverified":
-        why = m.checks_why or "GitHub's record of its CI could not be read"
-        return (f"{why}, so a timeout or a failure is not ruled out; it joins a "
-                "batch built once that read succeeds")
+    if m.checks == "cancelled":
+        return (f"CI on its head was cancelled ({m.checks_why}), which is no verdict and may be a "
+                "timeout; it joins a batch once that run is rerun (`gh run rerun <run id>`, once no other "
+                "run on the head is going; another run of the check does not replace it) or a push replaces "
+                "that head")
     if m.snapshot in ("pending", "failing", "unverified"):
         return m.snapshot_why or "own-head snapshot replay has not finished successfully"
     return None
@@ -5119,13 +4804,16 @@ def _refuse_red_members(plan: Plan) -> None:
                 raise Refusal(f"#{m.number}'s head moved since snapshot admission; rebuild the batch")
             continue
         checks, why = _checks_why(view.get("statusCheckRollup"))
-        if checks == "unverified":
-            raise Refusal(f"#{m.number} on {m.sha[:12]}: {why}, so a timeout or a "
-                          "failure is not ruled out; nothing was opened: run `open` "
-                          "again once that read succeeds")
+        if checks == "cancelled":
+            raise Refusal(f"#{m.number}'s own CI was cancelled on {m.sha[:12]} since `build` ({why}), "
+                          "which is no verdict and may be a timeout; nothing was opened: rerun it "
+                          "(`gh run rerun <run id>`, once no other run on the head is going; another "
+                          "run of the check does not replace it), then run `open` again")
         if checks == "failing":
-            raise Refusal(f"#{m.number}'s own CI is now failing on {m.sha[:12]}, a known "
-                          "failure this batch would carry. Drop it: switch back with "
+            raise Refusal(f"#{m.number}'s own CI is now failing on {m.sha[:12]} ({why}), a known "
+                          "failure this batch would carry. Where a cancelled run caused it, rerun "
+                          "that run (`gh run rerun <run id>`), then run `open` again. "
+                          "Otherwise drop it: switch back with "
                           f"`git switch --detach {REMOTE}/{BASE}`, remove the local "
                           "branch and build again (it sits out while its head is red)")
         if m.snapshot_ci_skip and m.snapshot_required is False:
