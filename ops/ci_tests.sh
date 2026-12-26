@@ -83,7 +83,7 @@ trap cleanup EXIT
 # CPU the runner draws. 24 min for a half: half 1 is as long as
 # test_integrate_script.py, whose slowest of seven batch runs of 24 to 26
 # December 2026 took 15.6 min (run 51813211767), and the halves' first
-# two hosted runs took 11.1 to 15.3, so 24 leaves more than 40%. Setup
+# four hosted runs took 10.1 to 15.3, so 24 leaves more than 40%. Setup
 # and the kill grace must still fit inside the job's 30
 # (tests/test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment

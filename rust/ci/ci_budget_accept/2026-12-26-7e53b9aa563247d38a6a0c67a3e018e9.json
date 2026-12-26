@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-half",
+  "before": null,
+  "fingerprint": "c9b15344399d6bb4",
+  "reason": "Re-measured from hosted runs 51949119198, 51951622525, 51954516775, 51985810175"
+}

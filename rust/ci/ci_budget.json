@@ -164,9 +164,9 @@
     "limits": {
       "jobs": 10,
       "runner_minutes": 104,
-      "longest_job_minutes": 41,
-      "critical_path_minutes": 41,
-      "why": "2026-11-14 (issue #1408): re-measured on master push 43456549451 and batches 43495728956 and 43476091008, each job only on runs of its current definition (guards runs instead of the four test lanes when scope skips them, so the sum overstates a run). The test job grew from 22.4 to 34.0 minutes (27.1-37.3 across those runs and batch 43525635914, whose first attempt the 35-minute pytest bound killed), so the runner-minute, longest-job and critical-path limits are about 10% above the slowest: 87.1 -> 96, 37.3 -> 41, scope -> test 37.5 -> 41. What they buy: a suite as slow as today's finishes instead of costing a batch cycle. 2026-11-14 (the Python freeze): test-lite-linux, the whole suite on embedded PostgreSQL, left with the lite tier, so the job limit falls to 7; the minute limits stay until the first two batches that collect only the live test files are measured. 2026-11-18: raise the runner-minute limit from 96 to 97 to cover the 96.6-minute sum after pricing Windows lite at 29.6 minutes from its two latest successful batches. The added allowance accounts for work those runs already performed. 2026-11-30: lock-resolve, the 0.5-minute pip dry run of the retired Python daemon image's lock, left with that image, so the job limit falls to 6; the minute limits are unchanged. 26 December 2026: `test` and `test-lite-windows` run in two halves side by side, each with a gate of a few seconds that keeps its name: 4 more jobs, two of them for about 15 minutes at the start of a batch and two for seconds. Runner minutes go from 97 to 104, although the halves repeat only about 6 minutes of setup: the halves are priced at the slowest of seven runs until they are measured. For a batch the two long Python jobs end after about 12 and 16 minutes (median) instead of 22 and 27."
+      "longest_job_minutes": 28,
+      "critical_path_minutes": 28,
+      "why": "2026-11-14 (issue #1408): re-measured on master push 43456549451 and batches 43495728956 and 43476091008, each job only on runs of its current definition (guards runs instead of the four test lanes when scope skips them, so the sum overstates a run). The test job grew from 22.4 to 34.0 minutes (27.1-37.3 across those runs and batch 43525635914, whose first attempt the 35-minute pytest bound killed), so the runner-minute, longest-job and critical-path limits are about 10% above the slowest: 87.1 -> 96, 37.3 -> 41, scope -> test 37.5 -> 41. What they buy: a suite as slow as today's finishes instead of costing a batch cycle. 2026-11-14 (the Python freeze): test-lite-linux, the whole suite on embedded PostgreSQL, left with the lite tier, so the job limit falls to 7; the minute limits stay until the first two batches that collect only the live test files are measured. 2026-11-18: raise the runner-minute limit from 96 to 97 to cover the 96.6-minute sum after pricing Windows lite at 29.6 minutes from its two latest successful batches. The added allowance accounts for work those runs already performed. 2026-11-30: lock-resolve, the 0.5-minute pip dry run of the retired Python daemon image's lock, left with that image, so the job limit falls to 6; the minute limits are unchanged. 27 December 2026: `test` and `test-lite-windows` run in two halves side by side, each with a gate of a few seconds that keeps its name. Jobs go from 6 to 10: two more of 12 to 20 minutes at the start of a batch and two gates. What they buy: in four hosted runs the longer half took 13.3 to 18.1 minutes on Linux and 18.1 to 20.4 on Windows, where the one job took 23 and 28 (medians of eight batches of 24 to 26 December). Runner minutes stay at 97: the budgeted sum is 95.7 with the halves measured. Longest job and critical path fall from 41 to 28, because the 34-minute test job they rested on is gone: the longest is now test-lite-macos, budgeted at 22.1 minutes and 25.2 at its slowest in the last eleven batches, plus about 10%."
     },
     "pip_no_compile": false,
     "needs_without_data": {
@@ -178,9 +178,10 @@
       }
     },
     "measured_on": [
-      43456549451,
-      43495728956,
-      43476091008
+      51949119198,
+      51951622525,
+      51954516775,
+      51985810175
     ],
     "jobs": {
       "scope": {
@@ -191,36 +192,29 @@
         "estimate": "2026-11-15: a Rust-only batch or push also runs the 20 live tests that read rust/ files, with a PostgreSQL service. That step took 12.3 min on two workers on a Windows desktop (1,532 passed, 7 platform skips); about 6 is expected on hosted ubuntu-latest, plus the 1.9 measured for the tree-wide guards and about 0.5 for the service. The step also runs tests/test_installer_legacy_hooks_native.py since #1560 (the legacy-hooks tests that reach the native client's hook-settings): 26 cases in 30.9 s serially in WSL at e78826f72, so about 0.3 more on two workers. An ordinary pull request skips the step (about 2.4). Re-measure from the first Rust-only batch's run."
       },
       "test half 1": {
-        "minutes": 17.5,
-        "estimate": "26 December 2026. The suite's six files of ops/ci_tests.sh's list, on two workers, setup included. Projected from the per-file and step times of seven batch runs of 24 to 26 December 2026 with this division; the slowest of them. A hosted run of the halves replaces it."
+        "minutes": 14.7
       },
       "test half 2": {
-        "minutes": 15.3,
-        "estimate": "26 December 2026. Every other test file, on two workers, setup included. Projected from the per-file and step times of seven batch runs of 24 to 26 December 2026 with this division; the slowest of them. A hosted run of the halves replaces it."
+        "minutes": 15.4
       },
       "test": {
-        "minutes": 0.2,
-        "estimate": "26 December 2026. A gate with two short shell steps; rust.yml's Parity gates take 0.1 minute."
+        "minutes": 0.1
       },
       "test-lite-windows half 1": {
-        "minutes": 19.6,
-        "estimate": "26 December 2026. The first list in the job's matrix, setup included. Projected from the per-file and step times of seven batch runs of 24 to 26 December 2026 with this division; the slowest of them. A hosted run of the halves replaces it."
+        "minutes": 19.9
       },
       "test-lite-windows half 2": {
-        "minutes": 18.6,
-        "estimate": "26 December 2026. The second list in the job's matrix, setup included. Projected from the per-file and step times of seven batch runs of 24 to 26 December 2026 with this division; the slowest of them. A hosted run of the halves replaces it."
+        "minutes": 13.2
       },
       "test-lite-windows": {
-        "minutes": 0.2,
-        "estimate": "26 December 2026. A gate with one short shell step; rust.yml's Parity gates take 0.1 minute."
+        "minutes": 0.1
       },
       "test-lite-macos": {
         "minutes": 22.1,
         "estimate": "14 December 2026. Retain 21.3 minutes for existing steps and add 0.8 minute for the updater terminal and publication tests. On the Linux dev box at 300d53c4a the test build with cached dependencies took 34.43 seconds and the four tests took 0.03 seconds. Allow 40% more for runner variation and remeasure on hosted macOS."
       },
       "frontend": {
-        "minutes": 0.6,
-        "estimate": "22 December 2026. Allow six seconds above the measured 0.5 minute for playwright-core and the rendered passkey test. Local installation added one package in 0.85 seconds and the focused Vitest run took 1.85 seconds. Reuse Chrome on the Ubuntu runner without a browser download."
+        "minutes": 0.7
       }
     }
   },
