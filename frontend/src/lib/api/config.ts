@@ -22,10 +22,10 @@ export interface Knob {
   /** "url": the server refuses anything but an http(s) URL. */
   format?: string;
   suggestions?: string[];
-  /** The live effective value in the running daemon (may be null). */
+  /** The value the daemon runs with (may be null). */
   value: unknown;
-  /** Restart knobs only: the value saved in config.yaml for the next start,
-   *  present when it differs from the running `value`. */
+  /** The value saved in config.yaml for the next start, present when it waits
+   *  for one and differs from the running `value`. */
   saved?: unknown;
 }
 
@@ -38,6 +38,8 @@ export interface KnobGroup {
 export interface ConfigResponse {
   config_path?: string;
   groups: KnobGroup[];
+  /** The daemon has a provider key; absent otherwise. It reads its keys only when it starts. */
+  key_set?: boolean;
 }
 
 /** POST /api/config */
@@ -47,6 +49,8 @@ export interface ConfigWriteResult {
   config_path?: string;
   /** Absolute path of the timestamped backup, null on a first write. */
   backup?: string | null;
+  /** As in ConfigResponse, but of now: the page may have been read before the daemon had its key. */
+  key_set?: boolean;
   error?: string;
 }
 

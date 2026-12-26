@@ -374,15 +374,15 @@ struct Batch {
 }
 
 /// `synthesize_lessons(extractor)`.
+/// `m` is the running dream's own snapshot.
 pub async fn synthesize_lessons(
     svc: &Arc<Service>,
+    m: &crate::config::MemoryConfig,
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: &str,
     extractor: &Extractor,
 ) -> Result<Value, ToolError> {
-    let config = svc.runtime_config();
-    let m = &config.memory;
     if !(m.lessons_enabled && m.lessons_synthesize_in_dream) {
         return Ok(json!({"signals": 0, "lessons": 0, "skipped": "disabled"}));
     }

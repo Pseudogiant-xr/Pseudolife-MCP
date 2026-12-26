@@ -359,7 +359,7 @@ async fn promote_confidence_is_the_promoted_confidence() {
     )
     .await;
     assert_eq!(f.svc.config.memory.cortex_promote_confidence, 0.4);
-    assert_eq!(f.svc.config.dream.write_dedup_min_jaccard, 0.4);
+    assert_eq!(f.svc.runtime_config().dream.write_dedup_min_jaccard, 0.4);
     let seeded = call(
         &f.app,
         "memory_fact_set",

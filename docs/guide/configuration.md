@@ -39,15 +39,49 @@ On the Docker tier `config.yaml` is `/data/config.yaml` in the daemon's
 state volume (compose sets `PSEUDOLIFE_MCP_DATA_DIR=/data`; `docker exec
 pseudolife-mcp-daemon cat /data/config.yaml` shows it), read at startup, so
 a hand-edited value applies after the daemon restarts (`docker restart
-pseudolife-mcp-daemon`). A setting you change in the Console is written to
-the same file and needs the same restart, also where the Console calls the
-setting live; only the surprise gate, the settings under Retention, and the
-retention times of the retrieval log and of the outcome signals apply at once.
-A `PSEUDOLIFE_MCP_TOKENS` change is an
+pseudolife-mcp-daemon`). While a provider key is set, recreate the container
+instead, and change the key first if a new address has another one, or none
+([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
+under *Via env*). A `PSEUDOLIFE_MCP_TOKENS` change is an
 `ops/.env` change and needs the container recreated with the new bearer
 settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout
 commands).
+
+**A change in the Console** (Settings view) is written to the same
+`config.yaml`, with a backup beside it. Each setting there says whether it is
+*live* or *restart required*:
+
+- **Live:** everything in the **Extractor**, **Dream** and **Deep dream**
+  groups and the **Dreamer** card while no provider key is set (next point),
+  the four settings under **Retention**, the surprise gate, and the retention
+  times of the retrieval log and of the outcome signals. The next dream, judge run, status read or sweep uses the
+  new value. One that is already running finishes with the settings it started
+  with, a judge switched from `auto` to `off` included. Two things to know:
+  while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
+  variable that is set wins over the endpoint settings saved there, and
+  before you switch the source to `config` the endpoint URL and the model have
+  to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
+  switching dreaming off stops the periodic check, while a session that closes
+  and a dream you start yourself still run.
+- **Restart required while a provider key is set:** the same three groups and
+  the **Dreamer** card, all of them, switching dreaming on or off included. The
+  daemon reads its keys only when it starts, so while it has one, for the
+  extractor, its fallback or a judge, dreams and judges keep the settings it
+  started with. If a new address has another key, or none, change the key
+  first, then recreate the container ([the
+  command](dreaming.md#upgrading-the-extractor--bigger-local-models) is under
+  *Via env*): one that is only started again keeps the key it was created with.
+- **Restart required:** every other setting (Retrieval, Reranker, Cortex,
+  Recall, MCP payloads and the rest). It is saved at once and used from the
+  next daemon start; until then the Console shows the saved value beside the
+  running one, and how to restart this daemon: `docker restart
+  pseudolife-mcp-daemon` for the container (while a provider key is set, the
+  command that recreates it), or stopping it and starting it again the way it
+  was started outside Docker.
+
+A value edited in the file by hand always waits for a restart, also in the
+live groups.
 
 An `ops/.env` copied from a Windows host carries CRLF line endings. Compose
 reads such a file fine, but a value the shell installer read from it ended
