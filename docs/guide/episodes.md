@@ -316,7 +316,8 @@ startup instruction for coordination check-in:
 It backs up your `settings.json`, then adds the hooks **alongside** any
 existing ones (idempotent — safe to re-run; it installs only what's
 missing). Requires `pseudolife-mcp` on PATH — the installers put the native
-client there, and say so when they cannot.
+client there, and say so when they cannot. `install-hook.sh` also needs Python 3;
+`./ops/install-hook-native.sh` does the same without it.
 
 Prefer to wire it by hand? The briefing's `--hook-json` flag emits the
 `hookSpecificOutput.additionalContext` payload Claude Code injects — the

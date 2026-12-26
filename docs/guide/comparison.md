@@ -109,9 +109,10 @@ Not every claim deserves to become canonical. Three mechanisms decide:
   ([dreaming](dreaming.md#consolidation-quarantine--the-two-man-rule-opt-in)).
 - **Authority, distinct from provenance.** `origin` (user/action/agent/assistant)
   says *who* wrote a claim; a separate write-time `authority` label
-  (`directive`/`observation`/`quoted`) says *how* it was said — a quoted
-  third-party remark is demoted to a contender by the two-man rule rather
-  than landing as a standing fact, even from a `user`-origin write. Paired
+  (`directive`/`observation`/`quoted`) says *how* it was said — with
+  the opt-in quarantine on, a dream claim from a quoted third-party remark
+  parks as a contender rather than landing as a standing fact, even from a
+  `user`-origin note. Paired
   with a `distortion_tolerance` class
   (`constraint`/`procedural`/`belief`/`preference`/`episodic`), a
   `constraint`-labelled rule survives consolidation verbatim rather than

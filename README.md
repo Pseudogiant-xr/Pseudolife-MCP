@@ -39,8 +39,8 @@ What you get:
   into facts and a knowledge graph while you're not looking.
 - **Lessons from its own work** — successes, dead-ends, and your corrections
   become do/avoid guidance surfaced at the start of every session.
-- **A web console to watch it think** — the Cortex Console above, plus cited
-  world facts, session episodes, and document RAG.
+- **A web console to watch it think** — the Cortex Console above, with
+  cited world facts and session episodes.
 
 These LongMemEval and BEAM numbers were measured on the Python engine.
 
@@ -851,7 +851,7 @@ from a release:
 
 ```bash
 pseudolife-mcp update            # the newest GitHub release
-pseudolife-mcp update --tag 0.27.0
+pseudolife-mcp update --tag <version>    # that release; an older one also needs --allow-downgrade
 pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when current
 ```
 
@@ -1551,7 +1551,9 @@ hook definitions:
 - with the plugin, its `SubagentStart` and two `SubagentStop` handlers
   (Claude Code's subagent board hooks, a no-op in Codex, plus the park
   gate);
-- with the plugin, its `PreToolUse` guard.
+- with the plugin, its `PreToolUse` guard;
+- with the plugin, its `StopFailure` handler (Claude Code's wake hook after a
+  failed turn, a no-op in Codex), if Codex lists it.
 
 It does not approve other plugins or bypass future trust checks.
 
@@ -1762,8 +1764,9 @@ seeing and steering the memory a human otherwise can't observe:
   (accept/reject/leave with confidence, the model's reason in the tooltip)
   as a lead, never a decision.
 - **Insight**: hubs, communities and open questions from the graph digest.
-- **Settings**: every safe `config.yaml` scalar with live-vs-restart
-  badges, diff-preview, and atomic save.
+- **Settings**: every safe `config.yaml` scalar, with diff-preview and atomic
+  save. [Most apply after a daemon
+  restart](docs/guide/configuration.md#connection--deployment-env-vars).
 
 Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,
 `#/coordination`) land on the matching view.
@@ -1774,7 +1777,8 @@ card, so checking that an update took needs no CLI command.
 The **Board** is the coordination view: active roster/status age, reported
 children, park needs/resume, resource holders and FIFO queues. It is
 read-only, except that a maintainer signed in with a passkey can also read
-a role's thread and send or withdraw passkey-signed messages there.
+a role's thread, send or withdraw passkey-signed messages there, and give or
+take the conductor and coordinator roles.
 
 - Pending mail counts are visible only for the caller's principal; the
   latest 100 retained send/read/ack/wake/expiry events omit all message
@@ -1793,7 +1797,10 @@ a role's thread and send or withdraw passkey-signed messages there.
   through this read.
 
 **Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open;
-`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set.
+`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set, or a
+browser that is signed in to the Console. The board's mailbox routes
+(`/api/coordination/*`), the hook routes (`/api/hook/*`), `/api/daemon-notice`
+and `/api/console/link` take the bearer only.
 The Console then shows a sign-in dialog: `pseudolife-mcp console` opens it
 signed in, and a token pasted under "Advanced" is stored in the browser.
 
@@ -1806,6 +1813,7 @@ gets HTTP 413 `{"error": "request_too_large"}`:
 | `/api/coordination/*` | 32 KiB |
 | The session-end hook | 16 KiB |
 | `/api/pair` | 1 KiB |
+| The Console's sign-in (`/api/console/session`, `/api/console/passkey-challenge`) | 1 KiB, or 8 KiB for a passkey sign-in |
 | Everything else | 256 KiB |
 
 **Offline build.** No CDN, fully offline: a Svelte build committed under
@@ -1836,7 +1844,7 @@ local daemon on port 8770
 | Procedural memory | `memory_outcome` (signals) → dream-synthesised lessons via `memory_lesson_search`; `prefers`/`avoids` graph edges; single-writer |
 | Sense of time + multi-writer | Per-write stamp (tx/valid time, HLC ordering, writer/session); `memory_history`; relative `age` on reads; one serialised writer, with a dormant per-slot `version` column for optimistic concurrency (not selectable yet) |
 | Episodes + tags | Session episodes daemon-owned, keyed by a resolved five-tier session identity; hook eager-open or lazy-open on first store + idle reaper + prune-empty + resume-after-reap; nested sub-episodes with subtree-expanded recall; multi-valued `tags=[...]` |
-| Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle only); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
+| Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle, a pointer to the briefing and the session's own handoff); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
 | Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
@@ -2012,14 +2020,17 @@ task: remove it with
 `Unregister-ScheduledTask -TaskName "Pseudolife-MCP Daemon"`.
 
 Where an install wrote hooks into its clients' settings, also remove the
-SessionStart briefing hook — plus the UserPromptSubmit memory-change hook
+SessionStart briefing and board check-in hooks (`pseudolife-mcp briefing
+--hook-json`, the second with `--coordination`) — plus the UserPromptSubmit
+memory-change hook
 (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from
 `~/.claude/settings.json` and/or `~/.codex/hooks.json` (a timestamped
 `.bak-*` sits next to each edited file).
 
 ## Testing
 
-`pip install -r rust/ci/requirements-tests.txt`, then `pytest tests/`
+`pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt`,
+then `pytest tests/`
 ([CONTRIBUTING.md](CONTRIBUTING.md) has the setup). The Python suite covers
 the installers, plugin hooks, ops scripts and doc guards; the daemon and
 native client are tested in Rust (`cargo nextest run`, see
