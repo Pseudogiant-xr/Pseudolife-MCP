@@ -21,7 +21,8 @@ NATIVE_PROGRAMS = frozenset({
     "rust/daemon/harness/graph_store.py", "rust/daemon/harness/principals.py",
     "rust/daemon/harness/gen_graph_unicode.py",
 })
-# The two halves of the Rust checks: the tests, and lint with the Python checks.
+# The Rust checks, in one job or in two halves: the tests, and lint with the
+# Python checks.
 RUST_JOBS = ("rust", "rust-lint")
 PARITY_JOBS = ("parity-checks", "parity-selfhosted")
 # Setup actions run no test. Each is read by its name when it is pinned by a
@@ -39,7 +40,10 @@ PINNED_ACTION = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@[0-9a-f
 DEPINFO = "ops/codeql_depinfo.py"
 JOB_PROGRAMS = {
     "scope": {"rust/ci/parity_scope.py", "ops/ci_batch_passed.py"},
-    "rust": {"rust/ci/pr_precheck.py", "rust/ci/pr_precheck_run.py"},
+    # Both layouts are read, one job or two halves: this reader is the
+    # controller's, and the batch that changes the layout differs from it.
+    "rust": {"rust/ci/pr_precheck.py", "rust/ci/pr_precheck_run.py",
+             "rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py", DEPINFO},
     "rust-lint": {"rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py", DEPINFO},
     "candidate": {DEPINFO},
     "candidate-harness": {DEPINFO},
