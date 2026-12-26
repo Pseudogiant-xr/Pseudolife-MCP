@@ -107,8 +107,10 @@ before your first board message or GPU run.
 - Before you use something shared (the full suite, the GPU, a dev machine),
   look on the board for its holder, and keep `suite=running|queued|idle` and
   any `gpu=` true in your own status.
-- **Saturating work never overlaps a full suite;** let `pseudolife-mcp lease
-  check full-suite -- <command>` run it.
+- **Saturating work never overlaps a full suite:** start it with
+  `pseudolife-mcp lease check full-suite -- <command>`, naming the lease of the
+  machine it loads (`full-suite@<name>` for a dev machine), and stop it when a
+  suite starts there.
 - **Machine notices go in board status, not mail**, because mail wakes a
   session to re-read its whole context.
 - Ask before you assume that a holder is idle.
@@ -159,9 +161,9 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
   tests and a Codex-owned PR need one.
 - **Fix once per round:** collect every report, verify each finding, fix the
   confirmed blockers together and run the tests.
-- **Another round needs a behaviour change**, and then a fresh reviewer. Fixes
-  that touch only tests, comments, wording or evidence are checked by the
-  owner, and the reviews end.
+- **Another round needs a behaviour change**, and then a fresh reviewer; what a
+  security, merge or release gate accepts is behaviour, also when a test is the
+  gate. The owner checks any other fix, and the reviews end.
 - **What fails review twice comes out.** When a second round faults the same
   part again, remove or simplify it; patch it again only if you can write
   down why the change cannot do without it.

@@ -704,7 +704,7 @@ def test_dispatch_inputs():
     # freeze (14 November 2026).
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert inputs["selection"]["type"] == "string"
-    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 20}
+    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 10}
     assert inputs["os"]["options"] == ["windows-latest", "ubuntu-latest"]
     assert inputs["os"]["default"] == "windows-latest"
 

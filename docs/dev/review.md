@@ -64,15 +64,16 @@ Collect all the reports of a round before changing the candidate, then fix
 the confirmed blockers together and run the tests.
 
 "Behaviour" below means what the product, installers, hooks and ops tools do,
-what a security, merge or release gate accepts, and any command or
-instruction that somebody will follow.
+what a security, merge or release gate accepts (also when the gate is a test
+that CI runs over the whole tree), and any command or instruction that somebody
+will follow.
 
 - **Another round needs a behaviour change.** When a round's fixes change
   behaviour, one fresh reviewer checks the code and test changes since the
   reviewed head and the behaviour they can affect.
-- **When the fixes touch only tests, comments, wording or evidence, the reviews
-  end.** The owner checks each claim against its source, watches a changed test
-  fail and runs the affected tests.
+- **When the fixes change no behaviour, the reviews end.** That is the usual case
+  for tests, comments, wording and evidence. The owner checks each claim against
+  its source, watches a changed test fail and runs the affected tests.
 - **What fails review twice comes out.** When a second round faults the same
   part again, remove it or replace it with something simpler. Patching it
   again needs a reason, written in the PR, why the change cannot do without
