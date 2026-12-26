@@ -30,6 +30,10 @@ import tarfile
 
 
 PROVENANCE = "https://slsa.dev/provenance/v1"
+# The builder whose record `check_provenance` compares with: release.yml's
+# BUILDKIT_IMAGE, which tests/test_rust_release_image.py keeps equal. Raise
+# both together, and only after a build-only run of release.yml has passed.
+FORM_BUILDKIT = "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
 
 
 class Refused(Exception):
@@ -63,8 +67,8 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
     x86_64 image and one attestation of it, whose only statement is a
     provenance that lists exactly that image, once, by name and digest. The
     index, the attestation and the statement are compared whole with that form,
-    which was read from the archive of run 51845255416 (BuildKit v0.35.2, 26
-    December 2026); a BuildKit that writes another one is refused before the
+    which was read from the archive of run 51845255416 (26 December 2026, built
+    by FORM_BUILDKIT); a BuildKit that writes another one is refused before the
     approval, until this form is updated. The refusal shows the differences in
     all three parts, up to a part that cannot be read. Key order and spacing do
     not count. Only the inside of the statement's predicate is not compared: it
@@ -76,7 +80,7 @@ def check_provenance(archive: Path, digest: str, image: str) -> None:
     def refuse(*lines: str) -> None:
         wrong.extend(lines)
         raise Refused(f"the archive's provenance does not name {image} in the form this release builds: "
-                      + "; ".join(wrong))
+                      + "; ".join(wrong) + f" (the form is that of {FORM_BUILDKIT})")
 
     def parsed(data: bytes, where: str) -> dict:
         def once(pairs: list) -> dict:

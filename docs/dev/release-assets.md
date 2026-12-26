@@ -217,9 +217,10 @@ unless the tag then names that digest, which the marker records.
 `rust-image-build` runs the same check, so a new BuildKit that writes
 another form stops the release before the approval, with the places that
 differ in the log, until the form in the script is updated. `release.yml`
-pins BuildKit (`BUILDKIT_IMAGE`), so that can only happen in the change that
-raises it: raise the version and its digest together, start the workflow by
-hand on that branch, and update the form if the check refuses it. The
+pins BuildKit (`BUILDKIT_IMAGE`), so a new one comes only with a change that
+raises it: raise the version and its digest together, there and in
+`rust/ci/release_image.py`, start the workflow by hand on that branch, and
+update the form if the check refuses it. The
 `release-ready` job requires successful
 `rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.

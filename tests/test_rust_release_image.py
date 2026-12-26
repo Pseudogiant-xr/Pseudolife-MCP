@@ -18,7 +18,7 @@ import sys
 import pytest
 import yaml
 
-from rust.ci import macos_binary, release_assets
+from rust.ci import macos_binary, release_assets, release_image
 from rust.ci.ci_budget import can_start, needs_of
 
 
@@ -155,61 +155,95 @@ def test_the_approved_image_is_the_archive_that_was_built(jobs):
     assert check["env"] == {"DIGEST": "${{ steps.daemon.outputs.digest }}"}
 
 
-def buildkit_problems(workflow, script):
-    """Why the images may be built by another BuildKit than the one whose
-    provenance record rust/ci/release_image.py was written from."""
-    problems = []
+def buildkit_problems(workflow, form):
+    """Why a release image may be built by another BuildKit than `form`, the
+    one rust/ci/release_image.py's provenance form was read from."""
     image = str((workflow.get("env") or {}).get("BUILDKIT_IMAGE"))
-    pinned = re.fullmatch(r"moby/buildkit:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}", image)
-    if not pinned:
+    problems = []
+    if not re.fullmatch(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", image):
         problems.append(f"BUILDKIT_IMAGE {image!r} is not one version with its digest")
-    elif f"BuildKit v{pinned[1]}," not in script:
-        problems.append(f"rust/ci/release_image.py does not name BuildKit v{pinned[1]} as the source of its form")
+    if image != form:
+        problems.append(f"BUILDKIT_IMAGE is {image}, but the provenance form was read from {form}: raise both together, "
+                        "after a build-only run of release.yml has passed")
     for name, job in workflow["jobs"].items():
-        uses = [str(step.get("uses", "")).partition("@")[0] for step in job.get("steps") or []]
-        if "docker/build-push-action" in uses and "docker/setup-buildx-action" not in uses[:uses.index("docker/build-push-action")]:
-            problems.append(f"{name} builds an image without starting the pinned builder")
-        for step, action in zip(job.get("steps") or [], uses):
-            if action == "docker/setup-buildx-action" and step.get("with") != {"driver-opts": "image=${{ env.BUILDKIT_IMAGE }}"}:
-                problems.append(f"{name} starts another builder than BUILDKIT_IMAGE")
-        if "BUILDKIT_IMAGE" in {**(job.get("env") or {}), **{k: v for s in job.get("steps") or [] for k, v in (s.get("env") or {}).items()}}:
-            problems.append(f"{name} sets BUILDKIT_IMAGE itself")
+        steps = job.get("steps") or []
+        uses = [str(step.get("uses", "")).partition("@")[0] for step in steps]
+        for step, action in zip(steps, uses):
+            given = step.get("with") or {}
+            if action == "docker/setup-buildx-action":
+                if given.get("driver-opts") != "image=${{ env.BUILDKIT_IMAGE }}" or {"driver", "endpoint"} & given.keys():
+                    problems.append(f"{name} does not start its builder from BUILDKIT_IMAGE: {given}")
+            elif action == "docker/build-push-action" and (
+                    "builder" in given or "docker/setup-buildx-action" not in uses[:steps.index(step)]):
+                problems.append(f"{name} builds an image without the builder started from BUILDKIT_IMAGE")
+            if "BUILDKIT_IMAGE" in (step.get("env") or {}) or re.search(
+                    r"BUILDKIT_IMAGE|BUILDX_BUILDER|buildx (?:create|use)\b", step.get("run") or ""):
+                problems.append(f"{name} chooses a builder of its own in {step.get('name')!r}")
+        if {"BUILDKIT_IMAGE", "BUILDX_BUILDER"} & (job.get("env") or {}).keys():
+            problems.append(f"{name} chooses a builder of its own in its env")
     return problems
 
 
-def test_both_images_are_built_by_the_pinned_buildkit(workflow):
-    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
-    assert buildkit_problems(workflow, script) == []
+def test_both_images_are_built_by_the_buildkit_the_provenance_form_was_read_from(workflow):
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
     builders = [name for name, job in workflow["jobs"].items() for step in job.get("steps") or []
                 if str(step.get("uses", "")).startswith("docker/setup-buildx-action@")]
     assert builders == ["images", IMAGE_BUILD_JOB]
 
 
-@pytest.mark.parametrize("image, expected", [
-    ("moby/buildkit:buildx-stable-1", "not one version with its digest"),
-    ("moby/buildkit:v0.35.2", "not one version with its digest"),
-    ("moby/buildkit@sha256:" + "0" * 64, "not one version with its digest"),
-    ("moby/buildkit:v0.36.0@sha256:" + "0" * 64, "does not name BuildKit v0.36.0"),
-])
-def test_an_unpinned_or_raised_buildkit_is_refused_until_its_form_was_read(workflow, image, expected):
-    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
+def _action(job, action):
+    step, = (s for s in job["steps"] if str(s.get("uses", "")).startswith(action + "@"))
+    return step
+
+
+def _setup(job):
+    return _action(job, "docker/setup-buildx-action")
+
+
+def _build(job):
+    return _action(job, "docker/build-push-action")
+
+
+NEXT_BUILDKIT = "moby/buildkit:v9.9.9@sha256:" + "0" * 64
+
+
+def test_raising_buildkit_takes_both_places(workflow):
+    workflow["env"]["BUILDKIT_IMAGE"] = NEXT_BUILDKIT
+    problem, = buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+    assert "raise both together" in problem
+    assert buildkit_problems(workflow, NEXT_BUILDKIT) == []
+    # Another digest under the same version is another builder too.
+    workflow["env"]["BUILDKIT_IMAGE"] = release_image.FORM_BUILDKIT[:-64] + "0" * 64
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+
+
+@pytest.mark.parametrize("image", ["moby/buildkit:buildx-stable-1", "moby/buildkit:v0.35.2", "moby/buildkit@sha256:" + "0" * 64])
+def test_a_buildkit_without_version_and_digest_is_refused_in_both_places(workflow, image):
     workflow["env"]["BUILDKIT_IMAGE"] = image
-    problem, = buildkit_problems(workflow, script)
-    assert expected in problem
+    problem, = buildkit_problems(workflow, image)
+    assert "is not one version with its digest" in problem
 
 
 @pytest.mark.parametrize("job", ["images", IMAGE_BUILD_JOB])
-@pytest.mark.parametrize("change, expected", [
-    (lambda job, step: step.pop("with"), "starts another builder"),
-    (lambda job, step: step["with"].update({"driver-opts": "image=moby/buildkit:latest"}), "starts another builder"),
-    (lambda job, step: job["steps"].remove(step), "without starting the pinned builder"),
-    (lambda job, step: job.setdefault("env", {}).update(BUILDKIT_IMAGE="moby/buildkit:latest"), "sets BUILDKIT_IMAGE itself"),
-], ids=["setting-gone", "another-image", "builder-gone", "overridden"])
-def test_an_image_job_with_another_builder_is_refused(workflow, job, change, expected):
-    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
-    step, = (s for s in workflow["jobs"][job]["steps"] if str(s.get("uses", "")).startswith("docker/setup-buildx-action@"))
-    change(workflow["jobs"][job], step)
-    assert any(f"{job} " in problem and expected in problem for problem in buildkit_problems(workflow, script))
+@pytest.mark.parametrize("change", [
+    lambda job: _setup(job).pop("with"),
+    lambda job: _setup(job)["with"].update({"driver-opts": "image=moby/buildkit:latest"}),
+    lambda job: _setup(job)["with"].update(driver="remote", endpoint="tcp://builder:1234"),
+    lambda job: job["steps"].remove(_setup(job)),
+    lambda job: _build(job)["with"].update(builder="default"),
+    lambda job: job.setdefault("env", {}).update(BUILDKIT_IMAGE="moby/buildkit:latest"),
+    lambda job: job["steps"].insert(1, {"name": "Own", "run": 'echo "BUILDKIT_IMAGE=moby/buildkit:latest" >> "$GITHUB_ENV"'}),
+    lambda job: job["steps"].insert(3, {"name": "Own", "run": "docker buildx create --use"}),
+], ids=["setting-gone", "another-image", "remote-builder", "builder-gone", "another-builder", "job-env", "written-env", "created"])
+def test_an_image_job_with_another_builder_is_refused(workflow, job, change):
+    change(workflow["jobs"][job])
+    problems = buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+    assert problems and all(problem.startswith(f"{job} ") for problem in problems)
+
+
+def test_other_builder_settings_are_allowed(workflow):
+    _setup(workflow["jobs"]["images"])["with"]["version"] = "v0.39.1"
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
 
 
 def test_all_five_clients_build_at_once_and_the_intel_one_runs_on_an_intel_mac(jobs):
