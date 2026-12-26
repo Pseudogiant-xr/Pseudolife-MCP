@@ -357,12 +357,8 @@ pub(super) async fn restart(tier: &Tier, port: u16) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "subprocess fixture for the timeout test below"]
     fn timeout_output_fixture() {
-        let name = "cli::maintainer::setup::system::tests::timeout_output_fixture";
-        let args: Vec<_> = std::env::args().collect();
-        if !args.windows(2).any(|v| v[0] == "--exact" && v[1] == name) {
-            return;
-        }
         println!("https://login.tailscale.com/fixture-enable");
         std::thread::sleep(Duration::from_secs(60));
     }
@@ -397,6 +393,7 @@ mod tests {
             std::env::current_exe().unwrap().into_os_string(),
             "--exact".into(),
             "cli::maintainer::setup::system::tests::timeout_output_fixture".into(),
+            "--ignored".into(),
             "--nocapture".into(),
         ];
         let output = run(&command, 2).await;
