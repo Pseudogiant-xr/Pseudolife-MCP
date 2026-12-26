@@ -576,29 +576,26 @@ fn a_linux_process_that_exits_during_the_scan_does_not_stop_pruning() {
     let proc = FakeProc::new(&f);
     let image = Path::new("/usr/bin/unrelated");
     type End<'a> = (&'a str, &'a dyn Fn());
-    let ends: [End; 3] = [
+    let ends: [End; 2] = [
         ("gone", &|| proc.remove(7)),
         ("a zombie", &|| proc.set(7, 'Z', None)),
-        ("dead", &|| proc.set(7, 'X', None)),
     ];
-    for (end, exit) in ends {
+    for (state, (end, exit)) in ['R', 'X'].into_iter().flat_map(|s| ends.map(|e| (s, e))) {
         proc.set(5, 'S', Some(image));
-        proc.set(7, 'R', None);
+        proc.set(7, state, None);
         // The image is missing in the first two scans.
         let (rows, pauses) = proc.scan(|pause| {
             if pause == 2 {
                 exit();
             }
         });
-        assert_eq!(rows.unwrap(), [(5, 0, image.to_owned())], "{end}");
-        assert_eq!(pauses, 2, "{end}");
+        assert_eq!(rows.unwrap(), [(5, 0, image.to_owned())], "{state} {end}");
+        assert_eq!(pauses, 2, "{state} {end}");
     }
     // One that has exited already needs no second scan.
-    for state in ['Z', 'X'] {
-        proc.set(7, state, None);
-        let (rows, pauses) = proc.scan(|_| ());
-        assert_eq!((rows.unwrap().len(), pauses), (1, 0), "{state}");
-    }
+    proc.set(7, 'Z', None);
+    let (rows, pauses) = proc.scan(|_| ());
+    assert_eq!((rows.unwrap().len(), pauses), (1, 0));
     // The kernel cuts a name at 15 bytes, here within its last character.
     fs::write(proc.0.join("7/stat"), b"7 (fifteen bytes \xc3) Z 1 2 3").unwrap();
     let (rows, pauses) = proc.scan(|_| ());
@@ -616,7 +613,7 @@ fn a_linux_image_that_stays_unreadable_still_blocks_pruning() {
     let proc = FakeProc::new(&f);
     // One bound for the whole scan, however many processes have no image.
     for pid in 1..=40 {
-        proc.set(pid, ['R', 'S', 'D', 'I'][pid as usize % 4], None);
+        proc.set(pid, ['R', 'S', 'D', 'X'][pid as usize % 4], None);
     }
     let (rows, pauses) = proc.scan(|_| ());
     assert_eq!(pauses, LINUX_SCANS_AGAIN);
@@ -664,6 +661,10 @@ fn a_linux_pid_reused_during_the_scan_is_read_as_the_new_process() {
         _ => proc.set(7, 'S', Some(&old.executable())),
     });
     assert_eq!(rows.unwrap(), [(7, 0, old.executable())]);
+    // `X` can be a live process whose other thread is running a new image.
+    proc.set(7, 'X', None);
+    let (rows, _) = proc.scan(|_| proc.set(7, 'S', Some(&old.executable())));
+    assert_eq!(rows.unwrap(), [(7, 0, old.executable())]);
     // Another account's process is no evidence, as in a first scan. The first
     // process belongs to root, except where the tests run in their own container.
     let first = Path::new("/proc/1");
@@ -686,14 +687,17 @@ fn a_linux_runtime_started_while_the_scan_waits_is_evidence() {
     let old = f.install("1.0.0");
     f.install("1.0.1");
     let proc = FakeProc::new(&f);
-    // In the first scan 5 runs another program, 7 has exited, 9 is not there.
-    for pid in [5, 7, 9] {
-        proc.set(5, 'S', Some(Path::new("/bin/sh")));
-        proc.set(7, 'Z', None);
+    // In the first scan `other` runs another program, 7 has exited and 9 is
+    // not there. The order of a directory differs between file systems, so
+    // `other` and the process without an image also change places.
+    for (pid, other, exiting) in [(5, 5, 8), (8, 8, 5), (7, 5, 8), (9, 5, 8)] {
         proc.remove(9);
+        proc.set(5, 'R', None);
+        proc.set(7, 'Z', None);
         proc.set(8, 'R', None);
+        std::os::unix::fs::symlink("/bin/sh", proc.0.join(other.to_string()).join("exe")).unwrap();
         let (rows, _) = proc.scan(|_| {
-            proc.remove(8);
+            proc.remove(exiting);
             proc.set(pid, 'S', Some(&old.executable()));
         });
         let report = f.prune(rows.and_then(only_processes));
@@ -726,7 +730,10 @@ fn the_linux_process_table_is_read_again_after_a_pause() {
     assert_eq!(report["held"][0]["path"], json!(old.path), "{report}");
     // A table that cannot be read refuses, as at the start.
     proc.set(7, 'R', None);
-    let refused = linux_process_images(&proc.0, &mut vec![], || Err("unreadable".into()));
+    let refused = linux_process_images(&proc.0, &mut vec![], || {
+        proc.set(7, 'Z', None);
+        Err("unreadable".into())
+    });
     assert!(refused.is_err());
 }
 

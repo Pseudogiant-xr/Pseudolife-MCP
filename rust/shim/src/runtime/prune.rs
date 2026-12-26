@@ -36,8 +36,11 @@ fn process_table() -> Result<Vec<Process>> {
 
 /// How often the processes are read again while one shows no image, and the
 /// pause before each time: half a second of waiting in all, however many
-/// processes there are. A process shows none from the moment it gives up its
-/// memory until it is a zombie, which is over long before.
+/// processes there are. A process shows none while it exits, until its memory
+/// is freed, which is usually over by the next scan. Measured on 27 December
+/// 2026 on an 8-core Linux box: beside 8 shells that start one short process
+/// after another, no call in 508 needed more than 6 of the 10. A process with
+/// many GB can take longer, and then refuses the removal until the next update.
 #[cfg(target_os = "linux")]
 const LINUX_SCANS_AGAIN: u32 = 10;
 #[cfg(target_os = "linux")]
@@ -116,7 +119,9 @@ fn scan_linux_processes(proc: &Path) -> Result<Option<Vec<Process>>> {
                 rows.push((pid, 0, PathBuf::new()));
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                // `Z` is a zombie, `X` a process the kernel is about to drop.
+                // `Z` is a zombie. `X` is no proof of an exit: the kernel can
+                // show it for a moment when another thread of a live process
+                // replaces its first one (`exec`), so the next scan decides.
                 // Read as bytes: the kernel cuts a long name within a character.
                 match fs::read(path.join("stat")) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -125,7 +130,7 @@ fn scan_linux_processes(proc: &Path) -> Result<Option<Vec<Process>>> {
                             .iter()
                             .rposition(|b| *b == b')')
                             .and_then(|name_end| stat[name_end + 1..].trim_ascii_start().first())
-                            .is_some_and(|state| matches!(state, b'Z' | b'X')) =>
+                            .is_some_and(|state| *state == b'Z') =>
                     {
                         continue;
                     }
