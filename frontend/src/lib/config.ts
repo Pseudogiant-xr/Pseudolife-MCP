@@ -155,7 +155,7 @@ export function buildPatch(edits: Edit[]): Record<string, unknown> {
 }
 
 /** Saved back to the value the daemon runs with, a restart knob waits for nothing. */
-function waits(e: Edit): boolean {
+export function waits(e: Edit): boolean {
   return e.knob.restart === true && !sameValue(e.knob, e.value, e.knob.value);
 }
 
@@ -276,17 +276,16 @@ function sourceAfter(groups: KnobGroup[], patch: Patch): "env" | "config" | "" {
  * What the settings here lack for a dream that goes by them alone (source
  * `config`), as `build_extractor_with_fallback` decides. Without a "primary"
  * the daemon has no extractor, and a dream acknowledges its memories with no
- * facts; that is so with a fallback too when the primary has a URL and no
- * model, because its URL is what is asked first. Without the "fallback" that
- * its mode asks for every dream fails.
+ * facts. In mode auto a fallback serves instead, also for an endpoint without
+ * a model. Without the "fallback" that its mode asks for every dream fails.
  */
 function lacks(groups: KnobGroup[], patch: Patch): "" | "primary" | "fallback" {
   const set = (name: string) => Boolean(after(groups, patch, dream(name)));
   const mode = after(groups, patch, dream("extractor_mode"));
   const fallback = set("fallback_base_url") && set("fallback_model");
   if (mode === "fallback") return fallback ? "" : "fallback";
-  if (!set("extractor_base_url")) return fallback && mode !== "primary" ? "" : "primary";
-  return set("extractor_model") || set("extractor_model_override") ? "" : "primary";
+  const primary = set("extractor_base_url") && (set("extractor_model") || set("extractor_model_override"));
+  return primary || (fallback && mode !== "primary") ? "" : "primary";
 }
 
 /** How the settings here come to count while the source is `env`; never a step that leaves dreams without an extractor. */
@@ -347,6 +346,8 @@ export function saveMessage(
   const overridable = applied.filter((path) => underEnvironment && ENDPOINT_SETTINGS.has(path));
   const live = applied.length - overridable.length;
   const waits = r.restart_required ?? [];
+  // One that waits for a restart meets the same variable after it.
+  const overridden = underEnvironment && [...applied, ...waits].some((path) => ENDPOINT_SETTINGS.has(path));
   const parts: string[] = [];
   if (live) parts.push(`${live} in use from now on`);
   if (overridable.length) parts.push(`${overridable.length} that the daemon's environment may override (${named(overridable)})`);
@@ -354,14 +355,16 @@ export function saveMessage(
     parts.push(`${waits.length} ${waits.length === 1 ? "waits" : "wait"} for a daemon restart (${named(waits)})`);
   }
   const said = [parts.length ? `Settings saved: ${parts.join(", ")}.` : "Settings saved."];
-  if (overridable.length) {
+  if (overridden) {
     said.push(
-      `A \`PSEUDOLIFE_DREAM_*\` variable that is set still wins over it, because the settings source is "env". ${configStep(groups, patch)}`,
+      `A \`PSEUDOLIFE_DREAM_*\` variable that is set still wins over ${overridable.length ? "it" : "a saved endpoint setting"}, because the settings source is "env". ${configStep(groups, patch)}`,
     );
   }
   const unserved = underEnvironment ? "" : endpointNoteFor(groups, patch);
   if (unserved) said.push(unserved);
-  if (waits.length) said.push(restartStep(health));
+  if (waits.length) {
+    said.push(restartStep(health, knobs.filter((k) => waits.includes(k.path))));
+  }
   return { text: said.join(" "), tone: said.length > 1 ? "warn" : "ok" };
 }
 

@@ -21,7 +21,7 @@ def test_committed_config_knob_golden_matches_the_recorded_fixture():
     # pin and the native config tests when intentionally updating the fixture.
     # It stays a hand edit, also when a model added to
     # ops/extractor_catalogue.toml moves the Extractor panel's suggestions.
-    assert digest == "59cd5dc99de140f6a668a0ec9cdf2fbd83a1de66342d38b28fb925d78a108f78", (
+    assert digest == "d6228c38595ab49c64d628c3e3566bb7ffb2fae33935fd704b9e44781302a745", (
         "rust/daemon/src/config_io/config-knobs.json changed, and the daemon compiles it in. Review its "
         "diff, and check its recorded sections with the native recorder (gen_config_knobs.py). If the "
         f"change is intended, set this pin by hand to {digest}: the SHA-256 of the file's text with LF "

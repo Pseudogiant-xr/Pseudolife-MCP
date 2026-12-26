@@ -55,6 +55,63 @@ impl Knob {
     }
 }
 
+/// Whether a saved value of `path` waits for a restart because a key is set
+/// for its endpoint. The daemon reads its keys only when it starts, and an
+/// address takes effect together with its key. What describes one endpoint
+/// waits together: a new model name must not reach the old address either. The extractor and its fallback count as one, because
+/// the settings source, the mode and the limits belong to both. The Dreamer
+/// card's model and effort settings are not among them.
+fn keyed(cfg: &Config, env: Env, path: &str) -> bool {
+    let env = |name: &str| env(name).is_some_and(|v| !v.is_empty());
+    let file = |key: &Option<String>| key.as_deref().is_some_and(|k| !k.is_empty());
+    match path {
+        "memory.dream.extractor_source"
+        | "memory.dream.extractor_base_url"
+        | "memory.dream.extractor_model"
+        | "memory.dream.extractor_timeout_seconds"
+        | "memory.dream.extractor_max_tokens"
+        | "memory.dream.extractor_mode"
+        | "memory.dream.fallback_base_url"
+        | "memory.dream.fallback_model" => {
+            env("PSEUDOLIFE_DREAM_API_KEY")
+                || env("PSEUDOLIFE_DREAM_FALLBACK_API_KEY")
+                || file(&cfg.dream.extractor_api_key)
+                || file(&cfg.dream.fallback_api_key)
+        }
+        "memory.deep_dream.judge_url" | "memory.deep_dream.judge_model" => {
+            env("PSEUDOLIFE_JUDGE_API_KEY")
+        }
+        "memory.deep_dream.judge_second_url" | "memory.deep_dream.judge_second_model" => {
+            env("PSEUDOLIFE_JUDGE_SECOND_API_KEY")
+        }
+        "memory.deep_dream.judge_third_url" | "memory.deep_dream.judge_third_model" => {
+            env("PSEUDOLIFE_JUDGE_THIRD_API_KEY")
+        }
+        _ => false,
+    }
+}
+
+/// Whether a saved value is what the daemon runs with. A string that is not
+/// set is null in the file and may be "" in the running settings.
+fn as_running(saved: &Value, running: &Value) -> bool {
+    let unset = |v: &Value| v.is_null() || v.as_str() == Some("");
+    py_eq(saved, running) || (unset(saved) && unset(running))
+}
+
+/// What the Console says beside a setting that waits because of a key.
+fn keyed_help(path: &str) -> String {
+    let whose = if path.starts_with("memory.dream.") {
+        "the extractor or its fallback"
+    } else {
+        "this judge"
+    };
+    format!(
+        " A key is set for {whose}, and the daemon reads its keys only when it starts, so a change \
+         here waits for a restart. If a new address has another key, or none, change the key before \
+         you restart; one in a Docker env file changes only when the container is recreated."
+    )
+}
+
 pub(crate) fn knobs() -> &'static [Knob] {
     static KNOBS: OnceLock<Vec<Knob>> = OnceLock::new();
     KNOBS.get_or_init(|| {
@@ -548,11 +605,19 @@ pub(crate) fn read_config(cfg: &Config, env: Env, data_dir: &Path) -> Value {
         let current = running(cfg, knob);
         let mut item = knob.item.clone();
         item.insert("value".into(), current.clone());
-        if knob.restart() && !crate::mutants::active("config-read-no-saved") {
+        let keyed = keyed(cfg, env, knob.path());
+        if keyed {
+            item.insert("restart".into(), json!(true));
+            item.insert("keyed".into(), json!(true));
+            if let Some(Value::String(help)) = item.get_mut("help") {
+                help.push_str(&keyed_help(knob.path()));
+            }
+        }
+        if (knob.restart() || keyed) && !crate::mutants::active("config-read-no-saved") {
             let shown = nested_get(&saved, knob.path())
                 .and_then(|node| coerce(knob, &node_value(node)).ok());
             if let Some(v) = shown
-                && !py_eq(&v, &current)
+                && !as_running(&v, &current)
             {
                 item.insert("saved".into(), v);
             }
@@ -786,7 +851,12 @@ fn write_config_inner(
     // write lock keeps any other save from publishing in between.
     let next = service.map(|service| {
         let mut next = (*service.runtime_config()).clone();
-        let applied = apply_live(&mut next, &coerced);
+        let now: Vec<_> = coerced
+            .iter()
+            .filter(|(path, _)| !keyed(&next, env, path))
+            .cloned()
+            .collect();
+        let applied = apply_live(&mut next, &now);
         (service, next, applied)
     });
     let text = yaml_dump::safe_dump(&Node::Map(existing));
@@ -837,8 +907,8 @@ fn write_config_inner(
         // A restart knob saved back to the value the daemon runs with waits
         // for nothing.
         applied.extend(coerced.iter().filter_map(|(path, node)| {
-            let knob = knob(path).filter(|k| k.restart())?;
-            py_eq(&running(&next, knob), &node_value(node)).then(|| (*path).to_string())
+            let knob = knob(path).filter(|k| k.restart() || keyed(&next, env, path))?;
+            as_running(&node_value(node), &running(&next, knob)).then(|| (*path).to_string())
         }));
         service.publish_config(next);
         applied

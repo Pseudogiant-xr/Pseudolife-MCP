@@ -700,3 +700,302 @@ async fn a_broken_saved_value_never_keeps_the_page_from_opening() {
     assert_eq!(item.get("saved"), None);
     assert!(knob("memory.top_k").unwrap().restart());
 }
+
+/// Every request a recorder got: its path and its `Authorization` header.
+type Asked = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+/// A model server that answers everything and writes down who asked with what.
+fn recorder() -> (String, Asked) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let asked: Asked = Arc::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 65536]);
+            loop {
+                let n = s.read(&mut chunk).unwrap_or(0);
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let field = |name: &str| {
+                        head.lines().find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                        })
+                    };
+                    let length = field("content-length").map_or(0, |v| v.parse().unwrap());
+                    if body.len() >= length {
+                        let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                        let key = field("authorization").unwrap_or_default();
+                        log.lock().unwrap().push((path, key));
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let body = r#"{"choices":[{"message":{"content":"[]"}}]}"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (base, asked)
+}
+
+/// One way a key and an address belong together.
+struct KeyCase {
+    name: &'static str,
+    /// The daemon's environment and its config.yaml at the start; `A` and `B`
+    /// stand for the two addresses.
+    env: &'static [(&'static str, &'static str)],
+    yaml: &'static str,
+    /// The save that moves the endpoint from A to B.
+    patch: &'static str,
+}
+
+const OF_A: &str = "the-key-of-a";
+
+const KEY_CASES: &[KeyCase] = &[
+    KeyCase {
+        name: "primary, key in the environment",
+        env: &[("PSEUDOLIFE_DREAM_API_KEY", OF_A)],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_base_url: 'A', \
+               extractor_model: m}}}",
+        patch: r#"{"memory.dream.extractor_base_url": "B"}"#,
+    },
+    KeyCase {
+        name: "primary, key in the file",
+        env: &[],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_base_url: 'A', \
+               extractor_model: m, extractor_api_key: the-key-of-a}}}",
+        patch: r#"{"memory.dream.extractor_base_url": "B", "memory.dream.extractor_model": "n"}"#,
+    },
+    KeyCase {
+        name: "primary, the source switched",
+        env: &[
+            ("PSEUDOLIFE_DREAM_API_KEY", OF_A),
+            ("PSEUDOLIFE_DREAM_BASE_URL", "A"),
+            ("PSEUDOLIFE_DREAM_MODEL", "m"),
+        ],
+        yaml: "{memory: {dream: {extractor_base_url: 'B', extractor_model: n}}}",
+        patch: r#"{"memory.dream.extractor_source": "config"}"#,
+    },
+    KeyCase {
+        name: "primary beside a fallback, with the status check",
+        env: &[("PSEUDOLIFE_DREAM_API_KEY", OF_A)],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_base_url: 'A', \
+               extractor_model: m, fallback_base_url: 'A', fallback_model: f}}}",
+        patch: r#"{"memory.dream.extractor_base_url": "B"}"#,
+    },
+    // In mode `fallback` no dream, judge or check goes to the primary.
+    KeyCase {
+        name: "memory_recall alone",
+        env: &[("PSEUDOLIFE_DREAM_API_KEY", OF_A)],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_mode: fallback, \
+               extractor_base_url: 'A', extractor_model: m, fallback_base_url: 'A', \
+               fallback_model: f}}}",
+        patch: r#"{"memory.dream.extractor_base_url": "B"}"#,
+    },
+    KeyCase {
+        name: "fallback",
+        env: &[("PSEUDOLIFE_DREAM_FALLBACK_API_KEY", OF_A)],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_mode: fallback, \
+               fallback_base_url: 'A', fallback_model: m}}}",
+        patch: r#"{"memory.dream.fallback_base_url": "B"}"#,
+    },
+    KeyCase {
+        name: "judge",
+        env: &[("PSEUDOLIFE_JUDGE_API_KEY", OF_A)],
+        yaml: "{memory: {deep_dream: {judge_url: 'A', judge_model: m}}}",
+        patch: r#"{"memory.deep_dream.judge_url": "B"}"#,
+    },
+    KeyCase {
+        name: "judge, second opinion",
+        env: &[("PSEUDOLIFE_JUDGE_SECOND_API_KEY", OF_A)],
+        yaml: "{memory: {deep_dream: {judge_second_url: 'A', judge_second_model: m}}}",
+        patch: r#"{"memory.deep_dream.judge_second_url": "B"}"#,
+    },
+    KeyCase {
+        name: "judge, third opinion",
+        env: &[("PSEUDOLIFE_JUDGE_THIRD_API_KEY", OF_A)],
+        yaml: "{memory: {deep_dream: {judge_third_url: 'A', judge_third_model: m}}}",
+        patch: r#"{"memory.deep_dream.judge_third_url": "B"}"#,
+    },
+];
+
+/// The daemon's side of [`KEY_CASES`], in a process of its own because the
+/// keys come from its environment: ask every endpoint, save, ask again.
+#[tokio::test]
+#[ignore = "started by a_key_goes_only_to_the_address_it_was_set_for"]
+async fn the_daemon_of_one_key_case() {
+    let var = |name: &str| std::env::var(name).unwrap();
+    let case = &KEY_CASES[var("PL_KEY_CASE").parse::<usize>().unwrap()];
+    let (a, b) = (var("PL_KEY_A"), var("PL_KEY_B"));
+    let named = |s: &str| {
+        s.replace("'A'", &format!("'{a}'"))
+            .replace("'B'", &format!("'{b}'"))
+            .replace("\"B\"", &format!("\"{b}\""))
+    };
+    let d = daemon(&format!("key-{}", var("PL_KEY_CASE")), &named(case.yaml));
+    let patch: Value = serde_json::from_str(&named(case.patch)).unwrap();
+    let mut marked = Vec::new();
+    for path in patch.as_object().unwrap().keys() {
+        marked.push(read(&d, path).await["restart"].clone());
+    }
+    for saved in [false, true] {
+        if saved {
+            let (status, answer) = send(&d, "POST", &json!({ "patch": patch })).await;
+            assert_eq!(status, 200, "{answer}");
+            println!("marked before the save: {marked:?}, answered: {answer}");
+        }
+        let config = d.svc.runtime_config();
+        use crate::dream::{extractor, judge};
+        extractor::status_extractor_fields(&config.dream, None).await;
+        if let Ok((x, _, _)) = extractor::build_extractor_with_fallback(&config.dream).await
+            && let Some(x) = x.as_compat()
+        {
+            x.post_reply_bytes("{}".into()).await;
+        }
+        for judge in [
+            judge::judge_extractor(&config, None).await,
+            judge::judge_second_extractor(&config).await,
+            judge::judge_third_extractor(&config).await,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            judge.compat.post_reply_bytes("{}".into()).await;
+        }
+        crate::recall::ask_llm(&config.dream).await;
+    }
+}
+
+/// A key the daemon read at its start belongs to the address it was set for:
+/// a save that moves the endpoint never sends it to the new one.
+#[test]
+fn a_key_goes_only_to_the_address_it_was_set_for() {
+    let mut wrong = Vec::new();
+    for (n, case) in KEY_CASES.iter().enumerate() {
+        let ((a, at_a), (b, at_b)) = (recorder(), recorder());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "--exact",
+            "config_io::live_table_tests::the_daemon_of_one_key_case",
+            "--ignored",
+            "--nocapture",
+        ]);
+        for (name, _) in std::env::vars().filter(|(k, _)| {
+            k.starts_with("PSEUDOLIFE_DREAM_") || k.starts_with("PSEUDOLIFE_JUDGE_")
+        }) {
+            child.env_remove(name);
+        }
+        for (name, value) in case.env {
+            child.env(name, if *value == "A" { a.as_str() } else { value });
+        }
+        child.envs([("PL_KEY_A", &a), ("PL_KEY_B", &b)]);
+        let out = child.env("PL_KEY_CASE", n.to_string()).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "{}: {said}", case.name);
+        assert!(said.contains("1 passed"), "{}: {said}", case.name);
+        let bearer = format!("Bearer {OF_A}");
+        let with_key = |asked: &Asked| -> BTreeSet<String> {
+            let asked = asked.lock().unwrap();
+            asked
+                .iter()
+                .filter(|(_, k)| *k == bearer)
+                .map(|(p, _)| p.clone())
+                .collect()
+        };
+        assert!(
+            !with_key(&at_a).is_empty(),
+            "{}: A never got its key",
+            case.name
+        );
+        let at_b = with_key(&at_b);
+        let line = said.lines().find(|l| l.starts_with("marked")).unwrap_or("");
+        println!("{}: at B with the key of A: {at_b:?}; {line}", case.name);
+        if !at_b.is_empty() {
+            wrong.push(format!("{}: {at_b:?}", case.name));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "requests at B with the key of A:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// While a key is set, everything that describes its endpoint says before the
+/// save that it waits, waits, and is shown waiting; the Dreamer card's model
+/// and effort count at once, and so does everything while no key is set.
+#[test]
+fn the_settings_of_an_endpoint_with_a_key_wait_together() {
+    const DREAM: [&str; 8] = [
+        "memory.dream.extractor_source",
+        "memory.dream.extractor_base_url",
+        "memory.dream.extractor_model",
+        "memory.dream.extractor_timeout_seconds",
+        "memory.dream.extractor_max_tokens",
+        "memory.dream.extractor_mode",
+        "memory.dream.fallback_base_url",
+        "memory.dream.fallback_model",
+    ];
+    let judge = |n: &str| ["url", "model"].map(|w| format!("memory.deep_dream.judge{n}_{w}"));
+    let dream = DREAM.map(String::from);
+    let (first, second, third) = (judge(""), judge("_second"), judge("_third"));
+    let cases: [(&str, &str, &[String]); 9] = [
+        ("PSEUDOLIFE_DREAM_API_KEY", "", &dream),
+        ("PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "", &dream),
+        ("", "memory: {dream: {extractor_api_key: k}}\n", &dream),
+        ("", "memory: {dream: {fallback_api_key: k}}\n", &dream),
+        ("PSEUDOLIFE_JUDGE_API_KEY", "", &first),
+        ("PSEUDOLIFE_JUDGE_SECOND_API_KEY", "", &second),
+        ("PSEUDOLIFE_JUDGE_THIRD_API_KEY", "", &third),
+        ("", "memory: {dream: {extractor_api_key: ''}}\n", &[]),
+        ("", "", &[]),
+    ];
+    for (n, (key, yaml, waiting)) in cases.into_iter().enumerate() {
+        let label = format!("{key} {yaml}");
+        let d = daemon(&format!("keyed-{n}"), yaml);
+        let env = |name: &str| (name == key).then(|| "k".to_string());
+        let shown = |path: &str| -> Value {
+            let page = super::read_config(&d.svc.runtime_config(), &env, &d.dir);
+            let groups = page["groups"].as_array().unwrap();
+            let mut all = groups.iter().flat_map(|g| g["knobs"].as_array().unwrap());
+            all.find(|k| k["path"] == path).unwrap().clone()
+        };
+        let mut waited = BTreeSet::new();
+        for k in knobs().iter().filter(|k| !k.restart()) {
+            let (path, before) = (k.path(), running(&d.svc.runtime_config(), k));
+            let new = another(k, &before);
+            let said = shown(path)["restart"] == json!(true);
+            let answer = super::write_config(&d.svc, &env, &json!({ path: new })).unwrap();
+            let waits = answer["restart_required"] == json!([path]);
+            assert_eq!(said, waits, "{label}: {path}: said before the save");
+            let keyed = shown(path)["keyed"] == json!(true);
+            assert_eq!(keyed, waits, "{label}: {path}: named the key");
+            let now = running(&d.svc.runtime_config(), k);
+            if waits {
+                assert!(py_eq(&now, &before), "{label}: {path} did not wait");
+                assert!(py_eq(&shown(path)["saved"], &new), "{label}: {path}");
+                waited.insert(path.to_string());
+                // Taken back, it waits for nothing.
+                let back = json!({ path: before });
+                let answer = super::write_config(&d.svc, &env, &back).unwrap();
+                assert_eq!(answer["restart_required"], json!([]), "{label}: {path}");
+                assert_eq!(shown(path).get("saved"), None, "{label}: {path}");
+            } else {
+                assert!(py_eq(&now, &new), "{label}: {path} did not count at once");
+                assert_eq!(shown(path).get("saved"), None, "{label}: {path}");
+            }
+        }
+        assert_eq!(waited, waiting.iter().cloned().collect(), "{label}");
+    }
+}

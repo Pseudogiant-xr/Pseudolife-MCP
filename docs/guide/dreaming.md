@@ -321,7 +321,7 @@ paired test, and not comparable to the ceiling's re-based 0.731), so point
 at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
-*From the Console (no restart):* the **Extractor** group in the Cortex
+*From the Console (no restart, unless a key is set):* the **Extractor** group in the Cortex
 Console's Settings view edits the endpoint, model, timeout, and token budget.
 A saved change counts from the next dream; one that is already running
 finishes with the settings it started with, and so does a judge. (The
@@ -336,10 +336,16 @@ variables, and without an endpoint and a model in the panel dreams run as
 Tier 0, going through new memories without extracting facts. The API keys
 (primary and fallback) are not on the panel either way: each comes from its
 env variable, else from `memory.dream.extractor_api_key` /
-`memory.dream.fallback_api_key` in the daemon's config file. The *model
-alone* needs no source flip: the **Dreamer** card at the top of the same view writes a model-only
-override (`memory.dream.extractor_model_override`) that wins over both
-owners while the endpoint wiring keeps its owner.
+`memory.dream.fallback_api_key` in the daemon's config file. The daemon reads
+its keys only when it starts, so while one is set the panel marks the
+group's endpoint settings "restart required" and a change there waits for a
+restart. If the new address has another key, or none, change the key first; one
+in the env file changes only when the container is recreated (the command is
+under *Via env* below), because `docker restart` keeps it. The *model alone*
+needs no source flip and no restart: the **Dreamer** card at the top of the
+same view writes a model-only override
+(`memory.dream.extractor_model_override`) that wins over both owners while the
+endpoint wiring keeps its owner.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
@@ -677,9 +683,9 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side. The Console's Extractor panel switches it too, without a
-   restart, once its settings source is `config` and both endpoints are filled
-   in there.
+   force a side. The Console's Extractor panel switches it too, once its
+   settings source is `config` and both endpoints are filled in there; that
+   needs a restart only while a key is set for one of them.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -704,7 +710,8 @@ key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
 this page set neither. When you point an endpoint at another server, in the
 environment or in the Console's Extractor panel, change or remove its key
-too. A fallback that needs the primary's credential, such
+too, before the restart that a change of an endpoint with a key waits for. A
+fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
 
@@ -1466,7 +1473,10 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. That model must
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that key is
+set, a change of `judge_url` or `judge_model` waits for a daemon restart (the
+second and the third opinion follow the same rule with their own keys). That
+model must
 answer with JSON only: a reply with text around its JSON is refused, in
 every mode, and the rows stay pending (see
 [Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).
@@ -1833,8 +1843,10 @@ Step C drains. It carries:
   reply that was not only JSON; for anything else it points to the daemon
   log. The error's full text is only in the daemon log. A second or third
   opinion that fails counts for its judge, and `last_error` says which. A
-  sweep without an error clears it, and so does a daemon restart. While
-  dreaming is switched off it is empty, because no judge runs;
+  sweep without an error clears it, and so does a daemon restart. A saved
+  change of an Extractor, Dream or Deep dream setting starts the count again
+  at the next sweep, and while dreaming is switched off it is empty, because
+  no judge runs;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
   whose judge applies verdicts and has been through what is late;

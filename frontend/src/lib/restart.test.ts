@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KnobGroup } from "./api/config";
+import type { Knob, KnobGroup } from "./api/config";
 import type { Health } from "./api/types";
 import { daemonKind, restartStep, waitingForRestart, waitingLine } from "./restart";
 
@@ -33,6 +33,31 @@ describe("how this daemon is restarted", () => {
       expect(restartStep(h)).toMatch(/`docker restart pseudolife-mcp-daemon` if it runs in Docker/);
       expect(restartStep(h)).toMatch(/the way it was started/);
     }
+  });
+});
+
+describe("the restart step for a setting that waits because of a key", () => {
+  const keyed: Knob[] = [{ path: "memory.dream.extractor_base_url", type: "string", restart: true, keyed: true, value: "a", saved: "b" }];
+  const plain: Knob[] = [{ path: "memory.top_k", type: "int", restart: true, value: 5, saved: 6 }];
+  const release = health({ build: { source: "release" } });
+
+  it("names the key before the restart, because key and address take effect together", () => {
+    for (const h of [release, health(), health({ build: { source: "checkout" } }), null]) {
+      const said = restartStep(h, [...plain, ...keyed]);
+      expect(said).toMatch(/^If a new address has another key, or none, change the key first/);
+      expect(said.endsWith(restartStep(h))).toBe(true);
+      expect(restartStep(h, plain)).toBe(restartStep(h));
+      expect(waitingLine(keyed, h)).toMatch(/change the key first/);
+      expect(waitingLine(plain, h)).not.toMatch(/key/);
+    }
+  });
+
+  it("says that a container keeps its key through a restart, and what recreates it", () => {
+    expect(restartStep(release, keyed)).toMatch(
+      /`docker restart` keeps a key from the env file, .* with `pseudolife-mcp update --reinstall --daemon-only --tag 0\.32\.0`\./,
+    );
+    expect(restartStep(health({ build: { source: "checkout" } }), keyed)).toMatch(/keeps a key from the env file.*`ops\/update\.sh`/);
+    expect(restartStep(health(), keyed)).not.toMatch(/docker/i);
   });
 });
 

@@ -742,13 +742,7 @@ async fn review_queue_inner(
         }
         reasons.extend(why);
     }
-    // The sweep ends a judge's count. With dreaming switched off (live since
-    // #2550) none comes, and a judge that does not run is not failing.
-    let failing = if config.dream.enabled {
-        ready.dream_run.judge_failures.failing()
-    } else {
-        Vec::new()
-    };
+    let failing = ready.dream_run.judge_failures.failing(config);
     reasons.extend(super::judge_health::reasons(&failing));
     let [merge, link, junk] = &queues;
     let agreement = if include_agreement {

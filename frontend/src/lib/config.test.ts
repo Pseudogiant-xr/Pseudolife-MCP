@@ -333,6 +333,18 @@ describe("save outcome", () => {
       expect(said).not.toMatch(/in use from now on/);
     });
 
+    it("says so too when the setting waits for a restart, with the key first", () => {
+      const path = "memory.dream.extractor_base_url";
+      const said = (source: string) => {
+        const [g] = extractor(source);
+        const keyedGroup = { ...g, knobs: g.knobs.map((k) => (k.path === path ? { ...k, restart: true, keyed: true } : k)) };
+        return saveMessage({ applied: [], restart_required: [path] }, [keyedGroup], container, { [path]: "http://b/v1" }).text;
+      };
+      expect(said("env")).toMatch(/1 waits for a daemon restart .*still wins over a saved endpoint setting.*change the key first.*docker restart pseudolife-mcp-daemon/);
+      expect(said("config")).not.toMatch(/still wins/);
+      expect(said("config")).toMatch(/change the key first/);
+    });
+
     it("goes by the source the same save leaves", () => {
       const both = { "memory.dream.extractor_model": "m", "memory.dream.extractor_source": "config" };
       expect(save("env", both)).toBe("Settings saved: 2 in use from now on.");
@@ -376,8 +388,7 @@ describe("save outcome", () => {
         ["config", { "memory.dream.extractor_base_url": null }, {}],
         ["config", { "memory.dream.extractor_model": null }, {}],
         ["config", { "memory.dream.extractor_model_override": null }, { extractor_model: null, extractor_model_override: "m" }],
-        // A fallback is no help in this mode, nor to an endpoint without a model.
-        ["config", { "memory.dream.extractor_model": null }, { fallback_base_url: "http://y/v1", fallback_model: "f" }],
+        // A fallback is no help in this mode.
         ["config", { "memory.dream.extractor_mode": "primary" }, { ...empty, fallback_base_url: "http://y/v1", fallback_model: "f" }],
       ] as [string, Record<string, unknown>, Record<string, unknown>][]) {
         expect(endpointNoteFor(extractor(from, here), patch), JSON.stringify(patch)).toMatch(none);
@@ -396,6 +407,8 @@ describe("save outcome", () => {
       expect(endpointNoteFor(extractor("env", { ...empty, ...fallback }), { "memory.dream.extractor_source": "config" })).toBe("");
       expect(endpointNoteFor(extractor("config", { extractor_model: null, extractor_model_override: "m" }), { "memory.dream.extractor_mode": "primary" })).toBe("");
       expect(endpointNoteFor(extractor("config", { ...fallback, extractor_mode: "fallback" }), { "memory.dream.extractor_model": null })).toBe("");
+      // In mode auto the fallback serves for an endpoint without a model.
+      expect(endpointNoteFor(extractor("config", fallback), { "memory.dream.extractor_model": null })).toBe("");
       // No extractor on purpose, and a save that does not touch it.
       expect(endpointNoteFor(extractor("config", empty), { "memory.top_k": 9 })).toBe("");
       expect(endpointNoteFor(extractor("env"), { "memory.dream.extractor_model_override": "m" })).toBe("");

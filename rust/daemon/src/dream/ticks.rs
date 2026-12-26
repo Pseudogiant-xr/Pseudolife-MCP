@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use super::run::StallTracker;
 use crate::bank::Entry;
-use crate::config::DreamConfig;
+use crate::config::{Config, DreamConfig};
 use crate::episodes::Caller;
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -144,12 +144,16 @@ pub async fn sweep(
     }
     // The merge judge checks its gates first and initializes inside its
     // own `try` (`service_dream.py:4576-4596`).
-    let judged = super::judge::deep_dream_judge(svc, stop).await;
-    let kept = |judge: &'static str, answer: &Map<String, Value>| {
+    let kept = |judge: &'static str, answer: &Map<String, Value>, asked: &Arc<Config>| {
         let failures = &ready.dream_run.judge_failures;
-        failures.record(judge, answer, crate::episodes::now());
+        failures.record(judge, answer, asked, crate::episodes::now());
     };
-    kept("merge", &judged);
+    // What runs when a judge is asked. Each takes its own snapshot a moment
+    // later; a save in between counts one failure less, never one too many.
+    let running = || svc.runtime_config();
+    let asked = running();
+    let judged = super::judge::deep_dream_judge(svc, stop).await;
+    kept("merge", &judged, &asked);
     if super::judge::worth_logging(&judged) {
         log_value("deep-dream judge", &Value::Object(judged));
     }
@@ -158,32 +162,36 @@ pub async fn sweep(
     }
     // The review-queue judges, each a bounded, mode-gated batch that never
     // fails the tick.
+    let asked = running();
     let links = super::queue_judges::deep_dream_judge_links(svc, stop).await;
-    kept("link", &links);
+    kept("link", &links, &asked);
     if super::queue_judges::worth_logging(&links) {
         log_value("deep-dream judge_links", &Value::Object(links));
     }
     if switched_off(svc) {
         return Ok(());
     }
+    let asked = running();
     let junk = super::queue_judges::deep_dream_judge_junk(svc, stop).await;
-    kept("junk", &junk);
+    kept("junk", &junk, &asked);
     if super::queue_judges::worth_logging(&junk) {
         log_value("deep-dream judge_junk", &Value::Object(junk));
     }
     if switched_off(svc) {
         return Ok(());
     }
+    let asked = running();
     let curation = super::curation_judge::deep_dream_judge_curation(svc, stop).await;
-    kept("curation", &curation);
+    kept("curation", &curation, &asked);
     if super::queue_judges::worth_logging(&curation) {
         log_value("deep-dream judge_curation", &Value::Object(curation));
     }
     if switched_off(svc) {
         return Ok(());
     }
+    let asked = running();
     let candidates = super::candidates::deep_dream_judge_candidates(svc, stop).await;
-    kept("candidate", &candidates);
+    kept("candidate", &candidates, &asked);
     if super::queue_judges::worth_logging(&candidates) {
         log_value("deep-dream judge_candidates", &Value::Object(candidates));
     }
@@ -479,9 +487,10 @@ mod tests {
             ("service.rs", 2),
         ];
         // The tick: the analyzer pass, the deep tick, the switch between two
-        // steps, whether a dream is due and the dream (twice: taken, and
-        // compared after the wait); and the dream a closed session starts.
-        const TICKS: usize = 6;
+        // steps, what a judge is asked under (for its count of failures),
+        // whether a dream is due and the dream (twice: taken, and compared
+        // after the wait); and the dream a closed session starts.
+        const TICKS: usize = 7;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dream");
         let mut found: Vec<(String, usize)> = std::fs::read_dir(dir)
             .unwrap()

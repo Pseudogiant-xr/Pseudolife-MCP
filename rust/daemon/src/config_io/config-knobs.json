@@ -904,7 +904,7 @@
     "label": "Model name",
     "type": "string",
     "restart": false,
-    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
+    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting the shim. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "suggestions": [
      "extractor",
      "claude-opus-5-5",
@@ -2583,7 +2583,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting the shim. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -3699,7 +3699,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting the shim. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -4813,7 +4813,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting the shim. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -5927,7 +5927,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting the shim. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",

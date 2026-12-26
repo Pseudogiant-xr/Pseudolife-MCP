@@ -61,6 +61,15 @@ commands).
   to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
   switching dreaming off stops the periodic check, while a session that closes
   and a dream you start yourself still run.
+- **Restart required while a key is set:** the settings that name an endpoint
+  with a key, because the daemon reads its keys only when it starts. With a
+  key for the extractor or its fallback, these are the Extractor group's
+  source, endpoint URLs, model names, mode, timeout and token budget; with a
+  key for a judge, that judge's URL and model. If the new address has another
+  key, or none, change the key before you restart; `docker restart` keeps a key
+  from the env file, so a key changed there needs the container recreated
+  ([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
+  under *Via env*). The model and the effort on the **Dreamer** card stay live.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,
   Recall, MCP payloads and the rest). It is saved at once and used from the
   next daemon start; until then the Console shows the saved value beside the

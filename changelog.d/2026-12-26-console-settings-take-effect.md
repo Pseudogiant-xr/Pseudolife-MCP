@@ -1,4 +1,4 @@
-### Fixed (2026-12-24 — A dreamer model picked in the Console is used by the next dream, and the Console says which settings wait for a restart) [#2550]
+### Fixed (2026-12-26 — A dreamer model picked in the Console is used by the next dream, and the Console says which settings wait for a restart) [#2550]
 
 - **The Dreamer card and the Extractor, Dream and Deep dream settings now take
   effect without a daemon restart.** Before, the Console called them live, but
@@ -6,6 +6,15 @@
   reported success, and the page came back with the old one. The next dream,
   judge run or status read now uses the saved value. One that is already
   running finishes with the settings it started with.
+- **The settings of a provider with a key take effect after a restart, and the
+  Console says so before the save.** The daemon reads its keys only when it
+  starts. While a key is set for the extractor or its fallback, the group's
+  source, addresses, model names, mode, timeout and token budget are marked
+  "restart required", and so are a judge's address and model while that judge
+  has a key. The Dreamer card's model and effort still count from the next
+  dream. If the new address has another key, or none, change the key first: the
+  Console names the step for this daemon, because `docker restart` keeps a key
+  from the env file.
 - **Switching dreaming on or off and its check interval need no restart
   either.** Switched on, dreaming starts with the next check, at most one
   interval away. Switched off, the periodic check starts no further dream or

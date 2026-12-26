@@ -25,8 +25,36 @@ export function daemonKind(health: Health | null | undefined): DaemonKind {
 const DOCKER = "`docker restart pseudolife-mcp-daemon`";
 const BY_HAND = "stop the daemon and start it again the way it was started";
 
-/** The restart step as one sentence; the command sits between backticks. */
-export function restartStep(health: Health | null | undefined): string {
+/**
+ * What comes before the restart when a setting waits because of a key: key
+ * and address take effect together. `docker restart` keeps the container's
+ * environment, so a key changed in the env file needs the container
+ * recreated. "" when no such setting is among `waiting`.
+ */
+function keyStep(health: Health | null | undefined, waiting: Knob[]): string {
+  if (!waiting.some((k) => k.keyed)) return "";
+  const first = "If a new address has another key, or none, change the key first";
+  const recreate = "`pseudolife-mcp update --reinstall --daemon-only";
+  const kept = "`docker restart` keeps a key from the env file, so after a change there recreate the container instead";
+  switch (daemonKind(health)) {
+    case "container":
+      return `${first}: ${kept}, with ${recreate}${health?.version ? ` --tag ${health.version}` : ""}\`. `;
+    case "native":
+      return `${first}, where the daemon gets it: its environment or its config file. `;
+    default:
+      return `${first}. In Docker, ${kept}: ${recreate}\` on a release install, \`ops/update.sh\` or \`ops/update.ps1\` from a checkout. `;
+  }
+}
+
+/**
+ * The restart step for the settings in `waiting`; commands sit between
+ * backticks. One sentence, and before it the key's when one of them needs it.
+ */
+export function restartStep(health: Health | null | undefined, waiting: Knob[] = []): string {
+  return keyStep(health, waiting) + plainStep(health);
+}
+
+function plainStep(health: Health | null | undefined): string {
   switch (daemonKind(health)) {
     case "container":
       return `On the daemon's host, run ${DOCKER}.`;
@@ -59,5 +87,5 @@ export function nameSome(names: string[]): string {
 export function waitingLine(waiting: Knob[], health: Health | null | undefined): string {
   if (!waiting.length) return "";
   const n = waiting.length === 1 ? "1 saved setting waits" : `${waiting.length} saved settings wait`;
-  return `${n} for a daemon restart: ${nameSome(waiting.map((k) => k.label || k.path))}. ${restartStep(health)}`;
+  return `${n} for a daemon restart: ${nameSome(waiting.map((k) => k.label || k.path))}. ${restartStep(health, waiting)}`;
 }

@@ -18,6 +18,8 @@ export interface Knob {
   step?: number;
   options?: string[];
   restart?: boolean;
+  /** It waits because the daemon holds a key for the endpoint it describes. */
+  keyed?: boolean;
   help?: string;
   /** "url": the server refuses anything but an http(s) URL. */
   format?: string;

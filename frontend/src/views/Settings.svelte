@@ -27,6 +27,7 @@
     rowState,
     saveMessage,
     SOURCE_PATH,
+    waits,
     withDraft,
     type DiffRow,
     type Draft,
@@ -149,14 +150,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; endpoint: string } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; waiting: Knob[]; endpoint: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
     const patch = buildPatch(pending.edits);
     const note = config ? endpointNoteFor(config.groups, patch) : "";
-    review = { rows: diffRows(pending.edits), patch, restart, endpoint: note };
+    review = { rows: diffRows(pending.edits), patch, waiting: pending.edits.filter(waits).map((e) => e.knob), endpoint: note };
     reviewOpen = true;
   }
 
@@ -322,8 +323,8 @@
     {#if review.endpoint}
       <p class="warn-line restart-step"><InlineCode text={review.endpoint} /></p>
     {/if}
-    {#if review.restart}
-      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data)} /></p>
+    {#if review.waiting.length}
+      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data, review.waiting)} /></p>
     {/if}
   {/if}
   {#snippet actions()}
