@@ -163,20 +163,25 @@ def buildkit_problems(workflow, form):
     if not re.fullmatch(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", image):
         problems.append(f"BUILDKIT_IMAGE {image!r} is not one version with its digest")
     if image != form:
-        problems.append(f"BUILDKIT_IMAGE is {image}, but the provenance form was read from {form}: raise both together, "
-                        "after a build-only run of release.yml has passed")
+        problems.append(f"BUILDKIT_IMAGE is {image}, but FORM_BUILDKIT in rust/ci/release_image.py is {form}: raise both "
+                        "together, then start release.yml by hand on that branch to check the new builder's record")
+    if "BUILDX_BUILDER" in (workflow.get("env") or {}):
+        problems.append("the workflow's env chooses another builder (BUILDX_BUILDER)")
     for name, job in workflow["jobs"].items():
         steps = job.get("steps") or []
         uses = [str(step.get("uses", "")).partition("@")[0] for step in steps]
         for step, action in zip(steps, uses):
             given = step.get("with") or {}
             if action == "docker/setup-buildx-action":
-                if given.get("driver-opts") != "image=${{ env.BUILDKIT_IMAGE }}" or {"driver", "endpoint"} & given.keys():
+                images = [opt.strip() for opt in str(given.get("driver-opts", "")).splitlines() if "image=" in opt]
+                if (images != ["image=${{ env.BUILDKIT_IMAGE }}"] or {"endpoint", "append"} & given.keys()
+                        or given.get("driver", "docker-container") != "docker-container"
+                        or str(given.get("use", True)).lower() != "true"):
                     problems.append(f"{name} does not start its builder from BUILDKIT_IMAGE: {given}")
             elif action == "docker/build-push-action" and (
                     "builder" in given or "docker/setup-buildx-action" not in uses[:steps.index(step)]):
                 problems.append(f"{name} builds an image without the builder started from BUILDKIT_IMAGE")
-            if "BUILDKIT_IMAGE" in (step.get("env") or {}) or re.search(
+            if {"BUILDKIT_IMAGE", "BUILDX_BUILDER"} & (step.get("env") or {}).keys() or re.search(
                     r"BUILDKIT_IMAGE|BUILDX_BUILDER|buildx (?:create|use)\b", step.get("run") or ""):
                 problems.append(f"{name} chooses a builder of its own in {step.get('name')!r}")
         if {"BUILDKIT_IMAGE", "BUILDX_BUILDER"} & (job.get("env") or {}).keys():
@@ -213,7 +218,8 @@ def test_raising_buildkit_takes_both_places(workflow):
     assert "raise both together" in problem
     assert buildkit_problems(workflow, NEXT_BUILDKIT) == []
     # Another digest under the same version is another builder too.
-    workflow["env"]["BUILDKIT_IMAGE"] = release_image.FORM_BUILDKIT[:-64] + "0" * 64
+    form = release_image.FORM_BUILDKIT
+    workflow["env"]["BUILDKIT_IMAGE"] = form[:-1] + ("1" if form.endswith("0") else "0")
     assert buildkit_problems(workflow, release_image.FORM_BUILDKIT)
 
 
@@ -229,21 +235,34 @@ def test_a_buildkit_without_version_and_digest_is_refused_in_both_places(workflo
     lambda job: _setup(job).pop("with"),
     lambda job: _setup(job)["with"].update({"driver-opts": "image=moby/buildkit:latest"}),
     lambda job: _setup(job)["with"].update(driver="remote", endpoint="tcp://builder:1234"),
+    lambda job: _setup(job)["with"].update(use=False),
+    lambda job: _setup(job)["with"].update(append="- endpoint: tcp://builder:1234"),
     lambda job: job["steps"].remove(_setup(job)),
+    lambda job: _build(job).setdefault("env", {}).update(BUILDX_BUILDER="default"),
     lambda job: _build(job)["with"].update(builder="default"),
     lambda job: job.setdefault("env", {}).update(BUILDKIT_IMAGE="moby/buildkit:latest"),
     lambda job: job["steps"].insert(1, {"name": "Own", "run": 'echo "BUILDKIT_IMAGE=moby/buildkit:latest" >> "$GITHUB_ENV"'}),
     lambda job: job["steps"].insert(3, {"name": "Own", "run": "docker buildx create --use"}),
-], ids=["setting-gone", "another-image", "remote-builder", "builder-gone", "another-builder", "job-env", "written-env", "created"])
+], ids=["setting-gone", "another-image", "remote-builder", "not-used", "second-node", "builder-gone",
+        "step-env", "another-builder", "job-env", "written-env", "created"])
 def test_an_image_job_with_another_builder_is_refused(workflow, job, change):
     change(workflow["jobs"][job])
     problems = buildkit_problems(workflow, release_image.FORM_BUILDKIT)
     assert problems and all(problem.startswith(f"{job} ") for problem in problems)
 
 
-def test_other_builder_settings_are_allowed(workflow):
-    _setup(workflow["jobs"]["images"])["with"]["version"] = "v0.39.1"
+@pytest.mark.parametrize("setting", [
+    {"version": "v0.39.1"}, {"driver": "docker-container"}, {"use": True},
+    {"driver-opts": "network=host\nimage=${{ env.BUILDKIT_IMAGE }}\n"},
+], ids=["buildx-version", "same-driver", "used", "another-option"])
+def test_other_builder_settings_are_allowed(workflow, setting):
+    _setup(workflow["jobs"]["images"])["with"].update(setting)
     assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
+
+
+def test_a_builder_chosen_for_the_whole_workflow_is_refused(workflow):
+    workflow["env"]["BUILDX_BUILDER"] = "default"
+    assert "BUILDX_BUILDER" in buildkit_problems(workflow, release_image.FORM_BUILDKIT)[0]
 
 
 def test_all_five_clients_build_at_once_and_the_intel_one_runs_on_an_intel_mac(jobs):
