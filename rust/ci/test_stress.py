@@ -557,6 +557,18 @@ def test_the_episode_candidate_is_absolute_from_a_relative_candidates_dir(tmp_pa
         str((tmp_path / "rust/target/release" / Path(env["PSEUDOLIFE_RUST_BINARY"]).name).resolve())]
 
 
+def test_a_pytest_selection_gets_the_native_client_its_tests_ask_for(tmp_path, monkeypatch):
+    """The tests under tests/ that need a built client read these two names
+    (tests/native_client_stub.py), as ci.yml sets them. Without them they
+    skip, and a skip is no evidence: a loop over them could never pass."""
+    monkeypatch.chdir(tmp_path)
+    env = stress.environment("pytest", ["tests/test_a.py"], Path("rust/target/release"), tmp_path)
+    client = Path(env["PSEUDOLIFE_NATIVE_TEST_BINARY"])
+    assert client == (tmp_path / env["PSEUDOLIFE_RUST_BINARY"]).resolve()
+    assert env["PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED"] == "1"
+    assert "pseudolife-stdio" in stress.needed_binaries("pytest", ["tests/test_a.py"])
+
+
 JUNIT = '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="{skipped}" tests="{tests}"></testsuite></testsuites>'
 
 

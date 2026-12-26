@@ -179,7 +179,9 @@ pub(crate) fn hard_violation_edges<'a>(
 /// `exact_duplicate_pairs`: `(from_id, into_id)` for token-set-identical
 /// displays (no concat artifacts), the lower-degree side folded into the
 /// higher (a tie folds the higher id into the lower), sorted. Grouping by
-/// token set visits exactly the pairs the all-pairs loop accepts.
+/// token set visits exactly the pairs the all-pairs loop accepts. The tokens
+/// are ASCII words, so `C` and `C++` or two names that share only a year are
+/// such a pair: [`split_duplicates`] says which may fold unasked.
 pub(crate) fn exact_duplicate_pairs(
     entities: &[Entity],
     deg: &BTreeMap<i64, usize>,
@@ -211,6 +213,93 @@ pub(crate) fn exact_duplicate_pairs(
     }
     pairs.sort_unstable();
     pairs
+}
+
+/// What the pairs of [`exact_duplicate_pairs`] are, in their order.
+pub(crate) struct Duplicates {
+    /// One name in two spellings: folded without a verdict.
+    pub same: Vec<(i64, i64)>,
+    /// The rest, for the review queue, each with why it is there.
+    pub unsure: Vec<((i64, i64), &'static str)>,
+}
+
+/// How the reason of each such pair begins. The merge judge does not accept
+/// them on its own (`judge.rs` `merge_accept_refusal`).
+pub(crate) const SAME_WORDS: &str = "same-words";
+/// The same words under different names.
+const DIFFERENT_NAMES: &str =
+    "same-words: the names differ in a sign, a quotation mark, a letter or the word order";
+/// One name, kept from folding by a verdict on it.
+const HELD_NAME: &str = "same-words: one name in two spellings, but somebody told two spellings \
+     of it, or names these two went by, apart; accepting may join them";
+/// One name, which a third entity answers to.
+const TAKEN_NAME: &str = "same-words: one name in two spellings, but one spelling is an alias of a \
+     third entity";
+
+/// Whether somebody said two entities are not one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Apart {
+    No,
+    /// Of names the two went by, or in a verdict that may have been taken
+    /// back since: worth asking again, never folded unasked.
+    FormerName,
+    /// Nobody did, but the name of the one to fold is an alias of a third
+    /// entity, so whose name it is is open.
+    Elsewhere,
+    /// Of this pair: settled.
+    Pair,
+}
+
+/// Which `pairs` may fold with nobody asked: those whose displays are the
+/// same name (`same_name::key`). A settled pair is in neither list. No
+/// spelling of a name folds while any two of them are told apart, since
+/// folding both into a third would join them; those pairs are unsure. A pair
+/// of different names that filing refuses for every filer (`merge_veto`, a
+/// variant conflict: `1.2` and `2.1`) is in neither list.
+pub(crate) fn split_duplicates(
+    entities: &[Entity],
+    pairs: Vec<(i64, i64)>,
+    told_apart: impl Fn(i64, i64) -> Apart,
+) -> Duplicates {
+    let paired: HashSet<i64> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let keys: HashMap<i64, String> = entities
+        .iter()
+        .filter(|e| paired.contains(&e.id))
+        .map(|e| (e.id, crate::same_name::key(&e.display)))
+        .collect();
+    let judged: Vec<((i64, i64), Apart)> = pairs
+        .into_iter()
+        .map(|p| (p, told_apart(p.0, p.1)))
+        .collect();
+    let held: HashSet<&String> = judged
+        .iter()
+        .filter(|((a, b), apart)| {
+            matches!(apart, Apart::FormerName | Apart::Pair) && keys[a] == keys[b]
+        })
+        .map(|((a, _), _)| &keys[a])
+        .collect();
+    let disp: HashMap<i64, &str> = entities
+        .iter()
+        .map(|e| (e.id, e.display.as_str()))
+        .collect();
+    let (mut same, mut unsure) = (Vec::new(), Vec::new());
+    for &((a, b), apart) in &judged {
+        if apart == Apart::Pair {
+            continue;
+        }
+        if keys[&a] != keys[&b] {
+            if crate::graph_review_tools::actions::merge_refusal(disp[&a], disp[&b]).is_none() {
+                unsure.push(((a, b), DIFFERENT_NAMES));
+            }
+        } else if held.contains(&keys[&a]) {
+            unsure.push(((a, b), HELD_NAME));
+        } else if apart == Apart::Elsewhere {
+            unsure.push(((a, b), TAKEN_NAME));
+        } else {
+            same.push((a, b));
+        }
+    }
+    Duplicates { same, unsure }
 }
 
 // ── numpy / CPython numerics ─────────────────────────────────────────────

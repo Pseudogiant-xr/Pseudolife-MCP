@@ -877,7 +877,7 @@
    "s": "deep dream · DB-free logic",
    "p": "rust/daemon/src/graph_consolidation.rs",
    "d": [
-    "Step A self-clean: rescore edges, hard violations, exact duplicates",
+    "Step A self-clean: rescore edges, hard violations, exact duplicates (one name in two spellings merges; the same words under different names go to review)",
     "Step B semantic candidates from mention-centroid vectors",
     "junk_name_reason write-gate blocks garbage entity names",
     "Detector precision fixes (2026-09-02): slot-key spares code symbols / version dots; slash compounds must be spaced"

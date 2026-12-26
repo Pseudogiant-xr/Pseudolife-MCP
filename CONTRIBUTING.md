@@ -29,7 +29,8 @@ That is the test tooling CI installs; nothing installs from the checkout
 itself, since the Python package it once built is deleted.
 
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
-(`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
+(`docker volume create pseudolife-mcp-bank` once, then
+`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
 finds it at `127.0.0.1:5433` on its own. It logs in with the first of:
 
 1. `PSEUDOLIFE_TEST_PG_PASSWORD` (as `PSEUDOLIFE_TEST_PG_USER`, else the
@@ -110,7 +111,9 @@ The documented invocation:
 python -m pytest -q -n 2 --dist loadfile
 ```
 
-The suite loads no embedding model and needs only the test tooling.
+The suite loads no embedding model. It needs the test tooling, and for the
+installer tests that run the native client a debug build of it
+(`cargo build -p pseudolife-stdio` in `rust/`); without one they skip.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse
@@ -232,7 +235,7 @@ applies. Run the doc guards instead (`tests/test_release_ux.py`,
 `tests/test_llms_txt.py`, `tests/test_atlas_currency.py`,
 `tests/test_eval_evidence.py`, `tests/test_i18n_readme.py`), plus every
 test file that names a file you touched (`git grep -l <file basename>
-tests/`). CI's full lanes still have to pass before merge.
+tests/`). CI's fast lanes and `guards` still have to pass before merge.
 
 ## If you run a live bank
 

@@ -335,13 +335,13 @@ jobs:
       # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
       # 0.5 min hosted (2026-11-14). None of these files imports httpx, so
       # it is not installed (#2135).
-      - name: Check port inventories and producer census
+      - name: Check port inventories and harness units
         working-directory: .
         shell: pwsh
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
+          python -m pytest -q rust/test_contract_inventory.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
           exit $LASTEXITCODE
       - name: ported-row-ci-inventory
         working-directory: .

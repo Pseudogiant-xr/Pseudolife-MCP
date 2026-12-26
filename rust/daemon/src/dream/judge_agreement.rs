@@ -675,10 +675,14 @@ fn str_or_empty(v: &Value) -> String {
     }
 }
 
-/// `_accept_refused`: an analyzer-filed proposal, a name veto or a variant
-/// conflict between the two names.
+/// `_accept_refused`: a proposal the analyzer or the same-words rule filed,
+/// a name veto or a variant conflict between the two names.
 fn accept_refused(row: &Value) -> bool {
-    if str_or_empty(field(row, "reason")).starts_with("analyzer-duplicate") {
+    let reason = str_or_empty(field(row, "reason"));
+    if ["analyzer-duplicate", crate::graph_consolidation::SAME_WORDS]
+        .iter()
+        .any(|filed| reason.starts_with(filed))
+    {
         return true;
     }
     let a = str_or_empty(field(row, "entity_display"));
@@ -1098,6 +1102,32 @@ mod tests {
         (r#""ud-q4_k_xl.gguf""#, r#"["q4-k-xl", "ud-q4-k-xl"]"#),
         (r#""1.5KB2""#, r#"["1.5"]"#),
     ];
+
+    /// Two agreeing accepts count as what automatic mode would have applied,
+    /// but not on a row its accept path refuses for the reason it was filed.
+    #[test]
+    fn a_refused_filing_reason_is_no_automatic_accept() {
+        for (reason, counted) in [
+            ("write-dedup: 'Alpha' ~ 'Alpha Beta'", 1),
+            ("analyzer-duplicate: jaccard 1.0", 0),
+            ("same-words: the names differ", 0),
+        ] {
+            let vote = |model: &str| {
+                json!({"verdict": "accept", "confidence": 0.9, "model": model,
+                       "served_model": model})
+            };
+            let row = json!({"status": "accepted", "decided_by": "human",
+                             "decided_at": 1.0, "entity_display": "Alpha",
+                             "into_display": "Alpha Beta", "reason": reason,
+                             "votes": {"judge": vote("a"), "judge2": vote("b")}});
+            let got = compute_judge_agreement(&[row], &[], 0.6, 0.7, 0.7, 90.0);
+            assert_eq!(
+                got["merge"]["agreed_two"]["accept"]["n"],
+                json!(counted),
+                "{reason}: {got}"
+            );
+        }
+    }
 
     #[test]
     fn variant_tokens_match_python() {

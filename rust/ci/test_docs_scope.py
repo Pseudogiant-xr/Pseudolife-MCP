@@ -686,7 +686,7 @@ def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     "frontend/public/vendor/README.md", "frontend/dist/README.md", "frontend/src/app.ts", "Rust/first.rs",
     "docs/\u00e9t\u00e9.md", "rust/shim/src/\u00e9t\u00e9.rs", 'rust/shim/src/a"b.rs', "llms.txt.py",
     # What decides this shortcut never takes it: it judges itself on hosted CI.
-    "rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py",
+    "rust/ci/docs_scope.py", "rust/ci/parity_scope.py",
     # Under rust/, but the Python suite's lanes or fixtures rest on them.
     "rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/pr_precheck.py",
     "rust/ci/pr_precheck_run.py", "rust/ci/test_pr_precheck_run.py", "rust/ci/disposable_postgres.py",

@@ -149,8 +149,8 @@ Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer
 offers to remove them once the plugin is installed and enabled for all
 projects (`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` does
-it unattended), and `ops/install-hook.* --remove-legacy` does the same by
-hand. Only the exact entries the installers wrote are removed, after a
+it unattended), and `ops/install-hook.sh --remove-legacy`
+(Windows: `ops\install-hook.ps1 -RemoveLegacy`) does the same by hand. Only the exact entries the installers wrote are removed, after a
 backup; an edited copy of one is listed for review and kept.
 
 With the coordination adapter enabled, the plugin's coordination
@@ -288,7 +288,7 @@ naming every app you use. For a bank on another computer, name `codex` alone,
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
-the three lifecycle scripts and writes manual definitions to the Codex home
+the hook scripts for the three lifecycle events and writes manual definitions to the Codex home
 (`~/.codex/hooks.json` by default). Known old manual definitions are handled
 to avoid duplicate PseudoLife events; unrelated hooks are preserved. An
 incomplete or unrecognized plugin bundle requires review rather than
@@ -909,8 +909,9 @@ approval on first use. Verified live 2026-08-31: tools discovered, search
 and fact writes round-tripped, writes attributed as writer `antigravity`.
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
-(every provider): it makes the shim wait for the compose container instead
-of spawning a host fallback that can shadow the real bank after a reboot.
+(every provider): it makes the shim wait for the compose container, and
+keeps it from starting a daemon of its own even where
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one.
 
 The installer sets up no hooks for Gemini CLI, so the standing file supplies
 the policy: the installer appends the block to `~/.gemini/GEMINI.md`

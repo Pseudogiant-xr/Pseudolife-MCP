@@ -33,7 +33,8 @@ that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
 registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it. Memory keeps
+restart the session.` means the daemon or the link to it
+(`pseudolife-mcp doctor` checks that). Memory keeps
 working either way; fix that side, then start a new session.
 
 ### When the daemon is unreachable
@@ -219,7 +220,11 @@ Plain HTTP is acceptable only inside a private network you trust.
   never `0.0.0.0` blindly. Put the publish in the gitignored
   `ops/docker-compose.override.yml`, which `ops/update.ps1` and
   `ops/update.sh` add to every compose call; it sits beside the loopback
-  publish, so local clients keep working:
+  publish, so local clients keep working. If the installer made that file (its
+  first line begins with `# pseudolife-mcp install:`), it also rewrites or
+  removes it: delete that line, and the file is yours. Put the
+  `pseudolife-daemon` part below under the `services:` it has, and take
+  its `pseudolife-extractor` part out yourself if you ever want the sidecar back:
 
   ```yaml
   services:
@@ -402,7 +407,9 @@ clients on one machine.
 
 ## Admitting the new principals to the board
 
-The board admits only principals listed under
+A machine that you added with `invite` and `pair` needs nothing here, unless you
+invited it with `--no-board`. A principal from the daemon's environment
+(`PSEUDOLIFE_MCP_TOKENS`) is admitted to the board only when it is listed under
 `coordination.allowed_principals` in the daemon's `config.yaml`
 (`CoordinationConfig` in `rust/daemon/src/config.rs`). In the Docker
 install that file is `/data/config.yaml` inside the daemon container. Keep

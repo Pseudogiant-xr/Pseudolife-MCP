@@ -53,7 +53,7 @@ fn changed(
         .collect()
 }
 
-async fn ddl(c: &Client, sql: &str) {
+pub(super) async fn ddl(c: &Client, sql: &str) {
     crate::txn::run(c, |c| async move { c.batch_execute(sql).await })
         .await
         .unwrap_or_else(|e| panic!("fixture: {sql}: {e}"));

@@ -38,7 +38,7 @@ DEPINFO = "ops/codeql_depinfo.py"
 JOB_PROGRAMS = {
     "scope": {"rust/ci/parity_scope.py", "ops/ci_batch_passed.py"},
     "rust": {"rust/ci/pr_precheck.py", "rust/ci/pr_precheck_run.py",
-             "rust/daemon/harness/gen_schema_sql.py", "rust/producer_census.py", "rust/ci/inventory.py",
+             "rust/daemon/harness/gen_schema_sql.py", "rust/ci/inventory.py",
              DEPINFO},
     "candidate": {DEPINFO},
     "candidate-harness": {DEPINFO},

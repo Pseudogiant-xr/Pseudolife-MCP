@@ -1059,10 +1059,13 @@ async fn merge_accept_refusal(
             .to_string()
     };
     let (a, b) = (name("from"), name("into"));
-    if vs(row, "reason")
-        .unwrap_or("")
-        .starts_with("analyzer-duplicate")
-    {
+    let reason = vs(row, "reason").unwrap_or("");
+    if reason.starts_with(crate::graph_consolidation::SAME_WORDS) {
+        return Ok(Some(
+            "auto-accept refused: a same-words pair needs a person".into(),
+        ));
+    }
+    if reason.starts_with("analyzer-duplicate") {
         return Ok(Some(
             "auto-accept refused: analyzer-filed rows are unmeasured".into(),
         ));
