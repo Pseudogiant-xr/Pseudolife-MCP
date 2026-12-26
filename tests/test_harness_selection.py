@@ -103,7 +103,7 @@ def _rust_default_job(tree, job, step):
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
 
 
-@pytest.mark.parametrize("job", ["rust", "candidate", "candidate-harness", "stress-candidate",
+@pytest.mark.parametrize("job", ["rust-lint", "candidate", "candidate-harness", "stress-candidate",
                                  "stress-candidate-harness"])
 def test_the_depinfo_check_runs_from_a_root_step_in_the_compiling_jobs(tree, job):
     # It reruns the job's own compile, so it adds no test to the selection.
@@ -122,7 +122,8 @@ def test_the_depinfo_check_from_the_rust_directory_refuses(tree, job):
 @pytest.mark.parametrize("job, command, match", [
     ("parity-pool", DEPINFO, "unclassified Rust script"),
     ("fixtures", DEPINFO, "unclassified Rust script"),
-    ("rust", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo test", "rerun of a cargo check"),
+    ("rust", DEPINFO, "unclassified Rust script"),
+    ("rust-lint", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo test", "rerun of a cargo check"),
     ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo nextest run",
      "rerun of a cargo check"),
     ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x", "rerun of a cargo check"),

@@ -39,16 +39,24 @@ def test_config_knob_golden_write_opt_in_is_manual():
     assert result.returncode == 1, result.stdout + result.stderr
 
 
-RUST_CHECKS = (
-    "Check generated daemon schema",
+# The two halves run side by side (26 December 2026): the tests in `rust`,
+# lint, the build without default features and the Python checks in
+# `rust-lint`. Together they hold every step the one job had.
+RUST_SETUP = (
     "Bind the selected Python interpreter for Rust fixtures",
     "Install the Python SDK fixture dependency",
     "Install pinned nextest in the runner temporary directory",
-    "Check formatting", "Check all targets", "Clippy", "Nextest",
-    "Check write-path harness targets",
-    "Check all targets without default features", "Clippy without default features",
-    "Nextest without default features", "Check no database test can go quiet",
 )
+RUST_CHECKS = {
+    "rust": (*RUST_SETUP, "Nextest", "Check no database test can go quiet"),
+    "rust-lint": (
+        *RUST_SETUP, "Check generated daemon schema", "Check port inventories and harness units",
+        "ported-row-ci-inventory", "Board harness lifecycle and normalization",
+        "Check formatting", "Check all targets", "Clippy", "Check write-path harness targets",
+        "Check all targets without default features", "Clippy without default features",
+        "Nextest without default features", "Check no database test can go quiet",
+    ),
+}
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
 # `ci` profile with fail-fast off. Each step still needs the setup, and the
@@ -62,14 +70,16 @@ RUST_CHECK_CONDITIONS = {
     "Check all targets": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
     "Clippy": f"${{{{ !cancelled() && {COMPILED} }}}}",
     "Check write-path harness targets": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
-    "Nextest": f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} }}}}",
+    "Nextest": f"${{{{ !cancelled() && {PDFIUM} }}}}",
     "Check all targets without default features": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
-    "Check no database test can go quiet":
-        f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} && {COMPILED_NO_DEFAULT} }}}}",
 }
+# Each half asks this of the programs its own Nextest step built.
+QUIET = "Check no database test can go quiet"
+QUIET_CONDITIONS = {"rust": f"${{{{ !cancelled() && {PDFIUM} }}}}",
+                    "rust-lint": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}"}
 # The no-default Nextest runs only the tests codex-delivery changes (30
 # November 2026): the board module's unit tests and every tests/board_*.rs
 # binary, the feature-off contract among them.
@@ -402,7 +412,7 @@ def test_codex_delivery_cfg_sites_stay_inside_the_no_default_filter():
 
 
 def check_executable_coverage(jobs):
-    rust = {step.get("name"): step for step in jobs["rust"]["steps"]}
+    rust = {step.get("name"): step for job in RUST_CHECKS for step in jobs[job]["steps"]}
     require_command(commands(rust["Check write-path harness targets"]["run"]),
                     ("cargo", "check"), ("--locked", "--all-targets", "-p",
                                          "pseudolife-daemon", "--features", "harness,mutants"))
@@ -762,11 +772,13 @@ def test_no_workflow_step_turns_a_golden_check_into_a_rewrite():
 
 def test_shards_cover_both_systems_and_build_once():
     jobs = workflow()["jobs"]
-    for name in ("rust", "candidate", "parity-checks"):
+    for name in (*RUST_CHECKS, "candidate", "parity-checks"):
         assert jobs[name]["strategy"]["matrix"]["os"] == SYSTEMS
         assert jobs[name]["strategy"]["fail-fast"] is False
         assert not jobs[name].get("continue-on-error", False)
+    # ops/integrate.py reads the golden replay in the job of this name.
     assert jobs["rust"]["name"] == "Rust / ${{ matrix.os }}"
+    assert jobs["rust-lint"]["name"] == "Rust lint / ${{ matrix.os }}"
     for name, system in zip(("parity", "parity-windows"), SYSTEMS, strict=True):
         assert jobs[name]["name"] == f"Parity / {system}"
         assert jobs[name]["runs-on"] == system
@@ -837,7 +849,8 @@ def test_original_checks_remain_gated_on_the_expected_shards():
     jobs = workflow()["jobs"]
     # Keep an editable check inventory, not a frozen historical workflow:
     # future rows and diagnostic flags may extend a check's command.
-    for job, inventory in (("rust", dict.fromkeys(RUST_CHECKS)), ("parity-checks", PARITY_CHECKS)):
+    for job, inventory in (*((half, dict.fromkeys(checks)) for half, checks in RUST_CHECKS.items()),
+                           ("parity-checks", PARITY_CHECKS)):
         for name, suite in inventory.items():
             matches = [step for step in jobs[job]["steps"] if step.get("name") == name]
             assert len(matches) == 1, name
@@ -851,8 +864,8 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                 expected = "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
             if name == "CLI updater transaction harness part 2":
                 expected = "${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
-            if job == "rust":
-                expected = RUST_CHECK_CONDITIONS.get(name)
+            if job in RUST_CHECKS:
+                expected = QUIET_CONDITIONS[job] if name == QUIET else RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
     check_executable_coverage(jobs)
 
@@ -879,8 +892,8 @@ def test_every_pinned_download_tries_again():
     # job before it compiled anything (issue #2563).
     downloads = pinned_downloads()
     assert {(name, job) for name, job, _, _ in downloads} == {
-        ("rust.yml", "rust"), ("rust.yml", "stress-build"), ("rust.yml", "stress")}
-    assert len(downloads) == 6  # Windows and Linux in each
+        ("rust.yml", "rust"), ("rust.yml", "rust-lint"), ("rust.yml", "stress-build"), ("rust.yml", "stress")}
+    assert len(downloads) == 8  # Windows and Linux in each
     for name, job, step, words in downloads:
         options = dict(zip(words, words[1:]))
         where = f"{name} {job} {step!r}"
@@ -931,14 +944,19 @@ def test_a_pinned_download_survives_a_short_outage(tmp_path):
 
 def test_a_red_rust_job_reports_every_lint_and_test_failure():
     import tomllib
-    steps = workflow()["jobs"]["rust"]["steps"]
-    named = {step.get("name"): step for step in steps}
-    # The conditions read these steps' outcomes, so each id names its step.
-    for step_id, name in (("install_nextest", "Install pinned nextest in the runner temporary directory"),
-                          ("check_all", "Check all targets"),
-                          ("pdfium", "Provision the pinned PDFium library for the PDF tests"),
-                          ("check_no_default", "Check all targets without default features")):
-        assert [step.get("name") for step in steps if step.get("id") == step_id] == [name], step_id
+    jobs = workflow()["jobs"]
+    named = {step.get("name"): step for half in RUST_CHECKS for step in jobs[half]["steps"]}
+    # The conditions read these steps' outcomes, so each id names its step in
+    # the half that reads it.
+    nextest = ("install_nextest", "Install pinned nextest in the runner temporary directory")
+    for half, ids in (("rust", (nextest, ("pdfium", "Provision the pinned PDFium library for the PDF tests"))),
+                      ("rust-lint", (nextest, ("check_all", "Check all targets"),
+                                     ("check_no_default", "Check all targets without default features")))):
+        steps = jobs[half]["steps"]
+        for step_id, name in ids:
+            assert [step.get("name") for step in steps if step.get("id") == step_id] == [name], step_id
+        read = set(re.findall(r"steps\.(\w+)\.", " ".join(str(step.get("if", "")) for step in steps)))
+        assert read <= {step.get("id") for step in steps}, half
     assert "if" not in named["Install pinned nextest in the runner temporary directory"]
     # The PDF tests need PDFium, and it builds only the daemon, so it is
     # provisioned after setup whichever feature set's compile check failed.
@@ -947,7 +965,7 @@ def test_a_red_rust_job_reports_every_lint_and_test_failure():
     # step before it succeeded.
     assert named["Check Windows client DLL imports"]["if"] == "runner.os == 'Windows'"
     # A failing lint or test step still fails the job.
-    for name in RUST_CHECK_CONDITIONS:
+    for name in (*RUST_CHECK_CONDITIONS, QUIET):
         assert not named[name].get("continue-on-error", False), name
     # Both Nextest steps select the profile, and it reports every failure.
     for name in ("Nextest", "Nextest without default features"):
@@ -1047,7 +1065,7 @@ def test_daemon_artifact_is_built_once_and_shared_with_graph():
     assert permission["run"] == "chmod +x rust/target/release/graph-contract"
 
 
-GATE_NEEDS = ["scope", "rust", "candidate", "parity-checks"]
+GATE_NEEDS = ["scope", "rust", "rust-lint", "candidate", "parity-checks"]
 # The gate's first step fails when a job it needs was cancelled, and its
 # verdict step then skips, so the failed step itself says a cancel caused it
 # (ops/integrate.py reads that to tell a cancel from a failure).
@@ -1089,7 +1107,7 @@ def run_gate(needs, event):
 def test_only_verified_schedules_reuse_push_coverage(event, output):
     needs = {name: {"result": "success"} for name in GATE_NEEDS}
     needs["scope"]["outputs"] = {"push_passed": output}
-    for name in ("rust", "parity-checks"):
+    for name in ("rust", "rust-lint", "parity-checks"):
         needs[name]["result"] = "skipped"
     assert run_gate(needs, event).returncode == (0 if event == "schedule" and output == "true" else 1)
 
@@ -1099,10 +1117,10 @@ def test_only_verified_schedules_reuse_push_coverage(event, output):
 def test_reused_push_cannot_hide_a_nightly_failure(dependency, result):
     needs = {name: {"result": "success"} for name in GATE_NEEDS}
     needs["scope"]["outputs"] = {"push_passed": "true"}
-    for name in ("rust", "parity-checks"):
+    for name in ("rust", "rust-lint", "parity-checks"):
         needs[name]["result"] = "skipped"
     needs[dependency]["result"] = result
-    allowed = dependency in ("rust", "parity-checks") and result == "skipped"
+    allowed = dependency in ("rust", "rust-lint", "parity-checks") and result == "skipped"
     assert run_gate(needs, "schedule").returncode == (0 if allowed else 1)
 
 
@@ -1156,8 +1174,10 @@ def test_only_a_push_with_no_parity_pairs_left_skips_the_parity_checks(event, pa
     needs["parity-checks"]["result"] = "failure"
     assert run_verdict(needs, event).returncode == 1
     needs["parity-checks"]["result"] = "skipped"
-    needs["rust"]["result"] = "skipped"
-    assert run_verdict(needs, event).returncode == 1
+    for half in RUST_CHECKS:
+        alone = copy.deepcopy(needs)
+        alone[half]["result"] = "skipped"
+        assert run_verdict(alone, event).returncode == 1, half
 
 
 BUILD_JOBS = ("candidate", "candidate-harness", "fixtures")
@@ -1227,13 +1247,14 @@ def test_the_no_builds_skip_never_excuses_anything_else(change):
 
 def test_a_failed_scope_never_excuses_a_skipped_candidate():
     needs = {name: {"result": "skipped"} for name in GATE_NEEDS}
-    needs["rust"]["result"] = "success"
+    needs["rust"]["result"] = needs["rust-lint"]["result"] = "success"
     needs["scope"] = {"result": "failure", "outputs": {"parity_any": "false", "builds": "false"}}
     assert run_verdict(needs, "push").returncode == 1
 
 
 DOCS_ONLY_SKIP = {"scope": {"result": "success", "outputs": {"rust": "false"}},
-                  "rust": {"result": "skipped"}, "candidate": {"result": "skipped"},
+                  "rust": {"result": "skipped"}, "rust-lint": {"result": "skipped"},
+                  "candidate": {"result": "skipped"},
                   "parity-checks": {"result": "skipped"}}
 
 
@@ -1262,7 +1283,7 @@ def test_parity_gate_rejects_skips_scope_did_not_choose(scope, event):
     assert run_gate(needs, event).returncode == 1
 
 
-@pytest.mark.parametrize("job", ["rust", "candidate", "parity-checks"])
+@pytest.mark.parametrize("job", ["rust", "rust-lint", "candidate", "parity-checks"])
 @pytest.mark.parametrize("result", ["failure", "cancelled", ""])
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 def test_parity_gate_still_fails_a_broken_job_on_a_docs_change(job, result, event):
@@ -1274,7 +1295,8 @@ def test_parity_gate_still_fails_a_broken_job_on_a_docs_change(job, result, even
 # An ordinary pull request (not from integrate/*): scope says full=false, the
 # Rust job runs and must pass, and the candidate build and parity matrix skip.
 ORDINARY_PR_SKIP = {"scope": {"result": "success", "outputs": {"rust": "true", "full": "false"}},
-                    "rust": {"result": "success"}, "candidate": {"result": "skipped"},
+                    "rust": {"result": "success"}, "rust-lint": {"result": "success"},
+                    "candidate": {"result": "skipped"},
                     "parity-checks": {"result": "skipped"}}
 
 
@@ -1302,14 +1324,32 @@ def test_parity_gate_rejects_a_fast_lane_skip_scope_did_not_choose(scope):
 
 
 @pytest.mark.parametrize("job, result", [("rust", "skipped"), ("rust", "failure"),
-                                         ("rust", "cancelled"), ("candidate", "failure"),
+                                         ("rust", "cancelled"), ("rust", ""),
+                                         ("rust-lint", "skipped"), ("rust-lint", "failure"),
+                                         ("rust-lint", "cancelled"), ("rust-lint", ""),
+                                         ("candidate", "failure"),
                                          ("candidate", "cancelled"), ("parity-checks", "failure"),
                                          ("parity-checks", "")])
 def test_parity_gate_still_requires_the_rust_job_on_an_ordinary_pull_request(job, result):
-    # Only candidate and parity-checks may skip; the Rust job is the fast lane.
+    # Only candidate and parity-checks may skip; both halves of the Rust
+    # checks are the fast lane, and one alone never passes for both.
     needs = copy.deepcopy(ORDINARY_PR_SKIP)
     needs[job]["result"] = result
     assert run_gate(needs, "pull_request").returncode == 1
+
+
+@pytest.mark.parametrize("half", RUST_CHECKS)
+@pytest.mark.parametrize("event", ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("base", ["all-success", "ordinary-pr"])
+def test_the_gate_fails_without_either_half_of_the_rust_checks(half, event, base):
+    needs = copy.deepcopy({"all-success": {n: {"result": "success"} for n in GATE_NEEDS},
+                           "ordinary-pr": ORDINARY_PR_SKIP}[base])
+    if base == "all-success":
+        assert run_gate(needs, event).returncode == 0
+    needs[half] = {"result": "skipped"}
+    assert run_gate(needs, event).returncode == 1
+    del needs[half]  # a half the gate no longer needs has no result at all
+    assert run_gate(needs, event).returncode == 1
 
 
 BATCH_REF = "integrate/2026-10-21-batch-1"
@@ -1751,6 +1791,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     # The image check also leaves a master push whose merged batch passed it
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
+                             ("rust-lint", "inputs.mode == 'ci'", ""),
                              ("candidate", "inputs.mode == 'ci'",
                               " && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false'"),
                              ("daemon-image", "inputs.mode == 'ci'",
@@ -1758,7 +1799,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
                               "'Rust daemon / disposable image')")):
         assert jobs[name]["needs"] == "scope", name
         expected = gated % (mode, full)
-        if name in ("rust", "daemon-image"):
+        if name in ("rust", "rust-lint", "daemon-image"):
             expected = expected.replace("&& (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')",
                                         "&& needs.scope.outputs.push_passed != 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')")
         assert jobs[name]["if"] == expected, name
@@ -1777,7 +1818,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     assert jobs["candidate-harness"]["if"] == jobs["candidate"]["if"]
     assert jobs["fixtures"]["if"] == gated % ("inputs.mode == 'ci'", " && needs.scope.outputs.full != 'false'"
                                                                     " && needs.scope.outputs.builds != 'false'")
-    assert "rust" in jobs["parity"]["needs"]
+    assert {"rust", "rust-lint"} <= set(jobs["parity"]["needs"])
     assert jobs["parity"]["needs"][0] == "scope"
 
 
@@ -1959,7 +2000,7 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
 ])
 def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new):
     changed = copy.deepcopy(workflow())
-    job = "rust" if name in RUST_CHECKS else "parity-checks"
+    job = next((half for half, checks in RUST_CHECKS.items() if name in checks), "parity-checks")
     step = next(s for s in changed["jobs"][job]["steps"] if s.get("name") == name)
     assert old in step["run"]
     step["run"] = step["run"].replace(old, new)
@@ -2290,7 +2331,7 @@ def test_w1c_network_setup_has_a_five_minute_floor(name):
 
 
 def test_board_runner_checks_execute_on_both_platforms():
-    job = workflow()["jobs"]["rust"]
+    job = workflow()["jobs"]["rust-lint"]
     assert set(job["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
     step = next(step for step in job["steps"] if step.get("name") == "Board harness lifecycle and normalization")
     assert "if" not in step
@@ -2307,7 +2348,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
     # runs where any pull request that touches the oracle reaches it.
     # The harness unit tests beside it need no binary or extra install either
     # and were run by no lane before (found in the same sweep).
-    job = workflow()["jobs"]["rust"]
+    job = workflow()["jobs"]["rust-lint"]
     assert set(job["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
     step = next(step for step in job["steps"] if step.get("name") == "Check port inventories and harness units")
     assert "if" not in step
@@ -2332,8 +2373,9 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "httpx" not in step["run"]
 
 
-def test_rust_job_fits_a_cold_cache():
-    job = workflow()["jobs"]["rust"]
+@pytest.mark.parametrize("half", RUST_CHECKS)
+def test_rust_job_fits_a_cold_cache(half):
+    job = workflow()["jobs"][half]
     # Hosted windows 2026-10-13: a cold-cache run took 23.9 minutes; on
     # 2026-10-15 three cold runs were cancelled at 25. A cancelled run saves
     # no cache, so the next run on that image is cold too.
@@ -2346,7 +2388,7 @@ def test_rust_job_fits_a_cold_cache():
                         ("pull_request", ""), ("push", "true"), ("schedule", "true")):
         for system in job["strategy"]["matrix"]["os"]:
             timeout = TimeoutContext(event, ["scope"], set(), {"os": system}).run(
-                condition_text(job["timeout-minutes"]))
+                condition_text(str(job["timeout-minutes"])))
             assert timeout >= 45, (event, full, system)
 
 
@@ -2619,6 +2661,27 @@ def test_every_rust_cache_hashes_only_the_pinned_toolchain():
             expected += f" && ({cache['if']})"
         assert keep["if"] == expected, name
         assert keep["shell"] == "pwsh" and keep["run"] == steps_by_name("parity-checks")[TOOLCHAIN_STEP]["run"]
+
+
+def test_a_job_installs_pytest_before_it_runs_pytest():
+    # Splitting the Rust job left its tests half without the step that had
+    # installed it (probe run 51883978352: "No module named pytest"). An
+    # install counts when it reaches the job's own Python and its step runs
+    # whenever the pytest step does.
+    seen = 0
+    for name, job in workflow()["jobs"].items():
+        installed = set()
+        for step in job.get("steps") or []:
+            condition = str(step.get("if", ""))
+            for line in map(str.strip, (step.get("run") or "").splitlines()):
+                if line.startswith("python -m pip install "):
+                    for file in re.findall(r"-r (rust/ci/requirements-[a-z-]+\.txt)", line):
+                        if re.search(r"^pytest==", (ROOT / file).read_text(encoding="utf-8"), re.M):
+                            installed.add(condition)
+                if line.startswith("python -m pytest "):
+                    seen += 1
+                    assert installed & {"", condition}, (name, step.get("name"), condition)
+    assert seen > 20
 
 
 WEEKLY_PREFIX = "v0-rust-${{ steps.cache_week.outputs.week }}"

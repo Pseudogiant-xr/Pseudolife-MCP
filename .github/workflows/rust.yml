@@ -169,6 +169,7 @@ jobs:
         run: >-
           python3 -m ops.ci_push_passed --workflow .github/workflows/rust.yml --github-output "$GITHUB_OUTPUT"
           --require-job-passed 'Rust / ubuntu-latest' --require-job-passed 'Rust / windows-latest'
+          --require-job-passed 'Rust lint / ubuntu-latest' --require-job-passed 'Rust lint / windows-latest'
           --event-schedule "$EVENT_SCHEDULE" --reuse-schedule '23 3 * * 1-6'
 
       - name: Classify the change
@@ -231,8 +232,11 @@ jobs:
     # Fail-safe: run unless scope affirmatively says skip. Ordinary CI only:
     # a stress loop needs no Rust or parity job, and builds what it opens in
     # its own stress jobs.
+    # The tests half. Lint, the harness targets, the build without default
+    # features and the Python checks run beside it in `rust-lint`; the Parity
+    # gate requires both halves, each on both systems.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && needs.scope.outputs.push_passed != 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' }}
+    if: &rust_condition ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && needs.scope.outputs.push_passed != 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' }}
     name: Rust / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -274,36 +278,36 @@ jobs:
     # runs of the shorter job are measured.
     # 2026-11-30: the override step left the job and the no-default Nextest
     # runs only the board tests; the limits still stay until measured.
+    # 2026-12-26, this half alone with warm dependencies: 13.5 and 17.3 min
+    # on Windows, 6.8 and 6.6 on Linux (probe runs 51883978352 and
+    # 51887894854, whose emulated warm cache is subtracted). The first run of
+    # each week compiles the dependencies too, 9 and 3 min more. The limits
+    # stay until the job itself has been measured.
+    # Linux no longer frees the runner's disk first: with line tables only
+    # (rust/Cargo.toml) the build folder is 11 GB where it was 30, and 75 GB
+    # of 145 were still free after every step.
     timeout-minutes: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && (matrix.os == 'windows-latest' && 127 || 100) || (matrix.os == 'windows-latest' && 101 || 75) }}
     defaults:
       run:
         working-directory: rust
     steps:
-      # Hosted Linux only: the default and --no-default-features builds and
-      # their test binaries outgrew the runner's disk on 2026-11-03 (batch
-      # 18, job 125843927347: "No space left on device" compiling the second
-      # nextest pass). Remove preinstalled SDKs this job never uses.
-      - name: Free the hosted Linux runner's disk
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
-        working-directory: .
-        shell: bash
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &rust_checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - &rust_python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - name: Bind the selected Python interpreter for Rust fixtures
+      - &rust_python_binding
+        name: Bind the selected Python interpreter for Rust fixtures
         shell: pwsh
         run: |
           $selectedPython = python -c 'import sys; print(sys.executable)'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PSEUDOLIFE_MCP_PYTHON=$selectedPython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Install the Python SDK fixture dependency
+      - &rust_sdk_fixture
+        name: Install the Python SDK fixture dependency
         working-directory: .
         run: 'python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-mcp.txt'
       # Linux only since 30 November 2026 (maintainer ruling): an ordinary
@@ -323,44 +327,8 @@ jobs:
         run: |
           python rust/ci/pr_precheck.py --github-output $env:GITHUB_OUTPUT
           exit $LASTEXITCODE
-      - name: Check generated daemon schema
-        working-directory: .
-        shell: pwsh
-        run: |
-          python rust/daemon/harness/gen_schema_sql.py --check
-          exit $LASTEXITCODE
-      # rust/cli_harness/test_cli_harness.py is the harness's offline
-      # self-test (no CLI runs; its recording checks read files
-      # only), run here so a pull request's own checks see it rather than
-      # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
-      # 0.5 min hosted (2026-11-14). None of these files imports httpx, so
-      # it is not installed (#2135).
-      - name: Check port inventories and harness units
-        working-directory: .
-        shell: pwsh
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q rust/test_contract_inventory.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
-          exit $LASTEXITCODE
-      - name: ported-row-ci-inventory
-        working-directory: .
-        run: python rust/ci/inventory.py
-      - name: Board harness lifecycle and normalization
-        working-directory: .
-        # Linux 2026-10-13: 21 tests in 0.21s. Allow a three-minute cold
-        # Windows startup/import floor pending its first hosted measurement.
-        # The slice-isolation probe imports every slice-binding harness in
-        # subprocesses: 50 tests in 1.45s on a Windows desktop, 2026-10-29.
-        # test_profile_bank_copy.py's database cases start a throwaway
-        # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py (40
-        # cases, 3.4 s on a Windows desktop, 2026-12-10, 2 s of it one
-        # timeout case's child) reads the daemon
-        # source, so an #[ignore] board database test no CI selection runs
-        # fails the pull request that adds it.
-        timeout-minutes: 3
-        run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - &rust_toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.94.0
           components: rustfmt, clippy
@@ -372,7 +340,8 @@ jobs:
       # Cargo.lock hash too, and a key that never changes is never saved
       # again (rust-cache skips the save on an exact hit). Hosted only: a
       # self-hosted runner's toolchains belong to its owner.
-      - name: Keep only the pinned Rust toolchain
+      - &rust_only_pin
+        name: Keep only the pinned Rust toolchain
         if: runner.environment != 'self-hosted'
         shell: pwsh
         run: |
@@ -391,7 +360,8 @@ jobs:
           exit $LASTEXITCODE
       # The Rust caches' key starts with this UTC ISO week (the Rust job's
       # rust-cache step says why), so its entries are never a week old.
-      - name: Name this week's Rust cache
+      - &rust_cache_week
+        name: Name this week's Rust cache
         id: cache_week
         shell: pwsh
         run: |
@@ -410,7 +380,8 @@ jobs:
       # key cold and saves a fresh entry; every other run that week restores
       # files under a week old. Every rust-cache step here uses the prefix,
       # so shared keys still meet.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - &rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
           workspaces: rust
@@ -422,7 +393,8 @@ jobs:
       # The download tries again after a server error, a refused connection or
       # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
       # still decides what is installed. The stress jobs run this same script.
-      - name: Install pinned nextest in the runner temporary directory
+      - &rust_nextest
+        name: Install pinned nextest in the runner temporary directory
         id: install_nextest
         shell: pwsh
         run: &install_nextest |
@@ -443,48 +415,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $nextestRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      # One red run reports every Rust lint and Nextest failure (28 November
-      # 2026): on master a Windows Clippy failure skipped Nextest, and
-      # Nextest's fail-fast stop then hid most of its tests, so each fix
-      # round found only the next failure. From here each check and test
-      # step runs when every step above (the Python checks included)
-      # succeeded, and so did the compile check its commands need, whatever
-      # an earlier lint said; none continues on error, so the job still
-      # fails when any of them does. Nextest runs the `ci` profile
-      # (rust/.config/nextest.toml), which does not fail fast. The goldens
-      # replay and the DLL import check keep the default and are skipped
-      # after any failure.
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Check all targets
-        id: check_all
-        if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
-        run: cargo check --locked --all-targets -j 4
-      # The compiler's dep-info for every non-test unit of the compile above
-      # names no file .github/codeql/test-only-paths.json matches, so CodeQL's
-      # paths-ignore never hides production code (ops/codeql_depinfo.py; it
-      # reruns the same command, all fresh, in about a second).
-      - name: Check no test-only file is compiled into non-test code
-        if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
-        working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
-      - name: Clippy
-        if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
-        run: cargo clippy --locked --all-targets -j 4 -- -D warnings
-      - name: Check write-path harness targets
-        id: check_harness
-        if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
-        # 2026-10-13: cold Linux dev-profile check took 54 s; allow about 2x.
-        timeout-minutes: 2
-        run: cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
-      # The compiler's dep-info for every non-test unit of the compile above
-      # names no file .github/codeql/test-only-paths.json matches, so CodeQL's
-      # paths-ignore never hides production code (ops/codeql_depinfo.py; it
-      # reruns the same command, all fresh, in about a second).
-      - name: Check no test-only file is compiled into non-test code
-        if: ${{ !cancelled() && steps.check_harness.outcome == 'success' }}
-        working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
       - name: Provision the pinned PDFium library for the PDF tests
         id: pdfium
         # It builds only pseudolife-daemon, so a default-feature compile
@@ -583,7 +513,7 @@ jobs:
           path: ${{ runner.temp }}/pr-precheck-public/**/*.json
           if-no-files-found: warn
       - name: Nextest
-        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pdfium.outcome == 'success' }}
         run: cargo nextest run --locked --all-targets --profile ci -j 4
       - name: Check Windows client DLL imports
         if: runner.os == 'Windows'
@@ -596,6 +526,140 @@ jobs:
           from rust.ci.windows_imports import check_windows_imports
 
           check_windows_imports(Path("rust/target/debug/pseudolife-stdio.exe").read_bytes())
+      # A database test is #[ignore], so one that no script runs would never
+      # run and nobody would see it (#2557). This asks every program the
+      # Nextest step built for its ignored tests: each must be run by a
+      # script of CI's or be listed with its reason
+      # (rust/daemon/harness/ignored_tests.py). The same file searches the
+      # Rust sources for test database names.
+      - name: Check no database test can go quiet
+        if: ${{ !cancelled() && steps.pdfium.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PL_LIST_IGNORED_TESTS: default
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q rust/daemon/harness/test_quiet_tests.py
+          exit $LASTEXITCODE
+      # The loopback bind override's absence from production builds is
+      # asserted at the bind decision itself: daemon/tests/security_startup.rs
+      # under Nextest above (a debug build, both OSes) and the release-artifact
+      # test in the batch's cli-store shard (both release binaries). The
+      # "Daemon override build configurations" step that rebuilt the daemon
+      # twice to run a unit test with the switch set left on 30 November 2026
+      # (6.45 of Linux's 41.85 minutes on #2076's run 46256278905).
+
+  rust-lint:
+    # The other half of the Rust checks, side by side with the tests (`rust`
+    # above) since 26 December 2026: one job took 35.5 minutes on hosted
+    # Windows (batch run 51831220080), more than half of it compiling.
+    needs: scope
+    if: *rust_condition
+    name: Rust lint / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # With warm dependencies 12.6 and 11.9 minutes on Windows, 7.1 and 6.2 on
+    # Linux (2026-12-26, probe runs 51883978352 and 51887894854, whose
+    # emulated warm cache is subtracted). The first run of each week compiles
+    # the dependencies too, at most 11 and 5 minutes more.
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - *rust_checkout
+      - *rust_python
+      - *rust_python_binding
+      - *rust_sdk_fixture
+      - name: Check generated daemon schema
+        working-directory: .
+        shell: pwsh
+        run: |
+          python rust/daemon/harness/gen_schema_sql.py --check
+          exit $LASTEXITCODE
+      # rust/cli_harness/test_cli_harness.py is the harness's offline
+      # self-test (no CLI runs; its recording checks read files
+      # only), run here so a pull request's own checks see it rather than
+      # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
+      # 0.5 min hosted (2026-11-14). None of these files imports httpx, so
+      # it is not installed (#2135).
+      - name: Check port inventories and harness units
+        working-directory: .
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q rust/test_contract_inventory.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
+          exit $LASTEXITCODE
+      - name: ported-row-ci-inventory
+        working-directory: .
+        run: python rust/ci/inventory.py
+      - name: Board harness lifecycle and normalization
+        working-directory: .
+        # Linux 2026-10-13: 21 tests in 0.21s. Allow a three-minute cold
+        # Windows startup/import floor pending its first hosted measurement.
+        # The slice-isolation probe imports every slice-binding harness in
+        # subprocesses: 50 tests in 1.45s on a Windows desktop, 2026-10-29.
+        # test_profile_bank_copy.py's database cases start a throwaway
+        # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py (40
+        # cases, 3.4 s on a Windows desktop, 2026-12-10, 2 s of it one
+        # timeout case's child) reads the daemon
+        # source, so an #[ignore] board database test no CI selection runs
+        # fails the pull request that adds it.
+        timeout-minutes: 3
+        run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
+      - *rust_toolchain
+      - *rust_only_pin
+      - *rust_cache_week
+      - *rust_cache
+      - *rust_nextest
+      # One red run reports every Rust lint and Nextest failure (28 November
+      # 2026): on master a Windows Clippy failure skipped Nextest, and
+      # Nextest's fail-fast stop then hid most of its tests, so each fix
+      # round found only the next failure. From here each check and test
+      # step runs when every step above (the Python checks included)
+      # succeeded, and so did the compile check its commands need, whatever
+      # an earlier lint said; none continues on error, so the job still
+      # fails when any of them does. Nextest runs the `ci` profile
+      # (rust/.config/nextest.toml), which does not fail fast. The goldens
+      # replay and the DLL import check keep the default and are skipped
+      # after any failure.
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check all targets
+        id: check_all
+        if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
+        run: cargo check --locked --all-targets -j 4
+      # The compiler's dep-info for every non-test unit of the compile above
+      # names no file .github/codeql/test-only-paths.json matches, so CodeQL's
+      # paths-ignore never hides production code (ops/codeql_depinfo.py; it
+      # reruns the same command, all fresh, in about a second).
+      - name: Check no test-only file is compiled into non-test code
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
+        working-directory: .
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures -- cargo check --locked --all-targets -j 4
+      - name: Clippy
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' }}
+        run: cargo clippy --locked --all-targets -j 4 -- -D warnings
+      - name: Check write-path harness targets
+        id: check_harness
+        if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
+        # 2026-10-13: cold Linux dev-profile check took 54 s; allow about 2x.
+        timeout-minutes: 2
+        run: cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
+      # The compiler's dep-info for every non-test unit of the compile above
+      # names no file .github/codeql/test-only-paths.json matches, so CodeQL's
+      # paths-ignore never hides production code (ops/codeql_depinfo.py; it
+      # reruns the same command, all fresh, in about a second).
+      - name: Check no test-only file is compiled into non-test code
+        if: ${{ !cancelled() && steps.check_harness.outcome == 'success' }}
+        working-directory: .
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-daemon,pseudolife-shared -- cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4
       # The Codex setup planning comparison with the frozen Python
       # (shim/tests/setup_codex_parity.py) left with the Python freeze; the
       # bearer, token-file and authority rules it covered are asserted by
@@ -637,29 +701,16 @@ jobs:
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
-      # A database test is #[ignore], so one that no script runs would never
-      # run and nobody would see it (#2557). This asks every program both
-      # Nextest steps built for its ignored tests: each must be run by a
-      # script of CI's or be listed with its reason
-      # (rust/daemon/harness/ignored_tests.py). The same file searches the
-      # Rust sources for test database names.
+      # The tests half asks the same of the programs its Nextest step built.
       - name: Check no database test can go quiet
-        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.check_no_default.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         working-directory: .
         shell: pwsh
         env:
-          PL_LIST_IGNORED_TESTS: '1'
+          PL_LIST_IGNORED_TESTS: no-default-features
         run: |
           python -m pytest -q rust/daemon/harness/test_quiet_tests.py
           exit $LASTEXITCODE
-      # The loopback bind override's absence from production builds is
-      # asserted at the bind decision itself: daemon/tests/security_startup.rs
-      # under Nextest above (a debug build, both OSes) and the release-artifact
-      # test in the batch's cli-store shard (both release binaries). The
-      # "Daemon override build configurations" step that rebuilt the daemon
-      # twice to run a unit test with the switch set left on 30 November 2026
-      # (6.45 of Linux's 41.85 minutes on #2076's run 46256278905).
-
   fixtures:
     # The daemon storage test executable the cli-startup shard runs schema
     # and startup goldens on, built by schema_ci.py's own command beside the
@@ -1908,7 +1959,7 @@ jobs:
     # the docs decision skips these jobs before runner allocation.
     if: &parity_condition always() && (needs.scope.result != 'success' || needs.scope.outputs.docs != 'true') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')
     name: Parity / ubuntu-latest
-    needs: &parity_needs [scope, rust, candidate, parity-checks]
+    needs: &parity_needs [scope, rust, rust-lint, candidate, parity-checks]
     runs-on: ubuntu-latest
     timeout-minutes: &parity_timeout 5
     steps: &parity_verdict_steps
@@ -1931,8 +1982,8 @@ jobs:
           $pushPassed = $env:GATE_EVENT -ceq 'schedule' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.push_passed -ceq 'true'
           $noPairs = $env:GATE_EVENT -ceq 'push' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.parity_any -ceq 'false'
           $noBuilds = $noPairs -and $results['scope'].outputs.builds -ceq 'false'
-          foreach ($job in @('rust', 'candidate', 'parity-checks')) {
-            $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
+          foreach ($job in @('rust', 'rust-lint', 'candidate', 'parity-checks')) {
+            $skipChosen = $docsOnly -or ($fastPr -and $job -cnotin @('rust', 'rust-lint')) -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
             if ($results[$job].result -cne 'success' -and -not ($skipChosen -and $results[$job].result -ceq 'skipped')) {
               Write-Error "$job did not succeed"
               exit 1

@@ -950,11 +950,11 @@ RELEASE_CMD = ("cargo build --manifest-path rust/Cargo.toml --locked --release -
 # A step run from the repository root, not rust/, names the script from there.
 ROOT_PREFIX = "python ops/codeql_depinfo.py --expect "
 CHECKED = {
-    ("rust.yml", "rust", "Check all targets"):
+    ("rust.yml", "rust-lint", "Check all targets"):
         ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
-    ("rust.yml", "rust", "Check write-path harness targets"):
+    ("rust.yml", "rust-lint", "Check write-path harness targets"):
         ("pseudolife-daemon,pseudolife-shared", "check_harness", HARNESS_CMD),
-    ("rust.yml", "rust", "Check all targets without default features"):
+    ("rust.yml", "rust-lint", "Check all targets without default features"):
         ("pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
     ("rust.yml", "candidate", "Build candidate"):
         ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared", None, CANDIDATE_CMD),
@@ -970,8 +970,8 @@ CHECKED = {
     ("release.yml", "rust-assets", "Build the native CLI"):
         ("pseudolife-stdio,pseudolife-shared", None, RELEASE_CMD),
 }
-ALL = ("rust.yml", "rust", "Check all targets")
-NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
+ALL = ("rust.yml", "rust-lint", "Check all targets")
+NO_DEFAULT = ("rust.yml", "rust-lint", "Check all targets without default features")
 CANDIDATE = ("rust.yml", "candidate", "Build candidate")
 # A compile with no check of its own, with the checked step that sees the same
 # configuration (features, profile, target, OS) and so the same file list.
@@ -981,7 +981,7 @@ CANDIDATE = ("rust.yml", "candidate", "Build candidate")
 # extractor fixtures have none either. So `-p pseudolife-stdio` compiles each
 # local crate as the workspace check does.
 COVERED = {
-    ("rust.yml", "rust", "Clippy"):
+    ("rust.yml", "rust-lint", "Clippy"):
         ("cargo clippy --locked --all-targets -j 4 -- -D warnings", ALL),
     ("rust.yml", "rust", "Provision the pinned PDFium library for the PDF tests"):
         ("cargo run --locked -p pseudolife-daemon -j 4 -- provision pdfium", ALL),
@@ -989,10 +989,10 @@ COVERED = {
         (CLIENT_CMD, ALL),
     ("rust.yml", "rust", "Nextest"):
         ("cargo nextest run --locked --all-targets --profile ci -j 4", ALL),
-    ("rust.yml", "rust", "Clippy without default features"):
+    ("rust.yml", "rust-lint", "Clippy without default features"):
         ("cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings",
          NO_DEFAULT),
-    ("rust.yml", "rust", "Nextest without default features"):
+    ("rust.yml", "rust-lint", "Nextest without default features"):
         ("cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' "
          "--test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' "
          "--no-tests fail", NO_DEFAULT),
@@ -1138,7 +1138,7 @@ def test_a_covered_compile_names_a_checked_step(key):
 
 def test_the_check_runs_on_every_os_the_rust_jobs_build():
     jobs = _jobs("rust.yml")
-    for name in ("rust", "candidate", "candidate-harness"):
+    for name in ("rust", "rust-lint", "candidate", "candidate-harness"):
         assert jobs[name]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"], name
     assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-latest"
     targets = {t["target"] for t in _jobs("release.yml")["rust-assets"]["strategy"]["matrix"]["include"]}
