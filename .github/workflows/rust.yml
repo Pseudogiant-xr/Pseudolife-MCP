@@ -392,8 +392,8 @@ jobs:
         with:
           prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
           workspaces: rust
-          # A cold run whose later steps fail still saves what it compiled,
-          # so the next run is not cold too. Three cold runs were cancelled
+          # A cold master run whose later steps fail still saves what it
+          # compiled, so the next runs are not cold too. Three cold runs were cancelled
           # by their timeout on 2026-10-15; whether rust-cache's save also
           # runs after a timeout cancellation is not yet observed here.
           cache-on-failure: true
@@ -404,6 +404,8 @@ jobs:
           # under two hours, 1.4 GB by each pull request whose Cargo.lock
           # differed from master's, and pushed out master's release caches,
           # so the next five batches compiled 298 crates each instead of 2.
+          # A new week starts without a copy until master's first push that
+          # runs this job: a nightly that reuses a passed push skips it.
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # The download tries again after a server error, a refused connection or
       # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
