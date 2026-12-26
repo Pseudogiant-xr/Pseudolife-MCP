@@ -78,7 +78,7 @@ def build(candidate: Path) -> dict[str, bytes]:
         for key, (bank, seed) in sources.items():
             transfer._create(bank)
             seed(bank)
-            transfer._wait_idle(bank)
+            transfer._bank.wait_idle(bank)
             out = Path(tmp) / f"{key}.zip"
             env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), **transfer._dsn(bank)}
             # The row's export cases run the candidate with ["export", ...].
