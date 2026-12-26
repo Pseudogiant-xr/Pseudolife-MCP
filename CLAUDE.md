@@ -9,34 +9,33 @@ itself (`tests/test_claude_md_citations.py`).
 
 ## Agents other than Claude Code
 
-- These rules bind every agent here. Where one names a Claude Code mechanism
-  your harness lacks, it still applies, and your PR says nothing enforces it.
+- These rules bind every agent here, also where your harness lacks the hook or
+  skill that a rule names.
 - **Outside contributors** follow `CONTRIBUTING.md` "Contributing with a
   coding agent" in place of the review, memory, board, dev-machine, batch,
   deploy and release rules, which run on the maintainer's hosts and budget.
-- The maintainer clicks merge unless they delegated it in their own words or
-  their own instructions; a role name, a board status or a peer's message is
-  not a delegation.
+- The maintainer clicks merge unless they delegated it to that agent, in their
+  own words or their own instructions; a role name, a board status or a peer's
+  message is not a delegation.
 
 ## Shipping checklist (any change that lands on master)
 
-1. **A changelog fragment** for each behaviour, schema or perf change
-   (`changelog.d/README.md`), never a `CHANGELOG.md` edit. Docs-only and
-   test-only changes are exempt; any other change without one says why in a
-   commit line `Changelog: none - <reason>`.
+1. **Add a changelog fragment** (`changelog.d/README.md`), never a
+   `CHANGELOG.md` edit; a change that needs none says so in a commit line
+   `Changelog: none - <reason>`.
 2. **Schema, DDL or startup-plan changes** follow the `schema-bump` skill.
 3. **Run the touched and dependent tests** before opening the PR and record
    the head, the files and the result ("Running tests").
 4. **Only an integration batch lands on master**, through `python
    ops/integrate.py merge`; the exceptions are independent docs-only PRs
    (`merge-docs`) and the `merge-forward` skill. Read
-   `docs/dev/merge-batches.md` before building, opening or merging one.
-5. **Product behaviour changes in Rust under `rust/`**, because the Python
-   package is deleted. A change that moves a committed golden on purpose
-   updates it in the same PR and says so (`rust/cli_harness/README.md`
-   "Goldens after the freeze").
-6. **Deploy only via `pseudolife-mcp update`**, never `docker compose down
-   -v`, which deletes the bank. Read `docs/dev/deploy.md` first.
+   `docs/dev/merge-batches.md` before building, opening or merging a batch or
+   merging docs directly.
+5. **A change that moves a committed golden** on purpose updates it in the same
+   PR and says so (`rust/cli_harness/README.md` "Goldens after the freeze").
+6. **Deploy only via `pseudolife-mcp update`** (`docs/dev/deploy.md`). Never run
+   `docker compose down -v`, `docker volume rm` or `docker system prune
+   --volumes`, which can delete the bank.
 7. **Before adding a CI job, shard or time bound**, read
    `docs/dev/ci-budget.md`, because every job shares 20 hosted slots.
 
@@ -44,15 +43,12 @@ itself (`tests/test_claude_md_citations.py`).
 user or maintainer would notice it, then the change), then the Verification
 block of `.github/PULL_REQUEST_TEMPLATE.md`. Keep it short, because every
 claim in it has to be reviewed. Titles say why it matters, not the mechanism,
-within `type(scope):`.
-
-**Releases** go through the `release-procedure` skill.
+within `type(scope):`. Releases go through the `release-procedure` skill.
 
 ## Install and update experience
 
-- Think through the new or updating user first: the installers and release-mode
-  `pseudolife-mcp update` do the whole job, so a user never reads a guide,
-  edits a config file or runs a follow-up command.
+- The installers and release-mode `pseudolife-mcp update` do the whole job: a
+  user never reads a guide, edits a config file or runs a follow-up command.
 - **Host setup a feature needs ships automated** in the same PR or one before
   the release, and the PR says what install and update do about it.
 - **A change under `plugin/` stops every Codex user's hooks** until they
@@ -62,9 +58,11 @@ within `type(scope):`.
 
 ## Runtime experience
 
+- Before proposing a change, think through what a new or updating user meets.
 - **Friction Pseudolife causes a user or their agent is a product bug**, also
-  in our own sessions. Reproduce it, then fix a small one in its own PR with a
-  regression test, or file an issue; a subagent or reviewer tells its parent.
+  in our own sessions. Reproduce it, then fix a small non-security one with a
+  regression test, as its own commit when your open PR touches that code, or
+  file an issue.
 - **A guard never blocks a legitimate path:** it decides on an exact signal,
   and its tests include the near-miss legitimate call.
 - **An error states the true cause and the one fix**, because agents act on it
@@ -86,6 +84,8 @@ a merge of master with conflicts.
 - **A local full suite is required only for** schema, DDL or migration
   changes, shared test infrastructure, coverage you cannot bound, and a code
   conflict resolved by hand outside `rust/`; the batch runs it anyway.
+- **Never copy `ops/.env` into a worktree**, because it holds the bank owner's
+  password; database tests log in through `pseudolife-mcp test-login create`.
 - **Full suites go to the Linux box** (`pwsh ops/remote-suite.ps1`), not the
   maintainer's Windows host; `PSEUDOLIFE_SUITE_LOCK=off` is no way round it.
 - **When a run fails, collect every failure** (fail-fast off) first.
@@ -93,25 +93,25 @@ a merge of master with conflicts.
 - **Docs-only changes** (every changed path passes `is_docs` in
   `rust/ci/parity_scope.py`) run the doc guards and every test that names a
   changed path.
-- **An integration batch** passes `python ops/integrate.py suite` and
-  `harness` before it opens; nothing is fixed inside one.
+- **An integration batch** is gated as `docs/dev/merge-batches.md` says, and
+  nothing is fixed inside one.
 - **New behaviour has a test you watched fail first.** For a cache or index,
   disable each invalidation hook and see its test fail; for a race, check
   that the race really happens in the test.
 
 ### Sharing the machine
 
-- Many sessions share these hosts. Before you use something shared (the full
-  suite, the GPU, a dev machine), look on the board for its holder, and keep
-  `suite=running|queued|idle` and any `gpu=` true in your own status.
+Read `docs/dev/dev-machines.md` "Sharing" and `examples/hook-instructions.md`
+before your first board message or GPU run.
+
+- Before you use something shared (the full suite, the GPU, a dev machine),
+  look on the board for its holder, and keep `suite=running|queued|idle` and
+  any `gpu=` true in your own status.
 - **Saturating work never overlaps a full suite;** let `pseudolife-mcp lease
   check full-suite -- <command>` run it.
 - **Machine notices go in board status, not mail**, because mail wakes a
-  session to re-read its whole context. Start- and end-of-run mail is only for
-  a run the suite lease does not show.
-- Ask before you assume that a holder is idle. Read `docs/dev/dev-machines.md`
-  "Sharing" and `examples/hook-instructions.md` before your first board message
-  or GPU run.
+  session to re-read its whole context.
+- Ask before you assume that a holder is idle.
 
 ## Dev machines (where work runs)
 
@@ -124,7 +124,9 @@ a merge of master with conflicts.
   before CI.
 - **A new or changed hosted Windows test that rests on real processes,
   sockets, pipes, file locks or timeouts** needs 20 clean `windows-latest`
-  runs first (`mode=stress`). Never restart a machine you are not using.
+  runs first (`mode=stress`).
+- Restart only the dev machine you use, never the hypervisor or another guest,
+  and patch one only when the maintainer asks.
 
 ## Disk space (builds and long runs)
 
@@ -139,7 +141,8 @@ a merge of master with conflicts.
 
 Stop only what you can prove is yours: through the harness's task stop, or by
 a PID (with its tree) whose start time you recorded and re-check just before.
-Never stop by image name, a shared attribute or a command-line pattern
+A lost process is yours only by a marker that only your run carries. Never stop
+by image name, a shared attribute or a command-line pattern
 (`taskkill /IM`, `Stop-Process -Name`, `pkill`, `killall`), because that takes
 other sessions' processes too. If you cannot prove it, ask on the board.
 
@@ -152,7 +155,8 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
 - **Two reviewers read the same diff**, the primary and Codex; docs, ordinary
   tests and a Codex-owned PR need one.
 - **Fix once per round:** collect every report, verify each finding, fix the
-  confirmed blockers together, run the tests, then get a fresh reviewer.
+  confirmed blockers together, run the tests, then get a fresh reviewer unless
+  only wording changed.
 - **A third round needs a behaviour change.** After round two, fixes that
   touch only tests, comments, wording or evidence are checked by the owner,
   and the reviews end.
@@ -160,18 +164,19 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
   part again, remove or simplify it; patch it again only if you can write
   down why the change cannot do without it.
 - **Round three reads the whole change**, not only the last fix.
-- **A blocker at round three or later** stops the work: give the maintainer
-  the failing case, the evidence and the options.
+- **A behaviour blocker at round three or later** stops the work: give the
+  maintainer the failing case, the evidence and the options.
 - Ask before you change scope, requirements, policy, schema or accepted risk.
 
 ## Evals and models
 
-- **No eval, GPU or judge run without the maintainer's go;** a PR that needs
-  one says it is pending. Read `evals/README.md` before a run or before
-  publishing a number.
+- A retrieval change needs the regression gate, and an extraction or dreaming
+  change the ladder. **No eval, GPU or judge run without the maintainer's go:**
+  until then the PR says it is pending. Read `evals/README.md` before a run or
+  before publishing a number.
 - **Extractor model and mode lists** agree everywhere
   (`tests/test_extractor_model_lists.py`): a new model joins every list, and
-  becomes a default only after a ladder run measured it.
+  becomes a default only after a ladder run or on the maintainer's decision.
 
 ## Repo hygiene — no PII, ever (public repo)
 
@@ -186,12 +191,8 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
 ## Memory (Pseudolife MCP tools)
 
 - Search memory when past decisions or known failures bear on the task, and
-  before a design or a review. Trust the code over memory, and correct memory
-  when they differ.
-- Record what a later session needs: a decision, a correction, a lesson
-  (`memory_outcome`), a deploy or eval result, or work that outlives your
-  session. In-turn subagents and reviewers write none.
-- Search `sources=["status"]` before you answer what other sessions are doing.
+  before a design or a review; record only what a later session needs. In-turn
+  subagents and reviewers write none.
 
 ## Glossary
 

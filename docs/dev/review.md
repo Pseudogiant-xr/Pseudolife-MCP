@@ -7,8 +7,7 @@ Outside contributors arrange none of this; the maintainer's session does.
 ## Before the review
 
 - The owner searches memory (`memory_search`, `memory_lesson_search`) for the
-  area first. A mismatch between memory and the files is a finding; the
-  session that owns the work corrects memory, a reviewer only reports it.
+  area first. A reviewer reports a wrong memory, the owner corrects it.
 - The touched and dependent tests pass on the candidate.
 - The reviewer gets the current requirements, accepted exceptions, base,
   head, proposed PR text and test evidence.
@@ -31,9 +30,9 @@ Outside contributors arrange none of this; the maintainer's session does.
 - For data loss, security boundaries, maintainer authority, schema or
   locking, one reviewer of the round also traces the affected operation
   through concurrent changes, interruption, partial failure and recovery.
-  Under a conductor, the conductor commissions that trace.
 - Run Codex in the background with a fresh output path outside the tree,
-  named for the reviewed head, and raise the effort where the risk needs it:
+  named for the reviewed head. Pass the context listed above with `-c
+  developer_instructions=...`, and raise the effort where the risk needs it:
 
   ```bash
   codex exec review --base <base> -m gpt-6.2-sol -c model_reasoning_effort='"high"' -o "$OUT.md" > "$OUT.log" 2>&1
@@ -49,9 +48,9 @@ Outside contributors arrange none of this; the maintainer's session does.
   regression, a material safety or security risk, misleading user guidance,
   false evidence, or required evidence that is missing. The rest are notes
   and stay out of the fix.
-- A finding names the class of problem, not only its instances. The fix
-  closes the class and lists the forms it considered, and the next round
-  checks the class.
+- A finding names the class of problem, not only its instances. The owner
+  closes the class with something simpler, or narrows the claim, before adding
+  a rule for each form.
 - The owner verifies each finding before acting on it, corrects false claims
   before handover, and reopens a decision whose factual basis changed.
 - A broken guarantee is fixed, or accepted by the person authorised to accept
@@ -78,15 +77,17 @@ instruction that somebody will follow.
 - **What fails review twice comes out.** When a second round faults the same
   part again, remove it or replace it with something simpler. Patching it
   again needs a reason, written in the PR, why the change cannot do without
-  it. A removal is a behaviour change.
-- **Round three, and any later one, reads the whole change** against master,
-  not only the last fix, because a review of the last fix cannot see what the
-  earlier rounds missed.
-- **A blocker at round three or later stops the work.** Give the maintainer
-  the failing case, the evidence and the options before another fix.
+  it. Removing product behaviour is a behaviour change, so it is reviewed.
+- **Round three reads the whole change** against master, not only the last
+  fix, because a review of the last fix cannot see what the earlier rounds
+  missed.
+- **A behaviour blocker at round three or later stops the work.** Give the
+  maintainer the failing case, the evidence and the options before another
+  fix. The owner corrects a wording or evidence fault and goes on.
 - For the higher risks above, every follow-up keeps the first round's
   reviewer mix and traces the guarantee end to end.
-- A CI wait or an unchanged candidate needs no new review.
+- A CI wait, an unchanged candidate, or a merge of master without a
+  hand-resolved code conflict needs no new review.
 
 Why the round rules have this shape: in the 60 pull requests merged up to
 26 December 2026, 27 of 53 first rounds and 20 of 48 second rounds found a
@@ -99,9 +100,6 @@ found only tests, wording or evidence, or nothing.
 - The owner decides within the scope, and asks before changing scope,
   requirements, policy, schema, user-visible behaviour outside the brief or
   accepted risk, and before risking data.
-- The PR holds one table row per round: reviewers, reviewed range, findings
-  and what was done, with the reason for each declined finding. A declined or
-  deferred finding also goes in a commit message on the branch, because later
-  Codex reviews read commits.
-- A tuning constant set for a measured reason carries a comment that names
-  the measurement (what, when, scale).
+- The PR holds one short table row per round, under the header `| Round |
+  Reviewed range | Finding and disposition |`: the reviewers, the confirmed
+  findings and the reason for each declined one.

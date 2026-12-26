@@ -11,15 +11,10 @@ Machines and launchers are in [dev-machines.md](dev-machines.md), batches in
   fixtures, the tests that name a changed path, module, command or config
   key, and the relevant guards and platform tests. `--lf` and `--co` never
   replace that analysis or a passing run.
-- Say which dynamic imports, subprocesses or fixtures you could not follow.
-  When the gaps cannot be bounded, take the full suite. Never split a broad
-  selection to dodge the suite lock.
+- When dynamic imports, subprocesses or fixtures leave a gap you cannot
+  bound, take the full suite.
 - Have the bench Postgres up: PostgreSQL tests skip without it, and an
   unexpected skip is not a pass.
-- **Test-only changes** (only `tests/test_*.py`, non-code test data and docs)
-  skip the local full suite unless they touch a shared fixture, module-level
-  state, conftest, suite admission or an imported helper, or their effect on
-  other files is uncertain.
 - **Docs-only changes** run the doc guards (`tests/test_release_ux.py`,
   `test_llms_txt.py`, `test_atlas_currency.py`, `test_eval_evidence.py`,
   `test_i18n_readme.py`) and every test that names a touched path (`git grep
@@ -37,13 +32,10 @@ Machines and launchers are in [dev-machines.md](dev-machines.md), batches in
 - Daemon lifecycle changes count as ordinary code on Linux.
 - Finish review fixes and targeted runs first, because a run on a moving head
   proves nothing. Review fixes after a passing run need no rerun unless they
-  fall in a required class; the PR then names the head that passed and the
-  targeted runs since.
+  fall in a required class; the PR then names the head that passed.
 - A merge of master without a hand-resolved code conflict needs no full suite
   when the branch's own validation passed: run the overlap's tests, plus the
   doc guards if docs overlap.
-- A changed imported tree needs a fresh run, except for review fixes as
-  above.
 
 ## Running it
 
@@ -53,22 +45,21 @@ Machines and launchers are in [dev-machines.md](dev-machines.md), batches in
   PC available; without that mark set `PSEUDOLIFE_SUITE_WHERE=remote`.
 - Both launchers test the committed HEAD, so commit first. The PR cites the
   machine's role and the commit from `~/.pseudolife-mcp/suite-results`.
-- One full suite runs per machine at a time, because two exhaust memory and
-  kill test daemons. `tests/conftest.py` queues full runs (`tests/`, or at
-  least half its files) on `~/.pseudolife-mcp/locks/full-suite.lock`;
-  targeted runs never lock, and a WSL or other-user run does not see your
+- `tests/conftest.py` queues full runs, one per machine, and hides the GPU
+  unless `PSEUDOLIFE_TEST_CUDA=1`. A WSL or other-user run does not see your
   lock.
-- The suite runs on the CPU (`CUDA_VISIBLE_DEVICES=-1`, never `""`, which
-  leaves the GPU usable on Windows); `PSEUDOLIFE_TEST_CUDA=1` opts in.
-- When the bench Postgres rejects a full run, follow the fix its preflight
-  names. Never copy `ops/.env`, which holds the bank owner's password, into a
-  worktree other than the locked ops worktree the deploy runs from.
+- `ops/.env` belongs only in the locked ops worktree that the deploy runs from.
 
 ## When a run fails
 
 Rerun the failing step or slice with fail-fast off (`cargo nextest run
 --no-fail-fast`, pytest without `-x`, every failed matrix leg) on the platform
 that failed, and fix the whole list in one round.
+
+## Race and recovery tests
+
+Check that the triggering condition still holds when the code makes its
+decision, then check the outcome after the condition clears.
 
 ## Platform-specific changes
 

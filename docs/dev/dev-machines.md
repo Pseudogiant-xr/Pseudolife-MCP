@@ -58,18 +58,14 @@ it dispatches to.
   deterministic Windows-only CI failure goes to the VM.
 - **A Windows-only hosted CI failure gets one rerun** on the current merge
   ref, naming the test and its flake issue (open one if none exists), unless
-  its signature is deterministic.
-- On the VM, loop the failing test or slice ("Sharing"). A reproduction gets
-  a fix, a confirmed flake a deflake PR.
+  its signature is deterministic. On the VM, loop it as "Sharing" says.
 - **A PR that adds a `windows-latest` test resting on real process spawn,
   wait or kill, sockets or named pipes, file locks or atomic replace, or
   timeouts** (a harness `run.py` scenario included; a test that only mocks
   them is exempt), or changes how such a test uses them, merges only after 20
   clean hosted `windows-latest` runs of that test (the Rust workflow's
   `mode=stress` dispatch), because the VM admits what the hosted runner then
-  fails. The loop allows one replacement per iteration, only when the jobs
-  API history proves that setup failed before the test step, with every
-  attempt and cause recorded.
+  fails.
 - **A change merged without hosted CI** (a security advisory's private fork)
   first runs every hosted job's commands for each platform it touches on the
   dev machines. macOS has none, so the change says that macOS is untested.
@@ -78,8 +74,6 @@ it dispatches to.
   guest.
 - A PR cites the run by role with its commit, command and result, never by
   name or address.
-- Test runs over SSH redirect too (`... > log 2>&1; "exit $LASTEXITCODE"` in
-  the VM's PowerShell 7), never pipe.
 
 ## Test databases
 
@@ -273,13 +267,9 @@ them, and the knobs and procedures follow.
 - **A symptom with evidence of shared impact** (a hung interpreter, os error
   1455, a silent daemon, a failure in peers' runs too) goes to the peers
   before you debug it. A failure only your change explains is yours.
-- **Waking.** A park does not keep a listener alive. Without a Claude Code
-  Stop hook listening, arm a main-session background `pseudolife-mcp
-  wait-mail --timeout 7000` (again after each ring or timeout) or the Codex
-  doorbell, or say `next-turn-only` in your park and tell the maintainer when
-  an urgent dependency cannot wait. A Codex session run by T3 Code always
-  parks as `next-turn-only`, because T3 releases the thread two minutes after
-  its last turn.
+- **Waking.** A park does not keep a listener alive. Follow the warning the
+  daemon returns with it; without one, arm `pseudolife-mcp wait-mail` or the
+  Codex doorbell, or say `next-turn-only` in the park.
 - **Stopping processes.** Record the PID and start time at launch
   (PowerShell `(Start-Process ... -PassThru).Id`; in Git Bash `$!` is an
   MSYS PID and the Windows one is `cat /proc/$!/winpid`), re-check both just
@@ -291,10 +281,9 @@ them, and the knobs and procedures follow.
   through that tool or its owner.
 - **Disk.** Check free space on every volume a build or long run writes to.
   Below 8 GB start nothing heavy, free only your own caches and tell the
-  maintainer or your launching session. Removing a merged branch's cache is
-  recorded (path, size, why), and a heartbeat over a long run reports free
-  disk. Read [worktree-retention.md](worktree-retention.md) before pruning
-  anything by hand.
+  maintainer or your launching session. Read
+  [worktree-retention.md](worktree-retention.md) before pruning anything by
+  hand.
 
 - **Linux temporary storage.** Keep checkouts, Cargo targets, environments,
   bundles, archives and saved evidence under the home directory. Check the

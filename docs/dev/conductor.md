@@ -12,12 +12,8 @@ The conductor acts for the maintainer on the board and holds the lease
   ```
 
 - **The maintainer's work board** stays true: update its cards at every
-  handover, ruling, batch and merge, and at least once per heartbeat, because
-  a stale board hides what waits for the maintainer. The bank's
-  `pseudolife-mcp work board` fact says how.
-- **Risky work.** For data loss, security boundaries, maintainer authority,
-  schema or locking, commission the trace that [review.md](review.md) asks
-  of one reviewer, in the same round.
+  handover, ruling, batch and merge, because a stale board hides what waits
+  for the maintainer. The bank's `pseudolife-mcp work board` fact says how.
 - **Handover.** Check the evidence once the blockers are resolved and the
   required checks are green, without a second review of an unchanged
   candidate.

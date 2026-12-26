@@ -11,8 +11,8 @@ store, search) punishes the wrong maintenance policy. Before adding or
 changing one:
 
 1. **Enumerate every mutation path first**, grepping for the state, not the
-   API: `hydrate_cms` / `load()` / legacy migration append to `band.entries`
-   without `store()`.
+   API: loading a bank, an import, a forget and a restore change the entries
+   without a store call.
 2. **State the real read/write interleave and check the maintenance policy
    keeps the win under it.** The daemon alternates store and search, so
    extend in place for additions and rebuild only on removals or
