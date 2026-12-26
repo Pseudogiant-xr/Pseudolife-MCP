@@ -6233,7 +6233,7 @@ While first opinions wait, these second opinions take at most half of each
 batch.
 
 **The junk judge** (`junk_judge_mode`). `auto` deletes only under an
-evidence bar. Like the merge and store-curation judges, it reads only a
+evidence bar, and it leaves an entity with an alias alone. Like the merge and store-curation judges, it reads only a
 reply that is wholly JSON
 ([below](#judge-replies-must-be-wholly-json)).
 
@@ -6267,7 +6267,7 @@ Two mechanical additions stop the queues refilling:
 - **Analyzer duplicates.** Ordinary sweeps file a bounded slice of the
   Console's analyzer duplicate findings into the merge and link queues
   (`analyzer_file_duplicates`, on by default); a deep apply still performs
-  its full pass. Settling an analyzer link also closes its duplicate
+  its full pass, without the `same-words` pairs it leaves for a later apply. Settling an analyzer link also closes its duplicate
   finding, with bounded reconciliation for earlier terminal decisions.
   `judges_enabled=false` also stops this ordinary-sweep filing and
   reconciliation; explicit deep apply retains its separate switches.
@@ -6550,8 +6550,13 @@ queue with the reason `same-words`, unless a merge veto refuses the pair (two
 different versions, for example): those just stay two entities. The merge judge
 does not accept a `same-words` row on its own. A pair that was already queued
 for another reason (`write-dedup`, for example) keeps that reason, and in
-`judge_mode: auto` two judges can accept it like any other. A pair that was dismissed or
-rejected is never merged this way. A merge deletes one of the two entities;
+`judge_mode: auto` two judges can accept it like any other. An apply never merges a pair
+that was dismissed or rejected, and while two spellings of a name are told apart,
+it merges no spelling of that name. The merge judge does not look at the other
+spellings: in `judge_mode: auto` it can still accept a pair of them that was
+queued for another reason. An apply files at most 20 new `same-words` pairs
+per set of words; the rest follow in later applies, or sooner from the sweep's
+own bounded slice of analyzer duplicates. A merge deletes one of the two entities;
 only a backup brings it back.
 
 **What is deleted without a verdict.** An apply deletes an entity with a
@@ -16312,7 +16317,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Contender parking** | A conflicting value is parked *against* the **slot** rather than taking `current`: `memory_fact_get` shows both, `memory_search` flags the slot `contested`, and `memory_fact_resolve` settles it. Poison must win an explicit decision, not a similarity contest | On |
 | **Consolidation quarantine** (the two-man rule, `memory.dream.quarantine_low_trust`) | The dream's privilege-escalation step: an untrusted agent-tier claim parks as a **contender** instead of taking `current`, promotable only by an explicit human resolve or an independent second witness | **Off** — opt-in |
 | **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
-| **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
+| **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
 | **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |

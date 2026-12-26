@@ -17,12 +17,13 @@
       "candidate-harness": "3b1c5a81ce4b48d4",
       "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
-      "parity": "c428e1b1e849620d",
+      "parity": "77ac9635aac97872",
       "parity-checks": "c2ef3b12874731f4",
       "parity-pool": "01797f659d40450f",
-      "parity-windows": "f2a5a7104f953158",
-      "rust": "2a209083b52d2888",
-      "scope": "db84d7439c22e9df"
+      "parity-windows": "0f04fb3cd7dc81e1",
+      "rust": "1672297d0f64efa8",
+      "rust-lint": "15f1b7496b20d23e",
+      "scope": "b64dbb4c7550bc35"
     }
   }
 }
