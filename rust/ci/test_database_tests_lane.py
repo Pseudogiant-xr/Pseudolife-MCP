@@ -96,15 +96,19 @@ def test_the_batch_harness_reader_admits_the_step():
     assert all(WRAPPER not in path for command in recipe.commands for path in command.paths)
 
 
-def test_the_rust_job_lists_the_ignored_tests_of_each_build_it_tests():
+def test_each_half_of_the_rust_checks_lists_the_ignored_tests_of_the_build_it_tests():
     import test_quiet_tests as quiet
-    steps = JOBS["rust"]["steps"]
-    tested = [(index, shlex.split(line)) for index, step in enumerate(steps)
-              for line in str(step.get("run", "")).splitlines() if line.strip().startswith("cargo nextest run ")]
-    assert [words[3:words.index("--profile")] for _, words in tested] == [
-        ["--locked", *build] for build in quiet.BUILDS]
-    check = next(index for index, step in enumerate(steps) if step.get("name") == "Check no database test can go quiet")
-    assert steps[check]["env"] == {"PL_LIST_IGNORED_TESTS": "1"} and check > max(index for index, _ in tested)
+    halves = {"rust": "default", "rust-lint": "no-default-features"}
+    assert sorted(halves.values()) == sorted(quiet.BUILDS)
+    for job, build in halves.items():
+        steps = JOBS[job]["steps"]
+        tested = [(index, shlex.split(line)) for index, step in enumerate(steps)
+                  for line in str(step.get("run", "")).splitlines() if line.strip().startswith("cargo nextest run ")]
+        assert [words[3:words.index("--profile")] for _, words in tested] == [
+            ["--locked", *quiet.BUILDS[build]]], job
+        checks = [index for index, step in enumerate(steps) if step.get("name") == "Check no database test can go quiet"]
+        assert len(checks) == 1 and checks[0] > tested[0][0], job
+        assert steps[checks[0]]["env"] == {"PL_LIST_IGNORED_TESTS": build}, job
 
 
 def test_the_entry_never_passes_by_skipping_in_actions(monkeypatch):

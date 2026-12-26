@@ -497,6 +497,22 @@ fn told_apart(ld: &Loaded) -> impl Fn(i64, i64) -> gc::Apart {
     }
 }
 
+/// The names two spellings of which a dismissal or a rejection on record tells
+/// apart, by `same_name::signs`. That holds a little more than the names with
+/// one key (`dev server` once told apart from `devserver`), which only sends a
+/// pair to review.
+fn held_names(ld: &Loaded) -> HashSet<String> {
+    ld.dismissed
+        .iter()
+        .chain(&ld.rejected_names)
+        .filter(|(a, b)| a != b)
+        .filter_map(|(a, b)| {
+            let signs = crate::same_name::signs(a);
+            (signs == crate::same_name::signs(b)).then_some(signs)
+        })
+        .collect()
+}
+
 /// `_kept_junk_norms(dismissed)`: canonicals a junk proposal was kept for.
 fn kept_junk_norms(dismissed: &HashSet<(String, String)>) -> HashSet<String> {
     dismissed
@@ -922,19 +938,20 @@ fn write_snapshot_file(data_dir: &Path, tables: &Value, snapshot_keep: i64) -> O
 }
 
 /// The orphan sweep's census (`_unreachable_orphans`): zero-evidence
-/// entities no current entry mentions and no fact names.
+/// entities no current entry mentions and no fact names, without those in
+/// `skip`.
 async fn unreachable_orphans(
     client: &Client,
     cfg: &DeepDreamConfig,
     entry_tokens: &[(i64, BTreeSet<String>)],
     mentions: &HashMap<i64, BTreeSet<i64>>,
     facts_by_norm: &HashMap<String, i64>,
-    dropped: &HashSet<i64>,
+    skip: &HashSet<i64>,
 ) -> Result<Vec<Orphan>, ToolError> {
     let cands = zero_evidence_entities(client, cfg.orphan_min_age_days * 86400.0).await?;
     let mut out = Vec::new();
     for c in cands {
-        if dropped.contains(&c.id) || mentions.get(&c.id).is_some_and(|m| !m.is_empty()) {
+        if skip.contains(&c.id) || mentions.get(&c.id).is_some_and(|m| !m.is_empty()) {
             continue;
         }
         let named = |k: &str| facts_by_norm.get(k).copied().unwrap_or(0) != 0;
@@ -1384,7 +1401,9 @@ struct Plan {
     /// The pairs an apply folds under `auto_apply_safe`.
     merges: Vec<(i64, i64)>,
     /// The pairs it files for review instead, each with why.
-    same_words: Vec<((i64, i64), &'static str)>,
+    same_words: Vec<gc::Unsure>,
+    /// The pairs left for a later apply (`gc::limit_unsure`).
+    waiting: Vec<(i64, i64)>,
     junk: Vec<gc::Junk>,
     junk_owned: HashSet<i64>,
     entry_tokens: Vec<(i64, BTreeSet<String>)>,
@@ -1537,8 +1556,11 @@ fn plan(
 
     let gc::Duplicates {
         same: merges,
-        unsure: same_words,
-    } = gc::split_duplicates(entities, dups, told_apart(&ld));
+        unsure,
+    } = gc::split_duplicates(entities, dups, &held_names(&ld), told_apart(&ld));
+    let (same_words, waiting) = gc::limit_unsure(entities, unsure, |a, b| {
+        ld.prop_keys.contains(&PropKey::Merge(a.min(b), a.max(b)))
+    });
 
     let snippets = snippets_for(&ld, &contexts, &entry_tokens, cfg);
     let candidates: Vec<Value> = link_cands
@@ -1593,6 +1615,7 @@ fn plan(
         violations,
         merges,
         same_words,
+        waiting,
         junk,
         junk_owned,
         entry_tokens,
@@ -1631,14 +1654,16 @@ impl Recount<'_> {
             .query_one(
                 "SELECT (SELECT count(*) FROM edges WHERE src_id = $1 AND superseded_at IS NULL) \
                       + (SELECT count(*) FROM edges WHERE dst_id = $1 AND superseded_at IS NULL), \
-                        (SELECT count(*) FROM facts WHERE entity_id = $1 AND status = 'current'), \
-                        EXISTS (SELECT 1 FROM entity_aliases WHERE entity_id = $1)",
+                        (SELECT count(*) FROM facts WHERE entity_id = $1 AND status = 'current')",
                 &[&self.id],
             )
             .await
             .map_err(internal)?;
-        let (links, facts, alias): (i64, i64, bool) = (row.get(0), row.get(1), row.get(2));
-        if links > self.max_degree || facts > 1 || alias {
+        let (links, facts): (i64, i64) = (row.get(0), row.get(1));
+        if links > self.max_degree
+            || facts > 1
+            || graph::has_alias(c, self.id).await.map_err(internal)?
+        {
             return Ok(false);
         }
         let newer: Vec<String> = c
@@ -1693,6 +1718,7 @@ pub(crate) async fn deep_dream(
         violations,
         merges,
         same_words,
+        waiting,
         junk,
         junk_owned,
         entry_tokens,
@@ -1717,6 +1743,14 @@ pub(crate) async fn deep_dream(
         .iter()
         .map(|e| (e.id, e.canonical.as_str()))
         .collect();
+    // A proposal keeps its entities from the orphan sweep; so does a pair
+    // that gets one in this pass or a later one.
+    let same_worded: HashSet<i64> = same_words
+        .iter()
+        .map(|(pair, _)| pair)
+        .chain(&waiting)
+        .flat_map(|&(a, b)| [a, b])
+        .collect();
 
     if !apply {
         // The census reads the bank: Python takes its lock again for it.
@@ -1728,7 +1762,7 @@ pub(crate) async fn deep_dream(
                 &entry_tokens,
                 &contexts.mentions,
                 &facts_by_norm,
-                &HashSet::new(),
+                &same_worded,
             )
             .await?
         };
@@ -1764,6 +1798,8 @@ pub(crate) async fn deep_dream(
             json!({"from": name(f), "into": name(t), "similarity": 1.0,
                    "reason": reason, "already_proposed": ld.prop_keys.contains(&key)})
         }));
+        // What the next apply files comes first, since a long answer is cut.
+        would_merge_propose.sort_by_key(|p| p["already_proposed"] == json!(true));
         let would_junk: Vec<Value> = junk
             .iter()
             .map(|j| {
@@ -2055,6 +2091,13 @@ pub(crate) async fn deep_dream(
     }
     if cfg.analyzer_file_duplicates {
         let excluded: HashSet<i64> = dropped.union(&junk_owned).copied().collect();
+        // It finds same-word pairs too, and is not to file what waits.
+        let mut settled = ld.prop_keys.clone();
+        settled.extend(
+            waiting
+                .iter()
+                .map(|&(a, b)| PropKey::Merge(a.min(b), a.max(b))),
+        );
         analyzer_filed = file_analyzer_duplicates(
             client,
             entities,
@@ -2063,7 +2106,7 @@ pub(crate) async fn deep_dream(
             &ld.lesson_refs,
             &ld.fact_counts,
             &excluded,
-            &ld.prop_keys,
+            &settled,
             now,
             None,
             None,
@@ -2078,7 +2121,7 @@ pub(crate) async fn deep_dream(
             &entry_tokens,
             &contexts.mentions,
             &facts_by_norm,
-            &dropped,
+            &dropped.union(&same_worded).copied().collect(),
         )
         .await?;
         for c in census {

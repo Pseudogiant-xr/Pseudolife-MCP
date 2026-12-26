@@ -4,16 +4,24 @@
 //! same name; a pair that shares its words but not its name waits in the
 //! review queue, once, and a pair somebody told apart is left alone. An
 //! entity another one was folded into is not deleted as junk in that pass,
-//! and a junk delete counts links and facts again as it deletes.
+//! and a junk delete counts links and facts again as it deletes. The junk
+//! judge leaves an entity with an alias alone.
 
 use std::collections::BTreeSet;
+use std::io::Write;
+use std::sync::Mutex;
 
 use super::accepts::ddl;
+use super::votes::read_request;
 use super::*;
 
 async fn apply(app: &crate::http::App) -> Map<String, Value> {
     let ready = app.service.ensure_init().await.unwrap();
-    let out = crate::dream::deep::deep(&app.service, &ready, true, false)
+    applied(&app.service, &ready).await
+}
+
+async fn applied(service: &Service, ready: &crate::service::Ready) -> Map<String, Value> {
+    let out = crate::dream::deep::deep(service, ready, true, false)
         .await
         .unwrap();
     let out = out.as_object().unwrap().clone();
@@ -474,4 +482,308 @@ async fn a_junk_delete_counts_links_and_facts_again() {
         assert!(entity_exists(c, id).await, "deleted after it gained {what}");
     }
     assert_eq!(out["junk_deleted"], json!(2), "{out:?}");
+}
+
+/// A name two spellings of which were told apart is held for each of its
+/// spellings, also when those two do not share their ASCII words: a composed
+/// and a decomposed letter leave different ones.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_name_told_apart_holds_the_spellings_that_share_no_words() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let (composed, decomposed) = ("M\u{fc}ller GmbH", "Mu\u{308}ller GmbH");
+    let mut ids = Vec::new();
+    for name in [composed, "\"M\u{fc}ller GmbH\"", decomposed] {
+        ids.push(linked(c, name).await);
+    }
+    // The same without a verdict: a control that these spellings do merge.
+    let (free, free_quoted) = (
+        linked(c, "J\u{fc}rgen GmbH").await,
+        linked(c, "\"J\u{fc}rgen GmbH\"").await,
+    );
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "dismiss_pair", "src": composed, "dst": decomposed}),
+    )
+    .await;
+    assert_eq!(out["new"], json!(true), "{out}");
+    assert_eq!(
+        sql_one(
+            c,
+            "SELECT count(*) FROM dismissed_pairs d \
+             JOIN entities a ON a.canonical IN (d.a_norm, d.b_norm) AND a.id = $1 \
+             JOIN entities b ON b.canonical IN (d.a_norm, d.b_norm) AND b.id = $2",
+            &[&ids[0], &ids[2]],
+        )
+        .await,
+        1,
+        "the dismissal names both spellings"
+    );
+    // The third pair is the analyzer's, which leaves out short words.
+    let want = BTreeSet::from([pair(ids[0], ids[1]), pair(ids[1], ids[2])]);
+    for (pass, merged) in [("first", 1), ("second", 0)] {
+        let out = apply(&app).await;
+        assert_eq!(out["merged"], json!(merged), "{pass}: {out:?}");
+        for &id in &ids {
+            assert!(entity_exists(c, id).await, "{pass}: {id} was folded");
+        }
+        assert_eq!(
+            queued(c).await.into_keys().collect::<BTreeSet<_>>(),
+            want,
+            "{pass}"
+        );
+    }
+    assert!(entity_exists(c, free).await && !entity_exists(c, free_quoted).await);
+    // The verdict outlives the entity it was given on, so it still holds, also
+    // on a spelling whose canonical name keeps a separator in its marks.
+    let spaced = linked(c, "\" Brant GmbH\"").await;
+    let mut kept = vec![ids[0], ids[1]];
+    for name in ["Brant GmbH", "'Brant GmbH'"] {
+        kept.push(linked(c, name).await);
+    }
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "dismiss_pair", "src": "Brant GmbH", "dst": "\" Brant GmbH\""}),
+    )
+    .await;
+    assert_eq!(out["new"], json!(true), "{out}");
+    for id in [ids[2], spaced] {
+        assert!(graph::delete_entity(c, id).await.unwrap());
+    }
+    for pass in ["third", "fourth"] {
+        let out = apply(&app).await;
+        assert_eq!(out["merged"], json!(0), "{pass}: {out:?}");
+        for &id in &kept {
+            assert!(entity_exists(c, id).await, "{pass}: {id} was folded");
+        }
+    }
+}
+
+/// One set of words fills the queue a part at a time (the apply's analyzer
+/// step finds the same pairs and keeps to it): an apply files no more
+/// than its share of the new pairs, the dry run lists what it files, other
+/// words are not held up, and later applies file the rest.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn many_names_with_the_same_words_are_queued_over_several_passes() {
+    const SHARE: usize = crate::graph_consolidation::SAME_WORDS_PER_PASS;
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    // Seven names that share only a year: 21 pairs.
+    let mut ids = Vec::new();
+    for name in [
+        "\u{6771}\u{4eac}",
+        "\u{5927}\u{962a}",
+        "\u{4eac}\u{90fd}",
+        "\u{672d}\u{5e4c}",
+        "\u{798f}\u{5ca1}",
+        "\u{4ed9}\u{53f0}",
+        "\u{795e}\u{6238}",
+    ] {
+        ids.push(linked(c, &format!("{name} 2024")).await);
+    }
+    let mut want = BTreeSet::new();
+    for (n, &a) in ids.iter().enumerate() {
+        want.extend(ids[n + 1..].iter().map(|&b| pair(a, b)));
+    }
+    assert_eq!(want.len(), SHARE + 1);
+    let other = pair(linked(c, "C").await, linked(c, "C++").await);
+    want.insert(other);
+
+    for (pass, new) in [("first", SHARE + 1), ("second", 1), ("third", 0)] {
+        let before = queued(c).await.len();
+        let dry = crate::dream::deep::deep(&app.service, &ready, false, false)
+            .await
+            .unwrap();
+        let listed = dry["would_merge_propose"].as_array().unwrap();
+        let known = |known: bool| {
+            listed
+                .iter()
+                .filter(|p| p["already_proposed"] == json!(known))
+                .count()
+        };
+        assert_eq!((known(true), known(false)), (before, new), "{pass}: {dry}");
+        assert!(
+            listed[..new]
+                .iter()
+                .all(|p| p["already_proposed"] == json!(false)),
+            "{pass}: the new pairs come first: {dry}"
+        );
+        let out = apply(&app).await;
+        assert_eq!(out["merge_proposed"], json!(new), "{pass}: {out:?}");
+        let queue = queued(c).await;
+        assert_eq!(queue.len(), before + new, "{pass}");
+        assert!(queue.contains_key(&other), "{pass}: C / C++ waits");
+    }
+    assert_eq!(queued(c).await.into_keys().collect::<BTreeSet<_>>(), want);
+}
+
+/// An entity whose pairs wait for a later apply is not swept as an orphan
+/// before they are filed. One that waits for nothing goes.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_orphan_sweep_leaves_an_entity_whose_pairs_wait() {
+    let fixture = crate::store::gate_tests::open(
+        "same-words-orphans",
+        "memory:\n  deep_dream:\n    orphan_sweep: true\n",
+    )
+    .await;
+    let c = fixture.ready.storage.client();
+    // Eight names that share only a year: 28 pairs, and the first pass files
+    // none of the last name's.
+    let mut ids = Vec::new();
+    for name in [
+        "\u{6771}\u{4eac}",
+        "\u{5927}\u{962a}",
+        "\u{4eac}\u{90fd}",
+        "\u{672d}\u{5e4c}",
+        "\u{798f}\u{5ca1}",
+        "\u{4ed9}\u{53f0}",
+        "\u{795e}\u{6238}",
+        "\u{6a2a}\u{6d5c}",
+    ] {
+        ids.push(entity(c, &format!("{name} 2024")).await);
+    }
+    let orphan = entity(c, "Pipit orchard").await;
+    sql_exec(c, "UPDATE entities SET created_at = 1", &[]).await;
+    let last = ids[7];
+    for (pass, filed, swept) in [("first", 20, 1), ("second", 28, 0)] {
+        let dry = crate::dream::deep::deep(&fixture.svc, &fixture.ready, false, false)
+            .await
+            .unwrap();
+        let listed = dry["would_orphan"].as_array().unwrap();
+        assert!(
+            listed
+                .iter()
+                .all(|o| o["entity"] != "\u{6a2a}\u{6d5c} 2024"),
+            "{pass}: {dry}"
+        );
+        let out = applied(&fixture.svc, &fixture.ready).await;
+        assert_eq!(out["orphans_deleted"], json!(swept), "{pass}: {out:?}");
+        for &id in &ids {
+            assert!(entity_exists(c, id).await, "{pass}: {id} was swept");
+        }
+        let queue = queued(c).await;
+        assert_eq!(queue.len(), filed, "{pass}");
+        assert_eq!(
+            queue.keys().any(|&(a, b)| a == last || b == last),
+            pass == "second",
+            "{pass}: the last name's pairs"
+        );
+    }
+    assert!(!entity_exists(c, orphan).await);
+}
+
+/// The junk judge leaves an entity with an alias alone.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_junk_judge_leaves_an_entity_with_an_alias() {
+    // Every row it is asked about is to be deleted.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let calls = Arc::new(Mutex::new(0));
+    let seen = calls.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let Some((target, body)) = read_request(&stream) else {
+                continue;
+            };
+            let (status, reply) = if target == "POST /v1/chat/completions" {
+                *seen.lock().unwrap() += 1;
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let verdicts: Vec<Value> = body["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .lines()
+                    .filter_map(|l| l.strip_prefix('[')?.split_once(']')?.0.parse().ok())
+                    .map(|n: u64| json!({"id": n, "verdict": "delete", "confidence": 0.99}))
+                    .collect();
+                let content = json!({"verdicts": verdicts}).to_string();
+                let reply = json!({"model": "judge-one",
+                                   "choices": [{"message": {"content": content}}]});
+                (200, reply.to_string())
+            } else {
+                (404, String::new())
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    let fixture = crate::store::gate_tests::open(
+        "junk-judge-alias",
+        &format!(
+            "memory:\n  deep_dream:\n    judge_url: \"http://127.0.0.1:{port}/v1\"\n    \
+             judge_model: \"judge-one\"\n    junk_judge_mode: \"auto\"\n"
+        ),
+    )
+    .await;
+    let c = fixture.ready.storage.client();
+    let named = entity(c, "Sanderling stray token").await;
+    let gained = entity(c, "Turnstone stray token").await;
+    let plain = entity(c, "Whimbrel stray token").await;
+    let mut rows = Vec::new();
+    for id in [named, gained, plain] {
+        rows.push(entity_prop(c, "junk", id, None, false).await);
+    }
+    sql_exec(
+        c,
+        "INSERT INTO entity_aliases (alias, entity_id) VALUES ('sanderling-old-token', $1)",
+        &[&named],
+    )
+    .await;
+    ddl(
+        c,
+        &format!(
+            "CREATE FUNCTION fixture_alias() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             INSERT INTO entity_aliases (alias, entity_id) \
+             VALUES ('turnstone-old-token', {gained}) ON CONFLICT DO NOTHING; \
+             RETURN NEW; END $$; \
+             CREATE TRIGGER fixture_alias AFTER UPDATE ON entity_proposals FOR EACH ROW \
+             WHEN (NEW.entity_id = {gained} AND NEW.judge_verdict IS NOT NULL) \
+             EXECUTE FUNCTION fixture_alias()"
+        ),
+    )
+    .await;
+
+    let (_running, stop) = tokio::sync::watch::channel(false);
+    let mut ticks = Vec::new();
+    for _ in 0..5 {
+        let before = *calls.lock().unwrap();
+        let out = crate::dream::queue_judges::deep_dream_judge_junk(&fixture.svc, &stop).await;
+        assert!(!out.contains_key("error"), "{out:?}");
+        ticks.push((*calls.lock().unwrap() - before, out));
+    }
+    assert!(
+        !entity_exists(c, plain).await,
+        "the control stayed: {ticks:?}"
+    );
+    assert!(entity_exists(c, named).await, "{ticks:?}");
+    assert!(entity_exists(c, gained).await, "{ticks:?}");
+    let left = entity_rows(c).await;
+    for id in &rows[..2] {
+        assert_eq!(left[id]["status"], "pending", "{ticks:?}");
+        assert_eq!(
+            sql_one(
+                c,
+                "SELECT count(*) FROM entity_proposals \
+                 WHERE id = $1 AND judge_verdict = 'delete'",
+                &[id],
+            )
+            .await,
+            1,
+            "its verdict is on record: {ticks:?}"
+        );
+    }
+    assert!(
+        ticks[3..].iter().all(|(asked, _)| *asked == 0),
+        "asked about the same rows again: {ticks:?}"
+    );
 }

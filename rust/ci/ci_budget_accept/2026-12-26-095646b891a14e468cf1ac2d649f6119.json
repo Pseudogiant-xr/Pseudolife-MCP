@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust-lint",
+  "before": null,
+  "fingerprint": "15f1b7496b20d23e",
+  "reason": "New job made of the steps that left rust, with the same setup and matrix; its price is the two estimates in ci_budget.json (8 and 14 minutes)."
+}
