@@ -390,9 +390,6 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
-A Rust-only batch's `suite` runs only its real-client tests, and `open`
-takes that run's result ("Validating it").
-
 A conductor passes the members it intends to `build` (`build --expect
 <PR,PR...>`), because without it a build that leaves one out or takes in
 another still succeeds and gates the wrong set.
@@ -466,38 +463,34 @@ another still succeeds and gates the wrong set.
   the body and the comments `open` would post, then switches back; it
   creates, pushes and comments on nothing, and only says whether `build`
   would run the Rust compile check.
-- **`open`** publishes a built batch once its full suite passed on it
-  (a batch built `--after-drop` needs no suite result: "After a drop";
-  a Rust-only batch may give the result of its real-client tests alone:
-  "Validating it").
+- **`open`** publishes a built batch once its full suite passed on it (a
+  batch built `--after-drop` needs no suite result: "After a drop").
   `--suite` takes the result JSON `ops/remote-suite.ps1` writes (the one
-  `suite` names) and refuses unless it tested exactly the batch head,
-  exited 0 and ran the real native client built from that head
-  (`real_client` true, `real_client_commit` the head; "Validating it");
-  `--suite-note` takes the result in words for a run that wrote no JSON
-  (`ops/wsl-suite.ps1` alone); the note must name the head's short sha and
-  say `real client: yes` for a client the run built, and the body says it
-  was not checked. A result for a selected run, or one from a launcher too
-  old to record its pytest arguments or the real client, is refused, so a
-  batch suite run before this rule needs a rerun.
-  `--harness` takes the result JSON `harness` writes.
-  It must bind the exact full head, gate kind, complete command and selection,
-  designated machine role, exit 0, a positive passing count without failures,
-  and valid start/end timestamps. An interrupted, partial, wrong-head or
-  not-run result refuses publication. There is no `--harness-note` bypass.
-  Before the push `open` refuses a plan whose Rust compile
-  check failed or did not run, or that predates the check, and records a
-  pass in the body. It also re-reads each
-  member's own CI and refuses if one turned red since `build`, naming it:
-  rebuild, and it sits out. If any step after the push fails, rerunning `open` with the same
+  `suite` names) and refuses unless it tested exactly the batch head, exited
+  0 and ran the real native client built from that head (`real_client` true,
+  `real_client_commit` the head; "Validating it"); `--suite-note` takes the
+  result in words for a run that wrote no JSON (`ops/wsl-suite.ps1` alone);
+  the note must name the head's short sha and say `real client: yes` for a
+  client the run built, and the body says it was not checked. A result for a
+  selected run, or one from a launcher too old to record its pytest
+  arguments or the real client, is refused, so a batch suite run before this
+  rule needs a rerun. `--harness` takes the result JSON `harness` writes. It
+  must bind the exact full head, gate kind, complete command and selection,
+  designated machine role, exit 0, a positive passing count without
+  failures, and valid start/end timestamps. An interrupted, partial,
+  wrong-head or not-run result refuses publication. There is no
+  `--harness-note` bypass. Before the push `open` refuses a plan whose Rust
+  compile check failed or did not run, or that predates the check, and
+  records a pass in the body. It also re-reads each member's own CI and
+  refuses if one turned red since `build`, naming it: rebuild, and it sits
+  out. If any step after the push fails, rerunning `open` with the same
   arguments resumes on the batch's own pull request without repeating a
   comment, even if master has moved since. Before the batch pull request
   exists, it refuses if the branch gained commits or master moved since
-  `build`. It
-  then pushes the branch, opens the batch pull request titled `integrate:
-  <date> batch N (#a, #b)`, whose body lists each member's merged head,
-  review link and CI plus the suite and Rust harness results, and comments
-  on each dropped member.
+  `build`. It then pushes the branch, opens the batch pull request titled
+  `integrate: <date> batch N (#a, #b)`, whose body lists each member's
+  merged head, review link and CI plus the suite and Rust harness results,
+  and comments on each dropped member.
 
 Drafts, heads with failing or cancelled CI and heads that moved after
 listing are left out without a comment. A member that conflicts is dropped:
@@ -698,8 +691,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `real_client_commit` the batch head, and a `--suite-note` must say
      `real client: yes`. There is no escape for a batch that "touches
      nothing the real-client tests cover", because no tool can judge that
-     (conductor ruling, 16 November 2026). A Rust-only batch runs these
-     tests alone instead (below).
+     (conductor ruling, 16 November 2026).
    - **A gate that cannot build stops, and the batch does not open.** Under
      8 GB free where the cache lives, the run refuses before building and
      names the space. Without cargo it refuses and names the need. A failed
@@ -712,52 +704,15 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      machine, where the lane runs `-n 2 --dist loadfile`. It is Linux only
      (WSL or the Linux box), so it covers the hosted `test` lane's
      conditions and never the macOS or Windows lite lanes'. Their
-     real-client tests are still first run by the batch's hosted CI.
-     A dev-profile Linux client is about 300 MB, over the client's 256 MiB
-     archive limit; the installer tests pack a debug-stripped copy
-     (#1556, #1560).
-   - **A Rust-only batch runs only its real-client tests** (maintainer
-     ruling, 3 December 2026). When CI calls a batch's diff Rust-only,
-     hosted CI skips the Python suite lanes on the batch pull request and
-     on its master push, and the next nightly runs them on master's tip.
-     The rest of the suite would only check Python the batch never
-     touched, but the real-client tests run the installers against the
-     native client the batch changed, and no hosted lane on the batch runs
-     them (#1634). `build`, `suite` and `open` decide
-     with CI's own classifier, not a copy: `ci.yml`'s `scope` step
-     ("Classify the change"), read from master, never from the batch head,
-     whose members could rewrite it, and run under bash (Git Bash on
-     Windows) on `git diff --no-renames --name-only <base> <head>` with
-     Git's default path quoting, as it runs on the batch pull request. The
-     step gets only the variables it reads and a PATH of bash's own tools,
-     and never a bash or tool inside the batch checkout. When it says
-     `rust_only=true` and `python=false`,
-     `suite` runs, with the client built from the batch head as above,
-     only the test files the client reaches: those under `tests/` at the
-     head that name `PSEUDOLIFE_NATIVE_TEST_BINARY`, the one variable the
-     launcher hands it over in, or load, directly or through other modules
-     there, one that does (by import, or by a string naming the module or
-     its file, as `runpy` or `importlib` takes it). `open` then takes that
-     run's result only when its pytest arguments are exactly that selection, recomputed
-     at the head, and records "Local full suite: not required, Rust-only
-     batch" with the classifier, the range and the run; a full-suite
-     result still counts. A Python file under `tests/` that does not
-     parse, a `conftest.py` that reaches the variable, a Python file outside
-     `tests/` that names it (other than `ops/integrate.py`, which reads it,
-     and the hosted stress loop, `rust/ci/stress.py` with its test, which
-     sets it only for a pytest it starts), or no test that reaches it means
-     the full suite runs. When the step cannot run as CI runs it (no workflow or no bash
-     `scope` step on master, no bash, a call other than that one diff, an
-     exit or output it never gives), the batch needs the full suite and
-     `suite` says why. A stacked batch decides on its diff from the open
-     parent, and its rebuild decides again. The Rust compile check, the
-     harness and the hosted batch run stay.
-   - **A Rust and documentation batch still runs the full suite here**,
-     although hosted CI skips the Python suite lanes for it ("What CI runs
-     where"), because its real-client and document tests alone take about
-     as long on the box and check less (22 December 2026: 17.4 and 19.3
-     minutes, against a median of 16.6 for the full suite). Built again
-     after a drop, it runs no local suite, as any batch ("After a drop").
+     real-client tests are still first run by the batch's hosted CI. A
+     dev-profile Linux client is about 300 MB, over the client's 256 MiB
+     archive limit; the installer tests pack a debug-stripped copy (#1556,
+     #1560).
+   - **A Rust-only batch, and a Rust and documentation one, runs
+     the full suite here too**, although hosted CI skips the Python suite
+     lanes for both ("What CI runs where"), because the tests they need take
+     nearly as long alone and check less. Built again after a drop, it runs
+     no local suite, as any batch ("After a drop").
 2. `python ops/integrate.py harness` runs the Rust harness Python tests on
    the Windows dev VM at that same head. The full suite collects only
    `tests/`, never these tests under `rust/`. Before any compile or suite,
@@ -933,11 +888,10 @@ If the source worktree has already been pruned, build normally and run fresh gat
 
 ## After a drop
 
-A batch that opened, went red in hosted CI and was closed already paid for
-a full local gate (only its real-client tests, if it was Rust-only) and
-most of a hosted run. When its culprit is dropped
-and that pull request touched nothing the rest share, the batch built again
-does not pay for them twice (the maintainer's ruling, 17 November 2026):
+A batch that opened, went red in hosted CI and was closed already paid for a
+full local gate and most of a hosted run. When its culprit is dropped and
+that pull request touched nothing the rest share, the batch built again does
+not pay for them twice (the maintainer's ruling, 17 November 2026):
 
 ```bash
 python ops/integrate.py build --after-drop <closed batch PR>
