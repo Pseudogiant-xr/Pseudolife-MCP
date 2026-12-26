@@ -155,6 +155,63 @@ def test_the_approved_image_is_the_archive_that_was_built(jobs):
     assert check["env"] == {"DIGEST": "${{ steps.daemon.outputs.digest }}"}
 
 
+def buildkit_problems(workflow, script):
+    """Why the images may be built by another BuildKit than the one whose
+    provenance record rust/ci/release_image.py was written from."""
+    problems = []
+    image = str((workflow.get("env") or {}).get("BUILDKIT_IMAGE"))
+    pinned = re.fullmatch(r"moby/buildkit:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}", image)
+    if not pinned:
+        problems.append(f"BUILDKIT_IMAGE {image!r} is not one version with its digest")
+    elif f"BuildKit v{pinned[1]}," not in script:
+        problems.append(f"rust/ci/release_image.py does not name BuildKit v{pinned[1]} as the source of its form")
+    for name, job in workflow["jobs"].items():
+        uses = [str(step.get("uses", "")).partition("@")[0] for step in job.get("steps") or []]
+        if "docker/build-push-action" in uses and "docker/setup-buildx-action" not in uses[:uses.index("docker/build-push-action")]:
+            problems.append(f"{name} builds an image without starting the pinned builder")
+        for step, action in zip(job.get("steps") or [], uses):
+            if action == "docker/setup-buildx-action" and step.get("with") != {"driver-opts": "image=${{ env.BUILDKIT_IMAGE }}"}:
+                problems.append(f"{name} starts another builder than BUILDKIT_IMAGE")
+        if "BUILDKIT_IMAGE" in {**(job.get("env") or {}), **{k: v for s in job.get("steps") or [] for k, v in (s.get("env") or {}).items()}}:
+            problems.append(f"{name} sets BUILDKIT_IMAGE itself")
+    return problems
+
+
+def test_both_images_are_built_by_the_pinned_buildkit(workflow):
+    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
+    assert buildkit_problems(workflow, script) == []
+    builders = [name for name, job in workflow["jobs"].items() for step in job.get("steps") or []
+                if str(step.get("uses", "")).startswith("docker/setup-buildx-action@")]
+    assert builders == ["images", IMAGE_BUILD_JOB]
+
+
+@pytest.mark.parametrize("image, expected", [
+    ("moby/buildkit:buildx-stable-1", "not one version with its digest"),
+    ("moby/buildkit:v0.35.2", "not one version with its digest"),
+    ("moby/buildkit@sha256:" + "0" * 64, "not one version with its digest"),
+    ("moby/buildkit:v0.36.0@sha256:" + "0" * 64, "does not name BuildKit v0.36.0"),
+])
+def test_an_unpinned_or_raised_buildkit_is_refused_until_its_form_was_read(workflow, image, expected):
+    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
+    workflow["env"]["BUILDKIT_IMAGE"] = image
+    problem, = buildkit_problems(workflow, script)
+    assert expected in problem
+
+
+@pytest.mark.parametrize("job", ["images", IMAGE_BUILD_JOB])
+@pytest.mark.parametrize("change, expected", [
+    (lambda job, step: step.pop("with"), "starts another builder"),
+    (lambda job, step: step["with"].update({"driver-opts": "image=moby/buildkit:latest"}), "starts another builder"),
+    (lambda job, step: job["steps"].remove(step), "without starting the pinned builder"),
+    (lambda job, step: job.setdefault("env", {}).update(BUILDKIT_IMAGE="moby/buildkit:latest"), "sets BUILDKIT_IMAGE itself"),
+], ids=["setting-gone", "another-image", "builder-gone", "overridden"])
+def test_an_image_job_with_another_builder_is_refused(workflow, job, change, expected):
+    script = (Path(__file__).resolve().parents[1] / "rust/ci/release_image.py").read_text(encoding="utf-8")
+    step, = (s for s in workflow["jobs"][job]["steps"] if str(s.get("uses", "")).startswith("docker/setup-buildx-action@"))
+    change(workflow["jobs"][job], step)
+    assert any(f"{job} " in problem and expected in problem for problem in buildkit_problems(workflow, script))
+
+
 def test_all_five_clients_build_at_once_and_the_intel_one_runs_on_an_intel_mac(jobs):
     strategy = jobs["rust-assets"]["strategy"]
     assert strategy.keys() == {"fail-fast", "matrix"} and strategy["fail-fast"] is False
