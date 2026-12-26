@@ -11,6 +11,7 @@
 //! a duplicate key keeps its first position with its last value.
 use crate::pytext::{float_repr, json_float};
 pub(super) use crate::pytext::{py_space, py_strip};
+use pseudolife_shared::py_repr::{repr, repr_points};
 use std::{collections::HashMap, fmt::Write as _};
 
 /// A value `json.loads` produced.
@@ -447,41 +448,12 @@ fn read(text: &str, limit: usize, unique: bool) -> (Result<J, Refused>, bool) {
     (result, reader.duplicate)
 }
 
-/// Python's `repr()` of a str (`unicode_repr`), from its code units.
-fn str_repr(units: &[u16], out: &mut String) {
-    let chars: Vec<Result<char, u16>> = char::decode_utf16(units.iter().copied())
-        .map(|item| item.map_err(|error| error.unpaired_surrogate()))
-        .collect();
-    let has = |wanted: char| chars.contains(&Ok(wanted));
-    let quote = if has('\'') && !has('"') { '"' } else { '\'' };
-    out.push(quote);
-    for item in chars {
-        match item {
-            Err(unit) => {
-                let _ = write!(out, "\\u{unit:04x}");
-            }
-            Ok('\\') => out.push_str("\\\\"),
-            Ok('\t') => out.push_str("\\t"),
-            Ok('\n') => out.push_str("\\n"),
-            Ok('\r') => out.push_str("\\r"),
-            Ok(c) if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            Ok(c) if !super::pairing::printable(c) => {
-                let point = c as u32;
-                if point <= 0xff {
-                    let _ = write!(out, "\\x{point:02x}");
-                } else if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let _ = write!(out, "\\U{point:08x}");
-                }
-            }
-            Ok(c) => out.push(c),
-        }
-    }
-    out.push(quote);
+/// Python's `repr()` of a str, from its code units.
+fn str_repr(units: &[u16]) -> String {
+    repr_points(
+        char::decode_utf16(units.iter().copied())
+            .map(|unit| unit.map_or_else(|half| half.unpaired_surrogate().into(), u32::from)),
+    )
 }
 
 /// Python `repr()` of a value `json.loads` produced.
@@ -498,8 +470,8 @@ fn repr_into(value: &J, out: &mut String) {
         J::Bool(false) => out.push_str("False"),
         J::Int(value) => out.push_str(value),
         J::Float(value) => out.push_str(&float_repr(*value)),
-        J::Str(value) => str_repr(&value.encode_utf16().collect::<Vec<_>>(), out),
-        J::Wtf(units) => str_repr(units, out),
+        J::Str(value) => out.push_str(&repr(value)),
+        J::Wtf(units) => out.push_str(&str_repr(units)),
         J::List(values) => {
             out.push('[');
             for (index, value) in values.iter().enumerate() {

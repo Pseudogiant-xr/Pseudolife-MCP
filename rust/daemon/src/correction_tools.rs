@@ -45,13 +45,6 @@ fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
 }
 
-fn from_store(e: store::ToolError) -> ToolError {
-    match e {
-        store::ToolError::Invalid(text) => ToolError::Invalid(text),
-        store::ToolError::Internal(text) => internal(text),
-    }
-}
-
 /// The tools this module serves on `/mcp` (`mcp::dispatch::registry`).
 pub fn mcp_tools() -> Vec<(&'static str, crate::mcp::dispatch::ToolFn)> {
     vec![
@@ -585,6 +578,9 @@ async fn apply_correction(
     row: Vec<f32>,
     correction: Correction<'_>,
 ) -> Result<Value, ToolError> {
+    let client = ready.storage.client();
+    let (source, tags) = (correction.source, &correction.tags);
+    crate::storable::note(client, "new_text", new_text, source, tags).await?;
     // `_inherited_labels` (`service.py:682-692`): the new text's own label
     // wins its axis, else the strictest label across the replaced entries.
     let parents = if crate::mutants::active("mcp-consolidate-labels-first-only") {
@@ -634,10 +630,7 @@ async fn apply_correction(
     } else {
         &ids[..]
     };
-    let mut admission = match store::admit(ready, cfg, ws, new, bypass, retiring)
-        .await
-        .map_err(from_store)?
-    {
+    let mut admission = match store::admit(ready, cfg, ws, new, bypass, retiring).await? {
         Admit::Admitted(adm) => Some(adm),
         Admit::Filtered | Admit::BelowGate { .. } => None,
     };
@@ -757,11 +750,7 @@ async fn apply_correction(
     {
         let mut bank = ready.bank.write().expect("bank lock");
         if let Some((vid, vsource, _)) = &victim {
-            if let Some(i) = bank.entries.iter().position(|e| e.id == *vid) {
-                bank.remove(i);
-            }
-            crate::read::stats::record_true_drop();
-            eprintln!("capacity eviction true drop: entry_id={vid} source={vsource:?}");
+            store::drop_victim(&mut bank, *vid, vsource);
         }
         if !crate::mutants::active("mcp-supersede-resident-stale") {
             for e in bank.entries.iter_mut().filter(|e| ids.contains(&e.id)) {

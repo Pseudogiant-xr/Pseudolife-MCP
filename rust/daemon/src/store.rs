@@ -11,6 +11,7 @@ use crate::config::MemoryConfig;
 use crate::contradiction::{self, Candidate};
 use crate::episodes::{self, Caller, WriteState};
 use crate::labels::{self, Resolved};
+use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
 use crate::slots::{self, Slot};
 use crate::txn;
@@ -20,6 +21,8 @@ pub(crate) mod gate_tests;
 mod promotion;
 #[cfg(test)]
 mod promotion_tests;
+#[cfg(test)]
+pub(crate) mod save_tests;
 
 /// Admitted writes outlive their callers, but must finish before exit.
 #[derive(Clone, Default)]
@@ -85,13 +88,8 @@ impl WriteTasks {
     }
 }
 
-/// What a tool body returns when it does not return its dict (W0.1).
-#[derive(Debug)]
-pub enum ToolError {
-    /// A service `ValueError`: `{"error": ..., "message": text}` once framed.
-    Invalid(String),
-    /// Anything else: the generic internal-error payload once framed.
-    Internal(String),
+fn internal(e: impl std::fmt::Display) -> ToolError {
+    ToolError::Internal(anyhow::anyhow!(e.to_string()))
 }
 
 /// `_STORE_NOTES` (`mcp_server.py:671-680`).
@@ -249,20 +247,8 @@ fn scan(bank: &Bank, bands: &[String], text: &str, q: &[f32], anchor: Option<&st
     }
 }
 
-/// `delete_evicted_entry` (`storage/postgres.py:1380-1422`).
-async fn delete_evicted(
-    client: &tokio_postgres::Client,
-    e: &Entry,
-) -> Result<(), tokio_postgres::Error> {
-    let superseded = e.superseded_at.is_some();
-    txn::run(client, |c| async move {
-        delete_evicted_rows(c, e.id, &e.source, superseded).await
-    })
-    .await
-}
-
-/// The statements of [`delete_evicted`], on a transaction the caller holds.
-/// `superseded` is the victim's retirement as the caller staged it.
+/// `delete_evicted_entry` (`storage/postgres.py:1380-1422`), on a transaction
+/// the caller holds. `superseded` is the victim's retirement as staged there.
 pub(crate) async fn delete_evicted_rows(
     c: &tokio_postgres::Client,
     id: i64,
@@ -276,8 +262,13 @@ pub(crate) async fn delete_evicted_rows(
         "last_source": source,
         "last_superseded": superseded,
     });
-    c.execute("DELETE FROM entries WHERE id = $1", &[&id])
+    let gone = c
+        .execute("DELETE FROM entries WHERE id = $1", &[&id])
         .await?;
+    if gone == 0 {
+        // Already gone from the table: not a drop of this save.
+        return Ok(());
+    }
     c.execute(
         "INSERT INTO meta (key, value) VALUES ('capacity_true_drops', $1) \
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value \
@@ -361,7 +352,7 @@ pub(crate) async fn admit(
         scan(&bank, &bands, &text, &row, anchor.as_deref())
     })
     .await
-    .map_err(|e| ToolError::Internal(e.to_string()))?;
+    .map_err(internal)?;
     let overall = found.per_band.iter().copied().fold(f64::INFINITY, f64::min);
     if !bypass && !found.contradiction && overall < cfg.surprise_threshold {
         return Ok(Admit::BelowGate {
@@ -460,21 +451,57 @@ pub(crate) fn first_band_victim(
     })
 }
 
-/// `_on_band_evict` for the first band's victim: a true drop (removed from
-/// the resident bank, its row deleted and counted; a failed delete is
-/// logged, never the store's failure).
-pub(crate) async fn evict_resident(ready: &Ready, idx: usize) {
-    let gone = ready.bank.write().expect("bank lock").remove(idx);
-    crate::read::stats::record_true_drop();
-    // Only the last band's overflow is a true drop; a deeper band would
-    // take the entry (not ported: see divergences).
-    if let Err(e) = delete_evicted(ready.storage.client(), &gone).await {
-        eprintln!("evict write-through failed: {e}");
+/// Write `entry` and drop the first band's `victim` in one transaction, then
+/// change the resident bank: the new row's id. A failure changes neither; when
+/// a COMMIT's outcome is unknown the bank is re-read before a new call
+/// ([`txn::commit_outcome_unknown`]). The caller holds the write lock, so the
+/// victim cannot change meanwhile. A reader of the resident bank finds the
+/// victim or the new entry, never both or neither.
+pub(crate) async fn save_entry(
+    ready: &Ready,
+    mut entry: Entry,
+    row: &Vec<f32>,
+    unit: &[f32],
+    victim: Option<usize>,
+) -> Result<i64, ToolError> {
+    let victim = victim.map(|i| {
+        let bank = ready.bank.read().expect("bank lock");
+        let e = &bank.entries[i];
+        (e.id, e.source.clone(), e.superseded_at.is_some())
+    });
+    entry.id = {
+        let (e, victim) = (&entry, &victim);
+        txn::run(ready.storage.client(), |c| async move {
+            if let Some((id, source, superseded)) = victim {
+                delete_evicted_rows(c, *id, source, *superseded).await?;
+            }
+            insert_entry_row(c, e, row).await
+        })
+        .await
+        .map_err(|e| {
+            internal(format!(
+                "note save failed: {}",
+                crate::storage::error_text(&e)
+            ))
+        })?
+    };
+    // No await from here on: what committed is published whole.
+    let id = entry.id;
+    let mut bank = ready.bank.write().expect("bank lock");
+    if let Some((old, source, _)) = victim {
+        drop_victim(&mut bank, old, &source);
     }
-    eprintln!(
-        "capacity eviction true drop: entry_id={} source={:?}",
-        gone.id, gone.source
-    );
+    bank.push(entry, unit);
+    Ok(id)
+}
+
+/// `_on_band_evict` once the victim's delete has committed: a true drop.
+pub(crate) fn drop_victim(bank: &mut Bank, id: i64, source: &str) {
+    if let Some(i) = bank.entries.iter().position(|e| e.id == id) {
+        bank.remove(i);
+    }
+    crate::read::stats::record_true_drop();
+    eprintln!("capacity eviction true drop: entry_id={id} source={source:?}");
 }
 
 /// Append one store's per-band surprises to `_surprise_history`.
@@ -539,33 +566,13 @@ async fn cms_store(
         }
         Admit::Admitted(adm) => adm,
     };
+    let id = save_entry(ready, adm.entry, &adm.row, &adm.unit, adm.victim).await?;
     record_surprise(ws, cfg, &adm.per_band);
-    let client = ready.storage.client();
-    if let Some(idx) = adm.victim {
-        evict_resident(ready, idx).await;
-    }
-    let Admission {
-        mut entry,
-        unit,
-        row,
-        overall,
-        anchor,
-        ..
-    } = *adm;
-    if let Some(a) = anchor {
+    if let Some(a) = adm.anchor {
         ws.last_entity_seen = Some(a);
     }
-    let id: i64 = {
-        let (e, row) = (&entry, &row);
-        txn::run(client, |c| async move { insert_entry_row(c, e, row).await })
-            .await
-            .map_err(|e| ToolError::Internal(format!("entry insert failed: {e}")))?
-    };
-    entry.id = id;
-    debug_assert_eq!(unit.len(), ready.bank.read().expect("bank lock").dim);
-    ready.bank.write().expect("bank lock").push(entry, &unit);
     ws.interaction_count += 1;
-    Ok((Some(id), overall))
+    Ok((Some(id), adm.overall))
 }
 
 fn resolved_label(r: Resolved) -> Option<String> {
@@ -588,13 +595,8 @@ fn mcp_memory_store<'a>(
     app: &'a crate::http::App,
     call: crate::mcp::dispatch::ToolCall<'a>,
 ) -> crate::mcp::dispatch::ToolFuture<'a> {
-    use crate::mcp::dispatch::ToolError as McpError;
     Box::pin(async move {
-        let ready = app
-            .service
-            .ensure_init()
-            .await
-            .map_err(|e| McpError::Internal(anyhow::anyhow!(e)))?;
+        let ready = app.service.ensure_init().await.map_err(internal)?;
         let caller = Caller {
             header_session: call
                 .ident
@@ -612,10 +614,6 @@ fn mcp_memory_store<'a>(
             call.args,
         )
         .await
-        .map_err(|e| match e {
-            ToolError::Invalid(text) => McpError::Invalid(text),
-            ToolError::Internal(text) => McpError::Internal(anyhow::anyhow!(text)),
-        })
     })
 }
 
@@ -639,10 +637,7 @@ pub async fn memory_store(
     if crate::mutants::active("store-cancellable") {
         return task.await;
     }
-    writes
-        .spawn(task)
-        .await
-        .map_err(|e| ToolError::Internal(e.to_string()))?
+    writes.spawn(task).await.map_err(internal)?
 }
 
 async fn store_body(
@@ -676,6 +671,9 @@ async fn store_body(
         out.insert("note".into(), json!(store_note("empty")));
         return Ok(Value::Object(out));
     }
+    let tags = normalize_tags(args.get("tags"));
+    // Before the embedding, and before a handle reopens its session.
+    crate::storable::note(ready.storage.client(), "text", text, source, &tags).await?;
     // The entry's embedding depends on its text alone, so it is computed
     // before the write lock: searches and other writes no longer wait out
     // the model's forward pass behind it.
@@ -684,8 +682,8 @@ async fn store_body(
     let admitted = crate::fact_set::admit_write_embed().await;
     let row = tokio::task::spawn_blocking(move || embedder.embed(&owned))
         .await
-        .map_err(|e| ToolError::Internal(e.to_string()))?
-        .map_err(|e| ToolError::Internal(e.to_string()))?;
+        .map_err(internal)?
+        .map_err(internal)?;
     drop(admitted);
     // So are the auto-promoted slots' claims (opt-in); a store that is then
     // filtered as meta text promotes nothing, and its slots' passes are spent.
@@ -717,7 +715,7 @@ async fn store_body(
         text,
         row,
         source,
-        tags: normalize_tags(args.get("tags")),
+        tags,
         session_key: session.as_deref(),
         attribution: resolved.as_ref().map(|r| r.0.as_str()),
         authority: auth.clone(),
@@ -753,7 +751,7 @@ async fn store_body(
         if promoted > 0 {
             crate::fact_set::save_cortex(svc, ready)
                 .await
-                .map_err(|e| ToolError::Internal(format!("{e:?}")))?;
+                .map_err(|e| internal(format!("{e:?}")))?;
         }
         promoted
     } else {

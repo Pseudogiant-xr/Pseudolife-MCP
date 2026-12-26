@@ -47,7 +47,7 @@ RUST_CHECKS = (
     "Check formatting", "Check all targets", "Clippy", "Nextest",
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
-    "Nextest without default features",
+    "Nextest without default features", "Check no database test can go quiet",
 )
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
@@ -67,6 +67,8 @@ RUST_CHECK_CONDITIONS = {
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
+    "Check no database test can go quiet":
+        f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} && {COMPILED_NO_DEFAULT} }}}}",
 }
 # The no-default Nextest runs only the tests codex-delivery changes (30
 # November 2026): the board module's unit tests and every tests/board_*.rs
@@ -791,15 +793,13 @@ def test_shards_cover_both_systems_and_build_once():
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
     # The client's executable, for its database tests (#2504), travels in the
-    # same artifact under the name startup_ci.py part 2 looks for.
+    # same artifact (test_database_tests_lane.py: the step that runs it).
     client = fixture_steps["Build the client library test executable"]
     assert client["if"] == "runner.os == 'Linux'"
     require_command(commands(client["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
-    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
-    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
-    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
-    assert f"rust/target/storage-test/{name}" in fixture_steps[
+    assert "-Destination 'rust/target/storage-test/pseudolife-stdio-lib-test'" in client["run"]
+    assert "rust/target/storage-test/pseudolife-stdio-lib-test" in fixture_steps[
         "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
@@ -1402,12 +1402,6 @@ CODE_CHANGES = [
 @pytest.mark.parametrize("files", DOCS_ONLY_CHANGES)
 def test_scope_skips_a_documentation_only_pull_request(monkeypatch, files, event):
     assert run_scope(monkeypatch, event, files) == ["full=true", "rust=false"]
-
-
-@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-def test_legacy_scope_keeps_census_companion_when_docs_plan_is_unavailable(monkeypatch, event):
-    assert run_scope(monkeypatch, event, ["docs/status.md", "rust/producer-census.json"]) == [
-        "full=true", "rust=false"]
 
 
 @pytest.mark.parametrize("event, ref, full", [

@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "pseudolife-daemon"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1806,7 +1806,6 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "yaml-rust2",
- "zip",
 ]
 
 [[package]]
@@ -1826,7 +1825,7 @@ dependencies = [
 
 [[package]]
 name = "pseudolife-stdio"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "bytes",
  "chrono",

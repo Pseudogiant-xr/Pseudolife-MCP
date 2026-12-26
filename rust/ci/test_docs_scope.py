@@ -147,7 +147,6 @@ def ci_outputs(root, tmp_path, env, before):
     ("workflow", "other"),
     ("installer-input", "other"),
     ("frontend-asset", "other"),
-    ("census", "other"),
     ("earlier-code", "other"),
     ("batch-passed", "other"),
     ("batch-different-tree", "other"),
@@ -177,8 +176,7 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
         paths = [min(RUST_PLAN_DOCS)]
     mixed = {"python": "helper.py", "workflow": ".github/workflows/rust.yml",
              "installer-input": "examples/CLAUDE.memory.md",
-             "frontend-asset": "frontend/public/vendor/README.md",
-             "census": "rust/producer-census.json"}
+             "frontend-asset": "frontend/public/vendor/README.md"}
     if case in mixed:
         paths.append(mixed[case])
     if case in ("multiple-shallow", "earlier-code"):
@@ -275,9 +273,7 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
         return {"total_count": 1, "jobs": [{"name": "test", "head_sha": batch_head,
                                            "status": "completed", "conclusion": "success"}]}
 
-    reports = []
     monkeypatch.setattr(docs_scope, "github_get", lambda token, url: get)
-    monkeypatch.setattr(docs_scope, "report_census", reports.append)
     ci, push = ci_outputs(root, tmp_path, env, payload.get("before", ""))
     assert push == expected
     passed, _ = ci_batch_passed.decide(get, repo="example/repo", event="push",
@@ -296,7 +292,6 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
     assert ci.get("rust_only") == ("true" if rust_only else None)
     assert selected_lanes("rust.yml", RUST_JOBS, "push", rust_outputs) == (
         set() if expected == "docs" else set(RUST_JOBS))
-    assert reports == ([env] if expected == "docs" else [])
 
 
 def test_rust_only_batch_pull_request_keeps_its_reader_guards(repo, tmp_path):
@@ -318,13 +313,9 @@ def test_scheduled_scope_keeps_the_full_lanes(repo, tmp_path):
     assert selected_lanes("rust.yml", RUST_JOBS, "schedule", {"full": "true", "rust": "true"}) == set(RUST_JOBS)
 
 
-@pytest.mark.parametrize("generated_census", [False, True])
-def test_ordinary_docs_pull_request_keeps_the_fast_lanes(repo, tmp_path, generated_census):
+def test_ordinary_docs_pull_request_keeps_the_fast_lanes(repo, tmp_path):
     root, before, commit = repo
-    paths = ["docs/example.md"]
-    if generated_census:
-        paths.append(docs_scope.CENSUS)
-    sha = commit(*paths)
+    sha = commit("docs/example.md")
     env = {"EVENT_NAME": "pull_request", "HEAD_REF": "docs/example", "GITHUB_SHA": sha}
     ci, _ = ci_outputs(root, tmp_path, env, before)
     assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards"}
@@ -375,10 +366,10 @@ def test_the_rule_finds_the_guide_the_daemons_test_reads():
 @pytest.mark.parametrize("paths, docs_lane, legacy", [
     (["evals/README.md"], True, False),
     (["evals/RUST-DRIVERS.md", "llms-full.txt"], True, False),
-    (["docs/example.md", docs_scope.CENSUS], True, True),
+    (["docs/example.md"], True, True),
     (["evals/prompts/extract.md"], False, False),
     (["evals/README.md", "evals/harness.py"], False, False),
-    ([docs_scope.CENSUS], False, False),
+    (["docs/example.md", "rust/contract-inventory.json"], False, False),
 ])
 def test_pull_request_rust_verdict_is_the_shared_predicate(repo, paths, docs_lane, legacy):
     # ops/integrate.py build admits on pull_request_skips_rust: it must be
@@ -410,8 +401,6 @@ def test_docs_guard_selection_keeps_the_named_guards_and_touched_readers(repo, t
         "tests/test_release_ux.py", "tests/test_llms_txt.py", "tests/test_atlas_currency.py",
         "tests/test_eval_evidence.py", "tests/test_i18n_readme.py", "tests/test_claude_md_citations.py",
         "tests/test_extractor_model_lists.py", "tests/test_reader.py::test_doc", "tests/test_plugin_packaging.py",
-        "rust/test_producer_census.py::test_current_tree_census_has_real_producer_floors",
-        "rust/test_producer_census.py::test_snapshot_is_independent_of_source_commit_history",
     }
 
 
@@ -477,11 +466,6 @@ def test_parity_docs_keep_the_committed_register_readers(repo, path):
     targets = docs_scope.doc_tests([path])
     assert "rust/test_contract_inventory.py" in targets
     assert "rust/ci/test_parity_ledger.py::test_the_committed_register_is_the_pointer_and_a_valid_directory" in targets
-
-
-def test_docs_image_does_not_select_census_source_readers(repo):
-    targets = docs_scope.doc_tests(["docs/images/example.png"])
-    assert not any(target.startswith("rust/test_producer_census.py") for target in targets)
 
 
 def test_unreadable_reader_selection_keeps_legacy_pr_lanes(repo, tmp_path, monkeypatch):
@@ -597,46 +581,6 @@ def test_ci_yml_nightly_still_reuses_a_push(tmp_path, monkeypatch):
     assert written == "passed=true\n"
 
 
-def test_census_drift_is_visible_in_the_push_summary(tmp_path, monkeypatch):
-    message = "producer census is stale (report only); regenerate before using it in a port slice\n"
-    summary = tmp_path / "summary"
-    env = {"GITHUB_STEP_SUMMARY": str(summary)}
-
-    def census(args, **kwargs):
-        assert args[-1] == "--ci-check"
-        return message
-
-    monkeypatch.setattr(subprocess, "check_output", census)
-    docs_scope.report_census(env)
-    assert summary.read_text(encoding="utf-8") == f"### Producer census\n\n{message}\n"
-
-
-def test_a_census_reporting_error_keeps_the_rust_lanes(monkeypatch):
-    def broken_report(_):
-        raise subprocess.CalledProcessError(1, "producer_census.py")
-
-    monkeypatch.setattr(docs_scope, "docs_selection", lambda _: ("docs", []))
-    monkeypatch.setattr(docs_scope, "report_census", broken_report)
-    assert docs_scope.rust_scope({"EVENT_NAME": "push"}) == (True, True)
-
-
-@pytest.mark.parametrize("reader, fetches", [
-    (docs_scope.CENSUS_READERS[0], True),
-    (RERANK_READER, False),
-])
-def test_the_docs_runner_fetches_the_census_pin_only_for_census_readers(monkeypatch, reader, fetches):
-    """The guards job checks out one commit; the census's readers need its
-    pinned frozen sources, which nothing else does."""
-    monkeypatch.setattr(sys, "argv", ["docs_scope", "tests"])
-    monkeypatch.setenv("DOC_TESTS", json.dumps([*docs_scope.DOC_GUARDS, reader]))
-    fetched = []
-    monkeypatch.setattr(docs_scope, "fetch_frozen_sources", lambda root: fetched.append(root))
-    monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: 0)
-    with pytest.raises(SystemExit):
-        docs_scope.main()
-    assert fetched == ([ROOT] if fetches else [])
-
-
 @pytest.mark.parametrize("path, fetches", [
     ("rust/parity/parity-rows/config-load.md", True),
     ("rust/daemon/divergences/README.md", False),
@@ -681,19 +625,6 @@ def test_the_contract_pins_reach_a_shallow_checkout(tmp_path, monkeypatch):
     # With both there, as in a full clone, it asks the remote for nothing.
     git(checkout, "remote", "remove", "origin")
     docs_scope.fetch_contract_pins()
-
-
-def test_the_push_census_report_fetches_the_pin_first(tmp_path, monkeypatch):
-    order = []
-    monkeypatch.setattr(docs_scope, "fetch_frozen_sources", lambda root: order.append("fetch"))
-
-    def census(args, **kwargs):
-        order.append("census")
-        return "producer census is current\n"
-
-    monkeypatch.setattr(subprocess, "check_output", census)
-    docs_scope.report_census({"GITHUB_STEP_SUMMARY": str(tmp_path / "summary")})
-    assert order == ["fetch", "census"]
 
 
 # -- A batch of only Rust and documentation (maintainer, 22 December 2026) --
@@ -741,10 +672,10 @@ def test_a_rust_and_docs_batch_skips_the_lanes_and_runs_the_reader_tests(repo, t
 
 def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     _, _, commit = repo
-    sha = commit(RUST_FILE, GUIDE, "rust/daemon/divergences/README.md", docs_scope.CENSUS)
+    sha = commit(RUST_FILE, GUIDE, "rust/daemon/divergences/README.md")
     chosen, tests = docs_scope.rust_docs_selection(batch_env(sha))
     assert chosen
-    assert {docs_scope.DIVERGENCE_POINTER_READER, RERANK_READER, *docs_scope.CENSUS_READERS} <= set(tests)
+    assert {docs_scope.DIVERGENCE_POINTER_READER, RERANK_READER} <= set(tests)
 
 
 @pytest.mark.parametrize("extra", [
@@ -774,7 +705,7 @@ def test_anything_else_beside_rust_and_docs_runs_everything(extra):
     "rust/daemon/src/storage/mod.rs", "rust/shim/src/cli_help.txt", "rust/shared/src/lib.rs", "rust/Cargo.toml",
     "rust/Cargo.lock", "rust/.gitattributes", "rust/daemon/harness/w2e.py", "rust/cli_harness/rows/update.py",
     "rust/cli_harness/test_telemetry_native.py", "rust/extractor_harness/goldens/contract.linux.json",
-    "rust/ci/test_stress.py", "rust/ci/ci_budget_accept/2026-12-15-a.json", "rust/producer-census.json",
+    "rust/ci/test_stress.py", "rust/ci/ci_budget_accept/2026-12-15-a.json",
     "rust/split_parity.py",
     "rust/PORTING.md", "rust/ci/notes.md", ".github/workflows/rust.yml", "CHANGELOG.md", "changelog.d/x.md",
 ])
@@ -855,7 +786,7 @@ def test_every_excluded_directory_runs_everything():
 
 @pytest.mark.parametrize("paths", [
     [], [RUST_FILE], [RUST_FILE, "rust/PORTING.md", "CHANGELOG.md", "changelog.d/x.md"],
-    [GUIDE], [GUIDE, docs_scope.CENSUS], [GUIDE, min(RUST_PLAN_DOCS)], [GUIDE, ".github/workflows/rust.yml"],
+    [GUIDE], [GUIDE, min(RUST_PLAN_DOCS)], [GUIDE, ".github/workflows/rust.yml"],
 ])
 def test_a_diff_another_rule_decides_is_not_rust_and_docs(paths):
     # Empty, Rust-only (ci.yml's step decides), documentation only (the docs
@@ -1039,7 +970,6 @@ def run_docs_step(monkeypatch, tests, **env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: ran.extend(argv[4:]) or 0)
-    monkeypatch.setattr(docs_scope, "fetch_frozen_sources", lambda root: None)
     with pytest.raises(SystemExit) as result:
         docs_scope.main()
     assert result.value.code == 0

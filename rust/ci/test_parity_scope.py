@@ -42,8 +42,7 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
       "rust/daemon/harness/run_scenarios/README.md"], set()),
     (["rust/parity/complete-console-registration/get-api-trace.md",
       "rust/parity/parity-rows/_section.md"], set()),
-    # The producer census is data no harness reads; `ops/integrate.py build`
-    # commits it to every batch whose members change what it scans.
+    # The producer census is data no harness reads.
     (["rust/producer-census.json"], set()),
     # A row, its golden or its spec reaches the shard that runs it.
     (["rust/cli_harness/rows/doctor.py"], {"w1c-doctor"}),
@@ -272,17 +271,14 @@ def test_supported_docs_do_not_widen_mixed_pr_parity(path):
     assert rows_for(path, {}) == ()
 
 
-@pytest.mark.parametrize("files, push_docs, pr_docs", [
-    (["docs/x.md"], True, True),
-    (["docs/x.md", "rust/producer-census.json"], False, True),
-    (["rust/producer-census.json"], False, False),
-    (["docs/x.md", "rust/producer-census.json", "rust/shim/src/main.rs"], False, False),
-    (["docs/x.md", "rust/contract-inventory.json"], False, False),
-    ([], False, False),
+@pytest.mark.parametrize("files, docs", [
+    (["docs/x.md"], True),
+    (["docs/x.md", "rust/shim/src/main.rs"], False),
+    (["docs/x.md", "rust/contract-inventory.json"], False),
+    ([], False),
 ])
-def test_only_prs_or_merge_groups_count_the_regenerated_census_as_docs(files, push_docs, pr_docs):
-    assert documentation_only(files) is push_docs
-    assert documentation_only(files, allow_generated_census=True) is pr_docs
+def test_only_a_nonempty_diff_of_documents_counts_as_docs(files, docs):
+    assert documentation_only(files) is docs
 
 
 def test_the_plan_pages_counted_as_docs_are_read_by_no_code():
@@ -452,7 +448,7 @@ def test_runtime_hook_trust_dependencies_select_doctor(path, doctor):
 
 
 @pytest.mark.parametrize("entry, user", [("hook_json.rs", "episode.rs"), ("lease", "board_audit"),
-                                         ("pairing", "pyjson.rs"), ("doorbell_files.rs", "doorbell_seen.rs")])
+                                         ("pairing", "console"), ("doorbell_files.rs", "doorbell_seen.rs")])
 def test_the_import_scan_sees_the_shared_helpers(entry, user):
     # The near misses the map leaves out: the scan must find their users.
     assert user in {entry_of(path) for path in users(entry)}

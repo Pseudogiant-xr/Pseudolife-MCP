@@ -36,8 +36,8 @@ claude mcp add --transport http --scope user pseudolife-memory http://127.0.0.1:
 ```
 
 Restart Claude Code (or `/reload-plugins`). If the daemon is running you'll
-see the memory briefing at the top of each session; if not, the session tells
-you how to start it.
+see the memory briefing at the top of each session; if not, the session says
+that the daemon did not answer.
 
 ## Codex compatibility
 
@@ -243,8 +243,9 @@ By hand:
 
 - **Memory SessionStart hook** — curls the daemon's `/api/hook/session-start`
   for concise memory guidance and a bounded briefing, and registers the
-  session's episode identity. On a resume or compaction it serves only the
-  episode-handle line and a pointer to the full briefing. Needs `bash` and
+  session's episode identity. On a resume or compaction it serves the
+  episode-handle line, a pointer to the full briefing and the session's own
+  handoff, and after a compaction your `hook-instructions.md` again. Needs `bash` and
   `curl`; on Windows that is Git for Windows, which Claude Code finds
   without PATH help (see [Windows](#windows)).
 - **Memory-policy SessionStart hook** — curls `/api/hook/memory-policy`,
