@@ -7,7 +7,7 @@ pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
-    CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards_address,
+    CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards, forwards_address,
     verify_installer_credential, wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
@@ -64,6 +64,11 @@ pub const fn SetupError(message: &'static str) -> SetupError {
     }
 }
 impl SetupError {
+    /// The request was answered, with a refusal.
+    pub(crate) fn is_rejection(&self) -> bool {
+        self.definite_rejection
+    }
+
     pub(crate) fn credential_check(&self) -> Option<CredentialCheckFailure> {
         self.credential_check
     }

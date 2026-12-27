@@ -19,16 +19,21 @@ pub fn effective_value(server: &Map<String, Value>, key: &str) -> Option<String>
     None
 }
 
-/// Whether the registration takes its address from the shell. Codex gives its
-/// server the entry's variables and those that `env_vars` forwards
-/// (`"NAME"` or `{ name = "NAME" }`), so an entry without an address that does
-/// not forward one is for the default address.
-pub(crate) fn forwards_address(server: &Map<String, Value>) -> bool {
-    let forwards = |item: &Value| item.get("name").unwrap_or(item) == URL_KEY;
+/// Whether Codex gives the server of this registration `key` from the shell.
+/// It gets the entry's variables and those that `env_vars` forwards, as
+/// `"NAME"` or `{ name = "NAME" }`.
+pub(crate) fn forwards(server: &Map<String, Value>, key: &str) -> bool {
+    let named = |item: &Value| item.get("name").unwrap_or(item) == key;
     server
         .get("env_vars")
         .and_then(Value::as_array)
-        .is_some_and(|vars| vars.iter().any(forwards))
+        .is_some_and(|vars| vars.iter().any(named))
+}
+
+/// Whether the registration takes its address from the shell. An entry without
+/// an address that does not is for the default address.
+pub(crate) fn forwards_address(server: &Map<String, Value>) -> bool {
+    forwards(server, URL_KEY)
 }
 
 pub fn daemon_url(server: &Map<String, Value>) -> Result<String, SetupError> {

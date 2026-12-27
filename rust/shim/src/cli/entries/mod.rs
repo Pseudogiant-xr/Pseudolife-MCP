@@ -23,6 +23,7 @@
 pub(in crate::cli) mod asking;
 pub(in crate::cli) mod borrowers;
 pub(in crate::cli) mod codex;
+pub(in crate::cli) mod codex_projects;
 pub(in crate::cli) mod folders;
 pub(in crate::cli) mod json;
 pub(in crate::cli) mod own_bank;

@@ -39,6 +39,7 @@ pub(in crate::cli) mod paths;
 mod procs;
 pub(in crate::cli) mod pyjson;
 mod schedule;
+pub(in crate::cli) mod starts;
 pub(super) mod terminal;
 mod url;
 mod user_env;
