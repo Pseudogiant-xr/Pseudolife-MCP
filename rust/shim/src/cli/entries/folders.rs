@@ -48,6 +48,19 @@ pub(in crate::cli) trait Bank {
     async fn principal(&self, pair: &TokenFor) -> Option<String>;
 }
 
+/// The address, the token file and the token that Claude Code's settings name,
+/// each `None` when they do not name it at all.
+pub(in crate::cli) type Named = [Option<String>; 3];
+
+/// Why Claude Code's settings keep the login they have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum HeldUp {
+    /// `who` takes it from there and could not go on without it.
+    By { who: String, way_out: String },
+    /// A file that could name somebody cannot be read, and why.
+    Unread(String),
+}
+
 /// What became of one entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
@@ -127,7 +140,7 @@ pub(in crate::cli) fn pair_again(app: App, url: &str) -> String {
     let url = format!("{quote}{url}{quote}");
     match app {
         App::Update => format!(
-            "Set it up again from a shell with PSEUDOLIFE_MCP_TOKEN_FILE=<private token file>: pseudolife-mcp update --schedule HH:MM --daemon-url {url}"
+            "Set it up again from a shell with PSEUDOLIFE_MCP_DAEMON_URL={url} and PSEUDOLIFE_MCP_TOKEN_FILE=<private token file>: pseudolife-mcp update --schedule HH:MM --daemon-url {url}"
         ),
         App::Antigravity => format!(
             "Set it up again for {url} with the numbered steps for Antigravity in {ANTIGRAVITY_GUIDE}"
@@ -162,6 +175,9 @@ pub(in crate::cli) struct Folders<'a, B> {
     /// entry needs to know.
     pub local: OnceCell<Local>,
     pub find: &'a dyn Fn() -> Local,
+    /// Who stands in the way when Claude Code's settings go from the first to
+    /// the second. It reads the disk at every call.
+    pub held_up: &'a dyn Fn(&Named, &Named) -> Option<HeldUp>,
     pub bank: &'a B,
     /// What the banks said in this run, so no token is offered twice.
     pub asked: RefCell<Vec<(TokenFor, Answer)>>,
@@ -295,6 +311,15 @@ impl<B: Bank> Folders<'_, B> {
         let whose = self.whose(&path);
         if entry.url == Setting::Unset && whose != Whose::Client {
             return Outcome::Quiet;
+        }
+        // Another entry can say which bank the token is for, so no other one
+        // is asked with it.
+        if entry.url == Setting::Unset {
+            match self.held(place, &entry, &url, &address) {
+                Some(HeldUp::By { .. }) => return Outcome::Quiet,
+                Some(HeldUp::Unread(why)) => return left(&unread(&why)),
+                None => {}
+            }
         }
         // Only a loopback address can be this computer's own bank, so no
         // other one asks Docker.
@@ -693,6 +718,21 @@ impl<B: Bank> Folders<'_, B> {
         }
     }
 
+    /// Who stands in the way when `place` gets a login in the folder of its
+    /// bank: only Claude Code's settings hand theirs on.
+    fn held(&self, place: &Place, entry: &Entry, url: &str, address: &Address) -> Option<HeldUp> {
+        if !is_settings(place) {
+            return None;
+        }
+        let before = entry.named();
+        let mut after = before.clone();
+        let file = format!("{}.token", app_name(place.app()));
+        let file = self.store.folder(address).join(file);
+        after[0] = Some(url.to_owned());
+        after[1] = Some(file.display().to_string());
+        (self.held_up)(&before, &after)
+    }
+
     /// Store the token, then change the entry. `None` when both are done.
     async fn put(&self, turn: &Turn<'_>, pair: &TokenFor, reason: Reason) -> Option<Outcome> {
         let failed = |why: String| {
@@ -701,6 +741,22 @@ impl<B: Bank> Folders<'_, B> {
                 turn.who
             )))
         };
+        match self.held(turn.place, turn.entry, turn.url, turn.address) {
+            // Both work with it as before.
+            Some(HeldUp::By { .. }) if turn.held().as_ref() == Some(pair) => {
+                return Some(Outcome::Quiet);
+            }
+            Some(HeldUp::By { who, way_out }) => {
+                return Some(Outcome::Left(format!(
+                    "{}: the login in its settings does not work at the bank at {}. It was not changed, because {who} uses the same token file. {way_out}. Then run the update again",
+                    turn.who, turn.address
+                )));
+            }
+            Some(HeldUp::Unread(why)) => {
+                return Some(Outcome::Left(format!("{}: {}", turn.who, unread(&why))));
+            }
+            None => {}
+        }
         let file = match self.store.put(turn.address, turn.app, pair.token(), reason) {
             Ok(file) => file,
             Err(error) => return failed(error.to_string()),
@@ -827,6 +883,18 @@ struct Turn<'a> {
     health: &'a Health,
     /// This computer's own bank answered.
     reached: bool,
+}
+
+impl Turn<'_> {
+    /// The login the entry has now.
+    fn held(&self) -> Option<TokenFor> {
+        bank_store::open(self.url, self.path).ok().flatten()
+    }
+}
+
+/// Why the settings stay when nobody can say who else uses them.
+fn unread(why: &str) -> String {
+    format!("the login in its settings stays where it is, because {why}")
 }
 
 /// The entry comes with a project's repository, not from this user.

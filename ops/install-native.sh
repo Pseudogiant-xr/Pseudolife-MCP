@@ -3527,6 +3527,8 @@ if { [ "${HOOK_CLAUDE:-}" = plugin ] || [ -n "${CLIENT_ONLY:-}" ]; } && [ -n "$C
                 step "Claude Code plugin hooks: PSEUDOLIFE_MCP_TOKEN_FILE set in ~/.claude/settings.json (env)."
             fi ;;
         *'"kept"'*|*'"unchanged"'*) ;;
+        # Another entry of Claude Code works with the login in the settings.
+        *'"held"'*) echo "WARNING: $(printf '%s' "$settings_output" | native_helper json-field recovery)." >&2 ;;
         *) CLIENT_HOOK_SETTINGS_WARNING="Hook credentials were not written. Set the daemon URL and token file in the env block of $claude_hook_settings as shown above."
            echo "WARNING: could not give the Claude Code hooks the token file ($settings_output). Set PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE and PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL in the env block of $claude_hook_settings." >&2 ;;
     esac

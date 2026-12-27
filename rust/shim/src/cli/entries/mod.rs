@@ -21,6 +21,7 @@
 //! places are written by `setup::codex` through Codex's own versioned
 //! interface; `codex` gives them the same two operations.
 pub(in crate::cli) mod asking;
+pub(in crate::cli) mod borrowers;
 pub(in crate::cli) mod codex;
 pub(in crate::cli) mod folders;
 pub(in crate::cli) mod json;
@@ -198,6 +199,20 @@ impl Entry {
             Whole::Connection(..) | Whole::Schedule(_) => None,
         }
         .filter(|token| !token.is_empty())
+    }
+
+    /// What the entry's variables name, for one that is Claude Code's settings.
+    pub(in crate::cli) fn named(&self) -> folders::Named {
+        let named = |setting: &Setting| match setting {
+            Setting::Unset => None,
+            Setting::Text(text) => Some(text.clone()),
+            Setting::Other => Some(String::new()),
+        };
+        let token = match &self.whole {
+            Whole::Json(entry) => json::token(entry),
+            Whole::Codex(_) | Whole::Connection(..) | Whole::Schedule(_) => None,
+        };
+        [named(&self.url), named(&self.file), token]
     }
 
     /// The pair, when the entry names both halves as text.

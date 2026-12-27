@@ -77,19 +77,20 @@ pub(in crate::cli) fn claude_settings_in(path: PathBuf) -> Place {
 
 /// The registrations of single projects in Claude Code's own file, `data`.
 pub(in crate::cli) fn claude_projects(path: &Path, data: &Dict) -> Vec<Place> {
-    let Some(projects) = pyjson::get(data, "projects").and_then(J::as_dict) else {
-        return Vec::new();
-    };
-    projects
-        .iter()
-        .map(|(folder, _)| Place {
-            app: App::ClaudeCode,
-            part: Part::Project(folder.clone()),
-            path: path.to_path_buf(),
-            way: way(&["projects", folder, "mcpServers", SERVER]),
-        })
+    projects_in(path, data)
         .filter(|place| place.names(data))
         .collect()
+}
+
+/// The place of our entry in every project of `data`, there or not.
+fn projects_in<'a>(path: &'a Path, data: &'a Dict) -> impl Iterator<Item = Place> + 'a {
+    let projects = pyjson::get(data, "projects").and_then(J::as_dict);
+    projects.into_iter().flatten().map(|(folder, _)| Place {
+        app: App::ClaudeCode,
+        part: Part::Project(folder.clone()),
+        path: path.to_path_buf(),
+        way: way(&["projects", folder, "mcpServers", SERVER]),
+    })
 }
 
 /// Claude Desktop's registration in each of its files, under its own name
@@ -126,7 +127,7 @@ pub(in crate::cli) fn antigravity() -> Result<Place, Refusal> {
 }
 
 /// The value at `way`, null included; `None` where the way ends early.
-fn at<'a>(data: &'a Dict, way: &[String]) -> Option<&'a J> {
+pub(super) fn at<'a>(data: &'a Dict, way: &[String]) -> Option<&'a J> {
     let (last, parents) = way.split_last()?;
     let node = parents
         .iter()
@@ -162,10 +163,17 @@ impl Place {
     /// The registrations of single projects in the same file, and those the
     /// projects share; none when it cannot be read, which [`Self::read`] says.
     pub(in crate::cli) fn projects(&self) -> Vec<Place> {
+        self.projects_where(|place, data| place.names(data))
+    }
+
+    /// [`Self::projects`], those of this file as `there` says.
+    pub(super) fn projects_where(&self, there: impl Fn(&Place, &Dict) -> bool) -> Vec<Place> {
         let Ok(Read::Ok(data)) = files::read_json(&self.path) else {
             return Vec::new();
         };
-        let mut found = claude_projects(&self.path, &data);
+        let mut found: Vec<_> = projects_in(&self.path, &data)
+            .filter(|place| there(place, &data))
+            .collect();
         let folders = pyjson::get(&data, "projects").and_then(J::as_dict);
         for (folder, _) in folders.into_iter().flatten() {
             let path = Path::new(folder).join(".mcp.json");

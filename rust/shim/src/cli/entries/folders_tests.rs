@@ -1,5 +1,6 @@
 //! One entry at a time against banks that write down every token they see.
 //! Each test has its home in a temporary folder of its own.
+use super::super::borrowers::among;
 use super::super::own_bank::{Local, OwnBank};
 use super::super::{FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use super::*;
@@ -149,13 +150,29 @@ impl Home {
             ambient: None,
             local: local.into(),
             find: &|| panic!("Docker was asked"),
+            held_up: &|_, _| None,
             bank: banks,
             asked: RefCell::default(),
             settled: RefCell::default(),
         }
     }
     fn run(&self, banks: &Banks, local: Local, places: &[Place]) -> Report {
-        block(self.folders(banks, local).run(places))
+        // Beside the places given, nobody works with the settings.
+        let blocks: Vec<json::Place> = places
+            .iter()
+            .filter_map(|place| match place {
+                Place::Json(json) if json.app == App::ClaudeCode && !is_settings(place) => {
+                    Some(json.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        let held_up = |before: &Named, after: &Named| among(&blocks, before, after);
+        let folders = Folders {
+            held_up: &held_up,
+            ..self.folders(banks, local)
+        };
+        block(folders.run(places))
     }
 }
 impl Drop for Home {
@@ -1372,14 +1389,19 @@ fn stopped_at(stop: u32) -> bool {
     true
 }
 
-#[test]
-fn a_run_that_is_stopped_after_any_write_leaves_every_app_working() {
+/// Every second row of the table, from `first`; the two halves are tests of
+/// their own, because all rows took 55 s on a busy Windows machine (27 December
+/// 2026) and a test has 120 s.
+fn every_second_stop(first: u32) {
     // Each row starts three processes in a home of its own.
-    const AT_ONCE: u32 = 8;
+    const AT_ONCE: usize = 8;
+    let mut writes = (first..).step_by(2);
     let mut stops = 0;
-    for first in (1..).step_by(AT_ONCE as usize) {
+    loop {
         let rows: Vec<bool> = std::thread::scope(|scope| {
-            let rows: Vec<_> = (first..first + AT_ONCE)
+            let rows: Vec<_> = writes
+                .by_ref()
+                .take(AT_ONCE)
                 .map(|stop| scope.spawn(move || stopped_at(stop)))
                 .collect();
             rows.into_iter().map(|row| row.join().unwrap()).collect()
@@ -1390,7 +1412,17 @@ fn a_run_that_is_stopped_after_any_write_leaves_every_app_working() {
         }
     }
     // Each app's token file, its folder's name and its entry.
-    assert!(stops > 40, "only {stops} writes were stopped");
+    assert!(stops > 20, "only {stops} writes were stopped");
+}
+
+#[test]
+fn a_run_that_is_stopped_after_any_write_leaves_every_app_working() {
+    every_second_stop(1);
+}
+
+#[test]
+fn a_run_that_is_stopped_after_any_other_write_leaves_every_app_working() {
+    every_second_stop(2);
 }
 
 // -- the scheduled update, stopped after every write ---------------------------
@@ -1585,5 +1617,182 @@ exit 0
         step(&home, "move", None);
         assert_eq!(std::fs::read_to_string(&loaded).unwrap(), before);
         assert_eq!(std::fs::read_to_string(&disk).unwrap(), mine);
+    }
+}
+
+/// What a Claude Code server gets whose entry has an address and no login of
+/// its own: Claude Code hands it the token file of its settings.
+fn borrowed(settings: &Place, server: &Place) -> Result<String, String> {
+    let (hooks, own) = (entry(settings), entry(server));
+    let url = own.url.text().unwrap().to_owned();
+    let provider = crate::credentials::CredentialProvider::from_lookup(&url, |key| {
+        (key == FILE_KEY).then(|| hooks.file.text().unwrap().into())
+    })
+    .unwrap();
+    match provider.address_refusal() {
+        Some(refusal) => Err(refusal.to_string()),
+        None => Ok(held(settings)),
+    }
+}
+
+/// Another entry of Claude Code has an address of its own and takes its login
+/// from the settings: the settings keep the file both work with. That is a
+/// state to stay in, so no run says anything about it.
+#[test]
+fn a_login_that_another_entry_takes_from_the_settings_stays() {
+    const LOCALHOST: &str = "http://localhost:8765";
+    const OPEN: &str = "https://open.example.com:8765";
+    let part = |part: &str| match part {
+        "registration" => json::Part::Registration,
+        "project" => json::Part::Project("/work".into()),
+        _ => json::Part::Shared("/work".into()),
+    };
+    for (what, settings, server, moves) in [
+        ("one bank, two addresses here", Some(OWN), LOCALHOST, false),
+        ("one bank, two names", Some(FAR), "https://bank:8765", false),
+        ("a bank that asks for no token", Some(OWN), OPEN, false),
+        ("settings without an address", None, FAR, false),
+        ("one address", Some(OWN), OWN, true),
+        (
+            "one address, two spellings",
+            Some(FAR),
+            "HTTPS://Bank.example.com:8765/",
+            true,
+        ),
+    ] {
+        for place in ["registration", "project", "shared"] {
+            let case = format!("{what}, {place}");
+            // This computer's own token is never one for the far bank.
+            let login = if settings == Some(OWN) {
+                "t-claude"
+            } else {
+                "t-far"
+            };
+            let home = Home::new();
+            let file = home.earlier("claude-code.token");
+            home.token(&file, login);
+            let hooks = home.place(App::ClaudeCode, json::Part::Settings);
+            let mut env = json!({FILE_KEY: file});
+            if let Some(url) = settings {
+                env[URL_KEY] = json!(url);
+            }
+            home.save(&hooks, env);
+            let entry_of = home.place(App::ClaudeCode, part(place));
+            home.save(&entry_of, json!({URL_KEY: server}));
+            let places = [entry_of, hooks];
+            let works_at = |url: &str| settings.map_or(url == FAR, |at| url == at);
+            let tokens = |url| if works_at(url) { login } else { "t-other" };
+            let banks = || {
+                Banks::default()
+                    .with(OWN, Some(PRINT), &[(tokens(OWN), Some("claude-code"))])
+                    .with(FAR, Some("ff"), &[(tokens(FAR), Some("claude-code"))])
+                    .with(OPEN, None, &[])
+            };
+            let before = std::fs::read(json_path(&places[1])).unwrap();
+            assert_eq!(borrowed(&places[1], &places[0]).unwrap(), login, "{case}");
+            for run in 1..=2 {
+                let banks = banks();
+                let report = home.run(&banks, own(), &places);
+                let now = borrowed(&places[1], &places[0]);
+                assert_eq!(now.as_deref(), Ok(login), "{case}, run {run}: {report:?}");
+                if moves {
+                    assert!(in_its_folder(&home, &places[1]), "{case}, run {run}");
+                    assert_eq!(report.is_empty(), run == 2, "{case}: {report:?}");
+                } else {
+                    assert!(report.is_empty(), "{case}, run {run}: {report:?}");
+                    assert_eq!(
+                        std::fs::read(json_path(&places[1])).unwrap(),
+                        before,
+                        "{case}"
+                    );
+                    // Without an address in the settings nobody is asked.
+                    assert!(
+                        settings.is_some() || banks.seen.borrow().is_empty(),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The settings' own bank ended that login. It still stays, because the other
+/// entry can work with it, and the line names both ways out.
+#[test]
+fn a_dead_login_that_another_entry_takes_is_named_with_the_way_out() {
+    const OPEN: &str = "https://open.example.com:8765";
+    let home = Home::new();
+    let file = home.earlier("claude-code.token");
+    home.token(&file, "t-ended");
+    let hooks = home.place(App::ClaudeCode, json::Part::Settings);
+    home.save(&hooks, json!({URL_KEY: OWN, FILE_KEY: file}));
+    let project = home.place(App::ClaudeCode, json::Part::Project("/work".into()));
+    home.save(&project, json!({URL_KEY: OPEN}));
+    let banks = Banks::default()
+        .with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))])
+        .with(OPEN, None, &[]);
+    let places = [project, hooks];
+    let report = home.run(&banks, own(), &places);
+    assert_eq!(borrowed(&places[1], &places[0]).as_deref(), Ok("t-ended"));
+    assert_eq!(report.left.len(), 1, "{report:?}");
+    for part in [
+        "Claude Code: the login in its settings does not work at the bank at",
+        "claude mcp remove pseudolife-memory --scope local",
+        "/work",
+        OPEN,
+        OWN,
+        FILE_KEY,
+    ] {
+        assert!(report.left[0].contains(part), "{part}: {report:?}");
+    }
+    assert!(
+        report.changed.is_empty() && report.later.is_empty(),
+        "{report:?}"
+    );
+    // The way out: the entry has a token file of its own, or none is needed
+    // any more. The next run then finishes by itself.
+    let own_file = home.0.join("mine/open.token");
+    home.token(&own_file, "t-any");
+    home.save(&places[0], json!({URL_KEY: OPEN, FILE_KEY: own_file}));
+    let report = home.run(&banks, own(), &places);
+    assert_eq!(report.changed.len(), 1, "{report:?}");
+    assert_eq!(held(&places[1]), "t-claude");
+}
+
+fn json_path(place: &Place) -> PathBuf {
+    let Place::Json(place) = place else { panic!() };
+    place.path.clone()
+}
+
+/// A file that could name somebody cannot be read. The settings stay, and the
+/// line names the file, else nobody learns why.
+#[test]
+fn settings_stay_while_a_file_that_could_name_somebody_cannot_be_read() {
+    let home = Home::new();
+    let file = home.earlier("claude-code.token");
+    home.token(&file, "t-claude");
+    let hooks = home.place(App::ClaudeCode, json::Part::Settings);
+    for url in [Some(OWN), None] {
+        let mut env = json!({FILE_KEY: file});
+        if let Some(url) = url {
+            env[URL_KEY] = json!(url);
+        }
+        home.save(&hooks, env);
+        let banks = Banks::default().with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))]);
+        let held_up =
+            |_: &Named, _: &Named| Some(HeldUp::Unread("/a/file cannot be read (why)".into()));
+        let folders = Folders {
+            held_up: &held_up,
+            ..home.folders(&banks, own())
+        };
+        let report = block(folders.run(std::slice::from_ref(&hooks)));
+        assert_eq!(
+            report.left,
+            [
+                "Claude Code: the login in its settings stays where it is, because /a/file cannot be read (why)"
+            ]
+        );
+        assert!(report.changed.is_empty(), "{report:?}");
+        assert_eq!(entry(&hooks).file.text(), file.to_str());
     }
 }

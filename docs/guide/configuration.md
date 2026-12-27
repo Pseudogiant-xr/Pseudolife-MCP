@@ -4933,6 +4933,11 @@ There is nothing to do, and each app that changed gets one line.
   bank and what to do: for example one whose token is written in its settings,
   or one whose address comes from a variable. When a bank does not answer,
   the next update tries again.
+- Claude Code hands the token file in its settings to every server it starts.
+  While another of its servers has an address of its own and no token file, the
+  login in the settings stays where it is and both keep working. To let it
+  move, give that server a `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or the same
+  address as the settings.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 
@@ -6545,7 +6550,10 @@ check registers a throwaway board address; for its notice, that principal
 must also be in `coordination.daemon_notice_principals` (`--schedule`
 prints one line saying so). The unit or task carries its own token file, so
 running `--schedule` with `PSEUDOLIFE_MCP_TOKEN_FILE` naming the dedicated
-principal's token (in that shell only) gives the run its own bearer. On
+principal's token (in that shell only) gives the run its own bearer. For a
+daemon at another address than `http://127.0.0.1:8765`, set
+`PSEUDOLIFE_MCP_DAEMON_URL` in that shell too: a token without an address
+beside it counts as one for the default address. On
 Windows the User-scope environment's `PSEUDOLIFE_MCP_TOKEN_FILE` (or
 `PSEUDOLIFE_MCP_TOKEN`) is taken when the shell sets neither, and a task that
 an earlier release registered keeps using it until an update writes the

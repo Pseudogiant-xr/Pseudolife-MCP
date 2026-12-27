@@ -6,6 +6,7 @@ tests/test_client_install_ux.py holds the guards that read the same text in
 the native installer as they did in the Python-client one.
 """
 
+import json
 import os
 import re
 import shlex
@@ -603,6 +604,52 @@ def test_claude_hook_credentials_failure_at_completion(tmp_path, shell, requeste
     )
     if not requested:
         assert proc.stderr.splitlines()[-2] == "Warnings"
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+def test_settings_that_another_server_works_with_stay_and_one_line_says_why(tmp_path, shell):
+    """The client left Claude Code's settings alone: its reason is printed,
+    and the install goes on and counts as complete."""
+    why = "Claude Code's hooks did not get their login, because fixture reason"
+    if shell == "powershell":
+        runner = _PowerShell(tmp_path)
+        path = "ops/install-native.ps1"
+        setup = (
+            "$clients = @('claude'); $requestedClients = $clients\n"
+            "$hookState = @{claude = 'hook'}; $instrState = @{}\n"
+            "$DaemonUrl = 'http://127.0.0.1:9'; $ClientOnly = $true; $TokenFile = 'fixture.token'\n"
+            f"$env:CLAUDE_CONFIG_DIR = '{_q(tmp_path / 'profile')}'\n"
+            "function Invoke-NativeHelper {\n"
+            "    if ($args[1] -ne 'claude-settings-env') { throw 'Unexpected helper' }\n"
+            "    $global:LASTEXITCODE = 0\n"
+            f"    '{_q(json.dumps({'status': 'held', 'backup': None, 'recovery': why}))}'\n"
+            "}\n"
+        )
+    else:
+        runner = _Shell(shell, tmp_path)
+        path = "ops/install-native.sh"
+        setup = (
+            "CLIENTS=claude REQUESTED_CLIENTS=claude HOOK_CLAUDE=hook\n"
+            "DAEMON_URL=http://127.0.0.1:9 CLIENT_ONLY=1 TOKEN_FILE=fixture.token\n"
+            f"CLAUDE_CONFIG_DIR='{runner.path(tmp_path / 'profile')}'\n"
+            "native_helper() {\n"
+            '    case "$1 $2" in\n'
+            """    'credentials claude-settings-env') echo '{"status": "held", "backup": null}' ;;\n"""
+            f"""    'json-field recovery') cat >/dev/null; printf '%s' "{why}" ;;\n"""
+            "    *) return 2 ;;\n"
+            "    esac\n"
+            "}\n"
+        )
+    source = _read(path)
+    proc = runner.run(
+        setup + "\n".join(_marker_block(source, "client registration state")) + "\n"
+        + "\n".join(_marker_block(source, "client token files")) + "\n"
+        + "\n".join(_marker_block(source, "client setup result")) + "\n"
+    )
+    said = " ".join((proc.stdout + proc.stderr).split())
+    assert proc.returncode == 0, said
+    assert said.count(f"{why}.") == 1, said
+    assert "incomplete" not in said and "Hook credentials were not written" not in said
 
 
 def test_install_sh_shim_failure_falls_back_instead_of_aborting() -> None:

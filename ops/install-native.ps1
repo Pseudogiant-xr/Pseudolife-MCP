@@ -3414,6 +3414,8 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
             }
         }
         { $_ -in "kept", "unchanged" } { }
+        # Another entry of Claude Code works with the login in the settings.
+        "held" { Write-Warning "$($settingsReport.recovery)." }
         default {
             $script:clientHookSettingsWarning = "Hook credentials were not written. Set the daemon URL and token file in the env block of $claudeHookSettings as shown above."
             Write-Warning "Could not give the Claude Code hooks the token file ($($settingsOutput -join ' ')). Set PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile and PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl in the env block of $claudeHookSettings."

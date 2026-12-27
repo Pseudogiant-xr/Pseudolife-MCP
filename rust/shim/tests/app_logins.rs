@@ -984,7 +984,14 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
         let output = home.client_with(
             &["update", "--schedule", "03:07", "--daemon-url", &far.url],
             "",
-            &[around, &[(FILE_KEY, update[FILE_KEY].as_str().unwrap())]].concat(),
+            &[
+                around,
+                &[
+                    (URL_KEY, &far.url),
+                    (FILE_KEY, update[FILE_KEY].as_str().unwrap()),
+                ],
+            ]
+            .concat(),
         );
         assert!(output.status.success(), "{output:?}");
         assert!(fs::read_to_string(&unit).unwrap().contains(&far.url));
@@ -1031,11 +1038,13 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
             // What a person answers at the terminal.
             words.push("--yes");
         }
-        let output = home.client_with(
-            &words,
-            "ABCD-EFGH-JKMN\n",
-            &[around, &[(FILE_KEY, fresh.to_str().unwrap())]].concat(),
-        );
+        // The shell that the line asks for.
+        let shell = [(FILE_KEY, fresh.to_str().unwrap())];
+        let address = line
+            .split_once("PSEUDOLIFE_MCP_DAEMON_URL=")
+            .map(|(_, rest)| (URL_KEY, rest.split(' ').next().unwrap()));
+        let shell: Vec<_> = shell.into_iter().chain(address).collect();
+        let output = home.client_with(&words, "ABCD-EFGH-JKMN\n", &[around, &shell].concat());
         let said = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
         if words[0] == "connect" {
             // Taken, and the code is spent for this app. The rest needs a
@@ -1073,4 +1082,83 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
         );
     }
     assert_eq!(ran, wanted, "{lines}");
+}
+
+/// Claude Code hands the token file of its settings to every server it starts.
+/// Another server with an address of its own works with it, so neither `update`
+/// nor an installer changes the settings until that server has a file of its
+/// own.
+#[test]
+fn a_login_that_another_server_takes_from_the_settings_stays() {
+    let own = bank(&[("l-claude", "claude-code")]);
+    let far = bank(&[("l-claude", "claude-code")]);
+    let home = Home::new();
+    home.docker(own.port);
+    let file = home.at(".pseudolife-mcp/claude-code.token");
+    home.token(&file, "l-claude");
+    let settings = home.at(".claude/settings.json");
+    let hooks = json!({URL_KEY: own.url, FILE_KEY: file});
+    let folder = home.at("work");
+    let (shared, claude) = (folder.join(".mcp.json"), home.at(".claude.json"));
+    let other = |env: Value| json!({"other-bank": server(env)});
+    let projects =
+        |servers: Value| json!({"projects": {folder.to_str().unwrap(): {"mcpServers": servers}}});
+    for (at, before, after) in [
+        (
+            &claude,
+            json!({"mcpServers": other(json!({URL_KEY: far.url}))}),
+            json!({"mcpServers": other(json!({URL_KEY: far.url, FILE_KEY: file}))}),
+        ),
+        (
+            &claude,
+            projects(other(json!({URL_KEY: far.url}))),
+            projects(other(json!({URL_KEY: far.url, FILE_KEY: file}))),
+        ),
+        (
+            &shared,
+            json!({"mcpServers": other(json!({URL_KEY: far.url}))}),
+            json!({"mcpServers": other(json!({URL_KEY: far.url, FILE_KEY: file}))}),
+        ),
+    ] {
+        home.json(&settings, json!({"env": hooks}));
+        home.json(&claude, projects(json!({})));
+        let _ = fs::remove_file(&shared);
+        home.json(at, before);
+        assert_eq!(home.settle(), [""; 0], "{at:?}");
+        assert_eq!(home.env(&settings, "/env"), hooks, "{at:?}");
+        // The installer's step, for settings that name another login.
+        let step = |more: &[&str]| -> Value {
+            let given = home.at("given.token");
+            home.token(&given, "l-claude");
+            let mut words = vec!["installer", "credentials", "claude-settings-env"];
+            words.extend(["--settings", settings.to_str().unwrap()]);
+            words.extend(["--token-file", given.to_str().unwrap()]);
+            words.extend(["--daemon-url", &own.url]);
+            let output = home.client(&[&words[..], more].concat(), "");
+            assert!(output.status.success(), "{output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let report = step(&["--replace"]);
+        assert_eq!(report["status"], "held", "{at:?}: {report}");
+        let said = report["recovery"].as_str().unwrap();
+        assert!(
+            said.contains("\"other-bank\"") && said.contains(FILE_KEY),
+            "{said}"
+        );
+        assert_eq!(home.env(&settings, "/env"), hooks, "{at:?}");
+        home.json(&settings, json!({"env": {}}));
+        assert_eq!(step(&[])["status"], "held", "{at:?}");
+        assert_eq!(home.env(&settings, "/env"), json!({}), "{at:?}");
+
+        // With a file of its own there, everything goes on by itself.
+        home.json(at, after);
+        assert_eq!(step(&[])["status"], "updated", "{at:?}");
+        home.json(&settings, json!({"env": hooks}));
+        assert_eq!(home.settle().len(), 1, "{at:?}");
+        assert_ne!(
+            home.env(&settings, "/env")[FILE_KEY],
+            hooks[FILE_KEY],
+            "{at:?}"
+        );
+    }
 }

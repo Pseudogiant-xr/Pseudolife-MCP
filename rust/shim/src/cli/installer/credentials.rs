@@ -22,7 +22,7 @@ use crate::bank_address::Address;
 use crate::bank_store::{self, App, BankStore, OpenError, Reason, TokenFor};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
-use crate::cli::entries::folders::Standing;
+use crate::cli::entries::folders::{HeldUp, Named, Standing};
 use crate::cli::entries::json as entries;
 pub(in crate::cli) use crate::cli::entries::own_bank::parse_token_map;
 use crate::cli::entries::own_bank::token_for;
@@ -178,6 +178,7 @@ pub(super) fn run(args: &[String]) -> u8 {
                 options.need("token-file")?,
                 options.need("daemon-url")?,
                 options.replace,
+                &crate::cli::update::settings_held_up,
             ),
             "check-token-file" => check_token_file(Path::new(options.need("path")?)),
             "write-token-file" => {
@@ -529,11 +530,26 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
     Ok(json!({"status": "updated", "backup": backup}))
 }
 
+/// What the installers print when Claude Code's settings stay as they are for
+/// the sake of another entry.
+fn held_settings(held: HeldUp) -> Value {
+    let (why, way_out) = match held {
+        HeldUp::By { who, way_out } => (format!("{who} takes a part of its login there"), way_out),
+        HeldUp::Unread(why) => (why, "Solve that".into()),
+    };
+    json!({"status": "held", "backup": null, "recovery": format!(
+        "Claude Code's hooks did not get their login, because it would go into its settings, and {why}. {way_out}. Then run the installer again"
+    )})
+}
+
+/// `held_up` tells who else works with the login in the settings
+/// ([`crate::cli::update::settings_held_up`]).
 fn claude_settings_env(
     settings: &Path,
     token_path: &str,
     daemon_url: &str,
     replace: bool,
+    held_up: &dyn Fn(&Named, &Named) -> Option<HeldUp>,
 ) -> Value {
     if !replace && (env(TOKEN_KEY).is_some() || env(TOKEN_FILE_KEY).is_some()) {
         return json!({"status": "kept", "backup": null});
@@ -551,6 +567,12 @@ fn claude_settings_env(
     let existed = std::fs::symlink_metadata(settings).is_ok();
     let way = entries::claude_settings_in(settings.to_path_buf()).env_way();
     let mut saved = None;
+    let named = |env: &Dict| {
+        [DAEMON_URL_KEY, TOKEN_FILE_KEY, TOKEN_KEY].map(|key| {
+            pyjson::get(env, key).map(|value| value.as_str().unwrap_or_default().to_owned())
+        })
+    };
+    let before = named(&env_block);
     if replace {
         let wanted = [(TOKEN_FILE_KEY, token_path), (DAEMON_URL_KEY, daemon_url)];
         let mut changed: Vec<&str> = wanted
@@ -564,6 +586,9 @@ fn claude_settings_env(
         }
         for (key, value) in wanted {
             pyjson::set(&mut env_block, key, J::Str(value.to_owned()));
+        }
+        if let Some(held) = held_up(&before, &named(&env_block)) {
+            return held_settings(held);
         }
         if let Err(error) =
             entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
@@ -590,6 +615,9 @@ fn claude_settings_env(
             DAEMON_URL_KEY,
             J::Str(daemon_url.to_owned()),
         );
+    }
+    if let Some(held) = held_up(&before, &named(&env_block)) {
+        return held_settings(held);
     }
     if let Err(error) = entries::save_env(settings, &mut data, &way, env_block, existed, &mut saved)
     {

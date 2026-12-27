@@ -5,7 +5,8 @@
 use super::super::{DAEMON_CONTAINER, DAEMON_SERVICE, Update, engine};
 use crate::bank_store::{App, BankStore, TokenFor};
 use crate::cli::entries::asking::Http;
-use crate::cli::entries::folders::{Bank, Folders, Report, Standing};
+use crate::cli::entries::borrowers;
+use crate::cli::entries::folders::{Bank, Folders, HeldUp, Named, Report, Standing};
 use crate::cli::entries::own_bank::{Docker, Local};
 use crate::cli::entries::{self, URL_KEY};
 use serde_json::{Value, json};
@@ -73,11 +74,18 @@ fn folders<'a>(store: BankStore, find: &'a dyn Fn() -> Local) -> Folders<'a, Htt
         ambient: std::env::var(URL_KEY).ok().filter(|url| !url.is_empty()),
         local: Default::default(),
         find,
+        held_up: &settings_held_up,
         bank: &Http,
         asked: Default::default(),
         settled: Default::default(),
         store,
     }
+}
+
+/// Who stands in the way when Claude Code's settings go from `before` to
+/// `after`: address, token file and token, as their `env` names them.
+pub(in crate::cli) fn settings_held_up(before: &Named, after: &Named) -> Option<HeldUp> {
+    borrowers::held_up(before, after)
 }
 
 /// The Docker command line as the installers call it.

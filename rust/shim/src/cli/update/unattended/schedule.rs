@@ -174,7 +174,7 @@ fn credential(url: &str, file: Option<String>, token: Option<String>) -> bool {
 }
 
 fn no_bearer(update: &mut Update, windows: bool) -> Result<()> {
-    let text = no_bearer_text(windows);
+    let text = no_bearer_text(&update.o.daemon_url, windows);
     if update.o.allow_no_bearer {
         update.warn(format!("{text}. Installed anyway (--allow-no-bearer)"));
         Ok(())
@@ -194,11 +194,16 @@ fn exec_line(argv: &[String]) -> Result<String> {
         .join(" "))
 }
 
-fn no_bearer_text(windows: bool) -> String {
+fn no_bearer_text(url: &str, windows: bool) -> String {
+    // Both, because a token file alone is for the default address.
     let fix = if windows {
-        "Run --schedule again after $env:PSEUDOLIFE_MCP_TOKEN_FILE='<private token file>'"
+        format!(
+            "Run --schedule again after $env:PSEUDOLIFE_MCP_DAEMON_URL='{url}'; $env:PSEUDOLIFE_MCP_TOKEN_FILE='<private token file>'"
+        )
     } else {
-        "Run --schedule again from a shell with PSEUDOLIFE_MCP_TOKEN_FILE=<private token file>"
+        format!(
+            "Run --schedule again from a shell with PSEUDOLIFE_MCP_DAEMON_URL={url} and PSEUDOLIFE_MCP_TOKEN_FILE=<private token file>"
+        )
     };
     format!(
         "no bearer resolves for the scheduled run{}: the scheduled run cannot read the board, so it would hold off every day (exit 4, which the scheduler counts as success) and never apply a release. {fix}",
@@ -226,7 +231,8 @@ fn token_source() -> (Option<String>, Option<String>) {
 
 /// The bank that the token [`token_source`] finds belongs to, for a message,
 /// when that is not `url`: a token and an address in one environment are one
-/// pair. A file that names its own address settles it by itself
+/// pair, and a token without an address is for the default one, as everywhere
+/// in this client. A file that names its own address settles it by itself
 /// ([`credential`]). `connect` does not ask this: it writes the schedule while
 /// the environment still names the bank from before.
 fn token_for_another(
@@ -249,7 +255,8 @@ fn token_for_another(
     if file.is_some_and(own) {
         return None;
     }
-    let named = read(from, "PSEUDOLIFE_MCP_DAEMON_URL")?;
+    let named = read(from, "PSEUDOLIFE_MCP_DAEMON_URL")
+        .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.to_owned());
     if named == url {
         return None;
     }
@@ -699,7 +706,7 @@ pub(crate) fn schedule(update: &mut Update, when: &str) -> Result<()> {
     {
         let url = &update.o.daemon_url;
         return Err(UpdateError::usage(format!(
-            "the token in this environment belongs to {named} (PSEUDOLIFE_MCP_DAEMON_URL), and this schedule is for {url}. Nothing was installed. If that token is for {url} as well, run it again with PSEUDOLIFE_MCP_DAEMON_URL={url}"
+            "the token in this environment goes with {named} (PSEUDOLIFE_MCP_DAEMON_URL, or the default without it), and this schedule is for {url}. Nothing was installed. If that token is for {url}, run it again with PSEUDOLIFE_MCP_DAEMON_URL={url} beside it"
         )));
     }
     schedule_named(update, when, &NAMES)
@@ -1096,14 +1103,17 @@ Connection: close
                 &[],
                 Some("http://localhost:8765"),
             ),
-            // No address, or an empty one: the token is for any.
+            // No address, or an empty one: the token is for the default one,
+            // as everywhere in this client.
             (
                 THERE,
                 &[(TOKEN_KEY, "t")],
-                &[(URL_KEY, HERE), (TOKEN_KEY, "u")],
-                None,
+                &[(URL_KEY, THERE), (TOKEN_KEY, "u")],
+                Some(HERE),
             ),
-            (THERE, &[(URL_KEY, ""), (FILE_KEY, "/x")], &[], None),
+            (THERE, &[(URL_KEY, ""), (FILE_KEY, "/x")], &[], Some(HERE)),
+            (HERE, &[(FILE_KEY, "/x")], &[], None),
+            (THERE, &[], &[(FILE_KEY, "/x")], Some(HERE)),
             // Another bank's.
             (THERE, &[(URL_KEY, HERE), (TOKEN_KEY, "t")], &[], Some(HERE)),
             (

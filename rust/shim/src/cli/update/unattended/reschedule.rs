@@ -1575,7 +1575,7 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
     };
     command(url).map_err(|error| refuse(error.message))?;
     if !client && !daemon_bearer_resolves(url) {
-        return Err(refuse(no_bearer_text(cfg!(windows))));
+        return Err(refuse(no_bearer_text(url, cfg!(windows))));
     }
     Ok(())
 }
