@@ -219,6 +219,21 @@ def test_every_rust_file_a_glob_matches_is_compiled_only_for_tests():
         "declare each with #[cfg(test)] or rename it: " + repr(wrong))
 
 
+# rust/extractor_harness/fixtures/build.rs hands these two to rustc itself.
+BUILD_SCRIPT_SOURCES = {"rust/extractor_harness/launcher.rs", "rust/extractor_harness/stub.rs"}
+
+
+def test_every_rust_file_is_compiled_by_some_crate():
+    # The compiler says nothing of a file whose `mod` line was forgotten, and
+    # no list of the built programs' tests can name the tests in it.
+    unreached = {p for p in _tracked() if p.endswith(".rs")} - set(_rust_reach())
+    lost = sorted(unreached - BUILD_SCRIPT_SOURCES)
+    assert not lost, (f"no crate compiles {lost}, so no test in them ever runs: add the `mod` "
+                      "line of each to its parent module, or delete the file")
+    stale = sorted(BUILD_SCRIPT_SOURCES - unreached)
+    assert not stale, f"gone, or compiled by a crate now: drop {stale} from BUILD_SCRIPT_SOURCES"
+
+
 def test_every_module_declaration_resolves_to_a_tracked_file():
     # A declaration the resolver cannot place would drop an edge silently,
     # and the guard above would pass on a file it never saw compiled.
