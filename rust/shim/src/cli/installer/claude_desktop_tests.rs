@@ -336,6 +336,28 @@ fn an_entry_with_a_login_for_another_bank_keeps_both() {
     }
 }
 
+/// What stands where the address belongs can be a secret, so no line shows it.
+#[test]
+fn an_address_that_cannot_be_read_is_not_shown() {
+    let env = json!({URL: TOKEN, LITERAL: OTHER});
+    let dir = Dir::new();
+    dir.seed(json!({"mcpServers": {SERVER: {"command": "/old", "env": env}}}));
+    let file = dir.token_file().to_string_lossy().into_owned();
+    for (args, code) in [
+        (&["--daemon-url", HERE][..], EXIT_OK),
+        (
+            &["--token-file", file.as_str(), "--daemon-url", HERE],
+            EXIT_REFUSED,
+        ),
+    ] {
+        let outcome = Run::new().go(&dir, args);
+        let text = text(&outcome);
+        assert_eq!(outcome.code, code, "{text}");
+        assert!(text.contains("an address that cannot be read"), "{text}");
+        assert!(!text.contains(TOKEN) && !text.contains(OTHER), "{text}");
+    }
+}
+
 /// A run that names a token file which is not there yet has no login for the
 /// new address, and the one in the entry is not one.
 #[test]

@@ -732,9 +732,10 @@ first, and if one write fails the files already written are restored.
   - **What stays manual:** a schedule `connect` cannot re-create exactly as
     written, or the daemon's schedule after the daemon moved to another
     machine, is a `manual` row naming the command to run. So is:
-    - a scheduled task with a setting `--schedule` would drop (an end
-      date, a repetition, a delay, highest privileges), or with a second
-      action;
+    - a scheduled task with something `--schedule` would drop (an end date, a
+      repetition, a delay, highest privileges, a description, a folder to
+      start in, or a changed setting such as running on battery), or with a
+      second action;
     - a systemd schedule with a drop-in that sets anything not known to be
       harmless (its command, environment, timer, a `[Unit]` dependency);
     - a systemd schedule with dependency links (`.wants/`, `.requires/`,
@@ -755,8 +756,6 @@ first, and if one write fails the files already written are restored.
       timestamp. `connect` reads the files.
     - Another timer that also starts the update service runs it at other
       times; those runs use the new daemon too.
-    - A scheduled task's settings (power and idle conditions, wake) and its
-      other fields are not compared; re-creating a task resets them.
 - **Afterwards:** restart the sessions the report lists (and fully quit and
   relaunch Claude Desktop when its entry changed). Each session gets a new
   board address on the new URL.

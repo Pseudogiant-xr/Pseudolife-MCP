@@ -76,6 +76,28 @@ fn other_spelling<'a>(names: impl IntoIterator<Item = &'a str>, windows: bool) -
         })
 }
 
+/// What an environment names for `key`, in every spelling that is the same
+/// variable. Two that differ cannot be told apart, so they are no text.
+fn spelled<'a, V: 'a>(
+    env: impl IntoIterator<Item = (&'a str, &'a V)>,
+    key: &str,
+    windows: bool,
+    setting: impl Fn(&V) -> Setting,
+) -> Setting {
+    let mut found = Setting::Unset;
+    for (name, value) in env {
+        if name == key || (windows && name.eq_ignore_ascii_case(key)) {
+            let value = setting(value);
+            found = match found {
+                Setting::Unset => value,
+                same if same == value => same,
+                _ => Setting::Other,
+            };
+        }
+    }
+    found
+}
+
 /// A text as a message or a failed test may show it: a path as it is, of an
 /// address the scheme and the host, and nothing of any other text, because a
 /// person can have put a token into it.
@@ -167,6 +189,8 @@ enum Whole {
     /// Codex's saved connection, which holds nothing else.
     Connection(String, String),
     Schedule(schedule::Seen),
+    /// The task of Windows, which is only looked at.
+    Task(crate::cli::update::schedules::Task),
 }
 
 /// An entry can hold a token, and a message or a failed test prints it.
@@ -224,6 +248,7 @@ impl Entry {
         match &self.whole {
             Whole::Json(entry) => json::token(entry),
             Whole::Codex(server) => codex::token(server),
+            Whole::Task(task) => task.token.clone(),
             Whole::Connection(..) | Whole::Schedule(_) => None,
         }
         .filter(|token| !token.is_empty())
@@ -238,7 +263,7 @@ impl Entry {
         };
         let token = match &self.whole {
             Whole::Json(entry) => json::token(entry),
-            Whole::Codex(_) | Whole::Connection(..) | Whole::Schedule(_) => None,
+            _ => None,
         };
         [named(&self.url), named(&self.file), token]
     }

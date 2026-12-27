@@ -69,11 +69,19 @@ fn borrows(entry: &Entry, file: Option<&str>, settings: Option<&Address>) -> Opt
         Setting::Text(own) => names(own, FILE_KEY),
         Setting::Other => false,
     };
-    let Setting::Text(url) = &entry.url else {
-        // Without an address it follows the settings as a whole.
+    // One of another form can still name its address: `Other` keeps it.
+    if !matches!(entry.kind, Kind::Program | Kind::Other) || !takes_the_file {
         return None;
+    }
+    let url = match &entry.url {
+        Setting::Text(url) => url,
+        Setting::Other if entry.kind == Kind::Other => {
+            return Some("an address that cannot be told".into());
+        }
+        // Without an address it follows the settings as a whole.
+        Setting::Unset | Setting::Other => return None,
     };
-    if entry.kind != Kind::Program || !takes_the_file || names(url, URL_KEY) {
+    if names(url, URL_KEY) {
         return None;
     }
     if url.contains('$') {
@@ -271,6 +279,43 @@ mod tests {
             assert_eq!(found.is_some(), wanted, "{what}: {found:?}");
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Windows takes our variables in every spelling, so such a server works
+    /// with the settings' login as well.
+    #[test]
+    fn a_server_with_another_spelling_of_the_address_stands_in_the_way() {
+        let place = json::claude_registration_in("claude.json".into());
+        let (url, file) = (URL_KEY.to_lowercase(), FILE_KEY.to_lowercase());
+        let here = Address::parse(HERE).unwrap();
+        let borrowed = |env: Value, windows: bool| {
+            let server = json!({"command": "x", "env": env}).to_string();
+            let server = crate::cli::connect::pyjson::loads(&server)
+                .unwrap()
+                .unwrap();
+            borrows(
+                &place.entry_on(&server, windows),
+                Some("/loose"),
+                Some(&here),
+            )
+        };
+        let there = Some("https://bank.example.com:443");
+        for (env, who) in [
+            (json!({&url: THERE}), there),
+            (json!({&url: THERE, URL_KEY: THERE}), there),
+            (
+                json!({&url: THERE, URL_KEY: HERE}),
+                Some("an address that cannot be told"),
+            ),
+            (json!({&url: HERE}), None),
+            (json!({&url: THERE, &file: "/its.token"}), None),
+            (json!({&file: "/its.token", URL_KEY: THERE}), None),
+            (json!({"path": THERE}), None),
+        ] {
+            assert_eq!(borrowed(env.clone(), true).as_deref(), who, "{env}");
+        }
+        // Elsewhere it is another variable, so the address is the settings'.
+        assert_eq!(borrowed(json!({&url: THERE}), false), None);
     }
 
     /// Every block of the user's file and of the listed projects is looked at,

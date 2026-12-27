@@ -4,56 +4,91 @@
 //! changed keeps what it has. Nothing here fails an update.
 use super::super::{DAEMON_CONTAINER, DAEMON_SERVICE, Update, engine};
 use crate::bank_store::{App, BankStore, TokenFor};
+use crate::cli::connect::starts::Starts;
 use crate::cli::entries;
 use crate::cli::entries::asking::Http;
 use crate::cli::entries::borrowers;
-use crate::cli::entries::folders::{Bank, Folders, HeldUp, Named, Report, Standing};
+use crate::cli::entries::folders::{Asked, Bank, Folders, HeldUp, Named, Report, Standing};
 use crate::cli::entries::own_bank::{Docker, Local};
 use serde_json::{Value, json};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-impl Docker for Update {
-    fn installed(&self) -> bool {
-        self.docker != "docker" || crate::cli::program_lookup::find_program_path("docker").is_some()
-    }
-    fn call(&self, arguments: &[&str]) -> (i32, String) {
-        let (code, out) = self.docker_call(arguments);
-        if code == 0 || !out.trim().is_empty() {
-            return (code, out);
-        }
-        // For a container it does not know, Docker prints an empty line and
-        // puts the reason on stderr.
-        let arguments: Vec<String> = arguments.iter().map(|word| word.to_string()).collect();
-        self.command_stderr(&arguments, None, 60)
-    }
+/// The longest that the step may take, for a folder on a drive that does not
+/// answer: reading it has no limit of its own. Not measured. The step's own
+/// waits are about two minutes for Docker, at most five for Codex and its
+/// projects, and ten seconds for each entry whose bank is silent.
+const LONGEST: Duration = Duration::from_secs(600);
+
+/// What `work` gives, unless it takes longer than `limit`. Then it is left
+/// behind and ends with this process: every write in it can stop anywhere.
+fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RecvTimeoutError> {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    result.recv_timeout(limit)
 }
 
 /// Look at every place on this computer, with `docker` to tell this
 /// computer's own bank.
-pub(in crate::cli) fn settle(docker: &impl Docker, container: &str) -> Report {
-    let (places, unknown) = entries::places(docker.installed());
-    let mut report = match BankStore::for_user() {
-        Err(error) => Report {
-            left: vec![format!(
-                "the folder for the apps' logins cannot be used: {error}"
-            )],
-            ..Report::default()
-        },
-        Ok(store) => {
-            let find = || Local::find(docker, container, std::thread::sleep);
-            let folders = folders(store, &find);
-            match runtime() {
-                Ok(runtime) => runtime.block_on(folders.run(&places)),
-                Err(error) => Report {
-                    later: vec![format!(
-                        "the apps' logins were not looked at ({error}). The next update tries again"
-                    )],
-                    ..Report::default()
-                },
-            }
+fn settle(docker: Cli, container: String) -> Report {
+    reported(LONGEST, move |report| look(&docker, &container, report))
+}
+
+/// What `work` reported, to the end or until `limit`.
+fn reported(limit: Duration, work: impl FnOnce(&Mutex<Report>) + Send + 'static) -> Report {
+    let said = Arc::new(Mutex::new(Report::default()));
+    let report = Arc::clone(&said);
+    let ended = within(limit, move || work(&report));
+    let mut said = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let why = match ended {
+        Ok(()) => return said,
+        Err(RecvTimeoutError::Timeout) => {
+            "it took more than ten minutes. A network drive or a bank may not answer"
         }
+        Err(RecvTimeoutError::Disconnected) => "this client stopped at a fault of its own",
     };
-    report.left.extend(unknown);
-    report
+    said.later.push(format!(
+        "not every app's login was looked at, because {why}. The next update tries again"
+    ));
+    said
+}
+
+fn look(docker: &Cli, container: &str, report: &Mutex<Report>) {
+    let (places, unknown) = entries::places(docker.installed());
+    let (mut left, mut later) = (unknown, None);
+    match (BankStore::for_user(), runtime()) {
+        (Err(error), _) => left.insert(
+            0,
+            format!("the folder for the apps' logins cannot be used: {error}"),
+        ),
+        (_, Err(error)) => {
+            later = Some(format!(
+                "the apps' logins were not looked at ({error}). The next update tries again"
+            ));
+        }
+        (Ok(store), Ok(runtime)) => {
+            let find = || Local::find(docker, container, std::thread::sleep);
+            let starts = Rc::new(Starts::default());
+            let codex = |home: &Path, everywhere| -> Asked {
+                Box::pin(entries::codex::ask(
+                    home.to_owned(),
+                    everywhere,
+                    Rc::clone(&starts),
+                ))
+            };
+            let folders = folders(store, &find, &codex);
+            runtime.block_on(folders.run(&places, report));
+        }
+    }
+    let mut report = report.lock().unwrap_or_else(PoisonError::into_inner);
+    report.left.extend(left);
+    report.later.extend(later);
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -62,19 +97,23 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
-fn folders<'a>(store: BankStore, find: &'a dyn Fn() -> Local) -> Folders<'a, Http> {
+fn folders<'a>(
+    store: BankStore,
+    find: &'a dyn Fn() -> Local,
+    codex_says: &'a dyn Fn(&Path, bool) -> Asked,
+) -> Folders<'a, Http> {
     let codex = crate::setup::codex::token_copy_path(
         &crate::setup::codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref())
             .unwrap_or_default(),
     );
     Folders {
-        earlier: crate::credentials::expand_user(std::path::Path::new("~/.pseudolife-mcp"))
+        earlier: crate::credentials::expand_user(Path::new("~/.pseudolife-mcp"))
             .unwrap_or_default(),
         codex: codex.parent().unwrap_or(&codex).to_owned(),
         local: Default::default(),
         find,
         held_up: &settings_held_up,
-        codex_says: &|home, everywhere| Box::pin(entries::codex::ask(home.to_owned(), everywhere)),
+        codex_says,
         bank: &Http,
         asked: Default::default(),
         settled: Default::default(),
@@ -88,7 +127,7 @@ pub(in crate::cli) fn settings_held_up(before: &Named, after: &Named) -> Option<
     borrowers::held_up(before, after)
 }
 
-/// The Docker command line as the installers call it.
+/// The Docker command line.
 struct Cli(String);
 
 impl Docker for Cli {
@@ -103,6 +142,8 @@ impl Docker for Cli {
         if code == 0 || !out.trim().is_empty() {
             return (code, out);
         }
+        // For a container it does not know, Docker prints an empty line and
+        // puts the reason on stderr.
         run_cli_stderr_tail(&argv, None, 60)
     }
 }
@@ -139,25 +180,27 @@ pub(in crate::cli) fn own_address(url: &str) -> Result<(), String> {
 
 /// What an installer does with `pair`, the login that `app` has in `file`, in
 /// the folder of this computer's own bank. Nothing known against it keeps it.
-pub(in crate::cli) fn standing(app: App, file: &std::path::Path, pair: &TokenFor) -> Standing {
-    let ask = || {
+pub(in crate::cli) fn standing(app: App, file: &Path, pair: &TokenFor) -> Standing {
+    let (file, pair) = (file.to_owned(), pair.clone());
+    let ask = move || {
         let (Ok(store), Ok(runtime)) = (BankStore::for_user(), runtime()) else {
             return Standing::Keep;
         };
         let docker = docker();
         let (places, _) = entries::places(docker.installed());
         let find = || Local::find(&docker, DAEMON_CONTAINER, std::thread::sleep);
-        runtime.block_on(folders(store, &find).standing(app, file, pair, &places))
+        let folders = folders(store, &find, &|_, _| unreachable!("no entry changes here"));
+        runtime.block_on(folders.standing(app, &file, &pair, &places))
     };
-    // On a thread of its own: a caller can be inside a runtime already, and
-    // tokio panics when one starts in another.
-    std::thread::scope(|scope| scope.spawn(ask).join().unwrap_or(Standing::Keep))
+    // Its thread is needed as well: a caller can be inside a runtime already,
+    // and tokio panics when one starts in another.
+    within(LONGEST, ask).unwrap_or(Standing::Keep)
 }
 
 /// `installer app-logins`: the same step at the end of an installer run, one
 /// line for each app and bank. Exit 0 always: no app is worse off after it.
 pub(in crate::cli) fn installer_step() -> u8 {
-    for line in settle(&docker(), DAEMON_CONTAINER).lines() {
+    for line in settle(docker(), DAEMON_CONTAINER.to_owned()).lines() {
         println!("{line}");
     }
     0
@@ -176,7 +219,7 @@ impl Update {
                 .unwrap_or_else(|_| DAEMON_CONTAINER.to_owned()),
             None => DAEMON_CONTAINER.to_owned(),
         };
-        let report = settle(&*self, &container);
+        let report = settle(Cli(self.docker.clone()), container);
         if report.is_empty() {
             return None;
         }
@@ -192,5 +235,39 @@ impl Update {
             json!({"state": state, "changed": report.changed, "left": report.left,
                     "later": report.later}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step that never ends is left behind, and what it did is still said.
+    #[test]
+    fn a_step_that_does_not_end_is_left_and_said() {
+        let changed = |report: &Mutex<Report>| {
+            let mut report = report.lock().unwrap();
+            report.changed.push("Codex: done".into());
+        };
+        let report = reported(Duration::from_secs(60), changed);
+        assert_eq!(report.lines().count(), 1);
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let report = reported(Duration::from_secs(2), move |report| {
+            changed(report);
+            let _ = held.recv();
+        });
+        drop(hold);
+        assert_eq!(report.changed, ["Codex: done"]);
+        let [line] = &report.later[..] else {
+            panic!("{report:?}")
+        };
+        assert!(line.contains("more than ten minutes"), "{line}");
+        // One that fails is over at once.
+        let report = reported(Duration::from_secs(60), move |report| {
+            changed(report);
+            panic!("a fault");
+        });
+        assert_eq!(report.changed, ["Codex: done"]);
+        assert!(report.later[0].contains("a fault of its own"), "{report:?}");
     }
 }

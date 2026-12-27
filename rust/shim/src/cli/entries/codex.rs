@@ -19,6 +19,7 @@ use crate::setup::codex::{self, Rpc, SetupError};
 use crate::setup::files;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// A private scratch directory used as the app-server's working directory,
 /// so no project configuration layer applies. Removed on drop.
@@ -62,6 +63,10 @@ fn registration(home: &Path) -> Result<Found, String> {
 }
 
 fn entry(server: &Value) -> Entry {
+    entry_on(server, cfg!(windows))
+}
+
+fn entry_on(server: &Value, windows: bool) -> Entry {
     let setting = |value: Option<&Value>| match value {
         None => Setting::Unset,
         Some(Value::String(text)) => Setting::Text(text.clone()),
@@ -81,7 +86,10 @@ fn entry(server: &Value) -> Entry {
             Some(Value::Object(env)) => env,
             Some(_) => return found,
         };
-        if super::other_spelling(env.keys().map(String::as_str), cfg!(windows)) {
+        if super::other_spelling(env.keys().map(String::as_str), windows) {
+            // It is not changed, but who else has its login still counts.
+            let env = env.iter().map(|(name, value)| (name.as_str(), value));
+            found.file = super::spelled(env, FILE_KEY, windows, |value| setting(Some(value)));
             return found;
         }
         found.kind = Kind::Program;
@@ -135,6 +143,10 @@ async fn open(home: &Path) -> Result<(codex::Client, Neutral), String> {
     open.await.map_err(|error| error.to_string())
 }
 
+/// Why Codex's registration stays.
+const ANOTHER_LAYER: &str =
+    "another configuration of Codex than your config.toml sets its address or its login";
+
 /// What Codex says about the registration beyond the user's `config.toml`:
 /// other layers can set the same variables, and so can each project that the
 /// user trusts.
@@ -146,20 +158,31 @@ pub(in crate::cli) struct Told {
 }
 
 /// Ask Codex, about its trusted projects as well with `everywhere`.
-pub(in crate::cli) async fn ask(home: PathBuf, everywhere: bool) -> Result<Told, String> {
+pub(in crate::cli) async fn ask(
+    home: PathBuf,
+    everywhere: bool,
+    starts: Rc<Starts>,
+) -> Result<Told, String> {
     let (mut client, cwd) = open(&home).await?;
-    let told = told_through(&mut client, &cwd.0, everywhere).await;
+    // The projects can have changed since the run looked at them.
+    starts.forget();
+    let told = told_through(&mut client, &cwd.0, everywhere, &starts).await;
     client.close().await;
     told
 }
 
-async fn told_through(client: &mut impl Rpc, cwd: &Path, everywhere: bool) -> Result<Told, String> {
+async fn told_through(
+    client: &mut impl Rpc,
+    cwd: &Path,
+    everywhere: bool,
+    starts: &Starts,
+) -> Result<Told, String> {
     let config = client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
         .await
         .map_err(|error| error.to_string())?;
     let projects = if everywhere {
-        projects(&Starts::default(), client, &config).await
+        projects(starts, client, &config).await
     } else {
         Projects::default()
     };
@@ -190,26 +213,35 @@ impl Told {
         told
     }
 
-    /// Whether the entry in the user's `config.toml` alone decides the address
-    /// and the login where no project counts.
-    pub(super) fn decides(&self, entry: &Entry) -> bool {
+    /// Why the entry in the user's `config.toml` does not alone decide the
+    /// address and the login where no project counts; `None` when it does.
+    pub(super) fn undecided(&self, entry: &Entry) -> Option<String> {
+        let another = || Some(ANOTHER_LAYER.to_owned());
         let Whole::Codex(server) = &entry.whole else {
-            return false;
+            return another();
         };
         let none = Map::new();
         let env =
             |server: &'_ Map<String, Value>| server.get("env").and_then(Value::as_object).cloned();
         let own = env(server).unwrap_or_else(|| none.clone());
+        let keys = [URL_KEY, FILE_KEY, TOKEN_KEY];
+        let from_the_shell = |server: &Map<String, Value>| {
+            let from = |key: &&str| codex::forwards(server, key) && !own.contains_key(*key);
+            keys.into_iter().find(from)
+        };
+        if let Some(key) = from_the_shell(server) {
+            return Some(format!(
+                "its entry takes {key} from the shell that Codex starts in"
+            ));
+        }
         let Some(effective) = self.config["config"]["mcp_servers"][SERVER].as_object() else {
-            return false;
+            return another();
         };
         let names = env(effective).unwrap_or(none);
-        let passed_on = [URL_KEY, FILE_KEY, TOKEN_KEY]
-            .iter()
-            .any(|key| codex::forwards(effective, key) && !own.contains_key(*key));
-        !passed_on
+        let decides = from_the_shell(effective).is_none()
             && !super::other_spelling(names.keys().map(String::as_str), cfg!(windows))
-            && codex::users_connection(effective, &own).unwrap_or(false)
+            && codex::users_connection(effective, &own).unwrap_or(false);
+        if decides { None } else { another() }
     }
 
     /// Why an entry without an address is not simply one for `address`: in a

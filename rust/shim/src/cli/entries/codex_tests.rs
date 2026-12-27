@@ -348,6 +348,22 @@ fn a_registration_can_hold_a_token_itself() {
     }
 }
 
+/// Such an entry is not changed, and the token file it names still counts.
+#[test]
+fn an_entry_with_another_spelling_still_names_its_token_file() {
+    let lower = FILE_KEY.to_lowercase();
+    let named = |env: Value| {
+        let entry = entry_on(&json!({"command": "x", "env": env}), true);
+        assert_eq!(entry.kind, Kind::Other);
+        entry.file
+    };
+    let text = |text: &str| Setting::Text(text.to_owned());
+    assert_eq!(named(json!({&lower: "/x"})), text("/x"));
+    assert_eq!(named(json!({&lower: "/x", FILE_KEY: "/x"})), text("/x"));
+    assert_eq!(named(json!({&lower: "/x", FILE_KEY: "/y"})), Setting::Other);
+    assert_eq!(named(json!({URL_KEY.to_lowercase(): BANK})), Setting::Unset);
+}
+
 /// Windows reads a variable's name without regard to its case. An entry with
 /// another spelling of ours names a bank that this client would not see.
 #[test]
@@ -387,12 +403,15 @@ async fn codex_is_asked_what_else_sets_the_connection() {
     held["projects"][work.to_str().unwrap()] = json!({"trust_level": "trusted"});
     let mut fake = FakeCodex::new(&home.0, held);
     let entry = found(&home);
+    let starts = Starts::default();
     for everywhere in [false, true] {
-        let told = told_through(&mut fake, &home.0, everywhere).await.unwrap();
-        assert!(told.decides(&entry));
+        let told = told_through(&mut fake, &home.0, everywhere, &starts);
+        let told = told.await.unwrap();
+        assert_eq!(told.undecided(&entry), None);
         assert_eq!(told.projects.found.len(), usize::from(everywhere));
     }
     fake.project = json!({URL_KEY: "https://other.example.com"});
-    let told = told_through(&mut fake, &home.0, false).await.unwrap();
-    assert!(!told.decides(&entry));
+    let told = told_through(&mut fake, &home.0, false, &starts);
+    let why = told.await.unwrap().undecided(&entry).unwrap();
+    assert!(why.starts_with("another configuration of Codex"), "{why}");
 }

@@ -165,7 +165,6 @@ fn walk(tops: Vec<PathBuf>, others: bool, most: Duration, found: &mut Repository
 impl Starts {
     /// Look again from here on. What a slow search found stays, and only the
     /// files there are read again.
-    #[allow(dead_code)] // For a caller that looks twice in one run.
     pub(in crate::cli) fn forget(&self) {
         self.walked.borrow_mut().retain(|_, found| found.slow);
     }

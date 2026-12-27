@@ -832,6 +832,11 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     // Without a token file of its own the run did not name a bank for this
     // app: an entry of another bank keeps its address and its login.
     let has_login = existing_file.is_some() || has_literal;
+    // As a message shows it: a person can have put a secret into it.
+    let shown = Address::parse(&held).map_or_else(
+        |_| "an address that cannot be read".to_owned(),
+        |held| held.to_string(),
+    );
     let elsewhere = (!here
         && options.token_file.is_none()
         && (has_login || (options.own_bank && written.is_some())))
@@ -961,7 +966,7 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
         }
         if token.is_none() && has_literal && !here && elsewhere.is_none() {
             return refuse(format!(
-                "the entry holds a login for {held} itself, and this run connects it to {}; the existing config was preserved. Pass --token-file with a token file of that bank",
+                "the entry holds a login for {shown} itself, and this run connects it to {}; the existing config was preserved. Pass --token-file with a token file of that bank",
                 options.daemon_url
             ));
         }
@@ -991,7 +996,7 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     let entry = match &elsewhere {
         Some(url) => {
             notes.push(format!(
-                "Claude Desktop stays connected to {url}; to connect it here instead: pseudolife-mcp connect {} --client claude-desktop --read-code",
+                "Claude Desktop stays connected to {shown}; to connect it here instead: pseudolife-mcp connect {} --client claude-desktop --read-code",
                 options.daemon_url
             ));
             build_entry(

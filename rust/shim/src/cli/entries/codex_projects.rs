@@ -8,6 +8,11 @@ use crate::cli::connect::starts::Starts;
 use crate::setup::codex::{self, Rpc};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The longest look at all trusted projects together. Not measured; the
+/// largest known repositories take a second each on a local disk.
+const LONGEST: Duration = Duration::from_secs(120);
 
 const KEYS: [&str; 3] = [URL_KEY, FILE_KEY, TOKEN_KEY];
 
@@ -53,11 +58,15 @@ pub(in crate::cli) fn passed_on(config: &Value) -> [bool; 3] {
 /// The folders with settings for Codex in the projects that `config` trusts:
 /// the listed one, and those of the same repository. Where the user marks the
 /// top of a project in another way than with `.git`, it can be any folder below.
-fn folders(config: &Value, starts: &Starts) -> Vec<PathBuf> {
+/// `None` when `late` says so before all were looked at.
+fn folders(config: &Value, starts: &Starts, late: &dyn Fn() -> bool) -> Option<Vec<PathBuf>> {
     let marks = &config["project_root_markers"];
     let own_marks = !marks.is_null() && *marks != json!([".git"]);
     let mut folders: Vec<PathBuf> = Vec::new();
     for (folder, how) in config["projects"].as_object().into_iter().flatten() {
+        if late() {
+            return None;
+        }
         let folder = PathBuf::from(folder);
         if how["trust_level"] != "trusted" || !folder.is_dir() {
             continue;
@@ -73,7 +82,7 @@ fn folders(config: &Value, starts: &Starts) -> Vec<PathBuf> {
             }
         }
     }
-    folders
+    Some(folders)
 }
 
 /// Asks Codex about every folder that a trusted project has settings in.
@@ -84,12 +93,30 @@ pub(in crate::cli) async fn projects(
     client: &mut impl Rpc,
     config: &Value,
 ) -> Projects {
-    let folders = folders(&config["config"], starts);
+    let started = Instant::now();
+    projects_until(starts, client, config, &|| started.elapsed() > LONGEST).await
+}
+
+async fn projects_until(
+    starts: &Starts,
+    client: &mut impl Rpc,
+    config: &Value,
+    late: &dyn Fn() -> bool,
+) -> Projects {
+    let folders = folders(&config["config"], starts, late);
     let mut projects = Projects {
         found: Vec::new(),
         unread: starts.unread(),
     };
-    for folder in folders {
+    let too_long = "it took too long to look through the projects you trust in Codex";
+    if folders.is_none() {
+        projects.unread.push(too_long.to_owned());
+    }
+    for folder in folders.into_iter().flatten() {
+        if late() {
+            projects.unread.push(too_long.to_owned());
+            break;
+        }
         let read = json!({"includeLayers": true, "cwd": folder});
         let there = match client.rpc("config/read", read).await {
             Ok(there) => there,
@@ -258,6 +285,33 @@ mod tests {
             shown(&late)
         );
         assert_eq!(told.unread, [why]);
+    }
+
+    /// A look that takes too long ends, wherever it is, and says so.
+    #[tokio::test]
+    async fn a_look_that_takes_too_long_ends_and_says_so() {
+        let home = Home::new();
+        let (a, b) = (home.with_settings("a"), home.with_settings("b"));
+        let config = trusting(&[(&a, "trusted"), (&b, "trusted")]);
+        // One look at the clock for each project, then one before each answer.
+        for (looks, asked) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, 2)] {
+            let answers = [&a, &b].map(|folder| {
+                let nothing = json!({"config": {}, "layers": []});
+                (folder.clone(), Ok(nothing))
+            });
+            let mut client = Answers(answers.into(), vec![]);
+            let left = std::cell::Cell::new(looks);
+            let late = || left.replace(left.get().max(1) - 1) == 0;
+            let told = projects_until(&Starts::default(), &mut client, &config, &late).await;
+            assert_eq!(client.1.len(), asked, "{looks}");
+            let why = "it took too long to look through the projects you trust in Codex";
+            let whole = asked == 2;
+            assert_eq!(
+                told.unread,
+                if whole { vec![] } else { vec![why] },
+                "{looks}"
+            );
+        }
     }
 
     /// Where the user marks the top of a project in another way, a session in

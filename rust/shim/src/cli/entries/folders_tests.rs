@@ -173,7 +173,7 @@ impl Home {
             held_up: &held_up,
             ..self.folders(banks, local)
         };
-        block(folders.run(places))
+        reported(&folders, places)
     }
     /// Codex's registration with these two settings, under this home.
     fn codex(&self, url: Option<&str>, file: &Path) -> Place {
@@ -202,7 +202,7 @@ impl Home {
             codex_says: &says,
             ..self.folders(banks, own())
         };
-        block(folders.run(places))
+        reported(&folders, places)
     }
 }
 impl Drop for Home {
@@ -217,6 +217,12 @@ fn block<T>(future: impl Future<Output = T>) -> T {
         .build()
         .unwrap()
         .block_on(future)
+}
+
+fn reported(folders: &Folders<'_, Banks>, places: &[Place]) -> Report {
+    let report = Mutex::default();
+    block(folders.run(places, &report));
+    report.into_inner().unwrap()
 }
 
 fn own() -> Local {
@@ -699,7 +705,7 @@ fn a_kept_login_goes_back_beside_the_entries_of_the_last_release() {
                 Some("ff"),
                 &[("t-desk", Some("desk")), ("t-kept", Some("gemini"))],
             );
-        let report = block(home.folders(&banks, own()).run(&places));
+        let report = reported(&home.folders(&banks, own()), &places);
         assert_eq!(held(&places[2]), "t-kept", "{at} {report:?}");
     }
 }
@@ -1156,7 +1162,7 @@ fn what_codex_says_right_before_the_change_counts() {
             codex_says: &says,
             ..home.folders(&banks, own())
         };
-        let report = block(folders.run(std::slice::from_ref(&place)));
+        let report = reported(&folders, std::slice::from_ref(&place));
         assert_eq!(asked.get(), 2);
         assert!(report.left[0].contains(why), "{report:?}");
         assert!(!home.store().folder(&Address::parse(OWN).unwrap()).exists());
@@ -1179,12 +1185,180 @@ fn codexs_entry_is_not_asked_about_while_another_configuration_wins() {
         let report = home.told(&banks, std::slice::from_ref(&place), &told);
         assert_eq!((report.left.len(), report.lines().count()), (lines, lines));
         assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
-        // Codex cannot be started here: the entry itself names both.
-        let banks = Banks::default().with(FAR, None, &[("t-new", None)]);
+        // Codex gives no answer: another configuration can set an address too.
         let report = home.told(&banks, &[place], &Err("no Codex".to_owned()));
-        assert!(report.left[0].contains("does not accept"), "{report:?}");
-        assert_eq!(banks.saw(FAR), ["t-far"]);
+        assert_eq!((report.left.len(), report.lines().count()), (lines, lines));
+        let said = "Codex: its settings were not changed: no Codex";
+        assert!(report.left.iter().all(|line| line == said), "{report:?}");
+        assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
     }
+}
+
+/// Codex's entry takes the token from the shell. The line says that, and not
+/// that another configuration does it.
+#[test]
+fn codexs_entry_that_takes_our_token_from_the_shell_stays_and_the_line_says_so() {
+    let home = Home::new();
+    let file = home.earlier("codex.token");
+    home.token(&file, "t-far");
+    let place = home.codex(Some(FAR), &file);
+    let config = home.0.join(".codex/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    for (list, stays) in [
+        (format!("[\"HOME\", {TOKEN_KEY:?}]"), true),
+        (format!("[{{ name = {TOKEN_KEY:?} }}]"), true),
+        // Named in the entry itself, so the shell's does not count.
+        (format!("[{URL_KEY:?}, \"HOME\"]"), false),
+    ] {
+        let more = format!("command = \"pseudolife-mcp\"\nenv_vars = {list}\n");
+        let text = text.replacen("command = \"pseudolife-mcp\"\n", &more, 1);
+        std::fs::write(&config, &text).unwrap();
+        let mut banks = Banks::default().with(FAR, None, &[("t-far", None)]);
+        banks.unclear = true;
+        let told = home.effective(vec![]);
+        let report = home.told(&banks, std::slice::from_ref(&place), &told);
+        if stays {
+            assert_eq!(
+                report.left,
+                [format!(
+                    "Codex: its entry takes {TOKEN_KEY} from the shell that Codex starts in, so nothing was changed. Nothing to do if Codex reaches your bank"
+                )]
+            );
+            assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
+        } else {
+            assert_eq!(report.later.len(), 1, "{report:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    }
+}
+
+/// The task of Windows for the daemon at `url`, with this token file.
+fn task(url: &str, file: Option<&Path>) -> Task {
+    Task {
+        time: Some("03:07".into()),
+        url: Some(url.into()),
+        file: file.map(|file| file.display().to_string()),
+        ..Task::default()
+    }
+}
+
+/// What the look at the task says, and the command in it.
+fn looked(folders: &Folders<'_, Banks>, task: &Task) -> Option<String> {
+    match block(folders.task(task)) {
+        Outcome::Quiet => None,
+        Outcome::Left(line) => Some(line),
+        _ => panic!("the task is never changed"),
+    }
+}
+
+/// Only a task whose bank refuses its login gets a line, with the command that
+/// makes it new.
+#[test]
+fn the_scheduled_task_gets_a_line_only_when_its_bank_refuses_its_login() {
+    let home = Home::new();
+    let file = home.earlier("mine.token");
+    home.token(&file, "t-old");
+    let scheduled = || task(FAR, Some(&file));
+    let accepts = |token| Banks::default().with(FAR, None, &[(token, None)]);
+    let said = |banks: &Banks, task: &Task| looked(&home.folders(banks, own()), task);
+    let refused = accepts("t-new");
+    let line = said(&refused, &scheduled()).unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "The scheduled update: it has no login that the bank at {FAR} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in PowerShell: {}",
+            task_again(FAR, "<private token file>", Some("03:07"))
+        )
+    );
+    assert_eq!(refused.saw(FAR), ["t-old"]);
+    // The same for a token that is no file, and it is not shown.
+    let literal = Task {
+        token: Some("t-old".into()),
+        ..task(FAR, None)
+    };
+    assert_eq!(said(&refused, &literal), Some(line));
+    // A login that works, and a bank that does not say or asks for none.
+    let mut unclear = accepts("t-new");
+    unclear.unclear = true;
+    let open = Banks::default().with(FAR, None, &[]);
+    for banks in [accepts("t-old"), unclear, open, Banks::default()] {
+        assert_eq!(said(&banks, &scheduled()), None);
+        assert_eq!(banks.looked.borrow().len(), 1);
+    }
+    // Nobody is asked for one that runs no more, has no login or no address.
+    let banks = accepts("t-new");
+    for task in [
+        Task {
+            ended: true,
+            ..scheduled()
+        },
+        task(FAR, None),
+        task("bank", Some(&file)),
+        Task::default(),
+    ] {
+        assert_eq!(said(&banks, &task), None);
+    }
+    assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
+    assert!(!home.store().folder(&Address::parse(FAR).unwrap()).exists());
+}
+
+/// No bank sees a token that is known to be another one's.
+#[test]
+fn the_scheduled_tasks_login_goes_to_its_own_bank_alone() {
+    let home = Home::new();
+    let banks = Banks::default().with(FAR, None, &[("t-new", None)]);
+    let folders = home.folders(&banks, own());
+    // This computer's own token.
+    let file = home.earlier("mine.token");
+    home.token(&file, "t-own");
+    assert_eq!(looked(&folders, &task(FAR, Some(&file))), None);
+    // One in the folder of another address: the run does not send it either.
+    let there = Address::parse("https://other.example.com").unwrap();
+    let store = home.store();
+    let file = store.put(&there, App::Update, "t-there", Reason::Given);
+    let line = looked(&folders, &task(FAR, Some(&file.unwrap()))).unwrap();
+    assert!(line.contains("'<private token file>'"), "{line}");
+    assert!(banks.seen.borrow().is_empty());
+}
+
+/// The command names a login that the bank accepts, when there is one.
+#[test]
+fn the_command_for_the_scheduled_task_names_a_login_that_works() {
+    let home = Home::new();
+    let earlier = home.earlier("claude-code.token");
+    home.token(&earlier, "t-old");
+    let store = home.store();
+    let far = Address::parse(FAR).unwrap();
+    // That app's login has moved since, and it was paired again.
+    let moved = store.put(&far, App::ClaudeCode, "t-new", Reason::Given);
+    let moved = moved.unwrap();
+    let banks = Banks::default().with(FAR, None, &[("t-new", None)]).with(
+        OWN,
+        Some(PRINT),
+        &[("t-own", None)],
+    );
+    let folders = home.folders(&banks, own());
+    let line = looked(&folders, &task(FAR, Some(&earlier))).unwrap();
+    let command = |url, file: &Path| task_again(url, file.to_str().unwrap(), Some("03:07"));
+    assert!(line.ends_with(&command(FAR, &moved)), "{line}");
+    // The bank ended that one as well, so the command does not name it.
+    let ended = Banks::default().with(FAR, None, &[("t-other", None)]);
+    let line = looked(&home.folders(&ended, own()), &task(FAR, Some(&earlier)));
+    assert!(line.unwrap().contains("'<private token file>'"));
+    assert_eq!(ended.saw(FAR), ["t-new", "t-old"]);
+    // This computer's bank has a token for it, which gets a file.
+    let line = looked(&folders, &task(OWN, Some(&earlier))).unwrap();
+    let file = store.find(&Address::parse(OWN).unwrap(), App::Update);
+    let file = file.unwrap().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "t-own");
+    assert!(line.ends_with(&command(OWN, &file)), "{line}");
+    let stored = || std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+    let before = stored();
+    // The next look says the same, and stores nothing more.
+    assert_eq!(looked(&folders, &task(OWN, Some(&earlier))), Some(line));
+    assert_eq!(stored(), before);
+    // Its earlier file stays as it was.
+    assert_eq!(std::fs::read_to_string(&earlier).unwrap(), "t-old");
 }
 
 /// A project that Codex trusts names another address and no token file, so it
@@ -2044,7 +2218,7 @@ fn settings_stay_while_a_file_that_could_name_somebody_cannot_be_read() {
         held_up: &held_up,
         ..home.folders(&banks, own())
     };
-    let report = block(folders.run(std::slice::from_ref(&hooks)));
+    let report = reported(&folders, std::slice::from_ref(&hooks));
     assert_eq!(
         report.left,
         [

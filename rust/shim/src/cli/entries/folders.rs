@@ -15,12 +15,14 @@
 //! go to this computer's own bank alone.
 use super::codex::Told;
 use super::own_bank::Local;
-use super::{Entry, Found, Kind, Pair, Place, Replaced, Setting, json};
+use super::{Entry, Found, Kind, Pair, Place, Replaced, Setting, Whole, json};
 use crate::bank_address::Address;
 use crate::bank_store::{self, ADDRESS_FILE, App, BankStore, Reason, TokenFor};
+use crate::cli::update::schedules::{Task, task_again};
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::{Mutex, PoisonError};
 
 /// What `/health` says about a bank.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,8 +193,9 @@ pub(in crate::cli) struct Folders<'a, B> {
 }
 
 impl<B: Bank> Folders<'_, B> {
-    pub(in crate::cli) async fn run(&self, places: &[Place]) -> Report {
-        let mut report = Report::default();
+    /// Look at every place. What is done is in `report` at once, for a caller
+    /// that does not wait to the end.
+    pub(in crate::cli) async fn run(&self, places: &[Place], report: &Mutex<Report>) {
         // Every app's settings are whole again before the first is looked at.
         for place in places {
             if let Place::Json(place) = place {
@@ -200,7 +203,9 @@ impl<B: Bank> Folders<'_, B> {
             }
         }
         for place in places {
-            let (lines, line) = match self.one(place, places).await {
+            let outcome = self.one(place, places).await;
+            let mut report = report.lock().unwrap_or_else(PoisonError::into_inner);
+            let (lines, line) = match outcome {
                 Outcome::Quiet => continue,
                 Outcome::Changed(line) => (&mut report.changed, line),
                 Outcome::Left(line) => (&mut report.left, line),
@@ -211,7 +216,6 @@ impl<B: Bank> Folders<'_, B> {
                 lines.push(line);
             }
         }
-        report
     }
 
     async fn one(&self, place: &Place, places: &[Place]) -> Outcome {
@@ -224,6 +228,9 @@ impl<B: Bank> Folders<'_, B> {
             }
             Found::Entry(entry) => entry,
         };
+        if let Whole::Task(task) = &entry.whole {
+            return self.task(task).await;
+        }
         let left = |why: &str| Outcome::Left(format!("{who}: {why}"));
         let bank_of = |url: &Setting| match url.text() {
             // An HTTP entry's address goes on with the path of its service.
@@ -361,10 +368,7 @@ impl<B: Bank> Folders<'_, B> {
             reached,
         };
         // An unusable file is as good as a refused token.
-        let held = bank_store::open(&url, &path)
-            .ok()
-            .flatten()
-            .filter(|pair| !pair.token().starts_with('\u{feff}'));
+        let held = self.login_in(&url, &path);
         // This computer's own token is never offered to another bank.
         let foreign = !reached
             && held
@@ -411,6 +415,84 @@ impl<B: Bank> Folders<'_, B> {
         }
     }
 
+    /// The scheduled task of Windows stays as it is, whatever it holds. Its run
+    /// ends without an error when its bank refuses the login, so then a line
+    /// says it, with the command that sets the task up again.
+    async fn task(&self, task: &Task) -> Outcome {
+        let parsed = task.url.as_deref().and_then(|url| Address::parse(url).ok());
+        let (Some(address), false) = (parsed, task.ended) else {
+            return Outcome::Quiet;
+        };
+        let url = address.to_string();
+        let path = task
+            .file
+            .as_deref()
+            .and_then(|file| crate::credentials::expand_user(Path::new(file)).ok());
+        let held = match (&path, &task.token) {
+            // Not opened for another address than its own.
+            (Some(path), _) => self.login_in(&url, path),
+            (None, Some(token)) => Some(bank_store::given(&url, token)),
+            // None was found, or only one that the user has for another bank.
+            (None, None) => return Outcome::Quiet,
+        };
+        let loopback = crate::daemon_url::is_loopback(&url);
+        if loopback {
+            self.local();
+        }
+        let Some(health) = self.bank.health(&url).await.filter(|health| health.auth) else {
+            return Outcome::Quiet;
+        };
+        // This computer's own token is never offered to another bank.
+        let reached = loopback && self.local().reached(&url, &health);
+        let foreign = |pair: &TokenFor| !reached && self.local().holds(pair.token());
+        if let Some(pair) = &held
+            && (foreign(pair) || self.ask(pair).await != Answer::Refused)
+        {
+            return Outcome::Quiet;
+        }
+        // What is now where its file was: the bank's folder has a login of the
+        // same name since that app's moved there.
+        let same = path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|name| self.store.folder(&address).join(name));
+        let mut file = None;
+        if let Some(same) = same
+            && let Some(pair) = self.login_in(&url, &same)
+            && !foreign(&pair)
+            && self.ask(&pair).await == Answer::Accepted
+        {
+            file = Some(same);
+        } else if loopback
+            && self.local().is(&url, &health)
+            && let Ok(Some(token)) = self.local().token(app_name(App::Update))
+            && self.ask(&bank_store::given(&url, &token)).await == Answer::Accepted
+        {
+            let stored = self
+                .store
+                .put(&address, App::Update, &token, Reason::SamePair);
+            file = stored.ok();
+        }
+        let file = file.as_deref().and_then(Path::to_str);
+        Outcome::Left(format!(
+            "The scheduled update: it has no login that the bank at {address} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in PowerShell: {}",
+            task_again(
+                &url,
+                file.unwrap_or("<private token file>"),
+                task.time.as_deref()
+            )
+        ))
+    }
+
+    /// The login for `url` in a token file. One with a mark of its encoding in
+    /// front is none: a client would send that along.
+    fn login_in(&self, url: &str, file: &Path) -> Option<TokenFor> {
+        bank_store::open(url, file)
+            .ok()
+            .flatten()
+            .filter(|pair| !pair.token().starts_with('\u{feff}'))
+    }
+
     /// The entry does not settle by itself which bank and which login the app
     /// uses. Then nothing is sent and nothing changes. One line says so, unless
     /// the token file is the user's own, which stays where it is anyway.
@@ -439,13 +521,13 @@ impl<B: Bank> Folders<'_, B> {
         };
         let told = match (self.codex_says)(home, implied).await {
             Ok(told) => told,
-            // The entry names both itself.
-            Err(_) if !implied => return None,
+            // Another configuration can set the address, whatever the entry
+            // names, so without an answer nobody is asked with its login.
             Err(why) => return left(format!("its settings were not changed: {why}")),
         };
-        if !told.decides(entry) {
+        if let Some(why) = told.undecided(entry) {
             return left(format!(
-                "{ANOTHER_LAYER}, so nothing was changed. Nothing to do if Codex reaches your bank"
+                "{why}, so nothing was changed. Nothing to do if Codex reaches your bank"
             ));
         }
         let why = told.another_bank(address).filter(|_| implied)?;
@@ -758,10 +840,12 @@ impl<B: Bank> Folders<'_, B> {
         } = turn;
         if let Place::CodexRegistration(home) = place {
             let told = match (self.codex_says)(home, true).await {
-                Ok(told) if told.decides(entry) => told,
-                Ok(_) => return Some(HeldUp::Unread(ANOTHER_LAYER.into())),
+                Ok(told) => told,
                 Err(why) => return Some(HeldUp::Unread(why)),
             };
+            if let Some(why) = told.undecided(entry) {
+                return Some(HeldUp::Unread(why));
+            }
             let another = told.another_bank(address).filter(|_| entry.implied());
             return match another {
                 Some(why) => Some(HeldUp::Unread(why)),
@@ -923,10 +1007,6 @@ impl Turn<'_> {
         bank_store::open(self.url, self.path).ok().flatten()
     }
 }
-
-/// Why Codex's registration stays.
-const ANOTHER_LAYER: &str =
-    "another configuration of Codex than your config.toml sets its address or its login";
 
 /// Why the settings stay when nobody can say who else uses them.
 fn unread(why: &str) -> String {

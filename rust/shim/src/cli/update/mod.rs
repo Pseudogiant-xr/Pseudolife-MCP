@@ -29,8 +29,8 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 /// The unattended-update schedules as `connect` reads and re-creates them.
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
-        Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, load_units, preflight,
-        reschedule, retoken,
+        Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
+        preflight, reschedule, retoken, task, task_again,
     };
 
     /// A command this process ran for them was cancelled by a signal.

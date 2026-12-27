@@ -203,6 +203,10 @@ impl Place {
 
     /// The entry that `whole` is, read from this place.
     pub(in crate::cli) fn entry(&self, whole: &J) -> Entry {
+        self.entry_on(whole, cfg!(windows))
+    }
+
+    pub(super) fn entry_on(&self, whole: &J, windows: bool) -> Entry {
         let other = Entry {
             kind: Kind::Other,
             url: Setting::Unset,
@@ -240,17 +244,23 @@ impl Place {
                 Some(_) => return other,
             }
         };
-        if super::other_spelling(env.iter().map(|(name, _)| name.as_str()), cfg!(windows)) {
-            return other;
-        }
+        let names = || env.iter().map(|(name, _)| name.as_str());
+        let named = |key| {
+            let values = env.iter().filter(|(_, value)| *value != J::Null);
+            let values = values.map(|(name, value)| (name.as_str(), value));
+            super::spelled(values, key, windows, |value| setting(Some(value)))
+        };
         Entry {
-            kind: if self.part == Part::Settings {
+            // It is not changed then, but who works with it still counts.
+            kind: if super::other_spelling(names(), windows) {
+                Kind::Other
+            } else if self.part == Part::Settings {
                 Kind::Settings
             } else {
                 Kind::Program
             },
-            url: setting(pyjson::get(env, URL_KEY)),
-            file: setting(pyjson::get(env, FILE_KEY)),
+            url: named(URL_KEY),
+            file: named(FILE_KEY),
             literal: pyjson::get(env, TOKEN_KEY).is_some_and(J::truthy),
             ..other
         }

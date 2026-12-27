@@ -14,8 +14,8 @@ use std::{
 #[path = "unattended/schedule.rs"]
 mod schedule;
 pub(crate) use schedule::{
-    Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, load_units, preflight,
-    reschedule, retoken, schedule, unschedule,
+    Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
+    preflight, reschedule, retoken, schedule, task, task_again, unschedule,
 };
 
 pub(crate) const LOG_NAME: &str = "unattended-update.log";

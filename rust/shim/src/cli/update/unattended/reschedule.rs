@@ -1644,6 +1644,74 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
     Ok(())
 }
 
+/// What the daemon's task of Windows runs with, for a look that changes
+/// nothing: whatever else somebody set in it does not matter here.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Task {
+    pub time: Option<String>,
+    pub url: Option<String>,
+    /// The token file that the task names itself. Without one, what the
+    /// User-scope environment has for its address: a file, or a token.
+    pub file: Option<String>,
+    pub token: Option<String>,
+    /// It is disabled, or its end date has passed: it runs no more.
+    pub ended: bool,
+}
+
+/// The daemon's task here, when Task Scheduler shows one.
+pub(crate) fn task(names: &Names) -> Option<Task> {
+    let query = ["schtasks", "/Query", "/TN", names.task, "/XML"].map(str::to_owned);
+    let (code, xml) = run_here(&query);
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+    (code == 0).then(|| task_in(&xml, &now.to_string(), user_environment))
+}
+
+fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
+    let arguments = between(xml, "<Arguments>", "</Arguments>").map(xml_unescape);
+    let arguments = arguments.unwrap_or_default();
+    // Local time, as Task Scheduler writes it.
+    let past = |end: &str| end.get(..now.len()).unwrap_or(end) < now;
+    let mut found = Task {
+        time: between(xml, "<StartBoundary>", "</StartBoundary>")
+            .and_then(|start| clock(start.split_once('T')?.1)),
+        url: windows_url(&arguments),
+        file: windows_script(&arguments).and_then(|script| script_token_file(&script)),
+        token: None,
+        ended: xml.contains("<Enabled>false</Enabled>")
+            || between(xml, "<EndBoundary>", "</EndBoundary>").is_some_and(past),
+    };
+    if let (Some(url), None) = (&found.url, &found.file) {
+        let user = user();
+        if token_for_another(url, &user).is_none() {
+            // The file wins, as in the client itself.
+            found.token = user.token.filter(|_| user.file.is_none());
+            found.file = user.file;
+        }
+    }
+    found
+}
+
+/// What a person runs in PowerShell to set the daemon's task up again, for
+/// `url` and with this token file.
+pub(crate) fn task_again(url: &str, file: &str, time: Option<&str>) -> String {
+    let quote = |text: &str| {
+        let mut out = String::from("'");
+        for letter in text.chars() {
+            // PowerShell ends such a text at each of these.
+            if matches!(letter, '\'' | '\u{2018}'..='\u{201b}') {
+                out.push(letter);
+            }
+            out.push(letter);
+        }
+        out + "'"
+    };
+    let (url, file) = (quote(url), quote(file));
+    let time = time.unwrap_or("HH:MM");
+    format!(
+        "$env:PSEUDOLIFE_MCP_DAEMON_URL={url}; $env:PSEUDOLIFE_MCP_TOKEN_FILE={file}; pseudolife-mcp update --schedule {time} --daemon-url {url}"
+    )
+}
+
 /// Have systemd's user manager load the unit files that are on disk, as the
 /// last step of a write that was stopped before it.
 pub(crate) fn load_units() -> bool {
@@ -2066,6 +2134,85 @@ mod tests {
         let found = windows_parse("T", false, &lossy, &windows_expected);
         assert!(!found.shaped);
         assert!(found.why.unwrap().contains("console code page"));
+    }
+
+    fn encoded(script: &str) -> String {
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        format!(
+            "-NoLogo -NoProfile -NonInteractive -EncodedCommand {}",
+            base64(&bytes)
+        )
+    }
+
+    /// The daemon's task tells its address, its login and whether it runs on,
+    /// whatever else a person set in it.
+    #[test]
+    fn a_task_tells_what_it_runs_with() {
+        const NOW: &str = "2026-12-28T04:00:00";
+        let (command, plain) = windows_expected(URL).unwrap();
+        let text = |text: &str| Some(text.to_owned());
+        let user = |url, file, token| {
+            Source::of([url, file, token].map(|v: Option<&str>| v.map(str::to_owned)))
+        };
+        let read = |arguments: &str, edit: &dyn Fn(String) -> String, user: Source| {
+            task_in(&task_xml(&command, arguments, edit), NOW, || user)
+        };
+        let same = |xml: String| xml;
+        let far = "https://bank.example.com:8765";
+        // The login that the user's environment has for this address.
+        for (user, file, token) in [
+            (user(None, Some("/f"), None), text("/f"), None),
+            (user(Some(URL), None, Some("t")), None, text("t")),
+            (user(Some(URL), Some("/f"), Some("t")), text("/f"), None),
+            (user(Some(far), Some("/f"), Some("t")), None, None),
+            (user(None, None, None), None, None),
+        ] {
+            let found = read(&plain, &same, user);
+            assert!(!found.ended);
+            assert_eq!((found.time, found.url), (text("03:07"), text(URL)));
+            assert!((found.file, found.token) == (file, token));
+        }
+        // A task with a file of its own does not take the environment's.
+        let script = format!(
+            "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\x.token';& 'C:\\b.exe' 'update' '--unattended' '--daemon-url' '{URL}';exit $LASTEXITCODE"
+        );
+        let xml = task_xml("powershell.exe", &encoded(&script), same);
+        let found = task_in(&xml, NOW, || panic!("the environment was read"));
+        assert_eq!(
+            (found.url, found.file),
+            (text(URL), text("C:\\it's\\x.token"))
+        );
+        // Whether it still runs.
+        let end = |end: &str| {
+            let end = format!("</StartBoundary><EndBoundary>{end}</EndBoundary>");
+            move |xml: String| xml.replace("</StartBoundary>", &end)
+        };
+        let off = |xml: String| xml.replace("</Settings>", "<Enabled>false</Enabled></Settings>");
+        let on = |xml: String| xml.replace("</Settings>", "<Enabled>true</Enabled></Settings>");
+        let later = |xml: String| xml.replace("2026-11-14T03", "2027-06-01T03");
+        for (what, edit, ended) in [
+            ("off", &off as &dyn Fn(String) -> String, true),
+            ("on", &on, false),
+            ("it ended", &end("2026-12-27T00:00:00"), true),
+            ("it ends later", &end("2027-01-01T00:00:00+11:00"), false),
+            ("it ends, by date", &end("2026-12-01"), true),
+            ("it starts later", &later, false),
+        ] {
+            let found = read(&plain, edit, Source::default());
+            assert_eq!((found.ended, found.time), (ended, text("03:07")), "{what}");
+        }
+    }
+
+    /// The command a person copies: PowerShell takes each value as it is.
+    #[test]
+    fn the_command_for_a_new_task_quotes_what_it_names() {
+        assert_eq!(
+            task_again(URL, "C:\\it's\\\u{2019}$x\\a.token", Some("03:07")),
+            format!(
+                "$env:PSEUDOLIFE_MCP_DAEMON_URL='{URL}'; $env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\\u{2019}\u{2019}$x\\a.token'; pseudolife-mcp update --schedule 03:07 --daemon-url '{URL}'"
+            )
+        );
+        assert!(task_again(URL, "f", None).contains(" --schedule HH:MM "));
     }
 
     #[test]

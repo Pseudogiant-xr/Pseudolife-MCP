@@ -1008,7 +1008,8 @@ fn a_schedule_that_somebody_changed_is_named_and_its_bank_is_not_asked() {
 /// that printed it, for each app that lost its login and for the schedule.
 /// `invite`, which the line gives for the bank's computer, is not run. For
 /// Google Antigravity the line names the guide's steps, and
-/// `tests/test_installer_native_client.py` runs those.
+/// `tests/test_installer_native_client.py` runs those. Codex, which is not on
+/// this host, gets no command.
 #[test]
 fn every_command_that_a_line_prints_for_this_computer_works() {
     let far = bank(&[("f-laptop", "laptop")]);
@@ -1103,6 +1104,13 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
             ran.insert(app.to_owned());
             continue;
         }
+        if app == "Codex" {
+            // Without Codex on this host nobody can say what else sets its
+            // address, so its bank is not asked with this login.
+            assert!(line.contains("Codex CLI is unavailable"), "{line}");
+            ran.insert(app.to_owned());
+            continue;
+        }
         let last = line
             .rsplit_once("then here: ")
             .or(line.rsplit_once("token file>: "));
@@ -1135,15 +1143,11 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
         if words[0] == "connect" {
             // Taken, and the code is spent for this app. The rest needs a
             // bank that speaks MCP: the recorded `connect` cases have one.
-            // For Codex it stops earlier, without Codex on this host.
             let known = far.paired.lock().unwrap();
             let guest = far.invited.lock().unwrap().clone();
             assert_ne!(output.status.code(), Some(2), "{command}: {said}");
             let spent = known.iter().any(|(name, _)| *name == guest);
-            assert!(
-                spent || (app == "Codex" && said.contains("Codex CLI is unavailable")),
-                "{command}: {said}"
-            );
+            assert!(spent, "{command}: {said}");
         } else {
             assert!(output.status.success(), "{command}: {said}");
         }

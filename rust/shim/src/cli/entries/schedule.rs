@@ -1,9 +1,12 @@
 //! The daemon's unattended update: a systemd user unit or a scheduled task
 //! that names the bank's address and the run's token file in one definition
 //! (`update --schedule` writes it). The clients' schedule has no token.
+//!
+//! The unit is changed like an app's entry. The task is only looked at: a
+//! person can have set anything in it, and a new definition would drop that.
 use super::{Entry, Found, Kind, Pair, Replaced, Setting, Whole};
 use crate::bank_store;
-use crate::cli::update::schedules::{self, Installed, NAMES};
+use crate::cli::update::schedules::{self, Installed, NAMES, Task};
 use std::path::Path;
 
 /// What the schedule names, and what `--schedule` needs to write it again.
@@ -31,7 +34,28 @@ impl Seen {
     }
 }
 
+fn setting(text: &Option<String>) -> Setting {
+    text.clone().map_or(Setting::Unset, Setting::Text)
+}
+
+/// The task as an entry.
+pub(super) fn looked_at(task: Task) -> Entry {
+    Entry {
+        kind: Kind::Settings,
+        url: setting(&task.url),
+        file: setting(&task.file),
+        literal: false,
+        whole: Whole::Task(task),
+    }
+}
+
 pub(super) fn read() -> Found {
+    if cfg!(windows) {
+        // It answers the same for a task that does not exist and one that it
+        // cannot show.
+        return schedules::task(&NAMES)
+            .map_or(Found::Nothing, |task| Found::Entry(looked_at(task)));
+    }
     let mut found = schedules::installed_kind(&NAMES, false);
     // A run was stopped after it wrote the unit: finish that write. A move
     // names a file in a bank's folder together with that bank's address;
@@ -54,20 +78,15 @@ pub(super) fn read() -> Found {
         found = schedules::installed_kind(&NAMES, false);
     }
     match found {
-        Ok(Some(found)) => {
-            let setting =
-                |text: &Option<String>| text.clone().map_or(Setting::Unset, Setting::Text);
-            Found::Entry(Entry {
-                kind: Kind::Settings,
-                url: setting(&found.url),
-                file: setting(&found.token_file),
-                literal: false,
-                whole: Whole::Schedule(Seen::of(&found)),
-            })
-        }
-        // Task Scheduler answers the same for a task that does not exist.
-        Err(why) if !cfg!(windows) => Found::Unreadable(why),
-        Ok(None) | Err(_) => Found::Nothing,
+        Ok(Some(found)) => Found::Entry(Entry {
+            kind: Kind::Settings,
+            url: setting(&found.url),
+            file: setting(&found.token_file),
+            literal: false,
+            whole: Whole::Schedule(Seen::of(&found)),
+        }),
+        Err(why) => Found::Unreadable(why),
+        Ok(None) => Found::Nothing,
     }
 }
 
