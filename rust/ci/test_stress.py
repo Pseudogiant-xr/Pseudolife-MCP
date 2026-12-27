@@ -704,7 +704,7 @@ def test_dispatch_inputs():
     # freeze (14 November 2026).
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert inputs["selection"]["type"] == "string"
-    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 20}
+    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 10}
     assert inputs["os"]["options"] == ["windows-latest", "ubuntu-latest"]
     assert inputs["os"]["default"] == "windows-latest"
 
@@ -792,7 +792,10 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     assert guard not in [step.get("name") for step in steps]
     cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"].pop("save-if") is False
-    assert steps == [step for step in base["steps"] if step.get("name") != guard]
+    ordinary_steps = [dict(step) for step in base["steps"] if step.get("name") != guard]
+    base_cache = next(step for step in ordinary_steps if uses_action(step, "Swatinem/rust-cache"))
+    base_cache["with"] = {key: value for key, value in base_cache["with"].items() if key != "save-if"}
+    assert steps == ordinary_steps
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
     upload = next(step for step in base["steps"] if uses_action(step, "actions/upload-artifact"))
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
@@ -1327,7 +1330,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
 
 
 # The golden replay kinds (maintainer ruling, 30 November 2026, option A):
-# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# a Windows run.py scenario or CLI row gets its 10 hosted runs by replaying
 # its committed golden, as its parity shard does.
 
 

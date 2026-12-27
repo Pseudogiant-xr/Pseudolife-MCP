@@ -11,26 +11,32 @@
   import PasskeysPanel from "../components/settings/PasskeysPanel.svelte";
   import SignedInBrowsers from "../components/settings/SignedInBrowsers.svelte";
   import ErrorState from "../components/ErrorState.svelte";
+  import InlineCode from "../components/insight/InlineCode.svelte";
   import Modal from "../components/Modal.svelte";
   import { ApiError, softError } from "../lib/api/client";
-  import { configApi, type ConfigResponse, type DreamerStatus, type Knob } from "../lib/api/config";
+  import { configApi, type ConfigResponse, type ConfigWriteResult, type DreamerStatus, type Knob } from "../lib/api/config";
   import {
     backupName,
     buildPatch,
     diffRows,
+    endpointNote,
+    endpointNoteFor,
     groupAnchor,
     needsRestart,
     pendingEdits,
     rowState,
     saveMessage,
+    SOURCE_PATH,
     withDraft,
     type DiffRow,
     type Draft,
     type Drafts,
   } from "../lib/config";
+  import { clearedModelNote, EFFORT_PATH, OVERRIDE_PATH } from "../lib/dreamer";
   import { actionError, explainError } from "../lib/errors";
   import { fmtNum, plural } from "../lib/format";
   import { toast } from "../lib/overlay.svelte";
+  import { restartStep, waitingForRestart, waitingLine } from "../lib/restart";
   import { signinCapability } from "../lib/signin";
   import { hrefTo, refresh, setSubtitle, store, ui } from "../lib/state.svelte";
 
@@ -57,6 +63,7 @@
       config = c;
       dream = d;
       dreamFailed = failed;
+      keyAnswered = false;
       error = null;
     } catch (e) {
       if (mine !== seq) return;
@@ -75,6 +82,18 @@
     return !!cap && (cap.link || cap.passkey);
   });
 
+  const knobAt = (path: string) => config?.groups.flatMap((g) => g.knobs).find((k) => k.path === path);
+  const waiting = $derived(config ? waitingForRestart(config.groups) : []);
+  // The page may be older than the daemon's key; the answer to a save is not.
+  let keyAnswered = $state(false);
+  const keySet = $derived(config?.key_set === true || keyAnswered);
+  const waitingText = $derived(waitingLine(waiting, store.health.data, keySet));
+
+  function saved(r: ConfigWriteResult) {
+    if (r.key_set) keyAnswered = true;
+    refresh();
+  }
+
   const knobCount = $derived(config ? config.groups.reduce((n, g) => n + g.knobs.length, 0) : 0);
   $effect(() => {
     setSubtitle("settings", config ? `${plural(knobCount, "knob")} in ${plural(config.groups.length, "group")}` : "");
@@ -85,6 +104,7 @@
   const pending = $derived(config ? pendingEdits(config.groups, drafts) : { edits: [], invalid: [] });
   const unsaved = $derived(pending.edits.length + pending.invalid.length > 0);
   const restart = $derived(needsRestart(pending.edits));
+  const endpoint = $derived(config ? endpointNote(config.groups, buildPatch(pending.edits)) : "");
   const editedIn = $derived.by(() => {
     const byGroup = new Map<string, number>();
     for (const g of config?.groups ?? []) {
@@ -139,12 +159,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; endpoint: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
-    review = { rows: diffRows(pending.edits), patch: buildPatch(pending.edits), restart };
+    const patch = buildPatch(pending.edits);
+    const note = config ? endpointNoteFor(config.groups, patch) : "";
+    review = { rows: diffRows(pending.edits), patch, restart, endpoint: note };
     reviewOpen = true;
   }
 
@@ -160,10 +182,11 @@
       }
       reviewOpen = false;
       drafts = {};
-      toast(saveMessage(r), "ok", 6000);
+      const said = saveMessage(r, config?.groups ?? [], store.health.data, review.patch);
+      toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       const bak = backupName(r.backup);
       if (bak) toast(`Backup written: ${bak}`, "info", 5000);
-      refresh();
+      saved(r);
     } catch (e) {
       toast(actionError(e, "Save"), "danger");
     } finally {
@@ -204,8 +227,18 @@
       </p>
     {/if}
 
+    {#if waitingText}<p class="warn-line"><InlineCode text={waitingText} /></p>{/if}
+
     {#if dream?.primary_url}
-      <DreamerCard status={dream} blocked={unsaved} onsaved={refresh} />
+      <DreamerCard
+        status={dream}
+        modelKnob={knobAt(OVERRIDE_PATH)}
+        effortKnob={knobAt(EFFORT_PATH)}
+        clearNote={config ? clearedModelNote(config.groups) : ""}
+        {keySet}
+        blocked={unsaved}
+        onsaved={saved}
+      />
     {:else if dreamFailed}
       <p class="caption">The dreamer's status could not be read, so its card is hidden. The settings below still load and save.</p>
     {:else if dream}
@@ -235,6 +268,9 @@
           <h2 id="{groupAnchor(g.name)}-title" class="panel-title" tabindex="-1">{g.name}</h2>
           <span class="meta">{plural(g.knobs.length, "knob")}</span>
         </div>
+        {#if endpoint && g.knobs.some((k) => k.path === SOURCE_PATH)}
+          <p class="warn-line endpoint-note"><InlineCode text={endpoint} /></p>
+        {/if}
         {#each g.knobs as k (k.path)}
           <KnobRow knob={k} {drafts} row={rowState(k, drafts)} onchange={(d) => setDraft(k, d)} />
         {/each}
@@ -266,7 +302,7 @@
   bind:open={reviewOpen}
   wide
   title={review ? `Apply ${plural(review.rows.length, "config change")}?` : "Apply config changes?"}
-  description="Writes to config.yaml (atomic, with a timestamped backup). Live knobs take effect immediately; restart-flagged knobs apply on the next daemon restart."
+  description="Writes to config.yaml (atomic, with a timestamped backup). Live settings are used from the next run on; a dream or a judge already running finishes with the ones it started with. Settings marked restart wait for the next daemon start."
 >
   {#if review}
     <div class="table-wrap">
@@ -294,6 +330,12 @@
         </tbody>
       </table>
     </div>
+    {#if review.endpoint}
+      <p class="warn-line restart-step"><InlineCode text={review.endpoint} /></p>
+    {/if}
+    {#if review.restart}
+      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data, keySet)} /></p>
+    {/if}
   {/if}
   {#snippet actions()}
     <button type="button" class="btn btn-secondary btn-sm" onclick={() => (reviewOpen = false)}>Cancel</button>
@@ -312,6 +354,12 @@
   .warn-line {
     font-size: 12.5px;
     color: var(--warn);
+  }
+  .endpoint-note {
+    padding: 0 22px 12px;
+  }
+  .restart-step {
+    margin-top: 12px;
   }
   .skel-card {
     height: 260px;

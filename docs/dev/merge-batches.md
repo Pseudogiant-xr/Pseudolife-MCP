@@ -186,35 +186,26 @@ Each change waits for hosted CI once, on its batch:
   shows one skipped `Analyze` check, so a new alert first appears on the
   batch. The analyses skip the test-only files in
   `.github/codeql/test-only-paths.json`. It is not a required check, and
-  `merge` refuses it red like any other, except that, under the
-  maintainer's standing permission (7 December 2026), it dismisses alerts
-  that are all in test code and then merges. It does so only when all of
-  these hold, and otherwise dismisses nothing and refuses:
-  - code scanning's `CodeQL` result is the batch's only blocker: no
-    `Analyze` job or other check is red;
-  - every open alert on the merge ref, and each instance still open on
-    another ref (judged on that ref's copy of the file), is in test code:
-    a file master's globs match, or an item an outer `#[cfg(test)]`
-    compiles only for tests, with no other code on its first or last line
-    (`ops/codeql_test_code.py`);
-  - the batch leaves the globs, their reader, their guard and
-    `ops/integrate.py` unchanged;
-  - no alert or instance listing may be cut off.
+  `merge` refuses it red like any other, naming the open alerts; it
+  dismisses none. Under the maintainer's standing permission (7 December
+  2026) the conductor may dismiss a batch's alerts by hand as "used in
+  tests" once `merge` says that every open one is in test code: a file
+  master's globs match, or an item an outer `#[cfg(test)]` compiles only
+  for tests, with no other code on its first or last line
+  (`ops/codeql_test_code.py`). `merge` reads that file from the batch's
+  base on master, never from the batch, so a change to it is not judged by
+  itself.
 
-  Each alert is dismissed as "used in tests" and listed in one comment on
-  the batch. Before any dismissal, and again before the merge, `merge`
-  takes each alert code scanning lists as dismissed "used in tests" on
-  master or on the batch's merge ref (by `merge` or by hand), and each
-  open alert it is about to dismiss, and finds every line with that
-  alert's hashed text at the batch head, in the alert's file and in each
-  file the batch adds or changes. It refuses while any such line is not
-  test code by the same rule or cannot be judged, and until code scanning
-  has analysed the batch head and master up to the batch's base (Markdown
-  aside). The check changes no alert; any refusal after `merge`'s own
-  dismissals also lists those, which stay dismissed. For each alert the
-  check names, the maintainer reopens it if it is dismissed, then fixes
-  it, drops the member that moved it, or dismisses it under another
-  reason; where only a read from GitHub failed, rerun `merge` first.
+  Before the merge, `merge` takes each alert code scanning lists as
+  dismissed "used in tests" on master or on the batch's merge ref, and
+  finds every line with that alert's hashed text at the batch head, in the
+  alert's file and in each file the batch adds or changes. It refuses while
+  any such line is not test code by the same rule or cannot be judged, and
+  until code scanning has analysed the batch head and master up to the
+  batch's base (Markdown aside). The check changes no alert. For each alert
+  it names, the maintainer reopens the alert, then fixes it, drops the
+  member that moved it, or dismisses it under another reason; where only a
+  read from GitHub failed, rerun `merge` first.
 
 ## Docs-only pull requests
 
@@ -285,84 +276,27 @@ gh pr edit <number> --add-label ready-to-batch
 ```
 
 The label is the claim that the reviews are done; only someone with triage
-or write access can apply it. The script does not check reviews, since
-this repository records them in the pull request body rather than as
-GitHub approvals, but `status` shows the review decision. It does check
-CI for a known failure: a labelled pull request whose current head
-has a failing check sits the batch out without a comment and keeps its
-label, and joins a later batch once a rerun of the failed job passes or a
-push replaces that head; the failing reason names the red checks. One
-check name is never counted: `Frozen judge probes (report only) / <os>`
-from the `Rust shim` workflow (`REPORT_ONLY_CHECK` in `ops/integrate.py`).
-No workflow produces it since the Python freeze removed that job, so it
-matters only for a head whose run predates that. Until the package's
-deletion the script also applied the Python freeze itself, with master's
-copy of `rust/ci/python_freeze.py`; a master holding neither the package
-nor the guard freezes nothing, and one that lost the guard but still holds
-the package refuses. While a base still has the package: a member whose merge changes
-`pseudolife_memory/` on the batch branch without the `freeze-exception`
-label is dropped with the guard's
-refusal, whatever its `Python freeze` check reported; judged on the merge,
-not on a merge-base diff, which a criss-cross history can leave empty.
-`open` and `merge` then refuse a batch holding any commit that is neither
-a member's merge nor the one generated commit, a generated commit that
-touches the package, or a member whose label has gone since `build`.
-Each member's own change against master is judged too, whichever merge
-carries it: a stacked child merged first brings its parent's change, and
-the parent still needs its own label, so an unlabelled parent is dropped
-and any member whose head carries it is left out until the parent lands,
-leaves the stack, or the maintainer rules it an exception. The parents
-looked for are the open pull requests, whatever their base, whose current
-head is in a member's history. Two shapes are not found, so the member's
-own label covers what its diff shows: a parent that pushed again after the
-child stacked on it (its current head is not in the child), and a parent
-change from a branch with no open pull request. A child whose frozen files
-are exactly a labelled parent's waits for that parent, keeping its label,
-and does not keep out a labelled pull request stacked on it; one that
-edits them further is refused as its own change. A member whose change
-cannot be read (a shallow checkout, or a branch with no history in common
-with master) refuses the whole build and changes no label, and so does a
-failed or possibly cut-off listing of the open pull requests. A guard deleted from master is found with
-`--full-history`, so a deletion inside a merge resolution still refuses, and
-a shallow clone refuses rather than guess. A
-member whose head the batch already holds (a stacked child merged first, a
-head already on master) makes no merge commit; it is recorded as contained,
-and its changes count under the merge that brought them. Subject to the snapshot checkpoint below, pending,
-cancelled, green or no checks admit it: a run cancelled by hand or by a
-re-trigger gave no verdict. GitHub also reports a job that ran past its
-`timeout-minutes` as cancelled, so the script reads the annotations of
-the latest attempt of each cancelled job: the runner's timeout message
-counts as failing, since the head likely hangs, and annotations it cannot
-read leave the pull request out of this batch as `unverified` until a
-retry reads them. A gate job (one that runs under `always()` and needs
-other jobs, such as `Parity / <os>`) still runs after a cancel and fails
-because the jobs it needs did not pass. The Parity gate's first step,
-"A needed job was cancelled" (`if: ${{ contains(needs.*.result,
-'cancelled') }}`, `run: exit 1`), fails exactly then and skips the verdict
-step, which reaches the same result. The gate counts as cancelled only
-when all of these hold: in the workflow file at the head commit, the gate
-has that exact step (only `name`, `id`, that `if` and that `run`), every
-gate step is a `run` step with a unique literal name, the gate sets no
-`defaults`, `env`, `container` or `services`, and its other settings and
-the workflow's `defaults` and `env` equal the checkout's copy; that step is,
-by position and name, the only one that failed, on every failed leg of the
-gate in that run attempt, listed in the rollup or not, except a leg that
-ran no step at all in a run attempt that itself concluded `cancelled` (a
-cancel that lands while the gate is starting fails it before any step, so
-it gave no verdict); no other job in that
-run attempt failed, timed out or needs action; and the jobs it needs
-include a cancelled one, none unfinished and none that ran past its
-timeout. A head that changes the gate's settings therefore stays failing
-until that change is on master. A head whose gate has
-no such step, from before the step was added, stays failing, because there
-a broken verdict script and a cancel fail the same step. The script reads
-the head's workflow because the API does not name the merge ref GitHub
-ran a pull request's workflow from, and refuses the downgrade when the run
-lists a job that file does not define. A failure the checkout's own
-workflows define no gate for is failing without any API read. Any other
-gate failure is failing, and a run, job or step list it cannot read is
-`unverified`, naming the read that failed. `merge` still counts a
-cancelled or failed check on the batch itself as red.
+or write access can apply it. The script does not check reviews, since this
+repository records them in the pull request body rather than as GitHub
+approvals, but `status` shows the review decision. It does check CI for a
+known failure: a labelled pull request whose current head has a failing
+check sits the batch out without a comment and keeps its label, and joins a
+later batch once a rerun of the failed job passes or a push replaces that
+head; the failing reason names the red checks. `open` and `merge` refuse a
+batch holding any commit that is neither a member's merge nor the one
+generated commit, and one that lacks a member's merge. A member with no
+history in common with master in the batch checkout (a shallow clone, or an
+unrelated branch) refuses the whole build and changes no label. A member
+whose head the batch already holds (a stacked child merged first, a head
+already on master) makes no merge commit; it is recorded as contained, and
+its changes count under the merge that brought them. Subject to the snapshot
+checkpoint below, pending, green or no checks admit it. A cancelled check
+gave no verdict, and GitHub also reports a job that ran past its
+`timeout-minutes` as cancelled, so a head with one sits the batch out
+without a comment, keeps its label, and joins a later batch once the check
+is rerun. Rerunning the cancelled run clears it, because GitHub then lists
+only the new attempt; a separate later run of the same check does not.
+`merge` still counts a cancelled or failed check on the batch itself as red.
 
 ### Own-head snapshot checkpoint
 
@@ -411,12 +345,8 @@ containing it (merge master forward and push), or a rerun if that head
 already defines the step. Unreadable metadata names gh's cause and can be
 retried once that cause is fixed. `open` checks the selected members again
 before publishing; a newly pending or red replay refuses publication,
-and a changed head needing replay requires a fresh build. When the batch
-carries the first admission-aware opener but its base's builder predates
-admission, `open` computes the missing admission data for each held member
-and saves it only after publication succeeds. Required replay still must
-pass that check; bootstrap does not waive it. A plan missing admission
-fields from an already admission-aware base still needs rebuilding. The
+and a changed head needing replay requires a fresh build. A plan
+without admission fields needs rebuilding. The
 snapshot checkpoint does not replace the batch's full parity gate.
 
 Why not wait for all green CI on the member's own head: on 2026-10-20/21 four
@@ -438,8 +368,8 @@ decision 2026-11-09). One batch is open at a time. Ordinary `build` and
 `open` refuse another open integration batch. While its CI runs, the next
 batch can use the local procedure in [Stacked local gates](#stacked-local-gates).
 
-A release cut (a member whose own diff changes `project.version` in
-`pyproject.toml`) is batched alone, because the release is tagged at the
+A release cut (a member whose own diff changes the version in
+`rust/shim/Cargo.toml`) is batched alone, because the release is tagged at the
 batch's merge: whatever shares the batch ships in the release, while the
 release notes are the fragments the cut folded. When a ready cut is listed,
 `build` merges only the first cut and leaves the others out, keeping their
@@ -460,9 +390,6 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
-A Rust-only batch's `suite` runs only its real-client tests, and `open`
-takes that run's result ("Validating it").
-
 A conductor passes the members it intends to `build` (`build --expect
 <PR,PR...>`), because without it a build that leaves one out or takes in
 another still succeeds and gates the wrong set.
@@ -480,52 +407,50 @@ another still succeeds and gates the wrong set.
   the label was applied (pull request number when that is unknown), and
   leaves the checkout on that branch. It pushes nothing, so no CI has
   started, and leaves the drop comments to `open` (unless no batch forms,
-  below); its plan waits in the worktree's git
-  directory for `open`. When the batch changes anything under `rust/`, it
-  last runs the Rust compile check (below) and exits 1 if that fails.
-  A labelled pull request that sits the batch out as not ready (a draft, a
-  pending replay, a failing or unreadable CI record) is also judged as if it
-  were ready, against master alone, and `build` prints what would still
-  refuse it (`#N, once ready: ...`, or "nothing else refuses it"): the
-  freeze, a refused parent its head carries, every CI budget job missing an
-  accept record, a release cut's unfolded fragments, and a conflict with
-  master (a compatible one only in the budget file is normalized, so it is
-  not shown). A conflict with another member
-  shows only once it merges. The report never refuses the build.
+  below); its plan waits in the worktree's git directory for `open`. When
+  the batch changes anything under `rust/`, it last runs the Rust compile
+  check (below) and exits 1 if that fails. A labelled pull request that sits
+  the batch out as not ready (a draft, a pending replay, a failing or
+  cancelled check) is also judged as if it were ready, against master alone,
+  and `build` prints what would still refuse it (`#N, once ready: ...`, or
+  "nothing else refuses it"): every CI budget job missing an accept record,
+  a release cut's unfolded fragments, and a conflict with master (a
+  compatible one only in the budget file is normalized, so it is not shown).
+  A conflict with another member shows only once it merges. The report never
+  refuses the build.
 - **The pull request checks.** Before `build` merges a member it runs the
   two checks of `ci.yml`'s `guards` step on the member's listed head merged
   with the batch base, through the same function (`evaluate` in
   `rust/ci/pr_hygiene.py`): a `changelog.d/` fragment or a `Changelog: none
-  - <reason>` commit line where the net diff needs one, and a GitHub
-  noreply author and committer address on every commit the head adds to the
-  base. The `guards` step skips a batch, and may never have passed on a
-  member's head (opened before the step existed, a diff that ran the full
-  lanes instead, a push after labelling), so `build` is where each member
-  is checked. A member that passes gets a line `checked #N <sha>: pull
-  request checks passed`; a fork's own addresses are printed as warnings, as
-  on its pull request, and a bot's pull request needs no fragment (both read
-  from the pull request's REST record, as the step's event carries it). A member
+  - <reason>` commit line where the net diff needs one, and a GitHub noreply
+  author and committer address on every commit the head adds to the base.
+  The `guards` step skips a batch, and may never have passed on a member's
+  head (opened before the step existed, a diff that ran the full lanes
+  instead, a push after labelling), so `build` is where each member is
+  checked. A member that passes gets a line `checked #N <sha>: pull request
+  checks passed`; a fork's own addresses are printed as warnings, as on its
+  pull request, and a bot's pull request needs no fragment (both read from
+  the pull request's REST record, as the step's event carries it). A member
   that fails is left out keeping its label, with no comment, and one line
   naming the offending commits or the missing fragment and reason line, and
   the fix; under `--expect` that stops the build as any left-out member
   does. Each member gets its own verdict, as on its own pull request: a
   stacked child whose own checks pass joins even when a parent it carries
-  failed, because the child's commits and diff include the parent's, and
-  the parent's line then says `Its commits land with #C`. A release cut is
+  failed, because the child's commits and diff include the parent's, and the
+  parent's line then says `Its commits land with #C`. A release cut is
   checked when the cut search reaches it, so a cut that fails is not chosen
-  to be batched alone and a check that cannot run on a member the cut
-  defers does not stop it. The `#N, once ready:` report names a failing
-  check for a member that waits. A check that cannot be evaluated (GitHub's
-  comparison refused or listed short, a listed commit missing an address or
-  message, an unreadable field of the pull request's record, an unreadable
-  merge or diff) refuses the whole build and removes its branch, naming
-  the member and that removing `ready-to-batch` from it lets the others
-  build. Stacked builds, `--from-stacked` and
-  `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`
-  from the controller checkout before it checks out any member. Not
-  checked: commits already on the base, and the batch's own merge commits
-  and generated commit, which `build` makes under the local git
-  identity.
+  to be batched alone and a check that cannot run on a member the cut defers
+  does not stop it. The `#N, once ready:` report names a failing check for a
+  member that waits. A check that cannot be evaluated (GitHub's comparison
+  refused or listed short, a listed commit missing an address or message, an
+  unreadable field of the pull request's record, an unreadable merge or
+  diff) refuses the whole build and removes its branch, naming the member
+  and that removing `ready-to-batch` from it lets the others build. Stacked
+  builds and `--from-stacked` run the same checks, and `build` loads
+  `pr_hygiene.py` from the controller checkout before it checks out any
+  member. Not checked: commits already on the base, and the batch's own
+  merge commits and generated commit, which `build` makes under the
+  local git identity.
 - **`--expect <PR,PR...>`** names the members the batch must hold. A named
   pull request that sits out stops `build` before any merge; after the
   merges, a named one that was dropped, an unnamed one that merged, or an
@@ -537,46 +462,41 @@ another still succeeds and gates the wrong set.
   the body and the comments `open` would post, then switches back; it
   creates, pushes and comments on nothing, and only says whether `build`
   would run the Rust compile check.
-- **`open`** publishes a built batch once its full suite passed on it
-  (a batch built `--after-drop` needs no suite result: "After a drop";
-  a Rust-only batch may give the result of its real-client tests alone:
-  "Validating it").
+- **`open`** publishes a built batch once its full suite passed on it.
   `--suite` takes the result JSON `ops/remote-suite.ps1` writes (the one
-  `suite` names) and refuses unless it tested exactly the batch head,
-  exited 0 and ran the real native client built from that head
-  (`real_client` true, `real_client_commit` the head; "Validating it");
-  `--suite-note` takes the result in words for a run that wrote no JSON
-  (`ops/wsl-suite.ps1` alone); the note must name the head's short sha and
-  say `real client: yes` for a client the run built, and the body says it
-  was not checked. A result for a selected run, or one from a launcher too
-  old to record its pytest arguments or the real client, is refused, so a
-  batch suite run before this rule needs a rerun.
-  `--harness` takes the result JSON `harness` writes.
-  It must bind the exact full head, gate kind, complete command and selection,
-  designated machine role, exit 0, a positive passing count without failures,
-  and valid start/end timestamps. An interrupted, partial, wrong-head or
-  not-run result refuses publication. There is no `--harness-note` bypass.
-  Before the push `open` refuses a plan whose Rust compile
-  check failed or did not run, or that predates the check, and records a
-  pass in the body. It also re-reads each
-  member's own CI and refuses if one turned red since `build`, naming it:
-  rebuild, and it sits out. If any step after the push fails, rerunning `open` with the same
+  `suite` names) and refuses unless it tested exactly the batch head, exited
+  0 and ran the real native client built from that head (`real_client` true,
+  `real_client_commit` the head; "Validating it"); `--suite-note` takes the
+  result in words for a run that wrote no JSON (`ops/wsl-suite.ps1` alone);
+  the note must name the head's short sha and say `real client: yes` for a
+  client the run built, and the body says it was not checked. A result for a
+  selected run, or one from a launcher too old to record its pytest
+  arguments or the real client, is refused, so a batch suite run before this
+  rule needs a rerun. `--harness` takes the result JSON `harness` writes. It
+  must bind the exact full head, gate kind, complete command and selection,
+  designated machine role, exit 0, a positive passing count without
+  failures, and valid start/end timestamps. An interrupted, partial,
+  wrong-head or not-run result refuses publication. There is no
+  `--harness-note` bypass. Before the push `open` refuses a plan whose Rust
+  compile check failed or did not run, or that predates the check, and
+  records a pass in the body. It also re-reads each member's own CI and
+  refuses if one turned red since `build`, naming it: rebuild, and it sits
+  out. If any step after the push fails, rerunning `open` with the same
   arguments resumes on the batch's own pull request without repeating a
   comment, even if master has moved since. Before the batch pull request
   exists, it refuses if the branch gained commits or master moved since
-  `build`. It
-  then pushes the branch, opens the batch pull request titled `integrate:
-  <date> batch N (#a, #b)`, whose body lists each member's merged head,
-  review link and CI plus the suite and Rust harness results, and comments
-  on each dropped member.
+  `build`. It then pushes the branch, opens the batch pull request titled
+  `integrate: <date> batch N (#a, #b)`, whose body lists each member's
+  merged head, review link and CI plus the suite and Rust harness results,
+  and comments on each dropped member.
 
-Drafts, heads with failing CI and heads that moved after listing are left
-out without a comment. A member that conflicts is dropped: the script
-aborts that merge, and `open` comments on the pull request naming what it
-collided with (master itself, or the earlier members that touch the
-conflicted files) and removes its label, so the next batch does not pick
-it up again; a dropped member whose head moved since `build` keeps its
-label and gets no comment. Its author merges master forward once the collision has
+Drafts, heads with failing or cancelled CI and heads that moved after
+listing are left out without a comment. A member that conflicts is dropped:
+the script aborts that merge, and `open` comments on the pull request naming
+what it collided with (master itself, or the earlier members that touch the
+conflicted files) and removes its label, so the next batch does not pick it
+up again; a dropped member whose head moved since `build` keeps its label
+and gets no comment. Its author merges master forward once the collision has
 landed, reruns its targeted tests, and re-applies the label. If no member
 merges cleanly, no batch is built, the collisions are reported at once and
 the local branch is deleted.
@@ -592,48 +512,38 @@ metadata extended 2026-11-05). The batch pull request names that commit under
 CI lane reasons live in independent `rust/ci/ci_budget_accept/*.json`
 fragments, written by `python rust/ci/ci_budget.py accept`. Authors leave
 `rust/ci/ci_budget_fingerprints.json` unchanged. Before merging a member,
-`build` checks that each changed job has a reason binding its prior
-baseline and current definition; regenerating fingerprints cannot supply
-that reason. A reason binds the baseline at the pull request's merge base,
-so `build` also drops a member whose changed job the batch base (master,
-or the open batch a stacked build sits on) has moved since then, naming
-the job, the accept's `before`, the base's baseline and the fix: merge
-master, rerun `ci_budget.py accept` for that job, and push. The jobs it
-judges include those of a workflow only the base budgets, and a job the
-base already holds exactly as the member has it needs no record. After
-each member's merge, `build` judges the merged tree against the base's
-baseline and drops the member (undoing its merge) if it leaves a job with
-no accept binding the two that the batch so far did not: two members
-editing one job merge into a definition neither accepted, a member removes
-an accept an earlier one needs, or a scope helper edit moves another
-member's new matrix job. A stacked child, or a member whose change the
-base already holds, merges into a definition an accept covers and stays.
-On a base from before generated baselines there is no baseline to bind,
-so this check (and the head check below) is skipped there. When the
-base's own accept files or workflows cannot be read and the merged tree
-is unreadable or still uncovered too, `build` refuses as the base's
-fault rather than dropping members; a member that repairs them reads
-clean and stays.
-The reader and legacy parity resolver come from the frozen
-master commit, never a member's executable code. Scope helper source from
-members is hashed as data. After merging, `build` derives the combined
-baseline without changing authored minutes or limits, and first refuses
-the build if the merged head changes any job with no accept binding the
-base's baseline to the merged definition, naming the members that changed
-it, or the base itself when its own workflows already differ from its
-baseline.
+`build` checks that each changed job has a reason binding its prior baseline
+and current definition; regenerating fingerprints cannot supply that reason.
+A reason binds the baseline at the pull request's merge base, so `build`
+also drops a member whose changed job the batch base (master, or the open
+batch a stacked build sits on) has moved since then, naming the job, the
+accept's `before`, the base's baseline and the fix: merge master, rerun
+`ci_budget.py accept` for that job, and push. The jobs it judges include
+those of a workflow only the base budgets, and a job the base already holds
+exactly as the member has it needs no record. After each member's merge,
+`build` judges the merged tree against the base's baseline and drops the
+member (undoing its merge) if it leaves a job with no accept binding the two
+that the batch so far did not: two members editing one job merge into a
+definition neither accepted, a member removes an accept an earlier one
+needs, or a scope helper edit moves another member's new matrix job. A
+stacked child, or a member whose change the base already holds, merges into
+a definition an accept covers and stays. A base without a readable baseline
+refuses the build. When the base's own accept files or workflows cannot be
+read and the merged tree is unreadable or still uncovered too, `build`
+refuses as the base's fault rather than dropping members; a member that
+repairs them reads clean and stays. The reader comes from the frozen master
+commit, never a member's executable code. Scope helper source from members
+is hashed as data. After merging, `build` derives the combined baseline
+without changing authored minutes or limits, and first refuses the build if
+the merged head changes any job with no accept binding the base's baseline
+to the merged definition, naming the members that changed it, or the base
+itself when its own workflows already differ from its baseline.
 
-Branches using the former shared budget format join only a base from
-before generated baselines (`rust/ci/ci_budget_fingerprints.json`); on a
-later base a legacy branch that changes a job must first merge master and
-record acceptance fragments. There, verified legacy approvals are retained
-in an inert `imported-<head>.json` archive.
-If only the old shared fingerprint/history fields conflict, `build`
-merges the authored budget data and regenerates the derived fields. A
-conflicting measured cost, limit or other authored value still drops the
-member. A legacy branch changing the parity resolver must first merge
-master and use acceptance fragments, since its resolver is not executed
-inside the batch controller.
+A branch still using the former shared budget format must first merge master
+and record acceptance fragments. If only `rust/ci/ci_budget.json` conflicts
+and the two sides agree on every value both changed, `build` merges the
+authored budget data. A conflicting measured cost, limit or other authored
+value still drops the member.
 
 The suite's client build does not compile every
 workspace target, so two members that each compile alone can break the
@@ -779,8 +689,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `real_client_commit` the batch head, and a `--suite-note` must say
      `real client: yes`. There is no escape for a batch that "touches
      nothing the real-client tests cover", because no tool can judge that
-     (conductor ruling, 16 November 2026). A Rust-only batch runs these
-     tests alone instead (below).
+     (conductor ruling, 16 November 2026).
    - **A gate that cannot build stops, and the batch does not open.** Under
      8 GB free where the cache lives, the run refuses before building and
      names the space. Without cargo it refuses and names the need. A failed
@@ -793,52 +702,14 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      machine, where the lane runs `-n 2 --dist loadfile`. It is Linux only
      (WSL or the Linux box), so it covers the hosted `test` lane's
      conditions and never the macOS or Windows lite lanes'. Their
-     real-client tests are still first run by the batch's hosted CI.
-     A dev-profile Linux client is about 300 MB, over the client's 256 MiB
-     archive limit; the installer tests pack a debug-stripped copy
-     (#1556, #1560).
-   - **A Rust-only batch runs only its real-client tests** (maintainer
-     ruling, 3 December 2026). When CI calls a batch's diff Rust-only,
-     hosted CI skips the Python suite lanes on the batch pull request and
-     on its master push, and the next nightly runs them on master's tip.
-     The rest of the suite would only check Python the batch never
-     touched, but the real-client tests run the installers against the
-     native client the batch changed, and no hosted lane on the batch runs
-     them (#1634). `build`, `suite` and `open` decide
-     with CI's own classifier, not a copy: `ci.yml`'s `scope` step
-     ("Classify the change"), read from master, never from the batch head,
-     whose members could rewrite it, and run under bash (Git Bash on
-     Windows) on `git diff --no-renames --name-only <base> <head>` with
-     Git's default path quoting, as it runs on the batch pull request. The
-     step gets only the variables it reads and a PATH of bash's own tools,
-     and never a bash or tool inside the batch checkout. When it says
-     `rust_only=true` and `python=false`,
-     `suite` runs, with the client built from the batch head as above,
-     only the test files the client reaches: those under `tests/` at the
-     head that name `PSEUDOLIFE_NATIVE_TEST_BINARY`, the one variable the
-     launcher hands it over in, or load, directly or through other modules
-     there, one that does (by import, or by a string naming the module or
-     its file, as `runpy` or `importlib` takes it). `open` then takes that
-     run's result only when its pytest arguments are exactly that selection, recomputed
-     at the head, and records "Local full suite: not required, Rust-only
-     batch" with the classifier, the range and the run; a full-suite
-     result still counts. A Python file under `tests/` that does not
-     parse, a `conftest.py` that reaches the variable, a Python file outside
-     `tests/` that names it (other than `ops/integrate.py`, which reads it,
-     and the hosted stress loop, `rust/ci/stress.py` with its test, which
-     sets it only for a pytest it starts), or no test that reaches it means
-     the full suite runs. When the step cannot run as CI runs it (no workflow or no bash
-     `scope` step on master, no bash, a call other than that one diff, an
-     exit or output it never gives), the batch needs the full suite and
-     `suite` says why. A stacked batch decides on its diff from the open
-     parent, and its rebuild decides again. The Rust compile check, the
-     harness and the hosted batch run stay.
-   - **A Rust and documentation batch still runs the full suite here**,
-     although hosted CI skips the Python suite lanes for it ("What CI runs
-     where"), because its real-client and document tests alone take about
-     as long on the box and check less (22 December 2026: 17.4 and 19.3
-     minutes, against a median of 16.6 for the full suite). Built again
-     after a drop, it runs no local suite, as any batch ("After a drop").
+     real-client tests are still first run by the batch's hosted CI. A
+     dev-profile Linux client is about 300 MB, over the client's 256 MiB
+     archive limit; the installer tests pack a debug-stripped copy (#1556,
+     #1560).
+   - **A Rust-only batch, and a Rust and documentation one, runs
+     the full suite here too**, although hosted CI skips the Python suite
+     lanes for both ("What CI runs where"), because the tests they need take
+     nearly as long alone and check less.
 2. `python ops/integrate.py harness` runs the Rust harness Python tests on
    the Windows dev VM at that same head. The full suite collects only
    `tests/`, never these tests under `rust/`. Before any compile or suite,
@@ -943,15 +814,15 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    Some failures only hosted CI shows, because the batch is the first full
    run its members get: the Windows and macOS lite lanes, parity shards,
    clippy and fmt. Attribute the failing job to the member whose files it
-   covers (`scope` in both workflows, `rust/ci/parity_scope.py` for a
-   parity shard). A Windows-only failure with a non-deterministic
-   signature gets one rerun on the current merge ref, naming the test and
-   its flake issue (open one if none exists) on the batch pull request; a
-   second or deterministic Windows-only failure goes to the Windows dev VM
-   (CLAUDE.md "Dev machines"); otherwise drop the attributed member with a
-   comment, close the batch and build again. If no member can be attributed, bisect by building
-   smaller batches. When the dropped member shares nothing with the rest,
-   the batch built again can take the fast path ("After a drop", below).
+   covers (`scope` in both workflows, `rust/ci/parity_scope.py` for a parity
+   shard). A Windows-only failure with a non-deterministic signature gets
+   one rerun on the current merge ref, naming the test and its flake issue
+   (open one if none exists) on the batch pull request; a second or
+   deterministic Windows-only failure goes to the Windows dev VM
+   ([dev-machines.md](dev-machines.md), "Rules for using them"); otherwise
+   drop the attributed member with a comment, close the batch and build
+   again. If no member can be attributed, bisect by building smaller
+   batches.
 4. CI on the batch pull request is the combined check of its members and
    their only full CI; no member is ever merged directly. If master moves
    before the merge, merge it forward only under the `merge-forward`
@@ -976,7 +847,7 @@ python ops/integrate.py harness
 `build --stacked` verifies the sole open batch's plan, local branch, and
 published head. It starts from that head and uses the normal admission and
 build checks, excluding members already in the parent batch. During this
-build the freeze and budget tools come from the open parent's head,
+build the budget tools come from the open parent's head,
 which includes code that has yet to merge. The resulting
 `stacked/<date>-batch-N` branch stays local and `open` refuses it. The gates
 run on that commit with the usual recipes, including the native client in
@@ -991,7 +862,7 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 ```
 
 The first command rebuilds the integration batch on current master. It
-judges admission again with the freeze and budget tools from merged
+judges admission again with the budget tools from merged
 master, then compares the complete Git trees, including generated files.
 A different tree needs an ordinary build and fresh gates. A closed unmerged parent, a moved
 head, a missing plan, or a dirty checkout also prevents reuse. A successful
@@ -1009,138 +880,8 @@ source worktree's Git directory. Locate it there with
 `git rev-parse --git-path integrate-plans/stacked/<date>-batch-N.json`.
 If the source worktree has already been pruned, build normally and run fresh gates.
 
-`status` lists stacked plans and flags invalid ones. `--stacked`,
-`--from-stacked`, and `--after-drop` are mutually exclusive.
-
-## After a drop
-
-A batch that opened, went red in hosted CI and was closed already paid for
-a full local gate (only its real-client tests, if it was Rust-only) and
-most of a hosted run. When its culprit is dropped
-and that pull request touched nothing the rest share, the batch built again
-does not pay for them twice (the maintainer's ruling, 17 November 2026):
-
-```bash
-python ops/integrate.py build --after-drop <closed batch PR>
-python ops/integrate.py open
-python ops/integrate.py merge   # once `test` and CodeQL passed on the new head
-```
-
-**What it skips.** The whole off-PC gate except the compile check: the
-local full suite and the Rust harness. `open` requires
-neither result when absent, and the body says they were not run.
-Any supplied result is checked exactly as for an ordinary batch: it must
-pass on this head, and its passing evidence is recorded in the body. A
-failed, not-run or mismatched supplied result refuses the open. This is
-kept in the tool's one `_after_drop_rulings` function. The Rust
-compile check still runs, and `open` still refuses a head that did not
-pass it.
-
-**What it carries.** `merge` still waits for `test` to pass on the new head
-itself (or, on a Rust-only or a Rust and documentation head, to be skipped
-by a successful `scope`, below). A job still running on the new head is not
-waited for when it
-concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
-(its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
-scanning posts): the analysis reads the whole tree, which lost the dropped
-members' code, so they must pass on the new head (a red `CodeQL` result
-whose open alerts are all test code is dismissed as under "CodeQL" above,
-and then passes there). One not reported there
-yet is waited for, and so is the `CodeQL` result whenever the CodeQL
-workflow ran on either head, since code scanning posts it after the runs
-end; an `Analyze` job still missing once every run on the new head has
-finished refuses the fast path. A job that was skipped,
-neutral, failed, cancelled or missing there must pass on the new head. For
-a job that failed there, a skip on the new head counts as a pass only when
-its workflow's scope job (CI's `scope`, the Rust workflow's `Scope`)
-succeeded on the new head and nothing in that workflow's run there failed,
-was cancelled or timed out, since scope skips a lane once the dropped
-change that triggered it is gone (the conductor's ruling, 17 November
-2026; the tool's `AFTER_DROP_SKIP_PASSES` demands a success instead). A
-neutral result is never a pass for such a job. A
-required lane the new head never reported counts as carried only once
-every workflow run on the new head has finished. A job that did not pass on
-the closed head and has not appeared on the new one is waited for; once
-every run on the new head has finished without it, the fast path refuses.
-Any check that has finished red or cancelled on the new head refuses the
-merge, carried or not, and so does a failure whose rerun is still running,
-so a carried job that fails before the click is a failure. Before it
-merges, `merge` reads every check again and posts a comment on the batch
-pull request (and prints it): each carried job with its run on the closed
-head, each job that passed on the new head, and the state of every check
-at that moment. It reads every check once more after the comment and
-merges with the head pinned.
-
-**When it applies.** `build --after-drop` checks each of these itself and
-refuses, naming the one that failed and building nothing, unless all hold:
-
-- the named pull request is a batch from an `integrate/*` branch into
-  `master`, closed and not merged, and this checkout holds the plan of the
-  run that built and opened it, at the head GitHub shows;
-- `master` is exactly the commit the closed batch was built on;
-- the new batch's members are the closed batch's members minus the dropped
-  ones, at the same heads: nobody joined, nobody pushed, at least one was
-  dropped, and the build left nobody else out;
-- no file a dropped pull request changes is changed by a remaining member;
-- a dropped pull request changes no code every test or job shares: anything
-  under `tests/` but `tests/test_*.py`, any `conftest.py`, Python under
-  `rust/` other than `test_*.py`, anything in a folder under a Rust crate's
-  `tests/` (`tests/common/mod.rs`, which many test binaries compile in), `.github/`, `ops/integrate.py`,
-  dependency manifests and lock files (`pyproject.toml`, `uv.lock`,
-  requirements files, any `Cargo.toml` or `Cargo.lock`, the Rust toolchain
-  file, `package.json` and the npm lock files), JSON under `rust/ci/`, the
-  settings a runner, linter or build tool reads by itself (anything under a
-  `.config/` or `.cargo/` folder, `pytest.ini`, `clippy.toml`,
-  `rustfmt.toml`, `tsconfig*.json`, `vite.config.*` and the like), any path
-  a workflow's steps, inputs or filters name (a CI script, a Dockerfile; a
-  comment does not count), and a test module another Python file imports
-  (a shared fixture);
-- the new head differs from the closed one only in the dropped members'
-  files and the batch's generated metadata.
-
-The generated metadata the batch's own commit rewrites
-(`rust/ci/ci_budget_fingerprints.json` and
-the imported accept records) is left out of these comparisons; a member's
-own edit to `rust/ci/ci_budget.json` or another accept record is not. The
-plan keeps what it relied on (the closed batch's number and head, the
-dropped members and their files, the remaining members and their heads),
-and `build`, `open` and the batch body print it.
-
-**It merges early.** The rebuilt batch merges before every hosted job on
-its new head has finished, which no other batch does: once `test` and
-CodeQL's checks passed there, the jobs that passed on the closed batch are
-not waited for again.
-
-**When it saves time.** A summary job, such as `Parity / <os>` over the
-parity shards, is a job like any other: if it did not pass on the closed
-head (one shard went red), it must pass on the new one, so it waits for the
-carried shards it needs, and the fast path saves no time while they run;
-`merge` says so, naming them. So the fast path pays off when the closed
-batch went red outside the Rust workflow, `test` alone for example.
-
-**A Rust-only rebuilt batch** (the maintainer's ruling, 17 November 2026):
-`scope` skips `test` on a head with no Python change, and `merge` accepts
-that `test` as skipped only when `scope` itself succeeded on the new head.
-So on a Rust-only rebuilt batch only the compile check and the quick lanes
-run fresh on the new head. A `test` skipped while `scope` is still running
-waits for `scope`; one skipped while `scope` failed, was skipped or never
-reported, and a neutral `test`, refuse the fast path: rerun the job, or
-close the batch and build it again without `--after-drop`.
-
-**A Rust and documentation rebuilt batch** is accepted with `test` skipped
-in the same way, but `guards` must succeed on the new head itself and is
-never carried from the closed one: it is the only job that runs the
-documents' tests there, and dropping a member can break one of them
-(`llms-full.txt` against a guide). The same holds when the closed batch was
-one and the drop left only Rust or only documentation. `merge` asks master's
-classifier which kind each head is, and when that cannot say, treats a head
-CI does not call Rust-only as this one. Such a rebuild has no full Python
-suite on its own head before it merges, hosted or local: of the tests under
-`tests/` it gets only the three sets `guards` runs, and the next nightly is
-the first full run.
-
-A batch that went red in the local gate and never opened has no hosted
-results to carry, so it is built again the ordinary way.
+`status` lists stacked plans and flags invalid ones. `--stacked` and
+`--from-stacked` are mutually exclusive.
 
 ## Merging it
 
@@ -1173,10 +914,6 @@ hold:
   `TIMED_OUT` included, refuses naming the check. A rerun that superseded
   a failure counts;
 - master has not moved since `build`, or the head contains current master.
-
-A batch built `--after-drop` merges on the carried checks described under
-"After a drop" instead of waiting for every check; everything else here
-holds for it too.
 
 It then runs `gh pr merge <N> --merge --admin --match-head-commit <head>`,
 so GitHub merges nothing but that head, and checks each member by its

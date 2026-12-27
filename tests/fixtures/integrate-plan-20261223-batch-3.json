@@ -1,0 +1,56 @@
+{
+  "branch": "integrate/2026-12-23-batch-3",
+  "base_sha": "feb45ef00d4cb5c06a52fc0c7116d60db38e24dd",
+  "label": "ready-to-batch",
+  "head": "50c9839390b23a01305575ae40757e447e748d24",
+  "pr": 2507,
+  "merged": [
+    {
+      "number": 2498,
+      "title": "fix(console): build the Console with vite 8.4.5, past its dev-server code execution hole",
+      "sha": "4298d99dd9cb6f6f695211f96d9efc123f563b43",
+      "url": "https://github.com/Pseudogiant-xr/Pseudolife-MCP/pull/2498",
+      "review": "NONE",
+      "checks": "green",
+      "labeled_at": "2026-12-22T16:21:47Z",
+      "draft": false,
+      "checks_why": "",
+      "report_only_red": [],
+      "snapshot_required": true,
+      "snapshot_ci_skip": false,
+      "snapshot": "satisfied",
+      "snapshot_why": "",
+      "rust_jobs": "Rust / ubuntu-latest: success; Rust / windows-latest: success",
+      "labels": [
+        "ready-to-batch"
+      ]
+    },
+    {
+      "number": 2502,
+      "title": "fix(daemon): saving one fact no longer deletes another or stops later facts from being saved",
+      "sha": "293beb4d41facafc199b0564f7c6b9486cae702e",
+      "url": "https://github.com/Pseudogiant-xr/Pseudolife-MCP/pull/2502",
+      "review": "NONE",
+      "checks": "green",
+      "labeled_at": "2026-12-22T17:24:03Z",
+      "draft": false,
+      "checks_why": "",
+      "report_only_red": [],
+      "snapshot_required": true,
+      "snapshot_ci_skip": false,
+      "snapshot": "satisfied",
+      "snapshot_why": "",
+      "rust_jobs": "Rust / ubuntu-latest: success; Rust / windows-latest: success",
+      "labels": [
+        "ready-to-batch"
+      ]
+    }
+  ],
+  "dropped": [],
+  "markers": [],
+  "generated_commit": "50c9839390b23a01305575ae40757e447e748d24",
+  "census_drift": [],
+  "contained": [],
+  "rust_check": "passed",
+  "rust_check_where": "Windows dev VM"
+}

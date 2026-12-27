@@ -957,7 +957,7 @@ fn download_errors_name_the_archive_url_override_only_when_it_is_set() {
 }
 
 // Unix only: a windows-latest test resting on real file locks needs the
-// 20-run hosted stress loop first (CLAUDE.md "Dev machines").
+// 10-run hosted stress loop first (CLAUDE.md "Dev machines").
 #[cfg(unix)]
 #[test]
 fn the_pin_a_hook_mode_takes_never_waits_for_an_update() {

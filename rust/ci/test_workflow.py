@@ -1068,8 +1068,7 @@ def test_daemon_artifact_is_built_once_and_shared_with_graph():
 
 GATE_NEEDS = ["scope", "rust", "rust-lint", "candidate", "parity-checks"]
 # The gate's first step fails when a job it needs was cancelled, and its
-# verdict step then skips, so the failed step itself says a cancel caused it
-# (ops/integrate.py reads that to tell a cancel from a failure).
+# verdict step then skips, so the failed step itself says a cancel caused it.
 CANCELLED_IF = "${{ contains(needs.*.result, 'cancelled') }}"
 CANCELLED_STEP = {"name": "A needed job was cancelled", "if": CANCELLED_IF, "run": "exit 1"}
 VERDICT_IF = "${{ !contains(needs.*.result, 'cancelled') }}"
@@ -2646,6 +2645,54 @@ def test_every_rust_cache_is_saved_on_failure_and_keeps_the_lockfile_hash():
         # the key would never change, and rust-cache skips the save on an
         # exact hit, so the cache would freeze at its first save.
         assert "add-rust-environment-hash-key" not in cache["with"], name
+
+
+MASTER_SAVES = "${{ github.ref == 'refs/heads/master' }}"
+MASTER_SAVED = {("rust.yml", "rust"), ("rust.yml", "rust-lint"), ("rust.yml", "candidate"),
+                ("rust.yml", "candidate-harness"), ("ci.yml", "test-lite-macos")}
+# The jobs that also save under a pull request's or a branch's own ref, and
+# what they save there: about 75 MB per suite (the self-hosted twin shares the
+# steps and never saves), and one stress loop's test binaries.
+OWN_REF_SAVERS = {("rust.yml", "parity-checks"): "${{ runner.environment != 'self-hosted' }}",
+                  ("rust.yml", "parity-selfhosted"): "${{ runner.environment != 'self-hosted' }}",
+                  ("rust.yml", "stress-build"): None}
+
+
+def rust_cache_savers():
+    """Every rust-cache step that can save, in every workflow: its save-if, or
+    None where the step has none (rust-cache then always saves)."""
+    found = {}
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                if uses_action(step, "Swatinem/rust-cache") and step["with"].get("save-if") is not False:
+                    found.setdefault((path.name, name), []).append(step["with"].get("save-if"))
+    return found
+
+
+def test_only_master_saves_the_rust_and_release_caches():
+    # A copy saved under a pull request is read by nobody else, and the 10 GB
+    # store drops what was read longest ago: on 2026-12-25 such copies pushed
+    # out master's release caches and five batches compiled from nothing.
+    expected = dict.fromkeys(MASTER_SAVED, [MASTER_SAVES]) | {job: [saves] for job, saves in OWN_REF_SAVERS.items()}
+    found = rust_cache_savers()
+    differ = sorted(job for job in found.keys() | expected.keys() if found.get(job) != expected.get(job))
+    assert not differ, (
+        f"{differ}: the save-if of a rust-cache step changed, or the step is new or gone. Use save-if: {MASTER_SAVES} "
+        "and add the job to MASTER_SAVED, or save-if: false when another job saves the same key")
+
+
+def test_master_runs_every_job_that_saves_its_caches():
+    """Master must fill what only it may save. A push runs the Rust jobs and
+    the nightly the release builds: a nightly that reuses a passed push skips
+    the Rust jobs, never the release builds."""
+    jobs = workflow()["jobs"]
+    for name in ("candidate", "candidate-harness"):
+        assert "push_passed" not in jobs[name]["if"] and "schedule" not in jobs[name]["if"], name
+    for name in ("rust", "rust-lint"):
+        # Skipped only for a change that needs no Rust lane, or by the nightly.
+        assert "batch_passed" not in jobs[name]["if"] and "builds" not in jobs[name]["if"], name
+    assert workflow()["concurrency"]["group"].startswith("${{ github.event_name == 'pull_request' && ")
 
 
 def test_every_rust_cache_hashes_only_the_pinned_toolchain():
