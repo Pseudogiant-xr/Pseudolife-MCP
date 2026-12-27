@@ -990,7 +990,7 @@ def test_guards_runs_every_selected_document_test_once(monkeypatch):
     steps = {step.get("name"): step.get("run", "").split() for step in workflow("ci.yml")["jobs"]["guards"]["steps"]}
     others = {*steps["Tree-wide guards"], *steps["Live tests that read rust/ files"]}
     left_out = set(tests) - set(ran)
-    assert "tests/test_integrate_script.py" in left_out and "tests/test_llms_txt.py" in ran
+    assert "tests/test_claude_md_citations.py" in left_out and "tests/test_llms_txt.py" in ran
     # Left out only for the whole file, never for one of its tests alone.
     assert {test.split("::")[0] for test in left_out} <= others
     assert not {test.split("::")[0] for test in ran} & others

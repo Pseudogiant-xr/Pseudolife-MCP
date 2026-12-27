@@ -12,12 +12,7 @@ tests"); the walkthrough is `docs/dev/merge-batches.md`.
     python ops/integrate.py build             # merge the batch locally
     python ops/integrate.py build --expect <PR,PR...>
                                               # and stop unless exactly those merge
-    python ops/integrate.py build --after-drop <closed batch PR>
-                                              # again without its dropped culprit,
-                                              # no suite ("After a drop")
     python ops/integrate.py suite             # its full suite on the remote machine
-                                              # (only the real-client tests for a
-                                              # Rust-only batch)
     python ops/integrate.py harness
     python ops/integrate.py open --suite <suite.json> --harness <harness.json>
                                               # push it, open its PR
@@ -57,14 +52,11 @@ from __future__ import annotations
 
 import argparse
 import base64
-import ast
-import copy
 import datetime as dt
 import functools
 import importlib.util
 import json
 import os
-import shutil
 import re
 import secrets
 import subprocess
@@ -73,7 +65,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 LABEL = "ready-to-batch"
@@ -85,16 +77,14 @@ STACKED_PREFIX = "stacked/"
 # so a lone ready one (an urgent fix, a revert, a release cut) gets its full
 # CI as a batch of one instead of merging directly.
 MIN_MEMBERS = 1
-# A release cut (a member changing the release version: the native client
-# crate's, rust/shim/Cargo.toml, or project.version in pyproject.toml while
-# the wheel is published; _changes_release_version) is batched alone: the
-# release is tagged at the batch's merge, so whatever shares the batch ships
-# in that release, while its notes are the fragments
+# A release cut (a member changing the release version, the native client
+# crate's in rust/shim/Cargo.toml; _changes_release_version) is batched
+# alone: the release is tagged at the batch's merge, so whatever shares the
+# batch ships in that release, while its notes are the fragments
 # the cut folded; a change merged beside the cut would ship with its
 # fragment unfolded, described under the next release. For the same reason
 # a cut must fold every fragment on master (_release_cut_alone).
 CHANGELOG_FRAGMENTS = "changelog.d"
-VERSION_LINE_RE = re.compile(r'version\s*=\s*"([^"]*)"\s*$')
 BATCH_RE = re.compile(r"^integrate/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 STACKED_RE = re.compile(r"^stacked/(\d{4}-\d{2}-\d{2})-batch-(\d+)$")
 MARKER_RE = r"^(<<<<<<<|>>>>>>>)( |$)"
@@ -271,8 +261,7 @@ class Member:
     checks: str
     labeled_at: str | None = None
     draft: bool = False
-    checks_why: str = ""   # for `unverified`: the read that failed; for `failing`: the red checks
-    report_only_red: tuple[str, ...] = ()   # red REPORT_ONLY_CHECK runs, shown, not counted
+    checks_why: str = ""   # for `failing` and `cancelled`: which checks
     snapshot_required: bool | None = None
     # Not required only because the head's own Rust run showed its scope
     # skipped the Rust lanes: `open` reads that run again before publishing.
@@ -280,7 +269,6 @@ class Member:
     snapshot: str = "not required"
     snapshot_why: str = ""
     rust_jobs: str = ""
-    labels: tuple[str, ...] = ()   # label names, for the Python freeze exception
 
 
 @dataclass
@@ -322,20 +310,12 @@ class Plan:
     # them (a stacked child merged first, or a head already on master): no
     # merge commit of their own, so `open` and `merge` do not demand one.
     contained: list[int] = field(default_factory=list)
-    # Pull requests whose own labelled change to the frozen package is in the
-    # batch through another member's merge (a stacked child) although they
-    # did not merge themselves: `open` and `merge` read their labels again.
-    carried: list[int] = field(default_factory=list)
     # `passed` or `not needed`, which `open` accepts, or `failed: ...` or
     # `not run: ...`; empty for a plan built before the check existed.
     rust_check: str = ""
     # Where it ran: empty for this host with no remote configured (as before),
     # `local` when forced here, else the remote machine's role.
     rust_check_where: str = ""
-    # Set by `build --after-drop` (docs/dev/merge-batches.md, "After a drop"):
-    # the closed batch this one repeats without its culprit, and the file
-    # lists that let it skip the suite and carry the closed batch's passes.
-    after_drop: dict = field(default_factory=dict)
     stacked_parent: StackParent | None = None
     stacked_source: StackSource | None = None
     rust_check_recipe: str = ""
@@ -370,15 +350,11 @@ class Plan:
         path = Plan.path(self.branch)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = asdict(self)
-        # Left out when empty, so the loader before `carried` existed
-        # (Plan(**raw)) still reads the plan: a revert of the change that
-        # added it, landed as a batch, runs that loader at `open`.
-        if not data["carried"]:
-            del data["carried"]
+        # Left out when empty, so a loader from before the field existed
+        # still reads the plan: a revert of the change that added it, landed
+        # as a batch, runs that loader at `open`.
         if not data["rust_check_where"]:
             del data["rust_check_where"]
-        if not data["after_drop"]:
-            del data["after_drop"]
         del data["hygiene"]
         for key in ("stacked_parent", "stacked_source", "rust_check_recipe"):
             if not data[key]:
@@ -427,27 +403,11 @@ _sleep = time.sleep
 _clock = time.monotonic
 
 # Conclusions that are a known failure on a member's own head. CANCELLED is
-# not one: a run cancelled by hand (maintainer, 2026-10-29: cancel CI that is
-# not part of a batch) or by a re-trigger gave no verdict, and the batch's CI
-# is its members' CI. `merge` still counts a cancelled batch check as red
-# (PASSING, above).
+# not one, but it gave no verdict either, and GitHub reports a job that ran
+# past its timeout-minutes the same way: a head with one waits for a rerun.
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 CANCELLED = "CANCELLED"
-# (workflow name, check-name prefix) of the one report-only check on a
-# member's head: rust.yml's frozen-probes job, "Frozen judge probes (report
-# only) / <os>", which runs only on ordinary pull requests, gates nothing
-# and is shown but never counted, because a lost probe runner (issue #1519)
-# says nothing about the change. A test pins that only that job produces
-# the prefix. `merge` does not use it: the probe never runs in a batch.
-REPORT_ONLY_CHECK = ("Rust shim", "Frozen judge probes (report only) / ")
-# GitHub reports a job that ran past its timeout-minutes as CANCELLED, not
-# TIMED_OUT, and the runner annotates it with this message (jobs
-# 116301727515 and 116323387861, 2026-10-15: "The job has exceeded the
-# maximum execution time of 25m0s"; runners in 2023-24 wrote "The job
-# running on runner <name> has exceeded ..."). Such a head likely hangs, so
-# it stays a known failure.
-TIMEOUT_ANNOTATION = re.compile(
-    r"The job (running on runner .+ )?has exceeded the maximum execution time")
+_ACTIONS_RUN = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 _ACTIONS_JOB = re.compile(r"/actions/runs/\d+/job/(\d+)(?:[?#].*)?$")
 SNAPSHOT_WORKFLOW = ".github/workflows/rust.yml"
 SNAPSHOT_JOBS = ("Rust / ubuntu-latest", "Rust / windows-latest")
@@ -514,20 +474,6 @@ def _has_snapshot_selector(base: str) -> bool:
     # A pre-feature base has no checkpoint to require. A failed Git read
     # raises instead of being mistaken for an absent selector.
     return bool(_out("ls-tree", base, "--", SNAPSHOT_SELECTOR))
-
-
-@functools.lru_cache(maxsize=None)
-def _base_has_snapshot_admission(base: str) -> bool:
-    """Read the frozen builder's Member schema without executing its code."""
-    try:
-        tree = ast.parse(_out("show", f"{base}:ops/integrate.py"))
-    except (Refusal, SyntaxError) as exc:
-        raise Refusal(_unread("the base builder's admission schema", exc)
-                      + "; fix that read and retry open") from None
-    return any(isinstance(node, ast.ClassDef) and node.name == "Member" and any(
-        isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
-        and field.target.id == "snapshot_required" for field in node.body)
-        for node in tree.body)
 
 
 def _snapshot_requirement(member: Member, base: str,
@@ -741,98 +687,48 @@ def _check_state(check: dict) -> str:
 
 
 def _checks(rollup: list[dict] | None) -> str:
-    """One word for a head's CI: green, pending, cancelled, unverified,
-    failing or none (`_checks_why`)."""
+    """One word for a head's CI: green, pending, cancelled, failing or none
+    (`_checks_why`)."""
     return _checks_why(rollup)[0]
 
 
-def _report_only(check: dict) -> bool:
-    """Whether a rollup entry is the report-only check: an Actions check run
-    of exactly REPORT_ONLY_CHECK's workflow whose name starts with its prefix."""
-    workflow, prefix = REPORT_ONLY_CHECK
-    return (check.get("__typename") != "StatusContext" and "context" not in check
-            and check.get("workflowName") == workflow
-            and str(check.get("name") or "").startswith(prefix))
-
-
-def _report_only_red(rollup: list[dict] | None) -> tuple[str, ...]:
-    """The report-only checks whose latest run did not pass, by name."""
-    return tuple(sorted({_check_name(check) for check in _latest_checks(rollup)
-                         if _report_only(check) and not _unfinished(check)
-                         and _check_state(check) not in PASSING}))
-
-
 def _checks_why(rollup: list[dict] | None) -> tuple[str, str]:
-    """(one word for a head's CI, why) over every check but the report-only
-    one (REPORT_ONLY_CHECK, which `_report_only_red` lists separately); for
-    `failing` the why names the red checks."""
-    counted = [check for check in rollup or [] if not _report_only(check)]
-    word, why = _counted_checks_why(counted if rollup else rollup)
-    if word == "failing" and not why:
-        red = sorted({_check_name(check) for check in _standing_failures(counted)})
-        why = ", ".join(red)
-    return word, why
-
-
-def _counted_checks_why(rollup: list[dict] | None) -> tuple[str, str]:
-    """(one word for a head's CI, why): green, pending, cancelled,
-    unverified, failing or none; `failing` and `unverified` keep a member
-    out of a batch, and for `unverified` the why names the read that failed.
-
-    A cancelled Actions job that is the latest attempt of its check is read
-    for the runner's timeout annotation: a timeout is `failing`, and
-    annotations that cannot be read leave the head `unverified` (retry).
-    A FAILURE of a gate job counts as cancelled when it failed at its
-    cancelled-need step only because jobs it needs were cancelled
-    (`_gate_cancelled`); any other failure is `failing` before any read.
+    """(one word for a head's CI, why): green, pending, cancelled, failing or
+    none. `failing` and `cancelled` keep a member out of a batch, and the why
+    names the checks.
 
     A failure is counted unless a run of the same check finished after it
-    started (`_standing_failures`): a head carries one run per event for
-    workflows such as Python freeze, so a failure made before a
-    `freeze-exception` label is superseded by the labelled event's run,
-    while a newer failure still outweighs an older success, and an older
-    run that is still going hides nothing."""
+    started (`_standing_failures`): a head can carry several runs of one
+    workflow, so a failure a later run replaced does not count, while a
+    newer failure still outweighs an older success, and an older run that
+    is still going hides nothing. Every cancelled check counts, whatever
+    other runs of it say: GitHub does not tell which run came later (a
+    partial rerun copies the jobs that had passed under new job numbers),
+    but after a rerun it lists only that run's new attempt, so rerunning
+    the cancelled run clears it. A gate such as `Parity / <os>` fails
+    because a job it needs was cancelled, so the why of a failing head
+    names the cancelled checks too."""
     if not rollup:
         return "none", ""
-    failures = _standing_failures(rollup)
-    if any(_check_state(check) != "FAILURE"
-           or not _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-           for check in failures):
-        return "failing", ""                # no gate's failure: nothing to read
-    local: dict = {}
-    if failures:
-        local = _local_workflows()
-        gates = _local_gates(local)
-        if not all(_gate_named(check, gates) for check in failures):
-            return "failing", ""            # the checkout defines no such gate
-    latest = {id(check) for check in _latest_checks(rollup)}
-    pending = cancelled = False
-    unread = ""                             # the first read that failed
-    runs: dict = {}
-    probes: dict = {}
-    for check in failures:
-        verdict, why = _gate_cancelled(check, runs, probes, local)
-        if verdict is False:
-            return "failing", ""
-        cancelled = True
-        unread = unread or (why if verdict is None else "")
+    red = {_check_name(check) for check in _standing_failures(rollup)}
+    stopped = _cancelled_checks(rollup)
+    if red:
+        return "failing", ", ".join(sorted(red)) + (
+            f"; cancelled on the same head: {stopped}, so rerun the whole cancelled run first" if stopped else "")
+    if stopped:
+        return "cancelled", stopped
+    return ("pending" if any(_unfinished(check) for check in rollup) else "green"), ""
+
+
+def _cancelled_checks(rollup: list[dict]) -> str:
+    """Every cancelled check, by the run whose rerun clears it."""
+    runs: dict[str, set[str]] = {}
     for check in rollup:
         if _check_state(check) == CANCELLED:
-            if id(check) not in latest:
-                continue                    # an attempt a rerun replaced
-            job = _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-            if not job:
-                cancelled = True            # no Actions job: no annotations
-                continue
-            timed_out, why = _probe_timeout(job.group(1), probes)
-            if timed_out:
-                return "failing", ""
-            cancelled = True
-            unread = unread or (why if timed_out is None else "")
-    pending = any(_unfinished(check) for check in rollup
-                  if _check_state(check) != CANCELLED)
-    return (("unverified", unread) if unread else ("pending", "") if pending
-            else ("cancelled", "") if cancelled else ("green", ""))
+            run = _ACTIONS_RUN.search(check.get("detailsUrl") or "")
+            runs.setdefault(run.group(1) if run else "", set()).add(_check_name(check))
+    return "; ".join(", ".join(sorted(names)) + (f" in run {run}" if run else "")
+                     for run, names in sorted(runs.items()))
 
 
 def _unread(what: str, exc: BaseException) -> str:
@@ -842,355 +738,6 @@ def _unread(what: str, exc: BaseException) -> str:
     else:
         cause = f"unexpected reply: {type(exc).__name__}: {exc}"
     return f"{what} could not be read ({cause})"
-
-
-def _probe_timeout(job_id: str, probes: dict) -> tuple[bool | None, str]:
-    """Whether a cancelled Actions job ran past its timeout-minutes, from the
-    runner's annotation read by the job's id (its check-run id); None (with
-    why) when the annotations cannot be read. `probes` caches the answer by
-    job id within one `_checks_why`."""
-    if job_id in probes:
-        return probes[job_id]
-    try:
-        # Every page (a job's own annotations can come first), one JSON
-        # string per message so a multi-line message is matched whole.
-        out = gh("api", f"repos/{{owner}}/{{repo}}/check-runs/{job_id}/annotations",
-                 "--paginate", "--jq", ".[].message | @json")
-        messages = [json.loads(line) for line in out.splitlines() if line.strip()]
-        answer: tuple[bool | None, str] = (
-            any(isinstance(m, str) and TIMEOUT_ANNOTATION.match(m) for m in messages), "")
-    except (Refusal, ValueError) as exc:
-        answer = (None, _unread(f"the annotations of job {job_id}", exc))
-    probes[job_id] = answer
-    return answer
-
-
-# A gate job runs under `always()` and fails unless the jobs it needs passed,
-# so a cancel that stopped those jobs still leaves it FAILURE: rust.yml's
-# `Parity / <os>` on #1059's head 3dda95a1 (run 40992819326, job
-# 123859514294, 2026-10-30) failed only because `Rust / <os>` was cancelled.
-# Its check run carries no cause (annotation "Process completed with exit
-# code 1"), so the cause is read from the workflow, the job's steps and the
-# run's jobs. Without `always()` a job is skipped once its run is cancelled,
-# so it cannot fail this way and its FAILURE stays its own.
-_ALWAYS = re.compile(r"\balways\(\s*\)")
-_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
-# The gate step that fails exactly when a job it needs was cancelled (and
-# skips the verdict step then), so a failure there has no other cause; a
-# gate without it fails at its verdict, which a broken verdict script would
-# do as well (Codex's repro on #1068: a `throw` there beside a cancelled
-# need), so it is never downgraded. Only these keys, which change nothing
-# the step does beyond its condition and command.
-CANCEL_STEP_IF = "${{ contains(needs.*.result, 'cancelled') }}"
-CANCEL_STEP_RUN = "exit 1"
-CANCEL_STEP_KEYS = {"name", "id", "if", "run"}
-# Gate job keys that change how a step starts (its directory, shell,
-# environment or machine) before its script runs, so the cancelled-need
-# step could fail on them: a gate carrying any is never downgraded. Its
-# other keys, and the workflow's `defaults` and `env`, must equal the
-# checkout's copy, which the gate already runs under.
-GATE_STEP_SETTINGS = {"defaults", "env", "container", "services"}
-WORKFLOW_STEP_SETTINGS = ("defaults", "env")
-# The runner's own first step: workflow step i (from 0) is API step i + 2.
-SETUP_STEP = "Set up job"
-# A job conclusion that is no failure on the head: a skip the gate admits or
-# rejects by design, or a cancel (whose timeout is read separately).
-_NO_VERDICT = {"success", "skipped", "neutral", "cancelled"}
-
-
-def _yaml():
-    try:
-        import yaml   # PyYAML, a project dependency; only a failed check needs it
-    except ImportError:
-        raise Refusal("telling a gate failed by cancelled jobs from a real failure "
-                      "reads the workflow with PyYAML, a project dependency this "
-                      "Python lacks; nothing was changed: run `python -m pip install "
-                      "pyyaml` (or use the project's environment) and try again") from None
-    return yaml
-
-
-def _template(name: str) -> re.Pattern:
-    """A `name:` template as the names GitHub gives its runs: every `${{ }}`
-    expression matches any text (a skipped matrix job keeps it literally)."""
-    return re.compile(".+".join(re.escape(part) for part in _EXPRESSION.split(name)))
-
-
-def _job_pattern(job_id: str, job: dict) -> re.Pattern:
-    """What a workflow job's runs are named: its `name` template, or its id,
-    which a matrix leg suffixes with its values in parentheses. A named
-    matrix job whose name holds no expression may get that suffix too; no
-    run here confirms it, so such a job matches none of its runs and its
-    gate is never downgraded (it stays failing)."""
-    name = job.get("name")
-    if not isinstance(name, str):
-        return re.compile(re.escape(job_id) + r"( \(.+\))?")
-    return _template(name)
-
-
-def _workflow(text: str, where: str) -> dict:
-    """A workflow file parsed, its jobs keyed by id as text."""
-    yaml = _yaml()
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ValueError(f"{where} is no YAML: {exc}") from exc
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, dict):
-        raise ValueError(f"{where} defines no jobs")
-    return dict(data, jobs={str(k): v for k, v in jobs.items() if isinstance(v, dict)})
-
-
-def _needs(job: dict) -> set[str]:
-    needs = job.get("needs") or []
-    return {needs} if isinstance(needs, str) else {str(n) for n in needs}
-
-
-def _is_gate(job: dict) -> bool:
-    return bool(_needs(job)) and bool(_ALWAYS.search(str(job.get("if", ""))))
-
-
-def _local_workflows() -> dict[str, dict]:
-    """This checkout's workflows by workflow name. `build` reads them on
-    origin/master and `open` on the batch branch, whose members can add or
-    change a gate: that only widens the gate filter, and a gate whose
-    settings differ from the batch's copy is still refused."""
-    _yaml()
-    folder = Path(_out("rev-parse", "--show-toplevel")) / ".github" / "workflows"
-    workflows = {}
-    for path in sorted(folder.glob("*.y*ml")):
-        try:
-            data = _workflow(path.read_text(encoding="utf-8"), path.name)
-        except (OSError, ValueError):
-            continue                        # unreadable here: no gate seen
-        workflows.setdefault(str(data.get("name") or f".github/workflows/{path.name}"), data)
-    return workflows
-
-
-def _local_gates(workflows: dict[str, dict]) -> list[tuple[str, re.Pattern]]:
-    """(workflow name, run-name pattern) of every gate job in the checkout's
-    workflows, the filter that keeps a plain failure from any API read. A
-    gate only the member's head defines is not seen, so its failure stays
-    failing."""
-    return [(name, _job_pattern(job_id, job))
-            for name, data in workflows.items()
-            for job_id, job in data["jobs"].items() if _is_gate(job)]
-
-
-def _gate_named(check: dict, gates: list[tuple[str, re.Pattern]]) -> bool:
-    return any(workflow == check.get("workflowName") and pattern.fullmatch(_check_name(check))
-               for workflow, pattern in gates)
-
-
-def _is_cancel_step(step: dict) -> bool:
-    """Named, with exactly `if: CANCEL_STEP_IF` and `run: exit 1`, and no key
-    but CANCEL_STEP_KEYS."""
-    return (set(step) <= CANCEL_STEP_KEYS and isinstance(step.get("name"), str)
-            and isinstance(step.get("if"), str) and step["if"].strip() == CANCEL_STEP_IF
-            and isinstance(step.get("run"), str) and step["run"].strip() == CANCEL_STEP_RUN)
-
-
-def _gate_steps(head: dict, gate_id: str, local: dict | None) -> tuple[list[str], int] | None:
-    """(the gate's step names, its cancelled-need step's index) when the
-    gate at the head can only fail that step on a cancel: no key in
-    GATE_STEP_SETTINGS, its other keys but `steps` and the workflow's
-    `defaults` and `env` equal to `local` (the checkout's copy), every step a
-    `run` step (no action, so no pre or post step) with a unique literal
-    name, and exactly one cancelled-need step. None otherwise."""
-    gate = head["jobs"][gate_id]
-    mine = (local or {}).get("jobs", {}).get(gate_id)
-    if not isinstance(mine, dict) or GATE_STEP_SETTINGS & set(gate):
-        return None
-    if ({k: v for k, v in gate.items() if k != "steps"}
-            != {k: v for k, v in mine.items() if k != "steps"}):
-        return None
-    if any(head.get(key) != local.get(key) for key in WORKFLOW_STEP_SETTINGS):
-        return None
-    steps = gate.get("steps")
-    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-        return None
-    names = [s.get("name") for s in steps]
-    if (any(not isinstance(n, str) or "${{" in n for n in names)
-            or len(set(names)) != len(names)
-            or any("uses" in s or not isinstance(s.get("run"), str) for s in steps)):
-        return None
-    cancels = [i for i, s in enumerate(steps) if _is_cancel_step(s)]
-    return (names, cancels[0]) if len(cancels) == 1 else None
-
-
-def _failed_at_cancel_step(steps: list, names: list[str], index: int) -> bool:
-    """Whether a gate job's API steps are the workflow's, in place, and the
-    one that failed is its cancelled-need step: API step 1 is the runner's
-    SETUP_STEP, workflow step i is API step i + 2 under its own name, and
-    every other step succeeded or skipped."""
-    ran = {int(step["number"]): (str(step["name"]), step.get("conclusion")) for step in steps}
-    if ran.get(1, ("",))[0] != SETUP_STEP:
-        return False
-    if any(ran.get(i + 2, ("",))[0] != name for i, name in enumerate(names)):
-        return False
-    failed = [number for number, (_, c) in ran.items() if c not in ("success", "skipped")]
-    return failed == [index + 2] and ran[index + 2][1] == "failure"
-
-
-def _static_parity_peer(gate_id: str, jobs: dict) -> str | None:
-    """Match the same verdict split into two static required check names."""
-    systems = {"parity": "ubuntu-latest", "parity-windows": "windows-latest"}
-    if gate_id not in systems or not systems.keys() <= jobs.keys():
-        return None
-    for job_id, system in systems.items():
-        job = jobs[job_id]
-        if job.get("name") != f"Parity / {system}" or job.get("runs-on") != system or "strategy" in job:
-            return None
-    common = [{k: v for k, v in jobs[job_id].items() if k not in ("name", "runs-on")}
-              for job_id in systems]
-    return next(job_id for job_id in systems if job_id != gate_id) if common[0] == common[1] else None
-
-
-def _gate_cancelled(check: dict, runs: dict, probes: dict,
-                    local: dict[str, dict]) -> tuple[bool | None, str]:
-    """Whether a FAILURE check is a gate that failed only because jobs it
-    needs were cancelled, with why when that cannot be read. All must hold:
-
-    - its job in the workflow file at the run's head commit runs under
-      `always()`, has `needs` and can fail its cancelled-need step on
-      nothing but a cancel (`_gate_steps`, against the checkout's copy in
-      `local`). GitHub runs a pull request's workflow from its merge ref,
-      which the API does not name, so every job the run lists must match a
-      job of that file, or the downgrade is refused;
-    - that step is, by position and name, the only one that failed, on this
-      leg and on every other failed leg of the gate in the run attempt,
-      whether the rollup lists that leg or not (`_failed_at_cancel_step`).
-      The two static Parity jobs count as legs only when their verdict
-      definitions agree and both match the checkout's cancel contract.
-      A leg may also run no step at all in an attempt that concluded
-      `cancelled` (cancelled while starting, so it gave no verdict);
-    - no other job in the run attempt failed, timed out or needs action
-      (the report-only check aside, REPORT_ONLY_CHECK), and none the gate
-      needs is unfinished;
-    - a job it needs, and nothing outside its needs, was cancelled, and no
-      such job ran past its timeout.
-
-    False when that is not proven; None when GitHub's record cannot be read.
-    `runs` caches each run attempt's and job's read, `probes` the timeout
-    reads."""
-    job = _ACTIONS_JOB.search(check.get("detailsUrl") or "")
-    if not job:
-        return False, ""
-
-    def job_meta(job_id: str) -> dict:
-        if ("job", job_id) not in runs:
-            runs[("job", job_id)] = json.loads(
-                gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}"))
-        return runs[("job", job_id)]
-
-    what = f"job {job.group(1)}"
-    try:
-        meta = job_meta(job.group(1))
-        key = (int(meta["run_id"]), int(meta["run_attempt"]))
-        if key not in runs:
-            what = f"run {key[0]}"
-            run = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{key[0]}"))
-            path, head = str(run["path"]).split("@", 1)[0], str(meta["head_sha"])
-            what = f"{path} at {head[:12]}"
-            data = _workflow(gh("api", "-H", "Accept: application/vnd.github.raw+json",
-                                f"repos/{{owner}}/{{repo}}/contents/{path}?ref={head}"), what)
-            what = f"the jobs of run {key[0]} attempt {key[1]}"
-            out = gh("api", "--paginate",
-                     f"repos/{{owner}}/{{repo}}/actions/runs/{key[0]}/attempts/{key[1]}/jobs"
-                     # 100 a page made GitHub answer 502 on every try for a
-                     # 140-job attempt (run 40995606796, 2026-10-30); 50 worked.
-                     "?per_page=50", "--jq", ".jobs[] | @json")
-            # The run's record describes its latest attempt only.
-            ended = run.get("conclusion") if int(run.get("run_attempt") or 0) == key[1] else None
-            runs[key] = (data, [json.loads(line) for line in out.splitlines() if line.strip()],
-                         ended)
-        data, listed, ended = runs[key]
-        defs = data["jobs"]
-        what = f"the jobs of run {key[0]} attempt {key[1]}"
-        patterns = {job_id: _job_pattern(job_id, d) for job_id, d in defs.items()}
-
-        def owners(name: str) -> set[str]:
-            return {job_id for job_id, p in patterns.items() if p.fullmatch(name)}
-
-        gate = owners(str(meta["name"]))
-        if len(gate) != 1:
-            return False, ""                # not one job of this workflow
-        gate_id = gate.pop()
-        definition = defs[gate_id]
-        needs = _needs(definition)
-        shape = _gate_steps(data, gate_id, local.get(str(check.get("workflowName"))))
-        if not _is_gate(definition) or shape is None:
-            return False, ""                # no gate, or none that names a cancel
-        shapes = {gate_id: shape}
-        peer = _static_parity_peer(gate_id, defs)
-        if peer is not None:
-            peer_shape = _gate_steps(data, peer, local.get(str(check.get("workflowName"))))
-            if peer_shape is not None:
-                shapes[peer] = peer_shape
-        if any(not owners(str(other["name"])) for other in listed):
-            return False, ""                # the run is not this file's
-        legs = [(str(meta["id"]), gate_id)] + [
-            (str(other["id"]), next(iter(named))) for other in listed
-            if len(named := owners(str(other["name"]))) == 1 and named <= shapes.keys()
-            and other.get("id") != meta.get("id")
-            and other.get("conclusion") is not None
-            and other.get("conclusion") not in _NO_VERDICT]
-        stepless = []
-        for leg, owner in legs:
-            names, index = shapes[owner]
-            what = f"job {leg}"
-            leg_meta = job_meta(leg)
-            steps = leg_meta.get("steps")
-            if steps == [] and ended == "cancelled" and leg_meta.get("conclusion") == "failure":
-                # Cancelling the attempt while this leg was starting failed it
-                # before any step ran (#1074's 7cb16da6), so it gave no
-                # verdict; the needed jobs below still decide.
-                stepless.append(leg)
-                continue
-            if not isinstance(steps, list) or not steps:
-                return None, f"the steps of job {leg} could not be read (none listed)"
-            what = f"the steps of job {leg}"
-            if not _failed_at_cancel_step(steps, names, index):
-                return False, ""            # this leg failed for another reason
-        what = f"the jobs of run {key[0]} attempt {key[1]}"
-        cancelled = []
-        for other in listed:
-            named = owners(str(other["name"]))
-            if other.get("id") == meta.get("id") or (len(named) == 1 and named <= shapes.keys()):
-                continue                    # a leg of this gate, read above
-            if _report_only({"workflowName": check.get("workflowName"),
-                             "name": other.get("name")}):
-                continue                    # shown, never counted (REPORT_ONLY_CHECK)
-            conclusion = other.get("conclusion")
-            if conclusion is not None and conclusion not in _NO_VERDICT:
-                return False, ""            # a job of the run failed
-            if not named & needs:
-                continue
-            if conclusion is None:
-                return False, ""            # a needed job never finished
-            if conclusion == "cancelled" and named <= needs:
-                cancelled.append(str(other["id"]))
-    except (Refusal, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return None, _unread(what, exc)
-    if not cancelled:
-        if stepless:
-            # The cancel reached only the gate: nothing failed, but no
-            # verdict was given either, so a rerun of its CI decides.
-            return None, (f"gate job {stepless[0]} was cancelled before it ran a step "
-                          "and no job it needs was cancelled (rerun its CI)")
-        return False, ""                    # no needed job was cancelled
-    verdict: tuple[bool | None, str] = (True, "")
-    for job_id in cancelled:
-        timed_out, why = _probe_timeout(job_id, probes)
-        if timed_out:
-            return False, ""
-        if timed_out is None and verdict[0]:
-            verdict = (None, why)
-    return verdict
-
-
-def _unfinished(check: dict) -> bool:
-    return (check.get("status") not in (None, "COMPLETED")
-            or _check_state(check) in ("", "PENDING", "EXPECTED"))
 
 
 def _check_name(check: dict) -> str:
@@ -1212,7 +759,7 @@ def _labeled_at(number: int, label: str) -> str | None:
 
 def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None = None) -> list[Member]:
     """Open labelled pull requests on master, in label-applied order."""
-    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels"
+    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup"
     rows = json.loads(gh("pr", "list", "--state", "open", "--label", label,
                          "--base", BASE, "--limit", "100", "--json", fields) or "[]")
     if exclude:
@@ -1222,17 +769,14 @@ def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None =
         checks, why = _checks_why(r.get("statusCheckRollup"))
         members.append(Member(number=r["number"], title=r["title"], sha=r["headRefOid"],
                               url=r["url"], review=r.get("reviewDecision") or "NONE",
-                              checks=checks, draft=bool(r.get("isDraft")), checks_why=why,
-                              report_only_red=_report_only_red(r.get("statusCheckRollup")),
-                              labels=tuple(label.get("name", "") for label in r.get("labels") or []
-                                           if isinstance(label, dict))))
+                              checks=checks, draft=bool(r.get("isDraft")), checks_why=why))
     base_sha = base_sha or _out("rev-parse", f"{REMOTE}/{BASE}")
     for m, row in zip(members, rows):
         jobs = {c.get("name"): c for c in _latest_checks(row.get("statusCheckRollup") or [])}
         m.rust_jobs = "; ".join(f"{name}: {_check_state(jobs[name]).lower() or str(jobs[name].get('status', 'pending')).lower()}"
                               if name in jobs else f"{name}: absent"
                               for name in ("Rust / ubuntu-latest", "Rust / windows-latest"))
-        if not m.draft and m.checks not in ("failing", "unverified"):
+        if not m.draft and m.checks not in ("failing", "cancelled"):
             m.snapshot_required, why = _snapshot_requirement(
                 m, base_sha, row.get("statusCheckRollup"))
             m.snapshot, m.snapshot_why = _snapshot_state(
@@ -1338,36 +882,22 @@ def _collision(member: Member, conflicted: list[str], merged: list[Member],
 def _not_ready(m: Member) -> str | None:
     """Why a labelled pull request sits this batch out, keeping its label.
 
-    Other CI can be pending, cancelled or absent: the batch's CI is its
-    CI. The own-head snapshot checkpoint must finish when required, and a
-    failing head is a known failure and waits."""
+    Other CI can be pending or absent: the batch's CI is its CI. The
+    own-head snapshot checkpoint must finish when required, a failing head
+    is a known failure and waits, and a cancelled check waits for a rerun."""
     if m.draft:
         return "is a draft"
     if m.checks == "failing":
         red = f" ({m.checks_why})" if m.checks_why else ""
         return (f"CI on its head is failing{red}; it joins a batch once a rerun of "
                 "the failed job passes or a push replaces that head")
-    if m.checks == "unverified":
-        why = m.checks_why or "GitHub's record of its CI could not be read"
-        return (f"{why}, so a timeout or a failure is not ruled out; it joins a "
-                "batch built once that read succeeds")
+    if m.checks == "cancelled":
+        return (f"CI on its head was cancelled ({m.checks_why}), which is no verdict and may be a "
+                "timeout; it joins a batch once that run is rerun (`gh run rerun <run id>`, once no other "
+                "run on the head is going; another run of the check does not replace it) or a push replaces "
+                "that head")
     if m.snapshot in ("pending", "failing", "unverified"):
         return m.snapshot_why or "own-head snapshot replay has not finished successfully"
-    return None
-
-
-def _project_version(rev: str) -> str | None:
-    """`project.version` in pyproject.toml at `rev`, read as text (no tomllib
-    on Python 3.10): the first `version = "..."` line of the [project] table."""
-    shown = git("show", f"{rev}:pyproject.toml", check=False)
-    if shown.returncode != 0:
-        return None
-    in_project = False
-    for line in shown.stdout.splitlines():
-        if line.startswith("["):
-            in_project = line.strip() == "[project]"
-        elif in_project and (match := VERSION_LINE_RE.match(line)):
-            return match.group(1)
     return None
 
 
@@ -1404,16 +934,11 @@ def _native_version(rev: str) -> str | None:
 
 
 def _changes_release_version(base: str, head: str) -> bool:
-    """Whether `head` changes the release version against `base`: the native
-    one, or pyproject.toml's while the wheel is published. Each counts only
-    where both revisions carry it, so a revision before the crate existed is
-    no signal, and neither is the pull request that deletes pyproject.toml
-    with the package (it changes no version)."""
-    for read in (_native_version, _project_version):
-        versions = read(base), read(head)
-        if None not in versions and versions[0] != versions[1]:
-            return True
-    return False
+    """Whether `head` changes the release version against `base`. It counts
+    only where both revisions carry one, so a revision before the crate
+    existed is no signal."""
+    versions = _native_version(base), _native_version(head)
+    return None not in versions and versions[0] != versions[1]
 
 
 def _fragments(rev: str) -> set[str]:
@@ -1462,7 +987,7 @@ def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None)
             f"rerun the cut's pinned tests, then re-apply the label{fact}")
 
 
-def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:
+def _release_cut_alone(plan: Plan, members: list[Member]) -> list[Member]:
     """The members to merge: all of them, or only the first ready release cut
     (a member whose own diff changes the release version), with the others
     left out keeping their labels.
@@ -1471,26 +996,16 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
     whatever shares the batch ships in the release, but only the fragments
     the cut folded are its notes. For the same reason a cut that would leave
     a fragment unfolded on the batch head (one that landed on master after
-    the cut was folded, or one the cut adds) is left out, with what to do.
-    A cut the freeze refuses (``refused``: its own change, or one its head
-    carries) is not chosen: it is dropped with the rest of the merge, and the
-    other members batch as usual."""
-    refused = refused or {}
+    the cut was folded, or one the cut adds) is left out, with what to do."""
     for m in members:
         if _not_ready(m) or _fetch_head(m.number) != m.sha:
-            continue
-        # The same test _merge_members leaves a member out by (its own entry,
-        # or _carried: a refused one its head carries that does not merely
-        # wait on a labelled parent). A cut skipped here for any other reason
-        # would still merge there, beside the other members.
-        if m.sha in refused or _carried(refused, m):
             continue
         base = _out("merge-base", plan.base_sha, m.sha)
         if not _changes_release_version(base, m.sha):
             continue
-        # Likewise a cut that fails the pull request checks. Only the cut is
-        # judged here; the rest are judged as they merge, so a check that
-        # cannot run on a member this cut defers does not stop it.
+        # A cut that fails the pull request checks is not chosen. Only the
+        # cut is judged here; the rest are judged as they merge, so a check
+        # that cannot run on a member this cut defers does not stop it.
         if _hygiene_verdict(plan, m):
             continue
         reason = _unfolded_reason(plan.base_sha, m, plan.stacked_parent)
@@ -1498,7 +1013,7 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
             plan.dropped.append(Dropped(m, reason))
             print(f"  dropped #{m.number}: {reason}")
             # Another cut among the rest is still batched alone.
-            return _release_cut_alone(plan, [other for other in members if other is not m], refused)
+            return _release_cut_alone(plan, [other for other in members if other is not m])
         for other in members:
             if other is not m:
                 plan.dropped.append(Dropped(
@@ -1560,13 +1075,24 @@ def _data_module(source: str, name: str):
         path.write_text(source, encoding="utf-8")
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules[name] = module   # a dataclass looks its own module up while it is built
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[name]
+            raise
     return module
+
+
+# What `build` calls in the base's ci_budget.py.
+_BUDGET_READER = ("definition_fingerprints", "parse_fingerprint_baseline", "parse_acceptance_document",
+                  "approval_reason", "merge_budget_data")
 
 
 @functools.lru_cache(maxsize=None)
 def _budget_tools(base_sha: str):
-    """The base commit's budget reader/resolver, frozen by immutable commit ID.
+    """The base commit's budget reader, frozen by immutable commit ID; None
+    for a base without one.
 
     A stacked build uses the open parent's head. Its rebuild uses merged master.
     """
@@ -1575,19 +1101,12 @@ def _budget_tools(base_sha: str):
         return None
     try:
         module = _data_module(source, "_batch_ci_budget")
-        supported = all(hasattr(module, name) for name in (
-            "definition_fingerprints", "parse_fingerprint_baseline", "parse_acceptance_document",
-            "parse_acceptance", "approval_reason", "scope_matrix", "fingerprints", "UNRESOLVED",
-            "budget_data", "merge_budget_data"))
-        if not supported:
-            if _budget_text(base_sha, CI_FINGERPRINTS) is not None:
-                raise ValueError("master's fingerprint baseline has no compatible reader")
-            return None  # The initial format migration is bootstrapped on its own head.
-        scope = _budget_text(base_sha, CI_SCOPE_CODE)
-        resolver = _data_module(scope, "_batch_parity_scope") if scope is not None else None
     except (Exception, SystemExit) as error:
         raise Refusal(f"{BASE}'s CI budget reader cannot load ({type(error).__name__}); fix it on {BASE} before building") from None
-    return module, resolver, scope
+    if lacking := [name for name in _BUDGET_READER if not hasattr(module, name)]:
+        raise Refusal(f"{BASE}'s CI budget reader has no {', '.join(lacking)}, which build calls; "
+                      f"fix it on {BASE} before building")
+    return module
 
 
 def _budget_records(rev: str, module) -> list[dict]:
@@ -1658,14 +1177,13 @@ def _budget_names(rev: str) -> set:
     return set(data or {})
 
 
-def _budget_base_baselines(base_sha: str, module) -> dict | None:
-    """The batch base's generated baseline, or None when the base predates
-    generated baselines (no file). A file that exists is parsed, so a
-    malformed one (JSON null included) refuses the build: it is the base's."""
+def _budget_base_baselines(base_sha: str, module) -> dict:
+    """The batch base's generated baseline. One that is missing or malformed
+    (JSON null included) refuses the build: it is the base's."""
     try:
         text = _budget_text(base_sha, CI_FINGERPRINTS)
         if text is None:
-            return None
+            raise ValueError(f"{CI_FINGERPRINTS} is missing")
         baselines = module.parse_fingerprint_baseline(json.loads(text))
         _budget_check_names(baselines)
         return baselines
@@ -1683,13 +1201,13 @@ def _budget_base_scope(base_sha: str, module) -> set:
     except ValueError as error:
         raise Refusal(f"the batch base {base_sha[:12]}'s CI budget cannot be read ({error}); "
                       "fix it there before building") from None
-    return names | set(_budget_base_baselines(base_sha, module) or {})
+    return names | set(_budget_base_baselines(base_sha, module))
 
 
-def _budget_base_state(base_sha: str, names, module) -> tuple[dict | None, dict]:
-    """The batch base's generated baseline (None before baselines were
-    generated) and lane definitions. They are the base's, so one that cannot
-    be read refuses the build rather than dropping a member."""
+def _budget_base_state(base_sha: str, names, module) -> tuple[dict, dict]:
+    """The batch base's generated baseline and lane definitions. They are the
+    base's, so one that cannot be read refuses the build rather than dropping
+    a member."""
     baselines = _budget_base_baselines(base_sha, module)
     try:
         definitions, _, _ = _budget_definitions(base_sha, names, module)
@@ -1720,22 +1238,21 @@ def _budget_fix(lanes, checked: bool = False) -> str:
     return f"merge {BASE} into the PR, rerun {commands}, push, then re-apply the label"
 
 
-def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value,
-                       generated: bool = True) -> str:
+def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value) -> str:
     befores = sorted({str(row.get("before") or "none") for row in records
                       if not row.get("legacy") and row.get("workflow") == name
                       and row.get("job") == job and row.get("fingerprint") == value})
     said = f"its accept names before {', '.join(befores)}" if befores else "it has no accept"
-    moved = (f"the base's baseline is now {landed or 'none'}" if generated and landed != recorded
+    moved = (f"the base's baseline is now {landed or 'none'}" if landed != recorded
              else "the base has since changed the job's definition")
     return f"{name}/{job}: the PR changed it from baseline {recorded or 'none'}, {moved}; {said}"
 
 
-def _budget_base_holds(value, at_base, base_baselines, landed) -> bool:
+def _budget_base_holds(value, at_base, landed) -> bool:
     """Whether the batch base already holds a member's definition of a lane
     (both made the same edit, or both removed the job): merged, it is no
     change, so nothing of the member's lands there."""
-    return value == at_base and (base_baselines is None or landed == at_base)
+    return value == at_base and landed == at_base
 
 
 def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
@@ -1743,10 +1260,9 @@ def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     merge base with the batch base and the base does not already hold, each
     with ``sha``'s definition (None for a removed job). It only names which
     members touched a lane; what lands is judged on the merged head."""
-    tools = _budget_tools(base_sha)
-    if tools is None:
+    module = _budget_tools(base_sha)
+    if module is None:
         return {}
-    module = tools[0]
     common = _out("merge-base", base_sha, sha)
     names = _budget_names(sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
     current, _, _ = _budget_definitions(sha, names, module)
@@ -1755,8 +1271,8 @@ def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     return {f"{name}/{job}": current[name].get(job) for name in names
             for job in current[name].keys() | previous[name].keys()
             if current[name].get(job) != previous[name].get(job)
-            and not _budget_base_holds(current[name].get(job), at_base[name].get(job), base_baselines,
-                                       (base_baselines or {}).get(name, {}).get(job))}
+            and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                       base_baselines.get(name, {}).get(job))}
 
 
 def _budget_unaccepted(rev: str, recorded: dict, module) -> tuple[dict[str, tuple], list[dict]]:
@@ -1787,9 +1303,8 @@ def _budget_uncovered(plan: Plan, rev: str) -> tuple[dict[str, tuple], list[dict
     the plan by the object ids of ``rev``'s budget inputs, which (with the
     base, which fixes the baseline and the reader) decide it: the batch so
     far before a merge is the head after the previous one, and the backstop
-    reads the last merged head again. Only called once the base is known to
-    have a readable baseline."""
-    module = _budget_tools(plan.base_sha)[0]
+    reads the last merged head again."""
+    module = _budget_tools(plan.base_sha)
     recorded = _budget_base_baselines(plan.base_sha, module)
     key = _out("ls-tree", rev, "--", *_BUDGET_INPUTS)
     lines = key.splitlines()
@@ -1823,12 +1338,9 @@ def _undo_merge_if_budget_unaccepted(plan: Plan, member: Member, before: str) ->
     helper moves a member's new matrix job. Judged on the merged trees, so
     a stacked child or a change the base already holds is no collision.
     True when it was undone."""
-    tools = _budget_tools(plan.base_sha)
-    if tools is None:
+    module = _budget_tools(plan.base_sha)
+    if module is None:
         return False
-    module = tools[0]
-    if _budget_base_baselines(plan.base_sha, module) is None:
-        return False   # before generated baselines there is no baseline to bind; legacy reasons were judged per member
     if not _out("diff", "--name-only", before, "HEAD", "--", *_BUDGET_INPUTS):
         return False
     try:
@@ -1899,15 +1411,13 @@ def _budget_combination(plan: Plan, member: Member, lanes: dict[str, tuple], rec
             + "; " + "; and ".join(steps))
 
 
-def _budget_head_refusal(plan: Plan, module) -> str | None:
+def _budget_head_refusal(plan: Plan) -> str | None:
     """What `ci_budget.py check` would refuse on the merged head before its
     baseline is regenerated: every lane whose definition differs from the
     base's baseline with no accept binding the two. The member checks and
     the per-merge check should leave nothing here; this backstop keeps a
     path they miss from landing an unaccepted lane under a regenerated
     baseline."""
-    if _budget_base_baselines(plan.base_sha, module) is None:
-        return None   # baselines are not generated yet; legacy reasons were verified per member
     try:
         lanes, _ = _budget_uncovered(plan, "HEAD")
     except (ValueError, TypeError, KeyError):
@@ -1936,90 +1446,55 @@ def _budget_head_refusal(plan: Plan, module) -> str | None:
     return ". ".join(parts) + ". Nothing was committed"
 
 
-def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
-    """Verify every changed lane's reason before a generated baseline can cover it."""
-    tools = _budget_tools(base_sha)
-    if tools is None:
-        return []
-    module, resolver, base_scope = tools
+def _refuse_unreviewed_lanes(base_sha: str, member: Member) -> None:
+    """Raise ValueError unless every lane the member changed has a reviewed
+    reason that still binds on the batch base, before a generated baseline
+    can cover it."""
+    module = _budget_tools(base_sha)
+    if module is None:
+        return
     common = _out("merge-base", base_sha, member.sha)
     # An author cannot make a changed lane look measured by regenerating this file.
-    if (_budget_text(base_sha, CI_FINGERPRINTS) is not None
-            and _budget_text(common, CI_FINGERPRINTS) != _budget_text(member.sha, CI_FINGERPRINTS)):
+    if _budget_text(common, CI_FINGERPRINTS) != _budget_text(member.sha, CI_FINGERPRINTS):
         raise ValueError("PR changed generated fingerprints; restore the baseline and run ci_budget.py accept")
     names = _budget_names(member.sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
-    data = _budget_json(member.sha, CI_BUDGET)
-    before = _budget_json(common, CI_BUDGET)
-    current, raw, scope = _budget_definitions(member.sha, names, module)
+    data = _budget_json(member.sha, CI_BUDGET) or {}
+    for name, entry in sorted(data.items()):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{CI_BUDGET} entry {name} is not a JSON object")
+        if "fingerprints" in entry or "accepted" in entry:
+            raise ValueError(f"PR holds legacy CI budget fields; merge {BASE} into it and record an acceptance fragment")
+    current, _, _ = _budget_definitions(member.sha, names, module)
     previous, _, _ = _budget_definitions(common, names, module)
     records = _budget_records(member.sha, module)
-    baseline_document = _budget_json(common, CI_FINGERPRINTS)
-    baselines = module.parse_fingerprint_baseline(baseline_document) if baseline_document is not None else {}
+    document = _budget_json(common, CI_FINGERPRINTS)
+    baselines = module.parse_fingerprint_baseline(document) if document is not None else {}
     # The member's lanes are what it changed since its merge base, but they
     # land on the batch base: an accept holds only while the base has not
     # moved the lane since then (#2210).
     base_baselines, at_base = _budget_base_state(base_sha, names, module)
-    imported = []
     missing: list[str] = []   # every job without a reviewed reason, named at once
     stale: list[str] = []     # every job the base moved since the merge base
-    forked: list[str] = []    # every job judged against a pre-baseline merge base
+    forked: list[str] = []    # every job judged against a merge base without a baseline
     for name in sorted(names):
-        entry = (data or {}).get(name, {})
-        old_entry = (before or {}).get(name, {})
-        if not isinstance(entry, dict) or not isinstance(old_entry, dict):
-            raise ValueError(f"{CI_BUDGET} entry {name} is not a JSON object")
-        legacy = "fingerprints" in old_entry
-        if not legacy and ("fingerprints" in entry or "accepted" in entry):
-            raise ValueError("PR reintroduced legacy CI budget fields; record an acceptance fragment")
-        recorded = old_entry.get("fingerprints", {}) if legacy else baselines.get(name, {})
-        landed = (base_baselines or {}).get(name, {})
+        recorded, landed = baselines.get(name, {}), base_baselines.get(name, {})
         # A lane the base already holds exactly as the member has it (both
         # removed it, say) is no change once merged.
-        changed = {job for job in current[name].keys() | previous[name].keys()
-                   if current[name].get(job) != previous[name].get(job)
-                   and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
-                                              base_baselines, landed.get(job))}
-        if base_baselines is not None and changed and (legacy or baseline_document is None):
-            # A legacy reason was reviewed before generated baselines existed,
-            # so nothing ties it to the baseline the batch base records.
-            forked.extend(f"{name}/{job}" for job in sorted(changed))
-            continue
-        moved = {job for job in changed if at_base[name].get(job) != previous[name].get(job)
-                 or base_baselines is not None and landed.get(job) != recorded.get(job)}
-        stale.extend(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job),
-                                        current[name].get(job), base_baselines is not None)
-                     for job in sorted(moved))
-        changed -= moved
-        legacy_actual = module.fingerprints(raw[name])
-        if legacy and name == "rust.yml" and any(module.scope_matrix(raw[name]["jobs"].get(job, {})) for job in changed):
-            if resolver is None or scope is None or scope.replace("\r\n", "\n") != (base_scope or "").replace("\r\n", "\n"):
-                raise ValueError("legacy parity resolver differs; merge master and record an acceptance fragment")
-            legacy_actual = module.fingerprints(resolver.resolve(copy.deepcopy(raw[name])))
-        for job in sorted(changed):
+        for job in sorted(job for job in current[name].keys() | previous[name].keys()
+                          if current[name].get(job) != previous[name].get(job)
+                          and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                                     landed.get(job))):
             value = current[name].get(job)
-            reason = module.approval_reason(records, name, job, recorded.get(job), value)
-            if reason is None and legacy:
-                expected = legacy_actual.get(job)
-                if value is not None and (expected == module.UNRESOLVED or entry.get("fingerprints", {}).get(job) != expected):
-                    raise ValueError(f"{name}/{job} has unverified legacy cost data; run ci_budget.py accept")
-                reason = next((row.get("reason") for row in entry.get("accepted", [])
-                               if row.get("job") == job and row.get("fingerprint") == expected
-                               and isinstance(row.get("reason"), str) and row["reason"].strip()), None)
-                runs = entry.get("measured_on", [])
-                if reason is None and runs != old_entry.get("measured_on", []) and len(runs) >= 2:
-                    reason = "Re-measured from hosted runs " + ", ".join(map(str, runs))
-                if reason:
-                    imported.append({"workflow": name, "job": job,
-                                     "fingerprint": expected or previous[name].get(job), "reason": reason})
-            if reason is None:
+            if document is None:
+                # Nothing at the merge base says what an accept's `before`
+                # was reviewed against, not even that the job had none.
+                forked.append(f"{name}/{job}")
+            elif at_base[name].get(job) != previous[name].get(job) or landed.get(job) != recorded.get(job):
+                stale.append(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job), value))
+            elif module.approval_reason(records, name, job, recorded.get(job), value) is None:
                 missing.append(f"{name}/{job}")
-        if legacy:
-            existing = {json.dumps(row, sort_keys=True) for row in old_entry.get("accepted", [])}
-            imported.extend({"workflow": name, **row} for row in entry.get("accepted", [])
-                            if json.dumps(row, sort_keys=True) not in existing)
     problems = []
-    if forked or stale:
-        target, wait = _budget_target(base_sha)
+    target, wait = _budget_target(base_sha) if forked or stale else ("", "")
     if forked:
         problems.append(f"{', '.join(forked)} changed on a branch forked before CI budget baselines were "
                         f"generated, so no reviewed reason binds them to the baseline {target} records; "
@@ -2034,18 +1509,12 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
                         "run ci_budget.py accept" + (" for each" if len(missing) > 1 else ""))
     if problems:
         raise ValueError(". ".join(problems))
-    # Historical records remain audit evidence, never fresh cost approvals.
-    unique = {json.dumps(row, sort_keys=True): row for row in imported}
-    for row in unique.values():
-        module.parse_acceptance(row, legacy=True)
-    return list(unique.values())
 
 
 def _merge_budget_conflict(base_sha: str, conflicted: list[str]) -> bool:
-    tools = _budget_tools(base_sha)
-    if tools is None or conflicted != [CI_BUDGET]:
+    module = _budget_tools(base_sha)
+    if module is None or conflicted != [CI_BUDGET]:
         return False
-    module = tools[0]
     try:
         stages = [json.loads(_out("show", f":{stage}:{CI_BUDGET}")) for stage in (1, 2, 3)]
         merged = module.merge_budget_data(*stages)
@@ -2071,10 +1540,9 @@ def _metadata_target(root: Path, relative: str) -> Path:
 
 
 def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
-    tools = _budget_tools(plan.base_sha)
-    if tools is None:
+    module = _budget_tools(plan.base_sha)
+    if module is None:
         return set()
-    module = tools[0]
     data = _budget_json("HEAD", CI_BUDGET)
     if data is None:
         raise Refusal("the merged head removed its CI budget; restore it before building")
@@ -2082,224 +1550,45 @@ def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
         definitions, _, _ = _budget_definitions("HEAD", data, module)
         document = {"schema": 1, "workflows": definitions}
         module.parse_fingerprint_baseline(document)
-        if refusal := _budget_head_refusal(plan, module):
+        if refusal := _budget_head_refusal(plan):
             raise Refusal(refusal)
-        payloads = {CI_FINGERPRINTS: document}
-        authored = module.budget_data(data)
-        if authored != data:
-            payloads[CI_BUDGET] = authored
-        for member in plan.merged:
-            imported = _budget_member_evidence(plan.base_sha, member)
-            if imported:
-                path = f"{CI_ACCEPT}/imported-{member.sha}.json"
-                payloads[path] = {"schema": 1, "legacy": True, "source_head": member.sha, "accepted": imported}
-        serialized = {path: json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
-                      for path, value in payloads.items()}
-        targets = {path: _metadata_target(root, path) for path in serialized}
+        text = json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        target = _metadata_target(root, CI_FINGERPRINTS)
     except (ValueError, TypeError, KeyError) as error:
         raise Refusal(f"CI budget metadata cannot be derived ({error}); fix the member before building") from None
-    created = []
+    created = not target.exists()
     try:
-        for path, text in serialized.items():
-            target = targets[path]
-            if not target.exists():
-                created.append(target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8", newline="\n")
-            git("add", "--", path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        git("add", "--", CI_FINGERPRINTS)
     except (OSError, Refusal):
         git("reset", "-q", "--hard", "HEAD")
-        for target in created:
-            if target.is_file() and target.resolve().is_relative_to(root):
-                target.unlink()
+        if created and target.is_file() and target.resolve().is_relative_to(root):
+            target.unlink()
         raise Refusal("generated CI metadata could not be written; check the checkout's disk and permissions") from None
-    return set(serialized)
+    return {CI_FINGERPRINTS}
 
 
-FREEZE_GUARD = "rust/ci/python_freeze.py"
-
-
-def _guard_text(rev: str) -> str | None:
-    shown = git("show", f"{rev}:{FREEZE_GUARD}", check=False)
-    return shown.stdout if shown.returncode == 0 else None
-
-
-FROZEN_PACKAGE = "pseudolife_memory"
-
-
-class _RetiredFreeze:
-    """The Python freeze once the package is deleted: a base with neither
-    the guard nor the package has nothing left to freeze, so every change
-    is admitted. Same interface as the guard module the callers load."""
-
-    EXCEPTION_LABEL = "freeze-exception"
-
-    @staticmethod
-    def changed_paths(root: Path, base: str, head: str) -> list[str] | None:
-        try:
-            result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, head],
-                                    cwd=root, capture_output=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if result.returncode != 0:
-            return None
-        return [path for path in result.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
-
-    @staticmethod
-    def frozen_paths(paths: list[str]) -> list[str]:
-        return []
-
-    @staticmethod
-    def refusal(paths: list[str]) -> str:
-        return ""
-
-
-def _package_at(rev: str) -> bool:
-    """Whether `rev`'s tree still holds the frozen package's directory."""
-    return bool(_out("ls-tree", "--name-only", rev, "--", FROZEN_PACKAGE))
-
-
-def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
-    """The base commit's copy of the Python freeze guard, loaded in this process.
-
-    A stacked build uses the open parent's head, which includes unmerged code.
-    Its rebuild judges admission again with merged master. An earlier member
-    merged into the batch being built cannot decide a later one's admission.
-
-    A base without it refuses, with one exception told apart by history,
-    not presence: when no commit in the base's history ever touched the
-    guard, this is the batch that introduces it (the guard and this check
-    land together, so `open` and `merge` run this code against a master
-    that has never had it). Its members are then judged with the one copy
-    the members carry, which the batch head (``head``, when given) must
-    still hold. Anything else, a master that had the guard and lost it
-    above all, refuses: admitting Python changes silently is the one
-    outcome this must not have.
-
-    The pull request that deletes the package removes the guard with it:
-    a base that has neither (``_package_at``) gets ``_RetiredFreeze``,
-    which freezes nothing. A base that lost the guard but still holds the
-    package refuses as before."""
-    text = _guard_text(base_sha)
-    if text is None and not _package_at(base_sha):
-        return _RetiredFreeze
-    if text is None:
-        # --full-history: default history simplification follows only the
-        # parent a merge is TREESAME to, so a guard dropped while resolving a
-        # merge would read as never added. A shallow clone may hide both.
-        if _out("rev-parse", "--is-shallow-repository") == "true":
-            raise Refusal(f"this checkout is a shallow clone, so it cannot tell whether {BASE} "
-                          f"ever had {FREEZE_GUARD}; run `git fetch --unshallow {REMOTE}` "
-                          "and try again")
-        if _out("rev-list", "-1", "--full-history", base_sha, "--", FREEZE_GUARD):
-            raise Refusal(f"{BASE} has no {FREEZE_GUARD} although it had one, so the Python "
-                          "freeze cannot be applied to this batch; restore it on master. The "
-                          "pull request that deletes pseudolife_memory/ removes this check "
-                          "in the same change")
-        copies: dict[str, list[Member]] = {}
-        for m in members:
-            carried = _guard_text(m.sha)
-            if carried is not None:
-                copies.setdefault(carried, []).append(m)
-        if not copies:
-            raise Refusal(f"{BASE} has never had {FREEZE_GUARD} and no member adds it, so "
-                          "the Python freeze cannot be applied; build with master's own "
-                          "ops/integrate.py, or include the pull request that adds the guard")
-        if len(copies) > 1:
-            numbers = ", ".join(f"#{m.number}" for carriers in copies.values() for m in carriers)
-            raise Refusal(f"the members introducing {FREEZE_GUARD} ({numbers}) carry different "
-                          "copies of it; batch one copy at a time")
-        (text, carriers), = copies.items()
-        if head and _guard_text(head) != text:
-            raise Refusal(f"this batch introduces {FREEZE_GUARD} with #{carriers[0].number}'s "
-                          "copy, but its head holds another; rebuild it")
-        print(f"  {BASE} has never had {FREEZE_GUARD}: this batch introduces it, so its "
-              f"members are judged with the copy #{carriers[0].number} adds")
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "python_freeze.py"
-        path.write_text(text, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location("_batch_python_freeze", path)
-        module = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(module)
-        except (Exception, SystemExit) as exc:
-            raise Refusal(f"{BASE}'s own {FREEZE_GUARD} fails to load ({exc!r}); fix it on "
-                          f"{BASE} before building") from None
-    return module
-
-
-def _frozen_refusal(freeze, commit: str, labels) -> str | None:
-    """Why a merge commit on the batch branch may not stay: what it changes
-    against its first parent touches the frozen Python package and the
-    member does not carry the exception label. Judged on the merge itself,
-    not on a merge-base diff: with two merge bases, `git merge-base` reports
-    one, and a member can set a frozen file back with an empty diff from it.
-    The `Python freeze` check is early feedback on the pull request; this is
-    the gate, since the batch is exempt from that check and a member's own
-    run can be absent, queued or cancelled."""
-    paths = freeze.changed_paths(Path.cwd(), f"{commit}^1", commit)   # the checkout `build` runs in
-    if paths is None:
-        return "its change could not be read for the Python freeze check; rebuild once git can read it"
-    refused = freeze.frozen_paths(paths)
-    if refused and freeze.EXCEPTION_LABEL not in labels:
-        return freeze.refusal(refused)
-    return None
-
-
-def _undo_merge_if_frozen(plan: Plan, m: Member, freeze) -> bool:
-    """Drop the merge just made for ``m`` when it changes frozen paths
-    without the label; True when it was undone."""
-    frozen = _frozen_refusal(freeze, "HEAD", m.labels)
-    if not frozen:
-        return False
-    git("reset", "-q", "--hard", "HEAD^1")
-    plan.dropped.append(Dropped(m, frozen))
-    print(f"  dropped #{m.number}: {frozen}")
-    return True
-
-
-def _labels_now(number: int) -> tuple[str, ...]:
-    view = json.loads(gh("pr", "view", str(number), "--json", "labels") or "{}")
-    return tuple(label.get("name", "") for label in view.get("labels") or [] if isinstance(label, dict))
-
-
-def _batch_freeze_refusal(plan: Plan) -> str | None:
-    """Why the built batch may not be published or merged, judged on the
-    batch as a whole with master's guard: every commit since its base must
-    be a member's merge or the one generated commit, the generated commit
-    touches nothing frozen, and a member merge that changes frozen paths
-    still carries the exception label (read again now: it may have been
-    removed since `build`). A member whose head the batch already
-    contained has no merge of its own: its changes entered under the
-    containing member's merge, judged with that member's labels."""
+def _batch_shape_refusal(plan: Plan) -> str | None:
+    """Why the built batch may not be published or merged: what it holds
+    must be what was reviewed. Every commit since its base must be a
+    member's merge or the one generated commit, and every member must be in
+    it. A member whose head the batch already contained has no merge of its
+    own: its changes entered under the containing member's merge."""
     if not _is_ancestor(plan.base_sha, plan.head):
         return (f"{plan.branch}'s head {plan.head[:12]} does not descend from its base "
                 f"{plan.base_sha[:12]}; rebuild it")
-    freeze = _freeze_module(plan.base_sha, plan.merged, plan.head)
-    members = {m.sha: m for m in plan.merged if m.number not in plan.contained}
+    members = {m.sha for m in plan.merged if m.number not in plan.contained}
     seen: set[str] = set()
     for commit in _out("rev-list", "--first-parent", "--reverse",
                        f"{plan.base_sha}..{plan.head}").split():
         parents = _out("rev-list", "--parents", "-n", "1", commit).split()[1:]
         if len(parents) == 2 and parents[1] in members:
-            m = members[parents[1]]
-            seen.add(m.sha)
-            first = _frozen_refusal(freeze, commit, (freeze.EXCEPTION_LABEL,))
-            if first:   # unreadable
-                return f"#{m.number}'s merge {commit[:12]}: {first}"
-            if _frozen_refusal(freeze, commit, ()):
-                frozen = _frozen_refusal(freeze, commit, _labels_now(m.number))
-                if frozen:
-                    return (f"#{m.number} no longer carries the {freeze.EXCEPTION_LABEL} label its "
-                            f"Python change was admitted with: {frozen}; rebuild without it, or "
-                            "restore the label if the maintainer's exception stands")
+            seen.add(parents[1])
             continue
         subject = _out("log", "-1", "--format=%s", commit)
         # The commit `build` made and recorded, whatever another one calls itself.
         if len(parents) == 1 and commit == plan.generated_commit:
-            frozen = _frozen_refusal(freeze, commit, ())
-            if frozen:
-                return f"the generated commit {commit[:12]} changes the frozen package: {frozen}"
             continue
         return (f"commit {commit[:12]} ({subject!r}) on {plan.branch} is neither a member merge "
                 "nor the one generated commit; nothing is fixed inside a batch, so rebuild it")
@@ -2307,21 +1596,6 @@ def _batch_freeze_refusal(plan: Plan) -> str | None:
                and not (m.number in plan.contained and _is_ancestor(m.sha, plan.head))]
     if missing:
         return f"the batch lacks the merges of {', '.join(missing)}; rebuild it"
-    for m in plan.merged:
-        if _own_frozen_refusal(freeze, plan.base_sha, m, (freeze.EXCEPTION_LABEL,)):
-            return f"#{m.number}'s change could not be read for the Python freeze check; rebuild it"
-        if _own_frozen_refusal(freeze, plan.base_sha, m, ()):
-            frozen = _own_frozen_refusal(freeze, plan.base_sha, m, _labels_now(m.number))
-            if frozen:
-                return (f"#{m.number}'s own change touches the frozen package without the "
-                        f"{freeze.EXCEPTION_LABEL} label: {frozen}; rebuild without it, or "
-                        "restore the label if the maintainer's exception stands")
-    for number in plan.carried:
-        if freeze.EXCEPTION_LABEL not in _labels_now(number):
-            return (f"#{number}'s change to the frozen package is in this batch through a stacked "
-                    f"pull request, and #{number} no longer carries the {freeze.EXCEPTION_LABEL} "
-                    "label it was admitted with; rebuild without the stack, or restore the label "
-                    "if the maintainer's exception stands")
     return None
 
 
@@ -2329,21 +1603,10 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     return git("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
 
 
-# The one frozen-package file a release cut changed (the packaged compose
-# copy): the only package path a cut may change, label or no label. Read only
-# for a base that still carries the freeze; master has deleted the package.
-CUT_FROZEN_FILES = frozenset({"pseudolife_memory/compose/docker-compose.yml"})
-# The open pull requests build lists to find any a member's head carries; a
-# listing that reaches this many may be cut off, so build refuses.
+# The open pull requests read in one listing (every open batch, or any a
+# member's head carries); one that reaches this many may be cut off, and is
+# refused where a missing row matters.
 OPEN_PR_LIMIT = 500
-
-
-def _own_frozen_paths(freeze, base_sha: str, sha: str) -> list[str] | None:
-    """The frozen paths a pull request's own change against master touches
-    (from its merge base); None when it cannot be read."""
-    common = git("merge-base", base_sha, sha, check=False)
-    paths = freeze.changed_paths(Path.cwd(), common.stdout.strip(), sha) if common.returncode == 0 else None
-    return None if paths is None else freeze.frozen_paths(paths)
 
 
 def _has_commit(sha: str) -> bool:
@@ -2351,184 +1614,46 @@ def _has_commit(sha: str) -> bool:
 
 
 def _open_rows() -> list[dict]:
-    """Every open pull request, whatever its base: one a member's head
-    carries is judged on its own change. Fails closed on a failed or
-    possibly cut-off listing, since a missing row is a parent unjudged."""
+    """Every open pull request, whatever its base, for `build --expect` to
+    find any a member's head carries. Fails closed on a failed or possibly
+    cut-off listing, since a missing row is a pull request carried unseen."""
     try:
         text = gh("pr", "list", "--state", "open", "--limit", str(OPEN_PR_LIMIT), "--json",
-                  "number,headRefOid,labels")
+                  "number,headRefOid")
     except Refusal as error:
-        raise Refusal(f"build lists every open pull request, to judge any a member's head carries "
-                      f"for the Python freeze, and that listing failed: {error}; rerun once "
+        raise Refusal("build --expect lists every open pull request, to find any a member's head "
+                      f"carries, and that listing failed: {error}; rerun once "
                       "`gh pr list --state open` works (`gh auth status`, the network)") from None
     rows = json.loads(text or "[]")
     if len(rows) >= OPEN_PR_LIMIT:
         raise Refusal(f"the listing of open pull requests reached its limit of {OPEN_PR_LIMIT}, so an "
-                      "open pull request a member's head carries could be missing from it and go "
-                      "unjudged by the Python freeze; raise OPEN_PR_LIMIT in ops/integrate.py and rebuild")
+                      "open pull request a member's head carries could be missing from it; raise "
+                      "OPEN_PR_LIMIT in ops/integrate.py and rebuild")
     return rows
 
 
 def _fetch_listed(members: list[Member]) -> None:
-    """Fetch each listed head not yet local, so the freeze can read it."""
+    """Fetch each listed head not yet local, so it can be judged."""
     for m in members:
         if not _has_commit(m.sha):
             git("fetch", "-q", REMOTE, f"pull/{m.number}/head", check=False)
 
 
-class _Prepass:
-    """What the freeze decided before anything merges, for every listed
-    member and every open pull request a member's head carries:
-    ``refused`` (sha -> (number, reason, keep the label)) and ``exceptions``
-    (sha -> (number, frozen paths)) for the labelled changes to the package."""
-
-    def __init__(self):
-        self.refused: dict[str, tuple[int, str, bool]] = {}
-        self.exceptions: dict[str, tuple[int, set[str]]] = {}
-
-
-def _freeze_prepass(plan: Plan, freeze, members: list[Member]) -> _Prepass:
-    """Each pull request is judged on its own change, whichever merge carries
-    it. A member's head can carry open pull requests that are not listed
-    (no batch label, or not ready): those are found among the open pull
-    requests whose head is in a member's history, and judged the same way."""
-    result = _Prepass()
-    listed = {m.number for m in members}
-    _fetch_listed(members)
-    # A listed head that cannot be had (it moved after listing) is left to
-    # _merge_members, which drops it as moved; nothing of it can merge.
-    present = [m for m in members if _has_commit(m.sha)]
-    judged: list[tuple[Member, bool]] = [(m, True) for m in present]
-    history: set[str] = set()
-    for m in present:
-        history.update(_out("rev-list", m.sha, f"^{plan.base_sha}").split())
-    heads = {m.sha for m in present}
-    for row in _open_rows():
-        head = row.get("headRefOid") or ""
-        # Whatever its base: a parent stacked on another branch is carried
-        # all the same. A head a member has is judged as that member.
-        if row.get("number") in listed or head not in history or head in heads:
-            continue
-        labels = tuple(label.get("name", "") for label in row.get("labels") or [] if isinstance(label, dict))
-        judged.append((Member(number=row["number"], title="", sha=head, url="", review="", checks="",
-                              labels=labels), False))
-    own: dict[str, list[str]] = {}
-    for m, is_member in judged:
-        paths = _own_frozen_paths(freeze, plan.base_sha, m.sha)
-        if paths is None:
-            # The checkout's fault or the branch's, not the change's: no
-            # comment, no label removed, and nothing is built.
-            raise Refusal(f"#{m.number}'s change against {BASE} could not be read for the Python "
-                          f"freeze check (git merge-base or diff of {m.sha[:12]} failed): the batch "
-                          "checkout is shallow or missing objects (fetch with full history), or the "
-                          f"branch has no history in common with {BASE} (remove `{plan.label}` from "
-                          f"#{m.number} until it does); no label was changed")
-        own[m.sha] = paths
-        beyond = sorted(set(paths) - CUT_FROZEN_FILES)
-        if paths and beyond and _is_release_cut(plan.base_sha, m):
-            result.refused[m.sha] = (m.number, (
-                f"it is a release cut, and its change against {BASE} also changes "
-                f"{', '.join(beyond)} inside the frozen Python package, where a cut may change only "
-                f"{', '.join(sorted(CUT_FROZEN_FILES))} (the version cut), label or no label: move "
-                f"that change to its own pull request, then re-apply `{plan.label}`"), False)
-        elif paths and freeze.EXCEPTION_LABEL in m.labels:
-            result.exceptions[m.sha] = (m.number, set(paths))
-    for m, is_member in judged:
-        paths = own[m.sha]
-        if not paths or freeze.EXCEPTION_LABEL in m.labels or m.sha in result.refused:
-            continue
-        # A stacked child whose frozen files are exactly a labelled
-        # parent's (nothing frozen changes from that parent's head to its
-        # own) waits for that parent, keeping its label, rather than being
-        # told to rewrite in Rust a change it did not make. One that edits
-        # them further has a Python change of its own, refused below.
-        parents = [number for sha, (number, _) in result.exceptions.items()
-                   if sha != m.sha and _is_ancestor(sha, m.sha) and _frozen_between(freeze, sha, m.sha) == []]
-        if parents:
-            names = ", ".join(f"#{number}" for number in parents)
-            result.refused[m.sha] = (m.number, (
-                f"its own change against {BASE} holds {names}'s labelled change to the frozen "
-                f"Python package, since it is stacked on {names}; it joins once {names} has "
-                f"landed, or carries `{freeze.EXCEPTION_LABEL}` itself if the maintainer rules "
-                "the exception covers it"), True)
-            continue
-        reason = freeze.refusal(paths)
-        if is_member and set(paths) <= CUT_FROZEN_FILES and _is_release_cut(plan.base_sha, m):
-            # Not "do it in Rust": a cut may still edit the packaged compose
-            # copy, under an exception only the maintainer grants, per cut.
-            reason += (f" This is a release cut, which may still edit that version file under an "
-                       f"exception only the maintainer grants: once the maintainer has ruled it for "
-                       f"this cut, it carries `{freeze.EXCEPTION_LABEL}` (applied by the maintainer, "
-                       f"or by the conductor after that ruling), then re-apply `{plan.label}`")
-        result.refused[m.sha] = (m.number, reason, False)
-    return result
-
-
-def _frozen_between(freeze, a: str, b: str) -> list[str] | None:
-    """The frozen paths that differ between two commits; None when unread."""
-    paths = freeze.changed_paths(Path.cwd(), a, b)
-    return None if paths is None else freeze.frozen_paths(paths)
-
-
-def _own_frozen_refusal(freeze, base_sha: str, m: Member, labels) -> str | None:
-    """Why a member's own change against master (from its merge base) may
-    not land: it touches the frozen package without the exception label.
-    Judged per pull request, whichever merge carries the change: a stacked
-    child merged first carries its parent's change, and the parent still
-    needs its own label."""
-    common = git("merge-base", base_sha, m.sha, check=False)
-    paths = (freeze.changed_paths(Path.cwd(), common.stdout.strip(), m.sha)
-             if common.returncode == 0 else None)
-    if paths is None:
-        return "its change could not be read for the Python freeze check; rebuild once git can read it"
-    refused = freeze.frozen_paths(paths)
-    if refused and freeze.EXCEPTION_LABEL not in labels:
-        return freeze.refusal(refused)
-    return None
-
-
-def _carried(refused: dict, m: Member) -> list[int]:
-    """The refused pull requests ``m``'s head carries. A waiting entry (keep)
-    only waits on a labelled parent, and its frozen files are that parent's:
-    carrying it carries nothing unruled."""
-    return [number for sha, (number, _, keep) in refused.items()
-            if not keep and sha != m.sha and _is_ancestor(sha, m.sha)]
-
-
-def _carried_reason(freeze, carried: list[int]) -> str:
-    names = ", ".join(f"#{number}" for number in carried)
-    return (f"its head carries {names}'s change to the frozen Python package, which "
-            f"{names} is not labelled `{freeze.EXCEPTION_LABEL}` for; it joins once "
-            f"{names} lands, leaves the stack, or the maintainer rules {names}'s change "
-            "an exception")
-
-
-def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
-                stack: StackParent | None = None) -> list[str]:
+def _once_ready(base_sha: str, m: Member, stack: StackParent | None = None) -> list[str]:
     """What would still refuse a member that sits this batch out as not
     ready, once it is: the checks `_merge_members` runs only after
     readiness, judged against master alone. Without this, a pending replay
-    hides a budget or freeze refusal until the replay has finished."""
+    hides a budget refusal until the replay has finished."""
     if not _has_commit(m.sha):
         return [f"its listed head {m.sha[:12]} is not in this checkout (it moved after listing), "
                 "so it was not judged further; rebuild to judge it"]
     reasons: list[str] = []
-    # The freeze's own verdict, as `_merge_members` would give it; the merge
-    # check below would only repeat it, and for a child waiting on a
-    # labelled parent would contradict it.
-    judged = False
-    if m.sha in prepass.refused:
-        reasons.append(prepass.refused[m.sha][1])
-        judged = True
-    if carried := _carried(prepass.refused, m):
-        reasons.append(_carried_reason(freeze, carried))
-        judged = True
     if _is_release_cut(base_sha, m):
         unfolded = _unfolded_reason(base_sha, m, stack)
         if unfolded:
             reasons.append(unfolded)
     try:
-        _budget_member_evidence(base_sha, m)
+        _refuse_unreviewed_lanes(base_sha, m)
     except (ValueError, TypeError, KeyError, Refusal) as error:
         reasons.append(f"CI budget metadata refused: {error}")
     try:
@@ -2546,21 +1671,16 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
             reasons.append(f"its merge onto {BASE} conflicts in {', '.join(files) or 'files git did not name'}")
     elif merged.returncode != 0 or not lines:
         reasons.append(f"its merge onto {BASE} could not be computed ({merged.stderr.strip() or 'no tree'})")
-    elif not judged:
-        frozen = _frozen_between(freeze, base_sha, lines[0])
-        if frozen is None:
-            reasons.append(f"its merge onto {BASE} could not be read for the Python freeze check")
-        elif frozen and freeze.EXCEPTION_LABEL not in m.labels:
-            reasons.append(freeze.refusal(frozen))
     return list(dict.fromkeys(reasons))
 
 
-def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass,
+def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]],
                        stack: StackParent | None = None) -> None:
     """Report only: it never refuses, so a build it follows stands as built."""
+    _fetch_listed([m for m, _ in waiting])
     for m, _ in waiting:
         try:
-            later = _once_ready(base_sha, m, freeze, prepass, stack)
+            later = _once_ready(base_sha, m, stack)
         except Refusal as error:
             later = [f"it could not be judged further ({error})"]
         print(f"  #{m.number}, once ready: " + ("nothing else refuses it" if not later else
@@ -2736,15 +1856,7 @@ def _admit(plan: Plan, m: Member) -> None:
     plan.merged.append(m)
 
 
-def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Prepass | None = None) -> None:
-    freeze = freeze or _freeze_module(plan.base_sha, members)
-    # Every pull request's own change is judged before anything merges
-    # (_freeze_prepass, over the whole listing when _merge_batch gives it),
-    # so a member whose head carries a refused one (a stacked child over a
-    # parent still waiting on its CI, or not listed at all) is left out too,
-    # whichever order they were labelled in.
-    prepass = prepass or _freeze_prepass(plan, freeze, members)
-    own = prepass.refused
+def _merge_members(plan: Plan, members: list[Member]) -> None:
     for m in members:
         reason = _not_ready(m)
         if reason:
@@ -2756,24 +1868,13 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 m, f"head moved from {m.sha[:12]} to {head[:12]} after listing; "
                    "rebuild to include it", comment=False))
             continue
-        if m.sha in own:
-            _, reason, keep = own[m.sha]
-            plan.dropped.append(Dropped(m, reason, comment=not keep))
-            print(f"  {'left out' if keep else 'dropped'} #{m.number}: {reason}")
-            continue
-        carried = _carried(own, m)
-        if carried:
-            reason = _carried_reason(freeze, carried)
-            plan.dropped.append(Dropped(m, reason, comment=False))
-            print(f"  left out #{m.number}: {reason}")
-            continue
         reason = _hygiene_verdict(plan, m)
         if reason:
             plan.dropped.append(Dropped(m, reason, comment=False))
             print(f"  left out #{m.number}: {reason}")
             continue
         try:
-            _budget_member_evidence(plan.base_sha, m)
+            _refuse_unreviewed_lanes(plan.base_sha, m)
         except (ValueError, TypeError, KeyError) as error:
             reason = f"CI budget metadata refused: {error}"
             plan.dropped.append(Dropped(m, reason))
@@ -2798,8 +1899,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             print(f"  merged #{m.number} {m.sha[:12]} {m.title} (already contained)")
             continue
         if proc.returncode == 0:
-            if _undo_merge_if_frozen(plan, m, freeze):
-                continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
@@ -2809,8 +1908,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             continue
         conflicted = _out("diff", "--name-only", "--diff-filter=U").splitlines()
         if _merge_budget_conflict(plan.base_sha, conflicted):
-            if _undo_merge_if_frozen(plan, m, freeze):
-                continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
@@ -2874,39 +1971,36 @@ def _regenerate_metadata(plan: Plan) -> None:
     print(f"  regenerated CI metadata in {plan.generated_commit[:12]}")
 
 
-def _record_carried(plan: Plan, prepass: _Prepass | None) -> None:
-    """The labelled exceptions in the batch head that did not merge themselves."""
-    if prepass is None:
-        return
-    merged = {m.number for m in plan.merged}
-    head = _out("rev-parse", "HEAD")
-    plan.carried = sorted({number for sha, (number, _) in prepass.exceptions.items()
-                           if number not in merged and _is_ancestor(sha, head)})
+def _refuse_unrelated(plan: Plan, members: list[Member]) -> None:
+    """Refuse the build when a member's change cannot be told from the base:
+    the checkout's fault or the branch's, not the change's, so no label is
+    removed and nothing is posted. A listed head that cannot be had (it moved
+    after listing) is left to _merge_members, which leaves it out as moved."""
+    _fetch_listed(members)
+    for m in members:
+        if _has_commit(m.sha) and git("merge-base", plan.base_sha, m.sha, check=False).returncode != 0:
+            raise Refusal(f"#{m.number} has no history in common with {BASE} in this checkout (git merge-base "
+                          f"of {m.sha[:12]} failed): the batch checkout is shallow or missing objects (fetch "
+                          f"with full history), or the branch really is unrelated (remove `{plan.label}` from "
+                          f"#{m.number} until it is not); no label was changed")
 
 
-def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
+def _merge_batch(plan: Plan, members: list[Member]) -> None:
     """Merge the members, then refresh the derived CI metadata on the head
     (see `_regenerate_metadata`). Nothing else is added inside a batch."""
-    # The freeze judges the whole listing (and the open pull requests it
-    # carries) before the cut search narrows it to one member.
     try:
         _harness_recipe(plan.base_sha)
     except Refusal as error:
         print(f"warning: base {plan.base_sha[:12]} has unreadable harness coverage: {error}; "
               "members may repair it, but the completed head must read cleanly", file=sys.stderr)
     _hygiene()   # loaded before the first merge, if build has not loaded it
-    _fetch_listed(members)       # the first landing reads the guard the members carry
-    freeze = _freeze_module(plan.base_sha, members)
-    prepass = _freeze_prepass(plan, freeze, members)
-    judged = (freeze, prepass)
-    members = _release_cut_alone(plan, members, prepass.refused)
-    _merge_members(plan, members, freeze, prepass)
+    _refuse_unrelated(plan, members)
+    members = _release_cut_alone(plan, members)
+    _merge_members(plan, members)
     _harness_recipe(_out("rev-parse", "HEAD"))
-    _record_carried(plan, prepass)
     _refuse_a_cut_beside_others(plan)
     if plan.merged:
         _regenerate_metadata(plan)
-    return judged
 
 
 def _refuse_a_cut_beside_others(plan: Plan) -> None:
@@ -3283,56 +2377,7 @@ def _rust_check_cell(plan: Plan) -> str:
     return "<run by `build`>"
 
 
-# ── After a drop (docs/dev/merge-batches.md, "After a drop") ──
-# The maintainer's ruling of 17 November 2026: when a batch opened and went
-# red in hosted CI, and its culprit is dropped, the batch built again without
-# it skips the local suite and harness (the compile check still runs) and
-# merges once `test` passes on its new head, carrying the closed batch's
-# passes for the jobs still running, but only when the dropped pull request
-# shares no file with any remaining member or with code every test shares.
-AFTER_DROP_DOC = 'docs/dev/merge-batches.md, "After a drop"'
-# What the batch's own generated commit rewrites (_regenerate_budget): not a
-# member's change, so not compared.
-AFTER_DROP_GENERATED = (CI_FINGERPRINTS,)
-AFTER_DROP_GENERATED_PREFIXES = (f"{CI_ACCEPT}/imported-",)
-# Dependency manifests and lock files, by file name.
-AFTER_DROP_MANIFESTS = frozenset({"pyproject.toml", "uv.lock", "setup.py", "setup.cfg",
-                                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
-                                  "rust-toolchain", "package.json", "package-lock.json",
-                                  "pnpm-lock.yaml", "yarn.lock"})
-AFTER_DROP_REQUIREMENTS_RE = re.compile(r"requirements[^/]*\.txt")
-# Settings a test runner, linter or build tool reads by itself, with no
-# workflow naming them (`cargo nextest` reads .config/nextest.toml).
-AFTER_DROP_TOOL_CONFIG = frozenset({"pytest.ini", "tox.ini", ".coveragerc", "clippy.toml",
-                                    ".clippy.toml", "rustfmt.toml", ".rustfmt.toml",
-                                    "deny.toml", ".python-version", ".nvmrc", ".npmrc"})
-AFTER_DROP_TOOL_CONFIG_RE = re.compile(r"(tsconfig[^/]*\.json|(vite|vitest|eslint|prettier)"
-                                       r"\.config\.[^/]+|\.eslintrc[^/]*|\.prettierrc[^/]*)")
-# The job that must pass on the new head itself, never carried, and the job
-# whose success makes a skipped one stand (both in ci.yml, workflow "CI").
-AFTER_DROP_TEST = "test"
-AFTER_DROP_TEST_KEY = ("check", "CI", "test")
-AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
-# Never carried either where the new or the closed head changes only Rust and
-# documentation: there it is the one job that runs the documents' tests, and a
-# drop alone can break one (llms-full.txt against a guide the dropped member
-# had regenerated it for).
-AFTER_DROP_GUARDS = "guards"
-AFTER_DROP_GUARDS_KEY = ("check", "CI", "guards")
-# CodeQL's checks are never carried either: the analysis reads the whole
-# tree, and the new head lost the dropped members' code, so the closed head's
-# result says nothing about the new one (a finding a dropped member's code
-# masked can appear). They are the jobs of .github/workflows/codeql.yml
-# (`Analyze (<language>)`) and the result code scanning posts from their
-# uploads, a check named `CodeQL` in no workflow. A status context or a job
-# of another workflow with one of those names is another check.
-CODE_SCANNING_WORKFLOW = "CodeQL"
 CODE_SCANNING_RESULT_KEY = ("check", "", "CodeQL")
-# `.format(pr=...)`: the escape names the batch to close.
-CODE_SCANNING_WAIT = ("CodeQL's checks are never carried after a drop, so it must pass on "
-                      "this head; code scanning posts its result after the analysis runs "
-                      "finish. If it never appears, close #{pr} and build again without "
-                      "--after-drop")
 
 
 def _code_scanning_result(key: tuple) -> bool:
@@ -3341,57 +2386,37 @@ def _code_scanning_result(key: tuple) -> bool:
             and key[2] == CODE_SCANNING_RESULT_KEY[2])
 
 
-def _code_scanning(key: tuple) -> bool:
-    """Is this check key (`_check_key`) one of CodeQL's checks?"""
-    return key[:2] == ("check", CODE_SCANNING_WORKFLOW) or _code_scanning_result(key)
-
-
-def _code_scanning_red(rollup: list[dict] | None) -> list[dict]:
-    """The latest `CodeQL` result code scanning posted, when it finished
-    other than passing (its open alerts turned it red)."""
-    return [c for c in _latest_checks(rollup)
-            if _code_scanning_result(_check_key(c)) and not _unfinished(c)
-            and _check_state(c) not in PASSING]
-
-
-class CodeScanningRed(Refusal):
-    """Every gate of the batch passed except code scanning's `CodeQL`
-    result: `merge` may dismiss its open alerts when all are test code."""
-
-
-# Code-scanning alerts in test code (docs/dev/merge-batches.md, "CodeQL";
-# maintainer's request, 7 December 2026): `merge` dismisses a batch's open
-# alerts as "used in tests" only when code scanning's result alone stands
-# between an otherwise mergeable batch and its merge and every alert sits in
-# test code at the batch head, as ops/codeql_test_code.py decides with
-# master's (the batch base's) .github/codeql/test-only-paths.json; one alert
-# anywhere else and it dismisses none.
+# Code-scanning alerts (docs/dev/merge-batches.md, "CodeQL"): `merge` refuses
+# a red `CodeQL` result, naming its open alerts and saying whether they are all
+# in test code, and dismisses none. The conductor may dismiss by hand, for
+# this reason, alerts that are all in test code; `merge` then checks every
+# such dismissal (_refuse_outlived_test_dismissals).
 CODE_SCANNING_REASON = "used in tests"
-# GitHub answers 422 to a longer dismissed_comment (7 December 2026).
-CODE_SCANNING_COMMENT_LIMIT = 280
 # The alert listing is read a page at a time; a listing that fills its last
 # page may be cut off, and is refused.
 CODE_SCANNING_PAGE = 100
 CODE_SCANNING_PAGES = 5
-# How long `merge` waits for the `CodeQL` result to turn green after its
-# dismissals, polling every CODE_SCANNING_POLL_SECONDS. On 7 December 2026
-# it turned green on dismissal, without a rerun.
-CODE_SCANNING_SETTLE_SECONDS = 300
-CODE_SCANNING_POLL_SECONDS = 15
-CODE_SCANNING_VIEW = "headRefName,headRefOid,baseRefName,state,isCrossRepository,statusCheckRollup"
 
 
-@functools.lru_cache(maxsize=1)
-def _test_code():
-    # The reader beside this script: `merge` runs on the batch checkout, so it
-    # is the batch's own copy, and CODE_SCANNING_DECIDERS refuses any batch
-    # that changes it.
-    name = "_integrate_codeql_test_code"
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("codeql_test_code.py"))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+CODEQL_JUDGE = "ops/codeql_test_code.py"
+
+
+@functools.lru_cache(maxsize=None)
+def _test_code(base_sha: str):
+    """What decides whether a line is test code, from the batch's base:
+    a batch that changes that file is never judged by its own version.
+    Refuses when the base has no such file, or one that does not load."""
+    fix = f"nothing was merged. Fix it on {BASE}, then close the batch and build again"
+    source = _budget_text(base_sha, CODEQL_JUDGE)
+    if source is None:
+        raise Refusal(f"the batch's base {base_sha[:12]} has no {CODEQL_JUDGE}, so `merge` cannot tell whether "
+                      f"an alert dismissed as \"{CODE_SCANNING_REASON}\" has left test code; {fix}")
+    try:
+        return _data_module(source, "_batch_codeql_test_code")
+    except (Exception, SystemExit) as error:
+        raise Refusal(f"{CODEQL_JUDGE} at the batch's base {base_sha[:12]} does not load "
+                      f"({type(error).__name__}: {error}), so `merge` cannot tell whether an alert dismissed as "
+                      f"\"{CODE_SCANNING_REASON}\" has left test code; {fix}") from None
 
 
 def _open_alerts(number: int) -> list[dict]:
@@ -3402,47 +2427,6 @@ def _open_alerts(number: int) -> list[dict]:
                   f"the open alerts on {ref}")
 
 
-def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
-    """Why the alert may not be dismissed because of where else it is open,
-    or None. A dismissal applies on every branch, so each instance not yet
-    fixed, on any ref, must be test code where it sits: in a file the
-    test-only definition matches (the guard holds that on every batch that
-    can reach master), or inside a #[cfg(test)] item of that file as it is
-    at the instance's own commit."""
-    reader = _test_code()
-    ref = f"refs/pull/{plan.pr}/merge"
-    here = (alert.get("most_recent_instance") or {}).get("location") or {}
-    own = (here.get("path"), here.get("start_line"), here.get("end_line") or here.get("start_line"))
-    seen_own = False
-    # No `ref`: the listing then covers every ref (an empty `ref=` lists none).
-    for inst in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{alert['number']}"
-                       "/instances", f"alert #{alert['number']}'s instances"):
-        if inst.get("state") == "fixed":
-            continue
-        loc = inst.get("location") or {}
-        path, start = loc.get("path") or "", loc.get("start_line")
-        end = loc.get("end_line") or start
-        if inst.get("ref") == ref and (path, start, end) == own:
-            seen_own = True
-            continue                 # the instance already judged at the batch head
-        where = f"{inst.get('ref') or 'an unknown ref'} ({path or '?'}:{start or '?'})"
-        if not _safe_repo_path(path) or not isinstance(start, int) or not isinstance(end, int):
-            return f"it is also open on {where}, with no readable file and line"
-        if reader.matching_glob(globs, path) is not None:
-            continue
-        sha = inst.get("commit_sha") or ""
-        text = _remote_text(path, sha) if re.fullmatch(r"[0-9a-f]{40}", sha) else None
-        if text is None:
-            return f"it is also open on {where}, whose file could not be read there"
-        if reader.test_code_reason(globs, path, start, end, text) is None:
-            return f"it is also open on {where}, which is not test code there"
-    if not seen_own:
-        # A listing without the instance just judged may be missing others.
-        return (f"code scanning's instance listing for it does not show its instance on {ref} "
-                f"at {own[0]}:{own[1]}, so it may be incomplete")
-    return None
-
-
 def _safe_repo_path(path: str) -> bool:
     """A repository-relative path that names one file and nothing else in a
     URL: no empty, `.` or `..` segment, and no control character."""
@@ -3450,26 +2434,9 @@ def _safe_repo_path(path: str) -> bool:
         seg not in ("", ".", "..") for seg in path.split("/"))
 
 
-def _remote_text(path: str, sha: str) -> str | None:
-    """A file's text at a commit GitHub holds (another ref's analysed
-    commit), read as _blob_text reads a local one; None when unreadable."""
-    try:
-        content = gh("api", f"repos/{{owner}}/{{repo}}/contents/"
-                            f"{urllib.parse.quote(path, safe='/')}?ref={sha}", "--jq", ".content")
-    except Refusal:
-        return None
-    if not content.strip():
-        return None                  # over the contents API's size limit
-    try:
-        return _source_text(base64.b64decode(content))
-    except ValueError:
-        return None
-
-
-def _paged(path: str, what: str, done: str = "nothing was dismissed or merged") -> list[dict]:
+def _paged(path: str, what: str) -> list[dict]:
     """Every row of a paginated code-scanning listing (`path` with any query
-    but paging); one that fills its last page refuses. `done` says what this
-    run has done so far."""
+    but paging); one that fills its last page refuses."""
     rows: list[dict] = []
     sep = "&" if "?" in path else "?"
     for page in range(1, CODE_SCANNING_PAGES + 1):
@@ -3477,48 +2444,88 @@ def _paged(path: str, what: str, done: str = "nothing was dismissed or merged") 
             got = json.loads(gh("api", f"{path}{sep}per_page={CODE_SCANNING_PAGE}&page={page}")
                              or "[]")
         except (Refusal, ValueError) as exc:
-            raise Refusal(f"reading code scanning's listing of {what} failed ({exc}); {done}. "
+            raise Refusal(f"reading code scanning's listing of {what} failed ({exc}); nothing was merged. "
                           "Rerun `merge`") from None
         if not isinstance(got, list):
-            raise Refusal(f"code scanning's listing of {what} is not a list; {done}. "
+            raise Refusal(f"code scanning's listing of {what} is not a list; nothing was merged. "
                           "Rerun `merge`")
         rows += got
         if len(got) < CODE_SCANNING_PAGE:
             return rows
     raise Refusal(f"code scanning's listing of {what} fills all {CODE_SCANNING_PAGES} pages of "
                   f"{CODE_SCANNING_PAGE}, so it may be cut off and an alert outside test code "
-                  f"could be missing; {done}. Triage the alerts on GitHub (Security, Code "
+                  f"could be missing; nothing was merged. Triage the alerts on GitHub (Security, Code "
                   "scanning) and rerun `merge`")
+
+
+def _scanning_refusal(plan: Plan) -> str:
+    """Why a batch whose one red check is code scanning's `CodeQL` result may
+    not merge: the alerts that turned it red, and whether the conductor may
+    dismiss them. That is judged here, before anyone dismisses: a dismissal
+    holds for the whole repository and outlives a batch that never merges."""
+    ref = f"refs/pull/{plan.pr}/merge"
+    alerts = _open_alerts(plan.pr)
+    said = f"code scanning's CodeQL result is red on #{plan.pr}, and nothing was merged. "
+    if not alerts:
+        return said + (f"It lists no open alert on {ref}, so nothing says why. If they were just dismissed, "
+                       "wait until the CodeQL result turns green; otherwise read the CodeQL check on the batch and "
+                       "rerun the CodeQL workflow there if its upload failed. Then rerun `merge`")
+    said += f"Open on {ref}: {'; '.join(map(_alert_line, alerts))}. "
+    fix = ("fix the code, or drop the member that brought the alert, then close the batch and build again; "
+           "only the maintainer dismisses an alert outside test code")
+    try:
+        # What would still refuse the merge once the alerts are dismissed
+        # comes first: the batch's shape, and every earlier dismissal.
+        if stray := _batch_shape_refusal(plan):
+            raise Refusal(stray)
+        _refuse_outlived_test_dismissals(plan)
+        if elsewhere := _alerts_of_another_tree(plan, alerts):
+            return said + (f"Dismiss none of them yet. Code scanning's entry for {', '.join(elsewhere)} is not from the "
+                           "batch head, so `merge` cannot judge it. Rerun the CodeQL workflow on "
+                           f"#{plan.pr} first (`gh run rerun <run id>`), then rerun `merge` once its result is in; "
+                           "if the entry is the same then, the maintainer triages it on GitHub (Security, Code "
+                           "scanning)")
+        outside, unread = _outlived_test_dismissals(plan, alerts)
+        if not outside:
+            # Every gate once more, then the alerts: judging took several
+            # calls, and an alert reopened since the first read is in neither
+            # the open nor the dismissed list read above.
+            if not _refuse_unmergeable(plan, _batch_view(plan.pr), judge=False):
+                raise Refusal("the CodeQL result turned green while `merge` judged the alerts")
+            if _open_alerts(plan.pr) != alerts:
+                raise Refusal("the open alerts changed while `merge` judged them")
+    except Refusal as error:
+        return said + (f"Dismiss none of them yet, because `merge` would still refuse, or could not judge them: "
+                       f"{error}. Once that is solved, rerun `merge`")
+    if outside:
+        return said + (f"Not test code, or not to be judged: {'; '.join(outside)}. So none of them may be "
+                       f"dismissed as \"{CODE_SCANNING_REASON}\" (all or none): "
+                       + ("a read from GitHub failed, so rerun `merge` first; otherwise " if unread != "none" else "")
+                       + fix)
+    return said + ("Every one of them is in test code at the batch head, so the conductor may dismiss them on "
+                   f"GitHub as \"{CODE_SCANNING_REASON}\" (docs/dev/merge-batches.md, \"CodeQL\"); then rerun "
+                   "`merge`, which checks each such dismissal again")
+
+
+def _alerts_of_another_tree(plan: Plan, alerts: list[dict]) -> list[str]:
+    """The open alerts code scanning did not last see on the batch's merge
+    ref at the batch head's tree, or gives no commit for."""
+    head_tree, trees = _out("rev-parse", f"{plan.head}^{{tree}}"), {}
+
+    def here(alert: dict) -> bool:
+        instance = alert.get("most_recent_instance")
+        instance = instance if isinstance(instance, dict) else {}
+        sha = instance.get("commit_sha")
+        return (instance.get("ref") == f"refs/pull/{plan.pr}/merge" and isinstance(sha, str)
+                and _commit_tree(sha, trees) == head_tree)
+
+    return [f"#{alert.get('number')}" for alert in alerts if not here(alert)]
 
 
 def _alert_line(alert: dict) -> str:
     loc = ((alert.get("most_recent_instance") or {}).get("location") or {})
     return (f"#{alert.get('number')} {(alert.get('rule') or {}).get('id', '?')} at "
             f"{loc.get('path', '?')}:{loc.get('start_line', '?')}")
-
-
-def _dismissal_comment(rule: str, path: str, line: int, reason: str, pr: int) -> str:
-    """The dismissed_comment: the rule and file first, then why and by what
-    authority, within CODE_SCANNING_COMMENT_LIMIT characters. A path too
-    long keeps its tail (the file name) after `...`."""
-    def text(shown: str) -> str:
-        return (f"{rule} in {shown}:{line} is test code, {reason}. Dismissed by "
-                f"ops/integrate.py merge for batch #{pr} under the maintainer's standing "
-                "permission for code-scanning alerts in test code.")
-    comment = text(path)
-    excess = len(comment) - CODE_SCANNING_COMMENT_LIMIT
-    if excess > 0:
-        keep = max(len(path.rsplit("/", 1)[-1]), len(path) - excess - 3)
-        comment = text("..." + path[-keep:])
-    return comment[:CODE_SCANNING_COMMENT_LIMIT]
-
-
-# What decides test code: a batch changing any of these is not judged by
-# them, and `merge` dismisses none of its alerts.
-CODE_SCANNING_DECIDERS = (".github/codeql/test-only-paths.json", ".github/codeql/codeql-config.yml",
-                          "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
-                          "ops/integrate.py",
-                          "ops/codeql_depinfo.py", "tests/test_codeql_depinfo.py")
 # Line terminators other than LF and CRLF: a file holding one may number its
 # lines differently from code scanning, so it is never test code.
 _ODD_LINE_BREAKS = re.compile("\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -3539,188 +2546,6 @@ def _source_text(data: bytes) -> str | None:
     return None if _ODD_LINE_BREAKS.search(text) else text.replace("\r\n", "\n")
 
 
-def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str]]:
-    """([(alert, reason)] in test code, [alert line, why not] elsewhere),
-    judged on the batch head's files with the test-only definition of the
-    batch's base, which no member of the batch could have changed."""
-    reader = _test_code()
-    ref = f"refs/pull/{plan.pr}/merge"
-    shown = _blob_text(plan.base_sha, reader.DEFINITION)
-    try:
-        globs = reader.load_definition(shown) if shown is not None else []
-    except ValueError as exc:
-        raise Refusal(f"{reader.DEFINITION} at {plan.base_sha[:12]} does not read ({exc}); "
-                      "nothing was dismissed or merged. Fix it in a pull request; the maintainer "
-                      "triages this batch's alerts") from None
-    head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
-    trees: dict[str, str] = {}
-    texts: dict[str, str | None] = {}
-    test, other = [], []
-    for alert in alerts:
-        instance = alert.get("most_recent_instance") or {}
-        loc = instance.get("location") or {}
-        path, start = loc.get("path") or "", loc.get("start_line")
-        end = loc.get("end_line") or start
-        why = None
-        if (alert.get("tool") or {}).get("name") != "CodeQL":
-            why = f"raised by {(alert.get('tool') or {}).get('name') or 'an unknown tool'}, not CodeQL"
-        elif alert.get("state") != "open":
-            why = f"its state is {alert.get('state')}, not open"
-        elif instance.get("ref") != ref:
-            why = f"its latest instance is on {instance.get('ref') or 'an unknown ref'}, not {ref}"
-        elif not path or not isinstance(start, int) or not isinstance(end, int):
-            why = "code scanning gives it no file and line"
-        else:
-            sha = instance.get("commit_sha") or ""
-            if sha not in trees:
-                trees[sha] = (gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{sha}",
-                                 "--jq", ".tree.sha").strip() if re.fullmatch(r"[0-9a-f]{40}", sha)
-                              else "")
-            if trees[sha] != head_tree:
-                why = (f"it was found at {sha[:12] or 'an unknown commit'}, whose tree is not "
-                       f"the batch head {plan.head[:12]}'s")
-        if why is None:
-            if path not in texts:
-                texts[path] = _blob_text(plan.head, path)
-            reason = reader.test_code_reason(globs, path, start, end, texts[path])
-            if reason is None:
-                why = "not in a test-only file or a #[cfg(test)] item"
-            else:
-                why = _elsewhere(plan, alert, globs)
-                if why is None:
-                    test.append((alert, reason))
-                    continue
-        other.append(f"{_alert_line(alert)} ({why})")
-    return test, other
-
-
-def _dismiss_test_alerts(plan: Plan) -> tuple[dict, list[str]]:
-    """Dismiss every open alert on the batch's merge ref as used in tests
-    when all of them are test code, report them on the batch, and wait for
-    the `CodeQL` result to pass; the fresh pull request view and the alerts
-    dismissed ("#n"). Refuses, and dismisses nothing, when any alert is
-    elsewhere."""
-    n = plan.pr
-    ref = f"refs/pull/{n}/merge"
-    changed = set(_out("diff", "--no-renames", "--name-only", plan.base_sha, plan.head).splitlines())
-    deciders = sorted(changed.intersection(CODE_SCANNING_DECIDERS))
-    if deciders:
-        raise Refusal(f"code scanning's CodeQL result is red on #{n}, and the batch changes what "
-                      "counts as test code or how `merge` judges it "
-                      f"({', '.join(deciders)}), so `merge` dismisses none of "
-                      "its alerts; nothing was dismissed or merged. The maintainer triages the "
-                      f"open alerts on {ref}; rerun `merge` once the result is green")
-    alerts = _open_alerts(n)
-    if not alerts:
-        raise Refusal(f"code scanning's CodeQL result is red on #{n}, but it lists no open "
-                      f"alert on {ref}, so nothing says why; nothing was dismissed or merged. "
-                      "Read the CodeQL check on the batch, rerun the CodeQL workflow there if "
-                      "its upload failed, then rerun `merge`")
-    test, other = _test_alert_verdicts(plan, alerts)
-    if other:
-        raise Refusal(f"code scanning's CodeQL result is red on #{n} and these open alerts on "
-                      f"{ref} are not test code, or not only test code: {'; '.join(other)}. "
-                      "Nothing was dismissed (all or none) or merged: fix the code, or drop the "
-                      "member that brought the alert (an alert may also predate the batch), "
-                      "then close the batch and build again; only the maintainer dismisses an "
-                      "alert outside test code")
-    comments = {}
-    for alert, reason in test:
-        loc = alert["most_recent_instance"]["location"]
-        comment = _dismissal_comment((alert.get("rule") or {}).get("id") or "an alert",
-                                     loc["path"], loc["start_line"], reason, n)
-        assert len(comment) <= CODE_SCANNING_COMMENT_LIMIT
-        comments[alert["number"]] = comment
-    # No earlier dismissal as used in tests, and none of these, may have a
-    # copy of its line outside test code (#2201), so `merge` never dismisses
-    # and then refuses; judged before the gates' last read below, so the
-    # calls it makes do not come between that read and the first dismissal.
-    _refuse_outlived_test_dismissals(plan, [a for a, _ in test])
-    # Every gate once more just before the first dismissal: a push, a rerun
-    # or a red check since the first read stops it here, with nothing done.
-    view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
-    try:
-        _refuse_unmergeable(plan, view, defer_scanning=True)
-    except CodeScanningRed:
-        pass
-    else:
-        return view, []              # the result turned green meanwhile
-    # And the alerts: one raised, or an instance found on another ref, since
-    # they were judged stops it too.
-    again, other = _test_alert_verdicts(plan, _open_alerts(n))
-    if other or sorted(a["number"] for a, _ in again) != sorted(a["number"] for a, _ in test):
-        raise Refusal(f"the open code-scanning alerts on {ref} changed while `merge` judged them"
-                      f"{': ' + '; '.join(other) if other else ''}. Nothing was dismissed or "
-                      "merged; rerun `merge`")
-    done: list[str] = []
-
-    def report(failure: str | None = None) -> None:
-        lines = [f"`ops/integrate.py merge` dismissed {len(done)} code-scanning "
-                 f"alert{'s' if len(done) != 1 else ''} on `{ref}` as \"{CODE_SCANNING_REASON}\", "
-                 "every one of them in test code at the batch head "
-                 f"{plan.head[:12]}, under the maintainer's standing permission "
-                 "(docs/dev/merge-batches.md, \"CodeQL\"):", *done]
-        if failure:
-            lines.append(f"It stopped there: {failure}")
-        text = "\n".join(lines)
-        print(text)
-        gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
-
-    dismissed: list[str] = []
-    commented = False
-    try:
-        for alert, reason in test:
-            number = alert["number"]
-            try:
-                gh("api", "--method", "PATCH",
-                   f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{number}",
-                   "-f", "state=dismissed", "-f", f"dismissed_reason={CODE_SCANNING_REASON}",
-                   "-f", f"dismissed_comment={comments[number]}")
-            except Refusal as exc:
-                if done:
-                    report(f"dismissing #{number} failed ({exc})")
-                    commented = True
-                raise Refusal(f"{exc}\nDismissing #{number} failed after {len(done)} other "
-                              "dismissal(s); nothing was merged. Rerun `merge`: it lists the "
-                              "alerts still open and judges them again") from None
-            done.append(f"- {_alert_line(alert)}: {reason}")
-            dismissed.append(f"#{number}")
-        report()
-        commented = True
-        deadline = _clock() + CODE_SCANNING_SETTLE_SECONDS
-        while True:
-            view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
-            rollup = view.get("statusCheckRollup")
-            result = [c for c in _latest_checks(rollup) if _code_scanning_result(_check_key(c))]
-            if result and not _unfinished(result[0]) and _check_state(result[0]) in PASSING:
-                return view, dismissed
-            if _clock() >= deadline:
-                raise Refusal(f"{len(done)} test-code alert(s) on {ref} were dismissed, but code "
-                              f"scanning's CodeQL result on #{n} is still "
-                              f"{(_check_state(result[0]) if result else 'missing').lower() or 'running'} "
-                              f"after {CODE_SCANNING_SETTLE_SECONDS} s; nothing was merged. Rerun "
-                              "the CodeQL workflow on the batch (`gh run rerun <its run id>`), and "
-                              "rerun `merge` once its result is green")
-            _sleep(CODE_SCANNING_POLL_SECONDS)
-    except Exception as exc:
-        # Every exit after the first dismissal names what was dismissed.
-        if not dismissed:
-            raise
-        raise _named_dismissals(exc, n, dismissed, commented) from (
-            None if isinstance(exc, Refusal) else exc)
-
-
-def _named_dismissals(exc: Exception, n: int, dismissed: list[str], commented: bool) -> Refusal:
-    """`exc`, raised after this run dismissed `dismissed` ("#n"), as a
-    refusal that names them."""
-    cause = str(exc) if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
-    listed = (f"listed in its comment on #{n}" if commented else
-              f"no comment on #{n} lists them; each alert's own dismissal comment says why")
-    return Refusal(f"{cause}\nBefore this refusal, this run dismissed {', '.join(dismissed)} on "
-                   f"refs/pull/{n}/merge as \"{CODE_SCANNING_REASON}\" ({listed}); they stay "
-                   "dismissed")
-
-
 # Dismissals that outlive their test code (issue #2201; docs/dev/merge-batches.md,
 # "CodeQL"). Code scanning keeps an alert's dismissal and ties the alert to
 # its rule, file and a hash of its line's text, not to the #[cfg(test)] around
@@ -3738,8 +2563,7 @@ def _named_dismissals(exc: Exception, n: int, dismissed: list[str], commented: b
 # the alert unreported there. The line is therefore found again by the text
 # code scanning hashes (CODE_SCANNING_WINDOW) from every location it last saw
 # it: on master, whose analyses must have caught up with the batch's base, and
-# on the batch's merge ref. The open alerts `merge` is about to dismiss are
-# judged the same way first, so it never dismisses and then refuses on them.
+# on the batch's merge ref.
 #
 # The check refuses what it does not recognise: a row or reason it does not
 # know, a definition, file or line it cannot read, and a listing that may be
@@ -3762,10 +2586,6 @@ class _GitHubReadFailed(Exception):
     """A read from GitHub failed, which a rerun may get past."""
 
 
-def _sentence(clause: str) -> str:
-    return clause[:1].upper() + clause[1:]
-
-
 def _commit_tree(sha: str, trees: dict[str, str]) -> str:
     """The tree of a commit code scanning analysed: the local object's, else
     GitHub's (a merge ref's commit is not fetched); "" for a malformed sha."""
@@ -3780,21 +2600,21 @@ def _commit_tree(sha: str, trees: dict[str, str]) -> str:
     return trees[sha]
 
 
-def _analyses_of(ref: str, what: str, done: str) -> list:
+def _analyses_of(ref: str, what: str) -> list:
     """One page of code scanning's analyses of `ref`, newest first."""
     try:
         return json.loads(gh("api", f"repos/{{owner}}/{{repo}}/code-scanning/analyses?ref={ref}"
                                     f"&per_page={CODE_SCANNING_ANALYSES}&page=1") or "[]")
     except (Refusal, ValueError) as exc:
-        raise Refusal(f"reading code scanning's analyses of {what} failed ({exc}); {done}. "
+        raise Refusal(f"reading code scanning's analyses of {what} failed ({exc}); nothing was merged. "
                       "Rerun `merge`") from None
 
 
-def _newest_analyses(rows: list, what: str, done: str) -> dict[str, dict]:
+def _newest_analyses(rows: list, what: str) -> dict[str, dict]:
     """The newest analysis of each category in CODE_SCANNING_CATEGORIES among
     `rows`; refuses when one is missing or failed, or a row is not one."""
     if not isinstance(rows, list):
-        raise Refusal(f"code scanning's listing of {what} is not a list; {done}. Rerun `merge`")
+        raise Refusal(f"code scanning's listing of {what} is not a list; nothing was merged. Rerun `merge`")
     newest: dict[str, dict] = {}
     for row in rows:
         category = row.get("category") if isinstance(row, dict) else None
@@ -3802,7 +2622,7 @@ def _newest_analyses(rows: list, what: str, done: str) -> dict[str, dict]:
                 isinstance(row.get("created_at"), str)
                 and isinstance(row.get("commit_sha"), str))):
             raise Refusal(f"code scanning's listing of {what} holds a row `merge` does not "
-                          f"recognise as an analysis ({str(row)[:120]}); {done}. Rerun `merge`")
+                          f"recognise as an analysis ({str(row)[:120]}); nothing was merged. Rerun `merge`")
         if category in CODE_SCANNING_CATEGORIES and (
                 category not in newest or row["created_at"] > newest[category]["created_at"]):
             newest[category] = row
@@ -3811,23 +2631,23 @@ def _newest_analyses(rows: list, what: str, done: str) -> dict[str, dict]:
     if missing or failed:
         raise Refusal(f"code scanning holds no finished analysis of {what} for "
                       f"{', '.join(missing + failed)}, so `merge` cannot tell whether an alert "
-                      f"dismissed as \"{CODE_SCANNING_REASON}\" has left test code; {done}. Wait "
+                      f"dismissed as \"{CODE_SCANNING_REASON}\" has left test code; nothing was merged. Wait "
                       "for the CodeQL workflow there to finish, or rerun it, then rerun `merge`")
     return newest
 
 
-def _refuse_unanalysed(plan: Plan, trees: dict[str, str], done: str) -> None:
+def _refuse_unanalysed(plan: Plan, trees: dict[str, str]) -> None:
     """Refuse unless code scanning analysed the batch head's tree on its merge
     ref, and master's analyses have caught up with the batch's base (only
     Markdown, which no analysis reads, may separate them), for every
     category: the two listings `merge` reads are then current."""
     ref = f"refs/pull/{plan.pr}/merge"
     head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
-    rows = _analyses_of(ref, f"#{plan.pr}'s merge ref {ref}", done)
+    rows = _analyses_of(ref, f"#{plan.pr}'s merge ref {ref}")
     if isinstance(rows, list) and len(rows) >= CODE_SCANNING_ANALYSES:
         raise Refusal(f"code scanning lists {len(rows)} or more analyses of {ref}, so the "
-                      f"listing may be cut off; {done}. Close the batch and build again")
-    batch = _newest_analyses(rows, f"#{plan.pr}'s merge ref {ref}", done)
+                      f"listing may be cut off; nothing was merged. Close the batch and build again")
+    batch = _newest_analyses(rows, f"#{plan.pr}'s merge ref {ref}")
     stale = []
     for category, row in sorted(batch.items()):
         sha = row.get("commit_sha") or ""
@@ -3836,7 +2656,7 @@ def _refuse_unanalysed(plan: Plan, trees: dict[str, str], done: str) -> None:
         except Refusal as exc:
             raise Refusal(f"code scanning's newest analysis of {ref} for {category} is of "
                           f"{sha[:12]}, which GitHub did not return ({exc}), so `merge` cannot "
-                          f"tell whether it is of the batch head; {done}. Rerun `merge`; if it "
+                          f"tell whether it is of the batch head; nothing was merged. Rerun `merge`; if it "
                           f"fails the same way, rerun the CodeQL workflow on #{plan.pr} first"
                           ) from None
         if tree != head_tree:
@@ -3845,11 +2665,11 @@ def _refuse_unanalysed(plan: Plan, trees: dict[str, str], done: str) -> None:
         raise Refusal(f"code scanning's newest analysis of {ref} for {', '.join(stale)} is not "
                       f"of the batch head {plan.head[:12]}'s tree, so `merge` cannot tell "
                       f"whether an alert dismissed as \"{CODE_SCANNING_REASON}\" has left test "
-                      f"code there; {done}. Rerun the CodeQL workflow on #{plan.pr}, then rerun "
+                      f"code there; nothing was merged. Rerun the CodeQL workflow on #{plan.pr}, then rerun "
                       "`merge` once its result is in")
     master = _newest_analyses(
-        _analyses_of(MASTER_REF, MASTER_REF, done),
-        f"{MASTER_REF} among its newest {CODE_SCANNING_ANALYSES}", done)
+        _analyses_of(MASTER_REF, MASTER_REF),
+        f"{MASTER_REF} among its newest {CODE_SCANNING_ANALYSES}")
     for category, row in sorted(master.items()):
         sha = row.get("commit_sha") or ""
         known = _local_commit(sha)
@@ -3863,7 +2683,7 @@ def _refuse_unanalysed(plan: Plan, trees: dict[str, str], done: str) -> None:
             raise Refusal(f"code scanning's newest analysis of {BASE} for {category} is of "
                           f"{sha[:12] or 'an unknown commit'}, which code since then separates "
                           f"from the batch's base {plan.base_sha[:12]}, so an alert a batch "
-                          f"merged since may be missing from master's listing; {done}. Wait for "
+                          f"merged since may be missing from master's listing; nothing was merged. Wait for "
                           f"the CodeQL workflow on {BASE} to finish (rerun it if it failed; "
                           f"`git fetch` if {sha[:12]} is not here), then rerun `merge`")
 
@@ -3933,7 +2753,7 @@ def _commit_bytes(plan: Plan, path: str, sha: str, head_tree: str,
         return None
 
 
-def _recheck_definitions(plan: Plan, reader, done: str) -> list:
+def _recheck_definitions(plan: Plan, reader) -> list:
     """The test-only definition at the batch's base and at its head; a base
     without one (the batch that brings it) is judged by the head's alone.
     Refuses a definition that is there but does not read."""
@@ -3950,12 +2770,12 @@ def _recheck_definitions(plan: Plan, reader, done: str) -> list:
             definitions.append(reader.load_definition(shown))
         except ValueError as exc:
             raise Refusal(f"{reader.DEFINITION} at {rev[:12]} does not read ({exc}), so `merge` "
-                          f"cannot tell which files are test-only; {done}. Fix it in a pull "
+                          f"cannot tell which files are test-only; nothing was merged. Fix it in a pull "
                           "request, then rerun `merge`") from None
     return definitions
 
 
-def _batch_files(plan: Plan, done: str) -> list[str]:
+def _batch_files(plan: Plan) -> list[str]:
     """Every file at the batch head that differs from the base: added,
     changed, or the new path of a rename (listed without rename detection,
     so every rename is an added file whatever its similarity)."""
@@ -3964,24 +2784,24 @@ def _batch_files(plan: Plan, done: str) -> list[str]:
     if proc.returncode != 0:
         raise Refusal(f"`git diff` could not list the files #{plan.pr} adds or changes "
                       f"({proc.stderr.strip()}), so `merge` cannot search them for dismissed "
-                      f"lines; {done}. Fetch {plan.base_sha[:12]} and {plan.head[:12]} into "
+                      f"lines; nothing was merged. Fetch {plan.base_sha[:12]} and {plan.head[:12]} into "
                       "the batch checkout, then rerun `merge`")
     return [p for p in proc.stdout.split("\0") if p]
 
 
-def _dismissed_rows(where: str, done: str) -> list[dict]:
+def _dismissed_rows(where: str) -> list[dict]:
     """The alerts code scanning lists as dismissed as used in tests on
     `where`; refuses a row or reason it does not recognise."""
     rows = []
     for row in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={where}&state=dismissed",
-                      f"the dismissed alerts on {where}", done):
+                      f"the dismissed alerts on {where}"):
         reason = row.get("dismissed_reason") if isinstance(row, dict) else None
         if not isinstance(row, dict) or row.get("state") != "dismissed" \
                 or reason not in CODE_SCANNING_DISMISSAL_REASONS:
             raise Refusal(f"code scanning's listing of the dismissed alerts on {where} holds a "
                           f"row `merge` does not recognise ({str(row)[:160]}), so it cannot tell "
                           f"whether that alert was dismissed as \"{CODE_SCANNING_REASON}\"; "
-                          f"{done}. Rerun `merge`; if it refuses the same row again, teach "
+                          f"nothing was merged. Rerun `merge`; if it refuses the same row again, teach "
                           "`ops/integrate.py` that state or reason "
                           "(CODE_SCANNING_DISMISSAL_REASONS) in a pull request")
         if reason == CODE_SCANNING_REASON:
@@ -3989,25 +2809,23 @@ def _dismissed_rows(where: str, done: str) -> list[dict]:
     return rows
 
 
-def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
-                              done: str = "nothing was dismissed or merged"
-                              ) -> tuple[list[str], str]:
-    """The alerts dismissed as "used in tests", and the `proposed` open ones
-    `merge` is about to dismiss, whose line, wherever code scanning last saw
-    it (on master or on the batch's merge ref), has a copy at the batch head
-    that is not test code or cannot be judged, one line each; and how many
-    of them are there because a read from GitHub failed: "none", "some" or
-    "all"."""
-    reader = _test_code()
+def _outlived_test_dismissals(plan: Plan, proposed: list[dict] | None = None) -> tuple[list[str], str]:
+    """The alerts dismissed as "used in tests" whose line, wherever code
+    scanning last saw it (on master or on the batch's merge ref), has a copy
+    at the batch head that is not test code or cannot be judged, one line
+    each; and how many of them are there because a read from GitHub failed:
+    "none", "some" or "all". Given the batch's open alerts as `proposed`, it
+    judges those instead, by the same rule; one that another tool raised
+    cannot be judged."""
+    reader = _test_code(plan.base_sha)
     ref = f"refs/pull/{plan.pr}/merge"
     trees: dict[str, str] = {}
-    _refuse_unanalysed(plan, trees, done)
-    definitions = _recheck_definitions(plan, reader, done)
-    changed = _batch_files(plan, done)
+    _refuse_unanalysed(plan, trees)
+    definitions = _recheck_definitions(plan, reader)
+    changed = _batch_files(plan)
     head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
-    rows = [(ref, alert) for alert in proposed]
-    for where in (MASTER_REF, ref):
-        rows += [(where, row) for row in _dismissed_rows(where, done)]
+    rows = ([(where, row) for where in (MASTER_REF, ref) for row in _dismissed_rows(where)]
+            if proposed is None else [(ref, row) for row in proposed])
     olds: dict[tuple[str, str], bytes | None | _GitHubReadFailed] = {}
     heads: dict[str, tuple | None] = {}
 
@@ -4045,7 +2863,10 @@ def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
         sha = instance.get("commit_sha")
         seen = f"{path or '?'}:{start or '?'} on {where}"
         why, read_failed = None, False
-        if type(number) is not int or not isinstance(path, str) or not _safe_repo_path(path) \
+        tool = alert.get("tool")
+        if proposed is not None and (tool.get("name") if isinstance(tool, dict) else None) != "CodeQL":
+            why = f"it was not raised by CodeQL ({seen})"
+        elif type(number) is not int or not isinstance(path, str) or not _safe_repo_path(path) \
                 or type(start) is not int or type(end) is not int or not 1 <= start <= end \
                 or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             why = f"code scanning gives no readable number, file, line and commit for it ({seen})"
@@ -4111,21 +2932,19 @@ def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
     return lines, ("none" if not unread else "some" if judged else "all")
 
 
-def _refuse_outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
-                                     done: str = "nothing was dismissed or merged") -> None:
-    """Refuse, changing no alert, while any dismissal as "used in tests" (or
-    one `merge` proposes) has a line at the batch head that is not test code
-    or cannot be judged (_outlived_test_dismissals). `done` says what this
-    run has done so far."""
-    found, unread = _outlived_test_dismissals(plan, proposed, done)
+def _refuse_outlived_test_dismissals(plan: Plan) -> None:
+    """Refuse, changing no alert, while any dismissal as "used in tests" has
+    a line at the batch head that is not test code or cannot be judged
+    (_outlived_test_dismissals)."""
+    found, unread = _outlived_test_dismissals(plan)
     if not found:
         return
-    triage = ("a real finding is fixed, or the member that moved it dropped (a dismissed one "
-              "reopened first); one that is still not a concern is reopened and dismissed "
+    triage = ("a real finding is reopened and fixed, or the member that moved it dropped; one "
+              "that is still not a concern is reopened and dismissed "
               f"again under a reason other than \"{CODE_SCANNING_REASON}\"")
-    text = (f"these alerts, dismissed as \"{CODE_SCANNING_REASON}\" or about to be, have a line "
-            f"at #{plan.pr}'s head that is not test code, or that cannot be judged: "
-            f"{'; '.join(found)}. {_sentence(done)}.")
+    text = (f"these alerts, dismissed as \"{CODE_SCANNING_REASON}\", have a line at #{plan.pr}'s "
+            f"head that is not test code, or that cannot be judged: {'; '.join(found)}. "
+            "Nothing was merged.")
     if unread == "all":
         text += (" A read from GitHub failed for each, which a rerun may get past: rerun "
                  "`merge`. If it fails the same way again, GitHub no longer serves that file, "
@@ -4137,583 +2956,6 @@ def _refuse_outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
                  + ("; where a read from GitHub failed, a rerun may get past it"
                     if unread == "some" else ""))
     raise Refusal(text)
-
-
-def _after_drop_generated(path: str) -> bool:
-    return path in AFTER_DROP_GENERATED or path.startswith(AFTER_DROP_GENERATED_PREFIXES)
-
-
-def _after_drop_shared(path: str) -> bool:
-    """Code or data every test, build or job shares, so a change to it can
-    break what a remaining member's passing runs never saw."""
-    name = path.rsplit("/", 1)[-1]
-    return (
-        (path.startswith("tests/") and not re.fullmatch(r"tests/test_[^/]*\.py", path))
-        or name == "conftest.py"
-        or (path.startswith("rust/") and path.endswith(".py") and not name.startswith("test_"))
-        # A Rust crate's tests/<folder>/ holds modules its test binaries
-        # share (tests/common/mod.rs); a top-level tests/*.rs is one binary.
-        or (path.startswith("rust/") and "/tests/" in path
-            and "/" in path.split("/tests/", 1)[1])
-        or path.startswith(".github/")
-        or "/.cargo/" in f"/{path}" or "/.config/" in f"/{path}"
-        or name in AFTER_DROP_TOOL_CONFIG or bool(AFTER_DROP_TOOL_CONFIG_RE.fullmatch(name))
-        or path == "ops/integrate.py"
-        or name in AFTER_DROP_MANIFESTS
-        or bool(AFTER_DROP_REQUIREMENTS_RE.fullmatch(name))
-        or (path.startswith("rust/ci/") and path.endswith(".json")))
-
-
-def _after_drop_workflow_text(rev: str) -> str:
-    """Every string value of every workflow file at `rev`, joined: a path a
-    workflow names in a step, an input or a filter (a CI script, a
-    Dockerfile) is an input of the jobs that run it. Comments are not
-    values, so a path a comment mentions does not count. A file that does
-    not parse counts whole."""
-    names = _out("ls-tree", "-r", "--name-only", rev, "--", ".github/workflows").splitlines()
-    texts = []
-
-    def strings(value) -> None:
-        if isinstance(value, str):
-            texts.append(value)
-        elif isinstance(value, dict):
-            for k, v in value.items():
-                strings(k)
-                strings(v)
-        elif isinstance(value, list):
-            for v in value:
-                strings(v)
-
-    for name in names:
-        raw = git("show", f"{rev}:{name}", check=False).stdout
-        try:
-            strings(_yaml().safe_load(raw))
-        except Exception:        # unparseable, or no YAML module: the whole text
-            texts.append(raw)
-    return "\n".join(texts)
-
-
-def _after_drop_rust_module(path: str, rev: str) -> bool:
-    """A top-level Rust test file another test binary of its crate compiles
-    in with `mod name;` (tests/auth_fixture.rs): shared, though it sits
-    where a test binary of its own would."""
-    folder, _, name = path.rpartition("/")
-    if not (path.startswith("rust/") and folder.endswith("/tests") and name.endswith(".rs")):
-        return False
-    declares = re.compile(rf"^\s*(pub(\([^)]*\))?\s+)?mod\s+{re.escape(name[:-3])}\s*;", re.M)
-    for other in _out("ls-tree", "--name-only", rev, "--", f"{folder}/").splitlines():
-        if other != path and other.endswith(".rs") and declares.search(
-                git("show", f"{rev}:{other}", check=False).stdout):
-            return True
-    return False
-
-
-def _after_drop_imported(path: str, rev: str) -> bool:
-    """A test module another Python file imports (a shared fixture such as
-    `from .test_seed import throwaway_pg`): shared, though test-named."""
-    if path.endswith(".rs"):
-        return _after_drop_rust_module(path, rev)
-    name = path.rsplit("/", 1)[-1]
-    if not (name.startswith("test_") and name.endswith(".py")):
-        return False
-    stem = name[:-3]
-    name_re = re.escape(stem)
-    importing = re.compile(
-        rf"^\s*(from\s+[\w.]*\b{name_re}\s+import\b"          # from pkg.test_x import a
-        rf"|import\s+([\w.]*\.)?{name_re}\b"                     # import pkg.test_x
-        rf"|from\s+[\w.]+\s+import\s+(\([^)]*|[^\n]*)\b{name_re}\b)",  # from pkg import test_x
-        re.M)
-    # Candidates by plain text, then the import itself (git grep's regex
-    # dialect differs between builds).
-    hits = git("grep", "-l", "-F", stem, rev, "--", "*.py", check=False).stdout.splitlines()
-    for hit in hits:
-        other = hit.split(":", 1)[-1]
-        if other == path:
-            continue
-        text = git("show", f"{rev}:{other}", check=False).stdout
-        if importing.search(text):
-            return True
-    return False
-
-
-def _after_drop_rebuilds(number: int) -> list[int]:
-    """The pull requests of batches this checkout built `--after-drop number`
-    and opened: a later rebuild's checks supersede the closed batch's."""
-    root = Plan.path(f"{PREFIX}x").parent
-    found = []
-    for path in sorted(root.glob("*.json")) if root.is_dir() else []:
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (raw.get("after_drop") or {}).get("batch") == number and raw.get("pr"):
-            found.append(raw["pr"])
-    return sorted(found, reverse=True)
-
-
-def _after_drop_closed(number: int, base_sha: str) -> Plan:
-    """The closed batch `build --after-drop <number>` repeats: its plan, here,
-    checked against GitHub. Refuses, naming the condition, otherwise."""
-    why = f"`build --after-drop {number}` refused ({AFTER_DROP_DOC})"
-    view = json.loads(gh("pr", "view", str(number), "--json",
-                         "state,headRefName,headRefOid,baseRefName,isCrossRepository"))
-    state, branch = view.get("state"), view.get("headRefName", "")
-    if state != "CLOSED":
-        fix = ("close it first, once its hosted CI went red" if state == "OPEN" else
-               "nothing to repeat: build the next batch as usual")
-        raise Refusal(f"{why}: #{number} is {str(state).lower()}, not closed unmerged; {fix}")
-    if (not BATCH_RE.match(branch) or view.get("baseRefName") != BASE
-            or view.get("isCrossRepository")):
-        raise Refusal(f"{why}: #{number} comes from {branch or 'an unknown branch'} into "
-                      f"{view.get('baseRefName')}, not an {PREFIX} batch into {BASE}; "
-                      "name the batch pull request that went red")
-    old = Plan.load(branch)
-    if old is None:
-        raise Refusal(f"{why}: this checkout holds no plan for {branch}; run it in the "
-                      f"checkout that built and opened #{number}, which kept its plan. A "
-                      "batch that went red before it opened has no hosted results to "
-                      "carry: build it again the ordinary way")
-    if old.pr != number or old.head != view.get("headRefOid"):
-        raise Refusal(f"{why}: the plan for {branch} records #{old.pr or '?'} at "
-                      f"{old.head[:12] or '?'}, but #{number} is at "
-                      f"{str(view.get('headRefOid'))[:12]}; its hosted results are not the "
-                      "plan's head's. Build it again the ordinary way")
-    later = _after_drop_rebuilds(number)
-    if later:
-        raise Refusal(f"{why}: #{number} was already built again after a drop and opened "
-                      f"as #{later[0]}, whose own hosted results are newer; name #{later[0]} "
-                      f"(`build --after-drop {later[0]}`) once it is closed, so its checks "
-                      "are the ones carried")
-    if old.base_sha != base_sha:
-        raise Refusal(f"{why}: {REMOTE}/{BASE} is {base_sha[:12]}, not the closed batch's "
-                      f"base {old.base_sha[:12]}, so its hosted results tested another "
-                      "master. Build it again the ordinary way")
-    return old
-
-
-def _after_drop_record(plan: Plan, old: Plan) -> dict:
-    """The conditions on the batch `build` just merged, checked against the
-    closed batch `old`; the record `open` and `merge` rely on and print."""
-    why = f"`build --after-drop {old.pr}` refused ({AFTER_DROP_DOC})"
-    again = f"{why}; nothing was kept, so build it again the ordinary way"
-    if plan.dropped:
-        raise Refusal(f"{again}: this build itself left out "
-                      + ", ".join(f"#{d.member.number} ({d.reason})" for d in plan.dropped))
-    before = {m.number: m for m in old.merged}
-    now = {m.number: m for m in plan.merged}
-    joined = sorted(set(now) - set(before))
-    if joined:
-        raise Refusal(f"{again}: " + ", ".join(f"#{n}" for n in joined)
-                      + f" joined since #{old.pr}, whose hosted results never saw "
-                      + ("it" if len(joined) == 1 else "them"))
-    gone = sorted(set(before) - set(now))
-    if not gone:
-        raise Refusal(f"{again}: every member of #{old.pr} is in it again, so nothing was "
-                      f"dropped; drop the culprit first (its `{plan.label}` label removed)")
-    moved = [n for n in sorted(now) if now[n].sha != before[n].sha]
-    if moved:
-        raise Refusal(f"{again}: " + ", ".join(
-            f"#{n} moved from {before[n].sha[:12]} to {now[n].sha[:12]}" for n in moved)
-            + f" since #{old.pr}, whose hosted results tested the old head")
-    files = {}
-    for n in [*gone, *sorted(now)]:
-        sha = before[n].sha
-        if git("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
-            raise Refusal(f"{again}: #{n}'s head {sha[:12]} from #{old.pr} is not in this "
-                          "checkout, so its files cannot be compared")
-        files[n] = sorted(p for p in _changed(sha, plan.base_sha) if not _after_drop_generated(p))
-    # The carried jobs ran on the closed head's tree: the new head may differ
-    # from it only by the dropped members' files and the generated metadata.
-    dropped_files = {p for n in gone for p in files[n]}
-    if git("cat-file", "-e", f"{old.head}^{{commit}}", check=False).returncode != 0:
-        raise Refusal(f"{again}: the closed batch's head {old.head[:12]} is not in this "
-                      "checkout, so the two heads cannot be compared")
-    other = sorted(p for p in _out("diff", "--name-only", "--no-renames", old.head,
-                                   plan.head).splitlines()
-                   if p not in dropped_files and not _after_drop_generated(p))
-    if other:
-        raise Refusal(f"{again}: the new head differs from #{old.pr}'s head "
-                      f"{old.head[:12]} in " + ", ".join(other[:8])
-                      + (", ..." if len(other) > 8 else "")
-                      + ", beyond the dropped members' files and the generated metadata")
-    workflows = _after_drop_workflow_text(old.head)
-    for n in gone:
-        shared = [p for p in files[n]
-                  if _after_drop_shared(p) or p in workflows or _after_drop_imported(p, old.head)]
-        if shared:
-            raise Refusal(f"{again}: dropped #{n} changes code every test or job shares ("
-                          + ", ".join(shared[:8]) + (", ..." if len(shared) > 8 else "")
-                          + "), so the closed batch's passes may rest on it")
-        for m in sorted(now):
-            common = sorted(set(files[n]) & set(files[m]))
-            if common:
-                raise Refusal(f"{again}: dropped #{n} and #{m} both change "
-                              + ", ".join(common[:8]) + (", ..." if len(common) > 8 else ""))
-    return {"batch": old.pr, "branch": old.branch, "head": old.head, "base": old.base_sha,
-            "dropped": [{"number": n, "sha": before[n].sha, "files": files[n]} for n in gone],
-            "remaining": [{"number": n, "sha": now[n].sha, "files": len(files[n])}
-                          for n in sorted(now)]}
-
-
-def _after_drop_lines(record: dict) -> list[str]:
-    """What the fast path relied on, in words: printed by `build` and `open`
-    and kept in the batch body."""
-    dropped = record["dropped"]
-    return [
-        f"- Closed batch: #{record['batch']} ({record['branch']}) at `{record['head']}`, "
-        f"built on `{record['base']}`, which is this batch's base too.",
-        *(f"- Dropped: #{d['number']} at `{d['sha']}`, changing {len(d['files'])} file(s): "
-          + ", ".join(f"`{p}`" for p in d["files"][:20])
-          + (", ..." if len(d["files"]) > 20 else "") for d in dropped),
-        "- Remaining, each at the head the closed batch merged: "
-        + ", ".join(f"#{r['number']} at `{r['sha'][:12]}` ({r['files']} file(s))"
-                    for r in record["remaining"]) + ".",
-        "- No file of the dropped pull request(s) is changed by a remaining member, and none "
-        "is code every test or job shares (tests/ outside tests/test_*.py, any conftest.py, "
-        "Python under rust/ outside test_*.py, .github/, ops/integrate.py, dependency "
-        "manifests and lock files, JSON under rust/ci/); the batch's generated metadata is "
-        "not compared, and the two heads differ only in the dropped files and that metadata.",
-    ]
-
-
-AFTER_DROP_SCOPE = AFTER_DROP_SCOPE_KEY[-1]
-# Whether a job that failed on the closed head passes on the new one by a
-# skip its workflow's scope job made (scope skips a lane once the dropped
-# change that triggered it is gone), and whether one skipped or neutral
-# there carries when absent here (condition 2 of the conductor's plan).
-# False demands a success on the new head for both. The conductor ruled
-# True on 17 November 2026, as for `test` on a Rust-only rebuild, after
-# Codex asked for False; it is the maintainer's to flip.
-AFTER_DROP_SKIP_PASSES = True
-# The scope job of each workflow whose skips can count (`_after_drop_skipped`).
-AFTER_DROP_WORKFLOW_SCOPES = {"CI": AFTER_DROP_SCOPE_KEY, "Rust shim": ("check", "Rust shim", "Scope")}
-
-
-def _after_drop_standing(rollup: list[dict] | None) -> list[dict]:
-    """Runs on the new head that finished with anything but a pass (red,
-    cancelled, stale, timed out) and no later run of the same check
-    succeeded since: a rerun still going does not replace them, since the
-    fast path would carry it."""
-    runs = rollup or []
-    bad = [c for c in runs if not _unfinished(c) and _check_state(c) not in PASSING]
-
-    def replaced(failure: dict) -> bool:
-        # Only a later success clears it: a skipped rerun passed nothing.
-        return any(other is not failure and _check_key(other) == _check_key(failure)
-                   and not _unfinished(other) and _check_state(other) == "SUCCESS"
-                   and _when(other)[0] > _when(failure)[0] for other in runs)
-
-    return [c for c in bad if not replaced(c)]
-
-
-def _after_drop_rulings(test: str | None, scope: str | None, summaries: list[tuple[str, list[str]]],
-                        plan: Plan) -> tuple[str | None, list[str], list[str]]:
-    """The maintainer's rulings the fast path rests on, in one place:
-    (refusal, waiting, notes).
-
-    `test` on the new head, finished as `test` ("" while it runs or is
-    missing, which the caller waits for), given the `scope` job's state
-    there (None missing, "" unfinished), must succeed there, or be skipped
-    because `scope` succeeded and judged the head Rust-only (17 November
-    2026): then only the compile check and the quick lanes ran fresh on it.
-
-    A summary job (`summaries`: its name and the carried jobs it needs) that
-    did not pass on the closed head is a job like any other: it must pass
-    on the new head, so it waits for the carried jobs it needs, and the fast
-    path saves no time while they run. Whether it may be judged by its
-    inputs instead is the maintainer's call (asked 17 November 2026)."""
-    # None requests the pre-open local-gate ruling. The compile verdict is
-    # always required; the whole remaining off-PC gate is waived after a drop.
-    if test is None:
-        note = (f"not run: a batch built after a drop skips the suite and harness ({AFTER_DROP_DOC})"
-                if plan.after_drop else "")
-        return None, [], [note] if note else []
-    notes = [f"{name} did not pass on #{plan.after_drop.get('batch')}'s head, so it must pass "
-             f"on this one; it needs {', '.join(inputs)}, which {'is' if len(inputs) == 1 else 'are'} "
-             "carried but still running, so it cannot finish before "
-             f"{'it' if len(inputs) == 1 else 'them'} and the fast path saves no time here"
-             for name, inputs in summaries]
-    if test in ("", "SUCCESS"):
-        return None, [], notes
-    if test == "SKIPPED" and scope == "SUCCESS":
-        return None, [], notes
-    if test == "SKIPPED" and scope == "":
-        return None, [AFTER_DROP_SCOPE], notes
-    why = (f"`{AFTER_DROP_TEST}` was skipped on #{plan.pr} at {plan.head[:12]}, but "
-           f"`{AFTER_DROP_SCOPE}` did not succeed there ({(scope or 'missing').lower()}), so "
-           "nothing says the head is Rust-only") if test == "SKIPPED" else (
-           f"`{AFTER_DROP_TEST}` was {test.lower()} on #{plan.pr} at {plan.head[:12]}")
-    return (f"{why}; a batch built after a drop merges only once `{AFTER_DROP_TEST}` passed "
-            f"on its new head, or was skipped by a successful `{AFTER_DROP_SCOPE}` "
-            f"({AFTER_DROP_DOC}). Rerun the job, or close #{plan.pr}, switch back with "
-            f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build it "
-            "again without --after-drop"), [], notes
-
-
-# CI's own classifier, master's copy, never the batch head's, judging a diff.
-_RUST_DOCS_RUNNER = """import json, pathlib, sys
-sys.path.insert(0, sys.argv[1])
-from rust.ci import docs_scope
-docs_scope.ROOT = pathlib.Path.cwd()
-judge = getattr(docs_scope, 'rust_docs_paths', None)
-print(json.dumps(judge(*docs_scope.changed_paths(sys.argv[2], sys.argv[3])) if judge else []))
-"""
-
-
-def _rust_docs(plan: Plan) -> bool | None:
-    """Whether hosted CI skips the Python suite lanes for this head because it
-    changes only Rust and documentation, by master's rust/ci/docs_scope.py;
-    None when that cannot say. It never excuses a batch from its local suite."""
-    master = plan.bundle_base
-    try:
-        if not _out("ls-tree", master, "--", DOCS_SCOPE):
-            return False        # no hosted run can have taken a rule master lacks
-        with tempfile.TemporaryDirectory(prefix="integrate-rust-docs-") as tmp:
-            for path in DOCS_SCOPE_FILES:
-                target = Path(tmp) / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(_out("show", f"{master}:{path}") + "\n", encoding="utf-8")
-            proc = _run([sys.executable, "-I", "-S", "-c", _RUST_DOCS_RUNNER, tmp, plan.base_sha, plan.head],
-                        check=False, cwd=_out("rev-parse", "--show-toplevel"), timeout=120)
-        documents = json.loads(proc.stdout) if proc.returncode == 0 else None
-    except (Refusal, OSError, ValueError, subprocess.SubprocessError):
-        return None
-    if not isinstance(documents, list) or not all(isinstance(path, str) for path in documents):
-        return None
-    return bool(documents)
-
-
-def _after_drop_needs_guards(plan: Plan, test: str) -> bool:
-    """Whether `guards` must pass on this head itself because `test` was
-    skipped and the new or the closed head changes only Rust and
-    documentation (its `guards` stood in for the suite, so its pass says
-    nothing about a head without the dropped member, whatever kind that one
-    is). By master's classifier; a head it cannot judge counts unless CI's
-    scope step calls it Rust-only."""
-    if test != "SKIPPED":
-        return False
-    closed = replace(plan, base_sha=plan.after_drop["base"], head=plan.after_drop["head"])
-    for head in (plan, closed):
-        mixed = _rust_docs(head)
-        if mixed or mixed is None and _rust_only(head)[0] is not True:
-            return True
-    return False
-
-
-def _after_drop_skipped(check: dict, new: dict, plan: Plan) -> str | None:
-    """The refusal, or None, for a job that failed (or never finished) on
-    the closed head and finished other than SUCCESS on the new one. Only a
-    skip can stand for a pass there (AFTER_DROP_SKIP_PASSES), and only one
-    its workflow's scope job made: that scope job succeeded on the new head,
-    and nothing in that workflow's run there failed, was cancelled or timed
-    out, so GitHub did not skip it because a job it needs failed. A neutral
-    conclusion is never a pass for such a job."""
-    name, state = _check_name(check), _check_state(check)
-    batch = plan.after_drop.get("batch")
-    why = (f"{name} did not pass on #{batch}'s head and was {state.lower()} on "
-           f"#{plan.pr}'s head {plan.head[:12]}")
-    fix = (f"; a batch built after a drop needs it to succeed on the new head, or to be "
-           f"skipped by its workflow's successful scope in a clean run ({AFTER_DROP_DOC}). "
-           f"Rerun it, or close #{plan.pr} and build again without --after-drop")
-    if state != "SKIPPED" or not AFTER_DROP_SKIP_PASSES:
-        return f"{why}, which is not a pass for a job that failed before{fix}"
-    workflow = check.get("workflowName") or ""
-    scope_key = AFTER_DROP_WORKFLOW_SCOPES.get(workflow)
-    scope = new.get(scope_key) if scope_key else None
-    if scope is None or _unfinished(scope) or _check_state(scope) != "SUCCESS":
-        seen = ("no scope job" if scope_key is None else "missing" if scope is None
-                else "unfinished" if _unfinished(scope) else _check_state(scope).lower())
-        return f"{why}, and its workflow {workflow or '?'}'s scope job did not succeed ({seen}){fix}"
-    red = sorted(_check_name(c) for c in new.values()
-                 if c.get("workflowName") == workflow and not _unfinished(c)
-                 and (_check_state(c) in FAILED or _check_state(c) == CANCELLED))
-    if red:
-        return (f"{why}, and {workflow}'s run there has " + ", ".join(red)
-                + " red or cancelled, so the skip may be GitHub's for a failed need" + fix)
-    return None
-
-
-def _after_drop_summaries(new: dict, eligible: set) -> list[tuple[str, list[str]]]:
-    """(name, carried inputs) of each unfinished check on the new head that
-    is not carried itself but needs, in its workflow, a job whose run is
-    (a summary job such as `Parity / <os>` over the parity shards)."""
-    try:
-        workflows = _local_workflows()
-    except Refusal:
-        return []
-    found = []
-    for key, check in sorted(new.items(), key=lambda kv: _check_name(kv[1])):
-        if key in eligible or not _unfinished(check) or key[0] != "check":
-            continue
-        jobs = (workflows.get(check.get("workflowName") or "") or {}).get("jobs", {})
-        job = next((j for jid, j in jobs.items()
-                    if _job_pattern(jid, j).fullmatch(_check_name(check))), None)
-        if job is None:
-            continue
-        patterns = [_job_pattern(n, jobs[n]) for n in _needs(job) if n in jobs]
-        inputs = sorted({_check_name(new[k]) for k in eligible
-                         if k[0] == "check" and k[1] == check.get("workflowName")
-                         and any(pat.fullmatch(_check_name(new[k])) for pat in patterns)})
-        if inputs:
-            found.append((_check_name(check), inputs))
-    return found
-
-
-def _after_drop_merge(plan: Plan, view: dict, *,
-                     defer_scanning: bool = False) -> tuple[list[str], list[str], list[str]]:
-    """For a batch built `--after-drop`: (waiting, report, notes) on the new
-    head. A job still running there is excused only when it concluded
-    SUCCESS on the closed batch's head; `test`, CodeQL's checks
-    (`_code_scanning`) and, where a head of only Rust and documentation is
-    involved (`_after_drop_needs_guards`), `guards` must pass on the new head
-    itself. Finished failures
-    are refused before this (_merge_checks), except a red `CodeQL` result
-    with `defer_scanning`, which `merge` judges last."""
-    record = plan.after_drop
-    old_view = json.loads(gh("pr", "view", str(record["batch"]), "--json",
-                             "state,headRefOid,statusCheckRollup"))
-    if old_view.get("state") != "CLOSED":
-        raise Refusal(f"closed batch #{record['batch']} now reads "
-                      f"{str(old_view.get('state')).lower()}, not closed; its results are "
-                      "not a closed batch's. Wait for every check on this head and merge the "
-                      "ordinary way")
-    if old_view.get("headRefOid") != record["head"]:
-        raise Refusal(f"closed batch #{record['batch']} now reads head "
-                      f"{str(old_view.get('headRefOid'))[:12]}, not {record['head'][:12]} "
-                      "the record names; its results are not the ones checked. Wait for "
-                      "every check on this head and merge the ordinary way")
-    old = {_check_key(c): c for c in _latest_checks(old_view.get("statusCheckRollup"))}
-    new = {_check_key(c): c for c in _latest_checks(view.get("statusCheckRollup"))}
-    runs = json.loads(gh("run", "list", "--commit", plan.head, "--limit", "200", "--json",
-                         "status,name,databaseId") or "[]")
-    settled = bool(runs) and all((r.get("status") or "").upper() == "COMPLETED" for r in runs)
-
-    def url(check: dict | None) -> str:
-        return (check or {}).get("detailsUrl") or (check or {}).get("targetUrl") or "no link"
-
-    def failed_old(key: tuple) -> bool:
-        """Did it fail, or never finish, on the closed head? (A job neutral
-        or skipped there, or not there at all, did not fail before.)"""
-        check = old.get(key)
-        return check is not None and (_unfinished(check) or _check_state(check) not in PASSING)
-
-    def passed_old(key: tuple) -> dict | None:
-        check = old.get(key)
-        if check is None or _unfinished(check):
-            return None
-        state = (check.get("conclusion") or check.get("state") or "").upper()
-        return check if state == "SUCCESS" else None
-
-    test = new.get(AFTER_DROP_TEST_KEY)
-    test_state = "" if test is None or _unfinished(test) else _check_state(test)
-    scope = new.get(AFTER_DROP_SCOPE_KEY)
-    scope_state = None if scope is None else "" if _unfinished(scope) else _check_state(scope)
-    fresh = {AFTER_DROP_TEST_KEY}
-    if _after_drop_needs_guards(plan, test_state):
-        fresh.add(AFTER_DROP_GUARDS_KEY)
-    eligible = {k for k, c in new.items()
-                if _unfinished(c) and k not in fresh and not _code_scanning(k)
-                and passed_old(k)}
-    refusal, waiting, notes = _after_drop_rulings(test_state, scope_state,
-                                                  _after_drop_summaries(new, eligible), plan)
-    if refusal:
-        raise Refusal(refusal)
-    if AFTER_DROP_GUARDS_KEY in fresh:
-        guards = new.get(AFTER_DROP_GUARDS_KEY)
-        if guards is None:
-            waiting.append(f"{AFTER_DROP_GUARDS} (not reported yet)")
-        elif not _unfinished(guards) and _check_state(guards) != "SUCCESS":
-            raise Refusal(f"`{AFTER_DROP_GUARDS}` was {_check_state(guards).lower()} on #{plan.pr} at "
-                          f"{plan.head[:12]}, so nothing ran the tests that stand in for the skipped suite "
-                          f"there; it must succeed on the new head ({AFTER_DROP_DOC}). Rerun "
-                          f"it, or close #{plan.pr} and build again without --after-drop")
-        notes.append(f"this head or the closed one changes only Rust and documentation, so {AFTER_DROP_GUARDS}, "
-                     "which runs the documents' tests in place of the skipped suite, must pass on this head and "
-                     "is never carried")
-    carried, anew = [], []
-    for key, check in sorted(new.items(), key=lambda kv: _check_name(kv[1])):
-        name = _check_name(check)
-        if not _unfinished(check):
-            if (_check_state(check) != "SUCCESS" and key != AFTER_DROP_TEST_KEY
-                    and failed_old(key)
-                    and not (defer_scanning and _code_scanning_result(key))):
-                refusal = _after_drop_skipped(check, new, plan)
-                if refusal:
-                    raise Refusal(refusal)
-            anew.append(f"{name}: {(check.get('conclusion') or check.get('state') or '').lower()} "
-                        f"on this head ({url(check)})")
-            continue
-        source = passed_old(key)
-        if name in waiting:
-            continue          # judged above (`scope` behind a skipped `test`)
-        if name == AFTER_DROP_TEST or key in fresh or source is None or _code_scanning(key):
-            waiting.append(name)
-        else:
-            carried.append(f"{name}: carried, success on #{record['batch']}'s head "
-                           f"{record['head'][:12]} ({url(source)})")
-    reported = {_check_name(c) for c in new.values()}
-    for name in REQUIRED_CHECKS:
-        if name == AFTER_DROP_TEST:
-            if AFTER_DROP_TEST_KEY not in new:      # CI's own `test`, not a namesake
-                waiting.append(f"{name} (not reported yet)")
-            continue
-        if name in reported:
-            continue
-        key = next((k for k in old if k[-1] == name), None)
-        source = passed_old(key) if key else None
-        if name == AFTER_DROP_TEST or source is None or not settled:
-            waiting.append(f"{name} (not reported yet)")
-        else:
-            carried.append(f"{name}: carried (absent here once every run on this head "
-                           f"finished), success on #{record['batch']}'s head "
-                           f"{record['head'][:12]} ({url(source)})")
-    # A job that did not pass on the closed head must pass on this one, even
-    # one not reported here yet.
-    for key, check in sorted(old.items(), key=lambda kv: _check_name(kv[1])):
-        name = _check_name(check)
-        if key in new or name in REQUIRED_CHECKS:
-            continue
-        if _code_scanning(key):
-            if settled and not _code_scanning_result(key):
-                raise Refusal(f"{name} ran on #{record['batch']}'s head but never on "
-                              f"#{plan.pr}'s head {plan.head[:12]}, whose runs have all "
-                              "finished, so the CodeQL workflow did not run here, and "
-                              "CodeQL's checks are never carried after a drop "
-                              f"({AFTER_DROP_DOC}). Close #{plan.pr} and build again "
-                              "without --after-drop")
-            # Code scanning posts its result after the analysis runs end, so
-            # its absence is no verdict even once every run here finished.
-            waiting.append(f"{name} (not reported here yet; "
-                           f"{CODE_SCANNING_WAIT.format(pr=plan.pr)})")
-            continue
-        state = "" if _unfinished(check) else _check_state(check)
-        if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
-            continue
-        if not settled:
-            waiting.append(f"{name} (not reported here yet; it did not pass on "
-                           f"#{record['batch']})")
-        else:
-            raise Refusal(f"{name} did not pass on #{record['batch']}'s head "
-                          f"({(state or 'unfinished').lower()}) and never ran on #{plan.pr}'s "
-                          f"head {plan.head[:12]}, whose runs have all finished, so nothing "
-                          "shows it passing; a batch built after a drop needs it to pass on "
-                          f"its new head ({AFTER_DROP_DOC}). Rerun it on #{plan.pr}, or close "
-                          "it and build again without --after-drop")
-    # Code scanning's result must come from this head even when the closed
-    # batch closed before its own result was posted.
-    if (any(_code_scanning(k) for k in (*new, *old))
-            and not any(_code_scanning_result(k) for k in (*new, *old))):
-        waiting.append(f"{CODE_SCANNING_RESULT_KEY[2]} (not reported here yet; "
-                       f"{CODE_SCANNING_WAIT.format(pr=plan.pr)})")
-    report = [f"Fast path after a drop ({AFTER_DROP_DOC}): #{record['batch']} closed red at "
-              f"{record['head'][:12]}; this batch, at {plan.head[:12]}, leaves out "
-              + ", ".join(f"#{d['number']}" for d in record["dropped"]) + "."]
-    report += ["Carried from the closed batch:", *(f"- {c}" for c in carried or ["none"])]
-    report += ["Passed or finished on this head:", *(f"- {a}" for a in anew or ["none"])]
-    report += ["Every check on this head now:",
-               *(f"- {_check_name(c)}: {_check_state(c).lower() or 'running'}"
-                 for c in sorted(new.values(), key=_check_name))]
-    return waiting, report, notes
 
 
 def body(plan: Plan, suite: str | None = None, harness: str | None = None) -> str:
@@ -4739,13 +2981,6 @@ def body(plan: Plan, suite: str | None = None, harness: str | None = None) -> st
                   f"`{plan.generated_commit}` refreshes the derived CI metadata for this "
                   "head in the batch's one generated commit. Authored budgets and reviewed "
                   "acceptance reasons are preserved; no member code was edited."]
-    if plan.after_drop:
-        lines += ["", "## After a drop", "",
-                  f"Built with `build --after-drop {plan.after_drop['batch']}` "
-                  f"({AFTER_DROP_DOC}): no local suite or harness run, and `merge` waits "
-                  "for `test` on this head, carrying the closed batch's other passes. "
-                  "What it relied on, checked by the tool:", "",
-                  *_after_drop_lines(plan.after_drop)]
     if plan.stacked_source:
         source = plan.stacked_source
         lines += ["", "## Stacked build", "",
@@ -4857,8 +3092,8 @@ def _open_stack_parent(open_prs: list[tuple[int, str, str, str]], master: str) -
     if not _is_ancestor(master, head):
         raise Refusal(f"#{number} does not contain current {REMOTE}/{BASE}; wait for it to merge "
                       "and build from the new master")
-    if frozen := _batch_freeze_refusal(plan):
-        raise Refusal(f"parent batch #{number}: {frozen}")
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(f"parent batch #{number}: {stray}")
     return plan
 
 
@@ -4980,8 +3215,6 @@ def build(args: argparse.Namespace) -> int:
     restore, base_sha = _preflight(require_master=not args.stacked)
     master = base_sha
     _hygiene()   # this checkout's checks, loaded before any member's code is checked out
-    # First, so a closed batch that is in fact still open is named as such.
-    closed = _after_drop_closed(args.after_drop, base_sha) if args.after_drop else None
     source = _load_stack_source(args.from_stacked) if args.from_stacked else None
     if source:
         _require_merged_stack_parent(source, master, _stack_parent_view(source.stacked_parent.number))
@@ -5022,17 +3255,7 @@ def build(args: argparse.Namespace) -> int:
         for m, reason in waiting:
             print(f"  #{m.number} {reason}")
         if waiting:
-            # Report only: what cannot be judged is said, and this still
-            # returns 0 as it did before the report existed.
-            try:
-                _fetch_listed(members)
-                freeze = _freeze_module(base_sha, members)
-                stub = Plan(branch=f"{PREFIX}{args.date}-batch-0", base_sha=base_sha, label=args.label)
-                prepass = _freeze_prepass(stub, freeze, members)
-            except Refusal as error:
-                print(f"  (what would refuse them once ready could not be judged: {error})")
-            else:
-                _report_once_ready(base_sha, waiting, freeze, prepass, stack)
+            _report_once_ready(base_sha, waiting, stack)
         return 0
     n = max(_used_numbers(args.date, stacked=bool(parent)), default=0) + 1
     prefix = STACKED_PREFIX if parent else PREFIX
@@ -5045,9 +3268,8 @@ def build(args: argparse.Namespace) -> int:
     else:
         git("switch", "-q", "-c", plan.branch, base_sha)
     done = False
-    judged = None
     try:
-        judged = _merge_batch(plan, members)
+        _merge_batch(plan, members)
         if args.expect is not None:
             # Before anything is saved, commented or checked: the finally
             # below removes the branch this run made.
@@ -5058,8 +3280,6 @@ def build(args: argparse.Namespace) -> int:
         plan.markers = _new_markers(base_sha)
         plan.head = _out("rev-parse", "HEAD")
         _harness_recipe(plan.head)  # Recheck after the generated metadata commit.
-        if closed is not None:
-            plan.after_drop = _after_drop_record(plan, closed)
         if source is not None:
             if _branch_head(source.branch) != source.head:
                 raise Refusal(f"{source.branch}'s head moved during the rebuild; build and gate normally")
@@ -5080,8 +3300,8 @@ def build(args: argparse.Namespace) -> int:
 
     for d in plan.dropped:
         print(f"  left out #{d.member.number}: {d.reason}")
-    if waiting and judged:
-        _report_once_ready(base_sha, waiting, *judged, stack)
+    if waiting:
+        _report_once_ready(base_sha, waiting, stack)
     if len(plan.merged) < MIN_MEMBERS:
         merged = ", ".join(f"#{m.number}" for m in plan.merged) or "none"
         print(f"{merged} merged cleanly; no batch built.")
@@ -5098,19 +3318,8 @@ def build(args: argparse.Namespace) -> int:
                 f"no Rust compile check: the batch changes nothing under {RUST_CHECK_DIR}/")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
-        verdict, why = (None, "") if plan.after_drop else _rust_only(plan)
-        selection, cannot = _real_client_selection(plan.head) if verdict else (None, "")
-        suite_gate = (f"no local suite or harness: built after a drop ({AFTER_DROP_DOC})"
-                      if plan.after_drop else
-                      f"would need only the local real-client tests (`{SUITE_COMMAND}`, "
-                      f"{len(selection)} test files): Rust-only batch ({why})" if selection else
-                      f"would need the local suite (`{SUITE_COMMAND}`)"
-                      + (f": cannot tell whether it is Rust-only ({why})" if verdict is None and why
-                         else f": Rust-only batch, but cannot select its real-client tests ({cannot})"
-                         if verdict else ""))
-        next_step = ("for local gates" if parent else "then open" if plan.after_drop else
-                     "then after the suite open")
-        print(f"\n{rust}\n{suite_gate}\nwould build {plan.branch}, {next_step}:\n"
+        next_step = "for local gates" if parent else "then after the suite open"
+        print(f"\n{rust}\nwould need the local suite (`{SUITE_COMMAND}`)\nwould build {plan.branch}, {next_step}:\n"
               f"  {plan.title}\n\n{body(plan)}")
         _report_drops(plan, None, True)
         return 0
@@ -5142,40 +3351,13 @@ def build(args: argparse.Namespace) -> int:
     print(f"\nRust compile check (`{RUST_CHECK_COMMAND}` in {RUST_CHECK_DIR}/): {rust}.")
     if plan.stacked_source:
         print(f"verified stacked head {source.head} has the same tree {plan.stacked_source.tree}")
-    if plan.after_drop:
-        print(f"built {plan.branch} at {plan.head[:12]} after a drop, relying on:\n"
-              + "\n".join(_after_drop_lines(plan.after_drop))
-              + f"\nNo local suite or harness run is needed ({AFTER_DROP_DOC}). Next, on "
-              "this checkout: python ops/integrate.py open; then `merge` once `test` "
-              "passes on the new head.")
-        return 0
-    note = _rust_only_note(plan)
-    selection, cannot = _real_client_selection(plan.head) if note else (None, "")
-    if note and selection is None:
-        print(f"integrate: Rust-only batch, but its real-client tests cannot be selected "
-              f"({cannot}), so the full suite runs", flush=True)
     if parent:
-        gates = ("`suite` (only its real-client tests: Rust-only batch) and `harness`" if selection
-                 else "`suite` and `harness`")
-        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run {gates} here. "
+        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run `suite` and `harness` here. "
               f"After #{parent.pr} merges, switch a clean worktree to "
               f"{REMOTE}/{BASE} and run `build --from-stacked {plan.branch}`.")
         return 0
     harness_step = (f"python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} "
                     "on the Windows dev VM)")
-    if selection:
-        print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
-              "has started. Next, on this checkout:\n"
-              f"  1. {SUITE_COMMAND}   (Rust-only batch: "
-              f"{note.removeprefix(RUST_ONLY_SUITE + ': ')}; so only the {len(selection)} test "
-              f"files the real native client reaches ({REAL_CLIENT_CHANNEL}), on the remote "
-              "machine with the client built from this head; maintainer ruling, 3 December 2026)\n"
-              f"  2. {harness_step}\n"
-              "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
-              "A red run: bisect locally, drop the culprit, switch back with "
-              f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
-              "again.")
-        return 0
     print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
           "has started. Next, on this checkout:\n"
           f"  1. {SUITE_COMMAND}   (the full suite on the remote machine, the batch "
@@ -5208,227 +3390,6 @@ SUITE_LOCAL_NOTE = ("only while this PC is declared available may it run here in
 REAL_CLIENT_SAID = "real client: yes"
 
 
-# A batch whose diff CI calls Rust-only skips the hosted Python suite lanes
-# (`test` and the lite lanes) on its pull request and on its master push, and
-# the next nightly runs them on master's tip, so its local suite runs only
-# the real-client tests no hosted lane runs for it (maintainer ruling, 3
-# December 2026); the harness gate, the compile check and the hosted batch
-# run stay. The decision is CI's own: ci.yml's
-# scope step, read from master (never the batch head, whose members could
-# rewrite it) and run under bash on the batch's diff with a stand-in for its
-# one `git diff`, as it runs on the batch pull request. Anything it cannot
-# decide needs the suite.
-CI_WORKFLOW = ".github/workflows/ci.yml"
-RUST_ONLY_SUITE = "not required, Rust-only batch"
-_SCOPE_DIFF = "diff --no-renames --name-only HEAD^1 HEAD"
-_SCOPE_STUB = r'''
-git() {
-  if [ "$*" != "$PL_SCOPE_DIFF" ]; then printf 'git %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; fi
-  if [ -n "$PL_FILES" ]; then printf '%s\n' "$PL_FILES"; fi
-}
-python3() { printf 'python3 %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
-python() { printf 'python %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
-'''
-
-
-def _scope_bash() -> str | None:
-    """A bash to run the scope step with, never one inside the batch checkout,
-    whose members choose its files: on Windows, Git for Windows' own (never
-    System32's, which starts WSL, and never a PATH search, which tries the
-    current folder first); elsewhere the PATH's, outside the checkout."""
-    if os.name == "nt":
-        try:
-            # <git>/mingw64/libexec/git-core (or <git>/libexec/git-core) -> <git>/bin/bash.exe
-            core = Path(_out("--exec-path"))
-            roots = [core.parents[2], core.parents[1]]
-        except (Refusal, IndexError):
-            roots = []
-        roots += [Path(r"C:\Program Files\Git")]
-        candidates = [root / "bin" / "bash.exe" for root in roots]
-    else:
-        found = shutil.which("bash")
-        candidates = [Path(found)] if found else []
-    for candidate in candidates:
-        if candidate.is_absolute() and candidate.is_file() and _outside_checkout(candidate) \
-                and "system32" not in str(candidate.resolve()).lower():
-            return str(candidate.resolve())
-    return None
-
-
-def _outside_checkout(path: Path) -> bool:
-    try:
-        checkouts = {Path.cwd().resolve(), Path(_out("rev-parse", "--show-toplevel")).resolve()}
-    except Refusal:
-        checkouts = {Path.cwd().resolve()}
-    resolved = path.resolve()
-    return not any(c == resolved or c in resolved.parents for c in checkouts)
-
-
-def _scope_tool_path(bash: str) -> list[str]:
-    """The PATH the scope step runs with: the tools beside its bash (Git for
-    Windows' usr/bin and bin), or the system's, never the caller's PATH."""
-    where = Path(bash).parent
-    dirs = ([where.parent / "usr" / "bin", where] if os.name == "nt"
-            else [where, Path("/usr/bin"), Path("/bin")])
-    return list(dict.fromkeys(str(d) for d in dirs if d.is_dir() and _outside_checkout(d)))
-
-
-def _rust_only(plan: Plan) -> tuple[bool | None, str]:
-    """(True, how) when CI's scope step says `rust_only=true` for this batch's
-    diff, (False, "") when it says the Python lanes run, and (None, why) when
-    it cannot be run as CI runs it, which needs the suite like False."""
-    master = plan.bundle_base
-    try:
-        # Git's defaults, as on the hosted runner: a non-ASCII path stays quoted
-        # (and so outside CI's rust/ allowlist) whatever this checkout's config says.
-        files = _out("-c", "core.quotePath=true", "-c", "diff.relative=false",
-                     "diff", "--no-renames", "--name-only", plan.base_sha, plan.head)
-        jobs = _workflow(_out("show", f"{master}:{CI_WORKFLOW}"), f"{CI_WORKFLOW} at {master[:12]}")["jobs"]
-        steps = (jobs.get("scope") or {}).get("steps") or []
-        step = next((s for s in steps if isinstance(s, dict) and s.get("id") == "scope"), None)
-        if step is None or step.get("shell") != "bash" or not isinstance(step.get("run"), str):
-            raise ValueError(f"{CI_WORKFLOW} at {master[:12]} has no bash scope step")
-        bash = _scope_bash()
-        if bash is None:
-            raise ValueError("no bash to run its scope step (Git Bash on Windows)")
-        with tempfile.TemporaryDirectory(prefix="integrate-scope-") as tmp:
-            output, unexpected = Path(tmp) / "github_output", Path(tmp) / "unexpected"
-            output.write_text("", encoding="utf-8")
-            # The batch pull request's head ref: a stacked batch opens as integrate/*.
-            head_ref = PREFIX + plan.branch.split("/", 1)[-1]
-            # Only what the step reads, and a PATH of bash's own tools: nothing
-            # from this shell (BASH_ENV, exported functions, a PATH entry inside
-            # the batch checkout) can reach the verdict.
-            env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
-                   if key in os.environ}
-            env.update({"PATH": os.pathsep.join(_scope_tool_path(bash)), "EVENT_NAME": "pull_request",
-                        "MERGE_GROUP_BASE_REF": "", "HEAD_REF": head_ref, "BEFORE": "",
-                        "GITHUB_OUTPUT": output.as_posix(), "PL_UNEXPECTED": unexpected.as_posix(),
-                        "PL_FILES": files, "PL_SCOPE_DIFF": _SCOPE_DIFF})
-            # Actions runs a bash step as `bash --noprofile --norc -eo pipefail {0}`.
-            script = Path(tmp) / "scope.sh"
-            script.write_text("set -eo pipefail\n" + _SCOPE_STUB + step["run"], encoding="utf-8", newline="\n")
-            proc = _run([bash, "--noprofile", "--norc", script.as_posix()], check=False, env=env,
-                        cwd=tmp, timeout=60)
-            said = [line for line in output.read_text(encoding="utf-8").splitlines() if line.strip()]
-            if unexpected.exists():
-                raise ValueError("its scope step made a call other than the batch's diff: "
-                                 + unexpected.read_text(encoding="utf-8").strip().replace("\n", "; "))
-        if proc.returncode:
-            raise ValueError(f"its scope step exited {proc.returncode}: "
-                             + ((proc.stderr or "").strip().splitlines() or ["no output"])[-1])
-    except (Refusal, OSError, ValueError, subprocess.SubprocessError) as exc:
-        return None, str(exc)
-    # One `name=value` per line, as GitHub reads the file, so
-    # `python=false rust_only=true` on one line is a `python` that is not
-    # `false`. Other outputs the step may add (an older one wrote
-    # include_frozen) do not bear on the lanes; two values for one name, or
-    # neither verdict, decide nothing.
-    values = dict(line.partition("=")[::2] for line in said)
-    if len(values) == len(said):
-        if values.get("python") == "false" and values.get("rust_only") == "true":
-            return True, (f"CI's scope step ({CI_WORKFLOW} at {master[:12]}) says `rust_only=true` for "
-                          f"`{plan.base_sha[:12]}..{plan.head[:12]}`, so hosted CI skips the Python "
-                          "suite lanes for it too")
-        if values.get("python") == "true" and "rust_only" not in values:
-            return False, ""
-    return None, f"its scope step said {'; '.join(said) or 'nothing'}"
-
-
-def _rust_only_note(plan: Plan) -> str | None:
-    """The suite line for a Rust-only batch, or None (printing why when the
-    classifier could not decide) for one that needs the suite."""
-    verdict, why = _rust_only(plan)
-    if verdict is None:
-        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
-              "suite runs", flush=True)
-    return f"{RUST_ONLY_SUITE}: {why}" if verdict else None
-
-
-# A Rust-only batch's local run keeps the tests the real native client
-# reaches, since no hosted lane on its pull request or master push runs them
-# (#1634). The client reaches a test only through this variable, which
-# ops/wsl-suite.sh exports once it built the client, so the selection is every
-# test file at the batch head that names it or imports, directly or through
-# other modules under tests/, one that does. Over-selecting costs minutes;
-# anything it cannot decide runs the full suite.
-REAL_CLIENT_CHANNEL = "PSEUDOLIFE_NATIVE_TEST_BINARY"
-_TEST_FILE_RE = re.compile(r"tests/(?:.+/)?test_[^/]*\.py")
-
-
-def _module_names(text: str) -> set[str]:
-    """Every module a Python source may load: each component of what it
-    imports, and each helper (not a test_ file) a string names as a module
-    or a .py file, as runpy, importlib or a subprocess would take it."""
-    found = set()
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.Import):
-            found |= {part for a in node.names for part in a.name.split(".")}
-        elif isinstance(node, ast.ImportFrom):
-            found |= set((node.module or "").split(".")) | {a.name for a in node.names}
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            value = node.value.strip()
-            last = value.replace("\\", "/").rsplit("/", 1)[-1]
-            name = (last[:-3] if last.endswith(".py") else value.rsplit(".", 1)[-1]
-                    if re.fullmatch(r"[A-Za-z_][\w.]*", value) else "")
-            if name and not name.startswith("test_"):
-                found.add(name)
-    return found - {""}
-
-
-def _module_stem(path: str) -> str:
-    """The name a file under tests/ is loaded by (a package by its folder)."""
-    folder, _, name = path.rpartition("/")
-    return folder.rsplit("/", 1)[-1] if name == "__init__.py" else name[:-3]
-
-
-def _real_client_selection(rev: str) -> tuple[list[str] | None, str]:
-    """(the test files the real native client reaches at `rev`, "") or
-    (None, why it cannot tell), which needs the full suite."""
-    try:
-        # -z: a quoted name would otherwise fail the .py filter and vanish.
-        names = [n for n in git("ls-tree", "-r", "-z", "--name-only", rev, "--", "tests/")
-                 .stdout.split("\0") if n.endswith(".py")]
-        blobs = subprocess.run(["git", "cat-file", "--batch"], capture_output=True, check=True,
-                               input="".join(f"{rev}:{n}\n" for n in names).encode("utf-8")).stdout
-        texts, at = {}, 0
-        for name in names:
-            end = blobs.index(b"\n", at)
-            _, kind, size = blobs[at:end].decode("ascii").split()
-            if kind != "blob":
-                raise ValueError(f"{name} is a {kind}")
-            texts[name] = blobs[end + 1:end + 1 + int(size)].decode("utf-8")
-            at = end + 1 + int(size) + 1
-        imports = {n: _module_names(t) for n, t in texts.items()}
-        # A module elsewhere that names it could hand the client to a test
-        # the walk below never sees. This file only reads it, and the hosted
-        # stress loop only sets it for a pytest it starts by itself, which no
-        # suite run does.
-        found = git("grep", "-l", "-F", REAL_CLIENT_CHANNEL, rev, "--", "*.py", ":!tests/",
-                    ":!ops/integrate.py", ":!rust/ci/stress.py", ":!rust/ci/test_stress.py", check=False)
-        if found.returncode not in (0, 1):
-            raise ValueError(f"git grep exited {found.returncode}")
-        outside = [hit.split(":", 1)[-1] for hit in found.stdout.splitlines()]
-    except (Refusal, OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
-        return None, f"cannot read the tests at {rev[:12]}: {exc}"
-    if outside:
-        return None, f"{', '.join(outside)} outside tests/ names {REAL_CLIENT_CHANNEL}"
-    reached = {n for n, t in texts.items() if REAL_CLIENT_CHANNEL in t}
-    while True:
-        stems = {_module_stem(n) for n in reached}
-        more = {n for n in names if n not in reached and imports[n] & stems}
-        if not more:
-            break
-        reached |= more
-    shared = sorted(n for n in reached if n.rsplit("/", 1)[-1] == "conftest.py")
-    if shared:
-        return None, f"{', '.join(shared)} reaches {REAL_CLIENT_CHANNEL}, so any test may"
-    selection = sorted(n for n in reached if _TEST_FILE_RE.fullmatch(n))
-    if not selection:
-        return None, f"no test file at {rev[:12]} reaches {REAL_CLIENT_CHANNEL}"
-    return selection, ""
-
-
 def _real_client_refusal(why: str, head: str) -> Refusal:
     return Refusal(f"{why}. The suite needs the native client built from its tested head "
                    f"(#1634); rerun on this checkout at {head[:8]} with `{SUITE_COMMAND}`, "
@@ -5440,15 +3401,14 @@ def _suite_results_dir() -> Path:
     return Path.home() / ".pseudolife-mcp" / "suite-results"
 
 
-def _run_remote_suite(head: str, selection: list[str] | None = None) -> int:
-    """The batch's full suite (or only `selection`, a Rust-only batch's
-    real-client tests) on the remote machine (ops/remote-suite.ps1, this
-    checkout's own), with the real native client; its output streams."""
+def _run_remote_suite() -> int:
+    """The batch's full suite on the remote machine (ops/remote-suite.ps1,
+    this checkout's own), with the real native client; its output streams."""
     env = {**os.environ, "PSEUDOLIFE_SUITE_WHERE": "remote",
            "PSEUDOLIFE_SUITE_NATIVE_CLIENT": "1"}
     script = Path(_out("rev-parse", "--show-toplevel")) / "ops" / "remote-suite.ps1"
     try:
-        return subprocess.run(["pwsh", "-NoProfile", "-File", str(script), *(selection or [])],
+        return subprocess.run(["pwsh", "-NoProfile", "-File", str(script)],
                               env=env).returncode
     except FileNotFoundError:
         raise Refusal("pwsh is not on PATH; ops/remote-suite.ps1 needs PowerShell 7") from None
@@ -5464,29 +3424,11 @@ def suite(args: argparse.Namespace) -> int:
     if plan.rust_check not in RUST_CHECK_OK:
         raise Refusal(f"{_rust_check_refusal(plan)}. The full suite does not run on a "
                       "head that did not pass the Rust compile check")
-    verdict, why = _rust_only(plan)
-    selection = None
-    if verdict:
-        selection, cannot = _real_client_selection(head)
-        if selection is None:
-            print(f"integrate: Rust-only batch ({why}), but its real-client tests cannot be "
-                  f"selected ({cannot}), so the full suite runs", flush=True)
-    elif verdict is None:
-        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
-              "suite runs", flush=True)
     started = time.time()
-    if selection:
-        print(f"integrate: Rust-only batch; {why}, and the next nightly runs them on master's "
-              f"tip. Running only the {len(selection)} test files the real native client "
-              f"reaches ({REAL_CLIENT_CHANNEL}) at {head[:12]} on the remote machine, with the "
-              "client built from it; the batch head travels as a bundle, nothing is pushed",
-              flush=True)
-        code = _run_remote_suite(head, selection)
-    else:
-        print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
-              "real native client; the batch head travels as a bundle, nothing is pushed",
-              flush=True)
-        code = _run_remote_suite(head)
+    print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
+          "real native client; the batch head travels as a bundle, nothing is pushed",
+          flush=True)
+    code = _run_remote_suite()
     results = sorted((p for p in _suite_results_dir().glob(f"*-remote-{head[:8]}.json")
                       if p.stat().st_mtime >= started - 1), key=lambda p: p.stat().st_mtime)
     if not results:
@@ -5509,11 +3451,9 @@ def _same_tree_note(note: str, head: str, source: StackSource | None) -> str:
     return note
 
 
-def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None = None,
-                plan: Plan | None = None) -> str:
-    """The "Local full suite" line, from a passing result for exactly `head`
-    that ran the real native client built from it: the full suite, or, for a
-    Rust-only batch (`plan`), exactly its real-client tests."""
+def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None = None) -> str:
+    """The "Local full suite" line, from a passing full-suite result for
+    exactly `head` that ran the real native client built from it."""
     if args.suite_note:
         if head[:8] not in args.suite_note:
             raise Refusal(f"a --suite-note must name the batch head it ran on "
@@ -5549,16 +3489,9 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
         raise Refusal("the suite result does not record its pytest arguments "
                       "(written by an older ops/remote-suite.ps1), so it cannot "
                       "show a full run; rerun it, or give `--suite-note`")
-    rust_only = None
     if result["args"]:
-        verdict, why = _rust_only(plan) if plan else (None, "")
-        selection, _ = _real_client_selection(head) if verdict else (None, "")
-        if selection is None or result["args"] != selection:
-            raise Refusal(f"the suite result is a selected run ({result['args']}), not "
-                          "the full suite" + (" nor exactly this Rust-only batch's "
-                          f"{len(selection)} real-client test files" if selection else "")
-                          + f"; run `{SUITE_COMMAND}` on this checkout, which picks the run")
-        rust_only = (why, len(selection))
+        raise Refusal(f"the suite result is a selected run ({result['args']}), not "
+                      f"the full suite; run `{SUITE_COMMAND}` on this checkout")
     if result.get("exit_code") != 0:
         raise Refusal(f"the suite failed on this head (exit {result.get('exit_code')}: "
                       f"{result.get('summary')}); bisect locally and drop the culprit")
@@ -5574,9 +3507,6 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
             f"{head[:12]}", batch_head)
     note = (f"passed at `{head}` on {result.get('machine', 'an unnamed machine')}, "
             f"with the real native client built from it: {result.get('summary', '')}")
-    if rust_only:
-        why, count = rust_only
-        note = f"{RUST_ONLY_SUITE}: {why}; its {count} real-client test files {note}"
     return _same_tree_note(note, head, source)
 
 
@@ -5639,17 +3569,9 @@ def _refuse_red_members(plan: Plan) -> None:
     A moved head with required snapshot evidence needs a fresh build."""
     for m in plan.merged:
         if m.snapshot_required is None and _has_snapshot_selector(plan.base_sha):
-            if _base_has_snapshot_admission(plan.base_sha):
-                raise Refusal("the plan lacks the base builder's snapshot admission; rebuild the batch")
+            raise Refusal(f"the plan holds no snapshot admission for #{m.number}; rebuild the batch")
         view = json.loads(gh("pr", "view", str(m.number), "--json",
                              "headRefOid,statusCheckRollup"))
-        if m.snapshot_required is None and _has_snapshot_selector(plan.base_sha):
-            # The batch can carry the first admission-aware opener while
-            # its master's builder still writes plans without these fields.
-            m.snapshot_required, why = _snapshot_requirement(m, plan.base_sha,
-                                                             view.get("statusCheckRollup"))
-            if m.snapshot_required is None:
-                raise Refusal(f"#{m.number}: {why}; nothing was opened, fix the cause and retry open")
         if view["headRefOid"] != m.sha:
             if plan.stacked_source:
                 raise Refusal(f"#{m.number}'s head moved since the stacked rebuild; build and gate normally")
@@ -5657,13 +3579,16 @@ def _refuse_red_members(plan: Plan) -> None:
                 raise Refusal(f"#{m.number}'s head moved since snapshot admission; rebuild the batch")
             continue
         checks, why = _checks_why(view.get("statusCheckRollup"))
-        if checks == "unverified":
-            raise Refusal(f"#{m.number} on {m.sha[:12]}: {why}, so a timeout or a "
-                          "failure is not ruled out; nothing was opened: run `open` "
-                          "again once that read succeeds")
+        if checks == "cancelled":
+            raise Refusal(f"#{m.number}'s own CI was cancelled on {m.sha[:12]} since `build` ({why}), "
+                          "which is no verdict and may be a timeout; nothing was opened: rerun it "
+                          "(`gh run rerun <run id>`, once no other run on the head is going; another "
+                          "run of the check does not replace it), then run `open` again")
         if checks == "failing":
-            raise Refusal(f"#{m.number}'s own CI is now failing on {m.sha[:12]}, a known "
-                          "failure this batch would carry. Drop it: switch back with "
+            raise Refusal(f"#{m.number}'s own CI is now failing on {m.sha[:12]} ({why}), a known "
+                          "failure this batch would carry. Where a cancelled run caused it, rerun "
+                          "that run (`gh run rerun <run id>`), then run `open` again. "
+                          "Otherwise drop it: switch back with "
                           f"`git switch --detach {REMOTE}/{BASE}`, remove the local "
                           "branch and build again (it sits out while its head is red)")
         if m.snapshot_ci_skip and m.snapshot_required is False:
@@ -5767,9 +3692,8 @@ def open_(args: argparse.Namespace) -> int:
     if head != plan.head:
         raise Refusal(f"{branch} moved from {plan.head[:12]} to {head[:12]} after "
                       "build; nothing is fixed inside a batch, so rebuild it")
-    frozen = _batch_freeze_refusal(plan)
-    if frozen:
-        raise Refusal(frozen)
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(stray)
     open_prs = _open_batches()
     others = [(n, name) for n, name, _, _ in open_prs if name != plan.branch]
     if others:
@@ -5789,18 +3713,8 @@ def open_(args: argparse.Namespace) -> int:
     if plan.stacked_source:
         _require_clean_stack(Path.cwd())
     source = _check_stack_reuse(plan)
-    _, _, after_drop = _after_drop_rulings(None, None, [], plan)
-    skipped = after_drop[0] if after_drop else ""
-    # The fast path waives absent suite evidence, never evidence of a known
-    # failure; a Rust-only batch gives its real-client run's result.
-    absent = args.suite is None and args.suite_note is None
-    waived = skipped if absent else None
-    suite = waived or _suite_line(args, head, source, plan)
-    harness = (skipped if skipped and args.harness is None
-               else _gate_result_line(args.harness, head, source))
-    if plan.after_drop:
-        print(f"integrate: opening {plan.branch} after a drop, relying on:\n"
-              + "\n".join(_after_drop_lines(plan.after_drop)))
+    suite = _suite_line(args, head, source)
+    harness = _gate_result_line(args.harness, head, source)
     text = body(plan, suite, harness)
     url = None
     if own:
@@ -6000,16 +3914,11 @@ def _merge_checks(rollup: list[dict] | None,
     return red, waiting
 
 
-def _refuse_unmergeable(plan: Plan, view: dict, *,
-                        defer_scanning: bool = False) -> list[str] | None:
+def _refuse_unmergeable(plan: Plan, view: dict, *, judge: bool = True) -> bool:
     """Refuse unless the pull request is this plan's batch at the built head,
-    with every check finished and none failed, and master not past it. A
-    batch built after a drop waits only for what it cannot carry, and its
-    report (what was carried, what passed here) is returned.
-
-    With `defer_scanning`, a red `CodeQL` result from code scanning is judged
-    last: when every other gate passes, CodeScanningRed is raised instead of
-    an ordinary refusal, so `merge` may dismiss alerts in test code."""
+    with every check finished and none failed, and master not past it. A red
+    CodeQL result alone refuses with its alerts judged; without `judge` it is
+    only returned (_scanning_refusal reads the gates again that way)."""
     n = plan.pr
     head_ref = view.get("headRefName", "")
     if (head_ref != plan.branch or not head_ref.startswith(PREFIX)
@@ -6033,11 +3942,11 @@ def _refuse_unmergeable(plan: Plan, view: dict, *,
                       f"--detach {REMOTE}/{BASE}`, remove the local branch and build "
                       "again (a batch forwarded under the `merge-forward` skill is the "
                       "maintainer's to merge)")
-    scanning = _code_scanning_red(view.get("statusCheckRollup")) if defer_scanning else []
     red, waiting = _merge_checks(view.get("statusCheckRollup"))
-    others = (_merge_checks(view.get("statusCheckRollup"), _code_scanning_result)[0]
-              if scanning else red)
-    if others:
+    # Judged last, once every other gate passed: what `merge` says about the
+    # alerts then holds for a batch that could merge.
+    scanning = bool(red) and not _merge_checks(view.get("statusCheckRollup"), _code_scanning_result)[0]
+    if red and not scanning:
         raise Refusal(f"CI failed on #{n} at {plan.head[:12]}: {', '.join(red)}. Nothing "
                       "is fixed inside a batch: a Windows-only failure with a "
                       "non-deterministic signature gets one rerun on the current merge "
@@ -6046,32 +3955,11 @@ def _refuse_unmergeable(plan: Plan, view: dict, *,
                       "dev VM (CLAUDE.md \"Dev machines\"); otherwise drop the member the "
                       "failing job covers, or bisect, then close the batch and build "
                       "again (docs/dev/merge-batches.md, \"Validating it\")")
-    report = None
-    if plan.after_drop:
-        # A failure whose rerun is still running stays a failure here: the
-        # latest run alone would read as pending, and pending can be carried.
-        standing = sorted({_check_name(c) for c in
-                           _after_drop_standing(view.get("statusCheckRollup"))
-                           if not (scanning and _code_scanning_result(_check_key(c)))})
-        if standing:
-            raise Refusal(f"CI failed on #{n} at {plan.head[:12]} ({', '.join(standing)}) "
-                          "and no finished rerun has replaced the failure; a batch built "
-                          "after a drop never carries past a failure on its own head. Wait "
-                          "for the rerun to finish, then rerun `python ops/integrate.py "
-                          "merge`")
-        waiting, report, notes = _after_drop_merge(plan, view, defer_scanning=bool(scanning))
-        if waiting:
-            raise Refusal(f"CI on #{n} has not finished what a batch after a drop cannot "
-                          f"carry ({', '.join(waiting)}): `{AFTER_DROP_TEST}` and CodeQL's "
-                          "checks must pass on this head, and only another job that succeeded "
-                          f"on the closed batch's head (#{plan.after_drop['batch']}) is "
-                          f"carried ({AFTER_DROP_DOC}); "
-                          "rerun `python ops/integrate.py merge` once they finish"
-                          + "".join(f". {note}" for note in notes))
     if waiting:
         raise Refusal(f"CI on #{n} has not finished ({', '.join(waiting)}); wait for "
                       "every check, the required lanes included, to complete, then rerun "
-                      "`python ops/integrate.py merge`")
+                      "`python ops/integrate.py merge`"
+                      + ("; CodeQL is red already, and its alerts are judged then" if scanning else ""))
     git("fetch", "-q", REMOTE, BASE)
     master = _out("rev-parse", f"{REMOTE}/{BASE}")
     if (master != plan.base_sha and git("merge-base", "--is-ancestor", master,
@@ -6083,11 +3971,9 @@ def _refuse_unmergeable(plan: Plan, view: dict, *,
                       "remove the local branch and build the next batch; only the "
                       "`merge-forward` skill's exceptions let it merge instead, and that "
                       "merge is the maintainer's")
-    if scanning:
-        raise CodeScanningRed(
-            f"code scanning's CodeQL result is {_check_state(scanning[0]).lower()} on #{n} at "
-            f"{plan.head[:12]}, and every other check passed")
-    return report
+    if scanning and judge:
+        raise Refusal(_scanning_refusal(plan))
+    return scanning
 
 
 def _on_master(sha: str, number: int, commit: str) -> bool:
@@ -6139,44 +4025,26 @@ def _confirm_members(plan: Plan, commit: str) -> list[tuple[Member, str, str]]:
     return unconfirmed
 
 
-def _merge_checked(plan: Plan, view: dict, report: list[str] | None, reread: bool,
-                   dismissed: list[str]) -> None:
-    """The last checks before the click, and the click: `report` is
-    _refuse_unmergeable's reading of `view`, which `reread` says to take
-    again (on the code-scanning path); `dismissed` what this run dismissed."""
+def _batch_view(number: int) -> dict:
+    """What _refuse_unmergeable reads of the batch's pull request."""
+    return json.loads(gh("pr", "view", str(number), "--json",
+                         "headRefName,headRefOid,baseRefName,state,"
+                         "isCrossRepository,statusCheckRollup"))
+
+
+def _merge_checked(plan: Plan, view: dict) -> None:
+    """Every check on the batch as `view` shows it, and the click."""
     n = plan.pr
-    if reread:
-        report = _refuse_unmergeable(plan, view)
-    frozen = _batch_freeze_refusal(plan)
-    if frozen:
-        raise Refusal(frozen)
-    # Every alert dismissed as used in tests, by `merge` or by hand, must
-    # still be test code at the batch head (issue #2201).
-    _refuse_outlived_test_dismissals(
-        plan, done="nothing was merged" if dismissed else "nothing was dismissed or merged")
-    if not report:
-        # The audit took several calls: every check read again before the
-        # click (the report path below reads them again itself).
-        view = json.loads(gh("pr", "view", str(n), "--json",
-                             "headRefName,headRefOid,baseRefName,state,"
-                             "isCrossRepository,statusCheckRollup"))
-        _refuse_unmergeable(plan, view)
-    if report:
-        # Every check read again just before the comment and the click,
-        # which pins the head; the comment says what this read found.
-        view = json.loads(gh("pr", "view", str(n), "--json",
-                             "headRefName,headRefOid,baseRefName,state,"
-                             "isCrossRepository,statusCheckRollup"))
-        report = _refuse_unmergeable(plan, view)
-        text = "\n".join(report)
-        print(text)
-        gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
-        # And once more after the comment, just before the click: a check
-        # that turned red while it was posted refuses the merge.
-        view = json.loads(gh("pr", "view", str(n), "--json",
-                             "headRefName,headRefOid,baseRefName,state,"
-                             "isCrossRepository,statusCheckRollup"))
-        _refuse_unmergeable(plan, view)
+    _refuse_unmergeable(plan, view)
+    if stray := _batch_shape_refusal(plan):
+        raise Refusal(stray)
+    # Every alert dismissed as used in tests must still be test code at the
+    # batch head (issue #2201).
+    _refuse_outlived_test_dismissals(plan)
+    # The audit took several calls: every check read again before the click,
+    # which pins the head.
+    view = _batch_view(n)
+    _refuse_unmergeable(plan, view)
     try:
         gh("pr", "merge", str(n), "--merge", "--admin",
            "--match-head-commit", plan.head)
@@ -6189,35 +4057,12 @@ def _merge_checked(plan: Plan, view: dict, report: list[str] | None, reread: boo
 def merge(args: argparse.Namespace) -> int:
     plan = _merge_plan()
     n = plan.pr
-    view = json.loads(gh("pr", "view", str(n), "--json",
-                         "headRefName,headRefOid,baseRefName,state,"
-                         "isCrossRepository,statusCheckRollup"))
+    view = _batch_view(n)
     if view.get("state") == "MERGED" and view.get("headRefName") == plan.branch:
         # A rerun after the merge went through: only the confirmation is left.
         print(f"#{n} is already merged; confirming its members")
     else:
-        dismissed: list[str] = []
-        reread = False
-        try:
-            report = _refuse_unmergeable(plan, view, defer_scanning=True)
-        except CodeScanningRed as red:
-            # Only code scanning's result stands between the batch and its
-            # merge: dismiss its alerts when every one is test code.
-            frozen = _batch_freeze_refusal(plan)
-            if frozen:
-                raise Refusal(frozen) from None
-            print(f"{red}; judging its open alerts")
-            view, dismissed = _dismiss_test_alerts(plan)
-            report, reread = None, True
-        try:
-            _merge_checked(plan, view, report, reread, dismissed)
-        except Exception as exc:
-            if not dismissed:
-                raise
-            # Every exit after a dismissal names what was dismissed: those
-            # alerts stay dismissed, and the batch's comment lists them.
-            raise _named_dismissals(exc, n, dismissed, True) from (
-                None if isinstance(exc, Refusal) else exc)
+        _merge_checked(plan, view)
     after = json.loads(gh("pr", "view", str(n), "--json", "state,mergeCommit"))
     if after.get("state") != "MERGED":
         print(f"integrate: `gh pr merge` returned, but #{n} reads "
@@ -6529,9 +4374,7 @@ def status(args: argparse.Namespace) -> int:
         clean, files = _merge_tree(base_sha, head)
         merge = "merges cleanly" if clean else f"conflicts with master in {', '.join(files)}"
         draft = " draft," if m.draft else ""
-        shown = (f" (report-only red, not counted: {', '.join(m.report_only_red)})"
-                 if m.report_only_red else "")
-        print(f"#{m.number} {m.sha[:12]}{moved}:{draft} {merge}; CI {m.checks}{shown}; "
+        print(f"#{m.number} {m.sha[:12]}{moved}:{draft} {merge}; CI {m.checks}; "
               f"review {m.review}; labelled {m.labeled_at or 'at an unknown time'} "
               f"- {m.title}")
         print(f"  {m.rust_jobs}; snapshot {m.snapshot}")
@@ -6564,10 +4407,6 @@ def main(argv: list[str] | None = None) -> int:
                        help="build a local-only batch on the sole open batch in a second worktree")
     modes.add_argument("--from-stacked", metavar="BRANCH",
                        help="rebuild on current master after the parent merges and verify the stacked tree")
-    modes.add_argument("--after-drop", type=int, metavar="PR",
-                   help="build the closed red batch PR again without its dropped "
-                        "culprit, skipping the local suite and carrying its passes "
-                        f"({AFTER_DROP_DOC})")
     o = sub.add_parser("open", help="push the built batch and open its pull request")
     evidence = o.add_mutually_exclusive_group()
     evidence.add_argument("--suite", help="the passing suite result JSON for this head")

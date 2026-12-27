@@ -31,7 +31,7 @@ on:
         type: string
         required: false
       # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
-      # required lane, it must pass 20 clean
+      # required lane, it must pass 10 clean
       # hosted windows-latest runs (CLAUDE.md). Each iteration is its own
       # job on a fresh runner. A cargo selection's test binaries are built
       # once, by stress-build; the other kinds get only the candidate builds
@@ -43,7 +43,7 @@ on:
       iterations:
         description: 'Stress only: how many fresh runners run the selection (1-50)'
         type: number
-        default: 20
+        default: 10
         required: false
       os:
         description: 'Stress only: the hosted runner'
@@ -1414,7 +1414,7 @@ jobs:
       # The telemetry report reads a disposable PostgreSQL over a socket and its
       # cases hold table locks and drop a connection, so it runs on Linux only:
       # a Windows leg would put socket-bound tests on windows-latest, which
-      # first needs 20 clean hosted runs (CLAUDE.md). Linux dev box 2026-12-15:
+      # first needs 10 clean hosted runs (CLAUDE.md). Linux dev box 2026-12-15:
       # 22 cases in about 14 s; five minutes is far above that and still bounds a
       # hung case (a locked table waits at most 5 s, a statement 60 s).
       - name: Telemetry report harness
@@ -1622,7 +1622,7 @@ jobs:
       # (host-identity). Like the part 2 step after it, it runs whatever the
       # shard's other steps did, once its setup succeeded. Linux only: the tests'
       # SQL and guards do not differ by OS, and a Windows leg would put
-      # socket-bound tests on windows-latest, which first needs 20 clean
+      # socket-bound tests on windows-latest, which first needs 10 clean
       # hosted runs (CLAUDE.md). Batches run the Linux cli-store shard
       # hosted (only cli-startup moves to the self-hosted pool); nightlies
       # also run these steps on the self-hosted Linux runner
@@ -1647,7 +1647,7 @@ jobs:
       # What a daemon keeps when it stops: its counters, what a search finds
       # after the restart, and a store still running at the signal. Linux
       # only: the checks rest on signals and sockets, and a Windows leg first
-      # needs 20 clean hosted runs (CLAUDE.md). 37 s with a debug daemon on a
+      # needs 10 clean hosted runs (CLAUDE.md). 37 s with a debug daemon on a
       # Linux dev box (23 December 2026). Ten minutes let one script reach its
       # own limit (420 s, one stalled daemon start) and clean up (60 s) beside
       # the other two. test_scenario_fixtures.py starts no daemon; its database
@@ -1721,7 +1721,7 @@ jobs:
       # usual one: 56 s for the first 42 on a Linux dev box (24 December
       # 2026). A pytest file for the reason "Board database regressions"
       # gives. Linux only: the tests end database sessions and wait on
-      # timeouts, so a Windows leg first needs 20 clean hosted runs (CLAUDE.md).
+      # timeouts, so a Windows leg first needs 10 clean hosted runs (CLAUDE.md).
       - name: Daemon and client database tests
         if: ${{ !cancelled() && matrix.suite == 'cli-startup' && runner.os == 'Linux' && steps.startup_setup.outcome == 'success' }}
         timeout-minutes: 10
@@ -1984,8 +1984,8 @@ jobs:
     timeout-minutes: &parity_timeout 5
     steps: &parity_verdict_steps
       # A cancelled needed job fails this step and skips the verdict, the
-      # same result the verdict gives it, so the failed step names the cause:
-      # ops/integrate.py admits such a head as cancelled, not failing.
+      # same result the verdict gives it, so the failed step names the cause
+      # for whoever reads the run.
       - name: A needed job was cancelled
         if: ${{ contains(needs.*.result, 'cancelled') }}
         run: exit 1

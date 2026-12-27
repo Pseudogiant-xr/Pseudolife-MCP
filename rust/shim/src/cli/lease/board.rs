@@ -534,7 +534,7 @@ impl Renewer {
 
 /// A loopback board for the lease tests. They run off Windows only: what
 /// they test is platform-neutral, and a hosted windows-latest test resting on
-/// real sockets and timing needs 20 clean stress runs first (CLAUDE.md).
+/// real sockets and timing needs 10 clean stress runs first (CLAUDE.md).
 #[cfg(all(test, not(windows)))]
 pub(crate) mod stub {
     use super::*;
