@@ -2,10 +2,10 @@
   "rust.yml": {
     "limits": {
       "jobs": 33,
-      "runner_minutes": 306,
-      "longest_job_minutes": 34,
-      "critical_path_minutes": 33,
-      "why": "2026-10-24 Rust CI speed pass (#922, #924), measured on the runs below: job count at its measured 43; runner minutes (374.2) and longest job (19.7) about 10% above; critical path 28.1 with the harness build's cache cold on pull-request refs (about 22 once master has saved it), so 33, which still refuses parity waiting on the Rust job (38 or more); 2026-10-26 (#967, PDF ingest): longest job 25 -> 34. Rust / windows-latest measured 31.4 (median of runs 40209914303 and 40223580054): about 26 before this change (#965's run 40223499916, 26.1, and master push 40218426648, 24.2, had already passed the 19.7 the old limit rested on), plus about 4.6 for the PDF tests: provisioning the pinned PDFium library (1.2), pdfium-render compiled in each daemon override build (+1.7) and the Nextest steps (+0.8). 34 is the measured 31.4 plus about 8% 2026-11-05: startup consolidation keeps both logical parts and schema checks in one shard per OS, reducing the physical-job ceiling from 43 to 41; other limits are unchanged. 2026-11-06: one late hosted Linux-pool planner adds one brief job (0.5 min estimated) before the parity burst. The fallback ceiling stays fully hosted; enabling one measured Linux cli-startup shard removes its hosted allocation. Other limits are unchanged. 2026-11-14 (issue #1519): the report-only frozen judge probes leave the Rust job for a job of their own per OS, because a lost probe runner failed Rust / ubuntu-latest twice on 2026-11-13. Those two jobs run only on ordinary pull requests (scope full == false) and never in a batch, but this budget cannot tell, so they are counted: jobs 42 -> 44 and runner minutes 410 -> 447, exactly their estimated 19 + 18 minutes, which leaves a batch the same headroom as before. Longest job and critical path are unchanged. 2026-11-14 (the Python freeze, maintainer ruling): the live-comparison jobs left CI (frozen judge probes, the cli-live and judges suites and every H5 suite: 15 budgeted jobs), so the limits fall to what remains: jobs 29, runner minutes 291 (the 264.7 budgeted minutes plus about 10%, most of them still the pre-freeze measurements of shards that lost their live passes, so a re-measure lowers them). Longest job and critical path are unchanged. 2026-12-26: the Rust checks run in two halves side by side, the tests and the rest, so the job count goes 29 -> 31: two slots more in the first phase of a run, which has slots to spare, against about half of the longest job. Runner minutes 291 -> 297: the new half's 22 on top of the minutes still recorded for the one job that did both; both halves together took 26 to 29 minutes on Windows and 13 to 14 on Linux in two probe runs, so a re-measure lowers it. Longest job and critical path are unchanged. 27 December 2026: the updater transaction tests leave Windows cli and cli-store for two jobs of their own there, updater-1 and updater-2, so the job count goes 31 -> 33: two slots more in the parity phase. What they buy: a batch waited longest for Windows cli (18.2 minutes, half of it these tests, medians of the 34 batches of 14 to 27 December); by calculation, waiting for slots included, its checks other than the Mac's end after 24 minutes instead of 30. Runner minutes 297 -> 306: the 305.0 budgeted minutes, of which the split adds about 3 of setup; the rest is that Windows cli keeps its old price of 12.7 until somebody measures two batches with this layout (7.7 minutes in the complete trial, run 52069167833). Longest job and critical path are unchanged."
+      "runner_minutes": 223,
+      "longest_job_minutes": 22,
+      "critical_path_minutes": 24,
+      "why": "2026-10-24 Rust CI speed pass (#922, #924), measured on the runs below: job count at its measured 43; runner minutes (374.2) and longest job (19.7) about 10% above; critical path 28.1 with the harness build's cache cold on pull-request refs (about 22 once master has saved it), so 33, which still refuses parity waiting on the Rust job (38 or more); 2026-10-26 (#967, PDF ingest): longest job 25 -> 34. Rust / windows-latest measured 31.4 (median of runs 40209914303 and 40223580054): about 26 before this change (#965's run 40223499916, 26.1, and master push 40218426648, 24.2, had already passed the 19.7 the old limit rested on), plus about 4.6 for the PDF tests: provisioning the pinned PDFium library (1.2), pdfium-render compiled in each daemon override build (+1.7) and the Nextest steps (+0.8). 34 is the measured 31.4 plus about 8% 2026-11-05: startup consolidation keeps both logical parts and schema checks in one shard per OS, reducing the physical-job ceiling from 43 to 41; other limits are unchanged. 2026-11-06: one late hosted Linux-pool planner adds one brief job (0.5 min estimated) before the parity burst. The fallback ceiling stays fully hosted; enabling one measured Linux cli-startup shard removes its hosted allocation. Other limits are unchanged. 2026-11-14 (issue #1519): the report-only frozen judge probes leave the Rust job for a job of their own per OS, because a lost probe runner failed Rust / ubuntu-latest twice on 2026-11-13. Those two jobs run only on ordinary pull requests (scope full == false) and never in a batch, but this budget cannot tell, so they are counted: jobs 42 -> 44 and runner minutes 410 -> 447, exactly their estimated 19 + 18 minutes, which leaves a batch the same headroom as before. Longest job and critical path are unchanged. 2026-11-14 (the Python freeze, maintainer ruling): the live-comparison jobs left CI (frozen judge probes, the cli-live and judges suites and every H5 suite: 15 budgeted jobs), so the limits fall to what remains: jobs 29, runner minutes 291 (the 264.7 budgeted minutes plus about 10%, most of them still the pre-freeze measurements of shards that lost their live passes, so a re-measure lowers them). Longest job and critical path are unchanged. 2026-12-26: the Rust checks run in two halves side by side, the tests and the rest, so the job count goes 29 -> 31: two slots more in the first phase of a run, which has slots to spare, against about half of the longest job. Runner minutes 291 -> 297: the new half's 22 on top of the minutes still recorded for the one job that did both; both halves together took 26 to 29 minutes on Windows and 13 to 14 on Linux in two probe runs, so a re-measure lowers it. Longest job and critical path are unchanged. 27 December 2026: the updater transaction tests leave Windows cli and cli-store for two jobs of their own there, updater-1 and updater-2, so the job count goes 31 -> 33: two slots more in the parity phase. What they buy: a batch waited longest for Windows cli (18.2 minutes, half of it these tests, medians of the 34 batches of 14 to 27 December); by calculation, waiting for slots included, its checks other than the Mac's end after 24 minutes instead of 30. Runner minutes 297 -> 306: the 305.0 budgeted minutes, of which the split adds about 3 of setup; the rest is that Windows cli keeps its old price of 12.7 until somebody measures two batches with this layout (7.7 minutes in the complete trial, run 52069167833). Longest job and critical path are unchanged. 27 December 2026, measured: every job from batch run 52088573075 and nightly run 52095226231, both with the updater jobs, so no estimate is left and three limits fall with the prices, to about 10% above them: runner minutes 306 -> 223 (202.8), longest job 34 -> 22 (Rust / windows-latest, 19.9), critical path 33 -> 24 (21.1). The old 33 no longer refused parity waiting on the Rust job, which is 30.8 now. Both runs restored warm Rust caches; the first runs of a week take longer, so measure from later ones. Jobs stay at 33."
     },
     "pip_no_compile": true,
     "needs_without_data": {
@@ -23,119 +23,108 @@
       }
     },
     "measured_on": [
-      40209914303,
-      40223580054,
-      40223499916
+      52088573075,
+      52095226231
     ],
     "jobs": {
       "Scope": {
-        "minutes": 0.2
+        "minutes": 0.3
       },
       "Rust / ubuntu-latest": {
-        "minutes": 16.2
+        "minutes": 9.2
       },
       "Rust / windows-latest": {
-        "minutes": 31.4
+        "minutes": 19.9
+      },
+      "Rust lint / ubuntu-latest": {
+        "minutes": 7.0
+      },
+      "Rust lint / windows-latest": {
+        "minutes": 11.7
       },
       "Fixtures / ubuntu-latest": {
-        "minutes": 4.0,
-        "estimate": "The measured 2.4 plus about 1.6 for the client's library test executable (#2504): one more crate on the Rust job's cached dependencies, stripped and uploaded with the daemon's; 49 s for the crate on a loaded Linux dev box (23 December 2026). Remeasure from two batches."
+        "minutes": 4.8
       },
       "Fixtures / windows-latest": {
-        "minutes": 3.6
+        "minutes": 4.0
       },
       "Candidate / ubuntu-latest": {
-        "minutes": 3.5
+        "minutes": 6.2
       },
       "Candidate / windows-latest": {
-        "minutes": 8.1
+        "minutes": 10.0
       },
       "Candidate harness / ubuntu-latest": {
-        "minutes": 3.0
+        "minutes": 3.4
       },
       "Candidate harness / windows-latest": {
-        "minutes": 5.1
+        "minutes": 6.6
+      },
+      "Parity / Linux pool plan": {
+        "minutes": 0.2
       },
       "Parity checks / ubuntu-latest / eval": {
-        "minutes": 9.6
+        "minutes": 9.4
       },
       "Parity checks / ubuntu-latest / cli": {
-        "minutes": 6.8
+        "minutes": 8.8
       },
       "Parity checks / ubuntu-latest / cli-store": {
-        "minutes": 11.0,
-        "estimate": "The measured 6.0 plus what moved from cli-live with the Python freeze (2026-11-14): the body and security golden replays and the kept live security checks (startup refusals, two remote-bind scenarios), parts of cli-live's measured Linux body 0.7 and security 4.0 min (batch runs 43449162029, 43418298157) whose live passes and six mutants left; about 2 min added. 2026-11-16 (#1611): the kept live security checks and their fixture download left (32 s + 5 s on batch run 43708904518), so 8.0 is an upper bound until a batch is measured. 2026-11-30 (W149): gains the second half of the updater transaction tests (test_update_transactions_part2.py), 4.7 and 4.4 min of junit time on batch runs 46272789572 and 46313166477, whose cli-store jobs took 1.8 and 2.4 min, so about 6.5 to 6.8, still inside 8.0. 2026-12-10 (#2251): gains the board database regressions step (board.boundary --ci, 7 selections, 9 tests) and the daemon storage test executable download it runs (524 MB uncompressed, the artifact cli-startup already downloads). On a Linux dev box the step's run took 8.2 to 8.8 s in 20 runs; with the download (about 0.5 min), the onnx pins' install (about 0.3) and twice the run time for a hosted runner, about 1.1 min, so 8.0 + 1.5 = 9.5 until a batch measures it. 2026-12-10 (#2259): the t3-rings selection joins it (8 selections, 26 tests); on a Linux dev box the whole --ci run took about 14 s, 5.0 s of it t3-rings' 17 tests, so twice that on a hosted runner is about 0.5 min and the step still fits in 9.5. 2026-12-13 (#2390): the episode-rows selection joins it (9 selections, 27 tests); its one test took 0.4 s on a Linux dev box, so the step still fits in 9.5. 2026-12-23: gains the daemon clean-exit checks step (test_clean_exit_ci.py, 3 tests), 37 to 39 s on a Linux dev box with a debug daemon; twice that and the onnx pins' install make about 1.5 min, so 9.5 + 1.5 = 11.0. 2026-12-24: test_scenario_fixtures.py joins that step (8 tests, 2 to 5 s on the same box), so it still fits in 11.0."
+        "minutes": 7.5
+      },
+      "Parity checks / ubuntu-latest / cli-startup": {
+        "minutes": 5.5
       },
       "Parity checks / ubuntu-latest / w1c-doctor": {
-        "minutes": 10.8
+        "minutes": 0.9
       },
       "Parity checks / ubuntu-latest / w1c-pairing": {
-        "minutes": 10.5
+        "minutes": 3.3
       },
       "Parity checks / ubuntu-latest / w1c-connection": {
-        "minutes": 5.7
+        "minutes": 3.9
       },
       "Parity checks / ubuntu-latest / w1c-connect": {
-        "minutes": 6.8
+        "minutes": 3.1
       },
       "Parity checks / windows-latest / eval": {
-        "minutes": 11.2
+        "minutes": 9.6
       },
       "Parity checks / windows-latest / cli": {
-        "minutes": 12.7
+        "minutes": 9.5
       },
       "Parity checks / windows-latest / cli-store": {
-        "minutes": 4.8,
-        "estimate": "The job's 13.5 less the 8.9 of test_update_transactions_part2.py, which updater-2 runs, taken per batch, medians of the 34 batches of 14 to 27 December 2026 (rust.yml, first attempts); 4.8 minutes in a complete trial of this layout, run 52069167833"
+        "minutes": 4.2
+      },
+      "Parity checks / windows-latest / cli-startup": {
+        "minutes": 6.0
+      },
+      "Parity checks / windows-latest / updater-1": {
+        "minutes": 9.0
+      },
+      "Parity checks / windows-latest / updater-2": {
+        "minutes": 10.5
       },
       "Parity checks / windows-latest / w1c-doctor": {
-        "minutes": 14.1
+        "minutes": 2.6
       },
       "Parity checks / windows-latest / w1c-pairing": {
-        "minutes": 17.6
+        "minutes": 4.5
       },
       "Parity checks / windows-latest / w1c-connection": {
-        "minutes": 11.8
+        "minutes": 6.5
       },
       "Parity checks / windows-latest / w1c-connect": {
-        "minutes": 12.3
+        "minutes": 4.3
       },
       "Rust daemon / disposable image": {
-        "minutes": 5.4
+        "minutes": 10.2
       },
       "Parity / ubuntu-latest": {
         "minutes": 0.1
       },
       "Parity / windows-latest": {
-        "minutes": 0.0
-      },
-      "Parity checks / ubuntu-latest / cli-startup": {
-        "minutes": 13.4,
-        "estimate": "The former 12.2 (a conservative sum of the two successful former jobs in run 41856662940, 4.38 + 7.82 minutes, before any shared-setup discount) plus the 42 database tests (#2504), in a step of their own (#2557): 60 s on a Linux dev box (23 December 2026; the nine that #2626 added since are not in it), most of it retry windows the tests wait out, and the client test executable's download. Remeasure from two batches."
-      },
-      "Parity checks / windows-latest / cli-startup": {
-        "minutes": 22.6,
-        "estimate": "Conservative sum of the two successful former jobs in run 41856662940 (10.37 + 12.22 minutes), before any shared-setup discount; coordinated branch proof and later two-run remeasurement pending."
-      },
-      "Parity / Linux pool plan": {
-        "minutes": 0.5,
-        "estimate": "One late hosted checkout plus two standard-library variable GETs, with no build or install. Estimate 0.5 min versus Scope 0.2 min in the budget; remeasure from the first two enabled master or batch runs. The routed Linux cli-startup shard measured hosted 9.70 and 11.98 min in runs 42114883218 and 42133608663; its self-hosted twins took 10.95 and 12.13 min."
-      },
-      "Rust lint / ubuntu-latest": {
-        "minutes": 8.0,
-        "estimate": "7.1 and 6.2 minutes in probe runs 51883978352 and 51887894854 of 26 December 2026, the emulated warm cache subtracted; rounded up for restoring and saving its own cache"
-      },
-      "Rust lint / windows-latest": {
-        "minutes": 14.0,
-        "estimate": "12.6 and 11.9 minutes in probe runs 51883978352 and 51887894854 of 26 December 2026, the emulated warm cache subtracted; rounded up for restoring and saving its own cache"
-      },
-      "Parity checks / windows-latest / updater-1": {
-        "minutes": 10.1,
-        "estimate": "test_update_transactions.py's 8.9 minutes of junit time in the cli job plus 1.2 of setup, medians of the 34 batches of 14 to 27 December 2026 (rust.yml, first attempts); 8.7 minutes in a complete trial of this layout, run 52069167833"
-      },
-      "Parity checks / windows-latest / updater-2": {
-        "minutes": 10.1,
-        "estimate": "test_update_transactions_part2.py's 8.9 minutes of junit time in the cli-store job plus 1.2 of setup, medians of the 34 batches of 14 to 27 December 2026 (rust.yml, first attempts); 11.2 minutes in a complete trial of this layout, run 52069167833"
+        "minutes": 0.1
       }
     },
     "profiles": {
