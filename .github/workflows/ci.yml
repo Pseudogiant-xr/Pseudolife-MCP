@@ -547,15 +547,15 @@ jobs:
     # The required check of the full suite, under the name the ruleset asks for.
     # The same condition as the halves', so it is skipped when they are
     # skipped on purpose: a passed `test` means that the tests ran, which a
-    # master push, the nightly and a rebuilt batch rely on. always(): it must
-    # also report when a half failed, was cancelled or never started.
+    # master push and the nightly rely on. always(): it must also report when
+    # a half failed, was cancelled or never started.
     needs: [scope, test-half]
     if: ${{ always() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # ops/integrate.py reads a gate that failed at this step as cancelled,
-      # not failing, as it does for the Parity gates in rust.yml.
+      # As in the Parity gates of rust.yml: the failed step names the cause
+      # for whoever reads the run.
       - name: A needed job was cancelled
         if: ${{ contains(needs.*.result, 'cancelled') }}
         run: exit 1
@@ -880,8 +880,7 @@ jobs:
     # know. The same condition as the halves', so it is skipped when they are
     # skipped on purpose and passes only when both passed. No ruleset asks for
     # it, so unlike `test` it needs no always(): a cancelled run cancels the
-    # halves, which say so themselves, and ops/integrate.py reads a second
-    # gate that fails in a cancelled run as a real failure.
+    # halves, which say so themselves and keep the head out of a merge.
     needs: [scope, test-lite-windows-half]
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') }}
     runs-on: ubuntu-latest

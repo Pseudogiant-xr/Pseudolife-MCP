@@ -11,7 +11,6 @@ tests/test_ci_merge_queue.py and tests/test_ci_batch_passed.py.
 """
 from __future__ import annotations
 
-import importlib.util
 import re
 import shutil
 import subprocess
@@ -125,19 +124,8 @@ def test_a_gate_passes_only_when_both_halves_passed(gate):
 
 def test_only_the_required_gate_reports_in_a_cancelled_run():
     # A skipped required check counts as passed, so `test` runs under
-    # always(). ops/integrate.py reads one gate that failed at its
-    # cancelled-need step as cancelled; a second one failing beside it would
-    # count as a real failure and keep the pull request out of a batch.
+    # always(). No ruleset asks for `test-lite-windows`; its cancelled halves
+    # stop a merge themselves (tests/test_integrate_script.py,
+    # test_a_skipped_windows_gate_hides_no_cancelled_half_from_merge).
     always = [name for name, job in jobs().items() if "always()" in str(job.get("if", ""))]
     assert always == ["test"]
-    spec = importlib.util.spec_from_file_location("_integrate_for_halves", ROOT / "ops/integrate.py")
-    batch = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = batch
-    try:
-        spec.loader.exec_module(batch)
-        workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
-        assert batch._is_gate(workflow["jobs"]["test"])
-        names, index = batch._gate_steps(workflow, "test", workflow)
-    finally:
-        sys.modules.pop(spec.name, None)
-    assert names[index] == "A needed job was cancelled" and index == 0
