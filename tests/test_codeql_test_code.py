@@ -223,10 +223,23 @@ def test_every_rust_file_a_glob_matches_is_compiled_only_for_tests():
 BUILD_SCRIPT_SOURCES = {"rust/extractor_harness/launcher.rs", "rust/extractor_harness/stub.rs"}
 
 
+def _unreached(files, reached) -> set[str]:
+    """The Rust files no crate compiles. Cargo finds a target that is a folder
+    with a main.rs by itself; the walk does not, so such a folder is left out."""
+    own = tuple(p.removesuffix("main.rs") for p in files
+                if re.search(r"/(?:src/bin|tests|examples|benches)/[^/]+/main\.rs$", p))
+    return {p for p in files if p.endswith(".rs") and not p.startswith(own)} - set(reached)
+
+
+def test_a_target_in_a_folder_of_its_own_is_not_refused():
+    tool = {"rust/x/src/bin/tool/main.rs", "rust/x/src/bin/tool/args.rs", "rust/x/tests/slow/main.rs"}
+    assert _unreached({*tool, "rust/x/src/bin/lost/args.rs"}, ()) == {"rust/x/src/bin/lost/args.rs"}
+
+
 def test_every_rust_file_is_compiled_by_some_crate():
     # The compiler says nothing of a file whose `mod` line was forgotten, and
     # no list of the built programs' tests can name the tests in it.
-    unreached = {p for p in _tracked() if p.endswith(".rs")} - set(_rust_reach())
+    unreached = _unreached(_tracked(), _rust_reach())
     lost = sorted(unreached - BUILD_SCRIPT_SOURCES)
     assert not lost, (f"no crate compiles {lost}, so no test in them ever runs: add the `mod` "
                       "line of each to its parent module, or delete the file")

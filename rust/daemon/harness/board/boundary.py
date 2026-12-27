@@ -249,6 +249,9 @@ def run(binary: Path, name: str, port: str) -> str | None:
     print(f"board.boundary {name}: {len(expected)} test(s): {', '.join(expected) or '-'}", flush=True)
     if not expected:
         return verdict(0, "", expected)
+    # libtest matches anywhere in a name; ignored_tests.py counts only what the filter begins.
+    if stray := [test for test in expected if not test.startswith(selection.test)]:
+        return f"the filter also matches {', '.join(stray)}: write the module path in full"
     bank = pg.name("pl_cf_w2f_init_boundary")
     created = False
     try:
