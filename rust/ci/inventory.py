@@ -251,8 +251,8 @@ def check(workflow):
             k: v for k, v in gate.items() if k not in ('name', 'runs-on')}
     assert len(gate['steps']) == 2, 'Parity event gate steps changed'
     cancelled, required = gate['steps']
-    # A cancelled need fails its own step, which ops/integrate.py reads as
-    # "cancelled, no verdict"; the verdict step skips only in that case.
+    # A cancelled need fails its own step, which names the cause in the run;
+    # the verdict step skips only in that case.
     assert cancelled == PARITY_CANCELLED_STEP, 'Parity event gate can skip a cancelled job'
     assert required.get('shell') == 'pwsh' and required.get('if') == PARITY_VERDICT_IF \
         and not required.get('continue-on-error'), 'Parity event gate can skip failures'

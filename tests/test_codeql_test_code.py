@@ -7,7 +7,7 @@ Two kinds of test here:
   tooling imports in CI_TOOLING_IMPORTS), checked over the whole
   tracked tree, so a production file that later takes a test-looking name
   fails here before CodeQL stops reading it or `integrate.py merge`
-  dismisses an alert in it; and the CodeQL config ignores exactly the
+  takes an alert dismissed in it for test code; and the CodeQL config ignores exactly the
   globs of the languages whose analysis honours `paths-ignore`;
 * the reader: the lexer and the `#[cfg(test)]` span finder, with the near
   misses that must never count as test code.
