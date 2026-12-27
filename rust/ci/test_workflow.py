@@ -1068,8 +1068,7 @@ def test_daemon_artifact_is_built_once_and_shared_with_graph():
 
 GATE_NEEDS = ["scope", "rust", "rust-lint", "candidate", "parity-checks"]
 # The gate's first step fails when a job it needs was cancelled, and its
-# verdict step then skips, so the failed step itself says a cancel caused it
-# (ops/integrate.py reads that to tell a cancel from a failure).
+# verdict step then skips, so the failed step itself says a cancel caused it.
 CANCELLED_IF = "${{ contains(needs.*.result, 'cancelled') }}"
 CANCELLED_STEP = {"name": "A needed job was cancelled", "if": CANCELLED_IF, "run": "exit 1"}
 VERDICT_IF = "${{ !contains(needs.*.result, 'cancelled') }}"

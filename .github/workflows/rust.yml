@@ -1984,8 +1984,8 @@ jobs:
     timeout-minutes: &parity_timeout 5
     steps: &parity_verdict_steps
       # A cancelled needed job fails this step and skips the verdict, the
-      # same result the verdict gives it, so the failed step names the cause:
-      # ops/integrate.py admits such a head as cancelled, not failing.
+      # same result the verdict gives it, so the failed step names the cause
+      # for whoever reads the run.
       - name: A needed job was cancelled
         if: ${{ contains(needs.*.result, 'cancelled') }}
         run: exit 1

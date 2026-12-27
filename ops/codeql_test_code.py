@@ -2,8 +2,8 @@
 
 Two readers share this module:
 
-* `ops/integrate.py merge`, which dismisses a batch's open code-scanning
-  alerts as "used in tests" only when every one of them sits in test code
+* `ops/integrate.py merge`, which refuses a batch while an alert dismissed
+  as "used in tests" has its line outside test code at the batch head
   (docs/dev/merge-batches.md, "CodeQL");
 * `tests/test_codeql_test_code.py`, which keeps every glob of the shared
   definition matching only files that are compiled or run solely as tests
@@ -18,9 +18,9 @@ matching its braces. Every doubt falls towards "not test code": an
 attribute this module cannot place on an item it recognises, a glob outside
 the small grammar, or a file it cannot lex is never test code.
 
-Standard library only. `integrate.py` loads this file from beside itself,
-which is the batch checkout's copy; `merge` refuses to dismiss anything for
-a batch that changes it (CODE_SCANNING_DECIDERS in `ops/integrate.py`).
+Standard library only. `integrate.py` loads this file from the batch's base
+on master, never from the batch: a batch that changes it is judged by the
+version before the change, and the new one counts from the next batch on.
 """
 
 from __future__ import annotations
