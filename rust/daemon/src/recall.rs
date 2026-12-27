@@ -504,9 +504,10 @@ enum Driver {
     Llm(Option<LlmEndpoint>),
 }
 
-/// `simple_complete`'s endpoint: the provider that dreams ask, with their
-/// address, model and key (`dream_primary_with`). None when no dream asks one:
-/// then the walk goes on without seeds from the model.
+/// `simple_complete`'s endpoint: the dreams' primary, with the address, model
+/// and key they use (`dream_primary_with`), never their fallback. None when no
+/// dream asks the primary: then there are no seeds, and recall answers with
+/// the first search's texts and `low_confidence`.
 fn llm_endpoint(
     dream: &crate::config::DreamConfig,
     env: &dyn Fn(&str) -> Option<String>,
