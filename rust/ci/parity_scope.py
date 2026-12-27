@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # to cli-store), judges (the differential judges) and the H5 suites (every
 # H5 replay read a recording the same run made from the Python oracle, and
 # their controls ran live).
-SUITES = ["eval", "cli", "cli-store", "cli-startup",
+SUITES = ["eval", "cli", "cli-store", "cli-startup", "updater-1", "updater-2",
           "w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect"]
 
 # Per-suite matrix values (the include list). eval has none and keeps the
@@ -68,20 +68,33 @@ SHARDS = [
     # lease and lease operator steps, 10.0 min. 35 -> 44 on 2026-11-26:
     # hosted Windows cli took 31.3 min on run 43476090949 (job 132069304158,
     # 2026-11-13) and 29.4 on batch run 45533353153 (job 138938739556), 84% of
-    # 35 (every attempt of rust.yml runs created 2026-11-12..26); 44 is about
-    # 40% over 31.3. One entry serves both OSes: Ubuntu's slowest was 17.1.
-    {"suite": "cli", "job_timeout": 44},
+    # 35 (every attempt of rust.yml runs created 2026-11-12..26), so 44.
+    # 2026-12-27: 44 -> 30, because the updater transaction tests left the
+    # Windows job (updater-1 below). Without them it took 13.5 min at its
+    # slowest in the 34 batches since 14 December, 5 of them a slow checkout, and
+    # Ubuntu, which keeps them, 10.7. 30 keeps the daily time-limit check quiet
+    # about the 21-minute runs from before the split.
+    {"suite": "cli", "job_timeout": 30},
     # cli-store: dream cursor, static, graph store, background and
     # principal steps, 9.6 min; since the freeze also the body and security
     # golden replays from cli-live (whose live passes took most of their
     # Windows 2.5 and 8.6 minutes); since 2026-11-30 also the second half of
     # the updater transaction tests from cli (6.8 and 8.8 min on Windows in
-    # batch runs 46272789572 and 46313166477).
-    {"suite": "cli-store", "job_timeout": 35},
+    # batch runs 46272789572 and 46313166477). 2026-12-27: 35 -> 25, because on
+    # Windows those tests have a job of their own now (updater-2 below); Ubuntu,
+    # which keeps them, took 7.8 min at its slowest since 14 December.
+    {"suite": "cli-store", "job_timeout": 25},
     # Both existing logical parts share checkout, downloads and Python setup.
     # Batch 2 (2026-11-05): the old jobs totaled about 12.2 minutes on Ubuntu
     # and 22.6 on Windows. Retain each part's own step budget and receipt.
     {"suite": "cli-startup", "startup_part": 1, "job_timeout": 75},
+    # Hosted Windows only (STATIC_EXCLUDE, HOSTED_ONLY): the two files of the
+    # updater transaction tests, 9.8 and 10.2 min at their slowest in the 34
+    # batches of 14 to 27 December 2026, plus about 1.2 min of setup. 20 holds
+    # the step's 15 and a slow checkout. Everywhere else the files run in cli
+    # and cli-store.
+    {"suite": "updater-1", "job_timeout": 20},
+    {"suite": "updater-2", "job_timeout": 20},
     # W1-C row sums: master run 38076979343, 2026-10-10, Windows.
     # Live + golden: doctor 15.3m; pairing 17.6m; connection 20.1m.
     # Add ~2.5m checkout/dependency/PostgreSQL setup, then allow twice the
@@ -99,18 +112,20 @@ SHARDS = [
      "job_timeout": 29},
 ]
 
-# The hosted matrix's systems, and the pairs it always leaves out: none
-# since the freeze (hosted Windows' cli-live and Linux's split H5 suites went
-# with those suites).
+# The hosted matrix's systems, and the pairs it always leaves out: the updater
+# jobs on Linux, where cli and cli-store run their tests. Linux was never what
+# a batch waited for, and each job more takes one of the account's 20 slots.
 SYSTEMS = ("ubuntu-latest", "windows-latest")
 LINUX = "ubuntu-latest"
-STATIC_EXCLUDE: tuple[dict, ...] = ()
+STATIC_EXCLUDE: tuple[dict, ...] = ({"os": LINUX, "suite": "updater-1"},
+                                    {"os": LINUX, "suite": "updater-2"})
 
 # Every pull request that runs parity at all runs these: the CLI rows most
 # changes touch (mail, hook, episode, lease), the daemon store and startup
 # goldens, and the CI tooling tests in eval. The two startup parts always ran
-# together; cli-startup keeps both in one physical shard per OS.
-FLOOR = ("eval", "cli", "cli-store", "cli-startup")
+# together; cli-startup keeps both in one physical shard per OS. The updater
+# jobs hold what cli and cli-store run on Linux, so they always run with them.
+FLOOR = ("eval", "cli", "cli-store", "cli-startup", "updater-1", "updater-2")
 ALL = tuple(SUITES)
 
 # The rust/cli_harness rows outside the floor, by the suite that runs them
@@ -154,8 +169,8 @@ UNREPLAYED_ROWS = ("audit", "backup")
 # The shard whose test_kept_cases.py runs cases of those rows, so
 # a change to their row files or recordings reaches it.
 KEPT_CASES_SUITE = "w1c-connect"
-# The pseudolife-stdio binary: every CLI row.
-SHIM = ("cli", "w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect")
+# The pseudolife-stdio binary: every CLI row and the updater's transactions.
+SHIM = ("cli", "updater-1", "updater-2", "w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect")
 # The pseudolife-daemon crate (and its graph and dream contract binaries).
 DAEMON = ("cli", "cli-store", "cli-startup", "eval")
 # rust/shim/src/cli entries whose users are covered by the listed rows;
@@ -477,11 +492,12 @@ def select(event: str, files: list[str] | None) -> tuple[list[str], dict[str, tu
 SUITE_EXPRESSION = "${{ fromJSON(needs.scope.outputs.parity).suite }}"
 INCLUDE_EXPRESSION = "${{ fromJSON(needs.scope.outputs.parity).include }}"
 EXCLUDE_EXPRESSION = "${{ fromJSON(needs.scope.outputs.parity).exclude }}"
-# The self-hosted lane has no os axis to exclude a composite from, and an
+# The self-hosted lane has no os axis to exclude a suite from, and an
 # include entry for a suite its matrix lacks would become a job with no
 # runner, queued for a day. It takes the same values less the hosted-only
-# composites (none since the H5 suites left).
-HOSTED_ONLY: tuple[str, ...] = ()
+# suites: the updater jobs, whose tests that lane runs in cli and cli-store
+# on both systems.
+HOSTED_ONLY: tuple[str, ...] = ("updater-1", "updater-2")
 SELFHOSTED_SUITE_EXPRESSION = "${{ fromJSON(needs.scope.outputs.parity_selfhosted).suite }}"
 SELFHOSTED_INCLUDE_EXPRESSION = "${{ fromJSON(needs.scope.outputs.parity_selfhosted).include }}"
 
@@ -508,7 +524,7 @@ def resolve(workflow: dict) -> dict:
 
 def selfhosted(values: dict) -> dict:
     """The self-hosted lane's suite and include values: ``values`` less the
-    hosted-only composites, so every include entry has a combination."""
+    hosted-only suites, so every include entry has a combination."""
     return {"suite": [suite for suite in values["suite"] if suite not in HOSTED_ONLY],
             "include": [dict(entry) for entry in values["include"] if entry["suite"] not in HOSTED_ONLY]}
 

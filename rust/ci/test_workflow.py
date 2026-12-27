@@ -202,7 +202,8 @@ PARITY_CHECKS = {
     "Offline embedding golden and mutant row": "eval",
     "Config knob golden": "eval",
     "CLI differential harness": "cli",
-    "CLI updater transaction harness part 2": "cli-store",
+    "CLI updater transaction harness part 1": "updater",
+    "CLI updater transaction harness part 2": "updater",
     "Prepare disposable PostgreSQL for CLI lease row": "cli*",
     "CLI lease golden harness": "cli",
     "CLI lease operator golden harness": "cli",
@@ -277,9 +278,75 @@ def row_commands(invocations, required_rows, golden):
 
 W1C_SUITES = ("w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect")
 CLI_SUITES = ("cli", "cli-store", "cli-startup")
-PARITY_SUITES = ["eval", *CLI_SUITES, *W1C_SUITES]
-# No pair is left out of the matrix since the freeze.
-STATIC_EXCLUDE = []
+UPDATER_SUITES = ("updater-1", "updater-2")
+PARITY_SUITES = ["eval", *CLI_SUITES, *UPDATER_SUITES, *W1C_SUITES]
+# The updater jobs run on hosted Windows only.
+STATIC_EXCLUDE = [{"os": "ubuntu-latest", "suite": suite} for suite in UPDATER_SUITES]
+# Each updater step: its job on hosted Windows, the shard that runs it
+# everywhere else, and its test file.
+UPDATER_PARTS = {
+    "CLI updater transaction harness part 1": ("updater-1", "cli", "rust/cli_harness/test_update_transactions.py"),
+    "CLI updater transaction harness part 2": ("updater-2", "cli-store",
+                                               "rust/cli_harness/test_update_transactions_part2.py"),
+}
+
+
+def updater_condition(name):
+    job, shard, _ = UPDATER_PARTS[name]
+    return (f"${{{{ !cancelled() && (matrix.suite == '{job}' || (matrix.suite == '{shard}' && (runner.os == 'Linux' || "
+            "runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}")
+
+
+def step_runs(step, lane, os_name, suite, setup="success", cancelled=False, failed=False):
+    """Whether GitHub runs this parity step in that job."""
+    from ci_budget import condition_text, truthy
+    from parity_case_sets import Context
+
+    class Job(Context):
+        def lookup(self, path):
+            if path == ["steps", "shard_setup", "outcome"]:
+                return setup
+            return super().lookup(path)
+
+        def call(self, name):
+            super().call(name)
+            return {"cancelled": cancelled, "success": not (cancelled or failed), "failure": failed, "always": True}[name]
+
+    result = truthy(Job({"os": os_name, "suite": suite}, lane).run(condition_text(str(step.get("if", "true")))))
+    assert isinstance(result, bool), (step.get("name"), result)
+    return result
+
+
+def check_updater_parts(jobs):
+    """Every updater transaction test file runs exactly once on each system
+    of the hosted matrix and of the self-hosted lane."""
+    from parity_scope import HOSTED_ONLY
+    job = jobs["parity-checks"]
+    steps, matrix = job["steps"], job["strategy"]["matrix"]
+    excluded = {(pair["os"], pair["suite"]) for pair in matrix["exclude"]}
+    lanes = {"github-hosted": [(os_name, suite) for os_name in matrix["os"] for suite in matrix["suite"]
+                               if (os_name, suite) not in excluded],
+             "self-hosted": [(os_name, suite) for os_name in matrix["os"] for suite in matrix["suite"]
+                             if suite not in HOSTED_ONLY]}
+    files = sorted(path.relative_to(ROOT).as_posix()
+                   for path in (ROOT / "rust/cli_harness").glob("test_update_transactions*.py"))
+    assert files == sorted(file for _, _, file in UPDATER_PARTS.values())
+    for name, (own, shard, file) in UPDATER_PARTS.items():
+        holders = [step for step in steps if any(file in words for words in commands(step.get("run", "")))]
+        assert [step.get("name") for step in holders] == [name], file
+        for lane, pairs in lanes.items():
+            for os_name in matrix["os"]:
+                ran = [suite for system, suite in pairs if system == os_name
+                       and step_runs(holders[0], lane, os_name, suite)]
+                home = own if (lane, os_name) == ("github-hosted", "windows-latest") else shard
+                assert ran == [home], (file, lane, os_name, ran)
+        # The job's setup has to succeed; a failure of another step does not
+        # keep the tests from running, a cancelled run does.
+        for system, suite in lanes["github-hosted"]:
+            runs = step_runs(holders[0], "github-hosted", system, suite)
+            assert step_runs(holders[0], "github-hosted", system, suite, failed=True) is runs
+            assert not step_runs(holders[0], "github-hosted", system, suite, setup="failure")
+            assert not step_runs(holders[0], "github-hosted", system, suite, cancelled=True)
 
 
 # The W1-C step passes its rows through a PowerShell array (@golden), so
@@ -480,33 +547,26 @@ def check_executable_coverage(jobs):
                     ("python", "-m", "pytest"),
                     ("rust/cli_harness/test_cli_harness.py", "rust/cli_harness/test_lease.py",
                      "rust/cli_harness/test_bank.py", "rust/cli_harness/test_backup.py",
-                     "rust/cli_harness/test_update_transactions.py",
                      "rust/cli_harness/test_update_wrappers_native.py"), PYTEST_FILTERS)
     backup_proofs = parity["CLI differential harness"]["run"]
     assert '$env:PSEUDOLIFE_RUST_BINARY = $candidate' in backup_proofs
     assert "$env:PSEUDOLIFE_BACKUP_NATIVE_REQUIRED = '1'" in backup_proofs
     # The updater transaction tests are split by test function into two
-    # files of about equal hosted Windows time, one per shard: every such
-    # file runs in exactly one parity step, part 2 with the lane candidate
-    # and after every other cli-store step, so neither half hides the
-    # other's failures.
-    part2 = parity["CLI updater transaction harness part 2"]
-    require_command(commands(part2["run"]), ("python", "-m", "pytest"),
-                    ("rust/cli_harness/test_update_transactions_part2.py",), PYTEST_FILTERS)
-    assert "$env:PSEUDOLIFE_RUST_BINARY = $candidate" in part2["run"]
-    assert "rust/target/release" in part2["run"]
-    halves = sorted(path.relative_to(ROOT).as_posix()
-                    for path in (ROOT / "rust/cli_harness").glob("test_update_transactions*.py"))
-    assert halves == ["rust/cli_harness/test_update_transactions.py",
-                      "rust/cli_harness/test_update_transactions_part2.py"]
-    for half in halves:
-        holders = [name for name, step in parity.items()
-                   if any(half in words for words in commands(step.get("run", "")))]
-        assert len(holders) == 1, (half, holders)
+    # files of about equal hosted Windows time: each runs once per system and
+    # lane, with the lane candidate and after its shard's every other step,
+    # so neither hides the other's failures.
+    check_updater_parts(jobs)
     steps = jobs["parity-checks"]["steps"]
-    at = next(i for i, step in enumerate(steps) if step.get("name") == "CLI updater transaction harness part 2")
-    assert not [step.get("name") for step in steps[at + 1:] if "cli-store" in str(step.get("if", ""))]
-    assert at < next(i for i, step in enumerate(steps) if step.get("name") == "Retain parity pytest reports")
+    names = [step.get("name") for step in steps]
+    for name, (_, shard, file) in UPDATER_PARTS.items():
+        require_command(commands(parity[name]["run"]), ("python", "-m", "pytest"), (file,), PYTEST_FILTERS)
+        assert "$env:PSEUDOLIFE_RUST_BINARY = $candidate" in parity[name]["run"]
+        assert "rust/target/release" in parity[name]["run"]
+        at = names.index(name)
+        assert not [step.get("name") for step in steps[at + 1:]
+                    if f"matrix.suite == '{shard}'" in str(step.get("if", ""))], name
+        assert at < names.index("Retain parity pytest reports")
+    at = min(names.index(name) for name in UPDATER_PARTS)
     # Its condition reads the shard's last shared setup step: one every
     # shard runs after the self-hosted yield and disk checks, unconditionally.
     setup = [i for i, step in enumerate(steps) if step.get("id") == "shard_setup"]
@@ -863,8 +923,8 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                         f"matrix.suite == '{suite}'" if suite else None)
             if name in ("Daemon resident startup parity", "Daemon resident startup parity part 2"):
                 expected = "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
-            if name == "CLI updater transaction harness part 2":
-                expected = "${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
+            if name in UPDATER_PARTS:
+                expected = updater_condition(name)
             if job in RUST_CHECKS:
                 expected = QUIET_CONDITIONS[job] if name == QUIET else RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
@@ -2009,30 +2069,67 @@ def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new)
         test_original_checks_remain_gated_on_the_expected_shards()
 
 
-@pytest.mark.parametrize("mutation", ["cli-shard", "skipped-after-a-failure", "runs-after-failed-setup",
-                                      "setup-id-moved", "before-store-steps", "after-junit-upload"])
-def test_updater_transaction_part_2_runs_last_in_cli_store(monkeypatch, mutation):
+def updater_contract():
+    test_original_checks_remain_gated_on_the_expected_shards()
+
+
+@pytest.mark.parametrize("name", UPDATER_PARTS)
+@pytest.mark.parametrize("mutation", ["other-job", "not-on-linux", "not-self-hosted", "also-in-the-windows-shard",
+                                      "skipped-after-a-failure", "runs-after-failed-setup", "setup-id-moved",
+                                      "before-shard-steps", "after-junit-upload"])
+def test_each_updater_part_runs_once_per_system_and_after_its_shards_steps(monkeypatch, name, mutation):
+    own, shard, _ = UPDATER_PARTS[name]
     changed = copy.deepcopy(workflow())
     steps = changed["jobs"]["parity-checks"]["steps"]
-    index = next(i for i, s in enumerate(steps) if s.get("name") == "CLI updater transaction harness part 2")
-    if mutation == "cli-shard":
-        steps[index]["if"] = steps[index]["if"].replace("'cli-store'", "'cli'")
-    elif mutation == "skipped-after-a-failure":
-        steps[index]["if"] = "${{ matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
-    elif mutation == "runs-after-failed-setup":
-        steps[index]["if"] = "${{ !cancelled() && matrix.suite == 'cli-store' }}"
+    index = next(i for i, s in enumerate(steps) if s.get("name") == name)
+    replaced = {
+        "other-job": (f"'{own}'", "'updater-2'" if own == "updater-1" else "'updater-1'"),
+        "not-on-linux": ("runner.os == 'Linux' || ", ""),
+        "not-self-hosted": (" || runner.environment == 'self-hosted'", ""),
+        "also-in-the-windows-shard": (" && (runner.os == 'Linux' || runner.environment == 'self-hosted')", ""),
+        "skipped-after-a-failure": ("!cancelled() && ", ""),
+        "runs-after-failed-setup": (" && steps.shard_setup.outcome == 'success'", ""),
+    }
+    if mutation in replaced:
+        old, new = replaced[mutation]
+        assert old in steps[index]["if"]
+        steps[index]["if"] = steps[index]["if"].replace(old, new)
+        # The jobs a wrong condition reaches are worked out, not only compared
+        # with the expected text.
+        if mutation not in ("skipped-after-a-failure",):
+            with pytest.raises(AssertionError):
+                check_updater_parts(changed["jobs"])
     elif mutation == "setup-id-moved":
         setup = next(s for s in steps if s.get("id") == "shard_setup")
         del setup["id"]
         next(s for s in steps if s.get("name") == "Prepare disposable PostgreSQL for CLI lease row")["id"] = "shard_setup"
     else:
         step = steps.pop(index)
-        anchor = "Dream cursor golden harness" if mutation == "before-store-steps" else "Retain parity pytest reports"
+        first = "Compare sent YAML startup with PyYAML" if shard == "cli" else "Dream cursor golden harness"
+        anchor = first if mutation == "before-shard-steps" else "Retain parity pytest reports"
         at = next(i for i, s in enumerate(steps) if s.get("name") == anchor)
-        steps.insert(at if mutation == "before-store-steps" else at + 1, step)
+        steps.insert(at if mutation == "before-shard-steps" else at + 1, step)
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
     with pytest.raises(AssertionError):
-        test_original_checks_remain_gated_on_the_expected_shards()
+        updater_contract()
+
+
+@pytest.mark.parametrize("mutation", ["linux-job", "windows-job-left-out", "no-suite", "second-command"])
+def test_the_updater_parts_notice_a_changed_matrix(mutation):
+    jobs = copy.deepcopy(workflow()["jobs"])
+    matrix, steps = jobs["parity-checks"]["strategy"]["matrix"], jobs["parity-checks"]["steps"]
+    check_updater_parts(jobs)
+    if mutation == "linux-job":
+        matrix["exclude"].remove({"os": "ubuntu-latest", "suite": "updater-1"})
+    elif mutation == "windows-job-left-out":
+        matrix["exclude"].append({"os": "windows-latest", "suite": "updater-2"})
+    elif mutation == "no-suite":
+        matrix["suite"].remove("updater-1")
+    else:
+        step = next(s for s in steps if s.get("name") == "CLI differential harness")
+        step["run"] = step["run"].replace("test_backup.py", "test_backup.py rust/cli_harness/test_update_transactions.py", 1)
+    with pytest.raises(AssertionError):
+        check_updater_parts(jobs)
 
 
 def test_dream_reuses_candidate_and_checks_cancel_control():
@@ -2422,8 +2519,8 @@ def test_selfhosted_lane_runs_the_hosted_shards_unchanged():
     jobs = workflow()["jobs"]
     hosted, lane = jobs["parity-checks"], jobs["parity-selfhosted"]
     assert lane["steps"] == hosted["steps"]
-    # The same suites less the hosted-only composites (h5-light), whose
-    # parts each runner runs as their own shards.
+    # The same suites less the hosted-only ones (the updater jobs), whose
+    # tests this lane runs in cli and cli-store.
     from parity_scope import HOSTED_ONLY
     assert lane["strategy"]["matrix"]["suite"] == [
         suite for suite in hosted["strategy"]["matrix"]["suite"] if suite not in HOSTED_ONLY]

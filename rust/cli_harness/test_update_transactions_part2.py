@@ -1,7 +1,7 @@
-"""Fault-injected updater acceptance, part 2 (the cli-store parity shard).
+"""Fault-injected updater acceptance, part 2.
 
 The second half of test_update_transactions.py by test function, split so
-the cli and cli-store shards each run about half the hosted Windows time;
+two parity jobs each run about half the hosted Windows time;
 the shared fixture is update_transactions_support.py. The native side of
 what the deleted frozen-updater tests checked runs from the host state that
 updater left (``fixtures/python-updater-hosts.json``).

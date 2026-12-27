@@ -3,8 +3,9 @@
 test_update_transactions.py and test_update_transactions_part2.py import it:
 the Docker and backup stand-ins (DOCKER, BACKUP), the disposable host
 (``host``), the native arm (``run_arm``) and the helpers both files read.
-The two files run in different parity shards (cli and cli-store), split by
-test function into halves of about equal hosted Windows time.
+The two files run in different parity jobs, split by test function into
+halves of about equal hosted Windows time: updater-1 and updater-2 there, cli
+and cli-store on Linux and on the self-hosted lane.
 """
 from contextlib import contextmanager
 import hashlib
