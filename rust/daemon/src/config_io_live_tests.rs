@@ -19,6 +19,17 @@ use serde_json::{Value, json};
 use crate::store::gate_tests::execute_at;
 use crate::store::gate_tests::{Fixture, call, count, execute, open, place, query_row};
 
+/// The live settings these tests see at work.
+pub(super) const SEEN: [&str; 7] = [
+    "memory.surprise_threshold",
+    "memory.compaction.enabled",
+    "memory.compaction.keep_per_slot",
+    "memory.compaction.min_age_days",
+    "memory.retrieval_log.retention_days",
+    "memory.lessons.signal_retention_days",
+    "memory.dream.runs_keep",
+];
+
 const QUIET: &str = "memory:\n  dream:\n    enabled: false\n    sweep_interval_seconds: 1\n";
 
 /// One patch, as the Console sends it: applied live, nothing left for a
@@ -88,7 +99,10 @@ async fn compaction_follows_a_live_patch(field: &str, boot: &str, applied: Value
             .collect::<String>()
     );
     let f = open(&format!("config-live-compaction-{field}"), &yaml).await;
-    assert!(!f.svc.config.dream.enabled, "fixture: no dream ticks");
+    assert!(
+        !f.svc.runtime_config().dream.enabled,
+        "fixture: no dream ticks"
+    );
     for v in ["9", "10", "11", "12"] {
         let out = call(
             &f.app,
@@ -181,7 +195,7 @@ async fn runs_keep_and_retrieval_retention_follow_live_patches() {
         &format!("{QUIET}  retrieval_log:\n    retention_days: 365\n"),
     )
     .await;
-    assert_eq!(f.svc.config.dream.runs_keep, 50);
+    assert_eq!(f.svc.runtime_config().dream.runs_keep, 50);
     assert_eq!(f.svc.config.memory.retrieval_retention_days, 365.0);
     execute(
         &f.ready,
@@ -281,6 +295,7 @@ async fn signal_retention_follows_a_live_patch() {
     let lessons = || async {
         crate::dream::lessons::synthesize_lessons(
             &f.svc,
+            &f.svc.runtime_config().memory,
             &f.ready,
             &crate::episodes::Caller::default(),
             "fixture",

@@ -716,12 +716,8 @@ historical receipts retain their recorded platform, source and scope.
 
 ### Review tiers within a PR
 
-Every PR still receives one full independent review. Concurrency,
-authentication, schema, lifecycle, delete paths and dream writes receive full
-review at every freeze. Pure, formatting and read-only cells covered by goldens
-may use sampled cell review, about one in five, within that full PR review.
-This does not replace the independent review of the complete PR or turn source
-preparation into golden coverage. A nightly mutation test is to check that the
+Reviews follow [docs/dev/review.md](../docs/dev/review.md). Source preparation
+is not golden coverage. A nightly mutation test is to check that the
 harness rejects injected faults; its job remains design-only until implemented.
 
 Daemon oracle captures and baselines run on Linux; the current phase 0b receipts

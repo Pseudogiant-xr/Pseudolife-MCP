@@ -425,7 +425,8 @@ impl Bench {
     /// `counts` numbers its answer must hold (0 when it leaves one out).
     async fn tick(&mut self, calls: &[&str], counts: &[(&str, i64)]) -> Map<String, Value> {
         let (_running, stop) = tokio::sync::watch::channel(false);
-        let out = deep_dream_judge(&self.fixture().svc, &stop).await;
+        let svc = &self.fixture().svc;
+        let out = deep_dream_judge(svc, &svc.runtime_config(), &stop).await;
         let log = std::mem::take(&mut *self.log.lock().unwrap());
         self.trace.push(format!(
             "{}: asked {:?}, answered {}",

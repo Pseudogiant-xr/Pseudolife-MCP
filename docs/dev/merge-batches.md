@@ -818,10 +818,11 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    shard). A Windows-only failure with a non-deterministic signature gets
    one rerun on the current merge ref, naming the test and its flake issue
    (open one if none exists) on the batch pull request; a second or
-   deterministic Windows-only failure goes to the Windows dev VM (CLAUDE.md
-   "Dev machines"); otherwise drop the attributed member with a comment,
-   close the batch and build again. If no member can be attributed, bisect
-   by building smaller batches.
+   deterministic Windows-only failure goes to the Windows dev VM
+   ([dev-machines.md](dev-machines.md), "Rules for using them"); otherwise
+   drop the attributed member with a comment, close the batch and build
+   again. If no member can be attributed, bisect by building smaller
+   batches.
 4. CI on the batch pull request is the combined check of its members and
    their only full CI; no member is ever merged directly. If master moves
    before the merge, merge it forward only under the `merge-forward`
