@@ -175,7 +175,7 @@ import os, sys
 if "--list" in sys.argv:
     print("".join(f"{{name}}: test\\n" for name in {ignored!r}))
     raise SystemExit
-assert not [name for name in os.environ if name.startswith(("PL_", "PSEUDOLIFE_"))]
+assert not [name for name in os.environ if name.startswith(("PL_", "PSEUDOLIFE_", "RUST_TEST_"))]
 asked = [word for word in sys.argv[1:] if "::" in word]
 passed = [name for name in asked if name in {passing!r}]
 for name in asked:
@@ -203,7 +203,8 @@ raise SystemExit(101 if failed else 0)
 ])
 def test_a_selected_test_that_passes_without_a_database_is_refused(tmp_path, capsys, extra, passing, accepted, said):
     binary = executable(tmp_path, [*database_tests.BANK_TESTS[:3], *extra], tuple(passing))
-    env = dict(os.environ, PL_W1A_TEST_DSN="postgresql://x", PSEUDOLIFE_TEST_PG_LOGIN_FILE="y")
+    env = dict(os.environ, PL_W1A_TEST_DSN="postgresql://x", PSEUDOLIFE_TEST_PG_LOGIN_FILE="y",
+               RUST_TEST_NOCAPTURE="1")
     result = database_tests.without_a_database(DAEMON, binary, env)
     assert result["accepted"] is accepted
     error = capsys.readouterr().err
