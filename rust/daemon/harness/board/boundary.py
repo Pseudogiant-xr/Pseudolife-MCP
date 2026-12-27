@@ -33,9 +33,10 @@ Selections that initialize the full service write the offline
 four-dimension embedding fixture and its config (``embedding_fixture``,
 ``writer_session_cases``), so they need ``onnx`` and ``onnxruntime``.
 
-To add a selection, give its tests' ``#[ignore]`` reason the words
-``board.boundary``, add it to ``SELECTIONS``, and add its name to ``CI`` or
-to ``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires each).
+To add a selection, add it to ``SELECTIONS`` and its name to ``CI``, or to
+``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires one of
+them). The Rust job fails on a board test that no selection in ``CI`` runs,
+unless ``KNOWN`` in ``ignored_tests.py`` lists it with a reason.
 """
 from __future__ import annotations
 
