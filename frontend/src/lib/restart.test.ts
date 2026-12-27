@@ -56,7 +56,7 @@ describe("the restart step while the daemon has a provider key", () => {
   });
 
   it("names what creates the container anew, for the version that runs", () => {
-    expect(restartStep(release, true)).toMatch(/run `pseudolife-mcp update --reinstall --daemon-only --tag 0\.32\.0`\. If a stack manager holds the key/);
+    expect(restartStep(release, true)).toMatch(/run `pseudolife-mcp update --reinstall --daemon-only --tag 0\.32\.0`\. If a stack manager runs the daemon, redeploy the stack there instead, and change the key there first/);
     expect(restartStep(checkout, true)).toMatch(/run `ops\/update\.sh` or `ops\/update\.ps1` from the checkout\./);
     expect(restartStep(checkout, true)).not.toMatch(/--reinstall/);
     expect(restartStep(unknown, true)).toMatch(/--tag 0\.32\.0`, or `ops\/update\.sh`/);
