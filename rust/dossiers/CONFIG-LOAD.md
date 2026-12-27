@@ -120,7 +120,7 @@ Own census until prep-census lands; reviewed central shapes:
 
 Port the parameter shapes shipped producers actually send, and defer unreached Python mechanics by name: pathlib/argparse corners no real producer uses, Python object identity, mutable dataclass internals, arbitrary unsafe YAML tags/object construction, and CPython numeric grammar outside admitted shapes. Preserve omitted/null/false/empty distinctions, section-specific unknown filtering, range/type/finite validation and the actual reader's ownership; those affect shipped settings.
 
-Python `yaml.safe_load` accepts forms not necessarily in the native typed YAML contract. Existing sent config substitution is separate (`rust/PARITY.md:212` `config-yaml-typed`); W3-J's folded/tab repair/image/checklist does not make this broader Python reader contract its work. Any proposed strict YAML tag/duplicate/ambiguity refusal must be named and tied to shipped producer evidence rather than silently relabeled Python parity. Embedded pg0 and Chroma configuration records remain readable source contracts with named runtime deferrals.
+Python `yaml.safe_load` accepts forms not necessarily in the native typed YAML contract. The `coordination-recovery` config substitution is separate (`config-yaml-typed`, `rust/PORTING.md` "Types and serialization"); W3-J's folded/tab repair/image/checklist does not make this broader Python reader contract its work. Any proposed strict YAML tag/duplicate/ambiguity refusal must be named and tied to shipped producer evidence rather than silently relabeled Python parity. Embedded pg0 and Chroma configuration records remain readable source contracts with named runtime deferrals.
 
 ## 6. Oracle tests
 
