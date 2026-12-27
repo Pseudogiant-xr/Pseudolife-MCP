@@ -30,10 +30,10 @@ Use [SEMANTICS-CHECKLIST.md](../SEMANTICS-CHECKLIST.md) and the shared
 [daemon harness](../daemon/harness/run.py), rather than inventing a comparator.
 Compare durable state after writes; a read-shaped endpoint can write state.
 
-Producer attribution currently says **dossier author's source census**.
-`rust/producer-census.json` was not present at the source commit. Once that
-artifact lands, reconcile its cited producer source revision and unresolved
-dynamic calls before replacing these local shape inventories. Arbitrary model
+Producer attribution says **dossier author's source census**. Some dossiers
+call it pending `rust/producer-census.json`, a generated list that was
+retired in December 2026 without replacing these local shape inventories.
+Arbitrary model
 tool arguments are not a closed corpus merely because the schema is known.
 
 ## Ownership and priority

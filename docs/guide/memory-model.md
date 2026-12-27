@@ -98,13 +98,12 @@ else stays `evergreen`, and event-shaped names (`…-date`, `…-at`,
 recorded deployment *date* never inherits the volatility of the deployment
 it describes.
 
-An entity with no recorded kind — which is every entity until the offline
-classifier assigns one — resolves `evergreen`, not `volatile`: personal
-cortex facts are mostly durable, and defaulting the other way would
-re-rank every existing bank on an assumption nothing has measured. Facts
-already in the bank before schema v23, and any entity the classifier
-hasn't reached, read back exactly as before, so nothing changes until an
-entity is deliberately classified.
+Nothing in Pseudolife assigns kinds today: a bank has them only if an earlier
+classifier run recorded them. An entity with no recorded kind resolves
+`evergreen`, not `volatile`: personal cortex facts are mostly durable, and
+defaulting the other way would re-rank every existing bank on an assumption
+nothing has measured. So pass `freshness_class` yourself for a fact that goes
+out of date.
 
 Both fields are descriptive, not enforcement — a stale fact is still
 returned, marked. Nothing is auto-deleted or auto-superseded on age.
@@ -709,8 +708,8 @@ to disable and restore pure newer-wins — for scalar-vs-scalar conflicts;
 the aggregate conversion guard's contender parking (see [Conversion
 rules](#conversion-rules) above) applies regardless of this setting, since
 protecting a stated total isn't a provenance-tier concern. A Console change
-to `protect_provenance` or `memory.cortex.supersede_confidence_margin`
-applies to the next fact write, without a daemon restart.
+to `protect_provenance` or `memory.cortex.supersede_confidence_margin` is
+saved at once and applies after a daemon restart.
 
 ## World knowledge — the world cortex (schema v9)
 
@@ -754,9 +753,8 @@ listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 > The world cortex here is populated **manually** via `memory_world_set`.
-> The live-web `research_ingest` action (fetch + distil cited world facts
-> automatically) is an agent-side capability that depends on the agent's
-> web tool — it is not part of the standalone MCP server.
+> Nothing fetches facts from the web by itself: an agent looks them up with
+> its own web tool and records them with their source.
 
 ## Procedural memory — the lessons store (schema v10)
 
@@ -811,23 +809,9 @@ signals are kept as evidence but no longer offered. A rule signal whose own clai
 failed stays pending too; the clustering route, whose claims do not map to
 single signals, is acknowledged once any of its claims lands. This is a
 persistence guarantee, not evidence that every extracted lesson is correct or
-complete. A lost commit response triggers a durable-state check before retrying
-or saving; if that check is unavailable, the service latches until it succeeds
-or the daemon restarts.
-
-While latched, lesson reads and the lesson half of a save fail; `/health`
-reports `lesson_reconciliation_required` (status stays `ok`, so the container
-healthcheck does not restart the daemon by itself) and the daemon logs the
-latch at ERROR. Everything else still persists: the autosave and exit flush
-write weights, access counts, and dirty cortex and world slots, then report the
-lesson failure. That split matters because restarting is the operator's
-recovery: it rehydrates the durable bank and clears the latch, and it discards
-anything that was still only in memory. If selected signal rows have been
-removed or retargeted during an extended outage, their state may no longer
-prove the commit outcome: the service remains blocked for operator recovery
-instead of claiming a successful retry. This protocol does not repair
-historical losses or recover prior unsaved changes. It assumes the existing
-single-daemon writer.
+complete. A lost commit response triggers a check of the stored state before
+the batch is retried; if that check fails too, the dream's result says
+`reconciliation_required: true` with the error. Reads and other saves go on.
 
 **Lessons keep their sources, and only a forget retires them (2026-10-01).**
 Synthesis records where each lesson came from. Its `provenance` lists the
@@ -1011,7 +995,8 @@ its unmatched outputs.
 A fifth layer holds *source material* rather than memories: the **reference
 bank**, a chunk store for background documents (papers, manuals, specs,
 codebases), kept in the Postgres bank's `reference_chunks` table since
-schema v57 (a pre-v57 ChromaDB store is imported once at start).
+schema v57 (release-mode `pseudolife-mcp update` imports a pre-v57 ChromaDB
+store).
 
 - `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
   `.html` file, chunks it, and indexes it.
@@ -1151,7 +1136,9 @@ The general codes are `invalid_argument`, `unknown_parameter`,
 `document_path_dotdot`, `document_unreadable` and `no_document_roots`
 (`document_ingest`; paths resolve on the server's filesystem, inside its
 documents directories),
-`internal_error` (the cause stays in the daemon log) and
+`unstorable_text` (text that PostgreSQL cannot store: a NUL character, or names
+or a list item too long for its indexes; the message names the field and what
+to change), `internal_error` (the cause stays in the daemon log) and
 `coordination_unavailable` (the board failed inside the call). A tool's own
 coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
 On a write tool, `internal_error` and `coordination_unavailable` add
@@ -1171,6 +1158,10 @@ passed stray arguments now gets an error. Values are range-checked too:
 refuses a blank entity, attribute or value; and `memory_history` `as_of`
 takes an ISO-8601 date or epoch seconds, not words like "yesterday". Each
 is `invalid_argument` naming the parameter, never echoing its value.
+
+The REST route `POST /api/facts/set` answers `400` with the same code and
+message to text that cannot be stored. It also answers `400` to `null` or an
+object in place of text, and to a confidence that its column cannot hold.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:

@@ -55,8 +55,9 @@ fn mcp_memory_graph_review<'a>(app: &'a crate::http::App, call: ToolCall<'a>) ->
         "list" => Box::pin(async move {
             let scope = a.get("scope").and_then(Value::as_str);
             let ready = app.service.ensure_init().await.map_err(internal)?;
+            let config = app.service.runtime_config();
             let _ws = ready.write.lock().await;
-            graph_review(&ready, &app.service.config.memory.deep_dream, scope).await
+            graph_review(&ready, &config.deep_dream, scope).await
         }),
         action @ ("dismiss_slot_pair" | "restore_slot") => match slots::plan(action, a) {
             Err(answer) => Box::pin(async move { Ok(answer) }),

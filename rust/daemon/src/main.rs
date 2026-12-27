@@ -84,6 +84,7 @@ mod recall_mentions;
 mod recall_unicode14;
 mod release_check;
 mod routes;
+mod same_name;
 mod search;
 mod service;
 mod session_close;
@@ -361,12 +362,9 @@ fn main() {
             background.start_bank_identity(service.clone());
             background.start_session_reaper(service.clone(), reap_every, idle_seconds);
         }
-        background.start_dream_sweep(
-            service.clone(),
-            service.config.dream.enabled,
-            service.config.memory.retrieval_log_enabled,
-            service.config.dream.sweep_interval_seconds,
-        );
+        if !read_only {
+            background.start_dream_sweep(service.clone(), service.config_changes());
+        }
         background.start_release_check(service.release_check.clone(), &service.config.updates);
         background.start_heap_trim(trim_every);
         let app = Arc::new(

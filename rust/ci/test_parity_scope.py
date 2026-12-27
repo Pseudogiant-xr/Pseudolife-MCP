@@ -42,8 +42,6 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
       "rust/daemon/harness/run_scenarios/README.md"], set()),
     (["rust/parity/complete-console-registration/get-api-trace.md",
       "rust/parity/parity-rows/_section.md"], set()),
-    # The producer census is data no harness reads.
-    (["rust/producer-census.json"], set()),
     # A row, its golden or its spec reaches the shard that runs it.
     (["rust/cli_harness/rows/doctor.py"], {"w1c-doctor"}),
     (["rust/cli_harness/goldens/test_login.linux.json"], {"w1c-connection"}),
@@ -806,7 +804,7 @@ def test_a_pull_request_reaching_migrate_flat_replays_it_on_linux(path):
 
 
 @pytest.mark.parametrize("path", [
-    "docs/guide/install.md", "rust/PARITY.md", "rust/producer-census.json", "changelog.d/2026-12-04-x.md",
+    "docs/guide/install.md", "rust/PARITY.md", "changelog.d/2026-12-04-x.md",
     "rust/cli_harness/rows/doctor.py", "rust/cli_harness/goldens/audit.linux.json",
     "rust/cli_harness/specs/CLI-LEASE-core.md", "rust/shim/src/cli/doctor/mod.rs",
     "rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/transfer/mod.rs",

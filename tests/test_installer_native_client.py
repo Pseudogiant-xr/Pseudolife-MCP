@@ -1586,16 +1586,20 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 assert other["state"] == "installed:" + version
                 assert other["registrations"][0]["client"] == "gemini"
                 assert all((recovery / key).read_bytes() == value for key, value in copies.items())
+                # The prune's own words last, so a failure says what it met.
                 outcomes.append((phase, retry.returncode, executable.is_file(),
                                  "recovery" in str(other["pruned"]["error"]),
-                                 config.read_bytes() == active if config.exists() else active is None))
+                                 config.read_bytes() == active if config.exists() else active is None,
+                                 other["pruned"]["error"]))
             recovery.rename(tmp_path / "resolved")
             config.write_bytes(saved)
             assert subprocess.run(repair, env=env, capture_output=True, timeout=30).returncode == 0
             assert config.read_bytes() == saved
-            assert json.loads(update().stdout)["clients"]["shim"]["state"] == "installed:" + version
-            assert not runtime.exists()
-            assert all(row[1:] == (1, True, True, True) for row in outcomes), outcomes
+            last = json.loads(update().stdout)["clients"]["shim"]
+            assert last["state"] == "installed:" + version
+            # As text: pytest shortens other values, and the reason with them.
+            assert not runtime.exists(), str(last["pruned"])
+            assert all(row[1:5] == (1, True, True, True) for row in outcomes), str(outcomes)
             gemini.rename(tmp_path / "gemini.json")
             config.write_bytes(saved)
 

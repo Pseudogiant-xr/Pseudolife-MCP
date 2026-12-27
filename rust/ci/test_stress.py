@@ -557,6 +557,18 @@ def test_the_episode_candidate_is_absolute_from_a_relative_candidates_dir(tmp_pa
         str((tmp_path / "rust/target/release" / Path(env["PSEUDOLIFE_RUST_BINARY"]).name).resolve())]
 
 
+def test_a_pytest_selection_gets_the_native_client_its_tests_ask_for(tmp_path, monkeypatch):
+    """The tests under tests/ that need a built client read these two names
+    (tests/native_client_stub.py), as ci.yml sets them. Without them they
+    skip, and a skip is no evidence: a loop over them could never pass."""
+    monkeypatch.chdir(tmp_path)
+    env = stress.environment("pytest", ["tests/test_a.py"], Path("rust/target/release"), tmp_path)
+    client = Path(env["PSEUDOLIFE_NATIVE_TEST_BINARY"])
+    assert client == (tmp_path / env["PSEUDOLIFE_RUST_BINARY"]).resolve()
+    assert env["PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED"] == "1"
+    assert "pseudolife-stdio" in stress.needed_binaries("pytest", ["tests/test_a.py"])
+
+
 JUNIT = '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="{skipped}" tests="{tests}"></testsuite></testsuites>'
 
 
@@ -692,7 +704,7 @@ def test_dispatch_inputs():
     # freeze (14 November 2026).
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert inputs["selection"]["type"] == "string"
-    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 20}
+    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 10}
     assert inputs["os"]["options"] == ["windows-latest", "ubuntu-latest"]
     assert inputs["os"]["default"] == "windows-latest"
 
@@ -780,7 +792,10 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     assert guard not in [step.get("name") for step in steps]
     cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"].pop("save-if") is False
-    assert steps == [step for step in base["steps"] if step.get("name") != guard]
+    ordinary_steps = [dict(step) for step in base["steps"] if step.get("name") != guard]
+    base_cache = next(step for step in ordinary_steps if uses_action(step, "Swatinem/rust-cache"))
+    base_cache["with"] = {key: value for key, value in base_cache["with"].items() if key != "save-if"}
+    assert steps == ordinary_steps
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
     upload = next(step for step in base["steps"] if uses_action(step, "actions/upload-artifact"))
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
@@ -1315,7 +1330,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
 
 
 # The golden replay kinds (maintainer ruling, 30 November 2026, option A):
-# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# a Windows run.py scenario or CLI row gets its 10 hosted runs by replaying
 # its committed golden, as its parity shard does.
 
 

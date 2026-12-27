@@ -55,6 +55,15 @@ toml = { version = "=0.8.2", default-features = false, features = ["parse"] }
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
 tar = { version = "=0.4.46", default-features = false }
 
+# Debug and test builds keep the file and line of every frame for a panic's
+# backtrace, and leave out what only a debugger reads (variables, types). On
+# hosted Windows our own crates' test build takes 6 minutes instead of 12, and
+# the build folder 9 GB instead of 30 (one run each, probe run 51762292915,
+# 25 December 2026). The test profile inherits this; the release profile does
+# not. For a debugger session, set CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = "line-tables-only"
+
 # The native launcher checks the SHA-256 of its whole runtime at every start,
 # and the installer tests start the debug client dozens of times. With sha2
 # unoptimised, test_antigravity_installer_repair alone took 1128 s on hosted

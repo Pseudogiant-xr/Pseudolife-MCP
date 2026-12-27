@@ -678,6 +678,16 @@ async fn simple_complete(at: &LlmEndpoint, prompt: &str, timeout: f64) -> Value 
     }
 }
 
+/// The request of `memory_recall`'s `llm` driver under these settings and the
+/// process environment.
+#[cfg(test)]
+pub(crate) async fn ask_llm(dream: &crate::config::DreamConfig) {
+    let env = &crate::dream::extractor::process_env;
+    if let Some(at) = llm_endpoint(dream, env) {
+        simple_complete(&at, "[]", 5.0).await;
+    }
+}
+
 /// `LLMController.seed_entities`: the names the model returns that are in
 /// the vocabulary, in the model's order, duplicates kept (the walk drops
 /// them). The call holds no lock. `_parse_name_list` runs outside
@@ -1184,7 +1194,7 @@ pub(crate) async fn recall(
     let (vocab, degrees) = vocab_and_degrees(ready, rc.hub_gate).await?;
     let driver = if driver == "llm" {
         Driver::Llm(llm_endpoint(
-            &svc.config.dream,
+            &svc.runtime_config().dream,
             &crate::dream::extractor::process_env,
         ))
     } else {

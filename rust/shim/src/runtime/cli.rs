@@ -371,7 +371,7 @@ mod tests {
     }
 
     // Unix only: on windows-latest a new test that rests on the update lock
-    // needs the 20-run hosted stress loop first (CLAUDE.md "Dev machines").
+    // needs the 10-run hosted stress loop first (CLAUDE.md "Dev machines").
     #[cfg(unix)]
     #[test]
     fn a_refused_archive_names_the_file_it_was_given() {

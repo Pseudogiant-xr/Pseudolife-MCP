@@ -577,7 +577,7 @@ fn dream_status_applies_only_a_healthy_answer_before_its_snapshot() {
             due
         }
     };
-    let nothing = (0, 1, false);
+    let nothing = (0, 1, false, 600.0);
     for healthy in [None, Some(json!(null)), Some(json!(false))] {
         let m = Mutex::new(fallback_serving());
         let (stall, _) = view(
@@ -625,7 +625,7 @@ fn dream_status_applies_only_a_healthy_answer_before_its_snapshot() {
             Some(PRIMARY),
             30.0,
             newly_due(newly),
-            (0, 1, would_fire),
+            (0, 1, would_fire, 600.0),
             31.0,
         );
         assert!(

@@ -24,6 +24,7 @@ CHILD = "another test starts it as a child"
 WINDOWS_VM = "ignored on Windows only: by hand on the Windows dev VM"
 KNOWN = {
     DAEMON: {
+        CHILD: ("config_io::live_table_tests::the_daemon_of_one_key_case",),
         "by hand: a golden, a timing or a comparison with captured data": (
             "dream::run::stall_tests::dump_the_golden_answers",
             "graph_insight::tests::graph_insight_bank_scale_timing",
@@ -37,6 +38,7 @@ KNOWN = {
     CLIENT: {
         CHILD: (
             "cli::expose::tailscale::tests::wedge_helper",
+            "cli::maintainer::setup::system::tests::timeout_output_fixture",
             "cli::migrate_flat::tests::planner_environment_child",
             "cli::migrate_flat::tests::planner_exit_child",
             "cli::update::clients::tests::client_helper_child",

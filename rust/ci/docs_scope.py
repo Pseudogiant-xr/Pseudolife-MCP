@@ -185,8 +185,7 @@ def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
     Each path must be one the documentation classifier accepts, or one ci.yml
     calls Rust-only that the Python suite itself does not rest on
     (`rust_docs_accepts`), with something under rust/. A diff either rule
-    covers alone is left to that rule. `ops/integrate.py` asks master's copy which
-    heads these are when it merges a batch built after a drop."""
+    covers alone is left to that rule."""
     if not regular or not any(path.startswith("rust/") for path in paths) or not all(map(rust_docs_accepts, paths)):
         return []
     if all(map(RUST_ONLY.match, paths)) or pull_request_docs(paths, regular):

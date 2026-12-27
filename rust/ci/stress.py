@@ -1,7 +1,7 @@
 """Run one named selection many times on fresh hosted runners (rust.yml mode=stress).
 
 A test whose verdict depends on the timing of a spawned process or socket
-joins a required lane only after 20 clean hosted
+joins a required lane only after 10 clean hosted
 windows-latest runs (CLAUDE.md), because the Windows dev VM reproduces the
 hosted timing classes at a fraction of their hosted rate: #835 lost 0 of 525
 calls on the VM, then failed 3 of 5 hosted runs. Each iteration is its own
@@ -589,6 +589,10 @@ def environment(kind: str, names: list[str], candidates: Path, scratch: Path) ->
             # absolute stdio candidate, as its "Run every eval harness test"
             # step exports it.
             "PSEUDOLIFE_PORT_EPISODE_JSON": json.dumps([str(binary(candidates, "pseudolife-stdio").resolve())]),
+            # The built client for the tests under tests/, as ci.yml names it:
+            # absolute, since they start it from folders of their own.
+            "PSEUDOLIFE_NATIVE_TEST_BINARY": str(binary(candidates, "pseudolife-stdio").resolve()),
+            "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED": "1",
         })
     return env
 

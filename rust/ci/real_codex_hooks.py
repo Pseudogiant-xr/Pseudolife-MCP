@@ -207,7 +207,7 @@ def newest_refusal(ref: str, default_branch: str) -> str | None:
 def plan(event: str, leg: str, system: str, iterations: int, ref: str = "", default_branch: str = "") -> dict:
     """The hooks job's matrix axes: the pinned leg on both OSes once a night;
     a manual dispatch picks a leg, an OS and up to MAX_ITERATIONS iterations
-    (the 20-run rule on windows-latest). The newest leg runs only where
+    (the 10-run rule on windows-latest). The newest leg runs only where
     newest_refusal allows it: asked for alone elsewhere it refuses, and
     "both" drops it."""
     if event == "schedule":

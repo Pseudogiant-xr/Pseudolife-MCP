@@ -142,7 +142,7 @@ async fn pass_over(
 ) -> i64 {
     let pulled = {
         let _ws = ready.write.lock().await;
-        crate::dream::service::pull(ready, &svc.config.dream, 50)
+        crate::dream::service::pull(ready, &svc.runtime_config().dream, 50)
             .await
             .unwrap()
     };

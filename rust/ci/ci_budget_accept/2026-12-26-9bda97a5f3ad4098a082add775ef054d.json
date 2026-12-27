@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "scope",
+  "before": "db84d7439c22e9df",
+  "fingerprint": "b64dbb4c7550bc35",
+  "reason": "Two more job names in the arguments of the nightly's reuse check; no step added."
+}

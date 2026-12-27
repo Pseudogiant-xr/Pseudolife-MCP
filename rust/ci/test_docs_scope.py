@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MASTER = "refs/heads/master"
 CI_JOBS = ("guards", "test", "test-lite-windows", "test-lite-macos",
            "test-windows-nightly", "frontend")
-RUST_JOBS = ("rust", "candidate", "candidate-harness", "fixtures", "daemon-image")
-RUST_CHECKS = ("Rust / ubuntu-latest", "Rust / windows-latest")
+RUST_JOBS = ("rust", "rust-lint", "candidate", "candidate-harness", "fixtures", "daemon-image")
+RUST_CHECKS = ("Rust / ubuntu-latest", "Rust / windows-latest",
+               "Rust lint / ubuntu-latest", "Rust lint / windows-latest")
 
 
 def workflow(name):
@@ -498,6 +499,9 @@ def test_docs_verdict_skips_both_static_required_parity_contexts(event):
 @pytest.mark.parametrize("checks, reuse", [
     ([], False),
     ([RUST_CHECKS[0]], False),
+    # One half of the Rust checks does not stand in for the other.
+    (list(RUST_CHECKS[:2]), False),
+    (list(RUST_CHECKS[2:]), False),
     (list(RUST_CHECKS), True),
 ])
 def test_rust_nightly_only_reuses_a_push_that_ran_rust(checks, reuse):
@@ -686,7 +690,7 @@ def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     "frontend/public/vendor/README.md", "frontend/dist/README.md", "frontend/src/app.ts", "Rust/first.rs",
     "docs/\u00e9t\u00e9.md", "rust/shim/src/\u00e9t\u00e9.rs", 'rust/shim/src/a"b.rs', "llms.txt.py",
     # What decides this shortcut never takes it: it judges itself on hosted CI.
-    "rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py",
+    "rust/ci/docs_scope.py", "rust/ci/parity_scope.py",
     # Under rust/, but the Python suite's lanes or fixtures rest on them.
     "rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/pr_precheck.py",
     "rust/ci/pr_precheck_run.py", "rust/ci/test_pr_precheck_run.py", "rust/ci/disposable_postgres.py",
@@ -983,7 +987,7 @@ def test_guards_runs_every_selected_document_test_once(monkeypatch):
     steps = {step.get("name"): step.get("run", "").split() for step in workflow("ci.yml")["jobs"]["guards"]["steps"]}
     others = {*steps["Tree-wide guards"], *steps["Live tests that read rust/ files"]}
     left_out = set(tests) - set(ran)
-    assert "tests/test_integrate_script.py" in left_out and "tests/test_llms_txt.py" in ran
+    assert "tests/test_claude_md_citations.py" in left_out and "tests/test_llms_txt.py" in ran
     # Left out only for the whole file, never for one of its tests alone.
     assert {test.split("::")[0] for test in left_out} <= others
     assert not {test.split("::")[0] for test in ran} & others

@@ -90,6 +90,15 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
     "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
     "config_io::live_tests::signal_retention_follows_a_live_patch",
+    # Issue #2550: a save beside a dream, a judge and a sweep tick, and the
+    # dream and deep dream settings at work without a restart.
+    "config_io::live_dream_tests::a_running_dream_finishes_as_it_started_and_the_next_one_uses_the_save",
+    "config_io::live_dream_tests::a_model_saved_while_a_tick_judges_is_the_one_its_dream_uses",
+    "config_io::live_dream_tests::dreaming_switched_off_while_a_tick_judges_starts_no_dream",
+    "config_io::live_dream_tests::a_save_while_a_tick_asks_whether_a_dream_is_due_counts_for_that_dream",
+    "config_io::live_dream_tests::the_dream_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_digest_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_deep_dream_settings_reach_the_next_run",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
@@ -193,6 +202,18 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
     "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # What the deep dream merges on its own, what it queues instead, and what
+    # its junk delete leaves alone.
+    "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",
+    "dream::judge::merge_queue_tests::names::a_pair_told_apart_is_never_merged_by_itself",
+    "dream::judge::merge_queue_tests::names::two_spellings_of_one_name_merge_and_their_links_join",
+    "dream::judge::merge_queue_tests::names::an_entity_just_merged_into_is_not_deleted_as_junk",
+    "dream::judge::merge_queue_tests::names::a_name_a_third_entity_answers_to_is_queued",
+    "dream::judge::merge_queue_tests::names::a_junk_delete_counts_links_and_facts_again",
+    "dream::judge::merge_queue_tests::names::a_name_told_apart_holds_the_spellings_that_share_no_words",
+    "dream::judge::merge_queue_tests::names::many_names_with_the_same_words_are_queued_over_several_passes",
+    "dream::judge::merge_queue_tests::names::the_orphan_sweep_leaves_an_entity_whose_pairs_wait",
+    "dream::judge::merge_queue_tests::names::the_junk_judge_leaves_an_entity_with_an_alias",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
@@ -212,6 +233,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
     "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",
     "dream::judge::merge_queue_tests::votes::recorded_votes_apply_once_the_tiebreak_is_automatic",
+    "dream::judge::merge_queue_tests::votes::a_same_words_pair_is_never_accepted_by_the_judge",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
     # Issue #2506: a change to one episode writes the rows PostgreSQL is not

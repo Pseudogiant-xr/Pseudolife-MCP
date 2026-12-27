@@ -355,6 +355,17 @@ async fn unlink(tx: &Client, id: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether an entity has an alias.
+pub(crate) async fn has_alias(client: &Client, id: i64) -> anyhow::Result<bool> {
+    Ok(client
+        .query_opt(
+            "SELECT 1 FROM entity_aliases WHERE entity_id = $1 LIMIT 1",
+            &[&id],
+        )
+        .await?
+        .is_some())
+}
+
 pub(crate) async fn delete_entity_body(client: &Client, id: i64) -> anyhow::Result<bool> {
     let tx = client;
     unlink(tx, id).await?;

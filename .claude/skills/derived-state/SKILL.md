@@ -11,8 +11,8 @@ store, search) punishes the wrong maintenance policy. Before adding or
 changing one:
 
 1. **Enumerate every mutation path first**, grepping for the state, not the
-   API: `hydrate_cms` / `load()` / legacy migration append to `band.entries`
-   without `store()`.
+   API: loading a bank, an import, a forget and a restore change the entries
+   without a store call.
 2. **State the real read/write interleave and check the maintenance policy
    keeps the win under it.** The daemon alternates store and search, so
    extend in place for additions and rebuild only on removals or
@@ -22,6 +22,5 @@ changing one:
    order; `bands=` filtering on the holding band, not the stale
    `entry.bank`; live reads of supersession flags) and preserve each, or
    change it consciously and say so in the commit.
-4. **Get an independent review before commit** (`/code-review` medium or a
-   reviewer subagent), as `CLAUDE.md` "Review discipline" requires for perf,
-   cache and index changes.
+4. **Give steps 1 to 3 to the pull request's reviewers** (`CLAUDE.md`
+   "Review discipline"), who check the enumeration against the code.
