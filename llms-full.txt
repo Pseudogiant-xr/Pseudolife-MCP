@@ -4925,10 +4925,11 @@ endpoint wiring keeps its owner. Without a provider key it needs no restart
 either.
 
 The optional `llm` driver of `memory_recall` (Recall group, off by default)
-does not follow the settings source: a `PSEUDOLIFE_DREAM_*` variable that is
-set always wins there. If you use it and move the extractor to another provider
-from the Console, change or remove the variables too, which takes effect when
-the container is recreated.
+asks the dreams' primary extractor, with the same address, model and key, the
+Dreamer card's model included. It never asks the fallback. While the primary
+does not answer, and always in extractor mode `fallback`, `memory_recall`
+returns only what its first search finds, with `low_confidence: true` and no
+entities or connections. The default driver, `mechanical`, needs no model.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
