@@ -357,8 +357,8 @@ marks all settings of the three groups and the Dreamer card "restart required"
 and a change there waits for a restart. If the new address has another key, or
 none, change the key first, then recreate the container (the command is under
 *Via env* below): one that is only started again keeps the key it was created
-with. Where a stack manager holds the key, change it there and redeploy the
-stack.
+with. Where a stack manager runs the daemon, redeploy the stack there instead,
+and change the key there first if the new address needs it.
 
 The *model alone* needs no source flip: the **Dreamer** card at the top of the
 same view writes a model-only override
@@ -367,17 +367,24 @@ endpoint wiring keeps its owner. Without a provider key it needs no restart
 either.
 
 The optional `llm` driver of `memory_recall` (Recall group, off by default)
-does not follow the settings source: a `PSEUDOLIFE_DREAM_*` variable that is
-set always wins there. If you use it and move the extractor to another provider
-from the Console, change or remove the variables too, which takes effect when
-the container is recreated.
+asks the dreams' primary extractor, with the same address, model and key, the
+Dreamer card's model included. It never asks the fallback. While the primary
+does not answer, and always in extractor mode `fallback`, `memory_recall`
+returns only what its first search finds, with `low_confidence: true` and no
+entities or connections. The default driver, `mechanical`, needs no model.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
 (`pseudolife-mcp update --reinstall --daemon-only --tag <the running version>`
 on a release install; a checkout deploy reruns `ops/update.sh` or
-`ops/update.ps1`). A variable that the shell you run this in exports wins over
-the same one in `ops/.env`, an API key included, so unset it there first:
+`ops/update.ps1`). An API key set in `ops/.env` is the one the daemon gets,
+even if the shell you run this in exports another. An address exported with that
+other key then goes unused too. Without one in the file, the address in the
+Compose files (the bundled extractor, unless you changed them; none for the
+fallback) or else in the daemon's settings counts, so put the address that your
+key belongs to in the file as well. Any other exported variable can still win
+over the file, and with a plain `docker compose` every one does, keys included:
+unset them in that shell first.
 
 ```dotenv
 # ops/.env — point dream consolidation at a local model server.

@@ -114,25 +114,17 @@ fn serve_refuses_and_names_the_docker_daemon() {
 }
 
 #[test]
-fn serve_still_reaches_the_maintainer_testing_candidate_by_its_opt_in() {
-    // The near miss: the harness's opt-in admits the bounded candidate, which
-    // then refuses an unparsable port before it binds anything.
-    let home = Home::new("serve-candidate");
-    let output = home
-        .command(&["serve"])
-        .env(retired::SENT_CANDIDATE_ENV, "1")
-        .env("PSEUDOLIFE_MCP_PORT", "not-a-port")
-        .output()
-        .unwrap();
+fn serve_refuses_with_the_former_test_servers_variable_set() {
+    // The variable once started a test-only HTTP server. The unusable port
+    // keeps a regression from listening.
+    let home = Home::new("serve-variable");
+    let mut command = home.command(&["serve"]);
+    command
+        .env("PSEUDOLIFE_STDIO_SENT_CANDIDATE", "1")
+        .env("PSEUDOLIFE_MCP_PORT", "not-a-port");
+    let output = bounded(command, std::time::Duration::from_secs(20));
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(output.stderr, line("pseudolife-stdio serve: invalid port"));
-    // Any other value is no opt-in.
-    let output = home
-        .command(&["serve"])
-        .env(retired::SENT_CANDIDATE_ENV, "true")
-        .env("PSEUDOLIFE_MCP_PORT", "not-a-port")
-        .output()
-        .unwrap();
+    assert!(output.stdout.is_empty());
     assert_eq!(output.stderr, line(&retired::serve_message()));
 }
 

@@ -4983,6 +4983,28 @@ def test_merge_refuses_any_conclusion_but_success_skipped_or_neutral(world, caps
     assert _merge_calls(world) == []
 
 
+@pytest.mark.parametrize("cancelled", [("1",), ("2",), ("1", "2"), ()])
+def test_a_skipped_windows_gate_hides_no_cancelled_half_from_merge(world, capsys, cancelled):
+    # In a run somebody cancels as a whole, ci.yml's gate `test-lite-windows`
+    # is skipped, not red (`test` alone reports there). With `test` rerun and
+    # green, only the halves' own checks still say that the tests did not run.
+    halves = [_run(f"test-lite-windows half {n}", "CANCELLED" if n in cancelled else "SUCCESS") for n in "12"]
+    _, batch = _opened(world, capsys)
+    batch["statusCheckRollup"] = [
+        *_green(_run("test half 1"), _run("test half 2"), *halves, _run("test-lite-windows", "SKIPPED")),
+        _run("test", "FAILURE", started="2026-10-21T09:00:00Z")]
+
+    code = integrate.main(["merge"])
+
+    if not cancelled:                      # the near miss: nothing cancelled, nothing refused
+        assert code == 0, capsys.readouterr()
+        return
+    err = capsys.readouterr().err
+    assert code == 2 and _merge_calls(world) == []
+    for n in cancelled:
+        assert f"test-lite-windows half {n} (CANCELLED)" in err
+
+
 def test_merge_refuses_a_red_check_and_names_it(world, capsys):
     _, batch = _opened(world, capsys)
     batch["statusCheckRollup"] = [

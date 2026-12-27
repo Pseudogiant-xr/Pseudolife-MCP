@@ -448,12 +448,14 @@ def test_both_scope_jobs_ask_on_a_master_push_only(name, scope_id):
 PASSED = "fromJSON(needs.scope.outputs.batch_passed || '[]')"
 # test-lite-linux left with the lite tier (the Python freeze, 14 November 2026),
 # lock-resolve with the Python daemon image (30 November 2026).
-CI_LANES = ("test", "test-lite-windows", "test-lite-macos", "frontend")
+# The halves of a suite ask for its gate, which passes only when both did.
+CI_LANES = {"test-half": "test", "test-lite-windows-half": "test-lite-windows",
+            "test-lite-macos": "test-lite-macos", "frontend": "frontend"}
 
 
-@pytest.mark.parametrize("lane", CI_LANES)
-def test_each_ci_lane_skips_only_on_its_own_batch_pass(lane):
-    job = load("ci.yml")["jobs"][lane]
+@pytest.mark.parametrize("job, lane", CI_LANES.items())
+def test_each_ci_lane_skips_only_on_its_own_batch_pass(job, lane):
+    job = load("ci.yml")["jobs"][job]
     assert job["needs"] == "scope"
     condition = job["if"]
     # Exact element match on the lane's own job name, so test never matches

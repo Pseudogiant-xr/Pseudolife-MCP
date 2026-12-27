@@ -52,8 +52,9 @@ def test_a_full_rust_run_is_what_a_batch_starts():
     assert pull_request_reachable(load("codeql.yml")) == ["analyze"]
     # test-lite-linux left with the lite tier (the Python freeze, 14 November 2026).
     # lock-resolve left with the Python daemon image (30 November 2026).
-    assert pull_request_reachable(load("ci.yml")) == ["scope", "guards", "test",
-                                                      "test-lite-windows", "test-lite-macos", "frontend"]
+    assert pull_request_reachable(load("ci.yml")) == ["scope", "guards", "test-half", "test",
+                                                      "test-lite-windows-half", "test-lite-windows",
+                                                      "test-lite-macos", "frontend"]
 
 
 def rust():
@@ -121,7 +122,7 @@ def test_an_estimate_counts_until_it_is_measured():
                                                    "Extra / ubuntu-latest", "Extra / windows-latest"])
 
 
-@pytest.mark.parametrize("limit, words", [("jobs", "job count 31 is over its limit"),
+@pytest.mark.parametrize("limit, words", [("jobs", "job count 33 is over its limit"),
                                           ("runner_minutes", "runner-minutes per full run, over the limit"),
                                           ("longest_job_minutes", "limit for one job"),
                                           ("critical_path_minutes", "slowest chain of needs")])

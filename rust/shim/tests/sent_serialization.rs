@@ -1,5 +1,5 @@
 //! Five production-codec cases plus four test-only producer cases.
-//! Fixture adapters do not imply sent SQL reachability; corpus bytes stay unchanged.
+//! `board-audit` builds none of the fixture kinds; corpus bytes stay unchanged.
 use pseudolife_stdio::sent_json::{Json, encode};
 use serde_json::Value;
 

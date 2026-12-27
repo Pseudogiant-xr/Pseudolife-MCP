@@ -8,6 +8,7 @@ mod full_handoff;
 mod options;
 mod ownership;
 pub(crate) mod postgres;
+pub(crate) mod provider_env;
 pub(crate) mod release;
 pub(crate) mod seams;
 #[cfg(unix)]

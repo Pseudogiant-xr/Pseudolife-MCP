@@ -2,6 +2,35 @@
 # Keep the full Linux suite and its exit status while recording runner evidence.
 set -euo pipefail
 
+# CI runs the suite in two halves side by side (ci.yml's `test-half`):
+# `--half 1` runs the files below, `--half 2` every other test file, so a new
+# file needs no entry and none can fall between the halves. Without --half,
+# the whole suite. The list balances the time. With --dist loadfile a file
+# stays on one worker, so the longest, test_integrate_script.py, goes first.
+# In batch run 52039488839 (27 December 2026) half 1 held 18 of the suite's
+# 42 minutes of tests, 7 of them in that file.
+half_1=(
+    tests/test_integrate_script.py
+    tests/test_installer_native_client_ps.py
+    tests/test_installer_client_only_ps_native.py
+    tests/test_installer_extractor_modes_ps_native.py
+    tests/test_wsl_suite_launcher.py
+    tests/test_installer_bank_question_native.py
+)
+selection=()
+# How long pytest may take (measurements at the timeout below): the whole
+# suite, or one half.
+bound=50m
+if [[ "${1:-}" == --half ]]; then
+    bound=24m
+    case "${2:-}" in
+        1) selection=("${half_1[@]}") ;;
+        2) selection=("${half_1[@]/#/--ignore=}") ;;
+        *) echo "ci_tests: --half takes 1 or 2, not '${2:-}'" >&2; exit 2 ;;
+    esac
+    shift 2
+fi
+
 mkdir -p ci-results
 python - <<'PY' > ci-results/runtime.json
 import importlib.metadata
@@ -55,10 +84,15 @@ trap cleanup EXIT
 # worker, so each one prints all its thread stacks as it dies, including a
 # hang outside any single test. The run uses 2 xdist workers on a 4-CPU
 # ubuntu-latest runner, and its time depends on the
-# CPU the runner draws. 50 min (issue #1408): the suite took 29:34 to 30:35
-# on 2026-11-24/25 (jobs 138165166960, 139459508063, 139591914723), so 50
-# leaves more than 40%. Setup and the kill grace must still fit inside the
-# job's 65 (tests/test_hang_diagnostics.py).
+# CPU the runner draws. 50 min for the whole suite (issue #1408), which CI no
+# longer runs in one piece: it took 29:34 to 30:35 on 2026-11-24/25 (jobs
+# 138165166960, 139459508063, 139591914723), so 50 leaves more than 40%.
+# 24 min for a half: the halves' first four hosted runs took 10.1 to 15.3
+# min, and test_integrate_script.py alone took 15.6 in the slowest of seven
+# batch runs of 24 to 26 December 2026 (run 51813211767; #2696 has since
+# shortened it), so 24 leaves more than 40%. Setup
+# and the kill grace must still fit inside the job's 30
+# (tests/test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment
 # a test fails, so a run killed before its summary still names it, and
 # appends each test phase's seconds to ci-results/test-times.tsv, so a
@@ -80,9 +114,10 @@ export PSEUDOLIFE_CI_TEST_TIMES="$PWD/ci-results/test-times.tsv"
 
 set +e
 /usr/bin/time -v -o ci-results/process.txt \
-    timeout --signal=ABRT --kill-after=60s 50m \
+    timeout --signal=ABRT --kill-after=60s "$bound" \
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2 --dist loadfile -ra \
-    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "$@"
+    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml \
+    ${selection[@]+"${selection[@]}"} "$@"
 test_status=$?
 if (( ${#profile[@]} )) && [[ -f ci-results/profile/manifest.json ]]; then
     python evals/suite_profile_summary.py --profile-dir ci-results/profile \

@@ -2798,8 +2798,7 @@ pub fn primary_extra_body(cfg: &DreamConfig) -> Option<Map<String, Value>> {
 }
 
 /// The key a dream's extract calls and health checks send the primary. An
-/// empty value is no key. (`memory_recall`'s `llm` driver chooses its own
-/// endpoint and key: `recall::llm_endpoint`.)
+/// empty value is no key.
 ///
 /// No key for a primary without a URL and a model: its settings are not
 /// complete, so no dream runs there. The rule sits here because a dream's
@@ -2824,6 +2823,21 @@ fn check_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Op
         return None;
     }
     primary_key_with(cfg, env)
+}
+
+/// The address, model and key a dream's calls to the primary use, for a
+/// caller outside the dream that asks the same provider (`memory_recall`'s
+/// `llm` driver). None while no dream goes there: the settings are not
+/// complete, or the mode is `fallback`.
+pub(crate) fn dream_primary_with(
+    cfg: &DreamConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<(String, String, Option<String>)> {
+    let r = resolve_endpoints_with(cfg, env);
+    if r.mode == "fallback" || !r.has_primary() {
+        return None;
+    }
+    Some((r.primary_url?, r.primary_model?, primary_key_with(cfg, env)))
 }
 
 /// `build_extractor` (`memory/dream.py:2366-2395`) over a given environment.

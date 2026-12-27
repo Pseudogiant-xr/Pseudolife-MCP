@@ -61,11 +61,7 @@ fn main() -> ExitCode {
     }
     if arguments.first().and_then(|mode| mode.to_str()) == Some("serve") {
         // `serve` is not the daemon (that is `pseudolife-daemon`, in the
-        // Docker tier). Only the harnesses' opt-in reaches the bounded
-        // maintainer-testing candidate.
-        if pseudolife_stdio::cli::retired::sent_candidate_requested() {
-            return run_sent();
-        }
+        // Docker tier).
         pseudolife_stdio::stderrln!("{}", pseudolife_stdio::cli::retired::serve_message());
         return ExitCode::from(1);
     }
@@ -94,11 +90,6 @@ async fn run_episode(mode: Option<&str>) -> Option<ExitCode> {
 #[tokio::main(flavor = "current_thread")]
 async fn run_lease(arguments: &[String]) -> i32 {
     pseudolife_stdio::cli::lease::main(arguments).await
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn run_sent() -> ExitCode {
-    pseudolife_stdio::sent_serve::run().await
 }
 
 #[tokio::main(flavor = "current_thread")]

@@ -5,9 +5,11 @@
       "frontend": "bd4d8278fea3653d",
       "guards": "36363c3cba4b3bbe",
       "scope": "1838726fac699c97",
-      "test": "6d3685c5e2e74096",
+      "test": "983ec2658f29104f",
+      "test-half": "c9b15344399d6bb4",
       "test-lite-macos": "a28ca8788265c37e",
-      "test-lite-windows": "99f1e9287cd4b6f2"
+      "test-lite-windows": "bfab31f2e38423c8",
+      "test-lite-windows-half": "3d2ddc49d23656ba"
     },
     "codeql.yml": {
       "analyze": "d5d95baaa8592f21"
@@ -18,7 +20,7 @@
       "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
       "parity": "77ac9635aac97872",
-      "parity-checks": "c2ef3b12874731f4",
+      "parity-checks": "348e3f9c3e45370e",
       "parity-pool": "01797f659d40450f",
       "parity-windows": "0f04fb3cd7dc81e1",
       "rust": "c4842110ba1dad5e",

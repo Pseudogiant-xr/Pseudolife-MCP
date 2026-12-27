@@ -794,14 +794,16 @@ const KEY_CASES: &[KeyCase] = &[
                extractor_model: m, fallback_base_url: 'A', fallback_model: f}}}",
         patch: r#"{"memory.dream.extractor_base_url": "B"}"#,
     },
-    // In mode `fallback` no dream, judge or check goes to the primary.
     KeyCase {
-        name: "memory_recall alone",
-        env: &[("PSEUDOLIFE_DREAM_API_KEY", OF_A)],
-        yaml: "{memory: {dream: {extractor_source: config, extractor_mode: fallback, \
-               extractor_base_url: 'A', extractor_model: m, fallback_base_url: 'A', \
-               fallback_model: f}}}",
-        patch: r#"{"memory.dream.extractor_base_url": "B"}"#,
+        name: "primary, the source switched back",
+        env: &[
+            ("PSEUDOLIFE_DREAM_API_KEY", OF_A),
+            ("PSEUDOLIFE_DREAM_BASE_URL", "B"),
+            ("PSEUDOLIFE_DREAM_MODEL", "n"),
+        ],
+        yaml: "{memory: {dream: {extractor_source: config, extractor_base_url: 'A', \
+               extractor_model: m}}}",
+        patch: r#"{"memory.dream.extractor_source": "env"}"#,
     },
     KeyCase {
         name: "fallback",
@@ -873,7 +875,7 @@ async fn the_daemon_of_one_key_case() {
         {
             judge.compat.post_reply_bytes("{}".into()).await;
         }
-        crate::recall::ask_llm(&config.dream).await;
+        crate::recall::ask_llm(&config.dream, &extractor::process_env).await;
     }
 }
 
@@ -897,7 +899,14 @@ fn a_key_goes_only_to_the_address_it_was_set_for() {
             child.env_remove(name);
         }
         for (name, value) in case.env {
-            child.env(name, if *value == "A" { a.as_str() } else { value });
+            child.env(
+                name,
+                match *value {
+                    "A" => a.as_str(),
+                    "B" => b.as_str(),
+                    value => value,
+                },
+            );
         }
         child.envs([("PL_KEY_A", &a), ("PL_KEY_B", &b)]);
         let out = child.env("PL_KEY_CASE", n.to_string()).output().unwrap();

@@ -25,7 +25,6 @@ mod fault;
 #[path = "../../shared/float_repr_cases.rs"]
 mod float_repr_cases;
 pub mod lifecycle;
-pub mod maintainer_sent;
 mod owned_transport;
 pub mod pg;
 pub mod private_path;
@@ -35,8 +34,6 @@ mod recovery;
 pub mod runtime;
 mod sent_config;
 pub mod sent_json;
-mod sent_jsonb;
-pub mod sent_serve;
 pub mod setup;
 mod subscriptions;
 mod upstream;
