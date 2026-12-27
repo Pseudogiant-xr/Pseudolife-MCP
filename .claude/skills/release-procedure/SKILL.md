@@ -1,6 +1,6 @@
 ---
 name: release-procedure
-description: Use when cutting a release or publishing anything to a public surface — GitHub release, the GHCR container images, or the Claude Code plugin marketplace (PyPI and the MCP registry are frozen at 0.27.0, the last wheel). Covers the docs currency pass, the five-file version cut, the release workflow and its one approval, and verification.
+description: Use when cutting a release or publishing anything to a public surface — GitHub release, the GHCR container images, or the Claude Code plugin marketplace (PyPI and the MCP registry are frozen at 0.27.0, the last wheel). Covers the docs currency pass, the six-file version cut, the release workflow and its one approval, and verification.
 ---
 
 # Release / publish procedure (three live public surfaces)
@@ -268,8 +268,7 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
 6. **Deploy, then run the client step once.** `pseudolife-mcp update
    --clients-only` starts the updater of the runtime it was launched from,
    which is the *previous* release's. From the first release that carries
-   the client hand-off (`CLIENT_HANDOFF` in
-   `pseudolife_memory/update_cli.py`) onwards, that updater installs the new
+   the client hand-off onwards, that updater installs the new
    runtime and then hands the plugin, Codex and tunnel steps to it, so one
    run applies this release's client-step changes; its output says "the
    client steps after the shim continue in runtime …". When the release

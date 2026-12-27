@@ -948,7 +948,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    signature gets one rerun on the current merge ref, naming the test and
    its flake issue (open one if none exists) on the batch pull request; a
    second or deterministic Windows-only failure goes to the Windows dev VM
-   (CLAUDE.md "Dev machines"); otherwise drop the attributed member with a
+   ([dev-machines.md](dev-machines.md), "Rules for using them"); otherwise drop the attributed member with a
    comment, close the batch and build again. If no member can be attributed, bisect by building
    smaller batches. When the dropped member shares nothing with the rest,
    the batch built again can take the fast path ("After a drop", below).

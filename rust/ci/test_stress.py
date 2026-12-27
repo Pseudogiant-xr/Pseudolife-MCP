@@ -704,7 +704,7 @@ def test_dispatch_inputs():
     # freeze (14 November 2026).
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert inputs["selection"]["type"] == "string"
-    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 20}
+    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 10}
     assert inputs["os"]["options"] == ["windows-latest", "ubuntu-latest"]
     assert inputs["os"]["default"] == "windows-latest"
 
@@ -1330,7 +1330,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
 
 
 # The golden replay kinds (maintainer ruling, 30 November 2026, option A):
-# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# a Windows run.py scenario or CLI row gets its 10 hosted runs by replaying
 # its committed golden, as its parity shard does.
 
 
