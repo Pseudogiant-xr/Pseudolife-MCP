@@ -1326,9 +1326,9 @@ jobs:
         # Without the updater transaction tests, which run in steps of their
         # own ("CLI updater transaction harness part 1" and "part 2"): 2.9
         # minutes on hosted Windows and 1.9 on Linux (medians of 34 batches,
-        # 14 to 27 December 2026, their file's time subtracted), and self-hosted
-        # Windows takes about twice hosted's time. The whole step's limit was
-        # 22 with them, and 35 on self-hosted Windows.
+        # 14 to 27 December 2026, their file's time subtracted). Self-hosted
+        # Windows takes about twice hosted's time for the updater tests. The
+        # step's limit was 22 with them, and 35 on self-hosted Windows.
         timeout-minutes: 10
         shell: pwsh
         run: |
@@ -1654,8 +1654,9 @@ jobs:
       # rust/cli_harness/update_transactions_support.py). On hosted Windows
       # each file has a job of its own, updater-1 and updater-2, because the
       # tests took 8.9 of cli's 18.2 minutes and 8.9 of cli-store's 13.5
-      # there, and Windows cli was the last check of nearly every batch
-      # (medians of 34 batches, 14 to 27 December 2026). On hosted Linux, and
+      # there (medians of 34 batches, 14 to 27 December 2026), and since the
+      # Python suite runs in halves (#2708) a batch waits for Windows cli
+      # longer than for any other job but the Mac's. On hosted Linux, and
       # on both systems of the self-hosted lane, part 1 runs in cli and part 2
       # in cli-store. test_workflow.py holds that each part runs exactly once
       # per system and lane.

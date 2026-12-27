@@ -113,8 +113,8 @@ SHARDS = [
 ]
 
 # The hosted matrix's systems, and the pairs it always leaves out: the updater
-# jobs on Linux, where cli and cli-store run their tests. Linux was never what
-# a batch waited for, and each job more takes one of the account's 20 slots.
+# jobs on Linux, where cli and cli-store run their tests in about 4 minutes
+# each: two more jobs would take two of the account's 20 slots for less.
 SYSTEMS = ("ubuntu-latest", "windows-latest")
 LINUX = "ubuntu-latest"
 STATIC_EXCLUDE: tuple[dict, ...] = ({"os": LINUX, "suite": "updater-1"},
