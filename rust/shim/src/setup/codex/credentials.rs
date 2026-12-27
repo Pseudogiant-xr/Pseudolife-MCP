@@ -19,24 +19,28 @@ pub fn effective_value(server: &Map<String, Value>, key: &str) -> Option<String>
     None
 }
 
+/// Whether the registration takes its address from the shell. Codex gives its
+/// server the entry's variables and those that `env_vars` forwards
+/// (`"NAME"` or `{ name = "NAME" }`), so an entry without an address that does
+/// not forward one is for the default address.
+pub(crate) fn forwards_address(server: &Map<String, Value>) -> bool {
+    let forwards = |item: &Value| item.get("name").unwrap_or(item) == URL_KEY;
+    server
+        .get("env_vars")
+        .and_then(Value::as_array)
+        .is_some_and(|vars| vars.iter().any(forwards))
+}
+
 pub fn daemon_url(server: &Map<String, Value>) -> Result<String, SetupError> {
+    let forwarded = forwards_address(server);
     let url = effective_value(server, URL_KEY).or_else(|| {
-        if server.is_empty() {
+        if server.is_empty() || forwarded {
             std::env::var(URL_KEY).ok()
         } else {
             None
         }
     });
-    // Codex gives its server the entry's variables and those that `env_vars`
-    // forwards. Only an entry that does not forward the address is for the
-    // default one.
-    let forwards = |item: &Value| item.get("name").unwrap_or(item) == URL_KEY;
-    if url.is_none()
-        && server
-            .get("env_vars")
-            .and_then(Value::as_array)
-            .is_some_and(|vars| vars.iter().any(forwards))
-    {
+    if url.is_none() && forwarded {
         return Err(SetupError::detail(format!(
             "Codex's entry takes {URL_KEY} from the shell it is started in, and none was found here; write the address into that entry's env, then retry. No connection settings were changed."
         )));

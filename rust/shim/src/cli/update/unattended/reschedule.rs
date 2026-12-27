@@ -265,9 +265,8 @@ fn installed_kind_on(
             schedule_windows(&expected(url)?, own.as_deref())
         });
         found.token_file = own.or_else(|| {
-            (!client)
-                .then(|| user_environment("PSEUDOLIFE_MCP_TOKEN_FILE"))
-                .flatten()
+            let url = found.url.as_deref().filter(|_| !client)?;
+            inherited_token_file(url, &user_environment)
         });
         Ok(Some(found))
     } else if host.linux {

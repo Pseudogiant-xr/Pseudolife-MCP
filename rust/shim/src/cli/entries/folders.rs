@@ -270,8 +270,8 @@ impl<B: Bank> Folders<'_, B> {
             Setting::Other => {
                 return left("the address in its entry is not text, so nothing was changed");
             }
-            // It comes from outside, from a shell for example that this run
-            // does not see: nobody is asked with the token, and it stays.
+            // It can come from outside, from a shell for example that this
+            // run does not see: nobody is asked with the token, and it stays.
             Setting::Unset => return Outcome::Quiet,
         };
         let Ok(address) = Address::parse(&url) else {

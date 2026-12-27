@@ -944,7 +944,11 @@ fn an_entry_without_an_address_is_left_alone() {
         let report = home.run(&banks, own(), &places);
         assert!(report.is_empty(), "{token}: {report:?}");
         assert_eq!(read(&places), before, "{token}");
-        for more in ["", "env_vars = [\"PSEUDOLIFE_MCP_DAEMON_URL\"]\n"] {
+        // Codex says which of the shell's variables its server gets.
+        for more in [
+            "env_vars = [\"PSEUDOLIFE_MCP_DAEMON_URL\"]\n",
+            "env_vars = [{ name = \"PSEUDOLIFE_MCP_DAEMON_URL\" }]\n",
+        ] {
             let folder = home.0.join(".codex");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("config.toml"), codex(&file, more)).unwrap();
@@ -955,6 +959,14 @@ fn an_entry_without_an_address_is_left_alone() {
             assert_eq!(now, codex(&file, more), "{token}");
         }
         assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
+        // Without that the address is known, and its login is asked about.
+        let folder = home.0.join(".codex");
+        std::fs::write(folder.join("config.toml"), codex(&file, "")).unwrap();
+        let mut unclear = Banks::default().with(OWN, Some(PRINT), &[(token, None)]);
+        unclear.unclear = true;
+        let report = home.run(&unclear, own(), &[Place::CodexRegistration(folder)]);
+        assert_eq!(report.later.len(), 1, "{token}: {report:?}");
+        assert_eq!(unclear.saw(OWN), [token]);
     }
 }
 

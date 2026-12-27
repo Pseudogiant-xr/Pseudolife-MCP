@@ -936,10 +936,13 @@ async fn isolated_entry_without_an_address_fixture() {
     std::fs::write(home.join("config.toml"), "# fixture\n").unwrap();
     let token = home.parent().unwrap().join("credential");
     pseudolife_stdio::board::state::atomic_create(&token, b"fixture-token").unwrap();
+    // What the shell names, which counts only where the entry forwards it.
+    let named = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL").ok();
+    let default = Some("http://127.0.0.1:8765".to_owned());
     for (forwarded, known) in [
-        (json!(["PSEUDOLIFE_MCP_DAEMON_URL"]), false),
-        (json!([{"name": "PSEUDOLIFE_MCP_DAEMON_URL"}]), false),
-        (json!(["PSEUDOLIFE_WRITER_ID"]), true),
+        (json!(["PSEUDOLIFE_MCP_DAEMON_URL"]), &named),
+        (json!([{"name": "PSEUDOLIFE_MCP_DAEMON_URL"}]), &named),
+        (json!(["PSEUDOLIFE_WRITER_ID"]), &default),
     ] {
         let mut client = Fake::new(&home);
         for root in ["/config", "/layers/0/config"] {
@@ -956,8 +959,8 @@ async fn isolated_entry_without_an_address_fixture() {
             None,
         )
         .await;
-        if known {
-            assert_eq!(result.unwrap()["daemon_url"], "http://127.0.0.1:8765");
+        if let Some(url) = known {
+            assert_eq!(result.unwrap()["daemon_url"], json!(url), "{forwarded}");
             continue;
         }
         let error = result.unwrap_err().to_string();
@@ -974,7 +977,9 @@ async fn isolated_entry_without_an_address_fixture() {
 
 #[tokio::test]
 async fn an_address_that_codex_forwards_is_not_guessed() {
-    isolated_fixture("isolated_entry_without_an_address_fixture", "address").await;
+    for mode in ["address-missing", "address-set"] {
+        isolated_fixture("isolated_entry_without_an_address_fixture", mode).await;
+    }
 }
 
 async fn isolated_fixture(name: &str, mode: &str) {
@@ -1001,6 +1006,9 @@ async fn isolated_fixture(name: &str, mode: &str) {
             "PSEUDOLIFE_MCP_NO_SPAWN",
             if mode.ends_with("true") { "yes" } else { "0" },
         );
+    }
+    if mode == "address-set" {
+        command.env("PSEUDOLIFE_MCP_DAEMON_URL", "https://bank.example.com");
     }
     for key in ["SYSTEMROOT", "WINDIR"] {
         if let Some(value) = std::env::var_os(key) {

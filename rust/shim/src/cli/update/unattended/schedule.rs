@@ -267,12 +267,21 @@ fn token_for_another(
     (named != wanted).then(|| named.to_string())
 }
 
+/// The User-scope environment's token file, when it is the login for `url` of
+/// a task that names none itself. Another bank's stays where it is.
+fn inherited_token_file(url: &str, user: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let file = user("PSEUDOLIFE_MCP_TOKEN_FILE").filter(|file| !file.is_empty())?;
+    token_for_another(url, &|_| None, user)
+        .is_none()
+        .then_some(file)
+}
+
 /// The token file the daemon's scheduled run at `url` gets. A token without a
 /// file is stored for that address. `None` without either.
 fn scheduled_token(url: &str) -> Result<Option<String>> {
     let (file, token) = token_source();
-    if file.is_some() {
-        return Ok(file);
+    if let Some(file) = file {
+        return full_path(&file).map(Some);
     }
     let Some(token) = token else {
         return Ok(None);
@@ -298,6 +307,19 @@ fn scheduled_token(url: &str) -> Result<Option<String>> {
         .into_string()
         .map(Some)
         .map_err(|_| UpdateError::usage("the token file path must be UTF-8"))
+}
+
+/// The token file as the scheduled run finds it, which starts in a folder of
+/// the scheduler's and not in this shell's.
+fn full_path(file: &str) -> Result<String> {
+    crate::credentials::absolute_expanded(Path::new(file))
+        .ok()
+        .and_then(|file| file.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            UpdateError::usage(
+                "the full path of the token file cannot be told; nothing was installed",
+            )
+        })
 }
 
 /// The unit's `Environment=` lines, for a run that uses `token_file`.
@@ -1163,7 +1185,40 @@ Connection: close
             let found = token_for_another(url, &|name| read(shell, name), &|name| read(user, name));
             assert_eq!(found.as_deref(), *wanted, "{url} {shell:?} {user:?}");
         }
+        // A task without a token file of its own runs with the User-scope
+        // one, which is its login only under the same rule.
+        let inherited: &[(&str, Environment, Option<&str>)] = &[
+            (THERE, &[(URL_KEY, THERE), (FILE_KEY, "/x")], Some("/x")),
+            (HERE, &[(URL_KEY, THERE), (FILE_KEY, "/x")], None),
+            (HERE, &[(FILE_KEY, "/x")], Some("/x")),
+            (THERE, &[(FILE_KEY, "/x")], None),
+            (THERE, &[(URL_KEY, HERE), (FILE_KEY, named)], Some(named)),
+            (HERE, &[(URL_KEY, HERE), (TOKEN_KEY, "t")], None),
+            (HERE, &[(FILE_KEY, "")], None),
+        ];
+        for (url, user, wanted) in inherited {
+            let read = |name: &str| {
+                let found = user.iter().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let found = inherited_token_file(url, &read);
+            assert_eq!(found.as_deref(), *wanted, "{url} {user:?}");
+        }
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_schedule_gets_the_full_path_of_its_token_file() {
+        let here = std::env::current_dir().unwrap();
+        for file in ["own.token", "keys/own.token"] {
+            assert_eq!(Path::new(&full_path(file).unwrap()), here.join(file));
+        }
+        let full = here.join("own.token");
+        assert_eq!(
+            full_path(full.to_str().unwrap()).unwrap(),
+            full.to_str().unwrap()
+        );
+        assert!(!full_path("~/own.token").unwrap().contains('~'));
     }
 
     #[test]

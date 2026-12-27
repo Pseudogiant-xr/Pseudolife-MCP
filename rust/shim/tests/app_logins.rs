@@ -981,20 +981,26 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
     if cfg!(target_os = "linux") {
         home.systemctl();
         home.install(around);
+        // As typed in the folder of the shell, which is not the scheduler's.
+        let full = update[FILE_KEY].as_str().unwrap();
+        let below = Path::new(full).strip_prefix(&home.0).unwrap();
+        let typed = Path::new("..").join(below);
         let output = home.client_with(
             &["update", "--schedule", "03:07", "--daemon-url", &far.url],
             "",
             &[
                 around,
-                &[
-                    (URL_KEY, &far.url),
-                    (FILE_KEY, update[FILE_KEY].as_str().unwrap()),
-                ],
+                &[(URL_KEY, &far.url), (FILE_KEY, typed.to_str().unwrap())],
             ]
             .concat(),
         );
         assert!(output.status.success(), "{output:?}");
-        assert!(fs::read_to_string(&unit).unwrap().contains(&far.url));
+        let written = fs::read_to_string(&unit).unwrap();
+        assert!(written.contains(&far.url));
+        assert!(
+            written.contains(&format!("{FILE_KEY}={full}\"")),
+            "{written}"
+        );
     }
 
     let output = home.client_with(&["installer", "app-logins"], "", around);

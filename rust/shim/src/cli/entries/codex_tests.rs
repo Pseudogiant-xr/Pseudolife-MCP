@@ -186,9 +186,51 @@ fn every_form_of_the_registration_is_told_apart() {
     let entry = found(&home);
     assert_eq!(
         (entry.kind, entry.url.clone(), entry.literal),
-        (Kind::Program, Setting::Unset, true)
+        (
+            Kind::Program,
+            Setting::Text(crate::daemon_url::DEFAULT_URL.into()),
+            true
+        )
     );
     assert_eq!(entry.pair(), None);
+}
+
+/// Codex starts its server without the shell's variables, so an entry without
+/// an address is for the default one, unless it forwards the shell's.
+#[tokio::test]
+async fn a_registration_without_an_address_is_for_the_default_one() {
+    let home = Home::new();
+    let text = |more: &str| {
+        format!(
+            "[mcp_servers.pseudolife-memory]\ncommand = \"x\"\n{more}[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN_FILE = \"/old.token\"\n"
+        )
+    };
+    for more in [
+        "env_vars = [\"PSEUDOLIFE_MCP_DAEMON_URL\"]\n",
+        "env_vars = [\"HOME\", { name = \"PSEUDOLIFE_MCP_DAEMON_URL\" }]\n",
+    ] {
+        home.write(&text(more));
+        assert_eq!(found(&home).url, Setting::Unset, "{more}");
+    }
+    for more in ["", "env_vars = [\"HOME\"]\n"] {
+        home.write(&text(more));
+        let entry = found(&home);
+        let url = crate::daemon_url::DEFAULT_URL;
+        assert_eq!(entry.pair().unwrap().url, url, "{more}");
+        // Both are written together, so the entry names its bank from then on.
+        let mut fake = FakeCodex::new(&home.0, user(&text(more)));
+        let new = Pair {
+            url: url.into(),
+            file: "/banks/new.token".into(),
+        };
+        replace_through(&mut fake, &home.0, &home.0, &entry, &new)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.writes[0]["edits"][0]["value"],
+            json!({URL_KEY: url, FILE_KEY: "/banks/new.token"})
+        );
+    }
 }
 
 /// The lock of the other writers lies beside the file that a linked

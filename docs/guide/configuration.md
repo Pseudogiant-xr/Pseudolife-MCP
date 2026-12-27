@@ -4937,8 +4937,12 @@ There is nothing to do, and each app that changed gets one line.
   servers depends on it, and both keep working. To let it move, give that
   server a `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or the same address as the
   settings.
-- An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, because its
-  address comes from outside, for example from your shell.
+- An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, without a
+  line, because its address can come from outside, for example from your shell.
+  Codex is different: it gives its server nothing from the shell that
+  `env_vars` in the entry does not list. So a Codex entry that has no address
+  and does not list it there is one for `http://127.0.0.1:8765`. It moves like
+  the others, and the address is written beside the token file.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 

@@ -78,7 +78,13 @@ fn entry(server: &Value) -> Entry {
             Some(_) => return found,
         };
         found.kind = Kind::Program;
-        found.url = setting(env.get(URL_KEY));
+        found.url = match setting(env.get(URL_KEY)) {
+            // The one Codex's server connects to: nothing else reaches it.
+            Setting::Unset if !server.as_object().is_some_and(codex::forwards_address) => {
+                Setting::Text(crate::daemon_url::DEFAULT_URL.to_owned())
+            }
+            named => named,
+        };
         found.file = setting(env.get(FILE_KEY));
         found.literal = env
             .get(TOKEN_KEY)

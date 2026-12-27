@@ -7,8 +7,8 @@ pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
-    CredentialCheck, ProbeFailure, configure_credential_file_kept, verify_installer_credential,
-    wait_for_credential,
+    CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards_address,
+    verify_installer_credential, wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
