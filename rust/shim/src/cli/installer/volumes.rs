@@ -2,6 +2,7 @@
 //! `ops/preflight.py --volume-names`): the bank and state volume names as
 //! Docker Compose resolves them from ops/.env (or ops/.env.example when it
 //! does not exist yet), one per line, defaults filled in and validated.
+use crate::cli::update::provider_env::left_to_file;
 use std::{
     io::{self, Write},
     path::Path,
@@ -83,7 +84,11 @@ pub(super) fn run(args: &[String]) -> u8 {
         "--environment".into(),
     ]
     .to_vec();
-    let text = match super::state::output_within(&argv, std::time::Duration::from_secs(20)) {
+    let text = match super::state::output_within(
+        &argv,
+        &left_to_file(&[source]),
+        std::time::Duration::from_secs(20),
+    ) {
         Ok(text) => text,
         Err(why) => {
             let message = match why {

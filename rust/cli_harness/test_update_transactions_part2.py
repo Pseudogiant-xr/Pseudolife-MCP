@@ -2785,3 +2785,121 @@ def test_a_terminal_run_keeps_compose_output_off_the_screen(tmp_path):
         state = json.loads(state_path.read_text())
         assert state["pg_ups"] == ["release"], state["pg_ups"]
         assert "fixture-compose-up" not in result.stdout + result.stderr, result.stdout + result.stderr
+
+
+# What the shell exports and the env file sets in the cases below, and what
+# Compose must be given. The primary has a line for its key: the exported
+# address goes with the key, and the model with the address. The fallback has a
+# line for its address only: the exported pair stays as one. The judges' keys
+# each go by their own line, an empty one too.
+PROVIDER_EXPORTS = {name: "shell-value" for name in (
+    "PSEUDOLIFE_DREAM_BASE_URL", "PSEUDOLIFE_DREAM_MODEL", "PSEUDOLIFE_DREAM_API_KEY",
+    "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL", "PSEUDOLIFE_DREAM_FALLBACK_MODEL",
+    "PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "PSEUDOLIFE_JUDGE_API_KEY",
+    "PSEUDOLIFE_JUDGE_SECOND_API_KEY", "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
+    "PSEUDOLIFE_DREAM_API_KEY_OLD", "PSEUDOLIFE_DREAM_TIMEOUT_SECONDS")}
+PROVIDER_LINES = """PSEUDOLIFE_DREAM_API_KEY=file-value
+PSEUDOLIFE_DREAM_MODEL=file-value
+PSEUDOLIFE_DREAM_FALLBACK_BASE_URL=file-value
+PSEUDOLIFE_DREAM_FALLBACK_MODEL=file-value
+PSEUDOLIFE_JUDGE_API_KEY=file-value
+#PSEUDOLIFE_JUDGE_SECOND_API_KEY=file-value
+PSEUDOLIFE_JUDGE_THIRD_API_KEY=
+"""
+PROVIDER_LEFT = {name: "shell-value" for name in (
+    "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL", "PSEUDOLIFE_DREAM_FALLBACK_MODEL",
+    "PSEUDOLIFE_DREAM_FALLBACK_API_KEY", "PSEUDOLIFE_JUDGE_SECOND_API_KEY",
+    "PSEUDOLIFE_DREAM_API_KEY_OLD", "PSEUDOLIFE_DREAM_TIMEOUT_SECONDS")}
+
+
+def _provider_lines(repo, more=""):
+    path = repo / "ops/.env"
+    path.write_text(path.read_text() + PROVIDER_LINES + more)
+    return path
+
+
+@pytest.mark.parametrize("case", ["release", "reinstall", "failed recreate", "checkout", "failed checkout", "engine"])
+def test_compose_gets_the_provider_settings_of_the_env_file(tmp_path, case):
+    """In every Compose call of an update, and after the lines its printed
+    rollback starts with."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    mode = {"checkout": "checkout", "failed checkout": "checkout", "engine": "engine"}.get(case, "release")
+    # The engine deploy prints its rollback only when it fails.
+    failure = "up" if case.startswith("failed") else "health" if case == "engine" else ""
+    with host(tmp_path, failure, mode) as (repo, env, state_path):
+        _provider_lines(repo)
+        env = env | PROVIDER_EXPORTS
+        args = {"release": ["--tag", "0.21.1", "--daemon-only"], "checkout": ["--checkout", str(repo), "--no-test-login"],
+                "engine": ["--checkout", str(repo), "--no-test-login", "--engine", "rust"]}[mode]
+        if case == "reinstall":
+            args.append("--reinstall")
+        result = run_arm(repo, env, binary, [*args, "--no-cache-prune", "--health-retries", "1", "--health-delay-ms",
+                                             "0", "--rollback-tag", "pre-fixture"])
+        output = result.stdout + result.stderr
+        assert result.returncode == int(bool(failure)), output
+        state = json.loads(state_path.read_text())
+        assert "up" in stages(state)
+        assert all(given == PROVIDER_LEFT for given in state["provider_env"]), state["provider_env"]
+        assert "shell-value" not in output and "file-value" not in output
+        notes = [line for line in output.splitlines() if "is not used either" in line]
+        assert len(notes) == 1 and "PSEUDOLIFE_DREAM_BASE_URL" in notes[0], output
+        if case == "checkout":
+            return  # a plain checkout deploy that succeeds prints no rollback
+        # Pasted into the shell that ran the update, before docker compose.
+        starts = (("if ((Test-Path Env:PSEUDOLIFE_DREAM", "Remove-Item Env:PSEUDOLIFE_DREAM") if os.name == "nt"
+                  else ("sh -c '[ -z \"${PSEUDOLIFE_DREAM", "unset PSEUDOLIFE_JUDGE"))
+        lines = [line for line in output.splitlines() if line.startswith(starts)]
+        assert len(lines) == 3, output
+        assert output.index(lines[-1]) < output.rindex(" up -d "), output
+        script = "\n".join([*lines, "docker compose version"])
+        shell = ["pwsh", "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["/bin/sh", "-c"]
+        subprocess.run([*shell, script], env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+        given = json.loads(state_path.read_text())["provider_env"][len(state["provider_env"]):]
+        assert given == [PROVIDER_LEFT], lines
+
+
+INSTALLER_DOCKER = r'''
+import json,os,pathlib,sys
+a=sys.argv[1:]
+if a[:1]==["compose"]:
+ kept=("PSEUDOLIFE_DREAM_","PSEUDOLIFE_JUDGE_","PSEUDOLIFE_BANK_","PSEUDOLIFE_MCP_TOKEN","POSTGRES_")
+ with pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]).with_name("installer-compose.jsonl").open("a") as log:
+  log.write(json.dumps({k.upper():v for k,v in os.environ.items() if k.upper().startswith(kept)})+"\n")
+ sys.exit(0 if "up" in a else 1)
+if a[:1]==["inspect"]:print("[]");sys.exit(1)
+'''
+
+
+def test_the_installers_steps_and_its_up_get_one_environment(tmp_path):
+    """The preflight, the volume names, the plan and `up`: the provider
+    settings of the env file, and every other variable as the shell has it."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    others = {"PSEUDOLIFE_BANK_VOLUME": "shell-bank", "POSTGRES_PASSWORD": "shell-value",
+              "PSEUDOLIFE_MCP_TOKEN": "shell-value", "PSEUDOLIFE_MCP_TOKENS": "shell-value"}
+    with host(tmp_path, "", "checkout") as (repo, env, state_path):
+        env_file = _provider_lines(repo, "PSEUDOLIFE_BANK_VOLUME=file-bank\nPOSTGRES_PASSWORD=file-value\n")
+        programs = tmp_path / "home/installer-programs"
+        programs.mkdir()
+        docker = _program(programs / "docker", INSTALLER_DOCKER)
+        env = env | PROVIDER_EXPORTS | others | {
+            "PSEUDOLIFE_DOCKER": str(docker), "PATH": str(programs) + os.pathsep + env["PATH"]}
+        files = ["--repo", str(repo), "--env-file", str(env_file)]
+        override = ["--override", str(repo / "ops/docker-compose.override.yml")]
+        log = state_path.with_name("installer-compose.jsonl")
+        for step, args in {"preflight": ["preflight-check", *files], "volumes": ["volume-names", *files],
+                           "plan": ["state", "plan", *files, *override],
+                           "up": ["postgres", "--plan", "start", *files, *override]}.items():
+            result = subprocess.run([binary, "installer", *args], env=env, cwd=repo,
+                                    capture_output=True, text=True, timeout=60)
+            output = result.stdout + result.stderr
+            assert log.exists(), (step, output)
+            given = [json.loads(line) for line in log.read_text().splitlines()]
+            log.unlink()
+            assert all(call == PROVIDER_LEFT | others for call in given), (step, given)
+            assert "shell-value" not in output and "file-value" not in output, step
+            assert output.count("is not used either") == int(step == "up"), (step, output)
+        assert result.returncode == 0, output

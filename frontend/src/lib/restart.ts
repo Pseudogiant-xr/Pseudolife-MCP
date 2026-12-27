@@ -27,7 +27,7 @@ const BY_HAND = "stop the daemon and start it again the way it was started";
 
 const KEY_FIRST = "If a new address has another key, or none, change the key first";
 const KEPT = "a restart alone keeps the old one";
-const STACK = "If a stack manager holds the key, change it there and redeploy the stack instead.";
+const STACK = "If a stack manager runs the daemon, redeploy the stack there instead, and change the key there first if the new address needs it.";
 const CHECKOUT = "`ops/update.sh` or `ops/update.ps1`";
 
 function reinstall(version: string | null | undefined): string {

@@ -182,7 +182,7 @@ impl Host for Fake {
     }
     fn port_use(&self, port: u16) -> PortUse {
         if let Some(real) = self.real.get(&port) {
-            return RealHost.port_use(*real);
+            return RealHost::default().port_use(*real);
         }
         if self.busy.contains(&port) {
             PortUse::Listener
@@ -193,7 +193,7 @@ impl Host for Fake {
         }
     }
     fn file_text(&self, path: &Path) -> Option<String> {
-        RealHost.file_text(path)
+        RealHost::default().file_text(path)
     }
     fn is_file(&self, path: &Path) -> bool {
         path.is_file()
@@ -202,7 +202,7 @@ impl Host for Fake {
         path.is_dir()
     }
     fn same_path(&self, first: &Path, second: &Path) -> bool {
-        RealHost.same_path(first, second)
+        RealHost::default().same_path(first, second)
     }
     fn var(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned()
@@ -900,7 +900,7 @@ fn an_env_file_that_is_not_utf8_refuses() {
 fn a_real_listener_makes_the_port_busy() {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    assert_eq!(RealHost.port_use(port), PortUse::Listener);
+    assert_eq!(RealHost::default().port_use(port), PortUse::Listener);
     drop(listener);
 }
 
@@ -1255,7 +1255,7 @@ fn a_listener_without_so_reuseaddr_makes_the_port_busy() {
     // that never set the option.
     let listener = loopback_listener(true);
     let port = listener.local_addr().unwrap().port();
-    assert_eq!(RealHost.port_use(port), PortUse::Listener);
+    assert_eq!(RealHost::default().port_use(port), PortUse::Listener);
     drop(listener);
 }
 
@@ -1266,7 +1266,7 @@ fn a_listener_on_every_address_makes_the_loopback_port_busy() {
     // option would pass on macOS.
     let listener = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    assert_eq!(RealHost.port_use(port), PortUse::Listener);
+    assert_eq!(RealHost::default().port_use(port), PortUse::Listener);
     drop(listener);
 }
 

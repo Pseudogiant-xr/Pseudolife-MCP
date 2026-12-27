@@ -34,6 +34,7 @@ use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
     engine::compose_config,
     postgres::{CONFIG_HASH, PG_SERVICE, rollback_reference},
+    provider_env,
     seams::{Environment, stamp},
 };
 use serde_json::Value;
@@ -104,6 +105,11 @@ pub(super) fn run(args: &[String]) -> u8 {
         ..Options::default()
     });
     update.rerun_hint = Some(RERUN);
+    // The environment installer/state.rs, preflight.rs and volumes.rs render
+    // the stack in too: state.rs compares its hashes with this `up`'s.
+    let mut env: Environment = std::env::vars().collect();
+    provider_env::leave_to_file(std::slice::from_ref(&args.env_file), &mut env);
+    provider_env::note_unused(&mut update, std::slice::from_ref(&args.env_file));
     let stage = Stage {
         compose: compose_args(
             &args.repo,
@@ -111,7 +117,7 @@ pub(super) fn run(args: &[String]) -> u8 {
             &args.override_file,
             &args.overlays,
         ),
-        env: std::env::vars().collect(),
+        env,
         build: args.build,
         repo: args.repo,
         #[cfg(test)]

@@ -52,6 +52,8 @@ def models_overlay(s,files):
  return any(v.endswith("docker-compose.rust-daemon.yml") for v in files) or bool(
   s.get("models_overlay") and any(v.endswith("docker-compose.rust-ghcr.yml") for v in files))
 s["calls"].append(a)
+# The model provider settings each Compose call was given (fixture values).
+if a[:1]==["compose"]:s.setdefault("provider_env",[]).append({k.upper():v for k,v in os.environ.items() if k.upper().startswith(("PSEUDOLIFE_DREAM_","PSEUDOLIFE_JUDGE_"))})
 # mark: a file touched once the state is written; slow: then never return.
 code=0;out="";mark=None;slow=False
 # The stack's PostgreSQL container (the update's PostgreSQL step, issue
