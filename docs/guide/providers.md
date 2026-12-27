@@ -143,8 +143,7 @@ doubled in JSON) against the daemon URL, reading the bearer from an
 owner-only token file (the installer writes one in the
 [folder of its bank](configuration.md#token-files-stored-for-an-address); a
 paired machine uses the file pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
-with no bearer. Without it, Claude Code hands the server the token file of its
-own settings, if they name one.
+with no bearer.
 
 Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer

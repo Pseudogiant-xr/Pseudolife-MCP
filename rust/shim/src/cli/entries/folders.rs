@@ -17,7 +17,6 @@ use super::own_bank::Local;
 use super::{Entry, Found, Kind, Pair, Place, Replaced, Setting, json};
 use crate::bank_address::Address;
 use crate::bank_store::{self, ADDRESS_FILE, App, BankStore, Reason, TokenFor};
-use crate::daemon_url::DEFAULT_URL;
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
@@ -169,8 +168,6 @@ pub(in crate::cli) struct Folders<'a, B> {
     pub earlier: PathBuf,
     /// Codex's own folder for its connection, one level below its home.
     pub codex: PathBuf,
-    /// `PSEUDOLIFE_MCP_DAEMON_URL` in this process's environment.
-    pub ambient: Option<String>,
     /// This computer's own bank, asked of Docker by `find` when the first
     /// entry needs to know.
     pub local: OnceCell<Local>,
@@ -273,9 +270,9 @@ impl<B: Bank> Folders<'_, B> {
             Setting::Other => {
                 return left("the address in its entry is not text, so nothing was changed");
             }
-            // Written into the entry only where it can mean one bank alone.
-            Setting::Unset if self.elsewhere(place, places).await => return Outcome::Quiet,
-            Setting::Unset => DEFAULT_URL.to_owned(),
+            // It comes from outside, from a shell for example that this run
+            // does not see: nobody is asked with the token, and it stays.
+            Setting::Unset => return Outcome::Quiet,
         };
         let Ok(address) = Address::parse(&url) else {
             return left("the address in its entry is not one of a bank, so nothing was changed");
@@ -284,7 +281,7 @@ impl<B: Bank> Folders<'_, B> {
             // Only a repository names this address and this file: nothing is
             // asked there, and the file is not even looked at.
             let stored = path.parent() == Some(self.store.folder(&address).as_path());
-            return if stored || entry.url == Setting::Unset {
+            return if stored {
                 Outcome::Quiet
             } else {
                 left(
@@ -294,9 +291,7 @@ impl<B: Bank> Folders<'_, B> {
         }
         if let Err(refusal) = bank_store::check(&path, &url) {
             // The bank's folder can hold a login for the app by now.
-            if entry.url != Setting::Unset
-                && let Some(outcome) = self.instead(place, &entry, &url, &address, places).await
-            {
+            if let Some(outcome) = self.instead(place, &entry, &url, &address, places).await {
                 return outcome;
             }
             // Never tried: the file names another address, or none it can.
@@ -309,18 +304,6 @@ impl<B: Bank> Folders<'_, B> {
             });
         }
         let whose = self.whose(&path);
-        if entry.url == Setting::Unset && whose != Whose::Client {
-            return Outcome::Quiet;
-        }
-        // Another entry can say which bank the token is for, so no other one
-        // is asked with it.
-        if entry.url == Setting::Unset {
-            match self.held(place, &entry, &url, &address) {
-                Some(HeldUp::By { .. }) => return Outcome::Quiet,
-                Some(HeldUp::Unread(why)) => return left(&unread(&why)),
-                None => {}
-            }
-        }
         // Only a loopback address can be this computer's own bank, so no
         // other one asks Docker.
         if whose == Whose::Bank
@@ -334,18 +317,14 @@ impl<B: Bank> Folders<'_, B> {
             self.local();
         }
         let Some(health) = self.bank.health(&url).await else {
-            return if entry.url == Setting::Unset {
-                Outcome::Quiet
-            } else {
-                Outcome::Later(format!(
-                    "{who}: the bank at {address} did not answer, so nothing was changed. The next update tries again"
-                ))
-            };
+            return Outcome::Later(format!(
+                "{who}: the bank at {address} did not answer, so nothing was changed. The next update tries again"
+            ));
         };
         let loopback = crate::daemon_url::is_loopback(&url);
         let own = loopback && self.local().is(&url, &health);
         let reached = own || (loopback && self.local().reached(&url, &health));
-        if (whose == Whose::Bank && !reached) || (entry.url == Setting::Unset && !own) {
+        if whose == Whose::Bank && !reached {
             return Outcome::Quiet;
         }
         if !health.auth {
@@ -707,17 +686,6 @@ impl<B: Bank> Folders<'_, B> {
             .is_some_and(same)
     }
 
-    /// Claude Code's settings, for an entry of it that lies elsewhere.
-    async fn settings(&self, place: &Place, places: &[Place]) -> Option<Entry> {
-        let settings = places
-            .iter()
-            .find(|other| other.app() == place.app() && is_settings(other) && *other != place)?;
-        match settings.read().await {
-            Found::Entry(entry) => Some(entry),
-            Found::Nothing | Found::Unreadable(_) => None,
-        }
-    }
-
     /// Who stands in the way when `place` gets a login in the folder of its
     /// bank: only Claude Code's settings hand theirs on.
     fn held(&self, place: &Place, entry: &Entry, url: &str, address: &Address) -> Option<HeldUp> {
@@ -823,21 +791,6 @@ impl<B: Bank> Folders<'_, B> {
             Whose::User
         }
     }
-
-    /// Whether an entry without an address may get another one than the
-    /// default from outside: Claude Code hands its settings to the servers it
-    /// starts, and every app its own environment.
-    async fn elsewhere(&self, place: &Place, places: &[Place]) -> bool {
-        self.ambient.as_deref().is_some_and(not_default)
-            || self.settings(place, places).await.is_some_and(|settings| {
-                settings.url != Setting::Unset && settings.url.text().is_none_or(not_default)
-            })
-    }
-}
-
-/// Whether an address is another one than an entry without any means.
-fn not_default(url: &str) -> bool {
-    Address::parse(url).ok() != Address::parse(DEFAULT_URL).ok()
 }
 
 fn is_settings(place: &Place) -> bool {

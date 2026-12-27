@@ -4933,11 +4933,12 @@ There is nothing to do, and each app that changed gets one line.
   bank and what to do: for example one whose token is written in its settings,
   or one whose address comes from a variable. When a bank does not answer,
   the next update tries again.
-- Claude Code hands the token file in its settings to every server it starts.
-  While another of its servers has an address of its own and no token file, the
-  login in the settings stays where it is and both keep working. To let it
-  move, give that server a `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or the same
-  address as the settings.
+- The login in Claude Code's settings stays where it is while another of its
+  servers depends on it, and both keep working. To let it move, give that
+  server a `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or the same address as the
+  settings.
+- An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, because its
+  address comes from outside, for example from your shell.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 

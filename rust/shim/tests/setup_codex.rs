@@ -924,6 +924,59 @@ async fn isolated_credential_bootstrap_fixture() {
     assert_eq!(report["credential_file_path"], json!(token));
 }
 
+/// An entry with a token file and no address of its own. Codex starts a
+/// server without the shell's variables unless `env_vars` forwards them.
+#[tokio::test]
+async fn isolated_entry_without_an_address_fixture() {
+    if std::env::var_os("PSEUDOLIFE_TEST_CREDENTIAL_HOME").is_none() {
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "# fixture\n").unwrap();
+    let token = home.parent().unwrap().join("credential");
+    pseudolife_stdio::board::state::atomic_create(&token, b"fixture-token").unwrap();
+    for (forwarded, known) in [
+        (json!(["PSEUDOLIFE_MCP_DAEMON_URL"]), false),
+        (json!([{"name": "PSEUDOLIFE_MCP_DAEMON_URL"}]), false),
+        (json!(["PSEUDOLIFE_WRITER_ID"]), true),
+    ] {
+        let mut client = Fake::new(&home);
+        for root in ["/config", "/layers/0/config"] {
+            let server =
+                &mut client.config.pointer_mut(root).unwrap()["mcp_servers"]["pseudolife-memory"];
+            server["env"] = json!({"PSEUDOLIFE_MCP_TOKEN_FILE": token});
+            server["env_vars"] = forwarded.clone();
+        }
+        let result = pseudolife_stdio::setup::codex::configure_credential_file(
+            &mut client,
+            &home,
+            &home,
+            None,
+            None,
+        )
+        .await;
+        if known {
+            assert_eq!(result.unwrap()["daemon_url"], "http://127.0.0.1:8765");
+            continue;
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("write the address"), "{error}");
+        assert!(!home.join("pseudolife").exists(), "nothing was written");
+        assert!(
+            !client
+                .calls
+                .iter()
+                .any(|(method, _)| method == "config/batchWrite")
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_address_that_codex_forwards_is_not_guessed() {
+    isolated_fixture("isolated_entry_without_an_address_fixture", "address").await;
+}
+
 async fn isolated_fixture(name: &str, mode: &str) {
     use process_wrap::tokio::{CommandWrap, KillOnDrop};
     let home = Home::new();

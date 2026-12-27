@@ -4,11 +4,11 @@
 //! changed keeps what it has. Nothing here fails an update.
 use super::super::{DAEMON_CONTAINER, DAEMON_SERVICE, Update, engine};
 use crate::bank_store::{App, BankStore, TokenFor};
+use crate::cli::entries;
 use crate::cli::entries::asking::Http;
 use crate::cli::entries::borrowers;
 use crate::cli::entries::folders::{Bank, Folders, HeldUp, Named, Report, Standing};
 use crate::cli::entries::own_bank::{Docker, Local};
-use crate::cli::entries::{self, URL_KEY};
 use serde_json::{Value, json};
 
 impl Docker for Update {
@@ -71,7 +71,6 @@ fn folders<'a>(store: BankStore, find: &'a dyn Fn() -> Local) -> Folders<'a, Htt
         earlier: crate::credentials::expand_user(std::path::Path::new("~/.pseudolife-mcp"))
             .unwrap_or_default(),
         codex: codex.parent().unwrap_or(&codex).to_owned(),
-        ambient: std::env::var(URL_KEY).ok().filter(|url| !url.is_empty()),
         local: Default::default(),
         find,
         held_up: &settings_held_up,

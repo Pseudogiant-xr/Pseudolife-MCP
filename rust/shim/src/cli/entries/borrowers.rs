@@ -1,10 +1,7 @@
 //! Who works with the login in Claude Code's settings beside its hooks.
 //!
-//! Claude Code gives the `env` of its settings to every server it starts, and
-//! what an entry names itself goes before that (seen with Claude Code 2.1.358
-//! on 27 December 2026). So an entry with an address of its own and no token
-//! file works with the settings' one. A file in the folder of the settings'
-//! bank is for that bank's address alone, and such an entry would be refused.
+//! The login in the settings stays where it is while another server of Claude
+//! Code depends on it (seen with Claude Code 2.1.358 on 27 December 2026).
 //!
 //! What is looked at: every server in Claude Code's own file, for the user and
 //! for each project it lists, and in the `.mcp.json` of those projects.
@@ -64,7 +61,9 @@ pub(super) fn among(blocks: &[Place], before: &Named, after: &Named) -> Option<H
 /// The address of an entry that works with the settings' token `file`, or can
 /// do so, and would no longer once that is one for `settings` alone.
 fn borrows(entry: &Entry, file: Option<&str>, settings: Option<&Address>) -> Option<String> {
-    let names = |text: &str, variable: &str| text.contains(&format!("${{{variable}"));
+    let names = |text: &str, variable: &str| {
+        ["}", ":"].map(|end| text.contains(&format!("${{{variable}{end}"))) != [false; 2]
+    };
     let takes_the_file = match &entry.file {
         Setting::Unset => true,
         Setting::Text(own) => names(own, FILE_KEY),
@@ -245,6 +244,12 @@ mod tests {
             (
                 "an unknown address",
                 program(json!({URL_KEY: "${MINE}"})),
+                &loose,
+                true,
+            ),
+            (
+                "a longer name",
+                program(json!({URL_KEY: "${PSEUDOLIFE_MCP_DAEMON_URL_REMOTE}"})),
                 &loose,
                 true,
             ),

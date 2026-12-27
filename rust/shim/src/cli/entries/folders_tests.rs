@@ -147,7 +147,6 @@ impl Home {
             store: self.store(),
             earlier: self.0.join(".pseudolife-mcp"),
             codex: self.0.join(".codex/pseudolife"),
-            ambient: None,
             local: local.into(),
             find: &|| panic!("Docker was asked"),
             held_up: &|_, _| None,
@@ -646,35 +645,31 @@ fn gemini_without_a_login(home: &Home, url: &str) -> Place {
 #[test]
 fn a_kept_login_goes_back_beside_the_entries_of_the_last_release() {
     for (at, token) in [(FAR, "t-desk"), (OWN, "t-claude"), (FAR, "t-former")] {
-        for ambient in [None, Some(FAR), Some(OWN)] {
-            let home = Home::new();
-            let file = home.earlier("claude-code.token");
-            home.token(&file, token);
-            let registration = home_claude(
-                &home,
-                json!({"PSEUDOLIFE_WRITER_ID": "claude-code", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
-                       FILE_KEY: file, URL_KEY: at,
-                       "PSEUDOLIFE_AGENT_STATE_DIR": home.earlier("agent-state")}),
+        let home = Home::new();
+        let file = home.earlier("claude-code.token");
+        home.token(&file, token);
+        let registration = home_claude(
+            &home,
+            json!({"PSEUDOLIFE_WRITER_ID": "claude-code", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+                   FILE_KEY: file, URL_KEY: at,
+                   "PSEUDOLIFE_AGENT_STATE_DIR": home.earlier("agent-state")}),
+        );
+        let settings = home.place(App::ClaudeCode, json::Part::Settings);
+        home.save(
+            &settings,
+            json!({"EDITOR": "vi", FILE_KEY: file, URL_KEY: at}),
+        );
+        let gemini = gemini_without_a_login(&home, FAR);
+        let places = [registration, settings, gemini];
+        let banks = Banks::default()
+            .with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))])
+            .with(
+                FAR,
+                Some("ff"),
+                &[("t-desk", Some("desk")), ("t-kept", Some("gemini"))],
             );
-            let settings = home.place(App::ClaudeCode, json::Part::Settings);
-            home.save(
-                &settings,
-                json!({"EDITOR": "vi", FILE_KEY: file, URL_KEY: at}),
-            );
-            let gemini = gemini_without_a_login(&home, FAR);
-            let places = [registration, settings, gemini];
-            let banks = Banks::default()
-                .with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))])
-                .with(
-                    FAR,
-                    Some("ff"),
-                    &[("t-desk", Some("desk")), ("t-kept", Some("gemini"))],
-                );
-            let mut folders = home.folders(&banks, own());
-            folders.ambient = ambient.map(str::to_owned);
-            let report = block(folders.run(&places));
-            assert_eq!(held(&places[2]), "t-kept", "{at} {ambient:?} {report:?}");
-        }
+        let report = block(home.folders(&banks, own()).run(&places));
+        assert_eq!(held(&places[2]), "t-kept", "{at} {report:?}");
     }
 }
 
@@ -762,37 +757,6 @@ fn home_claude(home: &Home, env: Value) -> Place {
     let place = home.place(App::ClaudeCode, json::Part::Registration);
     home.save(&place, env);
     place
-}
-
-/// An entry without an address can be another bank's: its token is not shown
-/// to the one at the default address.
-#[test]
-fn a_login_without_an_address_is_asked_only_where_its_app_sends_it() {
-    for ambient in [false, true] {
-        let home = Home::new();
-        let dead = home.earlier("gemini.token");
-        home.token(&dead, "t-dead");
-        home.copy("gemini.token", "t-kept", 5);
-        let gemini = home.place(App::Gemini, json::Part::Registration);
-        home.save(&gemini, json!({URL_KEY: DEFAULT_URL, FILE_KEY: dead}));
-        let theirs = home.earlier("claude-code.token");
-        home.token(&theirs, "t-far");
-        let mut places = vec![gemini, home_claude(&home, json!({FILE_KEY: theirs}))];
-        if !ambient {
-            let settings = home.place(App::ClaudeCode, json::Part::Settings);
-            home.save(&settings, json!({URL_KEY: FAR}));
-            places.push(settings);
-        }
-        // Another bank answers at the default address, through a tunnel.
-        let banks = Banks::default()
-            .with(DEFAULT_URL, None, &[("t-kept", Some("gemini"))])
-            .with(FAR, None, &[("t-far", Some("gemini"))]);
-        let mut folders = home.folders(&banks, Local::None);
-        folders.ambient = ambient.then(|| FAR.into());
-        let report = block(folders.run(&places));
-        assert_eq!(banks.saw(DEFAULT_URL), ["t-dead", "t-kept"], "{report:?}");
-        assert!(in_its_folder(&home, &places[0]), "{report:?}");
-    }
 }
 
 /// One place of an app works with the login in the bank's folder, another
@@ -937,46 +901,60 @@ fn a_bank_with_the_same_fingerprint_elsewhere_never_gets_this_computers_token() 
     }
 }
 
+/// An entry with a token file and no address gets the address from outside, a
+/// shell for example, and a run that does not see that shell cannot tell which
+/// bank it is: nobody is asked with the token, and nothing changes.
 #[test]
-fn an_entry_without_an_address_gets_this_computers_only_where_it_means_that() {
-    let run = |change: &dyn Fn(&Home, &mut Folders<'_, Banks>) -> Vec<Place>| {
+fn an_entry_without_an_address_is_left_alone() {
+    let codex = |file: &Path, more: &str| {
+        format!(
+            "[mcp_servers.pseudolife-memory]\ncommand = \"pseudolife-mcp\"\n{more}[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN_FILE = {file:?}\n"
+        )
+    };
+    // This computer's own login, and one of a bank that this run cannot know.
+    for token in ["t-claude", "t-far"] {
         let home = Home::new();
         let file = home.earlier("claude-code.token");
-        home.token(&file, "t-claude");
-        let place = home.place(App::ClaudeCode, json::Part::Registration);
-        home.save(&place, json!({FILE_KEY: file}));
-        let banks = Banks::default().with(OWN, Some(PRINT), &[("t-claude", None)]);
-        let mut folders = home.folders(&banks, own());
-        let mut places = vec![place];
-        places.extend(change(&home, &mut folders));
-        let report = block(folders.run(&places));
-        (entry(&places[0]).pair(), report)
-    };
-    let (pair, report) = run(&|_, _| vec![]);
-    assert_eq!(pair.unwrap().url, OWN);
-    assert_eq!(report.changed.len(), 1);
-    // The environment, or Claude Code's settings, can name another bank.
-    let (pair, report) = run(&|_, folders| {
-        folders.ambient = Some(FAR.into());
-        vec![]
-    });
-    assert!(pair.is_none() && report.is_empty(), "{report:?}");
-    let (pair, _) = run(&|home, _| {
-        let settings = home.place(App::ClaudeCode, json::Part::Settings);
-        home.save(&settings, json!({URL_KEY: FAR}));
-        vec![settings]
-    });
-    assert!(pair.is_none());
-    // Another program, or nothing, answers at the default address.
-    for local in [
-        Local::None,
-        Local::Own(OwnBank::fixture(8766, PRINT, None, None)),
-    ] {
-        let (pair, report) = run(&|_, folders| {
-            folders.local = local.clone().into();
-            vec![]
-        });
-        assert!(pair.is_none() && report.is_empty(), "{report:?}");
+        home.token(&file, token);
+        home.copy("claude-code.token", "t-claude", 5);
+        // A login that would be taken, if this were that bank's app.
+        let address = Address::parse(OWN).unwrap();
+        for app in [App::ClaudeCode, App::Gemini, App::Codex] {
+            let store = home.store();
+            store.put(&address, app, "t-claude", Reason::Given).unwrap();
+        }
+        let mut places = Vec::new();
+        for (app, part) in [
+            (App::ClaudeCode, json::Part::Registration),
+            (App::ClaudeCode, json::Part::Settings),
+            (App::Gemini, json::Part::Registration),
+        ] {
+            let place = home.place(app, part);
+            home.save(&place, json!({FILE_KEY: file}));
+            places.push(place);
+        }
+        let read = |places: &[Place]| -> Vec<Vec<u8>> {
+            let files = places.iter().map(json_path);
+            files.map(|path| std::fs::read(path).unwrap()).collect()
+        };
+        let before = read(&places);
+        let banks = Banks::default()
+            .with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))])
+            .with(FAR, None, &[("t-far", Some("claude-code"))]);
+        let report = home.run(&banks, own(), &places);
+        assert!(report.is_empty(), "{token}: {report:?}");
+        assert_eq!(read(&places), before, "{token}");
+        for more in ["", "env_vars = [\"PSEUDOLIFE_MCP_DAEMON_URL\"]\n"] {
+            let folder = home.0.join(".codex");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("config.toml"), codex(&file, more)).unwrap();
+            let place = Place::CodexRegistration(folder.clone());
+            let report = home.run(&banks, own(), &[place]);
+            assert!(report.is_empty(), "{token} {more}: {report:?}");
+            let now = std::fs::read_to_string(folder.join("config.toml")).unwrap();
+            assert_eq!(now, codex(&file, more), "{token}");
+        }
+        assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
     }
 }
 
@@ -1772,27 +1750,21 @@ fn settings_stay_while_a_file_that_could_name_somebody_cannot_be_read() {
     let file = home.earlier("claude-code.token");
     home.token(&file, "t-claude");
     let hooks = home.place(App::ClaudeCode, json::Part::Settings);
-    for url in [Some(OWN), None] {
-        let mut env = json!({FILE_KEY: file});
-        if let Some(url) = url {
-            env[URL_KEY] = json!(url);
-        }
-        home.save(&hooks, env);
-        let banks = Banks::default().with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))]);
-        let held_up =
-            |_: &Named, _: &Named| Some(HeldUp::Unread("/a/file cannot be read (why)".into()));
-        let folders = Folders {
-            held_up: &held_up,
-            ..home.folders(&banks, own())
-        };
-        let report = block(folders.run(std::slice::from_ref(&hooks)));
-        assert_eq!(
-            report.left,
-            [
-                "Claude Code: the login in its settings stays where it is, because /a/file cannot be read (why)"
-            ]
-        );
-        assert!(report.changed.is_empty(), "{report:?}");
-        assert_eq!(entry(&hooks).file.text(), file.to_str());
-    }
+    home.save(&hooks, json!({URL_KEY: OWN, FILE_KEY: file}));
+    let banks = Banks::default().with(OWN, Some(PRINT), &[("t-claude", Some("claude-code"))]);
+    let held_up =
+        |_: &Named, _: &Named| Some(HeldUp::Unread("/a/file cannot be read (why)".into()));
+    let folders = Folders {
+        held_up: &held_up,
+        ..home.folders(&banks, own())
+    };
+    let report = block(folders.run(std::slice::from_ref(&hooks)));
+    assert_eq!(
+        report.left,
+        [
+            "Claude Code: the login in its settings stays where it is, because /a/file cannot be read (why)"
+        ]
+    );
+    assert!(report.changed.is_empty(), "{report:?}");
+    assert_eq!(entry(&hooks).file.text(), file.to_str());
 }

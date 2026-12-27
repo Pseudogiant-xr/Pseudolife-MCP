@@ -20,16 +20,28 @@ pub fn effective_value(server: &Map<String, Value>, key: &str) -> Option<String>
 }
 
 pub fn daemon_url(server: &Map<String, Value>) -> Result<String, SetupError> {
-    let url = effective_value(server, URL_KEY)
-        .or_else(|| {
-            if server.is_empty() {
-                std::env::var(URL_KEY).ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.to_owned());
-    validated_daemon_url(&url)
+    let url = effective_value(server, URL_KEY).or_else(|| {
+        if server.is_empty() {
+            std::env::var(URL_KEY).ok()
+        } else {
+            None
+        }
+    });
+    // Codex gives its server the entry's variables and those that `env_vars`
+    // forwards. Only an entry that does not forward the address is for the
+    // default one.
+    let forwards = |item: &Value| item.get("name").unwrap_or(item) == URL_KEY;
+    if url.is_none()
+        && server
+            .get("env_vars")
+            .and_then(Value::as_array)
+            .is_some_and(|vars| vars.iter().any(forwards))
+    {
+        return Err(SetupError::detail(format!(
+            "Codex's entry takes {URL_KEY} from the shell it is started in, and none was found here; write the address into that entry's env, then retry. No connection settings were changed."
+        )));
+    }
+    validated_daemon_url(url.as_deref().unwrap_or(crate::daemon_url::DEFAULT_URL))
 }
 
 // The 21 November 2026 disposable-guest probe returned HTTP 200 after
