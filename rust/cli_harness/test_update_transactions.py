@@ -3,8 +3,8 @@
 The native arm accepts the standard PSEUDOLIFE_RUST_BINARY lane candidate
 or the explicit PSEUDOLIFE_UPDATE_TEST_BINARY override. No real Docker
 command can resolve. The shared fixture is update_transactions_support.py;
-the rest of these tests are in test_update_transactions_part2.py, which the
-cli-store parity shard runs while the cli shard runs this file.
+the rest of these tests are in test_update_transactions_part2.py, which
+another parity job runs at the same time.
 """
 from contextlib import contextmanager, ExitStack
 import json

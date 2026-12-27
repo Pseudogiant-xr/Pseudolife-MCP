@@ -397,6 +397,22 @@ def test_inventory_rejects_a_retired_live_suite_coming_back(suite):
         check(workflow)
 
 
+@pytest.mark.parametrize('change', ['one-more', 'windows-too', 'none'])
+def test_inventory_admits_only_the_two_linux_updater_pairs_left_out(change):
+    from inventory import check
+    from parity_scope import resolve
+    workflow = resolve(workflow_copy())
+    exclude = workflow['jobs']['parity-checks']['strategy']['matrix']['exclude']
+    if change == 'one-more':
+        exclude.append({'os': 'ubuntu-latest', 'suite': 'cli'})
+    elif change == 'windows-too':
+        exclude[0]['os'] = 'windows-latest'
+    else:
+        exclude.clear()
+    with pytest.raises(AssertionError, match='leaves out a pair'):
+        check(workflow)
+
+
 # Each line starts a comparison against a live Python oracle, or replays a
 # recording the same run made from one (the Python freeze, 14 November 2026).
 LIVE_LINES = [
