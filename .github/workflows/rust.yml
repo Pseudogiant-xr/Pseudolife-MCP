@@ -621,7 +621,7 @@ jobs:
         # subprocesses: 50 tests in 1.45s on a Windows desktop, 2026-10-29.
         # test_profile_bank_copy.py's database cases start a throwaway
         # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py
-        # takes 2 s, for one timeout case's child (44 cases, 2026-12-27).
+        # takes 2 s, for one timeout case's child (2026-12-27).
         timeout-minutes: 3
         run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
       - *rust_toolchain
@@ -1612,7 +1612,7 @@ jobs:
           if-no-files-found: error
       # The board's #[ignore] Cargo tests that need a real PostgreSQL
       # (#2251): every board.boundary selection CI names (boundary.CI; "Check
-      # no database test can go quiet" finds a board test none of them runs),
+      # no database test can go quiet" finds an ignored test no script runs),
       # each on a fresh bank of the shard's disposable server, from the daemon
       # storage test executable the Fixtures job built, so nothing compiles
       # here. Among them is the

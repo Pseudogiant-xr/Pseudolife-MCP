@@ -35,7 +35,7 @@ four-dimension embedding fixture and its config (``embedding_fixture``,
 
 To add a selection, add it to ``SELECTIONS`` and its name to ``CI``, or to
 ``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires one of
-them). The Rust job fails on a board test that no selection in ``CI`` runs,
+them). The Rust job fails on an ignored test that no script of CI's runs,
 unless ``KNOWN`` in ``ignored_tests.py`` lists it with a reason.
 """
 from __future__ import annotations

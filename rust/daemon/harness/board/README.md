@@ -179,11 +179,12 @@ itself (`rust/cli_harness/lease_ci.py`; its login file under the job's
 (`rust/daemon/src/board/fixture_dsn.rs`) and still refuse any DSN that is
 not a `pl_cf_w2f_` database on 127.0.0.1 at that port.
 
-A new database-backed board test is `#[ignore]` and joins a selection, and the
-selection joins `CI`, or `NOT_IN_CI` with its reason. The Rust job asks the
-built test programs for their ignored tests on every pull request that builds
-Rust, and fails on one that no selection in `CI` runs, unless `KNOWN` in
-`rust/daemon/harness/ignored_tests.py` lists it with a reason.
+A new test that takes the board's database (`board/fixture_dsn.rs`) is
+`#[ignore]` and joins a selection, and the selection joins `CI`, or `NOT_IN_CI`
+with its reason. The Rust job asks the built test programs for their ignored
+tests on every pull request that builds Rust, and fails on one that no script
+of CI's runs, unless `KNOWN` in `rust/daemon/harness/ignored_tests.py` lists it
+with a reason.
 
 CI runs `test_norm.py`, `test_run.py` and `test_boundary.py` on Linux and
 Windows; the existing daemon checks compile the board unconditionally and
