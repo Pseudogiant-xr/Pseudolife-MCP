@@ -2854,6 +2854,10 @@ def test_compose_gets_the_provider_settings_of_the_env_file(tmp_path, case):
         assert len(lines) == 3, output
         assert output.index(lines[-1]) < output.rindex(" up -d "), output
         script = "\n".join([*lines, "docker compose version"])
+        if os.name != "nt":
+            # The lines run `sh`, which a user's PATH has and the fixture's
+            # may not (it holds one interpreter's folder, not /bin).
+            (repo.parent / "programs/sh").symlink_to("/bin/sh")
         shell = ["pwsh", "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["/bin/sh", "-c"]
         subprocess.run([*shell, script], env=env, cwd=repo, capture_output=True, text=True, timeout=60)
         given = json.loads(state_path.read_text())["provider_env"][len(state["provider_env"]):]
