@@ -122,7 +122,7 @@ def test_an_estimate_counts_until_it_is_measured():
                                                    "Extra / ubuntu-latest", "Extra / windows-latest"])
 
 
-@pytest.mark.parametrize("limit, words", [("jobs", "job count 31 is over its limit"),
+@pytest.mark.parametrize("limit, words", [("jobs", "job count 33 is over its limit"),
                                           ("runner_minutes", "runner-minutes per full run, over the limit"),
                                           ("longest_job_minutes", "limit for one job"),
                                           ("critical_path_minutes", "slowest chain of needs")])
