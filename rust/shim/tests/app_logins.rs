@@ -924,6 +924,86 @@ fn an_installer_run_again_makes_a_lost_token_file_again() {
     assert_eq!(saved(), config);
 }
 
+/// The bank has a token for each app and none for Claude Desktop: the step
+/// says so and writes no entry that the bank would refuse.
+#[test]
+fn an_installer_without_a_token_for_claude_desktop_writes_no_entry() {
+    let home = Home::new();
+    let before = r#"{"mcpServers":{"other":{"command":"x"}}}"#;
+    fs::create_dir_all(home.desktop().parent().unwrap()).unwrap();
+    fs::write(home.desktop(), before).unwrap();
+    let step = |more: &[&str], tokens: &str| {
+        let program = env!("CARGO_BIN_EXE_pseudolife-stdio");
+        let words = ["installer", "claude-desktop", "--command", program];
+        let here = ["--daemon-url", "http://127.0.0.1:8765", "--own-bank"];
+        let tokens = [("PSEUDOLIFE_INSTALLER_TOKENS", tokens)];
+        let output = home.client_with(&[&words[..], &here, more].concat(), "", &tokens);
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (output.status.success(), said)
+    };
+    for more in [&[][..], &["--dry-run"]] {
+        let (done, said) = step(more, "l-claude:claude-code,l-codex:codex");
+        assert!(!done, "{said}");
+        assert!(
+            said.contains("for principal 'claude-desktop'; found 0"),
+            "{said}"
+        );
+        assert!(!said.contains("l-claude"), "{said}");
+        assert_eq!(fs::read_to_string(home.desktop()).unwrap(), before);
+    }
+    // A bank without any token needs none.
+    let (done, said) = step(&[], "");
+    assert!(done, "{said}");
+}
+
+/// Somebody gave the scheduled run other settings beside its unit. What it
+/// uses is not told by the unit alone, so its bank is not asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_schedule_that_somebody_changed_is_named_and_its_bank_is_not_asked() {
+    let far = bank(&[("f-update", "unattended-update")]);
+    let home = Home::new();
+    home.docker(1);
+    home.systemctl();
+    let launcher = home.at("bin/pseudolife-mcp");
+    let runtimes = home.at("runtimes");
+    let path = format!("{}:/usr/bin:/bin", home.at("bin").display());
+    let around = [
+        ("PSEUDOLIFE_SHIM_LAUNCHER", launcher.to_str().unwrap()),
+        ("PSEUDOLIFE_SHIM_RUNTIMES", runtimes.to_str().unwrap()),
+        ("PATH", path.as_str()),
+    ];
+    home.install(&around);
+    let file = home.at(".pseudolife-mcp/unattended-update.token");
+    home.token(&file, "f-update");
+    let words = ["update", "--schedule", "03:07", "--daemon-url", &far.url];
+    let pair = [
+        (URL_KEY, far.url.as_str()),
+        (FILE_KEY, file.to_str().unwrap()),
+    ];
+    let output = home.client_with(&words, "", &[&around[..], &pair].concat());
+    assert!(output.status.success(), "{output:?}");
+    far.forget();
+    let settle = || {
+        let output = home.client_with(&["installer", "app-logins"], "", &around);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let more = home.at(".config/systemd/user/pseudolife-update.service.d/bank.conf");
+    fs::create_dir_all(more.parent().unwrap()).unwrap();
+    fs::write(&more, "[Service]\nExecStart=\nExecStart=/bin/true\n").unwrap();
+    let said = settle();
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(
+        said.contains("The scheduled update: it is not exactly"),
+        "{said}"
+    );
+    assert!(far.requests.lock().unwrap().is_empty());
+    // Without that file it moves like the others.
+    fs::remove_file(&more).unwrap();
+    let said = settle();
+    assert!(said.contains("in the folder of that bank"), "{said}");
+}
+
 /// The command that a line prints for this computer is run here by the client
 /// that printed it, for each app that lost its login and for the schedule.
 /// `invite`, which the line gives for the bank's computer, is not run. For

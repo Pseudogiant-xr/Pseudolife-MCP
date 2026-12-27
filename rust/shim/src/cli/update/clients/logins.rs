@@ -74,6 +74,7 @@ fn folders<'a>(store: BankStore, find: &'a dyn Fn() -> Local) -> Folders<'a, Htt
         local: Default::default(),
         find,
         held_up: &settings_held_up,
+        codex_says: &|home, everywhere| Box::pin(entries::codex::ask(home.to_owned(), everywhere)),
         bank: &Http,
         asked: Default::default(),
         settled: Default::default(),

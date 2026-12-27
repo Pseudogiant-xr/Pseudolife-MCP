@@ -126,15 +126,51 @@ fn systemd_dir() -> PathBuf {
         .join("systemd/user")
 }
 
-fn user_environment(name: &str) -> Option<String> {
+/// The address, the token file and the token that one environment names, read
+/// once: what is checked is what is used. Empty ones count as none.
+#[derive(Clone, Default)]
+struct Source {
+    url: Option<String>,
+    file: Option<String>,
+    token: Option<String>,
+}
+
+impl Source {
+    const NAMES: [&str; 3] = [
+        "PSEUDOLIFE_MCP_DAEMON_URL",
+        "PSEUDOLIFE_MCP_TOKEN_FILE",
+        "PSEUDOLIFE_MCP_TOKEN",
+    ];
+
+    fn of(values: [Option<String>; 3]) -> Self {
+        let [url, file, token] = values.map(|value| value.filter(|value| !value.is_empty()));
+        Self { url, file, token }
+    }
+
+    fn has_login(&self) -> bool {
+        self.file.is_some() || self.token.is_some()
+    }
+
+    /// The first of the two with a login: this shell's, or the User scope's.
+    fn first(shell: Self, user: impl FnOnce() -> Self) -> Self {
+        if shell.has_login() { shell } else { user() }
+    }
+}
+
+/// The User-scope environment, in one process and one read.
+fn user_environment() -> Source {
     #[cfg(windows)]
     {
         // stdout stays internal. In particular, the user's bearer is never a
         // diagnostic, command argument, unit value or inherited-shell guess.
+        let read = |name| format!("[Environment]::GetEnvironmentVariable('{name}','User')");
         let script = format!(
-            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Environment]::GetEnvironmentVariable('{name}','User') | ConvertTo-Json -Compress"
+            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ConvertTo-Json -Compress -InputObject @({})",
+            Source::NAMES.map(read).join(",")
         );
-        let shell = crate::windows_powershell::executable().ok()?;
+        let Ok(shell) = crate::windows_powershell::executable() else {
+            return Source::default();
+        };
         let (code, out) = seams::run_cli(
             &[
                 shell,
@@ -149,25 +185,20 @@ fn user_environment(name: &str) -> Option<String> {
             false,
         );
         if code != 0 {
-            return None;
+            return Source::default();
         }
-        serde_json::from_str::<Option<String>>(out.trim_start_matches('\u{feff}').trim())
-            .ok()
-            .flatten()
-            .filter(|s| !s.is_empty())
+        serde_json::from_str(out.trim_start_matches('\u{feff}').trim())
+            .map_or_else(|_| Source::default(), Source::of)
     }
     #[cfg(not(windows))]
-    {
-        let _ = name;
-        None
-    }
+    Source::default()
 }
 
-fn credential(url: &str, file: Option<String>, token: Option<String>) -> bool {
+fn credential(url: &str, source: &Source) -> bool {
     CredentialProvider::for_address(
         url,
-        if file.is_some() { None } else { token },
-        file.map(PathBuf::from),
+        source.token.clone().filter(|_| source.file.is_none()),
+        source.file.as_ref().map(PathBuf::from),
     )
     .and_then(|provider| provider.snapshot())
     .is_ok_and(|snapshot| snapshot.token().is_some_and(|s| !s.is_empty()))
@@ -218,49 +249,35 @@ fn no_bearer_text(url: &str, windows: bool) -> String {
 /// Where the daemon's scheduled run takes its token from: the token file this
 /// shell names, else this shell's token; on Windows the User-scope
 /// environment's come after those.
-fn token_source() -> (Option<String>, Option<String>) {
-    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    const NAMES: [&str; 2] = ["PSEUDOLIFE_MCP_TOKEN_FILE", "PSEUDOLIFE_MCP_TOKEN"];
-    let [file, token] = NAMES.map(set);
-    if file.is_some() || token.is_some() {
-        return (file, token);
-    }
-    let [file, token] = NAMES.map(user_environment);
-    (file, token)
+fn token_source() -> Source {
+    let shell = Source::NAMES.map(|name| std::env::var(name).ok());
+    Source::first(Source::of(shell), user_environment)
 }
 
-/// The bank that the token [`token_source`] finds belongs to, for a message,
+/// The bank that the token in `source` belongs to, for a message,
 /// when that is not `url`: a token and an address in one environment are one
 /// pair, and a token without an address is for the default one, as everywhere
 /// in this client. A file that names its own address settles it by itself
 /// ([`credential`]). `connect` does not ask this: it writes the schedule while
 /// the environment still names the bank from before.
-fn token_for_another(
-    url: &str,
-    shell: &dyn Fn(&str) -> Option<String>,
-    user: &dyn Fn(&str) -> Option<String>,
-) -> Option<String> {
+fn token_for_another(url: &str, source: &Source) -> Option<String> {
     use crate::bank_address::Address;
-    let read = |from: &dyn Fn(&str) -> Option<String>, name: &str| {
-        from(name).filter(|value| !value.is_empty())
-    };
-    let (from, file) = [shell, user].into_iter().find_map(|from| {
-        let file = read(from, "PSEUDOLIFE_MCP_TOKEN_FILE");
-        (file.is_some() || read(from, "PSEUDOLIFE_MCP_TOKEN").is_some()).then_some((from, file))
-    })?;
-    let own = |file: String| {
-        let file = crate::credentials::expand_user(Path::new(&file)).unwrap_or(file.into());
-        !matches!(crate::bank_store::address_file(&file), Ok(None))
-    };
-    if file.is_some_and(own) {
+    if !source.has_login() {
         return None;
     }
-    let named = read(from, "PSEUDOLIFE_MCP_DAEMON_URL")
-        .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.to_owned());
+    let own = |file: &String| {
+        let file = crate::credentials::expand_user(Path::new(file)).unwrap_or(file.into());
+        !matches!(crate::bank_store::address_file(&file), Ok(None))
+    };
+    if source.file.as_ref().is_some_and(own) {
+        return None;
+    }
+    let named = source.url.as_deref();
+    let named = named.unwrap_or(crate::daemon_url::DEFAULT_URL);
     if named == url {
         return None;
     }
-    let (Ok(named), Ok(wanted)) = (Address::parse(&named), Address::parse(url)) else {
+    let (Ok(named), Ok(wanted)) = (Address::parse(named), Address::parse(url)) else {
         // Not shown: it could hold a password.
         return Some("an address that cannot be read".to_owned());
     };
@@ -269,21 +286,18 @@ fn token_for_another(
 
 /// The User-scope environment's token file, when it is the login for `url` of
 /// a task that names none itself. Another bank's stays where it is.
-fn inherited_token_file(url: &str, user: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let file = user("PSEUDOLIFE_MCP_TOKEN_FILE").filter(|file| !file.is_empty())?;
-    token_for_another(url, &|_| None, user)
-        .is_none()
-        .then_some(file)
+fn inherited_token_file(url: &str, user: Source) -> Option<String> {
+    let another = token_for_another(url, &user).is_some();
+    user.file.filter(|_| !another)
 }
 
 /// The token file the daemon's scheduled run at `url` gets. A token without a
 /// file is stored for that address. `None` without either.
-fn scheduled_token(url: &str) -> Result<Option<String>> {
-    let (file, token) = token_source();
-    if let Some(file) = file {
-        return full_path(&file).map(Some);
+fn scheduled_token(url: &str, source: &Source) -> Result<Option<String>> {
+    if let Some(file) = &source.file {
+        return full_path(file).map(Some);
     }
-    let Some(token) = token else {
+    let Some(token) = &source.token else {
         return Ok(None);
     };
     use crate::bank_store::{App, BankStore, Reason};
@@ -295,7 +309,7 @@ fn scheduled_token(url: &str) -> Result<Option<String>> {
             store
                 // Beside another one: the schedule that is there runs with
                 // that until the new definition is in.
-                .put(&address, App::Update, &token, Reason::SamePair)
+                .put(&address, App::Update, token, Reason::SamePair)
                 .map_err(|error| error.to_string())
         })
         .map_err(|error| {
@@ -722,8 +736,8 @@ fn client_kind(update: &Update) -> Result<bool> {
 pub(crate) fn schedule(update: &mut Update, when: &str) -> Result<()> {
     at(when)?;
     let url = &update.o.daemon_url;
-    let shell = |name: &str| std::env::var(name).ok();
-    if let Some(named) = token_for_another(url, &shell, &user_environment)
+    let source = token_source();
+    if let Some(named) = token_for_another(url, &source)
         && !client_kind(update)?
     {
         let url = &update.o.daemon_url;
@@ -731,36 +745,22 @@ pub(crate) fn schedule(update: &mut Update, when: &str) -> Result<()> {
             "the token in this environment goes with {named} (PSEUDOLIFE_MCP_DAEMON_URL, or the default without it), and this schedule is for {url}. Nothing was installed. If that token is for {url}, run it again with PSEUDOLIFE_MCP_DAEMON_URL={url} beside it"
         )));
     }
-    schedule_named(update, when, &NAMES)
-}
-
-fn schedule_named(update: &mut Update, when: &str, names: &Names) -> Result<()> {
-    schedule_checked(update, when, names, &|| Ok(()))
-}
-
-/// `--schedule`, with `before_write` run after every check and immediately
-/// before the task or unit is written (`connect` re-reads the schedule
-/// there); `--schedule` itself passes one that always succeeds.
-fn schedule_checked(
-    update: &mut Update,
-    when: &str,
-    names: &Names,
-    before_write: &dyn Fn() -> Result<()>,
-) -> Result<()> {
-    at(when)?;
     let client = client_kind(update)?;
-    schedule_for(update, when, names, client, &command, before_write)
+    schedule_for(update, when, &NAMES, client, &command, &source, &|| Ok(()))
 }
 
 /// `--schedule` past its machine-kind check: the daemon's `/health` for a
-/// client, the command (`argv_for`), the bearer for the daemon's run, then
-/// `before_write`, then the write.
+/// client, the command (`argv_for`), the bearer for the daemon's run (in
+/// `source`), then `before_write`, then the write. `connect` re-reads the
+/// schedule in `before_write`; `--schedule` itself passes one that always
+/// succeeds.
 fn schedule_for(
     update: &mut Update,
     when: &str,
     names: &Names,
     client: bool,
     argv_for: &dyn Fn(&str) -> Result<Vec<String>>,
+    source: &Source,
     before_write: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
     let (hour, minute) = at(when)?;
@@ -772,14 +772,14 @@ fn schedule_for(
         )));
     }
     let argv = argv_for(&update.o.daemon_url)?;
-    if !client && !daemon_bearer_resolves(&update.o.daemon_url) {
+    if !client && !credential(&update.o.daemon_url, source) {
         no_bearer(update, cfg!(windows))?;
     }
     before_write()?;
     let token_file = if client {
         None
     } else {
-        scheduled_token(&update.o.daemon_url)?
+        scheduled_token(&update.o.daemon_url, source)?
     };
     write(
         update,
@@ -800,13 +800,6 @@ fn schedule_for(
     Ok(())
 }
 
-/// Whether the daemon schedule's run finds a bearer for the daemon at `url`.
-/// Nothing is written.
-fn daemon_bearer_resolves(url: &str) -> bool {
-    let (file, token) = token_source();
-    credential(url, file, token)
-}
-
 /// Register the task or install the timer that runs `argv` daily at
 /// `hour:minute`, replacing one of the same name. Address and token file are
 /// in the one definition this writes.
@@ -819,6 +812,10 @@ fn write(
     argv: &[String],
     token_file: Option<&str>,
 ) -> Result<()> {
+    let carries = |what: &str| match token_file {
+        Some(_) => format!("; the {what} carries its own token file"),
+        None => String::new(),
+    };
     if cfg!(windows) {
         let task = if client {
             names.client_task
@@ -831,7 +828,10 @@ fn write(
         if code != 0 {
             return Err(registration_failure(code, &output));
         }
-        update.step(format!("registered the scheduled task '{task}' (daily at {hour:02}:{minute:02}); the task carries its own token file"));
+        update.step(format!(
+            "registered the scheduled task '{task}' (daily at {hour:02}:{minute:02}){}",
+            carries("task")
+        ));
     } else {
         let environment = environment_lines(client, token_file)?;
         let dir = systemd_dir();
@@ -843,7 +843,11 @@ fn write(
         install_systemd(&dir, name, hour, minute, argv, &environment, |args| {
             seams::run_cli(args, None, 30, false)
         })?;
-        update.step(format!("installed {name}.timer under {} (daily at {hour:02}:{minute:02}); the unit carries its own token file",dir.display()));
+        update.step(format!(
+            "installed {name}.timer under {} (daily at {hour:02}:{minute:02}){}",
+            dir.display(),
+            carries("unit")
+        ));
     }
     Ok(())
 }
@@ -1046,7 +1050,16 @@ Connection: close
             daemon_url: url,
             ..crate::cli::update::Options::default()
         });
-        let error = schedule_for(&mut update, "04:30", &names, true, &argv, &refuse).unwrap_err();
+        let error = schedule_for(
+            &mut update,
+            "04:30",
+            &names,
+            true,
+            &argv,
+            &Source::default(),
+            &refuse,
+        )
+        .unwrap_err();
         assert!(
             error.message.contains("did not answer /health"),
             "{}",
@@ -1061,9 +1074,17 @@ Connection: close
         });
         let no_argv = |_: &str| -> Result<Vec<String>> { Err(UpdateError::usage("no launcher")) };
         assert_eq!(
-            schedule_for(&mut update, "04:30", &names, true, &no_argv, &refuse)
-                .unwrap_err()
-                .message,
+            schedule_for(
+                &mut update,
+                "04:30",
+                &names,
+                true,
+                &no_argv,
+                &Source::default(),
+                &refuse
+            )
+            .unwrap_err()
+            .message,
             "no launcher"
         );
         assert_eq!(calls.get(), 0);
@@ -1074,9 +1095,17 @@ Connection: close
             ..crate::cli::update::Options::default()
         });
         assert_eq!(
-            schedule_for(&mut update, "04:30", &names, true, &argv, &refuse)
-                .unwrap_err()
-                .message,
+            schedule_for(
+                &mut update,
+                "04:30",
+                &names,
+                true,
+                &argv,
+                &Source::default(),
+                &refuse
+            )
+            .unwrap_err()
+            .message,
             "refused before the write"
         );
         assert_eq!(calls.get(), 1);
@@ -1182,7 +1211,8 @@ Connection: close
                 let found = from.iter().find(|(key, _)| *key == name);
                 found.map(|(_, value)| (*value).to_owned())
             };
-            let found = token_for_another(url, &|name| read(shell, name), &|name| read(user, name));
+            let of = |from| Source::of(Source::NAMES.map(|name| read(from, name)));
+            let found = token_for_another(url, &Source::first(of(shell), || of(user)));
             assert_eq!(found.as_deref(), *wanted, "{url} {shell:?} {user:?}");
         }
         // A task without a token file of its own runs with the User-scope
@@ -1201,10 +1231,37 @@ Connection: close
                 let found = user.iter().find(|(key, _)| *key == name);
                 found.map(|(_, value)| (*value).to_owned())
             };
-            let found = inherited_token_file(url, &read);
+            let found = inherited_token_file(url, Source::of(Source::NAMES.map(read)));
             assert_eq!(found.as_deref(), *wanted, "{url} {user:?}");
         }
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// The pair that is checked is the one that is used: the User scope is read
+    /// once, and only when this shell has no login.
+    #[test]
+    fn an_environment_is_read_once() {
+        let some = |text: &str| Some(text.to_owned());
+        let reads = std::cell::Cell::new(0);
+        let user = || {
+            reads.set(reads.get() + 1);
+            Source::of([some("https://bank.example.com"), some("/x"), some("")])
+        };
+        let found = Source::first(
+            Source::of([some("http://127.0.0.1:9"), None, some("")]),
+            user,
+        );
+        assert_eq!(found.url.as_deref(), Some("https://bank.example.com"));
+        assert_eq!(
+            (found.file.as_deref(), found.token.clone()),
+            (Some("/x"), None)
+        );
+        assert_eq!(reads.get(), 1);
+        let shell = Source::of([None, None, some("t")]);
+        assert!(Source::first(shell, user).url.is_none());
+        assert_eq!(reads.get(), 1);
+        #[cfg(not(windows))]
+        assert!(!user_environment().has_login());
     }
 
     #[test]

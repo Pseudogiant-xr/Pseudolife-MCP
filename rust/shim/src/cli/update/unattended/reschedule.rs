@@ -266,7 +266,7 @@ fn installed_kind_on(
         });
         found.token_file = own.or_else(|| {
             let url = found.url.as_deref().filter(|_| !client)?;
-            inherited_token_file(url, &user_environment)
+            inherited_token_file(url, user_environment())
         });
         Ok(Some(found))
     } else if host.linux {
@@ -1231,6 +1231,58 @@ fn unit_token_file(unit: &str) -> Option<String> {
     Some(file)
 }
 
+/// What Task Scheduler does without a setting of the user's own. A task that
+/// `--schedule` registers has these values, and an export leaves some of them
+/// out.
+const TASK_DEFAULTS: [(&str, &[&str]); 21] = [
+    ("AllowHardTerminate", &["true"]),
+    ("AllowStartOnDemand", &["true"]),
+    ("DisallowStartIfOnBatteries", &["true"]),
+    ("DisallowStartOnRemoteAppSession", &["false"]),
+    ("Duration", &["PT10M"]),
+    ("ExecutionTimeLimit", &["PT72H", "P3D"]),
+    ("Hidden", &["false"]),
+    ("IdleSettings", &[""]),
+    ("MultipleInstancesPolicy", &["IgnoreNew"]),
+    ("Priority", &["7"]),
+    ("RestartOnIdle", &["false"]),
+    ("RunOnlyIfIdle", &["false"]),
+    ("RunOnlyIfNetworkAvailable", &["false"]),
+    ("StartWhenAvailable", &["false"]),
+    ("StopIfGoingOnBatteries", &["true"]),
+    ("StopOnIdleEnd", &["true"]),
+    ("UseUnifiedSchedulingEngine", &["true", "false"]),
+    ("Volatile", &["false"]),
+    ("WaitTimeout", &["PT1H"]),
+    ("WakeToRun", &["false"]),
+    // Whether the task is on is told apart.
+    ("Enabled", &["true", "false"]),
+];
+
+/// The settings in a task's `<Settings>` that somebody changed: every one that
+/// is not known to have the value `--schedule` gives it.
+fn changed_settings(settings: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for part in settings.split('<').skip(1) {
+        let (tag, text) = part.split_once('>').unwrap_or((part, ""));
+        if tag.starts_with(['/', '!']) {
+            continue;
+        }
+        let name = tag.trim_end_matches('/').trim();
+        let known = TASK_DEFAULTS
+            .iter()
+            .any(|(known, values)| *known == name && values.contains(&text.trim()));
+        if !known {
+            found.push(if plain(name) {
+                format!("a changed {name} setting")
+            } else {
+                "a setting that cannot be read".into()
+            });
+        }
+    }
+    found
+}
+
 /// A scheduled task's `/XML`, as `--schedule` registers it: one action
 /// exactly as it registers it for the URL it names (`expected` gives that),
 /// one daily calendar trigger, nothing disabled, an interactive logon.
@@ -1253,7 +1305,7 @@ fn windows_parse(
     // only for `HighestAvailable`: the task `--schedule` registers
     // (`-RunLevel Limited`) exports no `RunLevel` at all (Windows dev VM,
     // 15 November 2026), and an absent element means least privilege.
-    let mut found: Vec<&str> = [
+    let mut found: Vec<String> = [
         ("<EndBoundary>", "an end date"),
         ("<Repetition>", "a repetition"),
         ("<RandomDelay>", "a random delay"),
@@ -1265,14 +1317,27 @@ fn windows_parse(
     ]
     .iter()
     .filter(|(element, _)| triggers.contains(element))
-    .map(|(_, setting)| *setting)
+    .map(|(_, setting)| (*setting).to_owned())
     .collect();
     if xml.contains("<RunLevel>HighestAvailable</RunLevel>") {
-        found.push("highest privileges");
+        found.push("highest privileges".into());
+    }
+    for (element, setting) in [
+        ("<Description>", "a description"),
+        ("<WorkingDirectory>", "a folder to start in"),
+    ] {
+        if xml.contains(element) {
+            found.push(setting.into());
+        }
+    }
+    match between(xml, "<Settings>", "</Settings>") {
+        Some(settings) => found.extend(changed_settings(settings)),
+        None if xml.contains("<Settings") => found.push("settings that cannot be read".into()),
+        None => {}
     }
     let differs = match found.as_slice() {
         [] => None,
-        [one] => Some((*one).to_owned()),
+        [one] => Some(one.clone()),
         [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
     };
     // Every action counts, whatever its attributes (`<Exec id="x">`) or kind
@@ -1573,7 +1638,7 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
         reason,
     };
     command(url).map_err(|error| refuse(error.message))?;
-    if !client && !daemon_bearer_resolves(url) {
+    if !client && !credential(url, &token_source()) {
         return Err(refuse(no_bearer_text(url, cfg!(windows))));
     }
     Ok(())
@@ -1635,7 +1700,7 @@ pub(crate) fn reschedule(
     let mut update = options(url);
     update.o.schedule = Some(when.to_owned());
     // The kind is worked out once: `same_kind` asks `client_kind`, and the
-    // verified answer is what `schedule_for` writes (`schedule_checked` would
+    // verified answer is what `schedule_for` writes ([`schedule`] would
     // ask again, and a daemon container started or stopped in between would
     // make it write the other kind).
     same_kind(&update, client).map_err(|refusal| Stop::Failed(refusal.reason))?;
@@ -1647,7 +1712,15 @@ pub(crate) fn reschedule(
             error
         })
     };
-    match schedule_for(&mut update, when, names, client, &command, &gate) {
+    match schedule_for(
+        &mut update,
+        when,
+        names,
+        client,
+        &command,
+        &token_source(),
+        &gate,
+    ) {
         Ok(()) => Ok(update.report.steps),
         Err(error) => Err(match changed.take() {
             Some(cause) => Stop::Changed(cause),
@@ -1852,6 +1925,68 @@ mod tests {
             assert!(!found.shaped, "{setting}");
             assert_eq!(found.differs.as_deref(), Some(setting));
         }
+        // What a person can change for the whole task.
+        let settings = |from: &'static str, to: &'static str| {
+            let found = read(&move |x: String| {
+                assert!(x.contains(from));
+                x.replacen(from, to, 1)
+            });
+            (found.shaped, found.differs)
+        };
+        let end = "</Settings>";
+        for (from, to, name) in [
+            (
+                end,
+                "<StartWhenAvailable>true</StartWhenAvailable></Settings>",
+                "StartWhenAvailable",
+            ),
+            (end, "<WakeToRun>true</WakeToRun></Settings>", "WakeToRun"),
+            (
+                end,
+                "<ExecutionTimeLimit>PT1H</ExecutionTimeLimit></Settings>",
+                "ExecutionTimeLimit",
+            ),
+            (end, "<Priority>4</Priority></Settings>", "Priority"),
+            (end, "<Unheard>x</Unheard></Settings>", "Unheard"),
+            (
+                "<DisallowStartIfOnBatteries>true<",
+                "<DisallowStartIfOnBatteries>false<",
+                "DisallowStartIfOnBatteries",
+            ),
+            (
+                "<StopIfGoingOnBatteries>true<",
+                "<StopIfGoingOnBatteries>false<",
+                "StopIfGoingOnBatteries",
+            ),
+        ] {
+            let wanted = format!("a changed {name} setting");
+            assert_eq!(settings(from, to), (false, Some(wanted)));
+        }
+        let restart = "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>";
+        let (shaped, differs) = settings(end, restart);
+        assert!(!shaped && differs.unwrap().contains("RestartOnFailure"));
+        for (from, to, wanted) in [
+            (
+                "<Settings>",
+                "<Settings lang=\"x\">",
+                "settings that cannot be read",
+            ),
+            (
+                "<URI>",
+                "<Description>nightly</Description><URI>",
+                "a description",
+            ),
+            (
+                "</Arguments>",
+                "</Arguments><WorkingDirectory>C:\\x</WorkingDirectory>",
+                "a folder to start in",
+            ),
+        ] {
+            assert_eq!(settings(from, to), (false, Some(wanted.to_owned())));
+        }
+        // The same values written out are no change.
+        let written = "<AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>false</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>P3D</ExecutionTimeLimit><Priority>7</Priority></Settings>";
+        assert_eq!(settings(end, written), (true, None));
         // Several are listed together.
         let both = read(&|x: String| {
             x.replace(

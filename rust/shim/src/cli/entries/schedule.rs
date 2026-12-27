@@ -17,6 +17,10 @@ pub(super) struct Seen {
 }
 
 impl Seen {
+    pub(super) fn shaped(&self) -> bool {
+        self.shaped
+    }
+
     fn of(found: &Installed) -> Self {
         Self {
             time: found.time.clone(),

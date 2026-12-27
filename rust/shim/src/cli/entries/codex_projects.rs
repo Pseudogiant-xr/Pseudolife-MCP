@@ -13,7 +13,7 @@ const KEYS: [&str; 3] = [URL_KEY, FILE_KEY, TOKEN_KEY];
 
 /// A repository chooses the names in it, so whatever could change how a
 /// terminal shows the text is written out.
-fn shown(path: &Path) -> String {
+pub(super) fn shown(path: &Path) -> String {
     let mut out = String::new();
     for letter in path.display().to_string().chars() {
         match letter {
@@ -116,10 +116,12 @@ pub(in crate::cli) async fn projects(
             let env = &layer["config"]["mcp_servers"][SERVER]["env"];
             for (value, key) in named.iter_mut().zip(KEYS) {
                 if value.is_none() {
-                    *value = match &env[key] {
-                        Value::Null => None,
-                        Value::String(text) => Some(text.clone()),
-                        other => Some(other.to_string()),
+                    let set = env.as_object().into_iter().flatten();
+                    let mut set = set.filter(|(name, _)| codex::same_name(name, key));
+                    *value = match set.next().map(|(_, set)| set) {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(text)) => Some(text.clone()),
+                        Some(other) => Some(other.to_string()),
                     };
                 }
             }

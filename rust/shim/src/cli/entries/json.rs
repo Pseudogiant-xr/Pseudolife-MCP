@@ -240,6 +240,9 @@ impl Place {
                 Some(_) => return other,
             }
         };
+        if super::other_spelling(env.iter().map(|(name, _)| name.as_str()), cfg!(windows)) {
+            return other;
+        }
         Entry {
             kind: if self.part == Part::Settings {
                 Kind::Settings

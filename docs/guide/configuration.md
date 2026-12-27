@@ -4939,10 +4939,21 @@ There is nothing to do, and each app that changed gets one line.
   settings.
 - An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, without a
   line, because its address can come from outside, for example from your shell.
-  Codex is different: it gives its server nothing from the shell that
-  `env_vars` in the entry does not list. So a Codex entry that has no address
-  and does not list it there is one for `http://127.0.0.1:8765`. It moves like
-  the others, and the address is written beside the token file.
+  Codex is different: its server gets this variable from your shell only when
+  `env_vars` in the entry lists it. So a Codex entry that has no address and
+  does not list it there is one for `http://127.0.0.1:8765`. It moves like the
+  others, and the address is written beside the token file. Codex is asked
+  first: when another configuration of Codex or a project you trust sets an
+  address or passes one on, or when Codex does not answer, the entry stays as
+  it is and one line says why.
+- Codex's login stays where it is while a project you trust names another
+  address and no token file, because that project works with the same login.
+  To let it move, give the project's `.codex/config.toml` a
+  `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or remove the address there when both
+  are the same bank.
+- A scheduled update that you changed by hand (a systemd drop-in, or a setting
+  of the Windows task such as running on battery) stays as it is, and one line
+  names it.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 

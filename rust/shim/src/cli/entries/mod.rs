@@ -64,6 +64,18 @@ pub(in crate::cli) enum Setting {
     Other,
 }
 
+/// Whether an environment names one of our variables in another spelling. On
+/// Windows it is the same variable, so what the entry then uses cannot be told
+/// from our own spelling.
+fn other_spelling<'a>(names: impl IntoIterator<Item = &'a str>, windows: bool) -> bool {
+    windows
+        && names.into_iter().any(|name| {
+            [URL_KEY, FILE_KEY, TOKEN_KEY]
+                .iter()
+                .any(|key| name != *key && name.eq_ignore_ascii_case(key))
+        })
+}
+
 /// A text as a message or a failed test may show it: a path as it is, of an
 /// address the scheme and the host, and nothing of any other text, because a
 /// person can have put a token into it.
@@ -190,6 +202,21 @@ impl Entry {
             return Ok(());
         };
         Err(format!("the entry was not changed: {why}"))
+    }
+
+    /// Codex's registration names no address, so it is for the default one as
+    /// long as nothing else in Codex says another.
+    pub(in crate::cli) fn implied(&self) -> bool {
+        self.url.text().is_some()
+            && matches!(&self.whole, Whole::Codex(server)
+                if self.kind == Kind::Program
+                    && server.get("env").and_then(|env| env.get(URL_KEY)).is_none())
+    }
+
+    /// A schedule that is not exactly what `--schedule` writes: what it runs
+    /// with can come from elsewhere too, and it is never written again.
+    pub(in crate::cli) fn hand_made(&self) -> bool {
+        matches!(&self.whole, Whole::Schedule(seen) if !seen.shaped())
     }
 
     /// The token the entry holds itself, as a setting or in a header.

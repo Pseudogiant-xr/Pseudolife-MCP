@@ -4,8 +4,8 @@ It lies in a folder of that address, and the file ``pseudolife-bank-address``
 beside it holds the address in one line. Everything that sends the token
 compares the two first: the client, each plugin hook in bash, and
 ``lifecycle.ps1``. A recording bank stands at the address in use, and one
-table runs through every sender. A token file with nothing beside it goes out
-as it always did, except from a folder that Pseudolife made for a bank.
+table runs through every sender. A token file in a folder that Pseudolife made
+for a bank is used only with that file beside it.
 
 The comparison itself has one implementation, in the client
 (``rust/shim/src/bank_address.rs``). A hook decides alone only when the line

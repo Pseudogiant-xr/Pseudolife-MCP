@@ -13,12 +13,14 @@
 //! A token is sent only to the address of the entry it was read from, and
 //! never when it is known to be another bank's: this computer's own tokens
 //! go to this computer's own bank alone.
+use super::codex::Told;
 use super::own_bank::Local;
 use super::{Entry, Found, Kind, Pair, Place, Replaced, Setting, json};
 use crate::bank_address::Address;
 use crate::bank_store::{self, ADDRESS_FILE, App, BankStore, Reason, TokenFor};
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 /// What `/health` says about a bank.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +53,10 @@ pub(in crate::cli) trait Bank {
 /// each `None` when they do not name it at all.
 pub(in crate::cli) type Named = [Option<String>; 3];
 
-/// Why Claude Code's settings keep the login they have.
+/// Codex's answer to [`super::codex::ask`].
+pub(in crate::cli) type Asked = Pin<Box<dyn Future<Output = Result<Told, String>>>>;
+
+/// Why the settings of Claude Code or of Codex keep the login they have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::cli) enum HeldUp {
     /// `who` takes it from there and could not go on without it.
@@ -175,6 +180,9 @@ pub(in crate::cli) struct Folders<'a, B> {
     /// Who stands in the way when Claude Code's settings go from the first to
     /// the second. It reads the disk at every call.
     pub held_up: &'a dyn Fn(&Named, &Named) -> Option<HeldUp>,
+    /// What Codex under this home says, with `true` about its trusted projects
+    /// as well.
+    pub codex_says: &'a dyn Fn(&Path, bool) -> Asked,
     pub bank: &'a B,
     /// What the banks said in this run, so no token is offered twice.
     pub asked: RefCell<Vec<(TokenFor, Answer)>>,
@@ -219,18 +227,23 @@ impl<B: Bank> Folders<'_, B> {
         let left = |why: &str| Outcome::Left(format!("{who}: {why}"));
         let bank_of = |url: &Setting| match url.text() {
             // An HTTP entry's address goes on with the path of its service.
-            Some(url) => origin(url)
+            Some(url) if !entry.implied() => origin(url)
                 .and_then(|url| Address::parse(&url).ok())
                 .map_or_else(
                     || "its bank".to_owned(),
                     |address| format!("the bank at {address}"),
                 ),
-            None => "its bank".to_owned(),
+            _ => "its bank".to_owned(),
         };
         if entry.kind == Kind::Other {
             return left(
                 "its entry has a form this client cannot read, so it was not changed. Nothing to do if the app reaches your bank",
             );
+        }
+        // The address can come from outside, from a shell for example that this
+        // run does not see: nobody is asked with the token, and it stays.
+        if entry.url == Setting::Unset {
+            return Outcome::Quiet;
         }
         // The file wins over a token in the entry, as in the client itself.
         let file = match &entry.file {
@@ -267,12 +280,9 @@ impl<B: Bank> Folders<'_, B> {
         };
         let url = match &entry.url {
             Setting::Text(url) => url.clone(),
-            Setting::Other => {
+            Setting::Other | Setting::Unset => {
                 return left("the address in its entry is not text, so nothing was changed");
             }
-            // It can come from outside, from a shell for example that this
-            // run does not see: nobody is asked with the token, and it stays.
-            Setting::Unset => return Outcome::Quiet,
         };
         let Ok(address) = Address::parse(&url) else {
             return left("the address in its entry is not one of a bank, so nothing was changed");
@@ -289,7 +299,15 @@ impl<B: Bank> Folders<'_, B> {
                 )
             };
         }
-        if let Err(refusal) = bank_store::check(&path, &url) {
+        let whose = self.whose(&path);
+        let fits = bank_store::check(&path, &url);
+        // A login in the folder of this very address goes nowhere else.
+        if !(whose == Whose::Bank && fits.is_ok())
+            && let Some(outcome) = self.unsure(place, &entry, &address, whose).await
+        {
+            return outcome;
+        }
+        if let Err(refusal) = fits {
             // The bank's folder can hold a login for the app by now.
             if let Some(outcome) = self.instead(place, &entry, &url, &address, places).await {
                 return outcome;
@@ -303,7 +321,6 @@ impl<B: Bank> Folders<'_, B> {
                 None => refusal.to_string(),
             });
         }
-        let whose = self.whose(&path);
         // Only a loopback address can be this computer's own bank, so no
         // other one asks Docker.
         if whose == Whose::Bank
@@ -392,6 +409,49 @@ impl<B: Bank> Folders<'_, B> {
                 }
             },
         }
+    }
+
+    /// The entry does not settle by itself which bank and which login the app
+    /// uses. Then nothing is sent and nothing changes. One line says so, unless
+    /// the token file is the user's own, which stays where it is anyway.
+    async fn unsure(
+        &self,
+        place: &Place,
+        entry: &Entry,
+        address: &Address,
+        whose: Whose,
+    ) -> Option<Outcome> {
+        let who = who(place);
+        let implied = entry.implied();
+        let left = |why: String| {
+            if whose == Whose::User && !implied {
+                return Some(Outcome::Quiet);
+            }
+            Some(Outcome::Left(format!("{who}: {why}")))
+        };
+        if entry.hand_made() {
+            return left(
+                "it is not exactly what `pseudolife-mcp update --schedule` writes, so it was not changed. Nothing to do if it reaches your bank".into(),
+            );
+        }
+        let Place::CodexRegistration(home) = place else {
+            return None;
+        };
+        let told = match (self.codex_says)(home, implied).await {
+            Ok(told) => told,
+            // The entry names both itself.
+            Err(_) if !implied => return None,
+            Err(why) => return left(format!("its settings were not changed: {why}")),
+        };
+        if !told.decides(entry) {
+            return left(format!(
+                "{ANOTHER_LAYER}, so nothing was changed. Nothing to do if Codex reaches your bank"
+            ));
+        }
+        let why = told.another_bank(address).filter(|_| implied)?;
+        left(format!(
+            "its entry names no address, and {why}, so nothing was changed. Nothing to do if Codex reaches your bank"
+        ))
     }
 
     /// The app's login in the folder of its bank, for an entry whose own file
@@ -687,8 +747,27 @@ impl<B: Bank> Folders<'_, B> {
     }
 
     /// Who stands in the way when `place` gets a login in the folder of its
-    /// bank: only Claude Code's settings hand theirs on.
-    fn held(&self, place: &Place, entry: &Entry, url: &str, address: &Address) -> Option<HeldUp> {
+    /// bank: Claude Code's settings and Codex's registration hand theirs on.
+    async fn held(&self, turn: &Turn<'_>) -> Option<HeldUp> {
+        let Turn {
+            place,
+            entry,
+            url,
+            address,
+            ..
+        } = turn;
+        if let Place::CodexRegistration(home) = place {
+            let told = match (self.codex_says)(home, true).await {
+                Ok(told) if told.decides(entry) => told,
+                Ok(_) => return Some(HeldUp::Unread(ANOTHER_LAYER.into())),
+                Err(why) => return Some(HeldUp::Unread(why)),
+            };
+            let another = told.another_bank(address).filter(|_| entry.implied());
+            return match another {
+                Some(why) => Some(HeldUp::Unread(why)),
+                None => told.borrower(turn.path, address),
+            };
+        }
         if !is_settings(place) {
             return None;
         }
@@ -696,7 +775,7 @@ impl<B: Bank> Folders<'_, B> {
         let mut after = before.clone();
         let file = format!("{}.token", app_name(place.app()));
         let file = self.store.folder(address).join(file);
-        after[0] = Some(url.to_owned());
+        after[0] = Some((*url).to_owned());
         after[1] = Some(file.display().to_string());
         (self.held_up)(&before, &after)
     }
@@ -709,7 +788,7 @@ impl<B: Bank> Folders<'_, B> {
                 turn.who
             )))
         };
-        match self.held(turn.place, turn.entry, turn.url, turn.address) {
+        match self.held(turn).await {
             // Both work with it as before.
             Some(HeldUp::By { .. }) if turn.held().as_ref() == Some(pair) => {
                 return Some(Outcome::Quiet);
@@ -844,6 +923,10 @@ impl Turn<'_> {
         bank_store::open(self.url, self.path).ok().flatten()
     }
 }
+
+/// Why Codex's registration stays.
+const ANOTHER_LAYER: &str =
+    "another configuration of Codex than your config.toml sets its address or its login";
 
 /// Why the settings stay when nobody can say who else uses them.
 fn unread(why: &str) -> String {

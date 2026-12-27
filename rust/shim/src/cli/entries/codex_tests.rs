@@ -347,3 +347,52 @@ fn a_registration_can_hold_a_token_itself() {
         assert!(!format!("{entry:?}").contains("t-"), "{server}");
     }
 }
+
+/// Windows reads a variable's name without regard to its case. An entry with
+/// another spelling of ours names a bank that this client would not see.
+#[test]
+fn another_spelling_of_a_variable_is_not_read_as_a_missing_one() {
+    let lower = URL_KEY.to_lowercase();
+    for (names, on_windows) in [
+        (vec![URL_KEY, FILE_KEY, "Path"], false),
+        (vec![lower.as_str(), FILE_KEY], true),
+        (vec![URL_KEY, lower.as_str()], true),
+        (vec!["Pseudolife_Mcp_Token"], true),
+    ] {
+        assert_eq!(
+            super::super::other_spelling(names.clone(), true),
+            on_windows
+        );
+        assert!(!super::super::other_spelling(names, false));
+    }
+    let found = entry(&json!({"command": "x", "env": {lower: BANK, FILE_KEY: "/x"}}));
+    let kind = if cfg!(windows) {
+        Kind::Other
+    } else {
+        Kind::Program
+    };
+    assert_eq!(found.kind, kind);
+}
+
+/// Codex is asked outside of every project first, and about the projects only
+/// when it matters.
+#[tokio::test]
+async fn codex_is_asked_what_else_sets_the_connection() {
+    let home = Home::new();
+    home.write(CONFIG);
+    let work = home.0.join("work");
+    std::fs::create_dir_all(work.join(".codex")).unwrap();
+    std::fs::write(work.join(".codex/config.toml"), "").unwrap();
+    let mut held = user(CONFIG);
+    held["projects"][work.to_str().unwrap()] = json!({"trust_level": "trusted"});
+    let mut fake = FakeCodex::new(&home.0, held);
+    let entry = found(&home);
+    for everywhere in [false, true] {
+        let told = told_through(&mut fake, &home.0, everywhere).await.unwrap();
+        assert!(told.decides(&entry));
+        assert_eq!(told.projects.found.len(), usize::from(everywhere));
+    }
+    fake.project = json!({URL_KEY: "https://other.example.com"});
+    let told = told_through(&mut fake, &home.0, false).await.unwrap();
+    assert!(!told.decides(&entry));
+}

@@ -448,11 +448,14 @@ fn desktop_token_from_map(raw: &str) -> Result<String, Refusal> {
         .collect();
     match matches.as_slice() {
         [token] => Ok(token.clone()),
-        _ => refuse(format!(
-            "the daemon token map must contain exactly one usable credential for principal '{DEFAULT_WRITER_ID}'; found {}",
-            matches.len()
-        )),
+        _ => refuse(no_desktop_token(matches.len())),
     }
+}
+
+fn no_desktop_token(found: usize) -> String {
+    format!(
+        "the daemon token map must contain exactly one usable credential for principal '{DEFAULT_WRITER_ID}'; found {found}"
+    )
 }
 
 /// `PSEUDOLIFE_MCP_TOKENS` (`token:principal,...`) as ordered pairs: the
@@ -851,6 +854,14 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     } else {
         None
     };
+    if options.own_bank
+        && elsewhere.is_none()
+        && existing_file.is_none()
+        && options.token_file.is_none()
+        && super::credentials::map_without(DEFAULT_WRITER_ID)
+    {
+        return refuse(no_desktop_token(0));
+    }
     if own.is_some() {
         existing_file = None;
     }

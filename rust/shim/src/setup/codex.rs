@@ -8,7 +8,7 @@ mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
     CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards, forwards_address,
-    verify_installer_credential, wait_for_credential,
+    same_name, verify_installer_credential, wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
@@ -460,7 +460,7 @@ pub fn plan_replace(
 }
 
 /// Whether the user's own layer, which sets `before`, decides the connection.
-fn users_connection(
+pub(crate) fn users_connection(
     effective: &Map<String, Value>,
     before: &Map<String, Value>,
 ) -> Result<bool, SetupError> {

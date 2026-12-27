@@ -29,6 +29,7 @@ const SLOW: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(in crate::cli) struct Repository {
     /// Its main folder, or git's own folder where it has none.
+    #[allow(dead_code)] // For a caller that names the repository.
     pub main: PathBuf,
     /// The top of each worktree, and the folders below them with a file that
     /// `connect` looks for.
@@ -164,6 +165,7 @@ fn walk(tops: Vec<PathBuf>, others: bool, most: Duration, found: &mut Repository
 impl Starts {
     /// Look again from here on. What a slow search found stays, and only the
     /// files there are read again.
+    #[allow(dead_code)] // For a caller that looks twice in one run.
     pub(in crate::cli) fn forget(&self) {
         self.walked.borrow_mut().retain(|_, found| found.slow);
     }

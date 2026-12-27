@@ -325,6 +325,13 @@ fn principal_token(principal: &str) -> Result<Option<String>, String> {
     token_for(principal, env(MAP_SOURCE_ENV), env(SOURCE_ENV))
 }
 
+/// The installer brought a token map that has none for `principal`, and no
+/// single token: the bank asks for a token that this app does not have.
+pub(super) fn map_without(principal: &str) -> bool {
+    env(MAP_SOURCE_ENV).is_some_and(|map| !map.trim().is_empty())
+        && matches!(principal_token(principal), Ok(None))
+}
+
 fn read_token(path: &Path) -> Result<Option<String>, &'static str> {
     crate::credentials::CredentialProvider::new(None, Some(path.to_path_buf()))
         .and_then(|provider| provider.snapshot())

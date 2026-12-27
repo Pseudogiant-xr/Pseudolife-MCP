@@ -1,6 +1,7 @@
 //! One entry at a time against banks that write down every token they see.
 //! Each test has its home in a temporary folder of its own.
 use super::super::borrowers::among;
+use super::super::codex_projects::{Project, Projects};
 use super::super::own_bank::{Local, OwnBank};
 use super::super::{FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use super::*;
@@ -150,6 +151,7 @@ impl Home {
             local: local.into(),
             find: &|| panic!("Docker was asked"),
             held_up: &|_, _| None,
+            codex_says: &|_, _| panic!("Codex was asked"),
             bank: banks,
             asked: RefCell::default(),
             settled: RefCell::default(),
@@ -170,6 +172,35 @@ impl Home {
         let folders = Folders {
             held_up: &held_up,
             ..self.folders(banks, local)
+        };
+        block(folders.run(places))
+    }
+    /// Codex's registration with these two settings, under this home.
+    fn codex(&self, url: Option<&str>, file: &Path) -> Place {
+        let folder = self.0.join(".codex");
+        let url = url.map_or(String::new(), |url| format!("{URL_KEY} = {url:?}\n"));
+        let text = format!(
+            "[mcp_servers.pseudolife-memory]\ncommand = \"pseudolife-mcp\"\n[mcp_servers.pseudolife-memory.env]\n{url}{FILE_KEY} = {file:?}\n"
+        );
+        std::fs::write(folder.join("config.toml"), text).unwrap();
+        Place::CodexRegistration(folder)
+    }
+    /// Codex's answer when nothing but that file and these projects count.
+    fn effective(&self, projects: Vec<Project>) -> Result<Told, String> {
+        let text = std::fs::read_to_string(self.0.join(".codex/config.toml")).unwrap();
+        let user = serde_json::to_value(toml::from_str::<toml::Value>(&text).unwrap()).unwrap();
+        let server = user["mcp_servers"]["pseudolife-memory"].clone();
+        let projects = Projects {
+            found: projects,
+            unread: Vec::new(),
+        };
+        Ok(Told::fixture(server, projects))
+    }
+    fn told(&self, banks: &Banks, places: &[Place], told: &Result<Told, String>) -> Report {
+        let says = |_: &Path, _| -> Asked { Box::pin(std::future::ready(told.clone())) };
+        let folders = Folders {
+            codex_says: &says,
+            ..self.folders(banks, own())
         };
         block(folders.run(places))
     }
@@ -964,9 +995,252 @@ fn an_entry_without_an_address_is_left_alone() {
         std::fs::write(folder.join("config.toml"), codex(&file, "")).unwrap();
         let mut unclear = Banks::default().with(OWN, Some(PRINT), &[(token, None)]);
         unclear.unclear = true;
-        let report = home.run(&unclear, own(), &[Place::CodexRegistration(folder)]);
+        let told = home.effective(Vec::new());
+        let report = home.told(&unclear, &[Place::CodexRegistration(folder)], &told);
         assert_eq!(report.later.len(), 1, "{token}: {report:?}");
         assert_eq!(unclear.saw(OWN), [token]);
+    }
+}
+
+fn project(named: [Option<&str>; 3], passes_on: [bool; 3]) -> Project {
+    Project {
+        folder: "/work".into(),
+        named: named.map(|named| named.map(str::to_owned)),
+        passes_on,
+    }
+}
+
+/// An entry of Codex without an address is for the default one only while
+/// nothing in Codex says another: else it stays, nobody is asked with its
+/// token, and one line says why.
+#[test]
+fn codexs_entry_without_an_address_is_for_the_default_one_while_nothing_says_another() {
+    let home = Home::new();
+    let file = home.earlier("codex.token");
+    home.token(&file, "t-far");
+    let mine = home.0.join("mine.token");
+    home.token(&mine, "t-far");
+    let answer = |more: Value, projects: Vec<Project>, unread: Vec<String>| {
+        let mut server = json!({"command": "pseudolife-mcp", "env": {FILE_KEY: file}});
+        for (key, value) in more.as_object().unwrap() {
+            server[key] = value.clone();
+        }
+        let projects = Projects {
+            found: projects,
+            unread,
+        };
+        Ok(Told::fixture(server, projects))
+    };
+    let plain = || answer(json!({}), vec![], vec![]);
+    let alone = |found| answer(json!({}), vec![found], vec![]);
+    let no = [false; 3];
+    let shell = [true, false, false];
+    // What Codex says, and a part of the line of an entry that stays.
+    let cases = [
+        (plain(), None),
+        (
+            Err("Codex did not start".to_owned()),
+            Some("Codex did not start"),
+        ),
+        (
+            answer(
+                json!({"env": {FILE_KEY: file, URL_KEY: FAR}}),
+                vec![],
+                vec![],
+            ),
+            Some("another configuration of Codex"),
+        ),
+        (
+            answer(json!({"env": {FILE_KEY: "/other.token"}}), vec![], vec![]),
+            Some("another configuration of Codex"),
+        ),
+        (
+            answer(json!({"env_vars": [URL_KEY]}), vec![], vec![]),
+            Some("another configuration of Codex"),
+        ),
+        (
+            answer(json!({"env_vars": [{"name": URL_KEY}]}), vec![], vec![]),
+            Some("another configuration of Codex"),
+        ),
+        (answer(json!({"env_vars": ["HOME"]}), vec![], vec![]), None),
+        (
+            alone(project([Some(FAR), None, None], no)),
+            Some("the project /work names https://bank.example.com:8765,"),
+        ),
+        // Not even with a token file of the project's own.
+        (
+            alone(project([Some(FAR), Some("/own.token"), None], no)),
+            Some("the project /work names https://bank.example.com:8765,"),
+        ),
+        (
+            alone(project([Some("bank"), None, None], no)),
+            Some("the project /work names an address of its own"),
+        ),
+        (
+            alone(project([None, None, None], shell)),
+            Some("the project /work takes the address from the shell"),
+        ),
+        // What it names wins over the shell.
+        (alone(project([Some(OWN), None, None], shell)), None),
+        (alone(project([None, Some("/own.token"), None], no)), None),
+        (
+            answer(json!({}), vec![], vec!["Codex did not say it".to_owned()]),
+            Some("Codex did not say it"),
+        ),
+    ];
+    for (told, stays) in cases {
+        for (file, moves) in [(&file, true), (&mine, false)] {
+            let told = match &told {
+                // The answer goes with the file that the entry names.
+                Ok(_) if !moves && stays.is_none_or(|why| why.starts_with("another")) => continue,
+                Ok(told) if !moves => Ok(told.with_file(file)),
+                other => other.clone(),
+            };
+            let place = home.codex(None, file);
+            let before = std::fs::read(home.0.join(".codex/config.toml")).unwrap();
+            let mut banks = Banks::default().with(OWN, Some(PRINT), &[("t-far", None)]);
+            banks.unclear = true;
+            let report = home.told(&banks, std::slice::from_ref(&place), &told);
+            match stays {
+                None => {
+                    assert_eq!(report.later.len(), 1, "{report:?}");
+                    assert_eq!(banks.saw(OWN), ["t-far"]);
+                }
+                Some(why) => {
+                    assert!(
+                        banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty(),
+                        "{why}"
+                    );
+                    let [line] = &report.left[..] else {
+                        panic!("{why}: {report:?}")
+                    };
+                    assert!(line.starts_with("Codex: ") && line.contains(why), "{line}");
+                    assert_eq!(report.lines().count(), 1, "{report:?}");
+                }
+            }
+            let now = std::fs::read(home.0.join(".codex/config.toml")).unwrap();
+            assert_eq!(now, before);
+        }
+    }
+}
+
+/// Codex is asked again right before the login is stored: what it says then
+/// counts.
+#[test]
+fn what_codex_says_right_before_the_change_counts() {
+    let home = Home::new();
+    let file = home.earlier("codex.token");
+    home.token(&file, "t-codex");
+    let place = home.codex(None, &file);
+    let before = home.effective(vec![]);
+    let project = |named| home.effective(vec![project(named, [false; 3])]);
+    let env = json!({FILE_KEY: file, URL_KEY: FAR});
+    let layer = Told::fixture(json!({"command": "x", "env": env}), Projects::default());
+    let banks = Banks::default().with(OWN, Some(PRINT), &[("t-codex", Some("codex"))]);
+    for (now, why) in [
+        (project([Some(FAR), None, None]), "the project /work names"),
+        (
+            project([Some(FAR), Some("/own"), None]),
+            "the project /work names",
+        ),
+        (Ok(layer), "another configuration of Codex"),
+        (Err("Codex stopped".to_owned()), "Codex stopped"),
+    ] {
+        let asked = std::cell::Cell::new(0);
+        let says = |_: &Path, _| -> Asked {
+            asked.set(asked.get() + 1);
+            let told = if asked.get() == 1 { &before } else { &now };
+            Box::pin(std::future::ready(told.clone()))
+        };
+        let folders = Folders {
+            codex_says: &says,
+            ..home.folders(&banks, own())
+        };
+        let report = block(folders.run(std::slice::from_ref(&place)));
+        assert_eq!(asked.get(), 2);
+        assert!(report.left[0].contains(why), "{report:?}");
+        assert!(!home.store().folder(&Address::parse(OWN).unwrap()).exists());
+    }
+}
+
+/// Codex's entry names its bank, and another configuration of Codex sets
+/// another one: the token file can be that one's, so nobody is asked.
+#[test]
+fn codexs_entry_is_not_asked_about_while_another_configuration_wins() {
+    let home = Home::new();
+    let (file, mine) = (home.earlier("codex.token"), home.0.join("mine.token"));
+    for (file, lines) in [(&file, 1), (&mine, 0)] {
+        home.token(file, "t-far");
+        let place = home.codex(Some(FAR), file);
+        let env = json!({URL_KEY: "https://other.example.com", FILE_KEY: file});
+        let server = json!({"command": "pseudolife-mcp", "env": env});
+        let told = Ok(Told::fixture(server, Projects::default()));
+        let banks = Banks::default().with(FAR, None, &[("t-far", None)]);
+        let report = home.told(&banks, std::slice::from_ref(&place), &told);
+        assert_eq!((report.left.len(), report.lines().count()), (lines, lines));
+        assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
+        // Codex cannot be started here: the entry itself names both.
+        let banks = Banks::default().with(FAR, None, &[("t-new", None)]);
+        let report = home.told(&banks, &[place], &Err("no Codex".to_owned()));
+        assert!(report.left[0].contains("does not accept"), "{report:?}");
+        assert_eq!(banks.saw(FAR), ["t-far"]);
+    }
+}
+
+/// A project that Codex trusts names another address and no token file, so it
+/// works with the entry's. That login stays where it is while it works; one
+/// that does not is named with the way out.
+#[test]
+fn codexs_login_stays_while_a_trusted_project_works_with_it() {
+    let home = Home::new();
+    let file = home.earlier("codex.token");
+    home.token(&file, "t-far");
+    let place = home.codex(Some(FAR), &file);
+    let there = |named| home.effective(vec![project(named, [false; 3])]);
+    let folder = home.store().folder(&Address::parse(FAR).unwrap());
+    let banks = Banks::default().with(FAR, None, &[("t-far", Some("codex"))]);
+    let told = there([Some(OWN), None, None]);
+    let report = home.told(&banks, std::slice::from_ref(&place), &told);
+    assert!(report.is_empty() && !folder.exists(), "{report:?}");
+    // Nobody can say whether one does.
+    let mut unread = home.effective(vec![]);
+    if let Ok(told) = &mut unread {
+        *told = told.with_unread("Codex did not say it");
+    }
+    let report = home.told(&banks, std::slice::from_ref(&place), &unread);
+    assert!(
+        report.left[0].contains("stays where it is, because Codex did not say it"),
+        "{report:?}"
+    );
+    assert!(!folder.exists());
+    // The bank ended it, and a copy of an earlier one works.
+    home.token(&file, "t-ended");
+    home.copy("codex.token", "t-far", 5);
+    let report = home.told(&banks, std::slice::from_ref(&place), &told);
+    let [line] = &report.left[..] else {
+        panic!("{report:?}")
+    };
+    for part in [
+        "the project /work, connected to http://127.0.0.1:8765,",
+        ".codex/config.toml",
+        FILE_KEY,
+        "run the update again",
+    ] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    assert!(!folder.exists());
+    // One with a token file of its own, or at the same bank, needs nothing.
+    for named in [
+        [Some(OWN), Some("/own.token"), None],
+        [Some("https://BANK.example.com:8765/"), None, None],
+        [None, Some("/own.token"), None],
+    ] {
+        let home = Home::new();
+        home.token(&home.earlier("codex.token"), "t-far");
+        let place = home.codex(Some(FAR), &home.earlier("codex.token"));
+        let told = home.effective(vec![project(named, [false; 3])]);
+        home.told(&banks, &[place], &told);
+        assert!(home.store().folder(&Address::parse(FAR).unwrap()).exists());
     }
 }
 

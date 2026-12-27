@@ -19,11 +19,19 @@ pub fn effective_value(server: &Map<String, Value>, key: &str) -> Option<String>
     None
 }
 
+/// Whether two names are one variable: Windows does not look at the case.
+pub(crate) fn same_name(one: &str, other: &str) -> bool {
+    one == other || (cfg!(windows) && one.eq_ignore_ascii_case(other))
+}
+
 /// Whether Codex gives the server of this registration `key` from the shell.
 /// It gets the entry's variables and those that `env_vars` forwards, as
 /// `"NAME"` or `{ name = "NAME" }`.
 pub(crate) fn forwards(server: &Map<String, Value>, key: &str) -> bool {
-    let named = |item: &Value| item.get("name").unwrap_or(item) == key;
+    let named = |item: &Value| {
+        let name = item.get("name").unwrap_or(item).as_str();
+        name.is_some_and(|name| same_name(name, key))
+    };
     server
         .get("env_vars")
         .and_then(Value::as_array)
