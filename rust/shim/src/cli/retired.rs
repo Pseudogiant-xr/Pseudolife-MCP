@@ -158,15 +158,6 @@ pub fn embedded_message() -> String {
     )
 }
 
-/// The environment variable that admits the bounded maintainer-testing HTTP
-/// candidate (`sent_serve`) behind `serve`; only its test harnesses set it.
-pub const SENT_CANDIDATE_ENV: &str = "PSEUDOLIFE_STDIO_SENT_CANDIDATE";
-
-/// Whether `serve` runs the maintainer-testing candidate instead of refusing.
-pub fn sent_candidate_requested() -> bool {
-    std::env::var_os(SENT_CANDIDATE_ENV).is_some_and(|value| value == "1")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 # W3-J preparation contract
 
-This slice prepares an opt-in Rust container and narrows the native sent YAML
+This slice prepares an opt-in Rust container and narrows the native client's YAML
 scanner boundary. It does not change the default daemon, installed runtimes,
 update paths or releases; the five Phase 5 rows remain deferred.
 
@@ -9,12 +9,10 @@ update paths or releases; the five Phase 5 rows remain deferred.
 | Image | CPU only, offline after model provisioning, root user (the existing Python image has no USER), port 8765, `/data` volume/config, unauthenticated health check and build stamps: `ops/Dockerfile.daemon`. Rust's embedder requires a tokenizer, fp32 ONNX graph/external data and dynamic CPU ORT: `src/embed.rs`, `src/service.rs::ensure_init_inner`. |
 | Isolation | Explicit separate compose file/project; separate bank and loopback port; disposable data only. Existing compose bytes and bundled copies stay equal: `tests/test_update_cli.py::test_bundled_compose_files_match_the_checkouts`. Cleanup removes only this run's resources. |
 | Runtime proof | Provision the persistent model cache, then cold-start against disposable pgvector Postgres with the container network disabled. Require CPU ONNX initialization, successful authenticated `memory_search`, refused unauthenticated access, idempotent offline provisioning, and refused tampered artifacts. No image publication. This proves packaging/readiness, not full daemon parity. |
-| YAML | Native sent's typed configuration boundary remains in `shim/src/sent_config.rs::parse`. Refuse tabs between tokens/in plain scalars and non-ASCII/punctuated anchor or alias names: PyYAML `scanner.py::scan_to_next_token`, `scan_anchor`; Python loads config through `utils/config.py::load_config`. Quoted/block string content and comment tabs remain admissible. Existing named resolver/tag/merge/type refusals remain. |
-| Differential | The startup corpus calls PyYAML and the existing owned native sent process harness. Refusals require exit 1, empty stdout, a named `config-yaml-typed` diagnostic and unchanged disposable-home files. Accepted cases require affirmative native readiness and owned cleanup. No database connection/write is exercised by these YAML cells. |
+| YAML | The typed configuration reader of `coordination-recovery` is `shim/src/sent_config.rs::parse`. Refuse tabs between tokens/in plain scalars and non-ASCII/punctuated anchor or alias names: PyYAML `scanner.py::scan_to_next_token`, `scan_anchor`; Python loads config through `utils/config.py::load_config`. Quoted/block string content and comment tabs remain admissible. Existing named resolver/tag/merge/type refusals remain. |
+| Differential | The corpus calls PyYAML and `coordination-recovery recover` without `--confirm-daemon-stopped`, which always ends with exit 1 and empty stdout. The whole stderr tells a refused, an enabled and a disabled file apart, and the disposable home stays empty. No database connection/write is exercised by these YAML cells. |
 
-Free items: YAML diagnostic wording after the named prefix; process PID, nonce
-and ephemeral port (validated by the existing harness). Scalar values and
-admission are exact. Container search score/ranking parity belongs to the read
+Scalar values and admission are exact. Container search score/ranking parity belongs to the read
 path slice, not this preparation proof. B8 measures the public ONNX graph
 independently using `harness/embedding.py`; it does not inherit the historical
 export's numerical evidence.
@@ -169,12 +167,12 @@ difference still fails.
 Named YAML presentation deferral `sent-quoted-continuation-tab`: a quoted continuation starting with a literal
 tab at indentation column zero (for example `ignored: 'a` followed by a line
 starting with tab then `b'`, with either quote style) is accepted by PyYAML and rejected by yaml-rust2.
-The sent boundary retains its named invalid-YAML refusal; shipped configuration
+The `coordination-recovery` reader refuses it as invalid YAML; shipped configuration
 producers use space indentation and escaped tabs. This case is counted separately
 from actual PyYAML refusals, not reported as differential agreement.
 `sent-anchor-colon-terminator` (`a: &x:y b`) is also deferred: PyYAML ends
 the anchor name at the colon and loads the remaining scalar; yaml-rust2
-includes the colon in the anchor name and the sent boundary refuses it.
+includes the colon in the anchor name and the reader refuses it.
 
 Evidence needed before cutover is enumerated in [CUTOVER.md](../CUTOVER.md).
 The image requires an explicit external Postgres DSN; embedded/file modes,
