@@ -186,8 +186,8 @@ jobs:
       # the pairs its merged batch passed (see below). A pull request
       # that scope marks full (one from integrate/*; the others skip the
       # matrix, see `full` above)
-      # runs the floor (eval, cli, cli-store, cli-startup) plus the
-      # suites its diff reaches: a row, its golden or its command's shim code
+      # runs the floor (eval, cli, cli-store, cli-startup and the updater
+      # jobs) plus the suites its diff reaches: a row, its golden or its command's shim code
       # reaches the shard that runs the row, the daemon crate its daemon
       # suites, and anything the module cannot place (this workflow, Cargo
       # files) every suite. A divergence in a suite a
@@ -1078,7 +1078,7 @@ jobs:
         # the same matrix and reuses the steps below through the YAML
         # anchor.
         suite: ${{ fromJSON(needs.scope.outputs.parity).suite }}
-        # parity_scope.STATIC_EXCLUDE (empty since the freeze) plus, on a
+        # parity_scope.STATIC_EXCLUDE (the updater jobs on Linux) plus, on a
         # master push, the pairs its merged batch passed on the same tree.
         exclude: ${{ fromJSON(needs.scope.outputs.parity).exclude }}
         include: ${{ fromJSON(needs.scope.outputs.parity).include }}
@@ -1261,7 +1261,7 @@ jobs:
           name: rust-shim-${{ runner.os }}
           path: rust/target/release
       - name: Download harness candidate
-        # The last setup step every shard runs; updater part 2 runs only
+        # The last setup step every shard runs; the updater parts run only
         # when it, and so every self-hosted yield, disk and setup step
         # before it, succeeded.
         id: shard_setup
@@ -1320,34 +1320,20 @@ jobs:
           exit $LASTEXITCODE
       - name: CLI differential harness
         if: matrix.suite == 'cli'
-        # Updater transaction/wrapper acceptance adds about five minutes on
-        # the Windows dev VM; keep that allowance beyond the existing step.
-        # 22 since #1367 (the G2 default rows), measured on windows-latest:
-        # 12:37 without them (batch run 42378632131); with them the step hit
-        # 15:00 in batch runs 42388348056 and 42400397903, and pytest alone
-        # took 14:42 in dispatch run 42404612150 with only their native arm
-        # on Windows. About 16.5 minutes with the rows, plus a third.
-        # Self-hosted Windows: 35. Its last pass took 12.7 min (nightly run
-        # 42207145241, 2026-11-06); it has hit 22 every night since
-        # 2026-11-07. On 2026-11-13 (job 131853441705) pytest had 507 of
-        # 660 cases done at 22:00, about 5.4 s per update-transaction case
-        # against hosted's 2.5 s; the rest, the wrapper tests and the four
-        # golden rows (1.9 min hosted) put it near 32 min. Hosted Windows
-        # took 15.8 min that night, so it keeps 22 inside its 35-minute job.
-        # test_update_transactions.py was 12.9 of pytest's 13.9 hosted
-        # minutes (306 of 660 cases), and the step took 16.3 min on batch
-        # run 46272789572 (#2080), so the file was split by test function:
-        # the second half runs in cli-store ("CLI updater transaction
-        # harness part 2"). The limits stay until a batch measures the
-        # shorter step.
-        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 22 }}
+        # Without the updater transaction tests, which run in steps of their
+        # own ("CLI updater transaction harness part 1" and "part 2"): 2.9
+        # minutes on hosted Windows and 1.9 on Linux (medians of 34 batches,
+        # 14 to 27 December 2026, their file's time subtracted). Self-hosted
+        # Windows takes about twice hosted's time for the updater tests. The
+        # step's limit was 22 with them, and 35 on self-hosted Windows.
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
           $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
           $env:PSEUDOLIFE_RUST_BINARY = $candidate
           $env:PSEUDOLIFE_BACKUP_NATIVE_REQUIRED = '1'
-          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_cli_harness.py rust/cli_harness/test_lease.py rust/cli_harness/test_bank.py rust/cli_harness/test_backup.py rust/cli_harness/test_update_transactions.py rust/cli_harness/test_update_wrappers_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-differential-harness.xml')
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_cli_harness.py rust/cli_harness/test_lease.py rust/cli_harness/test_bank.py rust/cli_harness/test_backup.py rust/cli_harness/test_update_wrappers_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-differential-harness.xml')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/cli_harness --row mail --row hook --row episode --row update --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-golden.json')
           exit $LASTEXITCODE
@@ -1661,25 +1647,46 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py rust/daemon/harness/test_scenario_fixtures.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
           exit $LASTEXITCODE
-      # The second half of the updater transaction tests by test function,
-      # with the same candidate and serial run as in cli (the shared fixture
-      # is rust/cli_harness/update_transactions_support.py). It runs after
-      # every other cli-store step and whatever they did, so neither half of
-      # the shard hides the other's failures, but only once the shard's
+      # The updater transaction tests, split by test function into two files
+      # of about equal hosted Windows time (the shared fixture is
+      # rust/cli_harness/update_transactions_support.py). On hosted Windows
+      # each file has a job of its own, updater-1 and updater-2, because the
+      # tests took 8.9 of cli's 18.2 minutes and 8.9 of cli-store's 13.5
+      # there (medians of 34 batches, 14 to 27 December 2026), and since the
+      # Python suite runs in halves (#2708) a batch waits for Windows cli
+      # longer than for any other job but the Mac's. On hosted Linux, and
+      # on both systems of the self-hosted lane, part 1 runs in cli and part 2
+      # in cli-store. test_workflow.py holds that each part runs exactly once
+      # per system and lane.
+      # Each runs after its shard's other steps and whatever they did, so
+      # neither hides the other's failures, but only once the shard's
       # setup succeeded (a self-hosted runner that yielded to a full suite
       # or refused on disk runs nothing), and before the junit upload, which
       # carries its report. The PostgreSQL step's
       # GITHUB_ENV lines (PSEUDOLIFE_TEST_PG_*) do not reach the updater: the
       # fixture host passes it an allowlist, and the one client fixture that
-      # copies the environment drops every PSEUDOLIFE_ variable. From the
-      # junit of batch runs 46272789572 and 46313166477: 6.8 and 8.8 min on
-      # windows-latest, 4.7 and 4.4 on ubuntu-latest (the first half: 6.5
-      # and 8.8, 4.4 and 4.1). 15 is about 1.7 times the slower; self-hosted
-      # Windows ran these cases at about 5.4 s against hosted's 2.5 s (job
-      # 131853441705), so 165 cases near 15 min there, and 25.
+      # copies the environment drops every PSEUDOLIFE_ variable.
+      # Slowest in those batches: 9.8 and 10.2 minutes on hosted Windows, 4.4
+      # and 5.2 on Linux; 15 is about 1.5 times the slowest. Self-hosted Windows
+      # needs more: in the nightlies of December 2026 part 1 passed with 24.7
+      # minutes of tests (run 51033455147) and part 2 in up to 21.8 (run
+      # 51307722392), and part 2 hit a limit of 25 twice (runs 51033455147 and
+      # 51933081921). So 35 there, which part 1 had inside the cli step. It
+      # does not cover a night like the last of these: part 1 hit 35 as well,
+      # and part 2 was half done at 25.
+      - name: CLI updater transaction harness part 1
+        if: ${{ !cancelled() && (matrix.suite == 'updater-1' || (matrix.suite == 'cli' && (runner.os == 'Linux' || runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 15 }}
+        shell: pwsh
+        run: |
+          $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
+          $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
+          $env:PSEUDOLIFE_RUST_BINARY = $candidate
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_update_transactions.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-update-transactions-part1.xml')
+          exit $LASTEXITCODE
       - name: CLI updater transaction harness part 2
-        if: ${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}
-        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        if: ${{ !cancelled() && (matrix.suite == 'updater-2' || (matrix.suite == 'cli-store' && (runner.os == 'Linux' || runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 15 }}
         shell: pwsh
         run: |
           $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
@@ -1842,7 +1849,7 @@ jobs:
       matrix:
         runner: ${{ fromJSON(inputs.selfhosted_runners || vars.PARITY_SELFHOSTED_RUNNERS || '["off"]') }}
         # Every suite the nightly and manual CI select, less any hosted-only
-        # composite: rust/ci/parity_scope.py's selfhosted output.
+        # one: rust/ci/parity_scope.py's selfhosted output.
         suite: ${{ fromJSON(needs.scope.outputs.parity_selfhosted).suite }}
         include: ${{ fromJSON(needs.scope.outputs.parity_selfhosted).include }}
     runs-on: [self-hosted, "pseudolife-parity-${{ matrix.runner }}"]

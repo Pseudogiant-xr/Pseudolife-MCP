@@ -424,7 +424,8 @@ The file is read at boot, so restart the daemon container
 (`docker restart pseudolife-mcp-daemon`; while an extractor, fallback or judge
 key is set, [the command that recreates
 it](dreaming.md#upgrading-the-extractor--bigger-local-models), under *Via
-env*). The key and its defaults are in
+env*, because a container that is only started again keeps the key it was created
+with). The key and its defaults are in
 [Configuration — turning the board on](configuration.md#turning-the-board-on).
 
 ## Setting up a client machine
