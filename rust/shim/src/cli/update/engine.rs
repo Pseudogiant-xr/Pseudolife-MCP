@@ -955,7 +955,8 @@ pub(super) fn rollback_commands(
     } else {
         format!("{restore} && {commit}")
     };
-    if seams::env_file_sets_credentials(env_files) {
+    let mut lines = super::provider_env::unset_lines(env_files);
+    lines.extend(if seams::env_file_sets_credentials(env_files) {
         vec![if cfg!(windows){"Remove-Item Env:PSEUDOLIFE_MCP_TOKEN,Env:PSEUDOLIFE_MCP_TOKENS -ErrorAction SilentlyContinue"}else{"unset PSEUDOLIFE_MCP_TOKEN PSEUDOLIFE_MCP_TOKENS"}.into(),restore]
     } else {
         vec![if cfg!(windows) {
@@ -967,7 +968,8 @@ pub(super) fn rollback_commands(
                 "if [ -n \"${{PSEUDOLIFE_MCP_TOKEN:-}}${{PSEUDOLIFE_MCP_TOKENS:-}}\" ]; then {restore}; else echo 'Restore PSEUDOLIFE_MCP_TOKEN or PSEUDOLIFE_MCP_TOKENS in this shell before rollback' >&2; false; fi"
             )
         }]
-    }
+    });
+    lines
 }
 
 fn verify_stopped_database(
@@ -1164,6 +1166,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
     disk::host(&repo)?;
     u.disk_storage(&daemon, Some(&pg), running["Image"].as_str())?;
     u.set_rollback_scope(&config, &running)?;
+    super::provider_env::note_unused(u, std::slice::from_ref(&env_file));
     u.maintainer_context = Some((base.clone(), env.clone()));
     let pg_env = &config["services"]["pseudolife-pg"]["environment"];
     let runtime = if stopped_handover {

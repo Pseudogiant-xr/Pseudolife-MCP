@@ -18,6 +18,9 @@ def test_inherited_target_keeps_trusted_binary_unchanged(tmp_path, monkeypatch):
     config.parent.mkdir(parents=True)
     config.write_text((runner.ROOT / "rust/shim/src/sent_config.rs").read_text(encoding="utf-8"),
                       encoding="utf-8")
+    prompt = Path("evals/prompts/any.md")  # the client compiles prompts in
+    (fake_repo / prompt).parent.mkdir(parents=True)
+    (fake_repo / prompt).write_text("prompt", encoding="utf-8")
     scratch = tmp_path / "scratch"
     shared = tmp_path / "trusted-target"
     suffix = ".exe" if os.name == "nt" else ""
@@ -29,6 +32,9 @@ def test_inherited_target_keeps_trusted_binary_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [str(script), "--scratch", str(scratch)])
 
     def external_tool(argv, *, env, stdout, **_):
+        if argv[0] == "cargo":
+            manifest = Path(argv[argv.index("--manifest-path") + 1])
+            assert (manifest.parents[1] / prompt).is_file()
         if argv[:2] == ["cargo", "test"]:
             stdout.write(b"test result: FAILED.\n")
             return subprocess.CompletedProcess(argv, 101)

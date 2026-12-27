@@ -1,4 +1,4 @@
-//! The audited configuration fields of the native sent boundary.
+//! The daemon configuration fields that `coordination-recovery` reads.
 use regex_lite::Regex;
 use std::sync::LazyLock;
 use yaml_rust2::{

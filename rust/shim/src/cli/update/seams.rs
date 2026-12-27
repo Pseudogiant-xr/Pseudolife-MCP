@@ -440,6 +440,7 @@ pub(crate) fn compose_environment(files: &[PathBuf], extra: &Environment) -> Env
             )
         });
     }
+    super::provider_env::leave_to_file(files, &mut env);
     env.extend(extra.clone());
     env
 }
