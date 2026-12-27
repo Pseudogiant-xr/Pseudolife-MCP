@@ -1673,7 +1673,9 @@ jobs:
       # needs more: in the nightlies of December 2026 part 1 passed with 24.7
       # minutes of tests (run 51033455147) and part 2 in up to 21.8 (run
       # 51307722392), and part 2 hit a limit of 25 twice (runs 51033455147 and
-      # 51933081921). So 35 there, which part 1 had inside the cli step.
+      # 51933081921). So 35 there, which part 1 had inside the cli step. It
+      # does not cover a night like the last of these: part 1 hit 35 as well,
+      # and part 2 was half done at 25.
       - name: CLI updater transaction harness part 1
         if: ${{ !cancelled() && (matrix.suite == 'updater-1' || (matrix.suite == 'cli' && (runner.os == 'Linux' || runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}
         timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 15 }}

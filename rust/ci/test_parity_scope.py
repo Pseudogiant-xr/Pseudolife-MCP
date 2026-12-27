@@ -495,6 +495,8 @@ def test_the_output_is_one_line_of_json(tmp_path, monkeypatch, capsys):
     assert lines[4] == "migrate_flat=false"
     values = json.loads(lines[0].removeprefix("parity="))
     assert values["suite"] == ["eval", "cli", "cli-store", "cli-startup", "updater-1", "updater-2", "w1c-doctor"]
+    # What is written is the whole selection: no job left out on the way.
+    assert values == matrix(values["suite"])
     printed = capsys.readouterr().out
     assert "rust/cli_harness/rows/doctor.py -> w1c-doctor" in printed
     assert "running 7 of 10 suites" in printed
