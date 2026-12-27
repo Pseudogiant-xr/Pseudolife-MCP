@@ -7,7 +7,7 @@ log for the cancelled job: nothing said which test hung or where.
 test item (setup + call + teardown) outlives it. The dump is diagnostic
 only: the test keeps running and can still pass. It works from inside
 xdist workers too (checked 2026-09-25 with ``-n 2 --dist loadfile``).
-``ops/ci_tests.sh`` ends pytest at 50 minutes with SIGABRT inside the step,
+``ops/ci_tests.sh`` ends pytest at its own bound with SIGABRT inside the step,
 so a hang fails the step (keeping its log) instead of being cancelled with
 the job, and every pytest process dumps its stacks as it dies (checked
 2026-09-25 on Linux: ``timeout`` exits 124 after the dump). Neither helps
@@ -36,7 +36,10 @@ def _faulthandler_timeout() -> float:
 
 def _shortest_ci_job_timeout_seconds() -> int:
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
-    minutes = [int(job["timeout-minutes"]) for job in jobs.values() if "timeout-minutes" in job]
+    # Only jobs that run tests: a gate of a few seconds has nothing to dump.
+    minutes = [int(job["timeout-minutes"]) for job in jobs.values() if "timeout-minutes" in job
+               and any("pytest" in step.get("run", "") or "ci_tests.sh" in step.get("run", "")
+                       for step in job.get("steps") or [])]
     assert minutes, "no timeout-minutes in ci.yml"
     return min(minutes) * 60
 
@@ -53,13 +56,14 @@ _CI_SETUP_ALLOWANCE_S = 300
 
 
 def _ci_bounds() -> tuple[int, int]:
-    """(kill grace, pytest bound) in seconds, from the timeout that runs the
-    suite's pytest in ops/ci_tests.sh."""
+    """(kill grace, pytest bound of a half) in seconds, from the timeout that
+    runs the suite's pytest in ops/ci_tests.sh."""
     script = (REPO / "ops" / "ci_tests.sh").read_text(encoding="utf-8")
-    m = re.search(r"timeout --signal=ABRT --kill-after=(\d+)s (\d+)m\s*\\\s*\n\s*"
+    m = re.search(r'timeout --signal=ABRT --kill-after=(\d+)s "\$bound"\s*\\\s*\n\s*'
                   r"python -m pytest", script)
-    assert m, "ops/ci_tests.sh does not bound the pytest run with timeout --signal=ABRT"
-    return int(m.group(1)), int(m.group(2)) * 60
+    half = re.search(r"== --half \]\]; then\n    bound=(\d+)m\n", script)
+    assert m and half, "ops/ci_tests.sh does not bound the pytest run with timeout --signal=ABRT"
+    return int(m.group(1)), int(half.group(1)) * 60
 
 
 def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():
@@ -77,10 +81,11 @@ def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():
     assert _CI_SETUP_ALLOWANCE_S + bound + grace <= min(jobs)
 
 
-# The slowest legitimate pytest run in the `test` job, 2 xdist workers on a
-# 4-CPU ubuntu-latest runner: 30:35, the slowest of three batch runs on
-# 2026-11-24/25 (jobs 138165166960, 139459508063, 139591914723).
-_SLOWEST_RUN_S = 30 * 60 + 35
+# The slowest legitimate pytest run of a half of the suite, 2 xdist workers on
+# a 4-CPU ubuntu-latest runner. No half can end before its longest file:
+# test_integrate_script.py took 15.6 min in the slowest of seven batch runs of
+# 24 to 26 December 2026 (run 51813211767), more than any half measured since.
+_SLOWEST_RUN_S = 15 * 60 + 36
 
 
 def test_the_bound_clears_the_slowest_run_with_headroom():

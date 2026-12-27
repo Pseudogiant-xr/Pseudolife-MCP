@@ -2,7 +2,7 @@
 # Once a day it reads the completed runs of every workflow with activity in
 # the last two days (a rerun included), every attempt of every job, and
 # compares each with the bounds on master: the job's timeout-minutes, and ops/ci_tests.sh's pytest bound for
-# the selection that run used (from its test-diagnostics artifact). A run
+# the selection that run used (from its test-diagnostics-<half> artifact). A run
 # at 80% or more of a bound is listed in one issue, which keeps each near miss
 # for 14 days or until its bound is raised and closes itself when none is
 # left. On 26 November 2026 the 0.26.0 cut batch lost three attempts to a
@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      # The runs, their jobs and their test-diagnostics artifacts.
+      # The runs, their jobs and their test-diagnostics-<half> artifacts.
       actions: read
       # The one issue it opens, updates and closes.
       issues: write

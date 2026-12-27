@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LANES = {"test": "rust", "test-lite-windows": "rust", "test-lite-macos": "native-test-macos",
+LANES = {"test-half": "rust", "test-lite-windows-half": "rust", "test-lite-macos": "native-test-macos",
          "test-windows-nightly": "rust"}
 BUILD = "Build the native client the installer tests run"
 
