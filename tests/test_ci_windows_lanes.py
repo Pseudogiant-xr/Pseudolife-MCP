@@ -8,7 +8,11 @@ first-attempt failures once and keeps the first attempt on record. Both
 pass ``-ra --durations=30`` and keep a junit artifact, so a Windows-only
 failure names its test.
 
-A test runs in at most one of the two. A file is listed whole in one lane,
+The required lane runs in two halves side by side (`test-lite-windows-half`),
+and `test-lite-windows` is the gate that needs both. Each half's tests stand in
+the job's matrix; a file belongs to one half, with every pick of it.
+
+A test runs in at most one of the two lanes. A file is listed whole in one lane,
 or split: one lane names some of its tests and the other runs the file with
 exactly those tests deselected (a lane may also name a few tests of a file
 no Windows lane otherwise runs). ``--deselect`` matches node id prefixes, so a
@@ -27,7 +31,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
-REQUIRED, NIGHTLY = "test-lite-windows", "test-windows-nightly"
+REQUIRED, NIGHTLY = "test-lite-windows-half", "test-windows-nightly"
 WRAPPER = "ops/pytest_retry_once.py"
 
 # The required lane's files on 2026-10-20, before the split: each keeps
@@ -56,12 +60,26 @@ def jobs():
     return yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
 
 
+def halves():
+    """Each half's tests of the required lane, as argv."""
+    matrix = jobs()[REQUIRED]["strategy"]["matrix"]
+    assert set(matrix) == {"half", "include"} and matrix["half"] == [1, 2]
+    assert [set(half) for half in matrix["include"]] == [{"half", "tests"}] * 2
+    assert [half["half"] for half in matrix["include"]] == [1, 2]
+    return [shlex.split(half["tests"]) for half in matrix["include"]]
+
+
 def lane_argv(job_id):
-    """The one step of a lane that runs its tests, as argv."""
+    """The one step of a lane that runs its tests, as argv, with the tests of
+    both halves where it has halves."""
     steps = [s for s in jobs()[job_id]["steps"]
              if "pytest" in s.get("run", "") or WRAPPER in s.get("run", "")]
     assert len(steps) == 1, f"{job_id} must run its tests in exactly one step"
-    return shlex.split(steps[0]["run"])
+    argv, tests = steps[0]["run"], "${{ matrix.tests }}"
+    if job_id == REQUIRED:
+        assert argv.count(tests) == 1, "each half must run its own tests"
+        return [word for word in shlex.split(argv.replace(tests, "HALVES")) if word != "HALVES"] + sum(halves(), [])
+    return shlex.split(argv)
 
 
 def selection(argv):
@@ -123,6 +141,20 @@ def test_no_test_runs_in_both_windows_lanes():
     for path in set(r_desel) | set(n_desel):
         assert path in r_named or path in n_named, (
             f"{path}: tests deselected in one lane that the other lane does not run")
+
+
+def test_the_halves_share_no_file_and_neither_is_empty():
+    # A file in both would run twice, and a pick of a file apart from its
+    # --deselect would drop or repeat tests.
+    (first, one, one_off), (second, two, two_off) = (selection(argv) for argv in halves())
+    first, second = first | set(one) | set(one_off), second | set(two) | set(two_off)
+    # selection() reads tests/ alone; the lane also runs files under rust/ci.
+    first |= {word for word in halves()[0] if word.startswith("rust/")}
+    second |= {word for word in halves()[1] if word.startswith("rust/")}
+    assert first and second and not first & second, sorted(first & second)
+    for argv in halves():
+        assert len(argv) == len(set(argv)) and not [word for word in argv if word.startswith("-")], (
+            "a half lists tests only; an option there would hide tests from these guards")
 
 
 def test_a_split_names_no_test_that_prefixes_another():

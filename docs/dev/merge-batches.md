@@ -96,7 +96,9 @@ Each change waits for hosted CI once, on its batch:
 - **A batch pull request** (from `integrate/*`) runs everything its diff
   needs, exactly as every pull request did before 2026-10-21 (the
   Rust-only, documentation-only and Rust and documentation scope skips
-  still apply).
+  still apply). The full Python suite (`test`) and the Windows product paths
+  (`test-lite-windows`) each run as two halves side by side, and each of the
+  two names is a gate that passes only when both of its halves passed.
 - **A batch that changes only Rust and documentation** (maintainer ruling,
   22 December 2026) skips the Python suite lanes as a Rust-only batch does,
   and its `guards` job runs three sets of tests instead: the tree-wide
