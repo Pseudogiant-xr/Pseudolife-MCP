@@ -186,8 +186,8 @@ jobs:
       # the pairs its merged batch passed (see below). A pull request
       # that scope marks full (one from integrate/*; the others skip the
       # matrix, see `full` above)
-      # runs the floor (eval, cli, cli-store, cli-startup) plus the
-      # suites its diff reaches: a row, its golden or its command's shim code
+      # runs the floor (eval, cli, cli-store, cli-startup and the updater
+      # jobs) plus the suites its diff reaches: a row, its golden or its command's shim code
       # reaches the shard that runs the row, the daemon crate its daemon
       # suites, and anything the module cannot place (this workflow, Cargo
       # files) every suite. A divergence in a suite a
@@ -1081,7 +1081,7 @@ jobs:
         # the same matrix and reuses the steps below through the YAML
         # anchor.
         suite: ${{ fromJSON(needs.scope.outputs.parity).suite }}
-        # parity_scope.STATIC_EXCLUDE (empty since the freeze) plus, on a
+        # parity_scope.STATIC_EXCLUDE (the updater jobs on Linux) plus, on a
         # master push, the pairs its merged batch passed on the same tree.
         exclude: ${{ fromJSON(needs.scope.outputs.parity).exclude }}
         include: ${{ fromJSON(needs.scope.outputs.parity).include }}
@@ -1264,7 +1264,7 @@ jobs:
           name: rust-shim-${{ runner.os }}
           path: rust/target/release
       - name: Download harness candidate
-        # The last setup step every shard runs; updater part 2 runs only
+        # The last setup step every shard runs; the updater parts run only
         # when it, and so every self-hosted yield, disk and setup step
         # before it, succeeded.
         id: shard_setup
@@ -1670,10 +1670,13 @@ jobs:
       # copies the environment drops every PSEUDOLIFE_ variable.
       # Slowest in those batches: 9.8 and 10.2 minutes on hosted Windows, 4.4
       # and 5.2 on Linux; 15 is about 1.5 times the slowest. Self-hosted Windows
-      # took up to 19.3 for part 2 (nightly run 49820536791), so 25 there.
+      # needs more: in the nightlies of December 2026 part 1 passed with 24.7
+      # minutes of tests (run 51033455147) and part 2 in up to 21.8 (run
+      # 51307722392), and part 2 hit a limit of 25 twice (runs 51033455147 and
+      # 51933081921). So 35 there, which part 1 had inside the cli step.
       - name: CLI updater transaction harness part 1
         if: ${{ !cancelled() && (matrix.suite == 'updater-1' || (matrix.suite == 'cli' && (runner.os == 'Linux' || runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}
-        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 15 }}
         shell: pwsh
         run: |
           $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
@@ -1683,7 +1686,7 @@ jobs:
           exit $LASTEXITCODE
       - name: CLI updater transaction harness part 2
         if: ${{ !cancelled() && (matrix.suite == 'updater-2' || (matrix.suite == 'cli-store' && (runner.os == 'Linux' || runner.environment == 'self-hosted'))) && steps.shard_setup.outcome == 'success' }}
-        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 15 }}
         shell: pwsh
         run: |
           $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
