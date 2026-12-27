@@ -8,6 +8,7 @@
 //! Each refusal is ops/preflight.py's, except the native-only one for a port
 //! that cannot be bound while no service answers on it (#1905), printed as
 //! `FAIL <message>` on stderr with exit 1; success prints its one `OK` line.
+use crate::cli::update::provider_env::left_to_file;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -230,13 +231,21 @@ fn loopback_connect_refused(port: u16) -> bool {
     )
 }
 
-struct RealHost;
+#[derive(Default)]
+struct RealHost {
+    /// The variables no command here sees: the env file decides them.
+    without: Vec<&'static str>,
+}
 impl Host for RealHost {
     fn docker(&self, args: &[&str], input: Option<&str>, failure: Option<&str>) -> Result<String> {
         let unreached = || Refusal(DOCKER_UNSAFE.into());
         // Only from an absolute PATH directory, as every installer step.
         let docker = super::state::program_path("docker").ok_or_else(unreached)?;
-        let mut child = Command::new(docker)
+        let mut command = Command::new(docker);
+        for name in &self.without {
+            command.env_remove(name);
+        }
+        let mut child = command
             .args(args)
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -908,7 +917,10 @@ pub(super) fn run(args: &[String]) -> u8 {
         );
         return 2;
     };
-    match check(&RealHost, &repo, &env_file) {
+    let host = RealHost {
+        without: left_to_file(std::slice::from_ref(&env_file)),
+    };
+    match check(&host, &repo, &env_file) {
         Ok(()) => u8::from(writeln!(io::stdout().lock(), "{OK_LINE}").is_err()),
         Err(Refusal(message)) => {
             let _ = writeln!(io::stderr().lock(), "FAIL {message}");

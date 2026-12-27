@@ -1,6 +1,9 @@
-"""PyYAML scanner refusals at the native sent startup boundary.
+"""The YAML reader of ``coordination-recovery`` compared with PyYAML.
 
-Uses the owned sent process in sent_process.py; these cases never connect to a bank.
+Each file goes through ``coordination-recovery recover`` without
+``--confirm-daemon-stopped``, so the command ends before it looks for a bank,
+always with exit 1 and an empty stdout. Only stderr tells a refused, an enabled
+and a disabled file apart, so every case compares the whole of it.
 Set PSEUDOLIFE_SENT_YAML_BIN to the freshly built pseudolife-stdio executable.
 """
 import os
@@ -10,9 +13,14 @@ import subprocess
 import pytest
 import yaml
 
-from sent_process import isolated_env, native_sent, owned_process
 
-
+REFUSAL = ("coordination recovery failed; keep coordination disabled and inspect private state "
+           "before retrying. Credentials were not printed.\n")
+ENABLED = ("coordination recovery: coordination must be disabled in the daemon configuration: "
+           "set coordination.enabled: false\n")
+DISABLED = ("coordination recovery: stop the daemon and adapters, "
+            "then pass --confirm-daemon-stopped\n")
+# sent_yaml_mutants.py names these cases by position.
 REFUSED = [
     "coordination:\n  enabled: \ttrue\n",
     "coordination:\n  enabled: true\t# comment\n",
@@ -53,44 +61,47 @@ DEFERRED = [
 ]
 
 
-@pytest.fixture
-def candidate():
+def recovery_message(folder, text):
+    """The command's whole stderr for one configuration file."""
     binary = Path(os.environ["PSEUDOLIFE_SENT_YAML_BIN"]).resolve(strict=True)
-    return [str(binary)]
+    config = folder / "config.yaml"
+    config.write_text(text, encoding="utf-8")
+    home = folder / "home"
+    home.mkdir()
+    # Nothing of the machine's own settings reaches the command.
+    env = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "WINDIR") if name in os.environ}
+    env.update({name: str(home) for name in (
+        "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "TMP", "TEMP", "TMPDIR")})
+    result = subprocess.run(
+        [str(binary), "coordination-recovery", "recover", "--config", str(config)],
+        cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        text=True, encoding="utf-8", timeout=30, check=False)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert list(home.rglob("*")) == []
+    return result.stderr
+
+
+def enabled(text):
+    """What PyYAML reads as coordination.enabled; a missing one means true."""
+    return yaml.safe_load(text).get("coordination", {}).get("enabled", True)
 
 
 @pytest.mark.parametrize("text", REFUSED + DEFERRED,
                          ids=[f"refusal-{i}" for i in range(len(REFUSED + DEFERRED))])
-def test_scanner_refusals(candidate, tmp_path, text):
+def test_scanner_refusals(tmp_path, text):
     if text in DEFERRED:
         assert isinstance(yaml.safe_load(text), dict)
     else:
         with pytest.raises(yaml.YAMLError):
             yaml.safe_load(text)
-    config = tmp_path / "config.yaml"
-    config.write_text(text, encoding="utf-8")
-    env = isolated_env(tmp_path / "home")
-    env["PSEUDOLIFE_MCP_CONFIG"] = str(config)
-    # `serve` refuses unless asked for the maintainer-testing candidate.
-    env["PSEUDOLIFE_STDIO_SENT_CANDIDATE"] = "1"
-    def files():
-        return {p.relative_to(tmp_path / "home"): p.read_bytes()
-                for p in (tmp_path / "home").rglob("*") if p.is_file()}
-    before = files()
-    with owned_process([*candidate, "serve"], cwd=tmp_path, env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE) as process:
-        out, error = process.communicate(timeout=10)
-        assert process.returncode == 1
-        assert out == b""
-        assert b"config-yaml-typed:" in error
-    assert files() == before
+    assert recovery_message(tmp_path, text) == REFUSAL
 
 
 @pytest.mark.parametrize("text", ACCEPTED)
-def test_string_tabs_comments_and_canonical_anchors(candidate, tmp_path, text):
-    assert isinstance(yaml.safe_load(text), dict)
-    # No authentication: sent never opens its principal refresh connection.
-    with native_sent(candidate, tmp_path, "postgresql://unused@127.0.0.1:9/pl_cf_w3j_unused",
-                     configuration=text):
-        pass
+def test_string_tabs_comments_and_canonical_anchors(tmp_path, text):
+    assert recovery_message(tmp_path, text) == (ENABLED if enabled(text) else DISABLED)
+
+
+def test_accepted_files_hold_both_values():
+    assert {enabled(text) for text in ACCEPTED} == {True, False}
