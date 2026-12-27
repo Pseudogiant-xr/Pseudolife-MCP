@@ -5,10 +5,10 @@ set -euo pipefail
 # CI runs the suite in two halves side by side (ci.yml's `test-half`):
 # `--half 1` runs the files below, `--half 2` every other test file, so a new
 # file needs no entry and none can fall between the halves. Without --half,
-# the whole suite. The list balances the time: test_integrate_script.py alone
-# is 9 to 16 of the suite's 37 to 55 minutes of tests (batch runs of 24 to 26
-# December 2026), and with --dist loadfile a file stays on one worker, so it
-# goes first, and the files beside it fill the other worker for about as long.
+# the whole suite. The list balances the time. With --dist loadfile a file
+# stays on one worker, so the longest, test_integrate_script.py, goes first.
+# In batch run 52039488839 (27 December 2026) half 1 held 18 of the suite's
+# 42 minutes of tests, 7 of them in that file.
 half_1=(
     tests/test_integrate_script.py
     tests/test_installer_native_client_ps.py
@@ -87,10 +87,10 @@ trap cleanup EXIT
 # CPU the runner draws. 50 min for the whole suite (issue #1408), which CI no
 # longer runs in one piece: it took 29:34 to 30:35 on 2026-11-24/25 (jobs
 # 138165166960, 139459508063, 139591914723), so 50 leaves more than 40%.
-# 24 min for a half: half 1 is as long as
-# test_integrate_script.py, whose slowest of seven batch runs of 24 to 26
-# December 2026 took 15.6 min (run 51813211767), and the halves' first
-# four hosted runs took 10.1 to 15.3, so 24 leaves more than 40%. Setup
+# 24 min for a half: the halves' first four hosted runs took 10.1 to 15.3
+# min, and test_integrate_script.py alone took 15.6 in the slowest of seven
+# batch runs of 24 to 26 December 2026 (run 51813211767; #2696 has since
+# shortened it), so 24 leaves more than 40%. Setup
 # and the kill grace must still fit inside the job's 30
 # (tests/test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment

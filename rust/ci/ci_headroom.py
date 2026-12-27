@@ -13,7 +13,7 @@ this checkout:
 - the job's ``timeout-minutes`` (an expression is resolved from the run:
   its event, head branch and matrix values);
 - for a job that runs ``ops/ci_tests.sh``, the pytest bound of the
-  selection that run used. The ``test-diagnostics`` artifact records it:
+  selection that run used. The ``test-diagnostics-<half>`` artifact records it:
   ``process.txt`` is GNU time's record of the exact ``timeout ... pytest``
   command (``--include-frozen`` marks a frozen-inclusive run) and its
   elapsed time, and ``cpu.txt`` names the runner CPU. Since the frozen test

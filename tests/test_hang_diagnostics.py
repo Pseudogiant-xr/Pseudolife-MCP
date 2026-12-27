@@ -82,9 +82,9 @@ def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():
 
 
 # The slowest legitimate pytest run of a half of the suite, 2 xdist workers on
-# a 4-CPU ubuntu-latest runner: half 1 is as long as test_integrate_script.py,
-# which took 15.6 min in the slowest of seven batch runs of 24 to 26 December
-# 2026 (run 51813211767).
+# a 4-CPU ubuntu-latest runner. No half can end before its longest file:
+# test_integrate_script.py took 15.6 min in the slowest of seven batch runs of
+# 24 to 26 December 2026 (run 51813211767), more than any half measured since.
 _SLOWEST_RUN_S = 15 * 60 + 36
 
 
