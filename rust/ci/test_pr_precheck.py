@@ -126,15 +126,17 @@ def test_an_ordinary_pr_replays_no_golden_on_windows(files):
 def batch_replays_on_both_systems(files):
     """The suites a batch with this diff runs in its parity matrix (a
     pull_request from integrate/*, never the ordinary precheck), after
-    checking that matrix crosses every suite with both hosted systems."""
+    checking that matrix crosses every suite that replays a row with both
+    hosted systems."""
     import yaml
-    from parity_scope import EXCLUDE_EXPRESSION, SYSTEMS, matrix, select
+    from parity_scope import EXCLUDE_EXPRESSION, ROW_SUITES, SYSTEMS, matrix, select
     jobs = yaml.safe_load((precheck.ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8"))["jobs"]
     axes = jobs["parity-checks"]["strategy"]["matrix"]
     assert axes["os"] == list(SYSTEMS) == ["ubuntu-latest", "windows-latest"]
     assert axes["exclude"] == EXCLUDE_EXPRESSION
     suites, _ = select("pull_request", files)
-    assert matrix(suites)["exclude"] == []
+    # The updater jobs, which no Linux job has, replay no row.
+    assert not {pair["suite"] for pair in matrix(suites)["exclude"]} & set(ROW_SUITES.values())
     return suites
 
 

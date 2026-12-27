@@ -1846,7 +1846,7 @@ jobs:
       matrix:
         runner: ${{ fromJSON(inputs.selfhosted_runners || vars.PARITY_SELFHOSTED_RUNNERS || '["off"]') }}
         # Every suite the nightly and manual CI select, less any hosted-only
-        # composite: rust/ci/parity_scope.py's selfhosted output.
+        # one: rust/ci/parity_scope.py's selfhosted output.
         suite: ${{ fromJSON(needs.scope.outputs.parity_selfhosted).suite }}
         include: ${{ fromJSON(needs.scope.outputs.parity_selfhosted).include }}
     runs-on: [self-hosted, "pseudolife-parity-${{ matrix.runner }}"]

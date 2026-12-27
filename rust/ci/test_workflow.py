@@ -1550,7 +1550,12 @@ def test_pr_and_batch_doc_selection_matches_master(tmp_path, monkeypatch):
              "print(json.dumps([[select('pull_request', [p])[0], rows_for(p, {})] for p in paths]))")
     baseline = subprocess.check_output([sys.executable, "-c", probe], cwd=modules,
                                        input=json.dumps(paths), text=True)
-    assert [[select("pull_request", [path])[0], list(rows_for(path, {}))] for path in paths] == json.loads(baseline)
+    # The updater jobs are newer than the pinned master; they always run beside
+    # cli and cli-store, whose tests they took on hosted Windows.
+    chosen = [select("pull_request", [path])[0] for path in paths]
+    assert all(set(UPDATER_SUITES) <= set(suites) for suites in chosen)
+    assert [[[suite for suite in suites if suite not in UPDATER_SUITES], list(rows_for(path, {}))]
+            for suites, path in zip(chosen, paths)] == json.loads(baseline)
 
     old_scope = next(step["run"] for step in yaml.safe_load(source(".github/workflows/rust.yml"))
                      ["jobs"]["scope"]["steps"] if step.get("id") == "scope")
@@ -2001,8 +2006,8 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Daemon schema startup parity", "python rust/daemon/harness/schema_ci.py", "# python rust/daemon/harness/schema_ci.py"),
     ("CLI differential harness", "--row hook", ""),
     ("CLI differential harness", "rust/cli_harness/test_backup.py", ""),
-    ("CLI differential harness", "rust/cli_harness/test_update_transactions.py", ""),
-    ("CLI differential harness", "rust/cli_harness/test_update_transactions.py",
+    ("CLI updater transaction harness part 1", "rust/cli_harness/test_update_transactions.py", ""),
+    ("CLI updater transaction harness part 1", "rust/cli_harness/test_update_transactions.py",
      "rust/cli_harness/test_update_transactions.py rust/cli_harness/test_update_transactions_part2.py"),
     ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py", ""),
     ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py",
@@ -2592,7 +2597,8 @@ def test_self_hosted_only_steps_leave_the_hosted_shard_unchanged():
     assert setup["with"]["cache"] == "${{ runner.environment != 'self-hosted' && 'pip' || '' }}"
     cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"]["save-if"] == "${{ runner.environment != 'self-hosted' }}"
-    added = [step for step in steps if SELF_HOSTED in step.get("if", "")]
+    # The updater parts name the lane too: check_updater_parts holds theirs.
+    added = [step for step in steps if SELF_HOSTED in step.get("if", "") and step.get("name") not in UPDATER_PARTS]
     assert [step["name"] for step in added] == [DISK_STEP, GATE_STEP, VENV_STEP]
 
 

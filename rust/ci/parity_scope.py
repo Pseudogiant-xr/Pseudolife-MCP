@@ -68,22 +68,20 @@ SHARDS = [
     # lease and lease operator steps, 10.0 min. 35 -> 44 on 2026-11-26:
     # hosted Windows cli took 31.3 min on run 43476090949 (job 132069304158,
     # 2026-11-13) and 29.4 on batch run 45533353153 (job 138938739556), 84% of
-    # 35 (every attempt of rust.yml runs created 2026-11-12..26), so 44.
-    # 2026-12-27: 44 -> 30, because the updater transaction tests left the
-    # Windows job (updater-1 below). Without them it took 13.5 min at its
-    # slowest in the 34 batches since 14 December, 5 of them a slow checkout, and
-    # Ubuntu, which keeps them, 10.7. 30 keeps the daily time-limit check quiet
-    # about the 21-minute runs from before the split.
-    {"suite": "cli", "job_timeout": 30},
+    # 35 (every attempt of rust.yml runs created 2026-11-12..26); 44 is about
+    # 40% over 31.3. One entry serves both OSes: Ubuntu's slowest was 17.1.
+    # Since 2026-12-27 hosted Windows runs the updater transaction tests in
+    # updater-1 below; the limit stays until batches have measured the rest.
+    {"suite": "cli", "job_timeout": 44},
     # cli-store: dream cursor, static, graph store, background and
     # principal steps, 9.6 min; since the freeze also the body and security
     # golden replays from cli-live (whose live passes took most of their
     # Windows 2.5 and 8.6 minutes); since 2026-11-30 also the second half of
     # the updater transaction tests from cli (6.8 and 8.8 min on Windows in
-    # batch runs 46272789572 and 46313166477). 2026-12-27: 35 -> 25, because on
-    # Windows those tests have a job of their own now (updater-2 below); Ubuntu,
-    # which keeps them, took 7.8 min at its slowest since 14 December.
-    {"suite": "cli-store", "job_timeout": 25},
+    # batch runs 46272789572 and 46313166477); since 2026-12-27 hosted
+    # Windows runs those in updater-2 below, and the limit stays for the same
+    # reason as cli's.
+    {"suite": "cli-store", "job_timeout": 35},
     # Both existing logical parts share checkout, downloads and Python setup.
     # Batch 2 (2026-11-05): the old jobs totaled about 12.2 minutes on Ubuntu
     # and 22.6 on Windows. Retain each part's own step budget and receipt.

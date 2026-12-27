@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "c2ef3b12874731f4",
+  "fingerprint": "3d24d98cbabfc03f",
+  "reason": "Hosted Windows runs the two updater transaction test files in two jobs of their own, updater-1 and updater-2 (new prices in ci_budget.json); cli and cli-store lose exactly those steps there. On Linux and on the self-hosted lane both files run in cli and cli-store as before, part 1 now in a step of its own after the others. No other shard's steps changed. The step limits of the CLI differential harness and of part 1 follow the split; no existing job's limit changed."
+}

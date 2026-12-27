@@ -196,7 +196,11 @@ def check(workflow):
                             "&& needs.fixtures.result == 'success' }}"), 'parity event selection changed'
     matrix = parity["strategy"]["matrix"]
     assert matrix["os"] == SYSTEMS
-    assert not matrix.get("exclude"), 'required parity matrix leaves out a pair'
+    # The updater jobs exist on hosted Windows only; on Linux their tests run in
+    # cli and cli-store (test_workflow.py check_updater_parts holds that).
+    assert matrix.get("exclude") == [{"os": "ubuntu-latest", "suite": "updater-1"},
+                                     {"os": "ubuntu-latest", "suite": "updater-2"}], \
+        'required parity matrix leaves out a pair'
     assert not RETIRED_SUITES & set(matrix["suite"]), 'a retired live-comparison suite is back in the matrix'
     live = live_invocations(workflow)
     assert not live, f'a job starts a live comparison against the Python oracle: {live[0]}'
