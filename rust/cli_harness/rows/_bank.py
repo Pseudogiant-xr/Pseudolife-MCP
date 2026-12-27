@@ -204,6 +204,34 @@ def connect(name: str, autocommit: bool = False):
     return conn
 
 
+def _client_sessions(conn, name: str) -> list[tuple]:
+    """What ``import``'s own guard counts on ``name``: (application name, state, age)."""
+    return conn.execute(
+        "SELECT application_name, state, round(extract(epoch FROM clock_timestamp() - backend_start), 1) "
+        "FROM pg_stat_activity WHERE datname = %s AND backend_type = 'client backend' "
+        "ORDER BY backend_start", (name,)).fetchall()
+
+
+def wait_idle(name: str, limit: float = 10.0) -> None:
+    """Wait until the server shows no client session on ``name``.
+
+    A closed session stays in ``pg_stat_activity`` until its backend has
+    exited, and ``import`` refuses a bank while another session is on it, so
+    whoever hands a bank to it after a session of their own waits here first.
+    A session that is still there after ``limit`` seconds is an error that
+    describes it, never something to import over."""
+    import time  # noqa: PLC0415
+    with _retrying(_admin) as conn:
+        deadline = time.monotonic() + limit
+        while left := _client_sessions(conn, name):
+            if time.monotonic() >= deadline:
+                sessions = "; ".join(f"application_name={application!r} state={state} age={age} s"
+                                     for application, state, age in left)
+                raise RuntimeError(f"{name}: {len(left)} client session(s) still open "
+                                   f"after {limit:g} s: {sessions}")
+            time.sleep(0.05)
+
+
 def dump(name: str) -> dict:
     """Every public table's rows (as jsonb text, sorted), sequence positions
     and the catalog shape (columns, indexes, constraints)."""

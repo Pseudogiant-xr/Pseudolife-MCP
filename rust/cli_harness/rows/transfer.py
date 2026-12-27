@@ -81,19 +81,6 @@ def _create(name: str, schema: bool = True) -> None:
             time.sleep(0.5)
 
 
-def _wait_idle(name: str) -> None:
-    """The guard counts client backends: wait for closed setup sessions to go."""
-    with _bank._admin() as conn:  # noqa: SLF001 - same module family
-        for _ in range(200):
-            n = conn.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = %s "
-                "AND backend_type = 'client backend'", (name,)).fetchone()[0]
-            if n == 0:
-                return
-            time.sleep(0.05)
-    raise RuntimeError(f"{name}: setup sessions did not close")
-
-
 def _seed(name: str) -> None:
     with _bank.connect(name) as conn:
         _seed_bank(conn)
@@ -244,7 +231,7 @@ def _sources() -> None:
     for key, mutate in _VARIANTS.items():
         _ARCHIVES[key] = _rewrite(_ARCHIVES["current"], mutate)
     for name in (SRC, TRICKY, INF, DEEP, NYC, NYC_EMPTY, OLD54, FUTURE, TIES):
-        _wait_idle(name)
+        _bank.wait_idle(name)
 
 
 def _rewrite(blob: bytes, mutate) -> bytes:
@@ -526,8 +513,8 @@ def _dsn(name: str) -> dict:
 
 def _export_setup(arm: core.Arm) -> None:
     _sources()
-    _wait_idle(SRC)
-    _wait_idle(TRICKY)
+    _bank.wait_idle(SRC)
+    _bank.wait_idle(TRICKY)
     arm.state["files"] = core.snapshot(arm.home)
     arm.state["modes"] = core.modes(arm.home)
 
@@ -564,7 +551,7 @@ def _import_setup(archive: str, seed=None, holder=False, schema=True, ascii_bank
                 seed(conn)
                 conn.commit()
         arm.state["db_before"] = _bank.dump(TGT)
-        _wait_idle(TGT)
+        _bank.wait_idle(TGT)
         (arm.cwd / "bank.zip").write_bytes(_ARCHIVES[archive])
         if holder == "locked":
             # An open transaction holding ACCESS SHARE on entries: the
@@ -691,7 +678,7 @@ def _export(cid, argv, bank=SRC, rules=("transfer-zip",), note="", existing=(),
         _export_setup(arm)
         if dumped:
             arm.state["db_before"] = _bank.dump(bank)
-            _wait_idle(bank)
+            _bank.wait_idle(bank)
 
     after = _export_after(bank) if dumped else _lite_after
     return core.Case(cid, ["export", *argv], env=_dsn(bank), setup=setup, after=after,
