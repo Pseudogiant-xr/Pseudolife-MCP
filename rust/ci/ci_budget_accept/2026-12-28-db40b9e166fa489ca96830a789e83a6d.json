@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "4c89d2c751059b5e",
+  "fingerprint": "08853b35a092022c",
+  "reason": "One more test file, tests/test_shim_callers.py (20 tests, 2 to 6 s in two workers on a Linux dev box), in the step that runs on a batch of only Rust, or Rust and documentation. The job is not on such a batch's longest path."
+}

@@ -165,6 +165,7 @@ live test_schema_version.py
 live test_selfhosted_windows_scripts.py
 live test_shim_autostart.py
 live test_shim_autostart_native_default.py
+live test_shim_callers.py
 live test_shim_cutover.py
 live test_shim_prompt.py
 live test_shim_python.py
