@@ -1006,10 +1006,8 @@ fn a_schedule_that_somebody_changed_is_named_and_its_bank_is_not_asked() {
 
 /// The command that a line prints for this computer is run here by the client
 /// that printed it, for each app that lost its login and for the schedule.
-/// `invite`, which the line gives for the bank's computer, is not run. For
-/// Google Antigravity the line names the guide's steps, and
-/// `tests/test_installer_native_client.py` runs those. Codex, which is not on
-/// this host, gets no command.
+/// `invite`, which the line gives for the bank's computer, is not run. Codex,
+/// which is not on this host, gets no command.
 #[test]
 fn every_command_that_a_line_prints_for_this_computer_works() {
     let far = bank(&[("f-laptop", "laptop")]);
@@ -1091,19 +1089,6 @@ fn every_command_that_a_line_prints_for_this_computer_works() {
     let mut ran = BTreeSet::new();
     for line in lines.lines() {
         let app = line.split(':').next().unwrap();
-        if app == "Google Antigravity" {
-            // `connect` does not change its entry, so the guide's steps do it.
-            assert!(
-                line.contains("docs/guide/providers.md#gemini-cli"),
-                "{line}"
-            );
-            assert!(
-                line.contains(&far.url) && !line.contains("pseudolife-mcp "),
-                "{line}"
-            );
-            ran.insert(app.to_owned());
-            continue;
-        }
         if app == "Codex" {
             // Without Codex on this host nobody can say what else sets its
             // address, so its bank is not asked with this login.
@@ -1193,6 +1178,10 @@ fn a_login_that_another_server_takes_from_the_settings_stays() {
     let other = |env: Value| json!({"other-bank": server(env)});
     let projects =
         |servers: Value| json!({"projects": {folder.to_str().unwrap(): {"mcpServers": servers}}});
+    // A session can start anywhere in a listed repository.
+    home.json(&folder.join(".git/HEAD"), json!({}));
+    fs::create_dir_all(folder.join(".git/objects")).unwrap();
+    let below = folder.join("a/b/.claude/settings.json");
     for (at, before, after) in [
         (
             &claude,
@@ -1209,10 +1198,16 @@ fn a_login_that_another_server_takes_from_the_settings_stays() {
             json!({"mcpServers": other(json!({URL_KEY: far.url}))}),
             json!({"mcpServers": other(json!({URL_KEY: far.url, FILE_KEY: file}))}),
         ),
+        (
+            &below,
+            json!({"env": {URL_KEY: far.url}}),
+            json!({"env": {URL_KEY: far.url, FILE_KEY: file}}),
+        ),
     ] {
         home.json(&settings, json!({"env": hooks}));
         home.json(&claude, projects(json!({})));
         let _ = fs::remove_file(&shared);
+        let _ = fs::remove_file(&below);
         home.json(at, before);
         assert_eq!(home.settle(), [""; 0], "{at:?}");
         assert_eq!(home.env(&settings, "/env"), hooks, "{at:?}");
@@ -1232,7 +1227,11 @@ fn a_login_that_another_server_takes_from_the_settings_stays() {
         assert_eq!(report["status"], "held", "{at:?}: {report}");
         let said = report["recovery"].as_str().unwrap();
         assert!(
-            said.contains("\"other-bank\"") && said.contains(FILE_KEY),
+            said.contains(if at == &below {
+                "the project "
+            } else {
+                "\"other-bank\""
+            }) && said.contains(FILE_KEY),
             "{said}"
         );
         assert_eq!(home.env(&settings, "/env"), hooks, "{at:?}");

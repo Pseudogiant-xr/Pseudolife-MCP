@@ -882,7 +882,7 @@ SHIM_STUB = ("printf 'shim|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
 
 
 # The meaning each failed apply's exit gets when connect printed no reason.
-APPLY_FAILURES = [(1, "a write failed, and every file it wrote was rolled back"),
+APPLY_FAILURES = [(1, "an entry could not be changed as planned (see its reason above), and the others are done"),
                   (4, "verification failed, and nothing was written"),
                   (5, "restore the backups it listed"), (2, "see its message above")]
 

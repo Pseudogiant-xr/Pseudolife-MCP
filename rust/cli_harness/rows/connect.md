@@ -16,7 +16,7 @@ connect: the shim only runs it after a first frame with
 | `connect URL --token-file TF --client NAMES --yes` | `ops/install.sh` 1915, `ops/install.ps1` 1892 (apply) |
 | `connect URL --dry-run`, `connect URL` | `docs/guide/remote-bank.md` 510-511 |
 | `connect URL --client C --token-file ~/... [--read-token]` | `docs/guide/remote-bank.md` 536-541 |
-| `connect URL --yes [--json]` | `move_cli.py` 1642, 1635, 948 |
+| `connect URL --yes [--json] [--leaving OLD]` | `move` (`source.rs` `repoint`) |
 | `connect URL --token-file F` | `move_cli.py` 1708 |
 | `connect URL --code CODE` / `--read-code` | `remote-bank.md` 239, 393-394 |
 
@@ -114,19 +114,17 @@ and any other, is a manual row).
   tools`); `board_status` line (`board_status.py` 40-71, `bytes.strip()`
   including `\x0b`); board warning with the hint. Refusal exits 4 after
   removing a `--read-token` file.
-- Apply (755-786, 861-879) and rollback (822-858): per-file record
-  (`_bytes`: only FileNotFoundError reads as "no file"), backup, created
-  flag, read-back compared with Python dict equality (unordered keys,
-  bool/int/float numerically, json's shared NaN equal to itself; a
-  read-back that is not JSON takes the HelperError branch, which refreshes
-  `written`); outcomes `unchanged`/`left`/`restored`/`removed`/`failed`
-  with their key orders and the rollback lines (1166-1172); exit 1.
+- Apply: see "One login per address" below. The oracle's all-or-nothing
+  writes and their rollback are gone; `rollback` in the report lists only what
+  Codex's own transaction compensated.
 - Report (1174-1201): backups, verified lines, `_restart` (1000-1014) over
   `runtimes.list_processes` / `processes_inside` (`runtimes.py` 920-1064),
   the Desktop and board notes, post-apply re-discovery and health (exit 5).
 - `--json` (931-961): one `json.dumps(indent=2, default=str)` document,
   ASCII-escaped, key order `url, remote, dry_run, daemon, rows,
-  verification, warnings, notes, restart, rollback, error, exit`.
+  verification, warnings, notes, restart, rollback, error, exit`, then where
+  they apply `pairing`, `logins` (absent when a token file was given) and
+  `command`.
 - Connect's own requests on the wire, every header field and the body
   compared (the harness's wire projection): the health probe
   (`shim.probe_health`, `urlopen`, 2 s), the credential check
@@ -139,6 +137,36 @@ and any other, is a manual row).
   health probe follows redirects under `HTTPRedirectHandler`'s limits and
   parses a 3xx where urllib raised `HTTPError` with it, the other two never
   follow.
+
+## One login per address
+
+A login belongs to the address it was stored for (`rust/shim/src/bank_store.rs`),
+so `connect` decides for each app which login it uses at the target
+(`rust/shim/src/cli/connect/login.rs`): the one this run was given, none for an
+open bank, the one an entry already uses there, one stored for the target,
+the one from the old address on the person's word (`--leaving` or a yes), else
+none. The only words are those two; the fingerprint that `/health` shows only
+decides whether there is a question. Then: every check at the target, every
+login stored, the entries one by one through `cli::entries` (compared with the
+entry the plan was made from, one write, the earlier file kept in
+`.client-native-backup-<uuid>`).
+
+- The cases that begin at `OLD_URL` pass `--leaving` (`MOVED`), because what
+  they pin comes after that decision. `looks-the-same`, `another-bank` and
+  their siblings pin the decision itself, without a terminal; the terminal is
+  in `rust/cli_harness/test_pair_terminal.py`, the journeys of every app in
+  `rust/shim/tests/cli_connect_logins.rs`, and the run that stops after any
+  write in `rust/shim/src/cli/connect/kill_tests.rs`.
+- Every entry that is written names its address and a token file: a token in an
+  entry goes into a file (`apply-literal-token`). When every place names the
+  target already, the logins are checked there with one request each
+  (`nothing-to-write`, `nothing-but-manual`), and a refused one ends the run
+  with exit 4.
+- What lies over an entry or over Claude Code's settings in single projects is
+  `connect/pair.rs`; every combination with what an app inherits runs in
+  `connect/pairs_tests.rs`. The Windows variables are read and never changed.
+- `held-file` and `read-only-dir`: one entry cannot be written, keeps its
+  whole pair, and the others are done (exit 1).
 
 ## Free items
 
@@ -180,8 +208,7 @@ workstream.
 Unless noted, tests are in `rust/shim/tests/cli_connect_contract.rs`; `native_`
 regressions were run against the baseline as well as the changed binary. Error
 messages never include the token or an unrecognized argument's value. A refusal
-before application writes no configuration or token. Post-apply failures retain
-the existing rollback and verification handling.
+before application writes no configuration or token.
 
 | File / condition | Native result or refusal | Regression |
 |---|---|---|
@@ -246,10 +273,8 @@ No new harness file or hosted job is added.
   appends the rest (`ntpath` normalizes first, as this does); a dangling
   symlink inside the path is not followed by hand as `ntpath._readlink_deep`
   would. POSIX walks components as `posixpath._joinrealpath` does.
-- Races only (a file changed by something else during the run): a read
-  error on a target after the preflight is reported as that file's write
-  failure and rolled back, and a rollback that cannot read a file leaves it
-  with its backup, where the oracle would raise a traceback; a post-apply
+- Races only (a file changed by something else during the run): an entry that
+  is not the planned one any more is left as it is and named; a post-apply
   re-read that meets an input outside the native domain reports as a failed
   post-apply check; a second `/health` body outside the reproduced JSON
   domain reads as not ok.
@@ -322,10 +347,13 @@ No new harness file or hosted job is added.
 - Permissions: master's core compares POSIX modes; on Windows each file's
   owner-only verdict (the oracle's `credentials._windows_owner_only`) is
   recorded in the compared `db` field as `windows_acl`.
+- `connect-kept-file` and `connect-bank-folder` project the random folder of a
+  kept file and the folder named after the fixture's own address, each only
+  where this arm's snapshot or its own URL says that it is that folder. The
+  time and the checksum in a kept file's record are compared with the run and
+  with that file first, then masked.
 - `connect-backup-stamp` keeps two names that normalize alike apart
   (` <normalized-collision>`), and replaces a stamp in the streams only
   when this arm's snapshot holds a backup with that stamp.
-- Not covered by a case: the read-back failure (it needs a file replaced
-  between write and read-back), pinned instead by the Rust unit tests on
-  `read_back`; and the post-apply pending path (it needs a file to change
-  between the writes and the re-read), which has no test.
+- Not covered by a case: the post-apply pending path (it needs a file to
+  change between the writes and the re-read), which has no test.

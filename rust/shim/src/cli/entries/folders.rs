@@ -109,9 +109,6 @@ const APP_NAMES: [&str; 6] = [
     "unattended-update",
 ];
 
-/// The steps for Google Antigravity, whose entry `connect` does not change.
-const ANTIGRAVITY_GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/providers.md#gemini-cli";
-
 pub(in crate::cli) fn app_name(app: App) -> &'static str {
     app.name()
 }
@@ -148,9 +145,6 @@ pub(in crate::cli) fn pair_again(app: App, url: &str) -> String {
     match app {
         App::Update => format!(
             "Set it up again from a shell with PSEUDOLIFE_MCP_DAEMON_URL={url} and PSEUDOLIFE_MCP_TOKEN_FILE=<private token file>: pseudolife-mcp update --schedule HH:MM --daemon-url {url}"
-        ),
-        App::Antigravity => format!(
-            "Set it up again for {url} with the numbered steps for Antigravity in {ANTIGRAVITY_GUIDE}"
         ),
         _ => format!(
             "On the bank's computer run `pseudolife-mcp invite <name>`, then here: pseudolife-mcp connect {url} --read-code --client {}",

@@ -1,10 +1,10 @@
 //! One entry at a time against banks that write down every token they see.
 //! Each test has its home in a temporary folder of its own.
-use super::super::borrowers::among;
 use super::super::codex_projects::{Project, Projects};
 use super::super::own_bank::{Local, OwnBank};
 use super::super::{FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use super::*;
+use crate::cli::connect::pair::held_up_in;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -158,17 +158,27 @@ impl Home {
         }
     }
     fn run(&self, banks: &Banks, local: Local, places: &[Place]) -> Report {
-        // Beside the places given, nobody works with the settings.
-        let blocks: Vec<json::Place> = places
-            .iter()
-            .filter_map(|place| match place {
-                Place::Json(json) if json.app == App::ClaudeCode && !is_settings(place) => {
-                    Some(json.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        let held_up = |before: &Named, after: &Named| among(&blocks, before, after);
+        // Beside the places given, nobody works with the settings. Here each
+        // place has a file of its own, so they are put where Claude Code reads.
+        let (own, work) = (self.0.join("claude.json"), self.0.join("work"));
+        std::fs::create_dir_all(&work).unwrap();
+        let mut data = json!({"mcpServers": {}, "projects": {work.to_str().unwrap(): {}}});
+        for place in places {
+            let Place::Json(place) = place else { continue };
+            if place.app != App::ClaudeCode || place.part == json::Part::Settings {
+                continue;
+            }
+            let text = std::fs::read_to_string(&place.path).unwrap();
+            let servers: Value = serde_json::from_str(&text).unwrap();
+            match &place.part {
+                json::Part::Project(_) => data["projects"][work.to_str().unwrap()] = servers,
+                json::Part::Shared(_) => std::fs::write(work.join(".mcp.json"), text).unwrap(),
+                _ => data["mcpServers"] = servers["mcpServers"].clone(),
+            }
+        }
+        std::fs::write(&own, data.to_string()).unwrap();
+        let settings = self.0.join("settings.json");
+        let held_up = |before: &Named, after: &Named| held_up_in(&own, &settings, before, after);
         let folders = Folders {
             held_up: &held_up,
             ..self.folders(banks, local)
@@ -2219,7 +2229,7 @@ fn a_dead_login_that_another_entry_takes_is_named_with_the_way_out() {
     for part in [
         "Claude Code: the login in its settings does not work at the bank at",
         "claude mcp remove pseudolife-memory --scope local",
-        "/work",
+        "work",
         OPEN,
         OWN,
         FILE_KEY,

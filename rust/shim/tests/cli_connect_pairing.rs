@@ -119,9 +119,13 @@ impl Home {
         out
     }
     fn token_files(&self) -> Vec<PathBuf> {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(self.0.join(".pseudolife-mcp"))
-            .map(|entries| entries.map(|e| e.unwrap().path()).collect())
-            .unwrap_or_default();
+        let mut found: Vec<PathBuf> =
+            std::fs::read_dir(self.0.join(".pseudolife-mcp").join("banks"))
+                .into_iter()
+                .flatten()
+                .flat_map(|bank| std::fs::read_dir(bank.unwrap().path()).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .collect();
         found.retain(|p| p.extension().is_some_and(|e| e == "token"));
         found
     }
@@ -243,8 +247,20 @@ fn a_dry_run_plans_the_paired_token_and_never_redeems_the_code() {
         let output = home.run(&argv, stdin);
         let stdout = text(&output.stdout);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let folder = pseudolife_stdio::bank_address::Address::parse(&fixture.url)
+            .unwrap()
+            .key();
+        let stored = home
+            .0
+            .join(".pseudolife-mcp")
+            .join("banks")
+            .join(folder)
+            .join("claude-code.token");
         assert!(
-            stdout.contains("PSEUDOLIFE_MCP_TOKEN_FILE: (unset) -> ~/.pseudolife-mcp/<principal>.token (name from the daemon)"),
+            stdout.contains(&format!(
+                "PSEUDOLIFE_MCP_TOKEN_FILE: (unset) -> {}\n",
+                stored.display()
+            )),
             "{stdout}"
         );
         assert!(stdout.ends_with("dry run: nothing was written and no token was sent; the credentials are verified only on a real run; the pairing code was not redeemed\n"), "{stdout}");

@@ -1735,11 +1735,13 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             bank.shutdown()
 
 
-def test_the_guides_steps_give_antigravity_a_lost_login_again(tmp_path, monkeypatch):
-    """When the bank refuses Antigravity's login, a line names the numbered
-    steps of the providers guide. The commands there, run as they are printed,
-    connect it again, and so they do the next time (one command for each
-    platform; `invite` belongs on the bank's computer and is not run here)."""
+def test_the_guides_steps_set_antigravity_up_again(tmp_path, monkeypatch):
+    """When the bank refuses Antigravity's login, a line names the command for a
+    new one, which `tests/app_logins.rs` runs and the providers guide repeats.
+    The guide's numbered steps are for an entry that `connect` leaves alone.
+    Their command, run as it is printed, connects it again, and so it does the
+    next time (one command for each platform; `invite` belongs on the bank's
+    computer and is not run here)."""
     import json
     import secrets
 
@@ -1841,7 +1843,8 @@ def test_the_guides_steps_give_antigravity_a_lost_login_again(tmp_path, monkeypa
             for guest in ("laptop-a", "laptop-b"):
                 if guest == "laptop-a":  # Later its file lies in the bank's folder, which is not asked about again.
                     said = logins()
-                    assert "docs/guide/providers.md#gemini-cli" in said and url in said, said
+                    again = "pseudolife-mcp connect {} --read-code --client antigravity"
+                    assert again.format(url) in said and again.format("<address>") in guide, said
                 # Step 1: the entry goes, the other servers stay.
                 config.write_text(json.dumps({"mcpServers": {"other": other}}), encoding="utf-8")
                 # Step 2, and nothing asks.
@@ -1863,7 +1866,7 @@ def test_the_guides_steps_give_antigravity_a_lost_login_again(tmp_path, monkeypa
                 assert token() not in output
                 assert json.loads(config.read_text(encoding="utf-8"))["mcpServers"]["other"] == other
                 # The next update has nothing to complain about, and it works on.
-                assert "providers.md" not in logins()
+                assert "--client antigravity" not in logins()
                 assert hashlib.sha256(token().encode()).hexdigest() == known[guest]
                 del known[guest]
         finally:

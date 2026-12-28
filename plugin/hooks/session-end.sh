@@ -219,6 +219,31 @@ token_for_address() (
     printf '%s\n' "pseudolife-mcp: not sending the token in $file to $url: $beside beside it does not hold that address, and no native client answered whether it means the same one; fix: update the native client (rerun the installer)." >&2
     exit 1
 )
+# Whether the saved connection holds an address and a login for it that can both
+# be read. It was saved as a whole, so it then counts before every variable that
+# Codex inherited. Anything else is for the checks below.
+saved_pair() {
+    local token
+    [ -n "$1" ] && [ -n "$2" ] && private_regular "$2" 4096 || return 1
+    token=$(token_for_address "$2" "${1%/}" 2>/dev/null) || return 1
+    case "${token%$'\r'}" in ''|*[[:space:]]*) return 1 ;; esac
+}
+# Reads the address and the token file of the saved connection from the file in
+# one read. False when it is not as `connect`, `update` and the installers write
+# it.
+read_connection() {
+    local first version url file last more=""
+    {
+        IFS= read -r first && IFS= read -r version && IFS= read -r url &&
+            IFS= read -r file && IFS= read -r last &&
+            ! IFS= read -r more && [ -z "$more" ]
+    } < "$1" || return 1
+    [ "$first$version$last" = '{  "version": 1,}' ] || return 1
+    URL_B64=$(printf '%s\n' "$url" |
+        sed -n 's/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p')
+    TOKEN_FILE_B64=$(printf '%s\n' "$file" |
+        sed -n 's/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p')
+}
 decode_connection_value() {
     if value=$(printf '%s' "$1" | base64 --decode 2>/dev/null); then
         printf '%s' "$value"
@@ -354,15 +379,9 @@ if [ "${PSEUDOLIFE_CODEX_HOOK:-}" = 1 ] ||
     CODEX_HOOK_CONTEXT=1
 fi
 if [ -n "$CODEX_HOOK_CONTEXT" ] && [ -e "$CONNECTION" ]; then
-    if ! private_regular "$CONNECTION" 16384; then
+    if ! private_regular "$CONNECTION" 16384 || ! read_connection "$CONNECTION"; then
         CONNECTION_ERROR=1
     else
-        [ "$(wc -l < "$CONNECTION")" -eq 5 ] &&
-            [ "$(sed -n '1p' "$CONNECTION")" = '{' ] &&
-            [ "$(sed -n '2p' "$CONNECTION")" = '  "version": 1,' ] &&
-            [ "$(sed -n '5p' "$CONNECTION")" = '}' ] || CONNECTION_ERROR=1
-        URL_B64=$(sed -n '3s/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p' "$CONNECTION")
-        TOKEN_FILE_B64=$(sed -n '4s/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p' "$CONNECTION")
         MANAGED_URL=$(decode_connection_value "$URL_B64")
         MANAGED_TOKEN_FILE=$(decode_connection_value "$TOKEN_FILE_B64")
         [ -n "$MANAGED_URL" ] || CONNECTION_ERROR=1
@@ -371,10 +390,17 @@ if [ -n "$CODEX_HOOK_CONTEXT" ] && [ -e "$CONNECTION" ]; then
 fi
 
 MANAGED_TOKENLESS=""
+SAVED_PAIR=""
 if [ -n "$MANAGED_CONNECTION" ] && [ -z "$MANAGED_TOKEN_FILE" ]; then
     MANAGED_TOKENLESS=1
     EXPLICIT_URL=""
     TOKEN_FILE=""
+elif [ -n "$MANAGED_CONNECTION" ] &&
+        [ -n "${PSEUDOLIFE_MCP_DAEMON_URL:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
+        saved_pair "$MANAGED_URL" "$MANAGED_TOKEN_FILE"; then
+    SAVED_PAIR=1
+    EXPLICIT_URL=""
+    TOKEN_FILE=$MANAGED_TOKEN_FILE
 else
     EXPLICIT_URL="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
     TOKEN_FILE="${PSEUDOLIFE_MCP_TOKEN_FILE:-$MANAGED_TOKEN_FILE}"
@@ -383,7 +409,7 @@ if [ -n "$EXPLICIT_URL" ] && [ -n "$MANAGED_URL" ] &&
         [ "${EXPLICIT_URL%/}" != "${MANAGED_URL%/}" ]; then
     CONNECTION_ERROR=1
 fi
-if [ -z "$MANAGED_TOKENLESS" ] && [ -n "$MANAGED_URL" ] &&
+if [ -z "$MANAGED_TOKENLESS$SAVED_PAIR" ] && [ -n "$MANAGED_URL" ] &&
         [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
         { [ -z "$EXPLICIT_URL" ] ||
           [ "${EXPLICIT_URL%/}" != "${MANAGED_URL%/}" ]; }; then

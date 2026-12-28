@@ -4,10 +4,11 @@
 //! Codex says itself. (Codex 0.180.0 on 26 December 2026.)
 use super::folders::Named;
 use super::{FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
+use crate::cli::connect::pair::shown;
 use crate::cli::connect::starts::Starts;
 use crate::setup::codex::{self, Rpc};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How long an update looks at all trusted projects together. It is compared
@@ -17,19 +18,6 @@ use std::time::{Duration, Instant};
 pub(super) const LONGEST: Duration = Duration::from_secs(120);
 
 const KEYS: [&str; 3] = [URL_KEY, FILE_KEY, TOKEN_KEY];
-
-/// A repository chooses the names in it, so whatever could change how a
-/// terminal shows the text is written out.
-pub(super) fn shown(path: &Path) -> String {
-    let mut out = String::new();
-    for letter in path.display().to_string().chars() {
-        match letter {
-            '\\' | '"' | '\'' => out.push(letter),
-            _ => out.extend(letter.escape_debug()),
-        }
-    }
-    out
-}
 
 /// One folder of a trusted project with settings of its own for Codex.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +160,7 @@ mod tests {
     use super::*;
     use crate::setup::codex::SetupError;
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     /// Codex's answers by the folder that is asked for.
     struct Answers(BTreeMap<PathBuf, Result<Value, SetupError>>, Vec<PathBuf>);

@@ -707,7 +707,18 @@ $headers = @{}
 try {
     $connection = Get-PseudolifeConnection
     $managedTokenless = $connection -and -not $connection.token_file
-    $explicitUrl = if ($managedTokenless) {
+    # A saved connection that holds an address and a login for it, which can both
+    # be read, was saved as a whole: it counts before every variable that Codex
+    # inherited. Anything else is for the checks below.
+    $savedToken = $null
+    if ($connection -and $connection.token_file -and
+        ($env:PSEUDOLIFE_MCP_DAEMON_URL -or $env:PSEUDOLIFE_MCP_TOKEN_FILE)) {
+        try {
+            $savedToken = Get-PseudolifeToken ([string]$connection.token_file) `
+                ([string]$connection.daemon_url.TrimEnd('/'))
+        } catch { $savedToken = $null }
+    }
+    $explicitUrl = if ($managedTokenless -or $savedToken) {
         $null
     } elseif ($env:PSEUDOLIFE_MCP_DAEMON_URL) {
         $env:PSEUDOLIFE_MCP_DAEMON_URL.TrimEnd('/')
@@ -716,7 +727,7 @@ try {
     if ($explicitUrl -and $managedUrl -and $explicitUrl -ne $managedUrl) {
         throw 'The explicit daemon URL conflicts with the managed Codex connection.'
     }
-    $explicitTokenFile = if ($managedTokenless) {
+    $explicitTokenFile = if ($managedTokenless -or $savedToken) {
         $null
     } elseif ($env:PSEUDOLIFE_MCP_TOKEN_FILE) {
         [string]$env:PSEUDOLIFE_MCP_TOKEN_FILE
@@ -744,7 +755,11 @@ try {
     } elseif ($connection) {
         [string]$connection.token_file
     } else { $null }
-    $token = if ($managedTokenless) { '' } else { Get-PseudolifeToken $tokenFile $daemonUrl }
+    $token = if ($managedTokenless) {
+        ''
+    } elseif ($savedToken) {
+        $savedToken
+    } else { Get-PseudolifeToken $tokenFile $daemonUrl }
     if ($token) { $headers.Authorization = "Bearer $token" }
     if ($Event -in 'Stop', 'SubagentStop') {
         # The park gate's one request; no answer, or anything but "block"
