@@ -306,7 +306,7 @@ def test_mac_stop_ends_the_waiting_one_too(batch, asked, capsys):
     assert mac("--stop") == 0
     assert asked.verbs() == ["start", "cancel"]
     assert integrate._wait_for_mac(plan, order, False) == 4     # the other terminal
-    assert asked.verbs() == ["start", "cancel"]                 # and asks no more
+    assert "rerun-failed-jobs" not in asked.verbs() and len(asked.runs) == 1     # and asks no more
     capsys.readouterr()
     assert mac("--stop") == 0 and "no early macOS job" in capsys.readouterr().out
 

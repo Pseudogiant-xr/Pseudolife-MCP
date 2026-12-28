@@ -828,7 +828,8 @@ def test_the_named_test_steps_are_the_macos_jobs_own():
     # A step that installs or prepares is not named; every step that runs the
     # job's tests is, so a pass says that they ran.
     steps = load("ci.yml")["jobs"][MAC]["steps"]
-    running = [step["name"] for step in steps if "pytest" in step.get("run", "") and "pip install" not in step["run"]]
+    running = [step["name"] for step in steps
+               if "python -m pytest " in step.get("run", "") or "cargo test " in step.get("run", "")]
     assert tuple(running) == batch.EARLY_JOBS[CI][MAC]
 
 
