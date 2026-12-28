@@ -1318,13 +1318,16 @@ leave no row.
   written since is left alone, and the answer's `details` name it with a
   `why`: `skipped:superseded_by_later` (another value is there now),
   `skipped:also_written_elsewhere` (the same value was said again, or parked
-  before the dream) or `skipped:deleted_later`. Where the bank cannot tell a
-  later write of the same value from a newer pass that has since been undone,
-  the value stays too.
+  before the dream), `skipped:deleted_later`, or `skipped:already_gone` (what
+  the dream wrote is not there any more). If you have set the old value
+  again yourself, your write stays as it is and gets the sources and tiers
+  the value had before the dream. Where the bank cannot tell a later write of
+  the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
   `outcome: "partial:..."` for what is still to do; the pass stays
-  `committed`, and running the rollback again does the rest.
+  `committed`, is kept from the retention prune, and running the rollback
+  again with its `run_id` does the rest.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary

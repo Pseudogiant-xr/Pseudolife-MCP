@@ -1000,7 +1000,7 @@ const GATE_NOTES: [(&str, &str); 3] = [
 /// holds the same witness, and promotes on an independent trusted one. The
 /// rollback reverses the promotion like an insert onto an empty slot, and
 /// by writing the previous value back over one; the two parked sightings
-/// are gone with it (`skipped:superseded_by_later`).
+/// are gone with it (`skipped:already_gone`).
 async fn a_rollback_reverses_a_quarantine_promotion(previous: Option<&str>) {
     let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
     let app = app(&svc);
@@ -1035,8 +1035,8 @@ async fn a_rollback_reverses_a_quarantine_promotion(previous: Option<&str>) {
         got,
         rows(&[
             ("eviction", "quarantine_promoted", "reverted"),
-            ("eviction", "contested", "skipped:superseded_by_later"),
-            ("eviction", "contested", "skipped:superseded_by_later"),
+            ("eviction", "contested", "skipped:already_gone"),
+            ("eviction", "contested", "skipped:already_gone"),
         ]),
         "{rolled}"
     );

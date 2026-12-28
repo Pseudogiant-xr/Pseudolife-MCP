@@ -157,68 +157,85 @@ async fn newer_than(c: &Client, id: i64) -> Result<Vec<Run>, ToolError> {
 async fn journal(c: &Client, id: i64) -> Result<(Vec<Slot>, i64), ToolError> {
     let rows: Vec<(Slot, bool)> = c
         .query(
-            "SELECT s.seq, s.entity, s.attribute, s.kind, s.prev_kind, s.prev_value, \
-             s.prev_status, s.prev_confidence::text::double precision, s.prev_support, \
-             s.new_value, s.action, s.at, s.chronicle_event_id, \
-             COALESCE(r.tallies -> $2::text @> to_jsonb(s.seq), false) \
-             FROM dream_run_slots s JOIN dream_runs r ON r.id = s.run_id \
-             WHERE s.run_id = $1 ORDER BY s.seq",
+            &format!(
+                "SELECT {ROW_SQL}, COALESCE(r.tallies -> $2::text @> to_jsonb(s.seq), false) \
+                 FROM dream_run_slots s JOIN dream_runs r ON r.id = s.run_id \
+                 WHERE s.run_id = $1 ORDER BY s.seq"
+            ),
             &[&id, &UNDONE],
         )
         .await
         .map_err(internal)?
         .iter()
-        .map(|r| {
-            let slot = Slot {
-                seq: r.get(0),
-                entity: r.get(1),
-                attribute: r.get(2),
-                kind: r.get(3),
-                prev_kind: r.get(4),
-                prev_value: r.get(5),
-                prev_status: r.get(6),
-                prev_confidence: r.get(7),
-                prev_support: r.get(8),
-                new_value: r.get(9),
-                action: r.get(10),
-                at: r.get(11),
-                chronicle_event_id: r.get(12),
-            };
-            (slot, r.get(13))
-        })
+        .map(|r| (slot_of(r), r.get(13)))
         .collect();
     let done = rows.iter().filter(|(_, done)| *done).count() as i64;
     let left = rows.into_iter().filter(|(_, done)| !done);
     Ok((left.map(|(slot, _)| slot).collect(), done))
 }
 
+const ROW_SQL: &str = "s.seq, s.entity, s.attribute, s.kind, s.prev_kind, s.prev_value, \
+     s.prev_status, s.prev_confidence::text::double precision, s.prev_support, \
+     s.new_value, s.action, s.at, s.chronicle_event_id";
+
+fn slot_of(r: &tokio_postgres::Row) -> Slot {
+    Slot {
+        seq: r.get(0),
+        entity: r.get(1),
+        attribute: r.get(2),
+        kind: r.get(3),
+        prev_kind: r.get(4),
+        prev_value: r.get(5),
+        prev_status: r.get(6),
+        prev_confidence: r.get(7),
+        prev_support: r.get(8),
+        new_value: r.get(9),
+        action: r.get(10),
+        at: r.get(11),
+        chronicle_event_id: r.get(12),
+    }
+}
+
 /// What the journals of the run and of every newer one say of each slot.
 /// The newer ones are all undone by now, or the undo would be refused, but
-/// a value they confirmed or wrote back still shows their citations and
-/// times.
+/// a value they confirmed or replaced still shows their citations and times.
 async fn journaled(c: &Client, id: i64) -> Result<HashMap<SlotKey, Journaled>, ToolError> {
     let mut out: HashMap<SlotKey, Journaled> = HashMap::new();
     for r in c
         .query(
-            "SELECT s.entity, s.attribute, s.action, s.src_entry_id, s.at, \
-             CASE WHEN s.run_id > $1 THEN r.rolled_back_at END \
-             FROM dream_run_slots s JOIN dream_runs r ON r.id = s.run_id \
-             WHERE s.run_id >= $1 AND s.kind <> 'event'",
+            &format!(
+                "SELECT {ROW_SQL}, s.src_entry_id, \
+                 CASE WHEN s.run_id > $1 THEN r.rolled_back_at END \
+                 FROM dream_run_slots s JOIN dream_runs r ON r.id = s.run_id \
+                 WHERE s.run_id >= $1 AND s.kind <> 'event'"
+            ),
             &[&id],
         )
         .await
         .map_err(internal)?
     {
-        let key = crate::stores::cortex::slot_key(r.get(0), r.get(1));
-        let slot = out.entry(key).or_default();
-        slot.add(r.get(2), r.get(3), r.get(4));
-        slot.newer_undone_at = r
-            .get::<_, Option<f64>>(5)
-            .into_iter()
-            .chain(slot.newer_undone_at)
-            .reduce(f64::max);
+        let row = slot_of(&r);
+        out.entry(row.key())
+            .or_default()
+            .add(&row, r.get(13), r.get(14));
     }
     Ok(out)
+}
+
+/// Opens the run's progress before anything is undone: from here to the
+/// end of its undo, however many it takes, the retention prune leaves the
+/// run and its journal alone (`maintenance::prune_runs`). False when the run
+/// is not there to undo any more.
+async fn open_progress(c: &Client, id: i64) -> Result<bool, ToolError> {
+    let opened = c
+        .execute(
+            "UPDATE dream_runs SET tallies = jsonb_set(tallies, ARRAY[$2::text], \
+             COALESCE(tallies -> $2::text, '[]'::jsonb)) WHERE id = $1 AND status = 'committed'",
+            &[&id, &UNDONE],
+        )
+        .await
+        .map_err(internal)?;
+    Ok(opened == 1)
 }
 
 /// Records that the undo of run `id` has done `rows`, in the transaction
@@ -237,6 +254,13 @@ async fn mark_done(c: &Client, id: i64, rows: &[&Slot]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A COMMIT went unanswered, so the bank may hold what was not published.
+/// The next call reads it again first (`Service::init`); nothing more is
+/// decided on this copy. Asked under the write lock.
+fn in_doubt() -> bool {
+    crate::txn::commit_outcome_unknown()
+}
+
 /// What became of one journal row.
 type Outcome = (String, Contender);
 
@@ -253,12 +277,16 @@ struct Undo<'a> {
 
 impl Undo<'_> {
     /// Undoes `rows`, newest first, all of one slot: whole, or on an error
-    /// not at all.
-    async fn slot(&self, key: &SlotKey, rows: &[&Slot]) -> Result<Vec<Outcome>, ToolError> {
+    /// not at all. None when the resident copy cannot be trusted
+    /// ([`in_doubt`]).
+    async fn slot(&self, key: &SlotKey, rows: &[&Slot]) -> Result<Option<Vec<Outcome>>, ToolError> {
         #[cfg(test)]
         gap::pause("rollback-read").await;
         let (ready, db) = (self.ready, self.ready.storage.client());
         let mut ws = ready.write.lock().await;
+        if in_doubt() {
+            return Ok(None);
+        }
         let mut copy = ready.cortex.snapshot().slot_copy(key);
         let named: BTreeSet<i64> = copy
             .store
@@ -298,25 +326,16 @@ impl Undo<'_> {
         };
         let state = |e| crate::fact_set::state_of(&states, &ws, e);
         let journaled = self.journaled.get(key).cloned().unwrap_or_default();
-        let traced = self.svc.config.memory.traces_enabled;
         let outcomes: Vec<Outcome> = {
             let store = std::mem::take(&mut copy.store);
             let (state, vectors) = (&state, &vectors);
-            let mut undo = SlotUndo::new(
-                store,
-                &self.window,
-                journaled,
-                traced,
-                state,
-                vectors,
-                stamp,
-            );
+            let mut undo = SlotUndo::new(store, &self.window, journaled, state, vectors, stamp);
             let outcomes = rows.iter().map(|row| undo.reverse(row)).collect();
             copy.store = undo.store;
             outcomes
         };
         if copy.store.dirty_slots.is_empty() {
-            return Ok(outcomes);
+            return Ok(Some(outcomes));
         }
         crate::fact_set::ensure_subject_entity(db, entity)
             .await
@@ -326,10 +345,12 @@ impl Undo<'_> {
         let linked = crate::stores::cortex_sync::linked_rows(db, &copy.store, &slots)
             .await
             .map_err(fail)?;
+        let log = ready.cortex.snapshot().log_with(&copy.store);
         let ids = crate::txn::run(db, |c| {
-            let (slots, linked) = (&slots, &linked);
+            let (slots, linked, log) = (&slots, &linked, &log);
             async move {
                 let ids = crate::stores::cortex_sync::replace_slot_rows(c, slots, linked).await?;
+                crate::stores::cortex_sync::save_log(c, log).await?;
                 mark_done(c, self.run, rows).await?;
                 Ok::<_, anyhow::Error>(ids)
             }
@@ -341,20 +362,23 @@ impl Undo<'_> {
             copy.store.records[i].id = id;
         }
         ready.cortex.write(|s| s.publish_slot(key, copy));
-        Ok(outcomes)
+        Ok(Some(outcomes))
     }
 
     /// Deletes the exact chronicle row a journal row names: chronicle rows
     /// are additive-only, so that is the reversal of an insert.
-    async fn event(&self, row: &Slot) -> Result<Outcome, ToolError> {
-        let gone = || ("skipped:already_gone".to_string(), Contender::None);
+    async fn event(&self, row: &Slot) -> Result<Option<Vec<Outcome>>, ToolError> {
+        let outcome = |o: &str| Some(vec![(o.to_string(), Contender::None)]);
         let Some(id) = row
             .chronicle_event_id
             .filter(|_| !crate::mutants::active("mcp-dream-rollback-event-kept"))
         else {
-            return Ok(gone());
+            return Ok(outcome("skipped:already_gone"));
         };
         let _ws = self.ready.write.lock().await;
+        if in_doubt() {
+            return Ok(None);
+        }
         let deleted = crate::txn::run(self.ready.storage.client(), |c| async move {
             let deleted = c
                 .execute("DELETE FROM chronicle_events WHERE id = $1", &[&id])
@@ -366,11 +390,11 @@ impl Undo<'_> {
         })
         .await
         .map_err(internal)?;
-        Ok(if deleted {
-            ("reverted".into(), Contender::None)
+        Ok(outcome(if deleted {
+            "reverted"
         } else {
-            gone()
-        })
+            "skipped:already_gone"
+        }))
     }
 }
 
@@ -409,6 +433,7 @@ fn why(outcome: &str) -> Option<&'static str> {
             "The user or an agent wrote this same value as well, or may have; it stays."
         }
         "skipped:deleted_later" => "This slot was deleted after the dream; it stays deleted.",
+        "skipped:already_gone" => "What the dream wrote is not here any more.",
         _ => return None,
     })
 }
@@ -453,6 +478,10 @@ pub(crate) async fn rollback(
     if !blocking.is_empty() {
         return Ok(json!({"error": "newer_unjournaled_runs", "runs": blocking}));
     }
+    if !in_txn(client, |c| async move { open_progress(c, id).await }).await? {
+        // The retention prune took it a moment ago.
+        return Ok(json!({"error": "no_committed_run"}));
+    }
     #[cfg(test)]
     gap::pause("rollback-admitted").await;
     let ((rows, before), journaled) = reads(client, |c| async move {
@@ -487,25 +516,21 @@ pub(crate) async fn rollback(
                 .filter(|r| r.kind != "event" && r.key() == key)
                 .collect()
         };
-        // A lost COMMIT answer: the bank may hold what was not published.
-        // The next call reads it again first (`Service::init`), so nothing
-        // more is decided on this copy.
-        let done = if crate::txn::commit_outcome_unknown() {
-            Err("partial:not_reached".to_string())
+        let done = if row.kind == "event" {
+            undo.event(row).await
         } else {
-            let done = if row.kind == "event" {
-                undo.event(row).await.map(|o| vec![o])
-            } else {
-                undo.slot(&key, &unit).await
-            };
-            done.map_err(|e| {
+            undo.slot(&key, &unit).await
+        };
+        let done = match done {
+            Ok(done) => done.ok_or("partial:not_reached".to_string()),
+            Err(e) => {
                 eprintln!(
                     "rollback: reversal failed at seq {} ({})",
                     row.seq,
                     super::judge::err_text(&e)
                 );
-                format!("partial:error:{}", error_class(&e))
-            })
+                Err(format!("partial:error:{}", error_class(&e)))
+            }
         };
         match done {
             Ok(done) => outcomes.extend(unit.iter().map(|r| r.seq).zip(done)),
@@ -567,25 +592,51 @@ pub(crate) async fn rollback(
     }
     out.insert("details".into(), Value::Array(details));
     if failed > 0 {
-        out.insert("finished".into(), json!(false));
-        out.insert(
-            "next".into(),
-            json!(format!(
-                "{failed} of the run's changes could not be undone and are as they were (partial \
-                 in details). The run is still committed: once the database accepts writes, \
-                 memory_dream(action=\"rollback\", run_id={id}) does the rest. If that answers \
-                 stale_run_id, a newer dream has finished meanwhile and has to be undone first."
-            )),
-        );
-        return Ok(Value::Object(out));
+        let what =
+            format!("{failed} of the run's changes are not confirmed undone (partial in details)");
+        return Ok(unfinished(out, id, &what));
     }
     let _ws = ready.write.lock().await;
+    let marked = if in_doubt() {
+        Err(internal(anyhow::anyhow!("a COMMIT went unanswered")))
+    } else {
+        finish(svc, ready, id).await
+    };
+    match marked {
+        Ok(None) => return Ok(json!({"run_id": id})),
+        Ok(Some(true)) => {}
+        Ok(Some(false)) => {
+            out.insert("finished".into(), json!(false));
+            out.insert(
+                "next".into(),
+                json!(format!(
+                    "Run {id} is no longer committed, so it was not marked rolled_back: see \
+                     memory_dream(action=\"runs\")."
+                )),
+            );
+        }
+        Err(e) => {
+            eprintln!(
+                "rollback: marking run {id} failed ({})",
+                super::judge::err_text(&e)
+            );
+            let what = "Every change is undone, but marking the run rolled_back is not confirmed";
+            return Ok(unfinished(out, id, what));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// Saves what is left of the cortex and marks the run undone, under the
+/// caller's write lock. False when the run is not committed any more; None
+/// from the mutant that leaves the audit alone.
+async fn finish(svc: &Service, ready: &Ready, id: i64) -> Result<Option<bool>, ToolError> {
     save_cortex(svc, ready).await?;
     if crate::mutants::active("mcp-dream-rollback-audit-kept") {
-        return Ok(json!({"run_id": id}));
+        return Ok(None);
     }
     let at = episodes::now();
-    let marked = in_txn(client, |c| async move {
+    in_txn(ready.storage.client(), |c| async move {
         c.execute(
             "UPDATE dream_runs SET status = 'rolled_back', rolled_back_at = $1, \
              tallies = tallies - $3::text WHERE id = $2 AND status = 'committed'",
@@ -594,18 +645,25 @@ pub(crate) async fn rollback(
         .await
         .map_err(internal)
     })
-    .await?;
-    if marked == 0 {
-        out.insert("finished".into(), json!(false));
-        out.insert(
-            "next".into(),
-            json!(format!(
-                "Run {id} is no longer committed, so it was not marked rolled_back: see \
-                 memory_dream(action=\"runs\")."
-            )),
-        );
-    }
-    Ok(Value::Object(out))
+    .await
+    .map(|marked| Some(marked == 1))
+}
+
+/// The answer of an undo that is not finished: what is open and how to
+/// finish it. It names the run, because without one a repeat would undo the
+/// dream before it if this one was marked after all.
+fn unfinished(mut out: Map<String, Value>, id: i64, what: &str) -> Value {
+    out.insert("finished".into(), json!(false));
+    out.insert(
+        "next".into(),
+        json!(format!(
+            "{what}. Once the database accepts writes, run memory_dream(action=\"rollback\", \
+             run_id={id}): it does the rest and nothing twice. Always pass run_id. If it answers \
+             stale_run_id with a higher `latest`, a newer dream has finished meanwhile and has to \
+             be undone first; with a lower one, or no_committed_run, run {id} is undone already."
+        )),
+    );
+    Value::Object(out)
 }
 
 #[cfg(test)]

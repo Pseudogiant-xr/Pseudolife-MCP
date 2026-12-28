@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio_postgres::Client;
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, norm_key};
-use super::cortex_write::{SUPERSESSION_LOG_CAP, norm_value};
+use super::cortex_write::norm_value;
 
 /// `_CORTEX_LOG_KEY`, `_CORTEX_CURSOR_KEY` (`storage/sync.py`).
 const LOG_KEY: &str = "cortex_supersession_log";
@@ -111,14 +111,15 @@ pub async fn sync_meta(db: &Client, store: &CortexStore) -> Result<bool> {
     if !store.meta_dirty {
         return Ok(false);
     }
-    let start = store
-        .supersession_log
-        .len()
-        .saturating_sub(SUPERSESSION_LOG_CAP);
-    let log = Value::Array(store.supersession_log[start..].to_vec());
+    let log = store.log_with(&CortexStore::default());
     crate::txn::set_meta(db, LOG_KEY, &log).await?;
     advance_dream_cursor(db, store.dream_cursor).await?;
     Ok(true)
+}
+
+/// Saves the audit log in the caller's transaction.
+pub(crate) async fn save_log(db: &Client, log: &Value) -> Result<()> {
+    Ok(crate::txn::write_meta(db, LOG_KEY, log).await?)
 }
 
 /// `_replace_slot_rows`: `DELETE ... WHERE (entity_norm, attribute_norm) IN

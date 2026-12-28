@@ -3,6 +3,8 @@
 //! reverse of an `inserted` scalar write, the re-parking of a contender a
 //! reverted write had settled, and one slot's copy and its publication.
 
+use serde_json::Value;
+
 use super::cortex::{CortexStore, SlotKey, norm_key};
 use super::cortex_write::{LogAnchor, LogRow, SUPERSESSION_LOG_CAP, norm_value};
 
@@ -42,9 +44,18 @@ impl CortexStore {
         SlotCopy { store, at }
     }
 
+    /// The newest rows of the audit log with those of `copy` after them, as
+    /// they are saved.
+    pub(crate) fn log_with(&self, copy: &CortexStore) -> Value {
+        let rows = self.supersession_log.iter().chain(&copy.supersession_log);
+        let all = self.supersession_log.len() + copy.supersession_log.len();
+        let newest = rows.skip(all.saturating_sub(SUPERSESSION_LOG_CAP));
+        Value::Array(newest.cloned().collect())
+    }
+
     /// Puts a changed [`SlotCopy`] back, once it is saved: the slot's
-    /// records, indexes and audit rows. No other slot is touched, nor the
-    /// dream cursor, which moves without the write lock.
+    /// records, indexes and audit rows ([`Self::log_with`]). No other slot
+    /// is touched, nor the dream cursor, which moves without the write lock.
     pub(crate) fn publish_slot(&mut self, key: &SlotKey, copy: SlotCopy) {
         let SlotCopy { store, mut at } = copy;
         for (pos, rec) in store.records.into_iter().enumerate() {
@@ -71,7 +82,6 @@ impl CortexStore {
         }
         self.dirty_slots.remove(key);
         if !store.supersession_log.is_empty() {
-            self.meta_dirty = true;
             self.supersession_log.extend(store.supersession_log);
             let excess = self
                 .supersession_log
