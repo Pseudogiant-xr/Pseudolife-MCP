@@ -58,7 +58,7 @@ required** if you'd rather not run one:
 | Tier | How it runs | Needs | Quality |
 |------|-------------|-------|---------|
 | **0 — none** | no extractor configured — the dream still runs, prunes and acknowledges input batches, but writes no canonical facts | nothing | none (single-writer cortex: `memory_fact_set` is your only writer) |
-| **1 — agent-driven** | the **agent itself** is the gateway: the `/dream` judgment session (its manual-extraction branch fires only when no endpoint is configured) | the agent you already run | highest |
+| **1 — agent-driven** | the **agent itself** is the gateway: the `/dream` judgment session (its manual-extraction branch fires only when no endpoint is configured or reachable) | the agent you already run | highest |
 | **2 — shipped default** | daemon auto-sweep calls an OpenAI-compatible endpoint — the bundled sidecar out of the box, or any endpoint you point it at | nothing (sidecar) / one base-URL + key + model | high; free if local |
 
 **Tier 1 — `/dream` (agent-driven).** Copy `examples/commands/dream.md` to
@@ -437,6 +437,20 @@ re-running with another mode switches it.
 | `endpoint` | any OpenAI-compatible server you name | never built |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
 <!-- <<< extractor catalogue: mode table <<< -->
+
+What each choice costs:
+
+- **The sidecar** is a local CPU model: its image is ~11.8 GB
+  ([What it takes on disk](install-and-move.md#what-it-takes-on-disk)), and
+  it needs the memory for a local model
+  ([memory](install-and-move.md#daemon-engine)). It keeps every note on the
+  machine and needs no plan.
+- **An `-only` mode** never builds or pulls the sidecar. Its dreams pause
+  while the CLI shim or the endpoint is down.
+- **A `-fallback` mode** builds the sidecar too and falls back to it.
+
+The earlier mode names `sonnet-*` and `codex-*` still work as deprecated
+spellings.
 
 The endpoint modes take the server's base URL and one of its model names:
 `--extractor endpoint --extractor-url http://127.0.0.1:1234/v1 --model

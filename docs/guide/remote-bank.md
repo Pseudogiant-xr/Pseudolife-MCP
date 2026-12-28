@@ -1335,7 +1335,7 @@ relayed (DERP) tailnet path adds tens of milliseconds per call.
 The daemon host does not have to be your workstation. Plan for:
 
 - **Disk:** allow for the daemon image, its models, Postgres, and growing
-  bank volumes. See [image and model sizes](../../README.md#install--containerized-any-os)
+  bank volumes. See [what it takes on disk](install-and-move.md#what-it-takes-on-disk)
   for the daemon's footprint and the optional extractor image.
 - **Memory:** the reference deployment caps the daemon container at 6 GiB
   (`PSEUDOLIFE_DAEMON_MEM_LIMIT`).
@@ -1349,4 +1349,4 @@ The daemon host does not have to be your workstation. Plan for:
   ([confirmation, safety backups and disk checks](configuration.md#backups)).
 - **Images:** pull the GHCR images or build from the checkout; the
   extractor sidecar always builds locally
-  ([README — install](../../README.md#install--containerized-any-os)).
+  ([Install and move](install-and-move.md)).

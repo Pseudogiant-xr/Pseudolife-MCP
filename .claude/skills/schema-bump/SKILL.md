@@ -10,7 +10,7 @@ A schema bump changes the native schema inputs and the release and transfer surf
 ## A. Every schema bump (all in one PR)
 
 1. **The version.** Set `schema_version` and the final `meta.schema_version` stamp parameter in `rust/daemon/src/storage/schema_plan.json`. Set the matching version header in `rust/daemon/src/storage/schema.sql`.
-2. **The docs.** The README capabilities table, and in
+2. **The docs.** The capabilities table in `docs/guide/tools.md`, and in
    `docs/guide/configuration.md` the DSN row and the version-history table.
    `tests/test_release_ux.py` pins both, the history table including gap
    detection.

@@ -8,17 +8,19 @@ Pseudolife's quality measurements on this page were made on the frozen Python en
 
 **The bench instrument changed on 2026-08-17.** Every accuracy on this page
 was graded by a local **Qwen3.6-27B** answerer/judge; the bench stack has
-since migrated to **Qwen3.8-27B**, and only the knowledge-update slice has
-been re-run on it — the sole Qwen3.8 numbers here are that comparison's
-right-hand column
-([the knowledge-update slice](#the-knowledge-update-slice-78-of-the-500),
-where both stacks are published side by side).
+since migrated to **Qwen3.8-27B**. Two measurements on this page were made
+on the new stack, and both say so: the right-hand column of
+[the knowledge-update slice](#the-knowledge-update-slice-78-of-the-500),
+where both stacks are published side by side, and
+[the budget-matched hybrid arm](#the-budget-matched-hybrid-arm-2026-09-04).
 The instrument is a term in every number below: compare within a stack, and
 treat a claim that has not been reproduced across judge families as
 provisional. One number on this page has graduated out of that caveat:
 the budget-matched hybrid arm of 2026-09-04, re-judged 2026-09-05 by a
 second, independent judge family and still a win
 ([below](#the-budget-matched-hybrid-arm-2026-09-04)).
+The BEAM abstention figures quoted under the per-type table were also
+graded by two judge families, with the same result.
 
 Nearly every number on this page was measured on the **pre-v25 stack**: the
 384-d MiniLM backbone, with the BM25 hybrid pool off. Both defaults have
@@ -110,6 +112,15 @@ sessions or ordered in time, because per-fact consolidation is exactly what
 discards that structure. BEAM-100K reproduces the same shape on a
 completely different corpus — see
 [BEAM](../../evals/README.md#beam-long-term-memory-benchmark-beam_adapterpy).
+Its abstention questions are where the spine looks best:
+the fact-spine arm scores 0.950 against naive RAG's 0.775, identical under
+the local judge and under an independent Opus-class judge. Read that as
+calibration, not recall. The budget-matched five-arm run of 2026-09-02
+(rag 0.725 there; one replicate, local judge) bounds it:
+a no-memory arm scores 1.000 on the same questions, because refusing is the
+right answer there and an empty context always refuses. The edge is a small
+fact context that refuses where raw turns confabulate, not evidence that
+the memory recalled anything.
 
 Two limits on this table, both load-bearing. **(1)** The hybrid arm here
 served 3 raw turns against the rag control's 6; the bench default was
@@ -127,7 +138,7 @@ extraction, the Qwen3.8-27B answerer and judge, and the hybrid arm
 **budget-matched** to the control at 6 raw turns
 (`longmemeval-all-oracle-qwen-27b-raglite-all-fresh`). At a matched budget
 the hybrid arm does not tie the raw-turn control — it beats it, and it is
-**the one claim on this page reproduced across judge families**: the whole
+**the one win on this page reproduced across judge families**: the whole
 run was re-judged on 2026-09-05 by `claude-opus-5` over the identical
 recorded answers.
 
@@ -418,7 +429,7 @@ captures](dreaming.md#what-the-extractor-captures).
 ## Embedding backbone — chosen on our own corpus
 
 The schema-v25 backbone swap was decided by a recall shootout on 150
-LongMemEval questions over a 74,183-turn haystack
+LongMemEval questions over a 74,183-turn haystack with 299 gold turns
 (`evals/results/embedder-recall-shootout-20260727.json`), scoring recall@k
 of the gold turns rather than end-to-end accuracy, so the retriever is
 measured without the answerer in the way.
@@ -432,7 +443,10 @@ measured without the answerer in the way.
 | **Qwen3-Embedding-0.6B (instructed)** | **1024** | **0.809** |
 
 The winner's margin over the shipped model is decisive on a paired McNemar
-test at k=10 (78 questions gained, 7 lost, p ≈ 3e-16). Every arm ran at the
+test at k=10 (78 questions gained, 7 lost, p ≈ 3e-16). Head to head against
+the runner-up, bge-base-en-v1.5, it gains 32 questions and loses 12 at k=10
+(p=0.004;
+[`embedder-recall-qwen-vs-bge-20260728.json`](../../evals/results/embedder-recall-qwen-vs-bge-20260728.json)). Every arm ran at the
 harness's `max_seq_length: 512` (MiniLM caps itself at 256); the Qwen arm
 used the instruction prefix that is now `EmbeddingConfig.query_prefix` —
 see [asymmetric query/document encoding](retrieval.md#asymmetric-query-and-document-encoding).

@@ -24,6 +24,26 @@ are choosing between tools, check the other project's current docs — do not
 take a comparison table written by one of the vendors as current fact,
 including this one.
 
+## The approaches at a glance
+
+Pseudolife is a memory engine served over MCP. It has no chat window and no
+model that does the thinking: the coding agent is the intelligence, and
+these are the tools it calls to store and recall. Where it sits among the
+common approaches to agent memory, by the question that each one answers
+(each column is a fair tool for what it is for):
+
+| | notes file (`CLAUDE.md`) | auto-journaling plugin | plain vector store | Pseudolife-MCP |
+|---|---|---|---|---|
+| Survives sessions and compactions | yes | yes | yes | yes |
+| "What is X *now*?" has one current answer | if you curate it | no: it replays what happened | no: every stored version competes at recall | yes: the slot-keyed cortex |
+| A correction of a canonical fact replaces the old value | you edit the file | appended beside it | old and new are both retrievable, unranked by which is true now | the cortex supersedes; earlier versions stay readable, and old ones are thinned after about 30 days |
+| Facts know their age and go stale | no | no | no | dated, freshness-decayed, flagged when stale (withholding stale facts is optional) |
+| Distils do and avoid lessons from its own outcomes | no | no | no | yes |
+| Benchmark numbers ship with their raw run files | n/a | typically no | typically no | published numbers are tied to committed run files by a test |
+
+An auto-journaling plugin records what the agent did; Pseudolife curates
+what it learned. Both are useful, and they answer different questions.
+
 ## The honest baseline: a markdown file plus grep
 
 Before any of this, the real competition: a curated `CLAUDE.md` (or

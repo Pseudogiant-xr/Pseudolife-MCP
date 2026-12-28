@@ -24,8 +24,12 @@ Three kinds of content live here:
 The guide pages:
 
 - [Install and move](guide/install-and-move.md)
+- [Tools](guide/tools.md)
 - [Configuration](guide/configuration.md)
 - [Providers](guide/providers.md)
+- [The Cortex Console](guide/console.md)
+- [Troubleshooting](guide/troubleshooting.md)
+- [An older install](guide/older-installs.md)
 - [Retrieval](guide/retrieval.md)
 - [Dreaming](guide/dreaming.md)
 - [Episodes & sessions](guide/episodes.md)

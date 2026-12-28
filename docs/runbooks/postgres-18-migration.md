@@ -72,8 +72,9 @@ docker start pseudolife-mcp-daemon
 
 Check `/health` as above, then update to the current release with
 `pseudolife-mcp update`
-([Updating](../../README.md#updating), with the steps for a host that is still on
-the Python daemon). An install from 0.15.0 or earlier has no such command, and no
+([Updating](../guide/configuration.md#updating-pseudolife-mcp-update); a host that
+is still on the Python daemon follows
+[An older install](../guide/older-installs.md#a-docker-host-on-the-retired-python-daemon)). An install from 0.15.0 or earlier has no such command, and no
 way for it is tested yet
 ([#2667](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2667)).
 
