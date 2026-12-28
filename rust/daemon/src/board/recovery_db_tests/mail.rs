@@ -22,7 +22,10 @@
 //! `stale_attachment`, `wake_disabled` as the refusal of an attempt, the
 //! states `queued` and `attempted` of a receipt, and the fields
 //! `acknowledged_at`, `recipient_sequence` and `sender_label`. A client goes
-//! by these names, so the tests hold them too.
+//! by these names, so the tests hold them too. So do three expectations: a
+//! second report of an attempt under one attachment neither counts nor is
+//! logged, a second acknowledgement answers with the first receipt, and the
+//! note of a receive that acknowledges says that the mail is marked read.
 //!
 //! Refusals and waits go through the HTTP route, as a client makes them;
 //! the calls that must succeed go through `dispatch`.
@@ -118,7 +121,8 @@ impl Fixture {
     }
 
     /// `action` is refused as `code` with each of `says` in its detail, and
-    /// no row in [`Fixture::rows`] changes. The answer.
+    /// no row in [`Fixture::rows`] changes. The answer. The daemon's own
+    /// clean-up (BD4, at most once a minute) ran when the sessions registered.
     async fn declined(
         &self,
         s: &Session,
@@ -472,6 +476,7 @@ async fn a_receive_waits_only_for_its_own_attachment() {
 async fn live_delivery_tries_a_message_three_times_and_leaves_it() {
     let r = Room::new(|_| {}).await;
     let message = r.note(&r.a, &r.b, "deliver me").await;
+    r.note(&r.a, &r.twin, "for B's twin").await;
     let mut at = r.b_at;
     for attempt in 1..=3 {
         let delivery = json!({"attachment_id": ADAPTER, "generation": at});
@@ -646,6 +651,7 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     let to_c = r.note(&r.a, &r.c, "for C").await;
     let reply = json!({"reply_to": one, "text": "an answer"});
     let reply = id(&r.f.sent(&r.b, reply).await);
+    let to_twin = r.note(&r.a, &r.twin, "for B's twin").await;
     let aside = r.note(&neighbour, &r.b, "not from A").await;
     let first_page = r.f.call(&r.b, "receive", json!({"limit": 1})).await;
     assert_eq!(ids(&first_page["messages"]), [one.as_str()]);
@@ -655,7 +661,8 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     let history = r.f.call(&r.a, "history", json!({})).await;
     assert_eq!(r.f.rows().await, before, "reading history changed rows");
     let shown = &history["messages"];
-    assert_eq!(ids(shown), [&one, &two, &to_c, &reply].map(String::clone));
+    let all = [&one, &two, &to_c, &reply, &to_twin].map(String::clone);
+    assert_eq!(ids(shown), all);
     assert_eq!(history["has_more"], false);
     let days = r.f.app.service.config.coordination.audit_retention_days;
     assert_eq!(history["retention_days"], json!(days));
@@ -789,6 +796,7 @@ async fn a_receive_that_acknowledges_settles_its_page_in_short_form() {
             .await;
     assert_eq!(ids(&page["messages"]), [reply, plain]);
     assert_eq!(page["acknowledged"], 2);
+    assert_eq!(texts(&r.f.pending(&r.b).await), ["a question"]);
     for absent in ["continuity", "ack_missing"] {
         assert!(page.get(absent).is_none(), "nothing to say: {page}");
     }
@@ -836,6 +844,7 @@ async fn plain_mail_waits_for_an_idle_session_until_it_acts() {
         r.f.age(601.0).await;
         let sent = r.f.sent(from, params.clone()).await;
         assert_eq!(wake(&sent["wake"]), ("not_needed", "no_park"), "{sent}");
+        assert_eq!(sent["path"], "pull", "no attachment is left: {sent}");
         r.f.call(to, "update", json!({"status": "reviewing"})).await;
         let sent = r.f.sent(from, params).await;
         assert_eq!(wake(&sent["wake"]), ("hinted", "active"), "{sent}");
@@ -922,7 +931,7 @@ async fn the_log_records_each_mail_action_once_and_stays_chained() {
         if row.get::<_, &str>("event") == "send" {
             let (body, salt): (&str, &str) = (row.get("body"), row.get("body_salt"));
             let mut salted = hex::decode(salt).unwrap();
-            assert_eq!(salted.len(), 16, "row {seq}");
+            assert_eq!((salted.len(), hex::encode(&salted).as_str()), (16, salt));
             salted.extend_from_slice(body.as_bytes());
             let commitment = hex::encode(Sha256::digest(&salted));
             assert_eq!(payload(row)["text_commitment"], json!(commitment));
