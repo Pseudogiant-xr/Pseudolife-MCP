@@ -120,6 +120,7 @@ export -f docker
 
 _PS1_STUB = r'''
 $global:Sandbox = $ScenarioDir
+$global:PSNativeCommandUseErrorActionPreference = $true # a user's profile may set it
 function global:docker {
     $a = @($args | ForEach-Object { "$_" })
     Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "docker $($a -join ' ')"
@@ -228,8 +229,9 @@ def test_a_damaged_dump_is_refused_before_anything_changes(restore, name, mode):
     _refused_unchanged(res)
     said = _said(res)
     part = name in ("no_last_line", "quotes_the_last_line")
-    assert ("is not a whole database dump" if part else "is damaged or cut off") in said, res.detail()
+    assert ("is not a whole database dump" if part else "is damaged, cut off or could not be read") in said, res.detail()
     assert f"{NAME} is " in said and re.search(r"with -(-backup-file|BackupFile) <path>", said), res.detail()
+    assert ("If gzip names an input/output error, run this again first" in said) is not part, res.detail()
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -249,6 +251,7 @@ def test_an_unpacking_that_fails_during_the_replay_names_the_way_back(restore):
     assert "RESTORE FAILED mid-way: mydb now holds only a part of the backup" in said, res.detail()
     assert re.search(r"with (--apply --backup-file|-Apply -BackupFile) <the safety dump>", said), res.detail()
     assert "The line 'Dumping ...' above names the safety dump" in said, res.detail()
+    assert re.search(r"and with (--no-start|-NoStart) if you used it", said), res.detail()
     assert "take the safety dump of that run instead" in said, res.detail()
     assert not any(c.startswith("docker start") for c in res.lines("calls.log")), res.detail()
 

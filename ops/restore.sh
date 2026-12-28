@@ -143,7 +143,7 @@ unchanged="Nothing was restored and nothing was changed."
 another="Pass another copy of this backup, or an older one, with --backup-file <path>."
 case "$checked" in
     0) echo "==> Backup OK: complete and readable." ;;
-    90) echo "the backup $BACKUP_FILE is damaged or cut off: it does not unpack to its end (see gzip's message above). $unchanged $another" >&2; exit 1 ;;
+    90) echo "the backup $BACKUP_FILE is damaged, cut off or could not be read: it does not unpack to its end (see gzip's message above). $unchanged If gzip names an input/output error, run this again first. $another" >&2; exit 1 ;;
     3) echo "the backup $BACKUP_FILE is not a whole database dump: it unpacks, but the last line that pg_dump writes is missing. $unchanged $another" >&2; exit 1 ;;
     *) echo "could not check the backup $BACKUP_FILE inside $CONTAINER (exit $checked, see the message above); this says nothing about the file. $unchanged Check that the container is running, then run this again." >&2; exit 1 ;;
 esac
@@ -257,7 +257,7 @@ else
         echo "WARNING: could not revoke CONNECT on $DB from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again." >&2
     fi
     if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB"; then
-        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with --apply --backup-file <the safety dump>, and with the same container, database and user options. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." >&2
+        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with --apply --backup-file <the safety dump>, with the same container, database and user options, and with --no-start if you used it. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." >&2
         exit 1
     fi
 

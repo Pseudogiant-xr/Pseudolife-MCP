@@ -9,5 +9,5 @@
   first and is unchanged. The check unpacks the dump one extra time.
 - If the unpacking fails later, while the dump is replayed, the restore fails
   too, and it says how to go back to the safety dump that it made.
-- `ops/backup.sh` no longer keeps a new dump that has a damaged byte but still
+- `ops/backup.sh` no longer accepts a new dump that has a damaged byte but still
   shows its last line.

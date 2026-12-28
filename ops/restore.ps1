@@ -37,6 +37,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# This script checks $LASTEXITCODE itself, with a message of its own.
+$PSNativeCommandUseErrorActionPreference = $false
 if ($NoStart -and -not $Apply) {
     throw "-NoStart applies to a real restore (-Apply); a rehearsal never starts or stops the daemon"
 }
@@ -163,7 +165,7 @@ try {
     $another = "Pass another copy of this backup, or an older one, with -BackupFile <path>."
     switch ($checked) {
         0 { Write-Host "==> Backup OK: complete and readable." }
-        90 { throw "the backup $BackupFile is damaged or cut off: it does not unpack to its end (see gzip's message above). $unchanged $another" }
+        90 { throw "the backup $BackupFile is damaged, cut off or could not be read: it does not unpack to its end (see gzip's message above). $unchanged If gzip names an input/output error, run this again first. $another" }
         3 { throw "the backup $BackupFile is not a whole database dump: it unpacks, but the last line that pg_dump writes is missing. $unchanged $another" }
         default { throw "could not check the backup $BackupFile inside $Container (exit $checked, see the message above); this says nothing about the file. $unchanged Check that the container is running, then run this again." }
     }
@@ -277,7 +279,7 @@ try {
             Write-Warning "could not revoke CONNECT on $Db from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again."
         }
         Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
-        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with -Apply -BackupFile <the safety dump>, and with the same container, database and user options. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." }
+        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with -Apply -BackupFile <the safety dump>, with the same container, database and user options, and with -NoStart if you used it. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." }
 
         if ($StateArchive) {
             # Replace /data (the state volume) while the daemon is stopped.
