@@ -167,24 +167,30 @@ KEPT = "==> The local extractor stays as it is: "
 PORT = "# mine\nservices:\n  pseudolife-daemon:\n    ports: ['192.168.1.20:8765:8765']\n"
 MOUNT = "# mine\nservices:\n  pseudolife-extractor:\n    volumes: ['./my.gguf:/models/extractor.gguf:ro']\n"
 BUILD = "# mine\nservices:\n  pseudolife-extractor:\n    build:\n      args: {MODEL_URL: 'https://example.com/small.gguf'}\n"
+OTHER_BUILD = "# mine\nservices:\n  pseudolife-daemon:\n    build: !reset null\n" + MOUNT.split("services:\n", 1)[1]
 MANAGED = ("# pseudolife-mcp install: managed override (sidecar disabled) \u2014 do not edit\n"
            "services:\n  pseudolife-extractor:\n    profiles: [\"disabled\"]\n")
 
 
+def _documented_mount() -> str:
+    """The example in ops/docker-compose.yml, copied with its heading, which
+    says "without a rebuild:"."""
+    compose = (ROOT / "ops/docker-compose.yml").read_text(encoding="utf-8")
+    text = compose.split("    # Swap in a different GGUF", 1)[1].split("    # ops/update.ps1", 1)[0]
+    head, example = ("    # Swap in a different GGUF" + text).split("    #\n", 1)
+    assert "rebuild:" in head and "pseudolife-extractor:" in example
+    return head + "".join(line.removeprefix("    #   ") for line in example.splitlines(keepends=True))
+
+
 @SCRIPTS
 @pytest.mark.parametrize("free", [FULL, EMPTY], ids=["full", "room"])
-@pytest.mark.parametrize("override", [None, PORT, MOUNT, MANAGED], ids=["no-override", "a-port", "a-mount", "the-installers"])
+@pytest.mark.parametrize("override", [None, PORT, MOUNT, MANAGED, _documented_mount(), OTHER_BUILD, BUILD],
+                         ids=["no-override", "a-port", "a-mount", "the-installers", "the-documented-mount",
+                              "another-services-build", "own-build"])
 def test_a_working_extractor_of_an_older_release_is_never_built_again(tmp_path, script, free, override):
     proc, output, _ = _run(tmp_path, script, free=free, has=("container", "image"), recipe="", override=override)
     assert proc.returncode == 0, output
     assert KEPT in output and output.count("==>") == 1 and output.strip().endswith("AFTER KEEP"), output
-
-
-@SCRIPTS
-def test_the_users_own_build_replaces_an_older_image(tmp_path, script):
-    proc, output, _ = _run(tmp_path, script, free=FULL, has=("container", "image"), recipe="", override=BUILD)
-    assert proc.returncode == 0 and output.strip().endswith("AFTER"), output
-    assert "so the install goes on." in output and KEPT not in output, output
 
 
 @SCRIPTS

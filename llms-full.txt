@@ -80,8 +80,11 @@ fit is refused, with both numbers and the modes that need less.
 - What the host already has is not asked for again, so a rerun on an installed
   host is not refused for space it does not use.
 - An extractor image from an older release stays as it is, and the installer
-  says so. To have it built again, remove it (`docker rm -f
-  pseudolife-mcp-extractor`, then `docker image rm
+  says so. That holds with a `build:` of your own in
+  `docker-compose.override.yml` too. To have it built again, from this
+  release's recipe or your own, check the free space first: once the image is
+  gone, the installer asks for 27 GB (older store: 9 GB). Then remove it
+  (`docker rm -f pseudolife-mcp-extractor`, then `docker image rm
   pseudolife-extractor:gemma4-e4b`) and run the installer again.
 - The installer says what it can need, and goes on, where it cannot tell
   exactly: after an install that broke off, with a

@@ -2011,7 +2011,6 @@ $diskKeepExtractor = $false
 if (-not $ClientOnly) {
     $diskNeed = 0
     $diskPartly = $false  # part of the need may be met already
-    $diskCustom = $false  # the user's own override says how to build the extractor
     $diskBuild = $false   # the local extractor is still to be built
     $diskAbout = Get-DockerSays @("info", "--format", "{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}")
     # containerd's store keeps an image packed and unpacked beside the build
@@ -2031,17 +2030,12 @@ if (-not $ClientOnly) {
         $diskOverride = if (Test-Path -LiteralPath $overrideFile -PathType Leaf) { "$(Get-Content -LiteralPath $overrideFile -Raw -Encoding UTF8)" } else { "" }
         if ($diskOverride.Contains("pseudolife-extractor") -and -not $diskOverride.StartsWith("# pseudolife-mcp install: managed override ")) {
             $diskPartly = $true
-            $diskCustom = $diskOverride -cmatch "build[`"']*\s*:"
         }
         if (-not $diskLabels) {
             $diskBuild = $true
         } elseif (-not $diskLabels.Contains("`"pseudolife.extractor.recipe`":`"$ExtractorRecipe`"")) {
-            if ($diskCustom) {
-                $diskBuild = $true
-            } else {
-                $diskKeepExtractor = $true
-                Step "The local extractor stays as it is: the installer does not build an older release's image again."
-            }
+            $diskKeepExtractor = $true
+            Step "The local extractor stays as it is: the installer does not build an older release's image again."
         }
         if ($diskBuild) { $diskNeed += $diskSidecar }
     }

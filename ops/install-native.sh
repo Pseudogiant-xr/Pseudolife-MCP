@@ -2151,7 +2151,6 @@ DISK_KEEP_EXTRACTOR=""
 if [ -z "${CLIENT_ONLY:-}" ]; then
     disk_need=0
     disk_partly=""     # part of the need may be met already
-    disk_custom=""     # the user's own override says how to build the extractor
     disk_build=""      # the local extractor is still to be built
     disk_about="$(docker info --format '{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}' 2>/dev/null)" || disk_about=""
     # containerd's store keeps an image packed and unpacked beside the build
@@ -2171,19 +2170,15 @@ if [ -z "${CLIENT_ONLY:-}" ]; then
         if [ -f "$override_file" ] && grep -q pseudolife-extractor "$override_file"; then
             case "$(head -1 "$override_file")" in
                 "# pseudolife-mcp install: managed override "*) ;;
-                *) disk_partly=1; ! grep -q 'build["'"'"']*[[:space:]]*:' "$override_file" || disk_custom=1 ;;
+                *) disk_partly=1 ;;
             esac
         fi
         if disk_labels="$(docker image inspect --format '{{json .Config.Labels}}' pseudolife-extractor:gemma4-e4b 2>/dev/null)"; then
             case "$disk_labels" in
                 *"\"pseudolife.extractor.recipe\":\"$EXTRACTOR_RECIPE\""*) ;;  # this release's
                 *)
-                    if [ -n "$disk_custom" ]; then
-                        disk_build=1
-                    else
-                        DISK_KEEP_EXTRACTOR=1
-                        step "The local extractor stays as it is: the installer does not build an older release's image again."
-                    fi ;;
+                    DISK_KEEP_EXTRACTOR=1
+                    step "The local extractor stays as it is: the installer does not build an older release's image again." ;;
             esac
         else
             disk_build=1
