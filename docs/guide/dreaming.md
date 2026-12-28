@@ -1330,10 +1330,8 @@ leave no row.
   again with its `run_id` does the rest. If only the answer to its last step
   was lost, that call says `already_undone`, or `run_not_on_record` once the
   retention prune has taken the run. If a later dream fails first, the
-  rollback is refused (`newer_unjournaled_runs`) while that failed run is on
-  record: decide yourself what the slots marked `partial:error` or
-  `partial:not_reached` should hold. One marked `partial:source_forgotten`
-  was left out on purpose, because its note was forgotten.
+  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
+  that failed run is on record; no command clears it.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary

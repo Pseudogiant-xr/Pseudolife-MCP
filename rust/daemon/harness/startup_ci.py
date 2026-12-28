@@ -175,7 +175,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::later::an_unfinished_undo_does_not_need_a_pruned_dreams_journal",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_puts_no_corrected_source_on_the_old_value",
     "dream::run::preimage_tests::rollback_recorded::later::a_value_put_back_and_then_made_a_list_entry_looks_no_newer",
-    "dream::run::preimage_tests::rollback_recorded::later::the_advice_for_an_undo_that_stays_open_brings_back_nothing_forgotten",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_that_stays_open_advises_no_edit",
     "dream::run::preimage_tests::rollback_recorded::later::an_unfinished_undo_keeps_its_history_behind_a_failed_dream",
     "dream::run::preimage_tests::rollback_recorded::later::undoing_two_runs_in_turn_undoes_both",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_contender_parked_after_the_dream",

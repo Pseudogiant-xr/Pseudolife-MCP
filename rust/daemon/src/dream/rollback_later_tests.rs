@@ -1406,12 +1406,12 @@ async fn a_value_put_back_and_then_made_a_list_entry_looks_no_newer() {
 }
 
 /// An undo leaves out a value whose note was forgotten and fails at another
-/// slot; a later dream then fails too, so the undo stays refused. What `next`
-/// says to do by hand covers the slot that failed and not the one left out,
-/// whose old value `memory_history` still shows.
+/// slot; a later dream then fails too, so the undo stays refused. `next` says
+/// so and advises no edit: `memory_history` still shows the forgotten value,
+/// and a change named as failed may be done already.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn the_advice_for_an_undo_that_stays_open_brings_back_nothing_forgotten() {
+async fn an_undo_that_stays_open_advises_no_edit() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     let text = "Dana's office is in Sydney.";
@@ -1445,14 +1445,12 @@ async fn the_advice_for_an_undo_that_stays_open_brings_back_nothing_forgotten() 
     let history = tool(&app, "memory_history", slot).await;
     assert!(history.to_string().contains("Sydney"), "{history}");
     let next = open["next"].as_str().unwrap();
-    let by_hand = next.split("newer_unjournaled_runs").nth(1).unwrap();
-    assert!(by_hand.contains("partial:error"), "{next}");
-    assert!(by_hand.contains("partial:not_reached"), "{next}");
-    assert!(!by_hand.contains("memory_history"), "{next}");
-    assert!(
-        by_hand.contains("partial:source_forgotten was left out"),
-        "{next}"
-    );
+    let blocked = next.split("newer_unjournaled_runs").nth(1).unwrap();
+    assert!(blocked.contains("no command clears it"), "{next}");
+    assert!(blocked.contains("change nothing by hand"), "{next}");
+    for edit in ["memory_fact_set", "history", "partial:"] {
+        assert!(!blocked.contains(edit), "{edit}: {next}");
+    }
 }
 
 /// The retention prune while an undo is under way, and between a failed one
