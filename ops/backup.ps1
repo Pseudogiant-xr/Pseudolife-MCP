@@ -50,7 +50,10 @@ param(
     [switch]$AcceptRowDrop,
     # Remove nothing older, here or on the mirror: a restore's safety backup
     # must not remove what it restores.
-    [switch]$NoRotate
+    [switch]$NoRotate,
+    # The time in this run's file names, for a caller that needs to know them
+    # (restore.ps1).
+    [ValidatePattern('^[0-9]{8}-[0-9]{6}\z')][string]$Stamp = (Get-Date -Format "yyyyMMdd-HHmmss")
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,7 +73,6 @@ $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo "data\backups" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $out = Join-Path $OutDir "pseudolife_memory-$stamp.sql.gz"
 # This run's own files, which no rotation below may remove: -KeepDays 0 makes
 # them old enough, and a tagged mirror dump sorts above their stamp.

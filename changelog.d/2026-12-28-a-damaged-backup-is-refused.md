@@ -7,8 +7,9 @@
   Before, a real restore from such a file could end with "Restore complete"
   although rows were missing. `pseudolife-mcp restore` always checked the dump
   first and is unchanged. The check unpacks the dump one extra time.
-- If the unpacking fails later, while the dump is replayed, the restore fails
-  too, and it prints the command that brings back the bank as it was.
+- If the replay fails later, also because the dump stops unpacking, the restore
+  fails too, and it prints the command that brings back the bank as it was when
+  that restore started.
 - `ops/backup.sh` no longer keeps a new dump that has a damaged byte but still
   shows its last line, and `ops\migrate-pg18.ps1` no longer replays a damaged
   copy of its dump.

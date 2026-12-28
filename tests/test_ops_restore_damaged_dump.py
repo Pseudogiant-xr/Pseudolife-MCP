@@ -8,14 +8,16 @@ whole one, and the restore said "Restore complete" with rows missing.
 The real scripts run from a temp repo. ``docker`` is a stub whose ``exec`` runs
 the script's own command with this machine's ``sh``, ``gunzip`` and ``awk`` in
 a throwaway folder that stands in for the container; ``psql`` keeps what is
-replayed into it. ``ops/backup`` is a stub that writes a stamped file. No real
-container or database is touched.
+replayed into it. ``ops/backup`` is a stub that writes a stamped file, after
+one that another backup made meanwhile. No real container or database is
+touched.
 """
 
 from __future__ import annotations
 
 import gzip
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -85,6 +87,8 @@ FAULTS = {
     # The check reads a whole file; the read for the replay then fails.
     "replay_cannot_unpack": _GZ,
     "check_cannot_run": _GZ,
+    # Something else removes the copy from the container before it is read.
+    "copy_is_gone": _GZ,
 }
 FILES = {**DAMAGED, **{name: data for name, (data, _) in SOUND.items()}, **FAULTS}
 MODES = ["apply", "rehearse"]
@@ -100,6 +104,7 @@ if [ -e checked ]; then gzip -d "$@" | head -c 2000; echo "gzip: Input/output er
 : > checked
 exec gzip -d "$@"
 """
+_GUNZIP_LOSES_THE_COPY = '#!/bin/sh\nrm -f "$2"\nexec gzip -d "$@"\n'
 _AWK_CANNOT_RUN = "#!/bin/sh\necho 'awk: cannot run' >&2\nexit 126\n"
 
 _SH_STUB = r'''
@@ -136,23 +141,37 @@ function global:docker {
 '''
 
 
+def _repo(sdir: Path) -> Path:
+    # An apostrophe, which the printed way back has to quote.
+    return sdir / ("repo's" if sdir.name.endswith("replay_cannot_unpack") else "repo")
+
+
 def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
     sdir = scenario_dir(root, f"{mode}_{name}")
-    ops, backups, tools = sdir / "repo" / "ops", sdir / "repo" / "data" / "backups", sdir / "container" / "bin"
+    repo, tools = _repo(sdir), sdir / "container" / "bin"
+    ops, backups = repo / "ops", repo / "data" / "backups"
     for folder in (ops, backups, tools):
         folder.mkdir(parents=True)
     shutil.copy(REPO / "ops" / f"restore{suffix}", ops)
+    pause = 1.1 if name == "replay_cannot_unpack" else 0  # so that the two dumps get different stamps
     if suffix == ".ps1":
         (ops / "backup.ps1").write_text(
+            'param($Container, $Db, $User, $DaemonContainer, [switch]$NoRotate, $Stamp)\n'
             'Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "backup"\n'
-            '$out = Join-Path (Split-Path $PSScriptRoot) "data" "backups" '
-            '"pseudolife_memory-$(Get-Date -Format yyyyMMdd-HHmmss).sql.gz"\n'
-            'Set-Content -LiteralPath $out -Value "safety"\n', encoding="utf-8")
+            '$dump = Join-Path (Split-Path $PSScriptRoot) "data" "backups" "pseudolife_memory-{0}.sql.gz"\n'
+            'Set-Content -LiteralPath ($dump -f (Get-Date -Format yyyyMMdd-HHmmss)) -Value "scheduled"\n'
+            f'Start-Sleep -Milliseconds {pause * 1000:.0f}\n'
+            'if (-not $Stamp) { $Stamp = Get-Date -Format yyyyMMdd-HHmmss }\n'
+            'Set-Content -LiteralPath ($dump -f $Stamp) -Value "safety"\n', encoding="utf-8")
     else:
         backup = ops / "backup.sh"
         backup.write_text(
             '#!/usr/bin/env bash\necho backup >> "$SCENARIO_DIR/calls.log"\n'
-            'echo safety > "$(dirname "$0")/../data/backups/pseudolife_memory-$(date +%Y%m%d-%H%M%S).sql.gz"\n',
+            'dump="$(dirname "$0")/../data/backups/pseudolife_memory-"\n'
+            'echo scheduled > "$dump$(date +%Y%m%d-%H%M%S).sql.gz"\n'
+            f'sleep {pause}\n'
+            'stamp=""; while [ $# -gt 0 ]; do [ "$1" != --stamp ] || stamp="$2"; shift; done\n'
+            'echo safety > "$dump${stamp:-$(date +%Y%m%d-%H%M%S)}.sql.gz"\n',
             encoding="utf-8", newline="\n")
         backup.chmod(0o755)
     (backups / NAME).write_bytes(FILES[name])
@@ -162,6 +181,8 @@ def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
         stubs["gunzip"] = _GUNZIP_FAILS_ONCE_CHECKED
     if name == "check_cannot_run":
         stubs["awk"] = _AWK_CANNOT_RUN
+    if name == "copy_is_gone":
+        stubs["gunzip"] = _GUNZIP_LOSES_THE_COPY
     for tool, text in stubs.items():
         (tools / tool).write_text(text, encoding="utf-8", newline="\n")
         (tools / tool).chmod(0o755)
@@ -173,15 +194,16 @@ def _runs(root: Path, suffix: str):
     for mode in MODES:
         for name in FILES:
             sdir = _stage(root, name, mode, suffix)
-            script = (sdir / "repo" / "ops" / f"restore{suffix}").as_posix()
-            dump = (sdir / "repo" / "data" / "backups" / NAME).as_posix()
+            ops = (_repo(sdir) / "ops").as_posix()
+            dump = (_repo(sdir) / "data" / "backups" / NAME).as_posix()
             if suffix == ".ps1":
                 setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}"
-                invoke = f'& "{script}" -BackupFile "{dump}"'
+                invoke = f'& "{ops}/restore.ps1" -BackupFile "{dump}"'
                 apply = " -Container pgc -Db mydb -Apply -NoStart"
             else:
                 setup = _SH_STUB
-                invoke = f'bash "{script}" --backup-file "{dump}"'
+                setup += f'cd "{ops}"\n'  # started by its bare name
+                invoke = f'bash restore.sh --backup-file "{dump}"'
                 apply = " --container pgc --db mydb --apply --no-start"
             scenarios.append(Scenario(f"{mode}_{name}", setup, invoke + (apply if mode == "apply" else "")))
     run = run_ps1_batch if suffix == ".ps1" else run_sh_batch
@@ -248,11 +270,20 @@ def test_an_unpacking_that_fails_during_the_replay_names_the_way_back(restore):
     assert res.returncode != 0 and "Restore complete" not in said, res.detail()
     assert "RESTORE FAILED mid-way" in said, res.detail()
     assert not any(c.startswith("docker start") for c in res.lines("calls.log")), res.detail()
-    way_back = re.search(r"run:\n(?:& )?'[^']*restore\.(?:sh|ps1)' -?-[aA]pply -?-[\w-]+ '([^']*)'(.*)", said)
-    assert way_back, res.detail()
-    safety, options = Path(way_back[1]), way_back[2]
-    assert safety.read_text(encoding="utf-8").strip() == "safety", res.detail()
-    assert re.fullmatch(r" -?-[cC]ontainer 'pgc' -?-[dD]b 'mydb' -?-[nN]o-?[sS]tart", options.rstrip()), res.detail()
+    assert "as it was when this restore started" in said and "If an earlier restore had failed" in said, res.detail()
+    [line] = [li for li in said.splitlines() if re.match(r"(bash|&) .*restore\.(sh|ps1)", li)]
+    if line.startswith("&"):  # a quote inside a PowerShell string is doubled
+        words = [bare or quoted.replace("''", "'") for quoted, bare in re.findall(r"'((?:[^']|'')*)'|([^\s']+)", line)]
+        options = ["-Apply", "-BackupFile", "-Container", "pgc", "-Db", "mydb", "-NoStart"]
+    else:
+        words = shlex.split(line)
+        options = ["--apply", "--backup-file", "--container", "pgc", "--db", "mydb", "--no-start"]
+    script, safety = words[1].replace("\\", "/"), words.pop(4).replace("\\", "/")
+    assert words[2:] == options, res.detail()
+    assert re.fullmatch(r"(/|\w:).*/repo's/ops/restore\.(sh|ps1)", script), res.detail()
+    assert safety.startswith(script.partition("/ops/")[0] + "/data/backups/"), res.detail()
+    dump = _repo(res.dir) / "data" / "backups" / safety.rpartition("/")[2]
+    assert dump.read_text(encoding="utf-8").strip() == "safety", res.detail()
 
 
 def test_an_unpacking_that_fails_during_the_rehearsal_does_not_pass(restore):
@@ -261,15 +292,16 @@ def test_an_unpacking_that_fails_during_the_rehearsal_does_not_pass(restore):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_a_check_that_cannot_run_does_not_blame_the_file(restore, mode):
-    res = restore[f"{mode}_check_cannot_run"]
+@pytest.mark.parametrize("name", ["check_cannot_run", "copy_is_gone"])
+def test_a_check_that_cannot_run_does_not_blame_the_file(restore, mode, name):
+    res = restore[f"{mode}_{name}"]
     _refused_unchanged(res)
     said = _said(res)
     assert "could not check the backup" in said, res.detail()
     assert "is damaged" not in said and "is not a whole" not in said, res.detail()
 
 
-@pytest.mark.parametrize("name, whole", [("whole", True), ("cut", False)])
+@pytest.mark.parametrize("name, whole", [("whole", True), ("cut", False), ("replay_cannot_unpack", False)])
 def test_the_pg18_migration_replays_only_a_whole_copy(tmp_path, name, whole):
     if BASH is None:
         pytest.skip("bash not available")
@@ -278,9 +310,14 @@ def test_the_pg18_migration_replays_only_a_whole_copy(tmp_path, name, whole):
     for variable, value in {"/tmp/$cutDump": "./dump.sql.gz", "$User": "u", "$Database": "d"}.items():
         command = command.replace(variable, value)
     (tmp_path / "dump.sql.gz").write_bytes(FILES[name])
-    (tmp_path / "psql").write_text(_PSQL, encoding="utf-8", newline="\n")
-    (tmp_path / "psql").chmod(0o755)
+    tools = {"psql": '#!/bin/sh\nfor f; do :; done\nif [ -f "$f" ]; then cat "$f"; else cat; fi > replayed.sql\n'}
+    if name == "replay_cannot_unpack":  # gunzip fails where it writes the SQL, also after a good test read
+        tools["gunzip"] = '#!/bin/sh\n[ "$1" = -t ] || { echo "SELECT 1;"; exit 1; }\n'
+    for tool, text in tools.items():
+        (tmp_path / tool).write_text(text, encoding="utf-8", newline="\n")
+        (tmp_path / tool).chmod(0o755)
     run = subprocess.run([BASH, "-c", 'PATH="$PWD:$PATH"; exec sh -c "$1"', "_", command],
                          cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert (run.returncode == 0) is whole, run
     assert (tmp_path / "replayed.sql").exists() is whole, run
+    assert not whole or (tmp_path / "replayed.sql").read_bytes() == WHOLE, run

@@ -112,10 +112,10 @@ if ($LASTEXITCODE -ne 0) { Fail "pg18 never became ready." }
 
 # --- 5. restore -------------------------------------------------------------
 docker cp (Join-Path $backups $cutDump) "${PgContainer}:/tmp/$cutDump"
-# `gunzip -t` first: psql alone would take a copy cut on its way for a whole
-# one (#2720), and the counts below do not see a missing index.
-docker exec $PgContainer sh -c "gunzip -t /tmp/$cutDump && gunzip -c /tmp/$cutDump | psql -U $User -d $Database -v ON_ERROR_STOP=1 -q"
-if ($LASTEXITCODE -ne 0) { Fail "restore FAILED — old volume + backups intact; do not retry blindly, read the psql error above." }
+# Unpacked to a file first: at the end of a pipe psql would take a cut copy for
+# a whole one (#2720), and the counts below do not see a missing index.
+docker exec $PgContainer sh -c "gunzip -c /tmp/$cutDump > /tmp/$cutDump.sql && psql -U $User -d $Database -v ON_ERROR_STOP=1 -q -f /tmp/$cutDump.sql && rm /tmp/$cutDump.sql"
+if ($LASTEXITCODE -ne 0) { Fail "restore FAILED — old volume + backups intact; do not retry blindly, read the error above." }
 
 # --- 6. verify --------------------------------------------------------------
 $after = docker exec $PgContainer psql -U $User -d $Database -t -A -F ':' -c $countsQuery

@@ -41,10 +41,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --backup-file)      BACKUP_FILE="$2"; shift 2 ;;
         --state-archive)    STATE_ARCHIVE="$2"; shift 2 ;;
-        --container)        CONTAINER="$2"; same="$same $1 '$2'"; shift 2 ;;
-        --daemon-container) DAEMON_CONTAINER="$2"; same="$same $1 '$2'"; shift 2 ;;
-        --db)               DB="$2"; same="$same $1 '$2'"; shift 2 ;;
-        --user)             DB_USER="$2"; same="$same $1 '$2'"; shift 2 ;;
+        --container)        CONTAINER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
+        --daemon-container) DAEMON_CONTAINER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
+        --db)               DB="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
+        --user)             DB_USER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
         --apply)            APPLY=1; shift ;;
         --no-start)         NO_START=1; same="$same $1"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -108,7 +108,7 @@ else
 fi
 
 stamp="$(date +%Y%m%d-%H%M%S)"
-tmp="/tmp/pl_restore-$stamp.sql.gz"
+tmp="/tmp/pl_restore-$stamp-$$.sql.gz"
 # Streamed in as the container's own user, not `docker cp`: that creates a
 # root-owned file, which the non-root PostgreSQL container (uid 999) can
 # neither read (the backup is private) nor remove from sticky /tmp.
@@ -124,12 +124,12 @@ fi
 
 # Unpacks the copied dump into a command in the container and returns that
 # command's status, or 90 when gunzip could not read the file to its end and
-# 91 when it was stopped or could not run. The container's sh has no
-# pipefail: a plain pipeline returns the last command's status alone, so psql
-# would take a cut dump for a whole one (#2720). gunzip's 2 is a warning
-# about bytes after a whole archive.
+# 91 when it was stopped or could not run, or the copy is gone. The
+# container's sh has no pipefail: a plain pipeline returns the last command's
+# status alone, so psql would take a cut dump for a whole one (#2720).
+# gunzip's 2 is a warning about bytes after a whole archive.
 unpack_into() { # $1 = the command, which reads the SQL on its stdin
-    docker exec "$CONTAINER" sh -c "code=\$({ { gunzip -c $tmp; echo \$? >&3; } | $1 > /dev/null; } 3>&1); status=\$?; case \$code in 0|2) exit \$status ;; 1) exit 90 ;; *) exit 91 ;; esac"
+    docker exec "$CONTAINER" sh -c "code=\$({ { gunzip -c $tmp; echo \$? >&3; } | $1 > /dev/null; } 3>&1); status=\$?; case \$code in 0|2) exit \$status ;; 1) test -r $tmp && exit 90; exit 91 ;; *) exit 91 ;; esac"
 }
 
 # The whole copy is read once before anything changes: it must unpack to its
@@ -226,13 +226,11 @@ else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2
     echo "==> Safety-dumping the current bank first..."
+    # Named here: another backup may put its own dump beside this one.
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    safety="$repo/data/backups/pseudolife_memory-$stamp.sql.gz"
     "$(dirname "$0")/backup.sh" --container "$CONTAINER" --db "$DB" --user "$DB_USER" \
-        --daemon-container "$DAEMON_CONTAINER" --no-rotate
-    # Its dump is the first one stamped no earlier than this run.
-    safety="<the newest dump in $repo/data/backups>"
-    for f in "$repo/data/backups"/pseudolife_memory-[0-9]*.sql.gz; do
-        if [ -f "$f" ] && ! [[ "${f##*/}" < "pseudolife_memory-$stamp.sql.gz" ]]; then safety="$f"; break; fi
-    done
+        --daemon-container "$DAEMON_CONTAINER" --stamp "$stamp" --no-rotate
 
     echo "==> Stopping the daemon..."
     docker stop "$DAEMON_CONTAINER" >/dev/null
@@ -263,8 +261,8 @@ else
         echo "WARNING: could not revoke CONNECT on $DB from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again." >&2
     fi
     if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB"; then
-        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run:" >&2
-        echo "'$0' --apply --backup-file '$safety'$same" >&2
+        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. The command below brings back the bank as it was when this restore started. If an earlier restore had failed before that, run the command which that one printed instead: this one would bring back what it left." >&2
+        echo "bash $(printf %q "$repo/ops/restore.sh") --apply --backup-file $(printf %q "$safety")$same" >&2
         exit 1
     fi
 

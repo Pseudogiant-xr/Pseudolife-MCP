@@ -41,9 +41,12 @@ if ($NoStart -and -not $Apply) {
     throw "-NoStart applies to a real restore (-Apply); a rehearsal never starts or stops the daemon"
 }
 $repo = Split-Path -Parent $PSScriptRoot
+function Get-Quoted([string]$text) { # as one argument of a PowerShell command
+    "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($text) + "'"
+}
 # The options a way back needs again.
 $same = -join ("Container", "DaemonContainer", "Db", "User" | Where-Object { $PSBoundParameters.ContainsKey($_) } |
-    ForEach-Object { " -$_ '$($PSBoundParameters[$_])'" })
+    ForEach-Object { " -$_ $(Get-Quoted $PSBoundParameters[$_])" })
 if ($NoStart) { $same += " -NoStart" }
 
 # 1. Resolve + validate the backup artifact. With no file named, take the
@@ -143,14 +146,15 @@ function Get-Counts([string]$database) {
 
 # Unpacks the copied dump into a command in the container and leaves that
 # command's status in $LASTEXITCODE, or 90 when gunzip could not read the file
-# to its end and 91 when it was stopped or could not run. The container's sh
-# has no pipefail: a plain pipeline returns the last command's status alone,
-# so psql would take a cut dump for a whole one (#2720). gunzip's 2 is a
-# warning about bytes after a whole archive. No double quotes in it:
-# PowerShell before 7.3 drops them inside a native command's argument.
+# to its end and 91 when it was stopped or could not run, or the copy is gone.
+# The container's sh has no pipefail: a plain pipeline returns the last
+# command's status alone, so psql would take a cut dump for a whole one
+# (#2720). gunzip's 2 is a warning about bytes after a whole archive. No
+# double quotes in it: PowerShell before 7.3 drops them inside a native
+# command's argument.
 function Invoke-Unpacked([string]$command) { # it reads the SQL on its stdin
     docker exec $Container sh -c ('code=$({ { gunzip -c ' + $tmp + '; echo $? >&3; } | ' + $command +
-        ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) exit 90 ;; *) exit 91 ;; esac')
+        ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) test -r ' + $tmp + ' && exit 90; exit 91 ;; *) exit 91 ;; esac')
 }
 
 try {
@@ -246,14 +250,11 @@ try {
         # ── REAL RESTORE ─────────────────────────────────────────────────
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
         Write-Host "==> Safety-dumping the current bank first..."
+        # Named here: another backup may put its own dump beside this one.
+        $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+        $safety = Join-Path $repo "data" "backups" "pseudolife_memory-$stamp.sql.gz"
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
-            -DaemonContainer $DaemonContainer -NoRotate
-        # Its dump is the first one stamped no earlier than this run.
-        $safety = "<the newest dump in $(Join-Path $repo "data" "backups")>"
-        $own = Get-ChildItem (Join-Path $repo "data" "backups") -Filter "pseudolife_memory-*.sql.gz" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^pseudolife_memory-(\d{8}-\d{6})\.sql\.gz$' -and $Matches[1] -ge $stamp } |
-            Sort-Object Name | Select-Object -First 1
-        if ($own) { $safety = $own.FullName }
+            -DaemonContainer $DaemonContainer -Stamp $stamp -NoRotate
 
         Write-Host "==> Stopping the daemon..."
         docker stop $DaemonContainer | Out-Null
@@ -288,9 +289,9 @@ try {
         Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
         if ($LASTEXITCODE -ne 0) {
             # Not in the error: PowerShell wraps that, which breaks a copied command.
-            Write-Host "To go back to the bank as it was before this restore, run:"
-            Write-Host "& '$PSCommandPath' -Apply -BackupFile '$safety'$same"
-            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. The command that goes back to the bank as it was is above."
+            Write-Host "The command below brings back the bank as it was when this restore started. If an earlier restore had failed before that, run the command which that one printed instead: this one would bring back what it left."
+            Write-Host "& $(Get-Quoted $PSCommandPath) -Apply -BackupFile $(Get-Quoted $safety)$same"
+            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. The command that brings the bank back is above."
         }
 
         if ($StateArchive) {

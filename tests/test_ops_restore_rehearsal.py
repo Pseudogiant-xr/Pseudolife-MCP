@@ -444,6 +444,7 @@ def test_the_safety_dump_backs_up_the_database_being_replaced(applied):
     assert len(backup) == 1, res.detail()
     words = backup[0].split()
     pairs = {words[i].lstrip("-").replace("-", "").lower(): words[i + 1] for i in range(1, len(words) - 1, 2)}
+    assert re.fullmatch(r"\d{8}-\d{6}", pairs.pop("stamp")), res.detail()
     assert pairs == {"container": "pgc", "db": "mydb", "user": "myuser", "daemoncontainer": "dmn"}, res.detail()
 
 
