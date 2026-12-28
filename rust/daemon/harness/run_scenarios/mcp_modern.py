@@ -19,11 +19,15 @@ SHIPPED_TOOLS = "<every tool of src/mcp/tools.jsonl, in order>"
 
 def scrub_tools(resp):
     """The list is compared with the file it is built from, not with a copy
-    in the recording, which every edit of a tool's description would break."""
+    in the recording, which every edit of a tool's description would break.
+    As text, because Python's == takes 0 for false."""
+    def text(tools):
+        return json.dumps(tools, sort_keys=True)
+
     result = (resp.get("json") or {}).get("result") if isinstance(resp.get("json"), dict) else None
     if isinstance(result, dict) and "tools" in result:
         shipped = [json.loads(line) for line in TOOLS.read_text(encoding="utf-8").splitlines() if line]
-        if result["tools"] == shipped:
+        if text(result["tools"]) == text(shipped):
             result["tools"] = SHIPPED_TOOLS
     return resp
 

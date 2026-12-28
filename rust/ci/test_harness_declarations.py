@@ -117,6 +117,10 @@ def test_the_mcp_tool_list_is_compared_with_the_shipped_file():
         return run.compare_case(case, recorded, served, golden=True)["diffs"]
 
     assert diffs(shipped) == []
-    reworded = [{**shipped[0], "description": "other"}, *shipped[1:]]
-    for wrong in (shipped[1:], shipped[::-1], reworded, []):
+    first, rest = shipped[0], shipped[1:]
+    # Python calls this one equal to the shipped tool; a client does not.
+    as_number = {**first, "annotations": {**first["annotations"], "readOnlyHint": 0}}
+    assert as_number == first
+    for wrong in (rest, shipped[::-1], [{**first, "description": "other"}, *rest], [],
+                  [as_number, *rest]):
         assert diffs(wrong)

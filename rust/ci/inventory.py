@@ -52,9 +52,12 @@ UNREPLAYED_SCENARIOS = frozenset({
     "tokens", "tokenless", "pair-budget", "config", "extractor", "db-down", "lease-held", "reaper",
     "dim-mismatch", "stamped", "seeded", "trust-bind", "null-embedding", "unconstrained-dims", "encodings", "map-order",
     "map-order-reversed", "mcp-cancellation", "mcp-modern-cancellation",
-    # Can go: Rust tests that CI runs check the same (29 December 2026).
+    # Can go: a Rust test that CI runs checks the same (29 December 2026).
     "json-float-shortest-ties",  # pyjson.rs: json_float_shortest_ties
-    "mcp-dream-rollback",  # dream/rollback_recorded_tests.rs, dream/rollback_later_tests.rs
+    # Can go once a Rust test checks the outcome "skipped:no_reversal" and that
+    # a rollback leaves the dream cursor where it was. The rest is checked by
+    # dream/rollback_recorded_tests.rs and dream/rollback_later_tests.rs.
+    "mcp-dream-rollback",
     # h5-background: live only.
     "session-reap", "session-restart", "session-resume-refusal", "session-sweep",
     "session-tombstone-restart", "sweep-recovery",
