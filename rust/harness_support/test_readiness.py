@@ -13,7 +13,7 @@ from rust.harness_support.import_blocker import cold_harness_imports
     "pgdisposable",
     "daemons",
     "dbstate",
-    "board.run",
+    "board.boundary",
     "run",
     "rust.cli_harness.pg_create",
     "rust.cli_harness.run_names",

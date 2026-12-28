@@ -69,9 +69,8 @@ A schema bump changes the native schema inputs and the release and transfer surf
       --record-candidate --only <scenarios>`, then `--write`, naming the
       scenarios the Rust workflow's parity steps replay, because without
       `--only` the recorder rewrites every row; the rows in
-      `rust/ci/inventory.py` `UNREPLAYED_SCENARIOS` and
-      `board/goldens/mail.json` run in no workflow, so they stay as
-      recorded and the PR says so;
+      `rust/ci/inventory.py` `UNREPLAYED_SCENARIOS` run in no workflow,
+      so they stay as recorded and the PR says so;
     - dream cursors and the graph store use their `golden --record-candidate` commands, followed by `--write` after review. If a Rust-only change affects a principals golden and its recorder still records the frozen Python, stop and ask the maintainer before changing that golden.
 
 13. **Every fixture that seeds full rows of a changed table.** A harness
