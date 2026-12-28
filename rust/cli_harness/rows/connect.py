@@ -67,7 +67,7 @@ from pathlib import Path
 import psutil  # attributes each request to connect or to its handshake child
 
 from .. import credential_files, normalize
-from ..core import WINDOWS, Case
+from ..core import WINDOWS, Case, _inside
 from . import _handshake_cache  # noqa: F401 (registers shim-handshake-cache-name)
 
 # Fixture credentials, generated per harness process so that neither the
@@ -842,7 +842,9 @@ def _check_real_configuration(arm, url: str) -> None:
 
 
 def _check_reported_paths(arm, obs: dict) -> None:
-    home = str(arm.home)
+    """Every file and backup the run names is under the arm's home, compared
+    as folders and not as text: hosted Windows gives TEMP in its short form
+    (``RUNNER~1``), and a reported backup carries the long one."""
     reported = []
     stdout = base64.b64decode(obs["stdout"]).decode("utf-8", "replace")
     reported += re.findall(r"backup: (.+?)\r?$", stdout, re.M)
@@ -856,7 +858,7 @@ def _check_reported_paths(arm, obs: dict) -> None:
         for item in report.get("rollback") or []:
             reported += [item.get("file"), item.get("backup")]
     for path in filter(None, reported):
-        if not path.startswith(home):
+        if not _inside(path, arm.home):
             raise AssertionError(f"connect row: {arm.name} reported a path outside its home: {path}")
 
 
