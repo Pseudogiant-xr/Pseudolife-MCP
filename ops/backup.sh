@@ -120,8 +120,8 @@ fi
 # happens to quote it cannot pass for the end of the dump; pg_dump writes it
 # last, so a dump cut off inside COPY data never reaches it. Output: one
 # "table <name> <rows>" line per table, then "complete" last if it was.
-# The `|| true` keeps the script's `pipefail` from turning gzip's expected
-# error on a corrupt artifact into a bare exit with no explanation.
+# A gzip that fails on the artifact leaves no scan at all, whatever it had
+# written by then: a damaged byte can still let the last line through.
 dump_scan_awk='
     table != "" { if ($0 == "\\.") { print "table", table, rows; table = "" } else rows++; next }
     /^COPY [^ ]+ .*FROM stdin;$/ { table = $2; rows = 0; next }
@@ -131,11 +131,11 @@ dump_scan_awk='
 scan_count() { # $1 = a scan's output, $2 = table; prints nothing if absent
     printf '%s\n' "$1" | awk -v t="$2" '$1 == "table" && $2 == t { print $3 }'
 }
-dump_scan="$(gzip -dc "$part" 2>/dev/null | awk "$dump_scan_awk" || true)"
+dump_scan="$(gzip -dc "$part" 2>/dev/null | awk "$dump_scan_awk")" || dump_scan=""
 if [ "${dump_scan##*$'\n'}" != "complete" ]; then
     # Kept, not deleted: a truncated dump is the evidence for whatever
     # went wrong, and the previous good backups sit untouched beside it.
-    echo "backup is INCOMPLETE - the dump is truncated (end-of-dump marker missing). Nothing was promoted; the rejected artifact is at $part" >&2
+    echo "backup is INCOMPLETE - the dump is truncated or damaged (it does not unpack whole, or its end-of-dump marker is missing). Nothing was promoted; the rejected artifact is at $part" >&2
     exit 1
 fi
 mv "$part" "$out"

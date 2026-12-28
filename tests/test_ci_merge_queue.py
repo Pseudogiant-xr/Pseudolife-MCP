@@ -340,8 +340,12 @@ def test_the_fast_lanes_skip_every_suite_lane_and_keep_guards():
                        ("test-lite-macos", "test-lite-macos")):
         assert jobs[runs]["needs"] == "scope", name
         python = "needs.scope.outputs.python != 'false'"
+        # A run asked for the macOS job alone skips the others, and a batch
+        # whose macOS job was asked for early starts no second one.
+        alone = ("needs.scope.outputs.mac_early != 'true'" if name == "test-lite-macos"
+                 else "inputs.lane != 'test-lite-macos'")
         decides = (f"needs.scope.outputs.push_passed != 'true' && {python} "
-                   f"&& !contains({BATCH_PASSED}, '{name}') }}}}")
+                   f"&& !contains({BATCH_PASSED}, '{name}') && {alone} }}}}")
         assert jobs[runs]["if"] == "${{ !cancelled() && " + decides, name
         # A gate runs exactly when its halves do; `test`, the required check,
         # also reports in a cancelled run.
@@ -353,4 +357,4 @@ def test_the_fast_lanes_skip_every_suite_lane_and_keep_guards():
         assert jobs[name]["needs"] == "scope", name
         assert jobs[name]["if"] == (
             f"${{{{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' "
-            f"&& !contains({BATCH_PASSED}, '{name}') }}}}"), name
+            f"&& !contains({BATCH_PASSED}, '{name}') && inputs.lane != 'test-lite-macos' }}}}"), name

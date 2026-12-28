@@ -5686,8 +5686,9 @@ documents since v57, are in Postgres).
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add
   `-StateArchive <pseudolife_state-*.tgz>` / `--state-archive` to also
   restore the state volume (opt-in, so a DB-only restore never clobbers
-  current state). A rehearsal and a real restore both read the state archive
-  to its end first and stop if it is damaged. The safety backup a real
+  current state). A rehearsal and a real restore both read the dump and the
+  state archive to their end first and stop, with nothing changed, if one is
+  cut off or damaged. The safety backup a real
   restore takes removes no older backup, whatever its age.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
