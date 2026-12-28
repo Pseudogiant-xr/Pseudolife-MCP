@@ -677,6 +677,20 @@ def test_a_rust_and_docs_batch_skips_the_lanes_and_runs_the_reader_tests(repo, t
     assert "tests/test_reader.py::test_doc" in tests
 
 
+@pytest.mark.parametrize("paths", [
+    [RUST_FILE], [RUST_FILE, ".github/workflows/rust.yml", "changelog.d/x.md"], [RUST_FILE, "rust/ci/ci_budget.py"],
+    [GUIDE], ["CHANGELOG.md"], [RUST_FILE, GUIDE], [RUST_FILE, GUIDE, "rust/ci/requirements-tests.txt"],
+    [".github/workflows/rust.yml"], [RUST_FILE, "tests/test_tool.py"], ["ops/tool.py"], [GUIDE, "ops/tool.py"],
+    ["plugin/README.md"], [".github/workflows/ci.yml"],
+], ids=" ".join)
+def test_a_batch_asks_early_for_a_mac_exactly_when_its_own_ci_starts_one(repo, tmp_path, paths):
+    root, before, commit = repo
+    sha = commit(*paths)
+    ci, _ = ci_outputs(root, tmp_path, batch_env(sha), before)
+    starts = "test-lite-macos" in selected_lanes("ci.yml", CI_JOBS, "pull_request", ci)
+    assert docs_scope.batch_skips_suite(paths, True) is not starts
+
+
 def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     _, _, commit = repo
     sha = commit(RUST_FILE, GUIDE, "rust/daemon/divergences/README.md")
