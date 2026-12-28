@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.34.0] - 2026-12-29 — Every app keeps its own login, moving a bank is one command, and a first install says what it needs
+## [0.34.0] - 2026-12-29 — Every app keeps its own login, changing banks takes one command, and a first install says what it needs
 
 ### Upgrading Codex hooks
 
