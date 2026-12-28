@@ -6089,11 +6089,15 @@ On a Docker host, an attended `pseudolife-mcp update`:
 6. waits for `/health` at the new version;
 7. installs the release as a new client runtime beside the running one, and
    restarts a registered extractor shim onto it;
-8. refreshes the plugin cache and handles the Codex hook step: if you said
-   yes to Codex hook trust, it approves again each hook that you had
-   approved and that the release did not change. For a new or changed
-   hook, and without your yes, it prints the step: approve them in Codex's
-   `/hooks` ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+8. refreshes the plugin cache and handles the Codex hook step. The hooks
+   that the installer wrote into the Codex home keep their approval
+   ([the launcher, and its three exceptions](providers.md#manual-copy-the-launcher)).
+   Where Codex runs the hooks from its PseudoLife plugin instead: if you
+   said yes to Codex hook trust, the update approves again each hook that
+   you had approved and that the release did not change; for a new or
+   changed hook, and without your yes, it prints the step: approve them
+   in Codex's `/hooks`
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
 
 Update, backup and restore each need at least 8 GiB free on the filesystems
 their preflight checks; a refusal for low space leaves the bank unchanged.

@@ -1004,7 +1004,9 @@ Nothing here deletes your memory until step 9, and step 9 is optional.
 
 **What holds your memory:** the bank volume and the state volume in Docker,
 the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
-checkout), and the files in `~/.pseudolife-mcp/documents`.
+checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
+moved the bank between machines, a full copy of it in
+`~/.pseudolife-mcp/moves` on both machines.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
 **What opens the bank again:** `ops/.env` is the only place that holds the
@@ -1030,7 +1032,7 @@ backup removes the backups that are older than seven days, apart from the
 newest three. Go on only when it has printed the paths of both files, the
 dump and the state archive. The backup needs 8 GiB of free disk, both where
 the backups go and in Docker's storage, and writes nothing when it refuses.
-Without a backup, do not do step 9.
+Without a backup, do step 9 only if you want the memory gone for good.
 
 The second command prints one line for each volume or folder: its type, its
 name and its path in the container. The path says what it is:
@@ -1056,6 +1058,9 @@ pseudolife-mcp update --unschedule                         # a scheduled update,
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
 tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
 ```
+
+If you gave `maintainer setup` another port with `--https-port`, use that
+port in the last line.
 
 On macOS there is no autostart to remove: stop the extractor shim if you
 started one by hand.
@@ -1088,20 +1093,26 @@ codex mcp remove pseudolife-memory
 
 Then, in `~/.codex`:
 
-1. In `hooks.json`, delete every entry whose `command` or
+1. In `hooks.json`, find every entry whose `command` or
    `commandWindows` names a file in the folder `pseudolife/hooks` (on
    Windows the file writes it as `pseudolife\\hooks`). Older installs
-   have a folder with a long name of digits and letters after it. Leave
-   other tools' entries, and check that no entry names that folder before
-   you delete it in step 3 of this list.
+   have a folder with a long name of digits and letters after it. Do not
+   delete them yet.
 2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
-   entries. Each is named after `hooks.json`, the event and the entry's
-   position, for example
-   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]`. Check
-   that no `[mcp_servers.pseudolife-memory...]` table is left.
-3. Delete the folder `~/.codex/pseudolife` and the file
+   entries. Each is named after `hooks.json`, the event and two positions
+   counted from 0 in the file as it is now: the entry's place under that
+   event, then the hook's place inside the entry. For example,
+   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]` is
+   the first hook of the first entry under `SessionStart`. If Pseudolife's entries are the
+   only ones in `hooks.json`, that is every table that names
+   `hooks.json`. Check that no `[mcp_servers.pseudolife-memory...]` table
+   is left.
+3. Now delete those entries from `hooks.json`, and leave other tools'
+   entries. Check that no entry names the folder `pseudolife/hooks` any
+   more.
+4. Delete the folder `~/.codex/pseudolife` and the file
    `~/.codex/.pseudolife-setup.lock`.
-4. If you added the Pseudolife plugin to Codex yourself
+5. If you added the Pseudolife plugin to Codex yourself
    (`pseudolife-memory@pseudolife-mcp`), remove it and its marketplace in
    Codex's plugin manager.
 
@@ -1191,7 +1202,8 @@ bank.
 
 In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
 `moves` and `update-engine`. That removes the login tokens, the downloads
-and the update files.
+and the update files. `moves` holds a full copy of the bank from each
+move between machines (step 9).
 
 In the checkout, delete `ops/docker-compose.override.yml` if its first line
 starts with `# pseudolife-mcp install: managed override`. The installer and
@@ -1232,7 +1244,9 @@ If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and
-`data/backups` in a checkout. They stay until you delete them too. If
+`data/backups` in a checkout. So does `~/.pseudolife-mcp/moves`, on this
+machine and on the other one, if you once moved the bank between
+machines. They stay until you delete them too. If
 `ops/migrate-pg18.ps1` once moved this bank to PostgreSQL 18, it kept the
 PostgreSQL 16 volume with the bank as it was then. These steps leave that
 volume in place, unless step 1 names it; `docker volume ls` lists it.

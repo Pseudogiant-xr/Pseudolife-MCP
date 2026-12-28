@@ -1010,7 +1010,9 @@ Nothing here deletes your memory until step 9, and step 9 is optional.
 
 **What holds your memory:** the bank volume and the state volume in Docker,
 the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
-checkout), and the files in `~/.pseudolife-mcp/documents`.
+checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
+moved the bank between machines, a full copy of it in
+`~/.pseudolife-mcp/moves` on both machines.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
 **What opens the bank again:** `ops/.env` is the only place that holds the
@@ -1036,7 +1038,7 @@ backup removes the backups that are older than seven days, apart from the
 newest three. Go on only when it has printed the paths of both files, the
 dump and the state archive. The backup needs 8 GiB of free disk, both where
 the backups go and in Docker's storage, and writes nothing when it refuses.
-Without a backup, do not do step 9.
+Without a backup, do step 9 only if you want the memory gone for good.
 
 The second command prints one line for each volume or folder: its type, its
 name and its path in the container. The path says what it is:
@@ -1062,6 +1064,9 @@ pseudolife-mcp update --unschedule                         # a scheduled update,
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
 tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
 ```
+
+If you gave `maintainer setup` another port with `--https-port`, use that
+port in the last line.
 
 On macOS there is no autostart to remove: stop the extractor shim if you
 started one by hand.
@@ -1094,20 +1099,26 @@ codex mcp remove pseudolife-memory
 
 Then, in `~/.codex`:
 
-1. In `hooks.json`, delete every entry whose `command` or
+1. In `hooks.json`, find every entry whose `command` or
    `commandWindows` names a file in the folder `pseudolife/hooks` (on
    Windows the file writes it as `pseudolife\\hooks`). Older installs
-   have a folder with a long name of digits and letters after it. Leave
-   other tools' entries, and check that no entry names that folder before
-   you delete it in step 3 of this list.
+   have a folder with a long name of digits and letters after it. Do not
+   delete them yet.
 2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
-   entries. Each is named after `hooks.json`, the event and the entry's
-   position, for example
-   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]`. Check
-   that no `[mcp_servers.pseudolife-memory...]` table is left.
-3. Delete the folder `~/.codex/pseudolife` and the file
+   entries. Each is named after `hooks.json`, the event and two positions
+   counted from 0 in the file as it is now: the entry's place under that
+   event, then the hook's place inside the entry. For example,
+   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]` is
+   the first hook of the first entry under `SessionStart`. If Pseudolife's entries are the
+   only ones in `hooks.json`, that is every table that names
+   `hooks.json`. Check that no `[mcp_servers.pseudolife-memory...]` table
+   is left.
+3. Now delete those entries from `hooks.json`, and leave other tools'
+   entries. Check that no entry names the folder `pseudolife/hooks` any
+   more.
+4. Delete the folder `~/.codex/pseudolife` and the file
    `~/.codex/.pseudolife-setup.lock`.
-4. If you added the Pseudolife plugin to Codex yourself
+5. If you added the Pseudolife plugin to Codex yourself
    (`pseudolife-memory@pseudolife-mcp`), remove it and its marketplace in
    Codex's plugin manager.
 
@@ -1197,7 +1208,8 @@ bank.
 
 In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
 `moves` and `update-engine`. That removes the login tokens, the downloads
-and the update files.
+and the update files. `moves` holds a full copy of the bank from each
+move between machines (step 9).
 
 In the checkout, delete `ops/docker-compose.override.yml` if its first line
 starts with `# pseudolife-mcp install: managed override`. The installer and
@@ -1238,7 +1250,9 @@ If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and
-`data/backups` in a checkout. They stay until you delete them too. If
+`data/backups` in a checkout. So does `~/.pseudolife-mcp/moves`, on this
+machine and on the other one, if you once moved the bank between
+machines. They stay until you delete them too. If
 `ops/migrate-pg18.ps1` once moved this bank to PostgreSQL 18, it kept the
 PostgreSQL 16 volume with the bank as it was then. These steps leave that
 volume in place, unless step 1 names it; `docker volume ls` lists it.
@@ -1310,14 +1324,16 @@ which one you want. The two most common answers:
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
 | Time to install | More than 7 minutes | About 3 minutes |
 
-Disk and time come from test installs of release 0.33.0 on Ubuntu 24.04 on
-28 December 2026, and the time depends on your connection. The
-`claude-only` install ran to the end. The `sidecar` install did not: on a
-disk with 24 GB free it ran out of space after about seven minutes, in its
-last step, when Docker counted about 27 GB of images, build cache and
-volumes
-([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)).
-So both `sidecar` numbers are the least it needs. In either mode a first
+Disk and time come from one test install of each mode, release 0.33.0 on
+Ubuntu 24.04 on 28 December 2026, and the time depends on your connection.
+Neither install was complete. The `claude-only` one set up the database,
+the daemon and the agents, but could not start the helper that reaches the
+`claude` CLI on the test machine, and the installer said so (exit 5); its
+numbers cover everything else. The `sidecar` one ran out of space on a
+disk with 24 GB free after about seven minutes, in its last step, when
+Docker counted about 27 GB of images, build cache and volumes
+([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)),
+so both `sidecar` numbers are the least it needs. In either mode a first
 install checks only that 8 GiB are free on the disk of your home folder,
 and refuses a machine with less. The memory sizes are the ones that were tested and held, in
 November 2026; with `sidecar`, 4 GiB was too little, and sizes in between
@@ -1342,9 +1358,9 @@ In every mode:
   (`127.0.0.1`) unless you
   [open the bank to other machines](docs/guide/remote-bank.md), and the
   memory tools ask for a token that the installer creates. On Linux with
-  Docker Engine, `claude-only` and `openai-only` add a helper that listens
-  on Docker's bridge address, where the daemon's container reaches your
-  CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
+  Docker Engine, the modes that dream through your `claude` or Codex CLI
+  add a helper that listens on Docker's bridge address, where the
+  daemon's container reaches the CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
 - **The daemon asks GitHub whether a newer release exists.** The request
   carries no credentials and no memory content, and
   [one setting](docs/guide/configuration.md#being-told-and-the-unattended-client-half-updates)
@@ -1582,11 +1598,10 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 One command updates the daemon, the client and the agents' plugin files.
 It backs the bank up before it replaces anything, and it needs 8 GiB of
-free disk. After an update, Codex (0.164.0 or later) runs Pseudolife's
-hooks only once they are approved again. If you let the installer trust
-them, the update renews the approval of each hook that you had approved
-and that the release did not change; a new or changed hook waits for you
-in Codex's `/hooks`, and the update prints that step. Every step,
+free disk. When an update leaves Codex's hooks waiting for your approval,
+it prints the step
+([which installs, and why](docs/guide/providers.md#manual-copy-the-launcher)).
+Every step,
 scheduled updates and updating from a checkout:
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
@@ -12385,11 +12400,15 @@ On a Docker host, an attended `pseudolife-mcp update`:
 6. waits for `/health` at the new version;
 7. installs the release as a new client runtime beside the running one, and
    restarts a registered extractor shim onto it;
-8. refreshes the plugin cache and handles the Codex hook step: if you said
-   yes to Codex hook trust, it approves again each hook that you had
-   approved and that the release did not change. For a new or changed
-   hook, and without your yes, it prints the step: approve them in Codex's
-   `/hooks` ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+8. refreshes the plugin cache and handles the Codex hook step. The hooks
+   that the installer wrote into the Codex home keep their approval
+   ([the launcher, and its three exceptions](providers.md#manual-copy-the-launcher)).
+   Where Codex runs the hooks from its PseudoLife plugin instead: if you
+   said yes to Codex hook trust, the update approves again each hook that
+   you had approved and that the release did not change; for a new or
+   changed hook, and without your yes, it prints the step: approve them
+   in Codex's `/hooks`
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
 
 Update, backup and restore each need at least 8 GiB free on the filesystems
 their preflight checks; a refusal for low space leaves the bank unchanged.
@@ -15136,7 +15155,8 @@ every install from before the agent board, which arrived with 0.16.0.
 On a current install whose agents have no token yet (the installer's last
 lines and `pseudolife-mcp doctor` say that the agent board is off), rerun
 the installer: it creates the token and adds it to the Claude Code
-registration
+registration. If the install was made with `--no-token`, a rerun repeats
+that choice; add `--no-token=0` (PowerShell: `-NoToken:$false`) to end it
 ([the agent board and the token](install-and-move.md#what-the-installer-sets-up)).
 
 ## Two upgrades that are not automatic

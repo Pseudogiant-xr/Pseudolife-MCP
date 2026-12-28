@@ -87,7 +87,8 @@ every install from before the agent board, which arrived with 0.16.0.
 On a current install whose agents have no token yet (the installer's last
 lines and `pseudolife-mcp doctor` say that the agent board is off), rerun
 the installer: it creates the token and adds it to the Claude Code
-registration
+registration. If the install was made with `--no-token`, a rerun repeats
+that choice; add `--no-token=0` (PowerShell: `-NoToken:$false`) to end it
 ([the agent board and the token](install-and-move.md#what-the-installer-sets-up)).
 
 ## Two upgrades that are not automatic

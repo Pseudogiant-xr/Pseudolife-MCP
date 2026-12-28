@@ -58,14 +58,16 @@ which one you want. The two most common answers:
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
 | Time to install | More than 7 minutes | About 3 minutes |
 
-Disk and time come from test installs of release 0.33.0 on Ubuntu 24.04 on
-28 December 2026, and the time depends on your connection. The
-`claude-only` install ran to the end. The `sidecar` install did not: on a
-disk with 24 GB free it ran out of space after about seven minutes, in its
-last step, when Docker counted about 27 GB of images, build cache and
-volumes
-([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)).
-So both `sidecar` numbers are the least it needs. In either mode a first
+Disk and time come from one test install of each mode, release 0.33.0 on
+Ubuntu 24.04 on 28 December 2026, and the time depends on your connection.
+Neither install was complete. The `claude-only` one set up the database,
+the daemon and the agents, but could not start the helper that reaches the
+`claude` CLI on the test machine, and the installer said so (exit 5); its
+numbers cover everything else. The `sidecar` one ran out of space on a
+disk with 24 GB free after about seven minutes, in its last step, when
+Docker counted about 27 GB of images, build cache and volumes
+([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)),
+so both `sidecar` numbers are the least it needs. In either mode a first
 install checks only that 8 GiB are free on the disk of your home folder,
 and refuses a machine with less. The memory sizes are the ones that were tested and held, in
 November 2026; with `sidecar`, 4 GiB was too little, and sizes in between
@@ -90,9 +92,9 @@ In every mode:
   (`127.0.0.1`) unless you
   [open the bank to other machines](docs/guide/remote-bank.md), and the
   memory tools ask for a token that the installer creates. On Linux with
-  Docker Engine, `claude-only` and `openai-only` add a helper that listens
-  on Docker's bridge address, where the daemon's container reaches your
-  CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
+  Docker Engine, the modes that dream through your `claude` or Codex CLI
+  add a helper that listens on Docker's bridge address, where the
+  daemon's container reaches the CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
 - **The daemon asks GitHub whether a newer release exists.** The request
   carries no credentials and no memory content, and
   [one setting](docs/guide/configuration.md#being-told-and-the-unattended-client-half-updates)
@@ -330,11 +332,10 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 One command updates the daemon, the client and the agents' plugin files.
 It backs the bank up before it replaces anything, and it needs 8 GiB of
-free disk. After an update, Codex (0.164.0 or later) runs Pseudolife's
-hooks only once they are approved again. If you let the installer trust
-them, the update renews the approval of each hook that you had approved
-and that the release did not change; a new or changed hook waits for you
-in Codex's `/hooks`, and the update prints that step. Every step,
+free disk. When an update leaves Codex's hooks waiting for your approval,
+it prints the step
+([which installs, and why](docs/guide/providers.md#manual-copy-the-launcher)).
+Every step,
 scheduled updates and updating from a checkout:
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
