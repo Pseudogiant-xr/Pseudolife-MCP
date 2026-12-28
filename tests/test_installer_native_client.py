@@ -18,6 +18,7 @@ from pathlib import Path
 import shutil
 import re
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -71,6 +72,7 @@ def _between(start: str, end: str) -> str:
 # The stub client: what the installer asks of the real one, logged.
 STUB = r'''#!/bin/sh
 printf '%s\n' "$*" >>"$NATIVE_CALLS"
+printf '%s\n' "$0" >>"$NATIVE_CALLS.from"
 case "$1" in
     version) [ -z "$STUB_HANG_VERSION" ] || exec sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
     runtime)
@@ -781,7 +783,7 @@ def test_a_machine_the_native_client_cannot_serve_is_refused_naming_no_python_ro
     assert re.search(r"Nothing (else )?was changed", line), line
     assert not any(c.startswith("runtime install --archive") for c in _calls(tmp_path))
     assert not (tmp_path / "home" / "share").exists()
-    assert not list((tmp_path / "tmp").glob("pseudolife-native.*")), "the staged copy is removed"
+    assert not _staging_folders(tmp_path), "the staged copy is removed"
 
 
 def test_a_rerun_on_a_native_machine_it_cannot_serve_keeps_the_native_client(tmp_path):
@@ -899,8 +901,54 @@ def test_an_archive_url_with_credentials_refuses_without_printing_them(tmp_path)
 def test_no_staged_copy_is_left_behind(tmp_path):
     result = _run(tmp_path, "native_stage; ensure_shim")
     assert result.returncode == 0, result.stderr
-    assert not list((tmp_path / "tmp").glob("pseudolife-native.*"))
+    assert not _staging_folders(tmp_path)
     assert (tmp_path / "home/.pseudolife-mcp/downloads" / VERSION / ASSET).is_file()
+
+
+def _staging_folders(tmp_path: Path) -> list[Path]:
+    return [*(tmp_path / "tmp").glob("pseudolife-native*"),
+            *(tmp_path / "home/.pseudolife-mcp/downloads").glob("*/pseudolife-native*")]
+
+
+# Issue #2734: a hardened system lets no program run from its temporary
+# folder, or none from the home folders. Either one does for the installer.
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+@pytest.mark.parametrize("noexec, used", [("tmp", "home"), ("home", "tmp"), ("neither", "tmp")])
+def test_the_client_is_unpacked_where_a_program_may_run(tmp_path, noexec, used):
+    forbid = f'chmod() {{ command chmod "$@"; case "$2" in "{_p(tmp_path / noexec)}"/*) [ -d "$2" ] || command chmod 600 "$2" ;; esac; }}\n'
+    result = _run(tmp_path, forbid + "native_stage; ensure_shim")
+    assert result.returncode == 0, result.stderr
+    started = (tmp_path / "native-calls.from").read_text().splitlines()
+    staged = [path for path in started if "/pseudolife-native." in path]
+    assert staged and all(path.startswith(_p(tmp_path / used) + "/") for path in staged), started
+    assert not _staging_folders(tmp_path)
+
+
+GLIBC_FIX = "The Linux client needs glibc 2.35 or newer"
+NOEXEC_FIX = "No program may run from "
+RERUN_FIX = "Rerun; if it persists"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+@pytest.mark.parametrize("prefix, fix", [
+    # Nothing at all may be made runnable there, as on a noexec mount.
+    ('chmod() { command chmod "$@"; [ -d "$2" ] || command chmod 600 "$2"; }\n', NOEXEC_FIX),
+    # Only the client may not run, a script beside it may: not the folder.
+    ('chmod() { command chmod "$@"; case "$2" in */pseudolife-mcp) command chmod 600 "$2" ;; esac; }\n',
+     RERUN_FIX),
+    # It starts and fails for a reason of its own.
+    ('native_bounded() { echo "something else broke"; return 1; }\n', RERUN_FIX),
+    # The file is there and its loader is not: on Linux, a system without glibc.
+    ('chmod() { command chmod "$@"; case "$2" in */pseudolife-mcp) '
+     'printf \'#!/no/such/loader\\n\' >"$2" ;; esac; }\n', GLIBC_FIX if sys.platform.startswith("linux") else RERUN_FIX),
+], ids=["noexec-folder", "client-only", "other-failure", "no-loader"])
+def test_a_client_that_does_not_run_gets_the_fix_of_its_own_cause(tmp_path, prefix, fix):
+    result = _run(tmp_path, prefix + "native_stage; echo STAGED")
+    assert result.returncode == 1, result.stdout + result.stderr
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
+    assert "does not run on this host" in line, line
+    assert [text for text in (GLIBC_FIX, NOEXEC_FIX, RERUN_FIX) if text in line] == [fix], line
+    assert not _staging_folders(tmp_path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
