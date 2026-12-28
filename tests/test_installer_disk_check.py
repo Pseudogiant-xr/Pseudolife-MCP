@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import platform
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -39,7 +41,7 @@ def _labels(recipe):
 
 def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST, system="Ubuntu 24.04.3 LTS",
          root=None, client_only=False, staged=False, recipe=RECIPE, store=CONTAINERD, override=None, two_disks=False,
-         address="/run/containerd/containerd.sock", containerd="/usr/bin/containerd", quote="'"):
+         address="/run/containerd/containerd.sock", containerd="/usr/bin/containerd", quote="'", under=None):
     source = (ROOT / "ops" / script).read_text(encoding="utf-8")
     check = _between(source, "# >>> disk check >>>", "# <<< disk check <<<")
     modes = _between(source, "# >>> extractor modes >>>", "# <<< extractor modes <<<")
@@ -56,6 +58,9 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
     root = str(data) if root is None else root
     if script.endswith(".ps1"):
         ps = _PowerShell(tmp_path)
+        if under:
+            _stub(tmp_path / "pwsh-under", f"exec {' '.join(under)} '{ps.pwsh}' \"$@\"\n")
+            ps.pwsh = str(tmp_path / "pwsh-under")
         if free == FULL:
             check = check.replace("$DiskDaemonGb = 6", "$DiskDaemonGb = 600000").replace(
                 "$DiskSidecarGb = 18", "$DiskSidecarGb = 1800000").replace(
@@ -247,6 +252,30 @@ def test_the_disk_of_the_image_store_in_use_is_measured(tmp_path, script, where)
     proc, output, _ = _run(tmp_path, script, free=FULL, **where)
     assert proc.returncode == 2, output
     assert ("docker-data," if "address" in where else "images,") in output, output
+
+
+DOTTED = "bank.example.com"
+
+
+@pytest.mark.parametrize("docker_says, code", [(DOTTED, 2), ("bank", 0), ("bank.example.org", 0)],
+                         ids=["this-host", "its-first-part", "another-domain"])
+def test_powershell_knows_its_own_host_by_the_whole_name(tmp_path, docker_says, code):
+    """.NET's MachineName ends at the first dot, Docker's name does not. The
+    installer runs under such a name in a namespace of its own."""
+    under = ["unshare", "--user", "--map-root-user", "--uts", "sh", "-c", f"'hostname {DOTTED} && exec \"$@\"'", "sh"]
+    if not shutil.which("unshare") or subprocess.run(
+            ["sh", "-c", " ".join([*under, "true"])], capture_output=True, check=False).returncode:
+        pytest.skip("needs a host name of its own (Linux with user namespaces)")
+    proc, output, _ = _run(tmp_path, "install-native.ps1", free=FULL, name=docker_says, under=under)
+    assert proc.returncode == code, output
+    assert ("cannot be measured from here" in output) == (code == 0), output
+
+
+def test_no_installer_reads_a_shortened_host_name():
+    for script in ("install.sh", "install.ps1", "install-native.sh", "install-native.ps1"):
+        source = (ROOT / "ops" / script).read_text(encoding="utf-8")
+        for name in ("]::MachineName", "COMPUTERNAME", "hostname -s"):
+            assert name not in source, (script, name)
 
 
 @SCRIPTS

@@ -1979,7 +1979,8 @@ $DiskLeastGb = 9
 $ExtractorRecipe = "2"
 function Get-DockerDataFolder {
     $name, $system, $root, $rest = $diskAbout -split '\|', 4
-    if ($name -cne [Environment]::MachineName -or $system -like "*Docker Desktop*" -or -not $root) { return $null }
+    # Not MachineName, which ends at a host name's first dot; Docker's does not.
+    if ($name -cne [System.Net.Dns]::GetHostName() -or $system -like "*Docker Desktop*" -or -not $root) { return $null }
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $null }
     $images = $root
     if ("$rest".Contains("io.containerd.snapshotter")) {
