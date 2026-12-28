@@ -863,3 +863,33 @@ fn a_refused_config_write_leaves_no_new_token_file_behind() {
         "the token file written for this run was removed"
     );
 }
+
+/// The step never says of a file that it was left as it was when ours was in
+/// it, and keeps the token file that such an entry can name.
+#[test]
+fn a_configuration_that_could_not_be_written_is_described_as_it_is() {
+    for (left, said, undone) in [
+        (
+            Left::Untouched,
+            "/config.json could not be written (in use); the existing file was left as it was",
+            true,
+        ),
+        (
+            Left::Theirs,
+            "/config.json could not be written (in use); what Claude Desktop saved is in place",
+            false,
+        ),
+        (Left::Uncertain, "/config.json: in use", false),
+    ] {
+        let stopped = Stopped {
+            why: "in use".into(),
+            left,
+        };
+        let mut gone = false;
+        let Refusal(message) = not_written(Path::new("/config.json"), stopped, |message| {
+            gone = true;
+            Refusal(message)
+        });
+        assert_eq!((message.as_str(), gone), (said, undone));
+    }
+}

@@ -1,5 +1,5 @@
-//! The MCP tool catalogue: every tool object exactly as the Python daemon
-//! serializes it in `tools/list`, recorded by `harness/mcp_catalogue.py`.
+//! The MCP tool catalogue: every tool object as `tools/list` serves it,
+//! recorded from the Python daemon and edited by hand since.
 //!
 //! The objects are embedded as raw JSON text, one per line, so a tier's list
 //! is a byte-for-byte concatenation of the recorded objects (spec M3). The

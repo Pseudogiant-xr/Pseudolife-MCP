@@ -75,13 +75,27 @@ struct Activity {
     idle: u64,
 }
 
-fn bearer() -> Option<String> {
-    CredentialProvider::from_environment()
-        .ok()?
-        .snapshot()
-        .ok()?
-        .token()
-        .map(str::to_owned)
+/// This run's token file is not the one for the daemon it asks.
+struct OtherToken;
+
+/// This run's bearer for `url`, `None` without a usable one. The addresses
+/// and the path of a token file that is not for `url` go to the log only.
+fn bearer(url: &str) -> std::result::Result<Option<String>, OtherToken> {
+    let Ok(provider) = CredentialProvider::from_environment(url) else {
+        return Ok(None);
+    };
+    match provider.snapshot() {
+        Ok(snapshot) => Ok(snapshot.token().map(str::to_owned)),
+        // Where only the token cannot be read, the address still decides.
+        Err(error) => match provider.address_refusal() {
+            Some(refusal) => {
+                log_step(&refusal.to_string());
+                Err(OtherToken)
+            }
+            None if crate::bank_store::refused(error) => Err(OtherToken),
+            None => Ok(None),
+        },
+    }
 }
 
 /// Refuse redirects on every credential-bearing request, including instance keys.
@@ -148,7 +162,10 @@ fn post_json(
 }
 
 fn board_activity(url: &str) -> std::result::Result<Activity, String> {
-    let token = bearer().ok_or(
+    // A held run posts this text, so it names no address and no path.
+    let token =
+        bearer(url).map_err(|OtherToken| "this run's token file is not the one for this daemon")?;
+    let token = token.ok_or(
         "no bearer token in this environment (PSEUDOLIFE_MCP_TOKEN or PSEUDOLIFE_MCP_TOKEN_FILE)",
     )?;
     board_activity_with(url, &token)
@@ -208,13 +225,19 @@ fn decode_activity(reply: Value) -> std::result::Result<Activity, String> {
 }
 
 fn notice(update: &mut Update, text: &str) {
+    // One reading of the token file decides both whether to post and with
+    // which token.
+    let Ok(token) = bearer(&update.o.daemon_url) else {
+        update.step("board notice not posted: this run's token file is not the one for this daemon; the log carries the same text");
+        return;
+    };
     let url = format!(
         "{}/api/daemon-notice",
         update.o.daemon_url.trim_end_matches('/')
     );
     let reply = post_json(
         &url,
-        bearer().as_deref(),
+        token.as_deref(),
         json!({"text":text.chars().take(4000).collect::<String>()}),
         None,
     )

@@ -402,7 +402,7 @@ pub(crate) async fn cortex_write(
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: String,
-    a: CortexWriteArgs,
+    mut a: CortexWriteArgs,
 ) -> Result<Value, ToolError> {
     let authority = a
         .authority
@@ -412,6 +412,11 @@ pub(crate) async fn cortex_write(
         .distortion_tolerance
         .resolve(&a.value, crate::labels::resolve_distortion)
         .map_err(ToolError::Invalid)?;
+    let db = ready.storage.client();
+    let stance = a.stance.as_deref().unwrap_or("");
+    let others = [("value", a.value.as_str()), ("stance", stance)];
+    crate::storable::slot(db, &a.entity, &a.attribute, &others).await?;
+    a.confidence = crate::storable::confidence(a.confidence)?;
     // Both embeddings depend on the arguments alone, so they are computed
     // before the write lock: searches and other writes no longer wait out
     // two forward passes behind it.
@@ -428,7 +433,6 @@ pub(crate) async fn cortex_write(
     let embedding = embed(ready, claim).await?;
     let slot_text = py_strip(&format!("{entity_text} {attribute_text}")).to_string();
     let slot_embedding = embed(ready, slot_text).await?;
-    let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
     let source = match settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,

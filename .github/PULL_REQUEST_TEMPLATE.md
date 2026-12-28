@@ -28,11 +28,11 @@ and why, and its exit code:
 Never pipe a test run through a pager — the pipe replaces the suite's exit
 code with the pager's.
 
-Then two fixed lines (CLAUDE.md "Running tests" and "Review discipline"):
-  Local full suite: not required under the ordinary-code rule
-      | required because <class>, passed at <head>
-  Reviews: <review pass>; Codex <short sha>, <n> findings, verdicts
-      | Codex skipped (docs-only / test-only)
+Only when a local full suite was required (CLAUDE.md "Running tests"):
+  Local full suite: required because <class>, passed at <head>
+Then one short row per review round (docs/dev/review.md):
+  | Round | Reviewed range | Finding and disposition |
+Keep it short: every claim here has to be reviewed.
 
 Contributing from a fork? Review passes (/code-review, reviewer subagents,
 the Codex second review) are the maintainer's to run; see "Contributing
@@ -54,6 +54,7 @@ with a coding agent" in CONTRIBUTING.md.
       `docs/guide/` page changed
 - [ ] No PII: no emails, OS usernames, hostnames, LAN IPs, tokens or keys —
       this repo is public and merged-PR commits stay reachable forever
-- [ ] Schema bump? Every pinned surface updated together (see `CLAUDE.md`)
+- [ ] Schema bump? Every pinned surface updated together (the `schema-bump`
+      skill)
 - [ ] Benchmark number added or changed? Commit its summary and raw rows’ SHA-256
       with its row in `tests/test_eval_evidence.py` and keep the raw rows out of Git.

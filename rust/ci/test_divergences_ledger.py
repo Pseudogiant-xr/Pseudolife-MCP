@@ -225,9 +225,9 @@ def test_a_malformed_entry_file_is_refused_with_its_fix(tmp_path, name, text, er
 
 
 def test_a_name_is_the_opening_words_so_editing_the_rest_keeps_the_file():
-    long = "Every Console route in `harness/goldens/routes.json` other than `GET /api/search`"
+    long = "Every Console route in `src/routes/routes.json` other than `GET /api/search`"
     name = sd.slug(long)
-    assert name == "every-console-route-in-harness-goldens" and len(name) <= sd.ENTRY_LIMIT
+    assert name == "every-console-route-in-src-routes-routes" and len(name) <= sd.ENTRY_LIMIT
     assert sd.slug(long + ", `GET /api/trace`") == name
     assert sd.slug("MCP-LIVE") == "mcp-live"
 

@@ -2,9 +2,10 @@
 //! thread comes back under a new address, through `dispatch` on a
 //! disposable bank. Run through `python -m board.boundary --succession`.
 //! Every takeover here comes from a real attach through the daemon; SQL only
-//! ages a lease, makes a row idle, marks a message as the maintainer's or
-//! deletes a message row as prune would, each said where it is done. Ids are
-//! synthetic placeholders.
+//! ages a lease, makes a row idle, marks a message as the maintainer's,
+//! deletes a message row as prune would, or revokes and rebinds a row as
+//! `pseudolife-mcp coordination-recovery` does, each said where it is done.
+//! Ids are synthetic placeholders.
 
 use crate::board::Board;
 use crate::board::error::BoardError;
@@ -215,6 +216,77 @@ impl Fixture {
             &[&agent],
         )
         .await;
+    }
+
+    /// What `pseudolife-mcp coordination-recovery recover` writes on a row
+    /// (its statement, narrowed to `rows` because the tests of a selection
+    /// share a bank).
+    async fn recover(&self, rows: &[&Row]) {
+        let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        self.sql(
+            "UPDATE coordination_agents SET credential_hash=NULL,wake_enabled=FALSE,\
+             attachment_id=NULL,lease_until=NULL,generation=generation+1,\
+             lifecycle='revoked' WHERE agent_id=ANY($1)",
+            &[&ids],
+        )
+        .await;
+    }
+
+    /// What `coordination-recovery rebind` writes on one row. It issues a
+    /// fresh credential; this one hashes the row's own again.
+    async fn rebind(&self, row: &Row) {
+        let hash = crate::board::canon::hash_text(&row.h["x-pl-agent-key"]);
+        self.sql(
+            "UPDATE coordination_agents SET credential_hash=$1,lifecycle='registered' \
+             WHERE agent_id=$2 AND credential_hash IS NULL",
+            &[&hash, &row.id],
+        )
+        .await;
+    }
+
+    /// The address a message is on now, and how often it was moved.
+    async fn mail_on(&self, message: &Value) -> (String, i64) {
+        let storage = self.service.snapshot().storage.unwrap();
+        let row = storage
+            .client()
+            .query_one(
+                "SELECT m.recipient_agent_id,(SELECT count(*) FROM coordination_events e \
+                 WHERE e.event='mail_moved' AND e.message_id=m.message_id) \
+                 FROM coordination_messages m WHERE m.message_id=$1",
+                &[&message.as_str().unwrap()],
+            )
+            .await
+            .unwrap();
+        (row.get(0), row.get(1))
+    }
+
+    /// Peer mail and maintainer mail (marked by SQL, because the passkey
+    /// ceremony is out of reach of this fixture) waiting on `to`.
+    async fn waiting(&self, peer: &Row, to: &Row, request: &str) -> (Value, Value) {
+        let plain = self.send(peer, &to.id, request).await["message_id"].clone();
+        let signed = format!("{request} signed");
+        let signed = self.send(peer, &to.id, &signed).await["message_id"].clone();
+        self.sql(
+            "UPDATE coordination_messages SET origin='maintainer' WHERE message_id=$1",
+            &[&signed.as_str().unwrap()],
+        )
+        .await;
+        (plain, signed)
+    }
+
+    /// A worker parked until `clearer` answers, long idle.
+    async fn parked_on(&self, clearer: &Row) -> Row {
+        let w = self.register("alice", "parked worker", claude()).await;
+        self.call(
+            "update",
+            json!({"park_reason": "waiting_peer", "park_needs": "a ruling",
+                   "park_clear_by": clearer.id}),
+            &w.h,
+            "alice",
+        )
+        .await;
+        self.idle(&w.id).await;
+        w
     }
 
     async fn listed(&self, viewer: &Row, agent: &str) -> Value {
@@ -956,4 +1028,233 @@ async fn a_settled_fan_out_does_not_come_back_at_a_later_takeover() {
         f.receive(&c).await.is_empty(),
         "the thread already settled that request"
     );
+}
+
+/// The same after a database restore, with one of the thread's two addresses
+/// rebound: it supplies its unread copy to a new session only if the earlier
+/// address, which nobody rebound, had not acknowledged its own. Each read
+/// after the takeover asks again, so the new session receives twice, with a
+/// heartbeat between.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_revoked_address_s_acknowledgement_still_settles_a_fan_out() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    for (thread, acked_by, rebound, moves) in [
+        (121, Some("earlier"), "holder", false),
+        (122, Some("holder"), "earlier", true), // known limit, see `adopt`
+        (123, None, "holder", true),
+    ] {
+        let project = format!("restored-{thread}");
+        let peer = f.register_in("alice", "peer", claude(), &project).await;
+        let earlier = f.register_in("alice", "earlier", claude(), &project).await;
+        let attached = f.attach(&earlier, 'a', Some(route(thread))).await;
+        let holder = f.register_in("alice", "holder", claude(), &project).await;
+        let plain = f.attach(&holder, 'b', None).await;
+        f.call(
+            "send",
+            json!({"to": format!("project:{project}"), "text": "to everyone",
+                   "request_id": project}),
+            &peer.h,
+            "alice",
+        )
+        .await;
+        let row = |name: &str| if name == "holder" { &holder } else { &earlier };
+        if let Some(name) = acked_by {
+            f.call("receive", json!({"ack": true}), &row(name).h, "alice")
+                .await;
+        }
+        f.detach(&earlier, &attached, 'a').await;
+        f.detach(&holder, &plain, 'b').await;
+        let taken = f.attach(&holder, 'c', Some(route(thread))).await;
+        f.detach(&holder, &taken, 'c').await;
+        assert_eq!(
+            f.host_refused(&earlier.id).await.as_deref(),
+            Some("superseded")
+        );
+
+        f.recover(&[&earlier, &holder]).await;
+        f.rebind(row(rebound)).await;
+        let new = f.register_in("alice", "new", claude(), &project).await;
+        let taken = f.attach(&new, 'd', Some(route(thread))).await;
+        for read in ["first", "second"] {
+            assert_eq!(
+                texts(&f.receive(&new).await),
+                vec!["to everyone".to_string(); usize::from(moves)],
+                "acknowledged by {acked_by:?}, rebound {rebound}, {read} read"
+            );
+            f.heartbeat(&new, &taken, 'd').await;
+        }
+    }
+}
+
+/// A bank restored from a backup: `coordination-recovery recover` revoked an
+/// address and the operator has not rebound it. Whether it still held its
+/// thread's route in the backup or was already superseded there, a session
+/// that comes back on the thread takes neither its mail nor its place.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_revoked_address_takes_no_part_until_it_is_rebound() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+
+    // It held the route: the takeover clears its route fields, as it did
+    // before #2478, and marks nothing.
+    let a = f.register("alice", "revoked holder", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(116))).await;
+    let (plain, signed) = f.waiting(&peer, &a, "held").await;
+    f.detach(&a, &attached, 'a').await;
+    let w = f.parked_on(&a).await;
+    f.recover(&[&a]).await;
+    let c = f.register("alice", "new session", claude()).await;
+    let taken = f.attach(&c, 'c', Some(route(116))).await;
+    assert_eq!(taken["host"], json!({"kind": "t3", "generation": 1}));
+    assert_eq!(taken["pending_count"], json!(0), "{taken}");
+    assert!(taken.get("earlier_address_mail").is_none(), "{taken}");
+    assert_eq!(f.host_refused(&a.id).await, None);
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM coordination_agents WHERE agent_id=$1 AND host_kind IS NULL \
+             AND host_thread_id IS NULL AND host_env IS NULL AND host_generation=1",
+            &a.id
+        )
+        .await,
+        1,
+        "the route fields are cleared and the generation stays"
+    );
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM coordination_events WHERE event='attach' \
+             AND payload LIKE '%host_displaced%' AND agent_id=$1",
+            &c.id
+        )
+        .await,
+        1,
+        "the takeover is audited"
+    );
+    f.heartbeat(&c, &taken, 'c').await;
+    assert!(f.receive(&c).await.is_empty());
+    for message in [&plain, &signed] {
+        assert_eq!(f.mail_on(message).await, (a.id.clone(), 0));
+    }
+    let (code, _) = refused(f.try_send(&peer, &a.id, "to the revoked").await);
+    assert_eq!(code, "recipient_not_found");
+    let kept = f.send(&c, &w.id, "not the clearer").await;
+    assert_eq!(kept["wake"]["decision"], json!("withheld"), "{kept}");
+
+    // It was superseded already. Its last seconds of attachment (simulated)
+    // let mail be sent to it before the backup; the thread's session is
+    // rebound and it is not.
+    let (a, b, _) = takeover(&f, 117).await;
+    let from_a = f.send(&a, &peer.id, "from the earlier").await["message_id"].clone();
+    f.sql(
+        "UPDATE coordination_agents SET attachment_id=$2,\
+         lease_until=extract(epoch FROM now())+10 WHERE agent_id=$1",
+        &[&a.id, &"a".repeat(32)],
+    )
+    .await;
+    let (plain, signed) = f.waiting(&peer, &a, "superseded").await;
+    let w = f.parked_on(&a).await;
+    f.recover(&[&a, &b]).await;
+    f.rebind(&b).await;
+    assert_eq!(f.host_refused(&a.id).await.as_deref(), Some("superseded"));
+    let got = f.call("receive", json!({}), &b.h, "alice").await;
+    assert_eq!(got["messages"], json!([]), "{got}");
+    assert!(got.get("earlier_address_mail").is_none(), "{got}");
+    let kept = f.send(&b, &w.id, "not the clearer either").await;
+    assert_eq!(kept["wake"]["decision"], json!("withheld"), "{kept}");
+    let answer = f
+        .try_call(
+            "send",
+            json!({"to": b.id, "reply_to": from_a, "text": "answer", "request_id": "ans"}),
+            &peer.h,
+            "alice",
+        )
+        .await;
+    assert_eq!(refused(answer).0, "invalid_reply");
+    let (code, _) = refused(f.try_send(&peer, &a.id, "to the superseded").await);
+    assert_eq!(code, "recipient_not_found");
+    let back = f.attach(&b, 'b', Some(route(117))).await;
+    assert_eq!(back["pending_count"], json!(0), "{back}");
+    assert!(back.get("earlier_address_mail").is_none(), "{back}");
+    for message in [&plain, &signed] {
+        assert_eq!(f.mail_on(message).await, (a.id.clone(), 0));
+    }
+}
+
+/// Once the operator rebinds a revoked address, the ordinary rules hold for
+/// it again: a later takeover supersedes it, and one superseded in the
+/// backup is again its thread's earlier address. One rebound only after a
+/// new session took its thread was not linked to it, so it keeps its mail.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_rebound_address_follows_the_ordinary_rules_again() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+
+    // Rebound after the takeover: its own address, as before #2478.
+    let a = f.register("alice", "rebound late", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(118))).await;
+    let (plain, _) = f.waiting(&peer, &a, "late").await;
+    f.detach(&a, &attached, 'a').await;
+    f.recover(&[&a]).await;
+    let c = f.register("alice", "new session", claude()).await;
+    let taken = f.attach(&c, 'c', Some(route(118))).await;
+    f.rebind(&a).await;
+    f.heartbeat(&c, &taken, 'c').await;
+    assert!(f.receive(&c).await.is_empty());
+    assert_eq!(f.mail_on(&plain).await, (a.id.clone(), 0));
+    f.send(&peer, &a.id, "late again").await;
+    assert_eq!(
+        texts(&f.receive(&a).await),
+        vec![
+            "succession proof late".to_string(),
+            "succession proof late signed".to_string(),
+            "succession proof late again".to_string()
+        ]
+    );
+
+    // Rebound before the takeover: superseded, its mail moves, the
+    // maintainer's stays and is flagged, and a send is refused.
+    let a = f.register("alice", "rebound early", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(119))).await;
+    let (plain, signed) = f.waiting(&peer, &a, "early").await;
+    f.detach(&a, &attached, 'a').await;
+    f.recover(&[&a]).await;
+    f.rebind(&a).await;
+    let c = f.register("alice", "new session", claude()).await;
+    let taken = f.attach(&c, 'c', Some(route(119))).await;
+    assert_eq!(f.host_refused(&a.id).await.as_deref(), Some("superseded"));
+    assert_eq!(taken["pending_count"], json!(1), "{taken}");
+    assert_eq!(taken["earlier_address_mail"][0]["agent_id"], json!(a.id));
+    assert_eq!(f.mail_on(&plain).await, (c.id.clone(), 1));
+    assert_eq!(f.mail_on(&signed).await, (a.id.clone(), 0));
+    let (code, detail) = refused(f.try_send(&peer, &a.id, "early again").await);
+    assert_eq!(code, "recipient_superseded");
+    assert!(detail.contains(&c.id), "{detail}");
+
+    // Superseded in the backup, both rebound: the link is back.
+    let (a, b, _) = takeover(&f, 120).await;
+    f.sql(
+        "UPDATE coordination_agents SET attachment_id=$2,\
+         lease_until=extract(epoch FROM now())+10 WHERE agent_id=$1",
+        &[&a.id, &"a".repeat(32)],
+    )
+    .await;
+    let (plain, _) = f.waiting(&peer, &a, "both").await;
+    let w = f.parked_on(&a).await;
+    f.recover(&[&a, &b]).await;
+    f.rebind(&a).await;
+    f.rebind(&b).await;
+    assert_eq!(
+        texts(&f.receive(&b).await),
+        vec!["succession proof both".to_string()]
+    );
+    assert_eq!(f.mail_on(&plain).await, (b.id.clone(), 1));
+    let cleared = f.send(&b, &w.id, "the clearer").await;
+    assert_ne!(cleared["wake"]["decision"], json!("withheld"), "{cleared}");
+    let (code, _) = refused(f.try_send(&peer, &a.id, "both again").await);
+    assert_eq!(code, "recipient_superseded");
 }

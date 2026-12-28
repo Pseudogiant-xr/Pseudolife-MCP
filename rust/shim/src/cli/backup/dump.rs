@@ -191,11 +191,6 @@ pub(super) fn find(home: &Path) -> Result<Option<PathBuf>, DiscoveryError> {
         .map(PathBuf::from))
 }
 
-/// Python `str.strip()`: Unicode whitespace plus the ASCII separators U+001C..U+001F.
-fn python_strip(text: &str) -> &str {
-    text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-}
-
 /// How `pg_dump` reaches the bank `dsn` names: on Unix the password goes
 /// through its environment, which only this account can read, never its
 /// argv, which every account can. An `Err` is the reason and its fix.
@@ -260,7 +255,7 @@ pub(super) fn write(dsn: &str, pg_dump: &Path, bdir: &Path, ts: &str) -> io::Res
         let text = String::from_utf8_lossy(&stderr);
         return Err(io::Error::other(format!(
             "pg_dump failed: {}",
-            python_strip(&text)
+            crate::pytext::py_strip(&text)
         )));
     }
     if let Err(error) = super::private::publish(&partial, &target) {

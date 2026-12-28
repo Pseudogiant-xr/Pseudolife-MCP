@@ -21,9 +21,10 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from ..pg_create import create_from_default_template
+from ..pg_create import create_from_default_template, drop_libpq_redirects
 from ..run_names import RunNames
 
+drop_libpq_redirects()
 _NAME = re.compile(r"^pl_cf_[a-z0-9_]{1,40}$")
 NAMES = RunNames()
 _DATABASE_TURN_MARKER = Path.home() / ".pseudolife-mcp/locks/test-postgres.turn-enabled"
@@ -50,12 +51,20 @@ def _host_port() -> str:
     return os.environ.get("PSEUDOLIFE_TEST_PG_HOST_PORT", "127.0.0.1:5433")
 
 
+def redacted(dsn: str) -> str:
+    """``dsn`` as the string it is, whose ``repr`` hides the password: pytest
+    shows a failing case and every frame's arguments. Adding to the result
+    gives a plain string, so wrap that again."""
+    from tests.pg_defaults import RedactedUrl  # noqa: PLC0415 (the tests' own)
+    return RedactedUrl(dsn)
+
+
 def url(name: str) -> str:
     NAMES.require_process()
     if not _NAME.match(name):
         raise ValueError(f"disposable database names start with pl_cf_: {name!r}")
     user, password = _login()
-    return f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}"
+    return redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}")
 
 
 def _connect(name: str, autocommit: bool = True):
@@ -72,7 +81,7 @@ def _admin():
     import psycopg  # noqa: PLC0415
     user, password = _login()
     return psycopg.connect(
-        f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/postgres",
+        redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/postgres"),
         connect_timeout=5, autocommit=True)
 
 
@@ -193,6 +202,34 @@ def connect(name: str, autocommit: bool = False):
     conn = _connect(name, autocommit=autocommit)
     conn.execute("SET search_path TO public")
     return conn
+
+
+def _client_sessions(conn, name: str) -> list[tuple]:
+    """What ``import``'s own guard counts on ``name``: (application name, state, age)."""
+    return conn.execute(
+        "SELECT application_name, state, round(extract(epoch FROM clock_timestamp() - backend_start), 1) "
+        "FROM pg_stat_activity WHERE datname = %s AND backend_type = 'client backend' "
+        "ORDER BY backend_start", (name,)).fetchall()
+
+
+def wait_idle(name: str, limit: float = 10.0) -> None:
+    """Wait until the server shows no client session on ``name``.
+
+    A closed session stays in ``pg_stat_activity`` until its backend has
+    exited, and ``import`` refuses a bank while another session is on it, so
+    whoever hands a bank to it after a session of their own waits here first.
+    A session that is still there after ``limit`` seconds is an error that
+    describes it, never something to import over."""
+    import time  # noqa: PLC0415
+    with _retrying(_admin) as conn:
+        deadline = time.monotonic() + limit
+        while left := _client_sessions(conn, name):
+            if time.monotonic() >= deadline:
+                sessions = "; ".join(f"application_name={application!r} state={state} age={age} s"
+                                     for application, state, age in left)
+                raise RuntimeError(f"{name}: {len(left)} client session(s) still open "
+                                   f"after {limit:g} s: {sessions}")
+            time.sleep(0.05)
 
 
 def dump(name: str) -> dict:

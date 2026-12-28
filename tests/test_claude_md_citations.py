@@ -8,9 +8,9 @@ checked those names until the 2026-11-09 reshape, when a council review found
 be a heading of CLAUDE.md, or the opening words of one, or of a bold rule
 lead, so a rename breaks here and not silently in a workflow comment.
 
-The word ceiling keeps the reshaped file from growing back: the council's
-measured cost was about 10k tokens of instructions loaded into every session
-and subagent (5,448 + 2,060 words before the reshape).
+The word ceiling keeps the file from growing back, because every session and
+subagent loads all of it. The detail lives in guides that CLAUDE.md names, so a
+guide it names must exist.
 """
 from __future__ import annotations
 
@@ -23,29 +23,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_MD = ROOT / "CLAUDE.md"
-# Raised from 4,800 on 24 November 2026 by the maintainer's ruling, to admit
-# one rule: a Codex session run by T3 Code parks as next-turn-only.
-# Raised from 4,850 on 27 November 2026 by the maintainer's ruling, to admit
-# one rule: the conductor checks for private security reports daily.
-# Raised from 4,900 on 28 November 2026 to admit two maintainer-approved
-# rules: collect every failure before fixing one, and a change merged
-# without hosted CI runs every hosted job's commands on the dev machines.
-# Raised from 5,000 on 8 December 2026 by the maintainer's ruling, to admit
-# two maintainer-approved rules: a boundary guard is briefed with its threat
-# model and fails closed, and a review finding names its class.
-# Raised from 5,100 on 8 December 2026 by the maintainer's ruling, to admit
-# the approved deploy rule wording: update recreates the managed PostgreSQL
-# container before the daemon when a release changed its definition.
-# Raised from 5,120 on 9 December 2026 by the maintainer's ruling, to admit
-# one maintainer-approved rule: a declined or deferred review finding is
-# recorded in a commit message, where a Codex review can read it.
-# Raised from 5,200 on 13 December 2026 by the maintainer's ruling, to admit
-# five maintainer-approved rules: under a conductor a worker owns its pull
-# request to a clean review, and the conductor checks the handover's evidence.
-# Raised from 5,450 on 13 December 2026 by the maintainer's ruling, to admit
-# two maintainer-approved rules: a third final review that is not clean stops
-# the worker, and a text-only fix after a clean review is reviewed alone.
-WORD_CEILING = 5_550
+# The ceiling was raised eight times, from 4,800 to 5,550 words, before the file
+# was cut to about 1,700 on 27 December 2026. A new rule now makes room for
+# itself: move detail to a guide under docs/dev/ or drop a rule that no longer
+# pays, and raise this only on the maintainer's ruling.
+WORD_CEILING = 1_800
 
 # Files whose mentions of CLAUDE.md are history or generated copies, not citations.
 SKIP = ("CLAUDE.md", "CHANGELOG.md", "llms.txt", "llms-full.txt", "tests/test_claude_md_citations.py")
@@ -161,6 +143,17 @@ def test_the_citation_scan_sees_the_known_citations():
 def test_protected_names_stay(name):
     headings, bold, _ = _names()
     assert _cited(name, headings, bold), f"CLAUDE.md lost the cited name {name!r}"
+
+
+def test_every_guide_claude_md_names_exists():
+    """The short file rests on its pointers: a renamed guide or skill must break
+    here, not leave a session without the rule."""
+    text = CLAUDE_MD.read_text(encoding="utf-8")
+    paths = set(re.findall(r"`((?:[\w.-]+/)+[\w.-]+\.(?:md|py|ps1))`", text))
+    paths |= {f".claude/skills/{name}/SKILL.md" for name in re.findall(r"`([a-z-]+)`\s+skill", text)}
+    assert "docs/dev/review.md" in paths and ".claude/skills/schema-bump/SKILL.md" in paths
+    missing = sorted(p for p in paths if not (ROOT / p).is_file())
+    assert not missing, f"CLAUDE.md names files that do not exist: {missing}"
 
 
 def test_claude_md_stays_under_its_word_ceiling():

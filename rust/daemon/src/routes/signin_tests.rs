@@ -2,7 +2,7 @@
 //! after tests/test_console_signin.py: where a session resolves and where it
 //! must not (the near misses), the operator allowlist, staleness, and every
 //! refusal the routes give before the bank. The bank-backed flow is the
-//! `db_` test at the end (`PL_W1A_TEST_DSN`).
+//! `db_` tests at the end.
 
 use super::*;
 use crate::auth::{EnvTokens, StoredPrincipal};
@@ -110,10 +110,13 @@ fn app(rows: Vec<ConsoleSession>) -> Arc<App> {
 }
 
 async fn call(app: &Arc<App>, request: Request<Body>) -> (u16, HeaderMap, Vec<u8>) {
-    let response =
-        tokio::time::timeout(Duration::from_secs(30), handle(State(app.clone()), request))
-            .await
-            .expect("answered");
+    // Boxed: in a debug build each await of the bare request took 107 KB of
+    // the calling test's own stack, up to 2.7 MB in one test, and a test
+    // thread has 2 MB (measured on the Linux dev box, 24 December 2026).
+    let request = Box::pin(handle(State(app.clone()), request));
+    let response = tokio::time::timeout(Duration::from_secs(30), request)
+        .await
+        .expect("answered");
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
@@ -730,16 +733,10 @@ async fn health_says_which_sign_ins_the_daemon_offers() {
 /// Issue, redeem at another loopback alias, use at once, list (with
 /// `current`), revoke, and the re-pair that signs a paired machine's
 /// session out: on the test bank.
-/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables, or `None` (and a
-/// note) when there is none.
-async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::JoinHandle<()>)> {
-    let dsn = std::env::var("PL_W1A_TEST_DSN")
-        .ok()
-        .filter(|d| !d.is_empty());
-    let Some(dsn) = dsn else {
-        eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-        return None;
-    };
+/// The test bank with its v59 tables; a missing bank or
+/// table panics, so a run without one cannot pass.
+async fn test_bank() -> (String, tokio_postgres::Client, tokio::task::JoinHandle<()>) {
+    let dsn = crate::bank_for_tests::CURRENT.dsn();
     let (c, t) = db_connect(&dsn).await;
     let present: bool = c
         .query_one(
@@ -749,11 +746,8 @@ async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::Joi
         .await
         .unwrap()
         .get(0);
-    if !present {
-        eprintln!("console_sessions absent (bank below v59): skipping");
-        return None;
-    }
-    Some((dsn, c, t))
+    assert!(present, "the bank has no console_sessions table (v59)");
+    (dsn, c, t)
 }
 
 async fn db_connect(dsn: &str) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
@@ -766,10 +760,9 @@ async fn db_connect(dsn: &str) -> (tokio_postgres::Client, tokio::task::JoinHand
 }
 
 #[tokio::test]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_link_sign_in_list_and_revoke() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-browser-token";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",
@@ -955,10 +948,9 @@ async fn link_from(app: &Arc<App>, origin: &str) -> String {
 /// shown, bare or lower-cased), browser token or issuing token in any
 /// column of either table.
 #[tokio::test]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_each_loopback_alias_redeems_and_only_hashes_are_stored() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browsers = ["rs59-alias-browser-1", "rs59-alias-browser-2"];
     let hashes: Vec<String> = browsers.iter().map(|b| sha(b)).collect();
     c.execute(
@@ -1091,10 +1083,9 @@ where
 /// redemption is inside its transaction when the request is dropped) is
 /// still signed in: the session commits and the daemon's view holds it.
 #[tokio::test]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_redemption_the_client_abandons_still_signs_in() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-redeem-browser";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",
@@ -1161,10 +1152,9 @@ async fn db_a_redemption_the_client_abandons_still_signs_in() {
 /// revocation is inside its transaction when the request is dropped) still
 /// signs the session out: the revocation commits and the view drops it.
 #[tokio::test]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_revocation_the_client_abandons_still_signs_out() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-revoke-browser";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",
@@ -1239,3 +1229,8 @@ async fn db_a_revocation_the_client_abandons_still_signs_out() {
     drop(c);
     let _ = t.await;
 }
+
+// -- a second machine, and the browser it signs in --------------------------------
+
+#[path = "signin_tests/paired.rs"]
+mod paired;

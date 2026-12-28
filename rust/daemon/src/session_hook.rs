@@ -19,17 +19,15 @@ const MEMORY_POLICY_VARIANTS: [&str; 3] = ["none", "compact", "full_separate_hoo
 /// `CONTINUED_SOURCES`: SessionStart sources that continue a conversation.
 const CONTINUED_SOURCES: [&str; 2] = ["resume", "compact"];
 
-/// `MEMORY_LOOP_BLOCK`, recorded byte for byte from Python
-/// (`harness/record_routes.py`).
-const MEMORY_LOOP_BLOCK: &str = include_str!("../harness/goldens/memory-loop-block.txt");
+/// The `full_separate_hook` variant's policy text. The file is its source;
+/// `examples/CLAUDE.memory.md` carries the same text (guard-tested).
+const MEMORY_LOOP_BLOCK: &str = include_str!("session_hook/memory-loop-block.txt");
 
-/// `STARTUP_MEMORY_CORE`, the `compact` variant's policy text, recorded
-/// byte for byte from Python (`harness/record_routes.py`).
-const STARTUP_MEMORY_CORE: &str = include_str!("../harness/goldens/startup-memory-core.txt");
+/// The `compact` variant's policy text. The file is its source.
+const STARTUP_MEMORY_CORE: &str = include_str!("session_hook/startup-memory-core.txt");
 
-/// `ONBOARDING_BLOCK`, served when the bank is provably empty, recorded
-/// byte for byte from Python (`harness/record_routes.py`).
-const ONBOARDING_BLOCK: &str = include_str!("../harness/goldens/onboarding-block.txt");
+/// Served when the bank is provably empty. The file is its source.
+const ONBOARDING_BLOCK: &str = include_str!("session_hook/onboarding-block.txt");
 
 /// `UPDATE_COMMAND`: what the notices name when the hook reported no
 /// launcher path.
@@ -412,7 +410,7 @@ async fn session_start_context(
             } else {
                 crate::briefing::session_briefing(
                     ready,
-                    &app.service.config,
+                    &app.service.runtime_config(),
                     &crate::briefing::BriefingOptions {
                         project: crate::briefing::project_name(project),
                         ..crate::briefing::HOOK_OPTIONS
@@ -499,7 +497,10 @@ fn continued_context(
 /// `_episode_advertisement`: register the session (its episode, the
 /// `client_sessions` row with the policy variant served, the active-session
 /// pointer) and return the episode-handle line, with the session's root
-/// episode id; empty and None on any failure.
+/// episode id; empty and None on any failure, but for an id that cannot be
+/// stored, where the line says why there is no handle. The handle names the root
+/// also while a sub-episode is open: `WriteState::resolve_handle` reads
+/// only roots, so a sub-episode's id would name nothing (#2437).
 async fn episode_advertisement(
     app: &App,
     ready: &Arc<Ready>,
@@ -507,6 +508,10 @@ async fn episode_advertisement(
     principal: Option<&str>,
     project: Option<String>,
 ) -> (String, Option<String>) {
+    if let Err(refused) = crate::storable::text(&[("the session id", session_id)]) {
+        let why = refused.advice;
+        return (format!("This session has no episode handle: {why}"), None);
+    }
     let variant = memory_policy_variant(&app.service.config.memory_policy, Some(session_id));
     let (r2, id, principal) = (
         ready.clone(),
@@ -553,9 +558,9 @@ async fn episode_advertisement(
             return (String::new(), None);
         }
     };
-    let short: String = ep
-        .get("id")
-        .and_then(|v| v.as_str())
+    let short: String = root
+        .as_deref()
+        .or_else(|| ep.get("id").and_then(|v| v.as_str()))
         .unwrap_or("")
         .chars()
         .take(12)
@@ -680,7 +685,7 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         if !is_continued(q.source) {
             let health = crate::dream::service::review_queue_health(
                 ready,
-                &app.service.config,
+                &app.service.runtime_config(),
                 crate::episodes::now(),
                 false,
             )
@@ -698,12 +703,14 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         // call never stores a project.
         let project = crate::briefing::stored_project(q.project.filter(|_| authorized));
         let (ad, root) = episode_advertisement(app, ready, id, q.principal, project).await;
+        has_handle = root.is_some();
         if let Some(root) = root.filter(|_| authorized && is_continued(q.source)) {
             handoff = Some(handoff_state(ready, id, root).await);
         }
         if !ad.is_empty() {
             prefix.push(ad);
-            has_handle = true;
+        }
+        if has_handle {
             let variant = memory_policy_variant(&app.service.config.memory_policy, Some(id));
             eprintln!("memory-policy variant {variant} for a registered session");
         }
@@ -782,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_texts_are_lf_only() {
+    fn the_served_texts_are_lf_only() {
         for text in [STARTUP_MEMORY_CORE, ONBOARDING_BLOCK] {
             assert!(!text.contains('\r'));
             assert!(!text.ends_with('\n'));

@@ -17,9 +17,7 @@ pub fn default_tunnel_root() -> PathBuf {
     home().join(".pseudolife-mcp/tunnel")
 }
 pub fn collect_evidence(layout: &Layout) -> Result<Evidence> {
-    let mut processes = crate::cli::process_table()
-        .map_err(|_| "process table is unreadable; no runtime was removed")?
-        .ok_or("this platform has no process table; no runtime was removed")?;
+    let mut processes = process_table()?;
     verify_process_evidence(&mut processes)?;
     let registrations = registrations::pinned(layout, &registrations::find_registrations()?);
     let tunnels = tunnel_runtimes(layout, &default_tunnel_root(), &processes)?;
@@ -30,10 +28,65 @@ pub fn collect_evidence(layout: &Layout) -> Result<Evidence> {
     })
 }
 
+fn process_table() -> Result<Vec<Process>> {
+    Ok(crate::cli::process_table()
+        .map_err(|_| "process table is unreadable; no runtime was removed")?
+        .ok_or("this platform has no process table; no runtime was removed")?)
+}
+
+/// How often the processes are read again while one shows no image, and the
+/// pause before each time: half a second of waiting in all, however many
+/// processes there are. A process shows none while it exits, until its memory
+/// is freed, which is usually over by the next scan. Measured on 27 December
+/// 2026 on an 8-core Linux box: beside 8 shells that start one short process
+/// after another, no call in 508 needed more than 6 of the 10. A process with
+/// many GB can take longer, and then refuses the removal until the next update.
+#[cfg(target_os = "linux")]
+const LINUX_SCANS_AGAIN: u32 = 10;
+#[cfg(target_os = "linux")]
+const LINUX_SCAN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 #[cfg(target_os = "linux")]
 fn verify_process_evidence(rows: &mut Vec<Process>) -> Result<()> {
+    linux_process_images(Path::new("/proc"), rows, || {
+        std::thread::sleep(LINUX_SCAN_PAUSE);
+        process_table()
+    })
+}
+
+/// Adds the image of every process of this account under `proc` to `rows`, the
+/// process table.
+///
+/// A process that is just exiting has no image although it is not a zombie
+/// yet (issue #2490), so a scan that meets one is made again after `reread`
+/// has paused and read the table anew, and refuses only when the last one
+/// still meets one. Nothing read before a pause counts after it, because
+/// meanwhile a pid can have a new owner, and a process can start or run
+/// another image.
+#[cfg(target_os = "linux")]
+fn linux_process_images(
+    proc: &Path,
+    rows: &mut Vec<Process>,
+    mut reread: impl FnMut() -> Result<Vec<Process>>,
+) -> Result<()> {
+    for scan in 0..=LINUX_SCANS_AGAIN {
+        if scan > 0 {
+            *rows = reread()?;
+        }
+        if let Some(images) = scan_linux_processes(proc)? {
+            rows.extend(images);
+            return Ok(());
+        }
+    }
+    Err("a live process image is unreadable; no runtime was removed".into())
+}
+
+/// One scan; `None` when a process has no image and nothing says it exited.
+#[cfg(target_os = "linux")]
+fn scan_linux_processes(proc: &Path) -> Result<Option<Vec<Process>>> {
     use std::os::unix::fs::MetadataExt;
-    for entry in fs::read_dir("/proc").map_err(io_error)? {
+    let mut rows = vec![];
+    for entry in fs::read_dir(proc).map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
         let Some(pid) = entry
             .file_name()
@@ -66,21 +119,23 @@ fn verify_process_evidence(rows: &mut Vec<Process>) -> Result<()> {
                 rows.push((pid, 0, PathBuf::new()));
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let stat = fs::read_to_string(path.join("stat"));
-                match stat {
+                // `Z` is a zombie. `X` is no proof of an exit: the kernel can
+                // show it for a moment when another thread of a live process
+                // replaces its first one (`exec`; read from the kernel source,
+                // not reproduced), so the next scan decides.
+                // Read as bytes: the kernel cuts a long name within a character.
+                match fs::read(path.join("stat")) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                     Ok(stat)
                         if stat
-                            .rsplit_once(')')
-                            .is_some_and(|(_, s)| s.trim_start().starts_with('Z')) =>
+                            .iter()
+                            .rposition(|b| *b == b')')
+                            .and_then(|name_end| stat[name_end + 1..].trim_ascii_start().first())
+                            .is_some_and(|state| *state == b'Z') =>
                     {
                         continue;
                     }
-                    _ => {
-                        return Err(
-                            "a live process image is unreadable; no runtime was removed".into()
-                        );
-                    }
+                    _ => return Ok(None),
                 }
             }
             Err(_) => {
@@ -88,7 +143,7 @@ fn verify_process_evidence(rows: &mut Vec<Process>) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(Some(rows))
 }
 #[cfg(windows)]
 fn verify_process_evidence(rows: &mut Vec<Process>) -> Result<()> {

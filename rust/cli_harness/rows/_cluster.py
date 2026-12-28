@@ -32,6 +32,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..pg_create import drop_libpq_redirects
+
+drop_libpq_redirects()
 PG0 = Path.home() / ".pg0" / "installation"
 ROOT = Path(tempfile.gettempdir()) / f"pl-cf-testlogin-{os.getpid()}"
 SUPERUSER = "postgres"

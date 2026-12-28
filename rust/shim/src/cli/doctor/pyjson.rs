@@ -1,5 +1,6 @@
 //! `json.dumps(report, indent=2)`: ensure_ascii escaping, `", "`-free item
 //! separators with newlines, `": "` key separators and insertion order.
+use crate::pytext::json_str;
 use serde_json::Value;
 
 /// Python's integer spelling of a JSON integer token (`-0` is `0`).
@@ -19,29 +20,6 @@ pub(super) fn is_int_token(text: &str) -> bool {
     !text.contains(['.', 'e', 'E'])
 }
 
-fn escape(out: &mut String, text: &str) {
-    out.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(character),
-            other => {
-                let mut units = [0u16; 2];
-                for unit in other.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
-                }
-            }
-        }
-    }
-    out.push('"');
-}
-
 fn write(out: &mut String, value: &Value, level: usize) {
     match value {
         Value::Null => out.push_str("null"),
@@ -49,7 +27,7 @@ fn write(out: &mut String, value: &Value, level: usize) {
         Value::Bool(false) => out.push_str("false"),
         // The report carries integers only (counts and the daemon's caps).
         Value::Number(number) => out.push_str(&python_int(&number.to_string())),
-        Value::String(text) => escape(out, text),
+        Value::String(text) => json_str(out, text, true),
         Value::Array(items) if items.is_empty() => out.push_str("[]"),
         Value::Object(items) if items.is_empty() => out.push_str("{}"),
         Value::Array(items) => {
@@ -71,7 +49,7 @@ fn write(out: &mut String, value: &Value, level: usize) {
                     out.push(',');
                 }
                 newline(out, level + 1);
-                escape(out, key);
+                json_str(out, key, true);
                 out.push_str(": ");
                 write(out, item, level + 1);
             }

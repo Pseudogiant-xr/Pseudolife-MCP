@@ -158,19 +158,22 @@ def working_directory(setup, relative):
 
 
 def with_pg0(inner=None):
-    """Hard-link the real bundled pg_dump into the arm home's ~/.pg0."""
+    """Hard-link the real bundled pg_dump into the arm home's ~/.pg0, with
+    the libraries it loads from the bundle's ``lib`` (without them it cannot
+    start on Linux, and the case would only test that failure)."""
     def setup(arm):
         if inner:
             inner(arm)
-        source = _pg0_version() / "bin"
-        target = arm.home / ".pg0" / "installation" / _pg0_version().name / "bin"
-        target.mkdir(parents=True)
-        for item in source.iterdir():
+        source = _pg0_version()
+        target = arm.home / ".pg0" / "installation" / source.name
+        for item in [*(source / "bin").iterdir(), *(source / "lib").glob("lib*")]:
             if item.is_file():
+                to = target / item.relative_to(source)
+                to.parent.mkdir(parents=True, exist_ok=True)
                 try:
-                    os.link(item, target / item.name)
+                    os.link(item.resolve(), to)
                 except OSError:  # another filesystem (Linux /tmp)
-                    shutil.copy2(item, target / item.name)
+                    shutil.copy2(item, to)
     return setup
 
 

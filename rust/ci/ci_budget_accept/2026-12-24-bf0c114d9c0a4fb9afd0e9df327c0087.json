@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "a233eda0156d4a9c",
+  "fingerprint": "90b42215b083e620",
+  "reason": "The harness row map (SHIM_COMMANDS in rust/ci/parity_scope.py) gains one entry, for the new folder rust/shim/src/cli/entries: the same rows as connect and update. No step of any shard changes, and a full batch runs every shard as before. For a pull request the entry can only select fewer rows, because a folder without one selects all rows of the client."
+}

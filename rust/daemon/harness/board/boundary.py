@@ -33,9 +33,10 @@ Selections that initialize the full service write the offline
 four-dimension embedding fixture and its config (``embedding_fixture``,
 ``writer_session_cases``), so they need ``onnx`` and ``onnxruntime``.
 
-To add a selection, give its tests' ``#[ignore]`` reason the words
-``board.boundary``, add it to ``SELECTIONS``, and add its name to ``CI`` or
-to ``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires each).
+To add a selection, add it to ``SELECTIONS`` and its name to ``CI``, or to
+``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires one of
+them). The Rust job fails on an ignored test that no script of CI's runs,
+unless ``KNOWN`` in ``ignored_tests.py`` lists it with a reason.
 """
 from __future__ import annotations
 
@@ -252,6 +253,10 @@ def run(binary: Path, name: str, port: str) -> str | None:
     print(f"board.boundary {name}: {len(expected)} test(s): {', '.join(expected) or '-'}", flush=True)
     if not expected:
         return verdict(0, "", expected)
+    # libtest matches anywhere in a name; ignored_tests.py counts only what the filter begins.
+    if stray := [test for test in expected if not test.startswith(selection.test)]:
+        return (f"the filter also matches {', '.join(stray)}: begin it with the full module path, or, "
+                "if it does already, give each test an exact selection")
     bank = pg.name("pl_cf_w2f_init_boundary")
     created = False
     try:

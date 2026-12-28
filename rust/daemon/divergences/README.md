@@ -49,7 +49,8 @@ test covers. Only `w2e.py`'s clean-exit checks (`counters-restore`,
 `search-after-restart`) and its 16 queue-judge scenarios are left. To check a
 row whose scenario is gone, read the definition at that commit, look for the
 Rust test of the behaviour, and cite that test in the row; if there is none
-and the issue does not list it, add it there.
+and the issue does not list it, add it there. What a row says of today's Rust tests was
+checked at `a29417239` (24 December 2026).
 
 Python remains the documented default until G2. This index changes no
 runtime default and does not close B12, G1 or G2.

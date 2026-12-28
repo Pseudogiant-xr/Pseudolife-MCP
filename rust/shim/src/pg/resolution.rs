@@ -155,11 +155,14 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
 
 /// Stream an operator's stdio through the selected image, returning its status.
 /// Explicit streams disable TTY allocation, as in Python's daemon_exec.
+/// `note` is one more line for stderr, printed only when a container was
+/// found and before the command runs in it.
 pub async fn run_in_daemon(
     mode: &str,
     arguments: &[OsString],
     stdin: Option<std::process::Stdio>,
     stdout: Option<std::process::Stdio>,
+    note: Option<&str>,
 ) -> Option<i32> {
     use std::io::{IsTerminal, Write};
     let (docker, rust) = daemon().await?;
@@ -171,6 +174,9 @@ pub async fn run_in_daemon(
     crate::stderrln!(
         "pseudolife-mcp {mode}: no bank in this shell; running it inside the pseudolife-mcp-daemon container"
     );
+    if let Some(note) = note {
+        crate::stderrln!("{note}");
+    }
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     let status = tokio::process::Command::new(&invocation[0])

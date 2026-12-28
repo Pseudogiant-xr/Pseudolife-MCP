@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "6a0118f3eb26cae0",
+  "fingerprint": "04b829206005a845",
+  "reason": "The dep-info check now also expects the library that daemon and client share. It reads the finished build, so the job compiles and runs what it did before, plus one small crate (about 2,000 lines, mostly tables) that both programs compiled as their own source until now."
+}

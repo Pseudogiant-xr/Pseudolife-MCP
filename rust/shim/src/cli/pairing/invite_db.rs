@@ -656,7 +656,7 @@ mod tests {
         }
     }
 
-    // -- the test bank (`PL_W1A_TEST_DSN`, a disposable v59 bank) ---------------
+    // -- the test bank (a disposable v59 bank) ----------------------------------
 
     const DAY: f64 = 86_400.0;
 
@@ -664,16 +664,10 @@ mod tests {
         super::super::sha256_hex(text)
     }
 
-    /// A session on the test bank with v59's `console_sessions`, or `None`
-    /// (and a note) when there is none.
-    async fn bank() -> Option<crate::pg::Session> {
-        let dsn = std::env::var("PL_W1A_TEST_DSN")
-            .ok()
-            .filter(|dsn| !dsn.is_empty());
-        let Some(dsn) = dsn else {
-            eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-            return None;
-        };
+    /// A session on the test bank with v59's `console_sessions`; a missing
+    /// bank or table panics, so a run without one cannot pass.
+    async fn bank() -> crate::pg::Session {
+        let dsn = crate::bank_for_tests::CURRENT.dsn();
         let dsn = crate::pg::Dsn::parse(&dsn).unwrap();
         let session = crate::pg::Session::open_in(&dsn, &crate::pg::TlsEnvironment::default())
             .await
@@ -687,11 +681,8 @@ mod tests {
             .await
             .unwrap()
             .get(0);
-        if !present {
-            eprintln!("console_sessions absent (bank below v59): skipping");
-            return None;
-        }
-        Some(session)
+        assert!(present, "the bank has no console_sessions table (v59)");
+        session
     }
 
     async fn clean(client: &Client, tag: &str) {
@@ -768,10 +759,9 @@ mod tests {
     /// already ended keeps its time, another principal's are untouched, and
     /// a name with no row revokes nothing.
     #[tokio::test]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_revoking_a_principal_ends_its_console_sessions() {
-        let Some(mut session) = bank().await else {
-            return;
-        };
+        let mut session = bank().await;
         let client = session.client_mut();
         clean(client, "rsshim-r").await;
         add_principal(client, "rsshim-r", None).await;
@@ -821,10 +811,9 @@ mod tests {
     /// ones its revocation missed (the psql path revokes the row alone); a
     /// `--replace` of a paired name keeps its sessions, as the oracle does.
     #[tokio::test]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_re_inviting_a_revoked_name_ends_its_console_sessions() {
-        let Some(mut session) = bank().await else {
-            return;
-        };
+        let mut session = bank().await;
         let client = session.client_mut();
         clean(client, "rsshim-i").await;
         add_principal(client, "rsshim-i", Some(1.0)).await;

@@ -3,8 +3,9 @@
 test_update_transactions.py and test_update_transactions_part2.py import it:
 the Docker and backup stand-ins (DOCKER, BACKUP), the disposable host
 (``host``), the native arm (``run_arm``) and the helpers both files read.
-The two files run in different parity shards (cli and cli-store), split by
-test function into halves of about equal hosted Windows time.
+The two files run in different parity jobs, split by test function into
+halves of about equal hosted Windows time: updater-1 and updater-2 there, cli
+and cli-store on Linux and on the self-hosted lane.
 """
 from contextlib import contextmanager
 import hashlib
@@ -52,6 +53,8 @@ def models_overlay(s,files):
  return any(v.endswith("docker-compose.rust-daemon.yml") for v in files) or bool(
   s.get("models_overlay") and any(v.endswith("docker-compose.rust-ghcr.yml") for v in files))
 s["calls"].append(a)
+# The model provider settings each Compose call was given (fixture values).
+if a[:1]==["compose"]:s.setdefault("provider_env",[]).append({k.upper():v for k,v in os.environ.items() if k.upper().startswith(("PSEUDOLIFE_DREAM_","PSEUDOLIFE_JUDGE_"))})
 # mark: a file touched once the state is written; slow: then never return.
 code=0;out="";mark=None;slow=False
 # The stack's PostgreSQL container (the update's PostgreSQL step, issue

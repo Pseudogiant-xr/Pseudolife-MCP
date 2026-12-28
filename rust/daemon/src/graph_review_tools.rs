@@ -55,8 +55,9 @@ fn mcp_memory_graph_review<'a>(app: &'a crate::http::App, call: ToolCall<'a>) ->
         "list" => Box::pin(async move {
             let scope = a.get("scope").and_then(Value::as_str);
             let ready = app.service.ensure_init().await.map_err(internal)?;
+            let config = app.service.runtime_config();
             let _ws = ready.write.lock().await;
-            graph_review(&ready, &app.service.config.memory.deep_dream, scope).await
+            graph_review(&ready, &config.deep_dream, scope).await
         }),
         action @ ("dismiss_slot_pair" | "restore_slot") => match slots::plan(action, a) {
             Err(answer) => Box::pin(async move { Ok(answer) }),
@@ -279,7 +280,7 @@ async fn entity_fact_counts(c: &Client) -> Result<HashMap<i64, i64>, tokio_postg
 /// merge closed (`status = 'closed'` with no proposal id, `merge_queue`)
 /// is left out: this list is the merge and junk queue's, and its rows
 /// render as `entity -> into`. So is every `moved` row: it records where a
-/// proposal went, not a decision.
+/// proposal, or an edge's sources, went, not a decision.
 async fn recent_entity_decisions(c: &Client) -> anyhow::Result<Vec<Value>> {
     Ok(c.query(
         "SELECT id, proposal_id, entity_display, into_display, status, \

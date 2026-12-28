@@ -33,7 +33,7 @@ use crate::service::Service;
 use crate::storage::graph::{self, norm_name};
 
 fn fixture_dsn() -> String {
-    let dsn = std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable fixture bank DSN");
+    let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
     assert!(
         matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -84,6 +84,17 @@ async fn fixture_app() -> crate::http::App {
 
 /// One tool call through the binder and the registered body.
 async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
+    try_call(app, tool, args)
+        .await
+        .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
+}
+
+/// [`call`], with the body's error.
+async fn try_call(
+    app: &crate::http::App,
+    tool: &str,
+    args: Value,
+) -> Result<Value, crate::mcp::dispatch::ToolError> {
     let ident = CallIdentity {
         principal: "default".into(),
         writer: "fixture".into(),
@@ -104,7 +115,6 @@ async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
         },
     )
     .await
-    .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,10 +274,10 @@ async fn link_prop(
 /// the stored direction.
 async fn seed(c: &Client, tag: &str, flip: bool) -> Seed {
     let mut s = Seed::default();
-    // An exact-duplicate pair (same token set), so the deep dream folds it.
+    // One name in two spellings, so the deep dream folds it.
     let (f_name, s_name) = (
-        format!("Osprey {tag} anchor"),
-        format!("anchor {tag} osprey"),
+        format!("'Osprey {tag} anchor'"),
+        format!("osprey {tag} anchor"),
     );
     if flip {
         s.survivor = entity(c, &s_name).await;
@@ -356,7 +366,7 @@ fn fixture_judge() -> Compat {
 /// `record_proposal_terminal` does after a judge reject, signed with the
 /// row's real fingerprint.
 async fn record_auto_reject(app: &crate::http::App, c: &Client, id: i64) {
-    let (config, ex) = (&app.service.config, fixture_judge());
+    let (config, ex) = (&app.service.runtime_config(), fixture_judge());
     let ex = &ex;
     in_txn(c, |c| async move {
         let row = rj::get_row(c, rj::Queue::Link, id)
@@ -392,7 +402,13 @@ async fn record_auto_reject(app: &crate::http::App, c: &Client, id: i64) {
 /// One reconsideration pass over the link queue's automatic decisions.
 async fn refresh_link_terminals(app: &crate::http::App, c: &Client) -> Value {
     let ex = fixture_judge();
-    let review = Review::new(&app.service.config, &ex, rj::Queue::Link, Vec::new(), None);
+    let review = Review::new(
+        &app.service.runtime_config(),
+        &ex,
+        rj::Queue::Link,
+        Vec::new(),
+        None,
+    );
     rj::refresh_proposal_terminals(c, &review, 50, None)
         .await
         .unwrap()
@@ -619,8 +635,13 @@ async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
         }
         Caller::Judge => {
             let ex = fixture_judge();
-            let mut review =
-                Review::new(&app.service.config, &ex, rj::Queue::Merge, Vec::new(), None);
+            let mut review = Review::new(
+                &app.service.runtime_config(),
+                &ex,
+                rj::Queue::Merge,
+                Vec::new(),
+                None,
+            );
             review.valid.insert(s.accepted);
             let mut row = Row::new();
             row.insert("id".into(), json!(s.accepted));
@@ -634,9 +655,15 @@ async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
             assert!(ok, "the judge's accept did not apply");
         }
         Caller::Deep => {
-            let out = crate::dream::deep::deep_dream(&app.service, &ready, true, false)
-                .await
-                .unwrap();
+            let out = crate::dream::deep::deep_dream(
+                &app.service,
+                &app.service.runtime_config(),
+                &ready,
+                true,
+                false,
+            )
+            .await
+            .unwrap();
             assert!(
                 out.get("error").is_none(),
                 "deep dream apply refused: {out:?}"
@@ -1094,7 +1121,7 @@ async fn check(
         let Some(new) = new else { continue };
         let rows = rj::pending_rows(c, queue).await.unwrap();
         let ex = fixture_judge();
-        let mut review = Review::new(&app.service.config, &ex, queue, rows, None);
+        let mut review = Review::new(&app.service.runtime_config(), &ex, queue, rows, None);
         review.prepare(c, 10_000).await.unwrap();
         review.sign().await.unwrap();
         let row = review
@@ -1500,3 +1527,12 @@ async fn a_judge_merge_accept_keeps_the_folded_entitys_review_rows() {
 async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
     run(Caller::Deep, "dpx").await;
 }
+
+#[path = "judge_merge_accept_tests.rs"]
+mod accepts;
+
+#[path = "judge_merge_names_tests.rs"]
+mod names;
+
+#[path = "judge_votes_tests.rs"]
+mod votes;

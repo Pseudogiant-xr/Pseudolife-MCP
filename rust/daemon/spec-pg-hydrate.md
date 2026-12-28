@@ -37,9 +37,9 @@ W3 owns the pre-serve startup barrier, entry seating/band reconciliation and
 loading the durable inputs that Python loads before serving. W2-D owns read
 semantics; W2-E owns mutations, HLC ticking and reconnect/flush semantics.
 W3 will publish episodes, canonical-store rows and metadata together as a
-`StartupState` attached to `Ready`, only after every load succeeds. W2-D/E
-can adopt those inputs into their stores without a second independent bank
-snapshot. W3 does not change scoring or write semantics. Those sessions are
+`StartupState` attached to `Ready`, only after every load succeeds. (The
+stores load their own rows instead, and `StartupState` keeps only the rows'
+newest clock stamps: `spec-startup-state.md`.) W3 does not change scoring or write semantics. Those sessions are
 paused; the delegate will relay this seam when they resume.
 
 The schema/migration PR advances PG-HYDRATE; the row remains deferred until

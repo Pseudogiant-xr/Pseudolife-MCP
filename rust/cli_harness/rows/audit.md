@@ -253,51 +253,36 @@ path to reproduce the frozen diagnostic under the active long-path policy.
 Each bank-backed reference requires an unchanged bank.
 
 The reference includes the full post-run directory and its POSIX modes.
-Under umask `022` the frozen exporter creates mode `0644` files, including
-the empty files left by agent lookup refusals. The native exporter publishes
-mode `0600` archives and removes its staging file on refusal. The file
-references retain these known differences in the live comparison. The
+A finished export must have mode `0600`: the guide promises an owner-only
+archive (docs/guide/configuration.md). The frozen exporter wrote `0644` under
+umask `022` and left an empty file after an agent lookup refusal, where the
+native one removes its staging file. The references of the refusals still
+show that known difference; their goldens pin the native result. The
 existing-destination case preserves the seed file, the Linux output-loop
 case preserves its symlink, and path refusals leave no new entries. The
 Windows snapshots compare bytes and directory entries because the harness's
 mode observation is POSIX-only.
 
-Automatic CI skips live mode, so the 80 Linux and 85 Windows file references,
-14 bank-verify references, 34 original stdout export references, 11 further
-export references on Linux and 12 on Windows, 12 redaction refusal references
-and 3 direct removal references, plus the 11 newer redaction references,
-the `no-bank` reference and the closed-stdout verify capture, run only in
-local or manual-stress live runs.
-Offline tests pin the file hashes and case
-registration and check exit status, stdout and stderr for the three
-entries shared with the goldens on both platforms.
+The Linux w1c-connect parity shard runs 212 of the row's cases on the real
+client (`rust/cli_harness/test_kept_cases.py`):
 
-The 41-case automatic CI roster in `rust/ci/audit_golden_cases.json` replays
-committed goldens and compares the full observation, including files, modes
-and database state where applicable. It covers 9 of the converted export
-cases (45 on Linux, 46 on Windows), 7 of the 14 converted bank-verify cases
-and the redaction refusal `redact-nolog`. It also holds `no-bank` and
-`defer-bank-verify-stdout-closed`, whose goldens pin the native results that
-their frozen references knowingly differ from. The export
-roster includes `export-agent-unknown-out`, `export-out-exists`,
-`export-stdout-closed` and `export-agent-ambiguous-out`. Of the 26
-redaction references, only `redact-nolog` is in that roster. These 25 have
-no automatic CI output comparison: the refusals `redact-already`,
-`redact-busy`, `redact-invalid-id`, `redact-legacy-refused`,
-`redact-prev46`, `redact-reason-blank`, `redact-reason-control`,
-`redact-reason-long`, `redact-reason-secret`, `redact-unknown`,
-`redact-unknown-prefix`, `redact-abbreviated`, `redact-ambiguous-prefix` and
-`redact-payload-domain`; the direct removals `redact-removed`,
-`redact-prefix` and `redact-future-expiry`; and the projected redactions
-`redact-fanout-siblings`, `redact-gone`, `redact-kept-v45`,
-`redact-nonfinite-fanout`, `redact-stdout-closed`, `redact-surrogate-send`,
-`redact-twin-prefix` and `redact-vacuum-warning`. Offline tests pin the
-exit status and both complete streams of two synthetic refusal shapes
-(`invalid_reason`, `busy`), of `redact-abbreviated`,
-`redact-ambiguous-prefix` and `redact-payload-domain`, and of seven
-projected shapes (a synthetic direct removal, then `redact-kept-v45`,
-`redact-fanout-siblings`, `redact-gone`, `redact-vacuum-warning`,
-`redact-stdout-closed` and `redact-twin-prefix`).
+- 171 against the references described here, never against a recording of the
+  client. A redaction is judged by every table of the bank, not by its answer
+  alone. The table in that file names what each answer was checked against,
+  and marks the answers stored from the Python client.
+- The 41 of `rust/ci/audit_golden_cases.json`, which replay their committed
+  goldens. `no-bank` and `defer-bank-verify-stdout-closed` pin the native
+  results that their frozen references knowingly differ from.
+
+One more test there analyzes the bank first and then looks for the redacted
+body, its salt and its fingerprint in every table and in the planner's
+statistics, which the bank dump leaves out.
+
+No job runs the row's ten other cases, which that file names. Offline tests pin the file hashes and case
+registration, and the exit status and both complete streams of two synthetic
+refusal shapes (`invalid_reason`, `busy`), of `redact-abbreviated`,
+`redact-ambiguous-prefix` and `redact-payload-domain`, and of seven projected
+shapes.
 No case of the live row starts the frozen CLI any more.
 `no-bank` expects the frozen `daemon_exec.no_bank_message("board-audit")`
 diagnostic, and `defer-bank-verify-stdout-closed` the frozen capture above;
@@ -382,6 +367,6 @@ python rust/cli_harness --row audit --candidate "$CARGO_TARGET_DIR/debug/pseudol
 The CI golden roster now selects `stats-invalid-window` and `no-bank` for the
 formerly deferred paths. New deterministic transport cases are golden-eligible;
 clock-qualified reports remain live-only. Windows stress selection: none since
-the freeze. No parity shard replays this row (`parity_scope.UNREPLAYED_ROWS`), so
+the freeze. No parity shard replays the whole row (`parity_scope.UNREPLAYED_ROWS`), so
 `golden-row:audit` is refused; its Rust tests, which cover subprocess/file
 handling and local CRT time conversion, take `cargo:` selections.

@@ -84,7 +84,7 @@ pub fn alphanumeric(value: char) -> bool {
     index > 0 && point <= ranges[index - 1].1
 }
 pub fn whitespace(value: char) -> bool {
-    matches!(value as u32, 0x09..=0x0d | 0x1c..=0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028..=0x2029 | 0x202f | 0x205f | 0x3000)
+    crate::pytext::py_space(value)
 }
 pub fn reason(value: &str) -> String {
     let compact = value

@@ -43,32 +43,31 @@ The W2-F coordination board's live, golden and mutant modes are documented in
 [`harness/board/README.md`](harness/board/README.md).
 
 ```bash
-python rust/daemon/harness/run.py live --rust-bin <path to pseudolife-daemon> --out results.json
+python rust/daemon/harness/run.py golden --rust-bin <path to pseudolife-daemon> --only security-open security-closed --out results.json
 ```
 
 It creates `pl_cf_w1a_*` databases on the bench PostgreSQL through the test
-login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts
-both daemons on disposable homes per scenario, compares every response by
-value and both banks' state afterwards, and exits non-zero on any
-difference. `run.py mutants` takes a `--features mutants` build and requires
-each deliberate break to turn the harness red against a clean control.
-`run.py live --record` writes the oracle's normalized answers and bank state
-to `harness/goldens/` (no raw bodies or machine paths; vectors, large bodies
-and catalogs as digests); `run.py golden` checks the Rust daemon against them
-without a Python daemon. Golden mode replays every scenario's responses
-except the five timing scenarios (`lease-held`, `reaper`, `null-embedding`,
-`unconstrained-dims`, `db-lost`), which ask both daemons the same question at
-the same moment and are live-only. It checks bank state only where the bank
-starts empty, since a seeded template carries run-specific values.
+login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts the
+daemon on a disposable home per scenario, compares every response with the
+recording in `harness/goldens/` and exits non-zero on any difference. `--only`
+names the scenarios; the docstring of `run.py` says what is compared and which
+modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
+scenarios no CI job runs. Their recordings may be out of date.
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py
 golden` were retired in December 2026 (#1378); the recordings remain in Git
 history at `af79e5131`, and comments in the Rust tests that name a recording
 as the source of their expected values refer to those files.
-`gen_schema_sql.py --check` validates the native schema inputs. The route
-table and the embedded check-in texts were recorded from the Python source by
-`record_routes.py`, which left with the Python oracle.
+`gen_schema_sql.py --check` validates the native schema inputs.
+
+Nothing the daemon ships lives in `harness/`. The files it embeds are product
+source beside the code that uses them: the route table
+(`src/routes/routes.json`), the Console knob table
+(`src/config_io/config-knobs.json`) and the session-start texts
+(`src/session_hook/`). CI fails when a shipped program is compiled from a file
+in this folder or another that holds test or evaluation data
+(`ops/codeql_depinfo.py`).
 
 Dream cursor snapshots use `python rust/daemon/harness/dream_cursors.py golden
 --rust-bin <dream-contract> --record-candidate [--write] [--only <scenario>]`.
@@ -227,9 +226,10 @@ attention-mask, token-type and position inputs.
 Run `cargo test -p pseudolife-daemon --bin pseudolife-daemon
 config_io::tests::record_config_knobs -- --exact` from `rust/` to compare
 native defaults, coercion and YAML reads and writes with the Console knob
-golden. Review the diff first. For a deliberate update, run the same test
-with `PL_CONFIG_KNOBS_WRITE=1` in its environment outside CI and Nextest, then review the golden
-diff and update the fixture hash in `harness/test_config_knobs_golden.py`.
+table, `src/config_io/config-knobs.json`. Review the diff first. For a
+deliberate update, run the same test with `PL_CONFIG_KNOBS_WRITE=1` in its
+environment outside CI and Nextest, then review the table's diff and update
+its hash in `harness/test_config_knobs_golden.py`.
 `harness/gen_config_knobs.py --rust-test-bin <test executable>` runs the
 comparison with a prebuilt test binary.
 
@@ -239,12 +239,12 @@ The resident startup seam reuses the same storage test executable:
 python rust/daemon/harness/startup_ci.py --out startup-parity.json
 ```
 
-It compares complete entry, episode, canonical-store and identity snapshots
-with whole database state after hydration/restart. The separate clock cell
+It compares complete entry, episode and identity snapshots, the canonical
+rows as startup reads them, and whole database state after hydration/restart. The separate clock cell
 uses the existing tiny CPU ONNX fixture to drive the actual native service:
 loaded stores survive a malformed late clock, the next init retries only the
 clock, and healthy calls skip reseeding. Required loader failures still
-abandon all stores. Eight source mutants cover these boundaries, including
+abandon all stores. Nine source mutants cover these boundaries, including
 an abandoned writer transaction before seating. No real model is downloaded.
 The fixture requires the pinned ONNX packages used by the embedding CI row.
 CI reuses the schema step's selected executable with `--no-build`.

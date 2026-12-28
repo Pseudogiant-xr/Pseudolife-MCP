@@ -37,10 +37,11 @@ def require_python_defaults(contents, graph):
     # This is one cutover prerequisite, not authorization to switch defaults.
     for path, text in contents.items():
         if path == ".github/workflows/release.yml" and graph == verified_graph() and text:
-            # Only the opt-in job may refer to the admitted Rust image.
+            # Only the jobs that build and publish it may refer to the
+            # admitted Rust image.
             # Keep this clean-runner guard stdlib-only; parsed job conditions
             # are checked under suite dependencies in test_rust_release_image.py.
-            text = re.sub(r"(?ms)^  rust-image:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", "", text)
+            text = re.sub(r"(?ms)^  rust-image(?:-build)?:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", "", text)
         assert not any(symbol in text for symbol in
                        ("Dockerfile.daemon-rust", "docker-compose.rust.yml", "w3j-daemon-rust",
                         "pseudolife-daemon-rust")), path
@@ -107,8 +108,9 @@ class ContainerTests(unittest.TestCase):
         for path, replacement in (
             ("ops/docker-compose.yml", re.sub(r"(?m)^    image: pseudolife-daemon:.*$",
                 "    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.0", contents["ops/docker-compose.yml"])),
-            # The Rust Dockerfile in a job other than rust-image (the images
-            # job, which builds only the pg image since 0.26.0).
+            # The Rust Dockerfile in a job other than rust-image-build and
+            # rust-image (the images job, which builds only the pg image
+            # since 0.26.0).
             (".github/workflows/release.yml", contents[".github/workflows/release.yml"].replace(
                 "file: ops/Dockerfile.pg\n", "file: ops/Dockerfile.daemon-rust\n")),
         ):
@@ -124,7 +126,7 @@ class ContainerTests(unittest.TestCase):
                      "evals/prompts/assistant_facts_provenance.txt",
                      "evals/prompts/sonnet_extractor_v5.md",
                      "rust/shim/src/main.rs", "rust/shim/Cargo.toml",
-                     "rust/shared/native_provision.rs",
+                     "rust/shared/native_provision.rs", "rust/shared/src/lib.rs", "rust/shared/Cargo.toml",
                      "ops/Dockerfile.daemon-rust", "ops/docker-compose.rust.yml",
                      "ops/provision-daemon-models.sh",
                      ".github/workflows/rust.yml", "plugin/hooks/session-start.sh",
@@ -197,8 +199,32 @@ class ContainerTests(unittest.TestCase):
     def test_image_ships_the_console_and_selects_its_asset_directory(self):
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         self.assertIn("COPY frontend/dist /app/static", dockerfile.splitlines())
+        self.assertIn("COPY --from=checkout-files /app /app", dockerfile.splitlines())
         self.assertIn("PSEUDOLIFE_DAEMON_STATIC_DIR=/app/static", dockerfile)
         self.assertTrue((ROOT / "frontend/dist/index.html").is_file())
+
+    def test_what_the_daemon_reads_from_the_checkout_gets_the_images_own_modes(self):
+        # COPY keeps the build context's modes, so a checkout made under umask
+        # 077 gave the daemon's account a Console and hooks it cannot read
+        # (#2548). Everything the final stage takes from the context passes a
+        # stage that sets the modes, or sets them itself.
+        dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
+        final = re.split(r"(?m)^FROM ", dockerfile)[-1]
+        for copy in re.findall(r"(?m)^COPY .+$", final):
+            self.assertRegex(copy, r"^COPY --(from=[a-z-]+|chmod=[0-7]{3}) ")
+        stage = dockerfile.split("AS checkout-files\n", 1)[1].split("\nFROM ", 1)[0]
+        steps = [line for line in stage.splitlines() if line and not line.startswith("#")]
+        self.assertTrue(all(step.startswith("COPY ") for step in steps[:-1]), steps)
+        self.assertEqual(steps[-1], "RUN chmod -R u=rwX,go=rX /app")
+        # The image job proves it: it builds from a context only its owner can
+        # read, then reads the Console through the running daemon.
+        job = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8").split(
+            "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
+        strict = job.index("chmod -R go= frontend/dist plugin/hooks rust/daemon/src/storage/schema_meta.rs")
+        self.assertLess(strict, job.index("docker build "))
+        self.assertLess(job.index("docker build "), job.index(
+            """--user 10001:10001 --entrypoint sh w3j-daemon-rust:prep -c 'test -s /app/static/index.html """
+            """&& unreadable=$(find /app ! -readable) && test -z "$unreadable"'"""))
 
     def test_image_probe_rejects_changed_console_bytes(self):
         import io

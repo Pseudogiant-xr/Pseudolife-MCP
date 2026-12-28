@@ -464,7 +464,7 @@ SH, PS, GUIDE = "ops/install-native.sh", "ops/install-native.ps1", "docs/guide/d
 CONSOLE = "frontend/src/lib/dreamer.ts"
 NATIVE_SHIM = "rust/shim/src/extractor_shim/config.rs"
 DAEMON_RETIRED = "rust/daemon/src/dream/served.rs"
-KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
+KNOBS = "rust/daemon/src/config_io/config-knobs.json"
 
 
 def _autostart(key: str, label: str) -> dict[str, tuple[Block, ...]]:

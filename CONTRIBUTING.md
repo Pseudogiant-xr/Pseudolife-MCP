@@ -29,7 +29,8 @@ That is the test tooling CI installs; nothing installs from the checkout
 itself, since the Python package it once built is deleted.
 
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
-(`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
+(`docker volume create pseudolife-mcp-bank` once, then
+`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
 finds it at `127.0.0.1:5433` on its own. It logs in with the first of:
 
 1. `PSEUDOLIFE_TEST_PG_PASSWORD` (as `PSEUDOLIFE_TEST_PG_USER`, else the
@@ -110,7 +111,19 @@ The documented invocation:
 python -m pytest -q -n 2 --dist loadfile
 ```
 
-The suite loads no embedding model and needs only the test tooling.
+The suite loads no embedding model. It needs the test tooling, and for the
+installer tests that run the native client a debug build of it, named by its
+absolute path (with `.exe` on Windows) in `PSEUDOLIFE_NATIVE_TEST_BINARY`:
+
+```bash
+(cd rust && cargo build --locked -p pseudolife-stdio)
+export PSEUDOLIFE_NATIVE_TEST_BINARY="$PWD/rust/target/debug/pseudolife-stdio"
+export PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1
+```
+
+Some of those tests read only the first variable, and without it they skip or
+use a stand-in even after the build. With the second they fail instead when it
+names no file.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse
@@ -135,9 +148,10 @@ daemon processes.
 Finish review fixes and targeted validation before queueing a required full
 run. Keep the suite lock, one local slot, CPU-only execution, PostgreSQL
 preflight and fingerprint guard, and avoid overlapping saturating work.
-Follow [the project validation rules](CLAUDE.md#running-tests) for docs-only
-and test-only changes, merges from master, review fixes after a passing full
-run, and integration batches.
+Follow [the project validation rules](CLAUDE.md#running-tests) and
+[their detail](docs/dev/testing.md) for docs-only changes, merges from master
+and review fixes after a passing full run, and
+[merge batches](docs/dev/merge-batches.md) for integration batches.
 
 `tests/conftest.py` enforces the lock for full runs (all of `tests/`, half
 or more of its files, or a `-k`/`-m` that only excludes): it takes
@@ -232,16 +246,16 @@ applies. Run the doc guards instead (`tests/test_release_ux.py`,
 `tests/test_llms_txt.py`, `tests/test_atlas_currency.py`,
 `tests/test_eval_evidence.py`, `tests/test_i18n_readme.py`), plus every
 test file that names a file you touched (`git grep -l <file basename>
-tests/`). CI's full lanes still have to pass before merge.
+tests/`). CI's fast lanes and `guards` still have to pass before merge.
 
 ## If you run a live bank
 
 Some contributors dogfood the server while hacking on it. Two standing rules
 from hard experience:
 
-- **Never `docker compose down -v`, `docker volume rm`, or
-  `docker system prune --volumes`** — the bank lives in external volumes and
-  these delete it.
+- **Never `docker compose down -v`, `docker volume rm`, `docker volume prune`
+  or `docker system prune --volumes`** — the bank is a Docker volume. It is
+  declared external, so the first skips it, but do not rely on that.
 - **Back up before risky changes**: `ops/backup.ps1` (Windows) or
   `ops/backup.sh` (Linux/macOS). Deploy daemon changes with
   `ops/update.ps1` / `ops/update.sh`, which backs up first and tags a

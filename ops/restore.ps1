@@ -11,8 +11,8 @@
 #                                            #   restore, start daemon, health.
 #   ops\restore.ps1 -Apply -StateArchive <pseudolife_state-*.tgz>
 #                                            # ALSO replace the daemon state
-#                                            # volume (cortex/graph snapshots,
-#                                            # pre-v57 documents) from a
+#                                            # volume (config.yaml, graph
+#                                            # snapshots, pre-v57 files) from a
 #                                            # backup.ps1 state tar. Opt-in:
 #                                            # a DB-only restore must not
 #                                            # clobber current state.
@@ -73,21 +73,39 @@ if (-not $BackupFile) {
                "pass -BackupFile <path> to restore one anyway")
     }
 }
-if (-not (Test-Path $BackupFile) -or (Get-Item $BackupFile).Length -eq 0) {
+if (-not (Test-Path -LiteralPath $BackupFile) -or (Get-Item -LiteralPath $BackupFile).Length -eq 0) {
     throw "backup artifact missing or empty: $BackupFile"
 }
-Write-Host "==> Backup: $BackupFile ($([math]::Round((Get-Item $BackupFile).Length/1KB)) KB)"
+Write-Host "==> Backup: $BackupFile ($([math]::Round((Get-Item -LiteralPath $BackupFile).Length/1KB)) KB)"
 
 if ($StateArchive) {
-    if (-not (Test-Path $StateArchive) -or (Get-Item $StateArchive).Length -eq 0) {
+    if (-not (Test-Path -LiteralPath $StateArchive) -or (Get-Item -LiteralPath $StateArchive).Length -eq 0) {
         throw "state archive missing or empty: $StateArchive"
     }
-    Write-Host "==> State archive: $StateArchive ($([math]::Round((Get-Item $StateArchive).Length/1KB)) KB)"
+    Write-Host "==> State archive: $StateArchive ($([math]::Round((Get-Item -LiteralPath $StateArchive).Length/1KB)) KB)"
+    # Read it to its end the way a real restore unpacks it, before anything
+    # changes: by then /data has been emptied. tar accepts an archive cut
+    # between two files, and an empty one, so its listing must also name a
+    # file and close with the end marker (GNU tar's -R prints it). The path
+    # goes in as $1, never as part of the command, so any file name works.
+    # `set -f; IFS=` stands in for quotes around $1: PowerShell before 7.3
+    # drops double quotes inside a native command's argument.
+    $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
+    if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
+    $dir = (Get-Item -LiteralPath $StateArchive).DirectoryName
+    $name = Split-Path $StateArchive -Leaf
+    docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img `
+        -c 'set -f; IFS=; tar tzf $1 > /dev/null && tar tzRf $1 | awk ''END { exit !(NR > 1 && /Block of NULs/) }''' `
+        _ "/pl_backup/$name"
+    if ($LASTEXITCODE -ne 0) {
+        throw "cannot read the state archive $StateArchive to its end in the daemon's image: it is damaged, or the container may not read it. Pass an intact archive, or leave out -StateArchive to restore the database alone. Nothing was changed."
+    }
+    Write-Host "==> State archive OK: complete and readable."
 } else {
     $newestState = Get-ChildItem (Join-Path $repo "data\backups") -Filter "pseudolife_state-*.tgz" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($newestState) {
-        Write-Host "==> Note: state archives exist (newest: $($newestState.Name)); pass -StateArchive to restore the cortex/graph snapshots (and pre-v57 documents) too."
+        Write-Host "==> Note: state archives exist (newest: $($newestState.Name)); pass -StateArchive to restore the daemon's config.yaml and graph snapshots (and any files from before schema v57) too."
     }
 }
 
@@ -100,7 +118,7 @@ $stage = "/tmp/pl_restore-$stamp"
 $tmp = "$stage/bank.sql.gz"
 docker exec $Container mkdir -m 700 $stage
 if ($LASTEXITCODE -ne 0) { throw "could not stage the backup in $Container; check that it is running and has free space in /tmp. Nothing was restored." }
-docker cp $BackupFile "${Container}:$tmp"
+docker cp "$BackupFile" "${Container}:$tmp"
 if ($LASTEXITCODE -ne 0) { docker exec $Container rm -rf -- $stage *> $null; throw "docker cp into $Container failed. Nothing was restored." }
 docker exec $Container test -r $tmp
 if ($LASTEXITCODE -ne 0) {
@@ -189,18 +207,6 @@ try {
                    " - investigate before trusting this backup. (Rehearsing a deliberately OLD artifact? A table that more than doubled since the dump trips the 'more than half' check legitimately.)")
         }
 
-        if ($StateArchive) {
-            # Integrity-check the state tar (listing decompresses everything).
-            Write-Host "==> Rehearsing state archive (list-only, nothing written)..."
-            $stateTmp = "/tmp/pl_state_rehearse.tgz"
-            docker cp $StateArchive "${DaemonContainer}:$stateTmp"
-            if ($LASTEXITCODE -ne 0) { throw "docker cp into $DaemonContainer failed - is the daemon container present?" }
-            $n = docker exec $DaemonContainer sh -c "tar tzf $stateTmp | wc -l"
-            $tarOk = $LASTEXITCODE -eq 0
-            docker exec $DaemonContainer rm -f $stateTmp
-            if (-not $tarOk) { throw "state archive is unreadable - investigate before trusting it" }
-            Write-Host "==> State archive OK ($($n.Trim()) entries)."
-        }
         Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
     }
     else {
@@ -208,7 +214,7 @@ try {
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
         Write-Host "==> Safety-dumping the current bank first..."
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
-            -DaemonContainer $DaemonContainer
+            -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
         docker stop $DaemonContainer | Out-Null
@@ -249,13 +255,9 @@ try {
             # --volumes-from, so no volume-name resolution or image pull is
             # needed. The safety backup above already tarred the current state.
             Write-Host "==> Restoring the state volume from $StateArchive..."
-            $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
-            if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer; state volume NOT restored, daemon left stopped" }
-            $dir = (Get-Item $StateArchive).DirectoryName
-            $name = Split-Path $StateArchive -Leaf
             docker run --rm --entrypoint sh --volumes-from $DaemonContainer `
                 -v "${dir}:/pl_backup:ro" $img `
-                -c "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data"
+                -c 'set -f; IFS=; find /data -mindepth 1 -delete && tar xzf $1 -C /data' _ "/pl_backup/$name"
             if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data\backups." }
         }
 

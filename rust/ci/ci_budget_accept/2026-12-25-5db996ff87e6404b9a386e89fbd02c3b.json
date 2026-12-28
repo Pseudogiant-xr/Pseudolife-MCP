@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "202008939d15a6a0",
+  "fingerprint": "5a2e9bce53282408",
+  "reason": "One command leaves the inventory step: producer_census.py --ci-check, which took 4.5 s on Linux and 5.5 s on Windows in the batch run 51328272734 of 23 December 2026. No other step, setup or condition changes, so the measured minutes stay an upper bound."
+}

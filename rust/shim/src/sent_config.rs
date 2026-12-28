@@ -1,4 +1,4 @@
-//! The audited configuration fields of the native sent boundary.
+//! The daemon configuration fields that `coordination-recovery` reads.
 use regex_lite::Regex;
 use std::sync::LazyLock;
 use yaml_rust2::{
@@ -234,9 +234,7 @@ pub fn parse(text: &str) -> Result<SentConfig, String> {
                 .collect::<Result<Vec<_>, _>>()?;
             config.allowed.clear();
             for name in names {
-                let name = name
-                    .trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-                    .to_lowercase();
+                let name = crate::pytext::py_strip(&name).to_lowercase();
                 if name.is_empty() {
                     return Err(refusal(
                         "coordination.allowed_principals member must be nonblank",

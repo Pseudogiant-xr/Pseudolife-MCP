@@ -17,6 +17,7 @@ run.
 | Claude Code | stdio shim / HTTP | SessionStart hook or plugin | UserPromptSubmit hook | `~/.claude/CLAUDE.md` |
 | Claude Desktop | stdio shim (entry written to `claude_desktop_config.json`) | — | — | — (server `instructions` only) |
 | OpenAI Codex | stdio shim / HTTP | SessionStart hook (trust required\*) | UserPromptSubmit hook | `~/.codex/AGENTS.md` |
+| Google Antigravity | stdio shim (entry written to `~/.gemini/config/mcp_config.json`) | — | — | — (server `instructions` only) |
 | Gemini CLI | stdio shim / HTTP | — | — | `~/.gemini/GEMINI.md` |
 | Other MCP agent | stdio / HTTP (pasted config) | — | — | `AGENTS.md` (your path) |
 
@@ -45,13 +46,12 @@ they do not enforce semantic compliance with every memory instruction:
    automatic.
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
-   file. For hook-less providers this supplies the full policy, without a
-   live briefing, so the installer recommends the append — but never writes a
-   standing file without consent: an interactive prompt, or an explicit
-   `--instructions append` / `--agents-file`. Codex's automatic-memory
-   approval also covers this fallback if hook verification fails. Unattended
-   Codex setup requires explicit `--codex-hook-trust yes` for that combined
-   approval; `--instructions skip` always prevents a standing-file edit.
+   file. For Gemini CLI and generic agents this supplies the full policy,
+   without a live briefing, so the installer appends it, and does not always
+   ask first. Codex's automatic-memory approval also covers this fallback if
+   hook verification fails. Unattended Codex setup requires explicit
+   `--codex-hook-trust yes` for that combined approval;
+   `--instructions skip` always prevents a standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -149,8 +149,8 @@ Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer
 offers to remove them once the plugin is installed and enabled for all
 projects (`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` does
-it unattended), and `ops/install-hook.* --remove-legacy` does the same by
-hand. Only the exact entries the installers wrote are removed, after a
+it unattended), and `ops/install-hook.sh --remove-legacy`
+(Windows: `ops\install-hook.ps1 -RemoveLegacy`) does the same by hand. Only the exact entries the installers wrote are removed, after a
 backup; an edited copy of one is listed for review and kept.
 
 With the coordination adapter enabled, the plugin's coordination
@@ -166,10 +166,10 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 ## Claude Desktop
 
-`--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
-does the merge as `pseudolife-mcp installer claude-desktop`, which the
-installers run. It also runs by hand with `--command <absolute shim path>`
+`claude-desktop` in the installer's `--client` list writes the stdio-shim
+entry into `claude_desktop_config.json` — Desktop has no `mcp add`. The
+native client does the merge as `pseudolife-mcp installer claude-desktop`,
+which the installers run. It also runs by hand with `--command <absolute shim path>`
 (`--dry-run` prints the resolved path and entry). What Desktop does
 differently, and what the entry carries because of it:
 
@@ -282,12 +282,13 @@ trust checks.
 For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
-with that flag. Add `--client` only to add Codex, naming every client you
-use.
+with that flag. For a bank on this computer, add `--client` only to add Codex,
+naming every app you use. For a bank on another computer, name `codex` alone,
+[with its own token file](remote-bank.md#with-the-installer-client-only-path).
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
-the three lifecycle scripts and writes manual definitions to the Codex home
+the hook scripts for the three lifecycle events and writes manual definitions to the Codex home
 (`~/.codex/hooks.json` by default). Known old manual definitions are handled
 to avoid duplicate PseudoLife events; unrelated hooks are preserved. An
 incomplete or unrecognized plugin bundle requires review rather than
@@ -543,9 +544,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer with
-`--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
-then retry the Codex task.
+fails, setup says so and suggests a rerun, which does not add them. Run
+`pseudolife-mcp installer codex-runtime-defaults` instead, and retry the Codex
+task.
 
 | Setting | Installer flag |
 |---|---|
@@ -565,10 +566,18 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
+These commands set up a new installation with Codex alone. On an existing one,
+rerun the installer as you installed it and add the flags that follow
+`--client codex` here:
+
+- **Bank on this computer:** name every app you use in `--client`, because the
+  list replaces the saved one. `--instructions append` then applies to each
+  listed app that has a standing file.
+- **Bank on another computer (client-only install):** name `codex` alone, [with
+  its own token file](remote-bank.md#with-the-installer-client-only-path).
+
 ```bash
-# Full unattended setup with automatic memory approved (on an existing
-# installation, rerun the installer as you installed it, adding
-# --codex-hook-trust yes):
+# Full unattended setup with automatic memory approved:
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
 # Standing instructions only:
 ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
@@ -700,7 +709,12 @@ upgrade the client or configure that entry manually before using the shim.
      registration (`~/.claude.json`, or under `CLAUDE_CONFIG_DIR`), else
      from the Codex one (`config.toml` under `CODEX_HOME`, default
      `~/.codex`). `credential_source` names which, and a daemon that
-     requires a token with none found reports `BearerMissing`.
+     requires a token with none found reports `BearerMissing`. A
+     registration's token is for the address in that registration. If the
+     shell names another one in `PSEUDOLIFE_MCP_DAEMON_URL`, the token is
+     not used, and `saved_login` says whose it is and names both
+     addresses. A Codex registration without an address is for
+     `http://127.0.0.1:8765`, where Codex connects then.
    - **Board.** Its `board` line says whether the agent board is on for
      that environment's token, or the daemon's reason it is off.
    - **Coordination.** Its `coordination` snapshot separates daemon
@@ -895,19 +909,20 @@ approval on first use. Verified live 2026-08-31: tools discovered, search
 and fact writes round-tripped, writes attributed as writer `antigravity`.
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
-(every provider): it makes the shim wait for the compose container instead
-of spawning a host fallback that can shadow the real bank after a reboot.
+(every provider): it makes the shim wait for the compose container, and
+keeps it from starting a daemon of its own even where
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one.
 
-Gemini CLI has no hook system that can inject session context, so the
-standing file supplies the policy: the installer offers to append the block
-to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
-it also reads `AGENTS.md` where that has been configured as the context
-file name).
+The installer sets up no hooks for Gemini CLI, so the standing file supplies
+the policy: the installer appends the block to `~/.gemini/GEMINI.md`
+(Gemini's default context file on a stock install; it also reads `AGENTS.md`
+where that has been configured as the context file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two `mcpServers` shapes, plus the usual config
-homes per tool:
+With `generic` in its `--client` list, the installer prints two `mcpServers`
+shapes, plus the usual config homes per tool. For a bank on this computer, name
+your other apps in that list too, because it replaces the saved one.
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the
@@ -942,11 +957,10 @@ the token itself. A local install that wires only `--client generic` writes
 no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
-hook layer to wire, so pair the config with a standing `AGENTS.md` block
-(the installer offers a consent-gated append to a path you choose, or
-`--agents-file <path>` non-interactively). Writes arrive as the neutral
-`mcp-client` writer unless you set `PSEUDOLIFE_WRITER_ID` in the server's
-`env`.
+hook layer to wire, so the installer appends the standing block to
+`~/AGENTS.md`, or to the file you name (`--agents-file <path>`). Writes
+arrive as the neutral `mcp-client` writer unless you set
+`PSEUDOLIFE_WRITER_ID` in the server's `env`.
 
 ## The AGENTS.md standard
 
@@ -966,9 +980,9 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
-shared bank can tell which agent wrote what, and toolset tiers can be keyed
-per client. HTTP registrations cannot carry env; there the daemon-side
+`gemini` / `antigravity`), which the shim forwards as the `X-PL-Writer`
+header — so a shared bank can tell which agent wrote what, and toolset tiers
+can be keyed per client. HTTP registrations cannot carry env; there the daemon-side
 default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
 neutral `mcp-client` for multi-provider and generic installs). Details:
 [session identity](configuration.md#session-identity) and

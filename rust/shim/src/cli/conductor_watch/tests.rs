@@ -433,6 +433,66 @@ fn owner_refusals_name_the_flag() {
     );
 }
 
+/// Codex sets `CODEX_THREAD_ID` for the commands it runs; a session of one
+/// host started inside the other's leaves both hosts' ids.
+#[test]
+fn a_codex_session_is_told_to_name_the_owner_and_where_to_read_it() {
+    let claude = [("CLAUDE_CODE_SESSION_ID", "conductor-watch-no-such-session")];
+    let tail = "; that session's address is the agent_id its memory_agents(action=\"update\") returns; \
+                pass --owner <32-hex board agent id of the session to wake>\n";
+
+    for marker in ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] {
+        let codex = [(marker, "fixture-thread")];
+        let out = decide_with(&["--detach"], &codex).unwrap();
+        assert_eq!(
+            out.stderr,
+            format!("conductor-watch: a Codex session's board address is not looked up here{tail}"),
+            "{marker}"
+        );
+        assert_eq!(out.code, 2);
+
+        let both: Vec<_> = claude.iter().chain(&codex).copied().collect();
+        let out = decide_with(&[], &both).unwrap();
+        assert_eq!(
+            out.stderr,
+            format!(
+                "conductor-watch: this shell carries a Claude Code session id and a Codex one, \
+                 so which session to wake is unknown{tail}"
+            ),
+            "{marker}"
+        );
+        assert_eq!(out.code, 2);
+
+        // --owner always wins.
+        for vars in [codex.to_vec(), both] {
+            let out = decide_with(&["--owner", OTHER], &vars).unwrap();
+            assert_eq!(out.start.expect("starts").owner, OTHER, "{marker}");
+        }
+    }
+
+    // The near misses: a Claude Code session is still looked up by its own
+    // address file (absent here; the harness row reads a real one), an empty
+    // Codex variable is no Codex session, and outside both hosts the answer
+    // is as it was.
+    let empty = [("CODEX_THREAD_ID", " "), ("CODEX_SESSION_ID", "")];
+    for vars in [
+        claude.to_vec(),
+        claude.iter().chain(&empty).copied().collect(),
+    ] {
+        let out = decide_with(&[], &vars).unwrap();
+        assert!(
+            out.stderr
+                .starts_with("conductor-watch: no board address file at "),
+            "{}",
+            out.stderr
+        );
+    }
+    assert_eq!(
+        decide_with(&[], &empty).unwrap().stderr,
+        decided(&[]).stderr
+    );
+}
+
 #[test]
 fn stop_without_a_way_to_find_the_watcher_exits_2() {
     let out = decided(&["--stop", "--owner", "zz"]);
@@ -441,6 +501,45 @@ fn stop_without_a_way_to_find_the_watcher_exits_2() {
         "conductor-watch: no session to find the watcher by; pass --owner <id> or --state <path>\n"
     );
     assert_eq!(out.code, 2);
+}
+
+#[test]
+fn stop_in_a_shell_of_two_sessions_asks_whose_watcher_it_is() {
+    // Its owner's watcher can run on a state file this shell does not know,
+    // so "no watcher" would leave it running unseen.
+    let claude = ("CLAUDE_CODE_SESSION_ID", "conductor-watch-no-such-session");
+    for marker in ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] {
+        let out = decide_with(&["--stop"], &[claude, (marker, "fixture-thread")]).unwrap();
+        assert!(
+            out.stderr
+                .starts_with("conductor-watch: no watcher running for ")
+                && out.stderr.ends_with(
+                    ", and this shell carries a Claude Code session id and a Codex one, \
+                     so whose watcher to stop is unknown; pass --owner <id> or --state <path>\n"
+                ),
+            "{marker}: {}",
+            out.stderr
+        );
+        assert_eq!((out.code, out.stop_file), (2, None), "{marker}");
+    }
+    // The near misses: one session's shell, and a watcher named by the user.
+    let scratch = Scratch::new();
+    let state = scratch.state();
+    for (argv, vars) in [
+        (vec!["--stop"], vec![claude]),
+        (
+            vec!["--stop", "--state", &state],
+            vec![claude, ("CODEX_THREAD_ID", "fixture-thread")],
+        ),
+        (
+            vec!["--stop", "--owner", OTHER],
+            vec![claude, ("CODEX_THREAD_ID", "fixture-thread")],
+        ),
+    ] {
+        let out = decide_with(&argv, &vars).unwrap();
+        assert!(out.stdout.ends_with("; nothing changed\n"), "{argv:?}");
+        assert_eq!((out.code, out.stop_file), (0, None), "{argv:?}");
+    }
 }
 
 #[test]

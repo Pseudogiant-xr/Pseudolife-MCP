@@ -397,8 +397,9 @@ pub fn connect(
             Failure::refused(format!("the bearer credential is unusable ({e})"))
         }
     };
+    let address = url.as_deref().unwrap_or_default();
     let snapshot =
-        crate::credentials::CredentialProvider::from_lookup(|key| environment.lookup(key))
+        crate::credentials::CredentialProvider::from_lookup(address, |key| environment.lookup(key))
             .and_then(|provider| {
                 provider.snapshot_checked(|raw| {
                     let Ok(text) = std::str::from_utf8(raw) else {
@@ -444,7 +445,7 @@ pub fn connect_hold(
         Failure::refused("PSEUDOLIFE_MCP_DAEMON_URL is not an http(s) origin (scheme, host and optional port only)")
     })?;
     let snapshot =
-        crate::credentials::CredentialProvider::from_lookup(|key| environment.lookup(key))
+        crate::credentials::CredentialProvider::from_lookup(&url, |key| environment.lookup(key))
             .and_then(|provider| provider.snapshot())
             .map_err(|error| {
                 Failure::refused(format!("the bearer credential is unusable ({error})"))
@@ -533,7 +534,7 @@ impl Renewer {
 
 /// A loopback board for the lease tests. They run off Windows only: what
 /// they test is platform-neutral, and a hosted windows-latest test resting on
-/// real sockets and timing needs 20 clean stress runs first (CLAUDE.md).
+/// real sockets and timing needs 10 clean stress runs first (CLAUDE.md).
 #[cfg(all(test, not(windows)))]
 pub(crate) mod stub {
     use super::*;

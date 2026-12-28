@@ -116,9 +116,7 @@ pub(super) fn row(text: &str) -> Result<(Value, i64, f64, Option<pyjson::J>), Er
 }
 
 pub(super) fn blank(text: &str) -> bool {
-    // Python str.isspace additionally includes the four information separators.
-    text.chars()
-        .all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+    text.chars().all(crate::pytext::py_space)
 }
 
 #[cfg(test)]

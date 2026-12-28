@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "fixtures",
+  "before": "8605d730b4b1879e",
+  "fingerprint": "b360efdce41db641",
+  "reason": "Ubuntu only: one more step builds the client's library test executable with the Rust job's cached dependencies and uploads it, without debug symbols, in the daemon's artifact, for the two client database tests in the Linux cli-startup shard (#2504). About 1.6 minutes more by estimate, now in the price (4.0), and the limits hold with it. Windows runs what it ran. Fixtures stays well under the 8.1 minutes of Candidate / windows-latest on the critical path."
+}

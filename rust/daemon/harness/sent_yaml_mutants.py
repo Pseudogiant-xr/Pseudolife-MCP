@@ -25,9 +25,11 @@ def main():
     args = parser.parse_args()
     scratch = args.scratch.resolve()
     scratch.mkdir(parents=True, exist_ok=True)
-    source = scratch / "source"
+    source = scratch / "source/rust"
     # Never replace or remove an existing source directory.
     shutil.copytree(ROOT / "rust", source, ignore=shutil.ignore_patterns("target"))
+    # The client compiles these in by a path relative to its own sources.
+    shutil.copytree(ROOT / "evals/prompts", scratch / "source/evals/prompts")
     config = source / "shim/src/sent_config.rs"
     original = config.read_text(encoding="utf-8")
     results = {}

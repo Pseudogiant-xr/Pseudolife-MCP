@@ -328,6 +328,14 @@ function Read-TurnDigest([string]$SessionId) {
     return $body
 }
 
+# Where an install puts the native client ('' when it cannot be told).
+function Get-NativeClientPath {
+    if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { return $env:PSEUDOLIFE_SHIM_LAUNCHER }
+    if ($env:OS -eq 'Windows_NT') { return Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe' }
+    $data = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
+    return Join-Path $data 'pseudolife-mcp/bin/pseudolife-mcp'
+}
+
 # A folder above a private file that is a reparse point (a symlink or a
 # junction) is followed only when the native client says no other account can
 # change it (rust/shim/src/private_path.rs), as the .sh hooks ask it. Only its
@@ -340,18 +348,45 @@ function Assert-PseudolifeAncestors([IO.FileInfo]$Item, [string]$Refusal) {
         $parent = $parent.Parent
     }
     if (-not $linked) { return }
-    $launcher = if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { $env:PSEUDOLIFE_SHIM_LAUNCHER }
-        elseif ($env:OS -eq 'Windows_NT') { Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe' }
-        else {
-            $data = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
-            Join-Path $data 'pseudolife-mcp/bin/pseudolife-mcp'
-        }
+    $launcher = Get-NativeClientPath
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw $Refusal }
     $answer = (& $launcher private-path-check $Item.FullName 2>&1 | Out-String).TrimEnd("`r", "`n")
     if ($LASTEXITCODE -ne 0 -or $answer -cne 'pseudolife-private-path: trusted') { throw $Refusal }
 }
 
-function Get-PseudolifeToken([string]$TokenFile) {
+# Throws unless the token in $File, which messages call $TokenFile, may go to
+# the daemon address: the same rule as token_for_address in the .sh hooks. A
+# token file that Pseudolife stores for a bank lies beside
+# pseudolife-bank-address, which holds that bank's address in one line.
+# Without that file, or when all of it is the address in use in the spelling
+# Pseudolife stores, this decides alone; anything else the native client
+# answers (rust/shim/src/bank_store.rs), and only its exact line counts.
+function Assert-PseudolifeTokenAddress([string]$File, [string]$TokenFile, [string]$DaemonUrl) {
+    $beside = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $File) 'pseudolife-bank-address') -Force -ErrorAction SilentlyContinue
+    if (-not $beside) { return }
+    $stored = ''
+    if (-not $beside.PSIsContainer -and $beside.Length -le 1024 -and
+        -not ($beside.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        try {
+            $stored = [Text.Encoding]::ASCII.GetString(
+                [IO.File]::ReadAllBytes($beside.FullName)) -replace '\r?\n\z', ''
+        } catch {}
+    }
+    $authority = $DaemonUrl -replace '\A[A-Za-z]+://', ''
+    $wanted = if ($authority -match ':') { $DaemonUrl }
+        elseif ($DaemonUrl -match '\Ahttps:') { "${DaemonUrl}:443" } else { "${DaemonUrl}:80" }
+    # An IPv4 host has four plain numbers, and a name does not end in one.
+    $octet = '(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    $canonical = "\Ahttps?://(($octet\.){3}$octet|([a-z0-9-]+\.)*[a-z-][a-z0-9-]*\.?):[1-9][0-9]*\z"
+    if ($stored -ceq $wanted -and $stored -cmatch $canonical) { return }
+    $refusal = 'The configured credential file is stored for another daemon address.'
+    $launcher = Get-NativeClientPath
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw $refusal }
+    $answer = (& $launcher token-address-check $DaemonUrl $File $TokenFile 2>&1 | Out-String).TrimEnd("`r", "`n")
+    if ($LASTEXITCODE -ne 0 -or $answer -cne 'pseudolife-token-address: same') { throw $refusal }
+}
+
+function Get-PseudolifeToken([string]$TokenFile, [string]$DaemonUrl) {
     if (-not $TokenFile) {
         return [string]$env:PSEUDOLIFE_MCP_TOKEN
     }
@@ -378,8 +413,16 @@ function Get-PseudolifeToken([string]$TokenFile) {
             throw 'The configured credential file is not owner-only.'
         }
     }
-    $token = [IO.File]::ReadAllText($TokenFile, [Text.Encoding]::UTF8).TrimEnd(
-        [char[]]"`r`n")
+    # The address and the token come from one folder: its path has no link in
+    # it, and Windows keeps the folder in place while the token file is open.
+    $file = $item.FullName
+    try { $file = Join-Path (Resolve-PhysicalDir $item.DirectoryName) $item.Name } catch {}
+    $stream = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        Assert-PseudolifeTokenAddress $file $TokenFile $DaemonUrl
+        $token = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8).ReadToEnd().TrimEnd(
+            [char[]]"`r`n")
+    } finally { $stream.Dispose() }
     if (-not $token -or $token.Length -gt 4096 -or $token -match '\s') {
         throw 'The configured credential file contains an invalid bearer token.'
     }
@@ -692,7 +735,7 @@ try {
     } elseif ($connection) {
         [string]$connection.token_file
     } else { $null }
-    $token = if ($managedTokenless) { '' } else { Get-PseudolifeToken $tokenFile }
+    $token = if ($managedTokenless) { '' } else { Get-PseudolifeToken $tokenFile $daemonUrl }
     if ($token) { $headers.Authorization = "Bearer $token" }
     if ($Event -in 'Stop', 'SubagentStop') {
         # The park gate's one request; no answer, or anything but "block"

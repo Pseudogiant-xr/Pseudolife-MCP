@@ -621,7 +621,7 @@ async fn redeem(
         ));
     }
     let path = display(&target).unwrap_or_default();
-    if !net::credential_valid(url, &token).await {
+    if !net::credential_valid(&crate::bank_store::given(url, &token)).await {
         let error = format!(
             "the daemon at {url} accepted the code but refused the new token on an authenticated request. {}",
             kept(&path)

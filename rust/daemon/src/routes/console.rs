@@ -113,12 +113,11 @@ mod tests {
             assert!(table.handles(pair.0, pair.1), "{pair:?} is not registered");
             assert!(!served[..i].contains(pair), "{pair:?} is served twice");
         }
-        let golden: Value =
-            serde_json::from_str(include_str!("../../harness/goldens/routes.json")).unwrap();
+        let registered: Value = serde_json::from_str(include_str!("routes.json")).unwrap();
         let app = mcp_refusal_app();
         let mut unserved: Vec<(&str, &str)> = Vec::new();
         for method in ["GET", "POST"] {
-            for path in golden[method].as_array().unwrap() {
+            for path in registered[method].as_array().unwrap() {
                 let path = path.as_str().unwrap();
                 if served.contains(&(method, path)) {
                     continue;

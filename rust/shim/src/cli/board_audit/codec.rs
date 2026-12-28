@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{fmt::Write as _, io};
 
 use crate::float_repr::finite_float;
+use crate::pytext::{json_float, json_str};
 
 struct AuditFormatter;
 
@@ -130,7 +131,7 @@ fn units(value: &J) -> Vec<u16> {
 fn quote(value: &J, ascii: bool, out: &mut String) -> Option<()> {
     if let J::Str(text) = value {
         if ascii {
-            ascii_string(text, out);
+            json_str(out, text, true);
         } else {
             out.push_str(&serde_json::to_string(text).ok()?);
         }
@@ -166,13 +167,7 @@ pub(super) fn python_compact(value: &J, ascii: bool, sorted: bool, out: &mut Str
         J::Null => out.push_str("null"),
         J::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         J::Int(value) => out.push_str(value),
-        J::Float(value) if value.is_nan() => out.push_str("NaN"),
-        J::Float(value) if value.is_infinite() => out.push_str(if *value > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }),
-        J::Float(value) => out.push_str(&finite_float(*value).ok()?),
+        J::Float(value) => out.push_str(&json_float(*value)),
         J::Str(_) | J::Wtf(_) => quote(value, ascii, out)?,
         J::List(items) => {
             out.push('[');
@@ -216,37 +211,6 @@ pub(super) fn python_compact(value: &J, ascii: bool, sorted: bool, out: &mut Str
     Some(())
 }
 
-fn ascii_string(text: &str, out: &mut String) {
-    out.push('"');
-    for value in text.chars() {
-        match value {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{20}'..='\u{7e}' => out.push(value),
-            value => {
-                let point = value as u32;
-                if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let point = point - 0x10000;
-                    let _ = write!(
-                        out,
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (point >> 10),
-                        0xdc00 + (point & 0x3ff)
-                    );
-                }
-            }
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(value, ensure_ascii=True, separators=(",", ":"))` of a value
 /// Python read with `json.loads`: integers print as Python ints, floats as
 /// float repr, object order as read. `None` refuses a non-finite float.
@@ -264,7 +228,7 @@ pub(super) fn ascii_compact(value: &Value, out: &mut String) -> Option<()> {
                 out.push_str(&token);
             }
         }
-        Value::String(text) => ascii_string(text, out),
+        Value::String(text) => json_str(out, text, true),
         Value::Array(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {
@@ -281,7 +245,7 @@ pub(super) fn ascii_compact(value: &Value, out: &mut String) -> Option<()> {
                 if index > 0 {
                     out.push(',');
                 }
-                ascii_string(key, out);
+                json_str(out, key, true);
                 out.push(':');
                 ascii_compact(item, out)?;
             }
@@ -307,6 +271,23 @@ mod tests {
             let mut text = String::new();
             python_compact(&read, false, true, &mut text).unwrap();
             assert_eq!(text, want);
+        }
+    }
+
+    /// Python hashes a payload as UTF-8, which cannot hold half a surrogate
+    /// pair, so it raises; an escape here would give a hash Python never made.
+    #[test]
+    fn hashed_text_refuses_half_a_surrogate_pair() {
+        for text in [r#""\ud800""#, r#"["a\udfff"]"#, r#"{"\ud800":1}"#] {
+            let value = python_loads(text).expect("Python reads it");
+            assert_eq!(
+                python_compact(&value, false, true, &mut String::new()),
+                None,
+                "{text}"
+            );
+            let mut ascii = String::new();
+            assert_eq!(python_compact(&value, true, true, &mut ascii), Some(()));
+            assert_eq!(ascii, text);
         }
     }
 

@@ -1,4 +1,4 @@
-<!-- i18n-source: v18 (2026-12-14) — canonical English text for the translated
+<!-- i18n-source: v20 (2026-12-26) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -32,7 +32,7 @@ What you get:
   corrections become do/avoid guidance surfaced at the start of every
   session.
 - **A web console to watch it think** — the Cortex Console: memory stream,
-  fact history, knowledge-graph atlas, session episodes, and document RAG.
+  fact history, knowledge-graph atlas, and session episodes.
 
 ## Quickstart
 
@@ -67,9 +67,10 @@ it backs the stopped bank up and restores it into the new Docker bank.
 
 For a long-lived bank: the bundled extractor,
 external volumes, health-checked services, and backup/rollback tooling.
-Requires Docker and at least one MCP-capable coding agent — Claude Code,
-Codex, and Gemini CLI are wired end-to-end; anything else gets paste-ready
-config. One command from clone to first memory:
+Requires Docker and at least one MCP-capable coding agent. The installer
+registers Claude Code, Claude Desktop, Codex, Gemini CLI and Google
+Antigravity; anything else gets paste-ready config. One command from clone to
+first memory:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -128,8 +129,8 @@ The agent stores one claim at a time as it works (`memory_store`,
 sessions, the **dream** distils the stream into canonical facts, graph
 relations, and procedural lessons. Where session hooks are installed — the
 Claude Code plugin, the installer's Claude Code `settings.json` hook, or
-verified Codex hooks — a briefing at the start of a new session injects what
-the memory is unsure about, lessons from past work, and where you left off
+verified Codex hooks — a briefing at the start of a new session injects
+lessons from past work and where you left off
 (the plugin's hook gives a resumed or compacted session a shorter pointer to
 it instead). The installer sets up no such hooks for Gemini CLI or other MCP agents, so those
 setups get no briefing; the MCP

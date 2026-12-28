@@ -895,14 +895,15 @@ A trial run names the machine itself, through a dispatch input that only
 `mode=ci` dispatches have:
 
 ```bash
-gh workflow run rust.yml --ref master -f mode=ci -f frozen_head=<master head> \
-  -f selfhosted_runners='["windows"]'
+gh workflow run rust.yml --ref master -f mode=ci -f selfhosted_runners='["windows"]'
 ```
 
-A trial shares the manual-CI concurrency group, which cancels in
-progress: it cancels a `mode=ci` dispatch already running on master, such
-as merge evidence, and the next one cancels it. Check `gh run list
---workflow rust.yml --event workflow_dispatch` first.
+With `-f selfhosted_runners='[]'` (exactly these two characters) the same
+command runs the hosted jobs only and starts nothing on the dev machines.
+Without the input it starts the lane on the machines the variable lists.
+
+Manual runs do not cancel one another: each has a concurrency group of its
+own.
 
 Once a trial passes, `setup-runner-watch.sh --machines linux,windows` adds
 the machine, and the next nightly routes to it. Since 2026-10-28 the list
@@ -1150,8 +1151,7 @@ exit 0
 
 ```bash
 gh variable set PARITY_SELFHOSTED_RUNNERS --repo Pseudogiant-xr/Pseudolife-MCP --body '["windows"]'
-gh workflow run rust.yml --repo Pseudogiant-xr/Pseudolife-MCP --ref master -f mode=ci \
-  -f frozen_head="$(gh api repos/Pseudogiant-xr/Pseudolife-MCP/commits/master --jq .sha)"
+gh workflow run rust.yml --repo Pseudogiant-xr/Pseudolife-MCP --ref master -f mode=ci
 ```
 
 Enable one machine first and add the second after its first clean run:

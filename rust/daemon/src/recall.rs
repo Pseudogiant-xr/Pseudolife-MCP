@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::graph_read_tools::graph_neighborhood;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::read::search_route::{self, Request};
-use crate::recall_mentions::mentions;
+use crate::recall_mentions::Text;
 use crate::service::{Ready, Service};
 use crate::storage::graph::{self, norm_name};
 use crate::storage::py_strip;
@@ -69,6 +69,8 @@ fn py_prefix<T: Clone>(v: &[T], n: i64) -> Vec<T> {
 pub(crate) struct Ident {
     pub(crate) header_session: Option<String>,
     pub(crate) transport_session: Option<String>,
+    /// The `episode` handle of an MCP call.
+    pub(crate) episode_handle: Option<String>,
 }
 
 fn mcp_limits(
@@ -93,6 +95,7 @@ fn mcp_memory_recall<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
         let ident = Ident {
             header_session: call.ident.header_session.clone(),
             transport_session: call.ident.transport_session.clone(),
+            episode_handle: a.get("episode").and_then(Value::as_str).map(str::to_string),
         };
         let ready = app.service.ensure_init().await.map_err(internal)?;
         let out = recall(
@@ -464,18 +467,19 @@ impl Knobs {
 /// `MechanicalController.seed_entities`: the vocabulary names the query
 /// mentions, else those the seed hits mention.
 fn seed_entities(query: &str, hits: &[String], vocab: &[String]) -> Vec<String> {
+    let question = Text::new(query);
     let q: Vec<String> = vocab
         .iter()
-        .filter(|n| mentions(query, n) || crate::mutants::active("mcp-recall-seed-any"))
+        .filter(|n| question.mentions(n) || crate::mutants::active("mcp-recall-seed-any"))
         .cloned()
         .collect();
     if !q.is_empty() {
         return q;
     }
-    let joined = hits.join(" ");
+    let joined = Text::new(&hits.join(" "));
     vocab
         .iter()
-        .filter(|n| mentions(&joined, n))
+        .filter(|n| joined.mentions(n))
         .cloned()
         .collect()
 }
@@ -500,26 +504,16 @@ enum Driver {
     Llm(Option<LlmEndpoint>),
 }
 
-/// `simple_complete`'s endpoint: `os.environ.get(name) or
-/// memory.dream.<key>` for the base URL, the model and the API key (neither
-/// `extractor_source` nor `extractor_model_override` applies, unlike the
-/// dream's `resolve_endpoints`); None when the base or the model is empty.
-/// An empty key sends no `Authorization` header (`Compat::new`).
+/// `simple_complete`'s endpoint: the dreams' primary, with the address, model
+/// and key they use (`dream_primary_with`), never their fallback. None when no
+/// dream asks the primary: then there are no seeds, and recall answers with
+/// the first search's texts and `low_confidence`.
 fn llm_endpoint(
     dream: &crate::config::DreamConfig,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Option<LlmEndpoint> {
-    let pick = |name: &str, cfg: &Option<String>| {
-        env(name)
-            .filter(|v| !v.is_empty())
-            .or_else(|| cfg.clone())
-            .filter(|v| !v.is_empty())
-    };
-    Some(LlmEndpoint {
-        base: pick("PSEUDOLIFE_DREAM_BASE_URL", &dream.extractor_base_url)?,
-        model: pick("PSEUDOLIFE_DREAM_MODEL", &dream.extractor_model)?,
-        key: pick("PSEUDOLIFE_DREAM_API_KEY", &dream.extractor_api_key),
-    })
+    let (base, model, key) = crate::dream::extractor::dream_primary_with(dream, env)?;
+    Some(LlmEndpoint { base, model, key })
 }
 
 /// `_seed_prompt`: the first 200 vocabulary names and the first 5 seed
@@ -674,6 +668,18 @@ async fn simple_complete(at: &LlmEndpoint, prompt: &str, timeout: f64) -> Value 
     }
 }
 
+/// The request of `memory_recall`'s `llm` driver under these settings and this
+/// environment.
+#[cfg(test)]
+pub(crate) async fn ask_llm(
+    dream: &crate::config::DreamConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+) {
+    if let Some(at) = llm_endpoint(dream, env) {
+        simple_complete(&at, "[]", 5.0).await;
+    }
+}
+
 /// `LLMController.seed_entities`: the names the model returns that are in
 /// the vocabulary, in the model's order, duplicates kept (the walk drops
 /// them). The call holds no lock. `_parse_name_list` runs outside
@@ -743,12 +749,14 @@ fn select_frontier(frontier: &[String], seed_set: &HashSet<String>, k: &Knobs) -
 }
 
 /// `_requery_order`: by mentions in the seed hits (descending), degree
-/// (ascending, 0 with the gate off), then name.
+/// (ascending, 0 with the gate off), then name. Each hit is asked on its own:
+/// the joined text the seeds use can name an entity across two hits.
 fn requery_order(newly: &[String], hits: &[String], k: &Knobs) -> Vec<String> {
+    let hits: Vec<Text> = hits.iter().map(|t| Text::new(t)).collect();
     let mut keyed: Vec<(i64, i64, String)> = newly
         .iter()
         .map(|n| {
-            let count = hits.iter().filter(|t| mentions(t, n)).count() as i64;
+            let count = hits.iter().filter(|t| t.mentions(n)).count() as i64;
             let degree = if k.gate { k.degree(n) } else { 0 };
             (-count, degree, n.clone())
         })
@@ -781,6 +789,7 @@ async fn search(
         count_access: true,
         header_session: ident.header_session.clone(),
         transport_session: ident.transport_session.clone(),
+        episode_handle: ident.episode_handle.clone(),
     };
     let _guard = crate::read::search_guard().lock().await;
     let out = search_route::run(svc, ready, req).await.map_err(internal)?;
@@ -1177,7 +1186,7 @@ pub(crate) async fn recall(
     let (vocab, degrees) = vocab_and_degrees(ready, rc.hub_gate).await?;
     let driver = if driver == "llm" {
         Driver::Llm(llm_endpoint(
-            &svc.config.dream,
+            &svc.runtime_config().dream,
             &crate::dream::extractor::process_env,
         ))
     } else {
@@ -1285,6 +1294,43 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A name may span two hits when the seeds are read from the joined
+    /// text, and may not when a hop's new names are ordered hit by hit.
+    #[test]
+    fn a_name_across_two_hits_seeds_the_walk_but_counts_in_no_hit() {
+        let across = strings(&["we moved payments", "db now runs alone"]);
+        let within = strings(&["we moved", "payments db now runs alone"]);
+        let vocab = strings(&["ledger", "payments db"]);
+        for hits in [&across, &within] {
+            assert_eq!(
+                seed_entities("what changed?", hits, &vocab),
+                ["payments db"]
+            );
+        }
+        let k = Knobs {
+            hops: 1,
+            top_k: 5,
+            top_k_beyond: None,
+            max_entities: 50,
+            gate: false,
+            degrees: HashMap::new(),
+            hub_threshold: None,
+            expand_budget: None,
+            max_searches_per_hop: None,
+            max_total_searches: None,
+            time_budget: None,
+            skip_part_of: false,
+        };
+        assert_eq!(
+            requery_order(&vocab, &across, &k),
+            ["ledger", "payments db"]
+        );
+        assert_eq!(
+            requery_order(&vocab, &within, &k),
+            ["payments db", "ledger"]
+        );
+    }
+
     #[test]
     fn seed_prompt_matches_python() {
         assert_eq!(
@@ -1332,43 +1378,147 @@ mod tests {
         assert_eq!(completion_body("m", PY_SMALL_PROMPT), PY_SMALL_BODY);
     }
 
+    /// Over every way to set the address, the model and the key: the driver
+    /// asks what a dream's extractor of the primary is built with, and nobody
+    /// where no dream goes to the primary.
     #[test]
-    fn endpoint_resolves_env_or_config() {
-        let mut d = crate::config::DreamConfig {
-            extractor_base_url: Some("http://cfg/v1/".into()),
-            extractor_model: Some("cfg-model".into()),
-            extractor_api_key: Some("cfg-key".into()),
-            // Neither applies to simple_complete.
-            extractor_source: "config".into(),
-            extractor_model_override: Some("override".into()),
-            ..Default::default()
+    fn the_llm_driver_asks_the_provider_that_dreams_ask() {
+        use crate::dream::extractor::build_extractor_with;
+        // In the environment and in the settings; an empty value is none.
+        const PLACES: [(Option<&str>, Option<&str>); 6] = [
+            (None, None),
+            (Some("env"), None),
+            (None, Some("cfg")),
+            (Some("env"), Some("cfg")),
+            (Some(""), Some("cfg")),
+            (Some("env"), Some("")),
+        ];
+        let said = |v: Option<&str>| v.map(str::to_owned);
+        let expected = |source: &str, (env, cfg): (Option<&str>, Option<&str>)| {
+            let env = env.filter(|v| !v.is_empty() && source == "env");
+            said(env.or(cfg).filter(|v| !v.is_empty()))
         };
-        let none = |_: &str| None;
-        let at = llm_endpoint(&d, &none).unwrap();
-        assert_eq!(
-            (at.base.as_str(), at.model.as_str(), at.key.as_deref()),
-            ("http://cfg/v1/", "cfg-model", Some("cfg-key"))
-        );
-        let env = |n: &str| match n {
-            "PSEUDOLIFE_DREAM_BASE_URL" => Some("http://env/v1".to_string()),
-            "PSEUDOLIFE_DREAM_MODEL" => Some(String::new()),
-            "PSEUDOLIFE_DREAM_API_KEY" => Some("env-key".to_string()),
+        let mut asked = 0;
+        for source in ["env", "config"] {
+            for mode in ["auto", "primary", "fallback"] {
+                for mode_in_env in [false, true] {
+                    for card in [None, Some(""), Some("card")] {
+                        for n in 0..PLACES.len().pow(3) {
+                            let base = PLACES[n % 6];
+                            let model = PLACES[n / 6 % 6];
+                            let key = PLACES[n / 36];
+                            let cfg = crate::config::DreamConfig {
+                                extractor_source: source.into(),
+                                extractor_mode: if mode_in_env { "auto" } else { mode }.into(),
+                                extractor_model_override: said(card),
+                                extractor_base_url: said(base.1),
+                                extractor_model: said(model.1),
+                                extractor_api_key: said(key.1),
+                                ..Default::default()
+                            };
+                            let env = |name: &str| match name {
+                                "PSEUDOLIFE_DREAM_BASE_URL" => said(base.0),
+                                "PSEUDOLIFE_DREAM_MODEL" => said(model.0),
+                                "PSEUDOLIFE_DREAM_API_KEY" => said(key.0),
+                                "PSEUDOLIFE_DREAM_EXTRACTOR_MODE" if mode_in_env => {
+                                    Some(mode.into())
+                                }
+                                _ => None,
+                            };
+                            let row = format!(
+                                "source {source}, mode {mode} (in the environment: \
+                                 {mode_in_env}), card {card:?}, address {base:?}, \
+                                 model {model:?}, key {key:?}"
+                            );
+                            let at = llm_endpoint(&cfg, &env).map(|a| (a.base, a.model, a.key));
+                            // The environment's mode counts under source `env` only.
+                            if mode == "fallback" && (!mode_in_env || source == "env") {
+                                assert_eq!(at, None, "{row}");
+                                continue;
+                            }
+                            let dream = build_extractor_with(&cfg, &env);
+                            let dream = dream
+                                .as_compat()
+                                .map(|x| (x.base_url.clone(), x.model.clone(), x.api_key.clone()));
+                            assert_eq!(at, dream, "{row}");
+                            let model = said(card.filter(|m| !m.is_empty()))
+                                .or_else(|| expected(source, model));
+                            // A key's place does not depend on the source.
+                            let by_hand = expected(source, base)
+                                .zip(model)
+                                .map(|(base, model)| (base, model, expected("env", key)));
+                            assert_eq!(at, by_hand, "{row}");
+                            asked += usize::from(at.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(asked > 1000, "{asked}");
+    }
+
+    /// With the source `config` the request goes to the settings' address with
+    /// the key, whatever address the environment names; in mode `fallback`
+    /// nobody is asked.
+    #[tokio::test]
+    async fn the_llm_driver_leaves_an_address_the_dreams_do_not_use_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = asked.clone();
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut head = Vec::new();
+                    let mut part = [0; 1024];
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut part).await {
+                            Ok(n) if n > 0 => head.extend_from_slice(&part[..n]),
+                            _ => break,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).to_lowercase();
+                    let key = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("authorization: "))
+                        .unwrap_or("none");
+                    log.lock().unwrap().push(key.to_owned());
+                    let _ = stream
+                        .write_all(
+                            b"HTTP/1.1 500 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        )
+                        .await;
+                }
+            });
+            (url, asked)
+        }
+        let ((old, at_old), (new, at_new)) = (server().await, server().await);
+        let env = |name: &str| match name {
+            "PSEUDOLIFE_DREAM_BASE_URL" => Some(old.clone()),
+            "PSEUDOLIFE_DREAM_MODEL" => Some("old".to_string()),
             _ => None,
         };
-        let at = llm_endpoint(&d, &env).unwrap();
-        assert_eq!(
-            (at.base.as_str(), at.model.as_str(), at.key.as_deref()),
-            ("http://env/v1", "cfg-model", Some("env-key"))
-        );
-        // `if not base or not model: return ""`; an empty key sends none.
-        d.extractor_model = Some(String::new());
-        assert!(llm_endpoint(&d, &none).is_none());
-        d.extractor_model = Some("m".into());
-        d.extractor_base_url = None;
-        assert!(llm_endpoint(&d, &none).is_none());
-        d.extractor_base_url = Some("http://cfg".into());
-        d.extractor_api_key = Some(String::new());
-        assert_eq!(llm_endpoint(&d, &none).unwrap().key, None);
+        let mut cfg = crate::config::DreamConfig {
+            extractor_source: "config".into(),
+            extractor_base_url: Some(new),
+            extractor_model: Some("new".into()),
+            extractor_api_key: Some("made-up".into()),
+            ..Default::default()
+        };
+        ask_llm(&cfg, &env).await;
+        assert_eq!(*at_new.lock().unwrap(), ["bearer made-up"]);
+        cfg.extractor_mode = "fallback".into();
+        ask_llm(&cfg, &env).await;
+        assert_eq!(at_new.lock().unwrap().len(), 1);
+        assert!(at_old.lock().unwrap().is_empty());
+        // The old address does answer when it is the one dreams use.
+        cfg.extractor_mode = "auto".into();
+        cfg.extractor_source = "env".into();
+        cfg.extractor_api_key = None;
+        ask_llm(&cfg, &env).await;
+        let at_old = at_old.lock().unwrap();
+        assert!(!at_old.is_empty() && at_old.iter().all(|key| key == "none"));
     }
 
     #[test]

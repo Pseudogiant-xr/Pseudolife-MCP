@@ -223,26 +223,7 @@ fn ascii_array(items: &[&str]) -> String {
         if index > 0 {
             out.push(',');
         }
-        out.push('"');
-        for character in item.chars() {
-            match character {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                '\u{8}' => out.push_str("\\b"),
-                '\u{c}' => out.push_str("\\f"),
-                ' '..='~' => out.push(character),
-                other => {
-                    let mut units = [0u16; 2];
-                    for unit in other.encode_utf16(&mut units) {
-                        out.push_str(&format!("\\u{unit:04x}"));
-                    }
-                }
-            }
-        }
-        out.push('"');
+        crate::pytext::json_str(&mut out, item, true);
     }
     out.push(']');
     out

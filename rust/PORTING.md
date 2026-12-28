@@ -303,43 +303,33 @@ and label candidate substitutions explicitly.
 
 ## Types and serialization
 
-The SQL-first maintainer sent candidate is pinned separately to Python
-`0b46bb8e2010cf0e428dd650b98cedb165ad3d75`. For this leaf, status, the four
-application headers and body bytes are exact: no object sorting, rounding,
-Unicode normalization, timestamp substitution or semantic JSON comparison.
-Database-observed JSONB member order is retained. SQL orders by descending
-`created_at`, then ascending `message_id`; expired/read/acknowledged/repudiated
-messages are not filtered. UUID and datetime `default=str` cases are named
-supplemental serializer producers, not claims about the current SQL columns.
-
-The maintainer approved `config-yaml-typed`: use the maintained pure Rust
+The maintainer approved `config-yaml-typed` for the configuration reader of
+`coordination-recovery` (`shim/src/sent_config.rs`): use the maintained pure Rust
 `yaml-rust2 = 0.13.0`, without its encoding feature, instead of the deprecated
 serde_yaml stack or a bespoke YAML parser. Its presentation events retain
 quoting and tags before the safe loader constructs values. The audited fields
 are `coordination.enabled`, `coordination.allowed_principals`, and
-`coordination.maintainer.rp_id/origin`; missing fields/files use AppConfig's
-defaults. Explicit tags are outside this candidate's configuration domain.
+`coordination.maintainer.rp_id/origin`; missing fields use AppConfig's
+defaults. Explicit tags are outside the reader's configuration domain.
 Duplicate keys, wrong audited field/section types, multiple documents and
-unquoted YAML 1.1/1.2 disagreements fail startup with `config-yaml-typed`.
+unquoted YAML 1.1/1.2 disagreements are refused; the command then prints only
+its general failure message.
 The disagreement corpus includes yes/no/on/off, leading-zero/0o/0b integers,
 base-60 numbers, underscored numbers, differing exponent forms and timestamps;
 quoted equivalents remain strings. Plain integer spellings that the YAML
 loader would turn into strings are explicitly refused, so they cannot satisfy
 an audited string field. Unused ordinary sections retain the
-Python loader's ignored-field behavior. The first disposable smoke cell used
-JSON-as-YAML and is not evidence for this later YAML reader. The
+Python loader's ignored-field behavior. The
 [upstream parser API](https://docs.rs/yaml-rust2/0.13.0/yaml_rust2/parser/index.html)
 documents the event/style information this policy uses.
 
-For eligible original assertions, `evals/rust_port/pytest_plugin.py` passes
-the unchanged ASGI request through `sent_http.py` to a real owned native HTTP
-process on a generated disposable bank. It never replaces a Python service
-method with Rust. Direct Python internal/Recorder assertions remain oracle
-tests. Additional paired HTTP/SQL tests own equivalent generated banks
-sequentially and check unchanged durable state after each arm. No production
-shadow is enabled: Python remains the serving implementation until the full
-comparison, snapshot/export, TLS and rollback gates in the accepted decision
-brief pass. Embedding-ranked reads remain deferred with no numerical claim.
+The reader uses pinned pure-Rust regex-lite 0.1.9 for the anchored PyYAML
+6.0.3 scalar resolver predicates. yaml-rust2 owns parsing and construction;
+the predicates identify resolver disagreement, not a replacement Python YAML
+loader. Valid digit-prefixed strings remain strings, quoted values retain
+their meaning, and audited allowed-principal names strip, lowercase, deduplicate
+in first-seen order and reject blanks like the Python configuration producer.
+`daemon/harness/test_sent_yaml.py` compares the command with PyYAML.
 
 | Python behaviour | Rust contract |
 |---|---|
@@ -566,7 +556,7 @@ document, page and text-page handle exactly once.
 Board label normalization follows the pinned Python 3.11 Unicode 14.0.0
 behavior: casefold, then NFC, with category-C inputs rejected. The pinned
 `unicode-casefold` crate uses Unicode 9.0.0; a full code-point probe found 129
-casefold differences. `shim/src/board/unicode14.rs` records those corrections
+casefold differences. `shared/src/unicode14.rs` records those corrections
 and the 701 category-C ranges, with dedicated normalization assertions.
 Wake-reason sanitization also uses the pinned Unicode 14 predicates: categories
 L* or N* for `str.isalnum`, and the Python whitespace set including U+001C–001F
@@ -716,12 +706,8 @@ historical receipts retain their recorded platform, source and scope.
 
 ### Review tiers within a PR
 
-Every PR still receives one full independent review. Concurrency,
-authentication, schema, lifecycle, delete paths and dream writes receive full
-review at every freeze. Pure, formatting and read-only cells covered by goldens
-may use sampled cell review, about one in five, within that full PR review.
-This does not replace the independent review of the complete PR or turn source
-preparation into golden coverage. A nightly mutation test is to check that the
+Reviews follow [docs/dev/review.md](../docs/dev/review.md). Source preparation
+is not golden coverage. A nightly mutation test is to check that the
 harness rejects injected faults; its job remains design-only until implemented.
 
 Daemon oracle captures and baselines run on Linux; the current phase 0b receipts
@@ -1051,6 +1037,26 @@ real-server TLS, full transaction/audit/state comparison, independent review and
 hosted acceptance remain pending. The Phase 2d and hold checkpoint receipts
 retain their original runtime identities.
 
+### PostgreSQL prefer negotiation
+
+The shared native client retains available-root verification during a TLS
+attempt. In the approved libpq18 domain, `prefer` may then try one fresh
+plaintext connection after failed TLS negotiation or a server startup/auth
+ErrorResponse other than `cannot_connect_now`. This matches libpq's transport
+state, rather than removing CA checks from the TLS attempt. The existing
+connect deadline covers both attempts; strict modes never retry plaintext.
+The named policies `pg-dsn-explicit-tls` and `pg-tls-webpki-hostnames` remain
+explicit, including the SAN-only divergence for verify-full. `allow` is refused.
+
+The transport oracle is libpq 18.6, upstream
+[`REL_18_6`, commit `724edf9bde9d356724ad384a2e196edc3c9f80f7`](https://github.com/postgres/postgres/tree/724edf9bde9d356724ad384a2e196edc3c9f80f7):
+peer verification with available roots in
+[`fe-secure-openssl.c:930,976,1352–1353`](https://github.com/postgres/postgres/blob/724edf9bde9d356724ad384a2e196edc3c9f80f7/src/interfaces/libpq/fe-secure-openssl.c#L1352),
+the plaintext retry after failed TLS in
+[`fe-connect.c:3856–3862`](https://github.com/postgres/postgres/blob/724edf9bde9d356724ad384a2e196edc3c9f80f7/src/interfaces/libpq/fe-connect.c#L3856),
+and the retry after a server error in
+[`4134–4162`](https://github.com/postgres/postgres/blob/724edf9bde9d356724ad384a2e196edc3c9f80f7/src/interfaces/libpq/fe-connect.c#L4134).
+
 ## Offline break source preparation
 
 The [break preparation](parity/phase-4-offline-break-source/) adds
@@ -1076,40 +1082,3 @@ The [operator closure](parity/cli-lease-operator-closure-2026/) since
 accepts full mode with server-side COMMIT-abort rollback controls, and
 declares container cancellation and transport loss around COMMIT as unexercised;
 prior transport measurements retain their original runtime identities.
-
-## Maintainer sent JSONB read domain
-
-The native sent leaf uses **bounded-jsonb-depth**: at most 2048 nested JSONB
-containers per proof or wake column. A presentation scan counts only brackets
-outside strings before allocation; exceeding the bound yields the existing
-private 503 class. serde_json's recursion override is paired with pinned
-serde_stacker 0.1.14; a pinned stacker 0.1.25 stack covers decoding, conversion,
-encoding and recursive drop, including error paths. Depth 200 must serve;
-the boundary controls separately report policy outcomes, not exact emulation
-of Python's stack-dependent recursion limit.
-
-**jsonb-no-digit-limit** preserves arbitrary precision integers without a
-4,300-digit read cap. Direct SQL injection above Python's decoder limit is a
-named policy control, not exact response parity. The canonical Python send
-body decoder and board write path are the producer controls; their exceptions,
-admission and rollback must be observed rather than inferred from raw SQL.
-Unchanged ordinary SQL/ordered-ID responses still require exact HTTP bytes.
-
-Typed config uses pinned pure-Rust regex-lite 0.1.9 for the anchored PyYAML
-6.0.3 scalar resolver predicates. yaml-rust2 owns parsing and construction;
-the predicates identify resolver disagreement, not a replacement Python YAML
-loader. Valid digit-prefixed strings remain strings, quoted values retain
-their meaning, and audited allowed-principal names strip, lowercase, deduplicate
-in first-seen order and reject blanks like the Python configuration producer.
-
-### PostgreSQL prefer negotiation
-
-The shared native client retains available-root verification during a TLS
-attempt. In the approved libpq18 domain, `prefer` may then try one fresh
-plaintext connection after failed TLS negotiation or a server startup/auth
-ErrorResponse other than `cannot_connect_now`. This matches libpq's transport
-state, rather than removing CA checks from the TLS attempt. The existing
-connect deadline covers both attempts; strict modes never retry plaintext.
-The named policies `pg-dsn-explicit-tls` and `pg-tls-webpki-hostnames` remain
-explicit, including the SAN-only divergence for verify-full. See PARITY.md
-for pinned upstream source and historical versus candidate proof scope.

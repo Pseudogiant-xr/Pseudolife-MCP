@@ -137,8 +137,11 @@ _PSYCOPG_FRAME_SECTIONS = [name for name, value in _SECTIONS.items()
 _HEADER = re.compile(r"^_{3,} (.+?) _{3,}$", re.MULTILINE)
 
 
-def _run_nested(root: Path, *, redact: bool) -> str:
-    for name, text in _CHILD_FILES.items():
+_LOUDEST = ("-rA", "-vv", "--showlocals", "--tb=long")
+
+
+def _nested(root: Path, files: dict[str, str], *args: str, **extra: str):
+    for name, text in files.items():
         (root / name).write_text(text, encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("PYTEST_")
@@ -147,16 +150,17 @@ def _run_nested(root: Path, *, redact: bool) -> str:
                            "PSEUDOLIFE_MCP_DATABASE_URL")}
     env.update(PYTHONPATH=os.pathsep.join(filter(None, (str(ROOT), env.get("PYTHONPATH")))),
                LEAK_SECRET=SECRET, PSEUDOLIFE_TEST_PG_PASSWORD=REGISTERED)
+    env.update(extra)
+    return subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+                           "--color=no", *args], cwd=root, env=env, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=180)
+
+
+def _run_nested(root: Path, *, redact: bool) -> str:
     # The loudest settings: long frames with arguments, locals, untruncated
     # reprs, every outcome in the summary, and collection errors kept.
-    args = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
-            "--color=no", "-rA", "-vv", "--showlocals", "--tb=long",
-            "--continue-on-collection-errors"]
-    if redact:
-        args += ["-p", "tests.report_redaction"]
-    proc = subprocess.run(args, cwd=root, env=env, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace",
-                          timeout=180)
+    plugin = ("-p", "tests.report_redaction") if redact else ()
+    proc = _nested(root, _CHILD_FILES, *_LOUDEST, "--continue-on-collection-errors", *plugin)
     return proc.stdout + proc.stderr
 
 
@@ -338,3 +342,214 @@ def test_an_unrecognised_report_shape_is_flattened_and_masked():
     assert isinstance(report.longrepr, str)
     assert SECRET not in report.longrepr and "connect failed" in report.longrepr
     assert SECRET not in report.sections[0][1]
+
+
+# -- a password that pytest shortened, wrapped or coloured first ---------------
+
+# Shaped like the one `test-login create` makes (43 characters) and like a long
+# override. Invented, as every login here: a failure below prints no real one.
+LONG_LIVED = "Qx7vLr2Zt9KmWb4NcYp8HsDf3GjUe6RaTo1BiVn5MkE"
+OVERRIDE = "".join(f"{at:03d}Zq" for at in range(52))
+
+_CUT_FILES = {
+    "pytest.ini": "[pytest]\n",
+    # The control: the plugin without the layer that knows pieces.
+    "whole_only.py": """\
+from tests import report_redaction
+
+report_redaction._mask_pieces = lambda text, secrets: text
+""",
+    "test_cuts.py": """\
+import os
+import subprocess
+from urllib.parse import urlsplit
+
+import pytest
+
+PASSWORD = os.environ["PSEUDOLIFE_TEST_PG_PASSWORD"]
+
+
+def url():
+    return f"postgresql://pseudolife_test:{PASSWORD}@127.0.0.1:9/pl_cf_x"
+
+
+@pytest.mark.parametrize("padding", [*range(0, 260, 7), *range(260, 700, 17)])
+def test_answer(padding):
+    pad = "." * padding
+    answer = f"some {pad} {url()} {pad}"
+    nested = {"answers": [(1, "", answer)]}
+    assert answer == "x"
+
+
+def test_client_that_cannot_start(tmp_path):
+    client = tmp_path / "client"
+    client.write_text("not a program")
+    subprocess.run([str(client)], env={**os.environ, "DSN": url()})
+
+
+def test_start_of_it():
+    start = PASSWORD[:20]
+    assert start == "x"
+
+
+def test_parts_of_the_url():
+    address = urlsplit(url())
+    credentials = address.netloc.rsplit("@", 1)[0]
+    assert address is None
+""",
+}
+
+
+def _longest_piece(secret: str, text: str) -> int:
+    size = 0
+    while size < len(secret) and any(
+            secret[at:at + size + 1] in text for at in range(len(secret) - size)):
+        size += 1
+    return size
+
+
+@pytest.mark.parametrize("loud", [("--showlocals",), _LOUDEST], ids=["locals", "loudest"])
+@pytest.mark.parametrize("secret", [LONG_LIVED, OVERRIDE], ids=["generated", "override"])
+def test_no_piece_of_a_password_survives_a_shortened_value(tmp_path, secret, loud):
+    def longest(name: str, *plugins: str) -> tuple[int, str]:
+        root = tmp_path / name
+        root.mkdir()
+        proc = _nested(root, _CUT_FILES, *loud, "-p", "tests.report_redaction", *plugins,
+                       PSEUDOLIFE_TEST_PG_PASSWORD=secret)
+        assert proc.returncode == 1
+        return _longest_piece(secret, proc.stdout + proc.stderr), proc.stdout
+
+    without, _ = longest("whole", "-p", "whole_only")
+    assert without >= report_redaction.PIECE, "the control shows no piece: this test proves nothing"
+    size, output = longest("pieces")
+    assert size < report_redaction.PIECE
+    # Not vacuous: every report is there, with the text beside the password.
+    assert re.search(r"\b67 failed\b", output)
+    output = re.sub(" +", " ", output)
+    assert re.search(r"answer = \(?'some ", output) and "start = '***'" in output
+
+
+def test_a_run_is_masked_from_eight_characters_on():
+    """Every cut of the password, in the middle of a text, at its end, in the
+    other case and with a colour code inside."""
+    secrets = frozenset({LONG_LIVED})
+    for start in range(len(LONG_LIVED)):
+        for stop in range(start + 1, len(LONG_LIVED) + 1):
+            cut = LONG_LIVED[start:stop]
+            middle = len(cut) // 2
+            shown = cut if len(cut) < 8 else "***"
+            assert report_redaction.redact_text(f"a {cut}...", secrets) == f"a {shown}..."
+            assert report_redaction.redact_text(cut, secrets) == shown
+            if shown == "***":
+                assert report_redaction.redact_text(f"a {cut.lower()} b", secrets) == "a *** b"
+                coloured = f"\x1b[33m{cut[:middle]}\x1b[39;49;00m{cut[middle:]}\x1b[0m b"
+                assert report_redaction.redact_text(coloured, secrets) == "\x1b[33m***\x1b[0m b"
+
+
+@pytest.mark.parametrize("word", ["pseudolife", "pseudolife_test", "postgres", "localhost",
+                                  "127.0.0.1", "password"])
+def test_ordinary_words_of_a_login_stay_readable(word):
+    """A password made around a word that paths and messages are full of."""
+    text = ("pseudolife_memory/storage/postgres.py:12: connection to server at \"localhost\" "
+            "(127.0.0.1), port 5433 failed: password authentication failed for user "
+            "\"pseudolife_test\", database \"pseudolife_test_ab12\", postgresql 17")
+    for secret in (f"{word}-Dev7", f"Dev7-{word}", f"{word}-Qx7vLr2Zt9KmWb4N"):
+        secrets = frozenset({secret})
+        assert report_redaction.redact_text(text, secrets) == text
+        assert report_redaction.redact_text(f"pw {secret} end", secrets) == "pw *** end"
+    assert report_redaction.redact_text("cut ...r2Zt9KmWb4N", secrets) == "cut ...***"
+
+
+def test_only_the_password_of_a_login_is_a_known_secret(tmp_path):
+    environ = {"PSEUDOLIFE_TEST_DATABASE_URL":
+               f"postgresql://some_long_role:{LONG_LIVED}@some-long-host.example.com:5433/some_long_name",
+               pg_defaults.LOGIN_FILE_ENV: str(tmp_path / "no-test-login.env")}
+    secrets = report_redaction.known_passwords(environ, tmp_path / "absent")
+    assert secrets == {LONG_LIVED}
+    text = "some_long_role on some-long-host.example.com, port 5433, some_long_name"
+    assert report_redaction.redact_text(text, secrets) == text
+
+
+def test_a_password_shorter_than_a_piece_is_masked_only_whole():
+    secrets = frozenset({"Kp4zQ"})
+    assert report_redaction.redact_text("pw = 'Kp4zQ'; cut 'Kp4z...'", secrets) == (
+        "pw = '***'; cut 'Kp4z...'")
+
+
+# -- the masking itself fails ---------------------------------------------------
+
+_BROKEN_FILES = {
+    "pytest.ini": "[pytest]\n",
+    "broken.py": """\
+from tests import report_redaction
+
+
+def _broken(text, secrets):
+    raise RuntimeError(text)
+
+
+report_redaction.redact_text = _broken
+""",
+    "test_outcomes.py": """\
+import os
+
+import pytest
+
+PASSWORD = os.environ["PSEUDOLIFE_TEST_PG_PASSWORD"]
+
+
+@pytest.fixture
+def broken_setup():
+    raise ValueError(PASSWORD)
+
+
+def test_passes():
+    print("captured", PASSWORD)
+
+
+def test_fails():
+    print("captured", PASSWORD)
+    assert PASSWORD == "x"
+
+
+def test_errors(broken_setup):
+    pass
+
+
+def test_skips():
+    pytest.skip(f"no server for {PASSWORD}")
+
+
+@pytest.mark.xfail(strict=True)
+def test_should_have_failed():
+    print("captured", PASSWORD)
+
+
+def test_after():
+    pass
+""",
+    "test_not_collected.py": "import os\n\nraise ValueError(os.environ['PSEUDOLIFE_TEST_PG_PASSWORD'])\n",
+}
+
+
+def test_a_masking_that_fails_changes_no_outcome_and_shows_no_secret(tmp_path):
+    """An exception out of the hook ends the session, and a skip whose report
+    is not three parts ends its summary. Without the text a test still has
+    its outcome, and the run its exit code."""
+    def outcomes(name: str, *plugins: str) -> tuple[int, list[str], str]:
+        root = tmp_path / name
+        root.mkdir()
+        proc = _nested(root, _BROKEN_FILES, "-rA", "--continue-on-collection-errors", *plugins)
+        output = proc.stdout + proc.stderr
+        lines = [re.sub(" - .*", "", line) for line in output.splitlines()
+                 if re.match(r"(PASSED|FAILED|ERROR|SKIPPED) ", line)]
+        return proc.returncode, sorted(re.sub(r"(SKIPPED .*:\d+): .*", r"\1", line) for line in lines), output
+
+    code, plain, output = outcomes("plain")
+    assert REGISTERED in output, "the control shows no secret: this test proves nothing"
+    assert (code, len(plain)) == (1, 7)
+    broken_code, broken, output = outcomes("broken", "-p", "tests.report_redaction", "-p", "broken")
+    assert (broken_code, broken) == (code, plain)
+    assert REGISTERED not in output and "INTERNALERROR" not in output
+    assert "<failure report withheld: masking it failed with RuntimeError>" in output
+    assert "<captured output withheld: masking it failed with RuntimeError>" in output

@@ -27,7 +27,7 @@
 //! report on stdout (`state`, `exit`, `config`, `backup`, `notes`) and puts
 //! the human lines on stderr.
 use crate::credentials::CredentialProvider;
-use crate::runtime::registrations;
+use crate::runtime::registrations::{self, Left, Stopped};
 use serde_json::{Map, Value, json};
 use std::{
     io::{self, Read, Write},
@@ -221,7 +221,8 @@ pub(super) fn config_candidates(
     vec![base.join("Claude").join(file)]
 }
 
-/// A refusal: nothing was written. The message names the cause and the fix.
+/// A refusal: the message names the cause and the fix. Nothing was written,
+/// unless it says what was kept.
 #[derive(Debug)]
 pub(super) struct Refusal(pub String);
 
@@ -711,6 +712,26 @@ pub(super) fn register(options: &Options, host: &Host) -> Outcome {
     outcome
 }
 
+/// The refusal for a configuration whose write did not go through. The token
+/// file made for it goes only when nothing had moved: an entry that was in
+/// place for a moment can name it.
+fn not_written(
+    path: &Path,
+    Stopped { why, left }: Stopped,
+    undo_token: impl FnOnce(String) -> Refusal,
+) -> Refusal {
+    let path = path.display();
+    match left {
+        Left::Untouched => undo_token(format!(
+            "{path} could not be written ({why}); the existing file was left as it was"
+        )),
+        Left::Theirs => Refusal(format!(
+            "{path} could not be written ({why}); what Claude Desktop saved is in place"
+        )),
+        Left::Uncertain => Refusal(format!("{path}: {why}")),
+    }
+}
+
 fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Result<(), Refusal> {
     for candidate in [&options.token_file, &options.default_token_file]
         .into_iter()
@@ -929,17 +950,13 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(merged)).expect("JSON value");
     text.push('\n');
-    let backup = super::codex_config::write_retrying(
+    let backup = crate::cli::entries::json::exchange(
+        crate::bank_store::App::ClaudeDesktop,
         &path,
         raw.as_deref().unwrap_or_default(),
         text.as_bytes(),
     )
-    .map_err(|error| {
-        undo_token(format!(
-            "{} could not be written ({error}); the existing file was left as it was",
-            path.display()
-        ))
-    })?;
+    .map_err(|stopped| not_written(&path, stopped, undo_token))?;
     if raw.is_some() {
         let backup = ordinary(backup);
         outcome

@@ -12,6 +12,8 @@
 //! generator checks this), so the greedy run never gives a character back:
 //! the match from a given start is unique, and so is its end.
 
+use std::collections::HashMap;
+
 use crate::recall_unicode14 as data;
 
 /// `_MARK_REACH` (`recall.py:65`).
@@ -158,16 +160,22 @@ fn body_end(units: &[Unit], text: &[char], start: usize) -> Option<usize> {
     Some(pos)
 }
 
-/// `_MENTION_BEFORE` and `_MENTION_AFTER` (`recall.py:32-33`) around a body
-/// match, given the characters before it (nearest last) and after it.
-fn bounded(before: &[char], after: &[char], s: &Literal) -> bool {
+/// `_MENTION_BEFORE` (`recall.py:32`): may a name begin after these
+/// characters (nearest last)?
+fn may_begin(before: &[char]) -> bool {
     let n = before.len();
     // (?<![\w.])
     if n >= 1 && (is_word(before[n - 1]) || before[n - 1] == '.') {
         return false;
     }
     // (?<!\w['’])
-    if n >= 2 && is_word(before[n - 2]) && is_apostrophe(before[n - 1]) {
+    !(n >= 2 && is_word(before[n - 2]) && is_apostrophe(before[n - 1]))
+}
+
+/// `_MENTION_BEFORE` and `_MENTION_AFTER` (`recall.py:32-33`) around a body
+/// match, given the characters before it (nearest last) and after it.
+fn bounded(before: &[char], after: &[char], s: &Literal) -> bool {
+    if !may_begin(before) {
         return false;
     }
     let word_at = |k: usize| after.get(k).is_some_and(|&c| is_word(c));
@@ -197,38 +205,105 @@ fn marks_as_letters(chars: &[char]) -> Vec<char> {
         .collect()
 }
 
-/// `_mentions` (`recall.py:82-103`): does `text` name `name`? Each start is
-/// accepted when the pattern matches there in the real text (the
-/// `pattern.search` loop) and again with the combining marks within
-/// `MARK_REACH` outside the match read as letters (`_mark_bounded`). The body
-/// re-matches identically there, so only the lookarounds are re-checked.
-pub(crate) fn mentions(text: &str, name: &str) -> bool {
-    if text.is_empty() || name.is_empty() {
+/// Does the compiled name match at `start`? The pattern must match there in
+/// the real text (the `pattern.search` loop) and again with the combining
+/// marks within `MARK_REACH` outside the match read as letters
+/// (`_mark_bounded`). The body re-matches identically there, so only the
+/// lookarounds are re-checked.
+fn matches_at(units: &[Unit], text: &[char], start: usize, s: &Literal) -> bool {
+    let Some(end) = body_end(units, text, start) else {
+        return false;
+    };
+    if !bounded(&text[..start], &text[end..], s) {
         return false;
     }
-    let name: Vec<char> = name.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    let units = compile(&name);
-    let s = Literal::new('s');
-    (0..=text.len()).any(|start| {
-        let Some(end) = body_end(&units, &text, start) else {
+    let before = marks_as_letters(&text[start.saturating_sub(MARK_REACH)..start]);
+    let after = marks_as_letters(&text[end..(end + MARK_REACH).min(text.len())]);
+    bounded(&before, &after, s)
+}
+
+/// A text read once, to be asked about many names. A recall asks about every
+/// stored name, and trying each one at every position of the text was half
+/// of its time.
+pub(crate) struct Text {
+    chars: Vec<char>,
+    /// The positions where a name may begin, filed under `lower` of the
+    /// character there. The rest of the match is checked per name.
+    starts: HashMap<char, Vec<usize>>,
+    /// The possessive `s` (`_MENTION_AFTER`).
+    s: Literal,
+}
+
+impl Text {
+    pub(crate) fn new(text: &str) -> Self {
+        let chars: Vec<char> = text.chars().collect();
+        let mut starts: HashMap<char, Vec<usize>> = HashMap::new();
+        for (start, &c) in chars.iter().enumerate() {
+            let near = marks_as_letters(&chars[start.saturating_sub(MARK_REACH)..start]);
+            if may_begin(&chars[..start]) && may_begin(&near) {
+                starts.entry(lower(c)).or_default().push(start);
+            }
+        }
+        Text {
+            chars,
+            starts,
+            s: Literal::new('s'),
+        }
+    }
+
+    /// `_mentions` (`recall.py:82-103`): does the text name `name`?
+    ///
+    /// No match is missed by looking only under the name's first character.
+    /// A compiled name begins with that character as a literal, because a
+    /// separator run becomes a class only after a non-empty piece. `Folded`
+    /// accepts a character exactly when its `lower` is in the set, and each
+    /// member of the set is looked up. `Exact` accepts only the character
+    /// itself, which is filed under its own `lower`.
+    pub(crate) fn mentions(&self, name: &str) -> bool {
+        let Some(first) = name.chars().next() else {
             return false;
         };
-        if !bounded(&text[..start], &text[end..], &s) {
-            return false;
-        }
-        let before = marks_as_letters(&text[start.saturating_sub(MARK_REACH)..start]);
-        let after = marks_as_letters(&text[end..(end + MARK_REACH).min(text.len())]);
-        bounded(&before, &after, &s)
-    })
+        let filed_under = match Literal::new(first) {
+            Literal::Exact(c) => vec![lower(c)],
+            Literal::Folded(accept) => accept,
+        };
+        let mut units = None;
+        filed_under
+            .iter()
+            .filter_map(|c| self.starts.get(c))
+            .flatten()
+            .any(|&start| {
+                let units =
+                    units.get_or_insert_with(|| compile(&name.chars().collect::<Vec<char>>()));
+                matches_at(units, &self.chars, start, &self.s)
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
     use sha2::{Digest, Sha256};
 
     const GOLDEN: &str = include_str!("../harness/goldens/recall-mentions.json");
+
+    fn mentions(text: &str, name: &str) -> bool {
+        Text::new(text).mentions(name)
+    }
+
+    /// The reference: the name tried at every position, with no list of
+    /// starts, as `_mentions` runs `pattern.search`.
+    fn mentions_at_any_position(text: &str, name: &str) -> bool {
+        if text.is_empty() || name.is_empty() {
+            return false;
+        }
+        let units = compile(&name.chars().collect::<Vec<char>>());
+        let text: Vec<char> = text.chars().collect();
+        let s = Literal::new('s');
+        (0..=text.len()).any(|start| matches_at(&units, &text, start, &s))
+    }
 
     #[test]
     fn mentions_matches_python() {
@@ -237,8 +312,11 @@ mod tests {
         let mut bad = Vec::new();
         for (text, name, want) in &cases {
             let got = mentions(text, name);
-            if got != *want {
-                bad.push(format!("{text:?} / {name:?}: rust {got}, python {want}"));
+            let reference = mentions_at_any_position(text, name);
+            if got != *want || reference != *want {
+                bad.push(format!(
+                    "{text:?} / {name:?}: rust {got}, every position {reference}, python {want}"
+                ));
             }
         }
         assert!(
@@ -295,6 +373,7 @@ mod tests {
             ("gıt push", "git", true),
             ("GİT push", "git", true),
             ("ſerver up", "server", true),
+            ("ßerver up", "server", false),
             ("ΟΔΟΣ", "οδος", true),
             ("ϑeta", "θeta", true),
             ("payments_db", "payments db", true),
@@ -308,5 +387,104 @@ mod tests {
         ] {
             assert_eq!(mentions(text, name), want, "{text:?} / {name:?}");
         }
+    }
+
+    /// The characters the boundary rules turn on: a digit, the dot, both
+    /// apostrophes, the possessive `s`, separators and combining marks.
+    const EDGES: &str = "0.'\u{2019}sS_-/ \u{a0}\u{301}\u{940}";
+
+    /// Every character of the case-fix table with its capitals, `EDGES`, and
+    /// letters with no case fix.
+    fn telling_chars() -> Vec<char> {
+        let mut out: Vec<char> = data::FIXES
+            .iter()
+            .flat_map(|&(code, extra)| std::iter::once(code).chain(extra.iter().copied()))
+            .map(|code| char::from_u32(code).unwrap())
+            .collect();
+        let capitals: Vec<char> = chars()
+            .filter(|&c| lower(c) != c && out.contains(&lower(c)))
+            .collect();
+        out.extend(capitals);
+        out.extend(EDGES.chars().chain("aA\u{df}\u{928}\u{4e2d}".chars()));
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn a_name_is_found_under_every_form_of_its_first_character() {
+        let telling = telling_chars();
+        let mut found = HashSet::new();
+        for &c in &telling {
+            for &t in &telling {
+                for (text, name) in [
+                    (format!("{t}"), format!("{c}")),
+                    (format!("a {t}b"), format!("{c}b")),
+                ] {
+                    let want = mentions_at_any_position(&text, &name);
+                    assert_eq!(mentions(&text, &name), want, "{text:?} / {name:?}");
+                    if want {
+                        found.insert((c, t));
+                    }
+                }
+            }
+        }
+        for &(code, extra) in data::FIXES {
+            let c = char::from_u32(code).unwrap();
+            for t in extra.iter().map(|&k| char::from_u32(k).unwrap()) {
+                assert!(found.contains(&(c, t)), "{c:?} never found as {t:?}");
+            }
+        }
+    }
+
+    /// The list of starts may only save work. Random names over the telling
+    /// characters in random short texts, where every second character is one
+    /// of `EDGES` and every second text holds the name in an accepted spelling.
+    #[test]
+    fn the_list_of_starts_never_changes_an_answer() {
+        let telling = telling_chars();
+        let edges: Vec<char> = EDGES.chars().collect();
+        let mut state: u64 = 1533;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as usize % n
+        };
+        let (mut yes, mut no, mut at_end, mut longer) = (0, 0, 0, 0);
+        for round in 0..60_000 {
+            let name: Vec<char> = (0..below(5))
+                .map(|_| telling[below(telling.len())])
+                .collect();
+            let mut text: Vec<char> = (0..below(7))
+                .map(|_| match below(2) {
+                    0 => edges[below(edges.len())],
+                    _ => telling[below(telling.len())],
+                })
+                .collect();
+            if round % 2 == 0 {
+                let at = below(text.len() + 1);
+                for (offset, &c) in name.iter().enumerate() {
+                    let literal = Literal::new(c);
+                    let spellings: Vec<char> = telling
+                        .iter()
+                        .copied()
+                        .filter(|&t| literal.matches(t))
+                        .collect();
+                    text.insert(at + offset, spellings[below(spellings.len())]);
+                }
+                at_end += usize::from(at + name.len() == text.len());
+            }
+            longer += usize::from(name.len() > text.len());
+            let (text, name): (String, String) = (text.iter().collect(), name.iter().collect());
+            let want = mentions_at_any_position(&text, &name);
+            assert_eq!(mentions(&text, &name), want, "{text:?} / {name:?}");
+            if want { yes += 1 } else { no += 1 }
+        }
+        // The draw covers both answers and both edges of a text.
+        assert!(
+            yes > 5_000 && no > 5_000 && at_end > 5_000 && longer > 5_000,
+            "yes {yes}, no {no}, at the end {at_end}, longer name {longer}"
+        );
     }
 }

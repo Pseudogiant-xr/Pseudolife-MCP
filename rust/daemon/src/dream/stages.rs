@@ -29,6 +29,7 @@ use super::extractor::Extractor;
 use super::service::{by_float, closed_roots, episode_entry_counts, get_meta, meta_float, subtree};
 use super::stage_calls::split_session_context;
 use crate::bank::Entry;
+use crate::config::DreamConfig;
 use crate::episodes::EpisodeLog;
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -242,7 +243,7 @@ fn inference_context(
         } else {
             ""
         };
-        lines.push(format!("- ({}){mark} {}", en.source, en.text));
+        lines.push(format!("- ({}){mark} {}", en.source, *en.text));
     }
     lines.join("\n")
 }
@@ -443,10 +444,10 @@ fn digested(ready: &Ready) -> HashSet<String> {
 /// `digest_max_per_cycle`. Caller holds the writer lock.
 async fn digest_candidates(
     svc: &Service,
+    cfg: &DreamConfig,
     ready: &Ready,
     log: &EpisodeLog,
 ) -> Result<Vec<DigestCandidate>, ToolError> {
-    let cfg = &svc.config.dream;
     let cap = usize::try_from(cfg.digest_max_per_cycle).unwrap_or(0);
     let cur = Cursor::load(ready, DIGEST_CURSOR_KEY, true).await?;
     let counts = episode_entry_counts(ready);
@@ -521,7 +522,7 @@ fn utc_day(ts: f64) -> String {
 
 /// `_store_digest(text, episode_id, title)`: one entry outside the CMS gate
 /// pipeline (no surprise gate, contradiction decay or slot extraction) in
-/// the first band at surprise 1.0, the capacity victim dropped first,
+/// the first band at surprise 1.0, the capacity victim dropped with it,
 /// stamped to the summarized episode, tagged `digest`. Caller holds the
 /// writer lock and passes the text's [`digest_embedding`], made before it.
 async fn store_digest(
@@ -534,14 +535,12 @@ async fn store_digest(
 ) -> Result<(), ToolError> {
     let row = row?;
     let cfg = &svc.config.memory;
-    if let Some(idx) = crate::store::first_band_victim(ready, cfg, &[]) {
-        crate::store::evict_resident(ready, idx).await;
-    }
+    let victim = crate::store::first_band_victim(ready, cfg, &[]);
     let band0 = cfg.bands[0].clone();
-    let mut entry = Entry {
+    let entry = Entry {
         band: band0.clone(),
         stored_band: band0,
-        text: text.to_string(),
+        text: text.into(),
         surprise: 1.0,
         surprise_value: 1.0,
         embedding: row.clone(),
@@ -555,18 +554,9 @@ async fn store_digest(
         episode_title: Some(title.to_string()),
         ..Default::default()
     };
-    let id = {
-        let (e, row) = (&entry, &row);
-        crate::txn::run(ready.storage.client(), |c| async move {
-            crate::store::insert_entry_row(c, e, row).await
-        })
-        .await
-        .map_err(|e| internal(format!("entry insert failed: {e}")))?
-    };
-    entry.id = id;
-    let mut unit = row;
+    let mut unit = row.clone();
     crate::bank::normalize_query(&mut unit);
-    ready.bank.write().expect("bank lock").push(entry, &unit);
+    crate::store::save_entry(ready, entry, &row, &unit, victim).await?;
     Ok(())
 }
 
@@ -628,10 +618,10 @@ async fn summarize(
 /// `generate_digests_stage(extractor)`.
 pub async fn generate_digests_stage(
     svc: &Arc<Service>,
+    cfg: &DreamConfig,
     ready: &Arc<Ready>,
     extractor: &Extractor,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.dream;
     if !cfg.digest_enabled {
         return Ok(skipped("disabled"));
     }
@@ -641,7 +631,7 @@ pub async fn generate_digests_stage(
     let target = cfg.digest_target_chars;
     let candidates = {
         let ws = ready.write.lock().await;
-        digest_candidates(svc, ready, &ws.log).await?
+        digest_candidates(svc, cfg, ready, &ws.log).await?
     };
     let (mut scanned, mut written) = (0, 0);
     for cand in candidates {
@@ -762,6 +752,26 @@ mod tests {
             cur.to_json(),
             json!({"ts": 0.0, "retry": {}, "regenerate": ["x"], "context_deferred": []})
         );
+    }
+
+    /// A digest is saved as a note is: one that fails drops no older note.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+    async fn a_digest_that_cannot_be_saved_drops_no_older_note() {
+        use crate::store::save_tests::{CHEAPEST, full, state};
+        let f = full("save-digest").await;
+        let before = state(&f).await;
+        let save = async |text: &str| {
+            let row = digest_embedding(&f.ready, "a digest").await;
+            let _ws = f.ready.write.lock().await;
+            store_digest(&f.svc, &f.ready, text, row, "episode", "title").await
+        };
+        save("a\0b").await.expect_err("PostgreSQL refuses it");
+        assert_eq!(state(&f).await, before);
+        save("A digest.").await.unwrap();
+        let after = state(&f).await;
+        assert_eq!((after.notes.len(), after.drops), (3, (1, 1)));
+        assert!(!after.notes.iter().any(|n| n == CHEAPEST));
     }
 
     #[test]

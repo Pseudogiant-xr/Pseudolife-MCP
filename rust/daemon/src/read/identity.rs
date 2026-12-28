@@ -58,6 +58,44 @@ async fn active_session(db: &Client, now: f64) -> Option<String> {
     Some(sid)
 }
 
+/// The open root an `episode` handle names, for the event a read records: the
+/// one whose session key it is, else the only one whose id starts with it (8
+/// characters or more), as `WriteState::resolve_handle_with` reads a handle
+/// without resuming. A read never reopens an episode, so a handle that names
+/// no open root is None and the caller's own episode stands.
+pub async fn open_handle_root(db: &Client, handle: &str) -> Option<String> {
+    // PostgreSQL text holds no NUL, and a failed query here would abort the
+    // transaction a caller may hold.
+    if handle.chars().count() < 8
+        || handle.contains('\0')
+        || crate::mutants::active("mcp-handle-no-event-episode")
+    {
+        return None;
+    }
+    let rows = db
+        .query(
+            "SELECT id, session_key, ended_at IS NULL FROM episodes WHERE parent_id IS NULL \
+             AND (session_key = $1 OR (ended_at IS NULL AND starts_with(id, $1)))",
+            &[&handle],
+        )
+        .await
+        .ok()?;
+    let roots: Vec<(String, Option<String>, bool)> = rows
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+    // A session key is never also read as an id prefix, even when closed.
+    let is_key = roots.iter().any(|r| r.1.as_deref() == Some(handle));
+    let named: Vec<&(String, Option<String>, bool)> = roots
+        .iter()
+        .filter(|(_, key, open)| *open && (!is_key || key.as_deref() == Some(handle)))
+        .collect();
+    match named[..] {
+        [(id, Some(_), _)] => Some(id.clone()),
+        _ => None,
+    }
+}
+
 /// `EpisodeManager.open_leaf_for`: the deepest open episode of the session
 /// (the open episode no other open one names as parent), latest start first.
 pub async fn open_leaf_episode(db: &Client, session: &str) -> Option<String> {

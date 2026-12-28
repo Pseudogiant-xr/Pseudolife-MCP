@@ -1,0 +1,8153 @@
+{
+ "bank_sha256": "36bc5ae4356d1341a8bcabfa139ecbfb4d13e68922f556294eaeca2d0c08830e",
+ "binary_sha256": "6b9ece94cfb0b9ff54c3dce3911ab1c3470f9ec8f7eacda7fa83580fad2358c1",
+ "board_lease": "held from start to end, confirmed by the operator",
+ "bytes": 334329535,
+ "cells": [
+  {
+   "bank": "seeded",
+   "commit_ms": 0.423,
+   "mode": "serving",
+   "name": "01-serving-off-seeded",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 4.991688,
+     "low": 1.740125,
+     "mean": 1.9705011,
+     "n": 40,
+     "p50": 1.860426,
+     "p95": 1.980055
+    },
+    "fact_set": {
+     "high": 93.812469,
+     "low": 58.699574,
+     "mean": 75.2215762,
+     "n": 40,
+     "p50": 73.990656,
+     "p95": 90.663837
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 2958.103442,
+     "low": 720.216344,
+     "mean": 811.84611415,
+     "n": 40,
+     "p50": 746.322905,
+     "p95": 886.42332,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5046472,
+    "load_after": [
+     4.96,
+     3.88,
+     5.12
+    ],
+    "load_before": [
+     3.22,
+     2.98,
+     5.68
+    ],
+    "mode": "serving",
+    "peak_kib": 5291892,
+    "ready_ms": 10022.271134,
+    "recall": {
+     "high": 4807.230471,
+     "low": 3058.918044,
+     "mean": 3586.0318183249997,
+     "n": 40,
+     "p50": 3358.436323,
+     "p95": 4375.445038,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       15,
+       15.875,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 6217.462793,
+     "low": 654.68462,
+     "mean": 3404.9001341249996,
+     "n": 40,
+     "p50": 3968.490763,
+     "p95": 5681.005312,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "off",
+    "runs": 40,
+    "search": {
+     "high": 264.159611,
+     "low": 149.999219,
+     "mean": 178.090833075,
+     "n": 40,
+     "p50": 164.830349,
+     "p95": 247.048593,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 190.395481,
+     "low": 145.646621,
+     "mean": 159.690516925,
+     "n": 40,
+     "p50": 157.939308,
+     "p95": 174.632393,
+     "qps": 6.262045753400592,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 326.360088,
+     "low": 158.955116,
+     "mean": 310.065392,
+     "n": 40,
+     "p50": 314.25034,
+     "p95": 322.340158,
+     "qps": 6.37214342362049,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 675.570824,
+     "low": 171.811651,
+     "mean": 618.7994012749999,
+     "n": 40,
+     "p50": 635.038203,
+     "p95": 669.232002,
+     "qps": 6.228321680203677,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 1289.651263,
+     "low": 172.755748,
+     "mean": 1163.33978305,
+     "n": 40,
+     "p50": 1268.681549,
+     "p95": 1284.946115,
+     "qps": 6.287841016162821,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 308.300046,
+     "low": 245.048545,
+     "mean": 260.96510425,
+     "n": 40,
+     "p50": 257.557831,
+     "p95": 280.57089,
+     "qps": 3.8319025914343903,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 641.879325,
+     "low": 285.575517,
+     "mean": 525.179306775,
+     "n": 40,
+     "p50": 517.748886,
+     "p95": 621.355569,
+     "qps": 3.763981941624388,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 1074.358508,
+     "low": 261.80958,
+     "mean": 1001.2173286999999,
+     "n": 40,
+     "p50": 1036.336291,
+     "p95": 1059.948007,
+     "qps": 3.852159004235141,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 2326.210362,
+     "low": 268.302533,
+     "mean": 1947.9384937,
+     "n": 40,
+     "p50": 2080.19696,
+     "p95": 2311.216863,
+     "qps": 3.7423422155179047,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 244.36528,
+     "low": 90.522408,
+     "mean": 105.9678447,
+     "n": 40,
+     "p50": 99.492944,
+     "p95": 119.549422
+    },
+    "workload_max_kib": 5292696,
+    "workload_samples": 3934
+   },
+   "seconds": 407,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.459,
+   "mode": "serving",
+   "name": "02-serving-on-seeded",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 11.047871,
+     "low": 1.722805,
+     "mean": 2.15233925,
+     "n": 40,
+     "p50": 1.885915,
+     "p95": 2.207114
+    },
+    "fact_set": {
+     "high": 94.348707,
+     "low": 59.186082,
+     "mean": 75.8069153,
+     "n": 40,
+     "p50": 75.793538,
+     "p95": 91.759994
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 2818.453457,
+     "low": 722.29792,
+     "mean": 798.60050415,
+     "n": 40,
+     "p50": 747.366253,
+     "p95": 764.018088,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5025248,
+    "load_after": [
+     3.47,
+     3.55,
+     4.21
+    ],
+    "load_before": [
+     4.96,
+     3.88,
+     5.12
+    ],
+    "mode": "serving",
+    "peak_kib": 5507276,
+    "ready_ms": 9643.928354,
+    "recall": {
+     "high": 7567.359714,
+     "low": 5436.10917,
+     "mean": 6270.7745280750005,
+     "n": 40,
+     "p50": 6168.138763,
+     "p95": 7185.543294,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       14,
+       15.725,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 12628.275527,
+     "low": 1046.617813,
+     "mean": 6117.15238175,
+     "n": 40,
+     "p50": 6944.454539,
+     "p95": 11842.926996,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "on",
+    "runs": 40,
+    "search": {
+     "high": 822.346612,
+     "low": 649.818453,
+     "mean": 719.758080975,
+     "n": 40,
+     "p50": 712.282346,
+     "p95": 797.476078,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 770.175771,
+     "low": 649.948483,
+     "mean": 707.7557415250001,
+     "n": 40,
+     "p50": 709.811593,
+     "p95": 744.801529,
+     "qps": 1.4129129579192292,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 1533.695211,
+     "low": 739.689893,
+     "mean": 1392.4659646750001,
+     "n": 40,
+     "p50": 1397.584924,
+     "p95": 1469.148444,
+     "qps": 1.4180840187502137,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 2990.133108,
+     "low": 671.699415,
+     "mean": 2726.00982515,
+     "n": 40,
+     "p50": 2814.264948,
+     "p95": 2955.327061,
+     "qps": 1.412576177018733,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 5723.440332,
+     "low": 689.026948,
+     "mean": 5154.882391875,
+     "n": 40,
+     "p50": 5630.406751,
+     "p95": 5713.690638,
+     "qps": 1.4170856601095456,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 899.144427,
+     "low": 737.851658,
+     "mean": 829.2561727750001,
+     "n": 40,
+     "p50": 827.695008,
+     "p95": 886.079132,
+     "qps": 1.2058974125595874,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 1777.571389,
+     "low": 840.634233,
+     "mean": 1661.148593075,
+     "n": 40,
+     "p50": 1676.727298,
+     "p95": 1757.530582,
+     "qps": 1.189105147286764,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 3453.755218,
+     "low": 840.537303,
+     "mean": 3236.53140855,
+     "n": 40,
+     "p50": 3348.47108,
+     "p95": 3419.957779,
+     "qps": 1.1892704655334976,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 6996.754999,
+     "low": 890.958509,
+     "mean": 6263.196677325001,
+     "n": 40,
+     "p50": 6828.888618,
+     "p95": 6954.317312,
+     "qps": 1.1671413900036542,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 246.578771,
+     "low": 88.074944,
+     "mean": 103.61239680000001,
+     "n": 40,
+     "p50": 99.184765,
+     "p95": 110.899043
+    },
+    "workload_max_kib": 5507988,
+    "workload_samples": 8097
+   },
+   "seconds": 823,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.42,
+   "mode": "serving",
+   "name": "03-serving-on-seeded",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 2.819793,
+     "low": 1.710095,
+     "mean": 1.910466125,
+     "n": 40,
+     "p50": 1.877255,
+     "p95": 2.085165
+    },
+    "fact_set": {
+     "high": 101.623901,
+     "low": 60.485029,
+     "mean": 75.77649327499999,
+     "n": 40,
+     "p50": 75.53159,
+     "p95": 88.717354
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 831.137795,
+     "low": 705.635468,
+     "mean": 745.557901425,
+     "n": 40,
+     "p50": 740.562335,
+     "p95": 773.550452,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5014272,
+    "load_after": [
+     3.63,
+     3.56,
+     3.8
+    ],
+    "load_before": [
+     3.47,
+     3.55,
+     4.21
+    ],
+    "mode": "serving",
+    "peak_kib": 5503804,
+    "ready_ms": 9798.142072,
+    "recall": {
+     "high": 7380.491949,
+     "low": 5480.72493,
+     "mean": 6252.65830645,
+     "n": 40,
+     "p50": 6109.600861,
+     "p95": 7053.971626,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       15,
+       15.875,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 13270.176095,
+     "low": 1057.876403,
+     "mean": 6094.4005186,
+     "n": 40,
+     "p50": 6841.53156,
+     "p95": 11760.72383,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "on",
+    "runs": 40,
+    "search": {
+     "high": 851.057085,
+     "low": 644.085311,
+     "mean": 717.6348201,
+     "n": 40,
+     "p50": 710.612375,
+     "p95": 804.37264,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 740.017787,
+     "low": 645.775907,
+     "mean": 700.6731829,
+     "n": 40,
+     "p50": 706.375356,
+     "p95": 728.664497,
+     "qps": 1.4271950851607496,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 1461.069804,
+     "low": 716.768349,
+     "mean": 1389.7502201,
+     "n": 40,
+     "p50": 1411.841515,
+     "p95": 1449.462515,
+     "qps": 1.4211248587109626,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 2891.11905,
+     "low": 715.505172,
+     "mean": 2698.7226372,
+     "n": 40,
+     "p50": 2797.321919,
+     "p95": 2862.541046,
+     "qps": 1.4278991561569452,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 5781.488002,
+     "low": 763.932033,
+     "mean": 5170.327006425,
+     "n": 40,
+     "p50": 5627.494181,
+     "p95": 5773.506563,
+     "qps": 1.4086729452982087,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 939.270398,
+     "low": 742.52456,
+     "mean": 852.8323894749999,
+     "n": 40,
+     "p50": 859.64299,
+     "p95": 907.120384,
+     "qps": 1.1725608850582592,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 1791.986166,
+     "low": 850.647463,
+     "mean": 1666.156460275,
+     "n": 40,
+     "p50": 1685.390999,
+     "p95": 1749.809707,
+     "qps": 1.185619125438559,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 3474.238773,
+     "low": 862.222453,
+     "mean": 3248.9943538750003,
+     "n": 40,
+     "p50": 3359.294128,
+     "p95": 3471.161872,
+     "qps": 1.1852571484504797,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 6764.770764,
+     "low": 883.163487,
+     "mean": 6111.790270775,
+     "n": 40,
+     "p50": 6685.231454,
+     "p95": 6748.867246,
+     "qps": 1.1972004735240822,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 255.928356,
+     "low": 86.95002,
+     "mean": 105.680195075,
+     "n": 40,
+     "p50": 101.313181,
+     "p95": 119.905962
+    },
+    "workload_max_kib": 5504564,
+    "workload_samples": 8057
+   },
+   "seconds": 820,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.421,
+   "mode": "serving",
+   "name": "04-serving-off-seeded",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 2.259275,
+     "low": 1.677405,
+     "mean": 1.8967250750000002,
+     "n": 40,
+     "p50": 1.881723,
+     "p95": 2.133443
+    },
+    "fact_set": {
+     "high": 100.18282,
+     "low": 59.759792,
+     "mean": 75.5378269,
+     "n": 40,
+     "p50": 75.543509,
+     "p95": 88.427141
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 2304.357367,
+     "low": 699.724033,
+     "mean": 782.254116975,
+     "n": 40,
+     "p50": 742.215351,
+     "p95": 765.393719,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5054948,
+    "load_after": [
+     3.95,
+     3.71,
+     3.77
+    ],
+    "load_before": [
+     3.63,
+     3.56,
+     3.8
+    ],
+    "mode": "serving",
+    "peak_kib": 5294304,
+    "ready_ms": 9787.849764,
+    "recall": {
+     "high": 4861.983101,
+     "low": 3062.003361,
+     "mean": 3603.8814394499996,
+     "n": 40,
+     "p50": 3431.543281,
+     "p95": 4352.229714,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       15,
+       15.875,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 6506.449349,
+     "low": 658.301074,
+     "mean": 3385.460335975,
+     "n": 40,
+     "p50": 4006.239822,
+     "p95": 5583.718571,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "off",
+    "runs": 40,
+    "search": {
+     "high": 259.104892,
+     "low": 150.987322,
+     "mean": 177.204996225,
+     "n": 40,
+     "p50": 163.953295,
+     "p95": 248.532261,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 186.395249,
+     "low": 149.618837,
+     "mean": 161.654450425,
+     "n": 40,
+     "p50": 160.925878,
+     "p95": 173.529023,
+     "qps": 6.185969180891914,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 343.713019,
+     "low": 164.734655,
+     "mean": 314.912317975,
+     "n": 40,
+     "p50": 315.584057,
+     "p95": 336.771993,
+     "qps": 6.274526381466329,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 698.436979,
+     "low": 162.985721,
+     "mean": 631.1472461000001,
+     "n": 40,
+     "p50": 653.879915,
+     "p95": 686.325962,
+     "qps": 6.106602028911135,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 1354.189289,
+     "low": 165.864821,
+     "mean": 1170.77973765,
+     "n": 40,
+     "p50": 1271.364958,
+     "p95": 1346.216347,
+     "qps": 6.213660128165759,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 275.623897,
+     "low": 247.642954,
+     "mean": 258.877779975,
+     "n": 40,
+     "p50": 257.46164,
+     "p95": 272.579748,
+     "qps": 3.86280152568674,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 540.93535,
+     "low": 259.600773,
+     "mean": 507.88644624999995,
+     "n": 40,
+     "p50": 511.988301,
+     "p95": 531.353383,
+     "qps": 3.887918897511034,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 1082.307438,
+     "low": 256.454534,
+     "mean": 997.1377118,
+     "n": 40,
+     "p50": 1035.680032,
+     "p95": 1057.073677,
+     "qps": 3.863180900293241,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 2130.198907,
+     "low": 257.847279,
+     "mean": 1892.209682725,
+     "n": 40,
+     "p50": 2058.979386,
+     "p95": 2113.780705,
+     "qps": 3.8644399841410917,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 242.419187,
+     "low": 90.225511,
+     "mean": 105.675906825,
+     "n": 40,
+     "p50": 99.379883,
+     "p95": 128.933148
+    },
+    "workload_max_kib": 5295180,
+    "workload_samples": 3917
+   },
+   "seconds": 405,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.442,
+   "mode": "hook",
+   "name": "05-hook-off-seeded",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 4313.10939,
+     "low": 716.579137,
+     "mean": 2359.093042175,
+     "n": 40,
+     "p50": 3271.923578,
+     "p95": 3425.180993,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 3494.40394,
+     "low": 729.408342,
+     "mean": 2376.5892591,
+     "n": 40,
+     "p50": 3273.370293,
+     "p95": 3452.968406,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5040096,
+    "load_after": [
+     3.31,
+     3.53,
+     3.69
+    ],
+    "load_before": [
+     3.87,
+     3.69,
+     3.76
+    ],
+    "mode": "hook",
+    "peak_kib": 5054580,
+    "ready_ms": 9747.155584,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5055280,
+    "workload_samples": 1891
+   },
+   "seconds": 202,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "no-board",
+   "commit_ms": 0.437,
+   "mode": "hook",
+   "name": "06-hook-off-no-board",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 4740.592157,
+     "low": 710.085489,
+     "mean": 2216.4373829749998,
+     "n": 40,
+     "p50": 3167.520603,
+     "p95": 3484.386306,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 4806.288667,
+     "low": 716.828576,
+     "mean": 2259.2285182,
+     "n": 40,
+     "p50": 3243.740927,
+     "p95": 3529.720307,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5050340,
+    "load_after": [
+     3.47,
+     3.56,
+     3.68
+    ],
+    "load_before": [
+     3.29,
+     3.53,
+     3.68
+    ],
+    "mode": "hook",
+    "peak_kib": 5064848,
+    "ready_ms": 9657.911886,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5065700,
+    "workload_samples": 1787
+   },
+   "seconds": 191,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "no-episodes",
+   "commit_ms": 2.812,
+   "mode": "hook",
+   "name": "07-hook-off-no-episodes",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 195.978575,
+     "low": 18.573025,
+     "mean": 100.84260342500001,
+     "n": 40,
+     "p50": 88.097632,
+     "p95": 180.398,
+     "reply": {
+      "bytes": [
+       2870,
+       2870.0,
+       2870
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 229.805307,
+     "low": 33.335113,
+     "mean": 112.043988775,
+     "n": 40,
+     "p50": 97.441979,
+     "p95": 211.82213,
+     "reply": {
+      "bytes": [
+       3062,
+       3062.0,
+       3062
+      ]
+     }
+    },
+    "idle_kib": 5050496,
+    "load_after": [
+     3.29,
+     3.51,
+     3.66
+    ],
+    "load_before": [
+     3.51,
+     3.57,
+     3.68
+    ],
+    "mode": "hook",
+    "peak_kib": 5079456,
+    "ready_ms": 9716.398512,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5065992,
+    "workload_samples": 85
+   },
+   "seconds": 21,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "no-episodes",
+   "commit_ms": 0.434,
+   "mode": "hook",
+   "name": "08-hook-on-no-episodes",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 66.069209,
+     "low": 12.316297,
+     "mean": 36.730680625000005,
+     "n": 40,
+     "p50": 36.117744,
+     "p95": 59.723651,
+     "reply": {
+      "bytes": [
+       2870,
+       2870.0,
+       2870
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 85.86878,
+     "low": 20.604158,
+     "mean": 43.5561622,
+     "n": 40,
+     "p50": 42.011883,
+     "p95": 69.767157,
+     "reply": {
+      "bytes": [
+       3062,
+       3062.0,
+       3062
+      ]
+     }
+    },
+    "idle_kib": 5071016,
+    "load_after": [
+     3.62,
+     3.58,
+     3.68
+    ],
+    "load_before": [
+     3.34,
+     3.52,
+     3.66
+    ],
+    "mode": "hook",
+    "peak_kib": 5085848,
+    "ready_ms": 9696.672131,
+    "reranker": "on",
+    "runs": 40,
+    "workload_max_kib": 5085848,
+    "workload_samples": 32
+   },
+   "seconds": 15,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "no-board",
+   "commit_ms": 0.385,
+   "mode": "hook",
+   "name": "09-hook-on-no-board",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 5817.920014,
+     "low": 709.548061,
+     "mean": 2640.9770656749997,
+     "n": 40,
+     "p50": 3272.013448,
+     "p95": 3910.761669,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 5889.791338,
+     "low": 732.86838,
+     "mean": 2727.5710544000003,
+     "n": 40,
+     "p50": 3299.408979,
+     "p95": 4516.172294,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5011788,
+    "load_after": [
+     3.68,
+     3.48,
+     3.6
+    ],
+    "load_before": [
+     3.62,
+     3.58,
+     3.68
+    ],
+    "mode": "hook",
+    "peak_kib": 5027064,
+    "ready_ms": 9726.780755,
+    "reranker": "on",
+    "runs": 40,
+    "workload_max_kib": 5027704,
+    "workload_samples": 2144
+   },
+   "seconds": 227,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 2.557,
+   "mode": "hook",
+   "name": "10-hook-on-seeded",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 4208.509255,
+     "low": 727.534121,
+     "mean": 2550.603947125,
+     "n": 40,
+     "p50": 3281.921068,
+     "p95": 3492.232902,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 3514.227465,
+     "low": 734.374222,
+     "mean": 2514.3302535,
+     "n": 40,
+     "p50": 3282.605955,
+     "p95": 3460.5172,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5071680,
+    "load_after": [
+     4.08,
+     3.66,
+     3.63
+    ],
+    "load_before": [
+     3.62,
+     3.47,
+     3.59
+    ],
+    "mode": "hook",
+    "peak_kib": 5089384,
+    "ready_ms": 9800.777886,
+    "reranker": "on",
+    "runs": 40,
+    "workload_max_kib": 5090264,
+    "workload_samples": 2022
+   },
+   "seconds": 215,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 2.611,
+   "mode": "serving",
+   "name": "11-serving-off-seeded-stages",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 11.074586,
+     "low": 1.830335,
+     "mean": 2.421332275,
+     "n": 40,
+     "p50": 1.964604,
+     "p95": 2.281453
+    },
+    "fact_set": {
+     "high": 94.231648,
+     "low": 59.483956,
+     "mean": 76.804061425,
+     "n": 40,
+     "p50": 79.855803,
+     "p95": 90.3444
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 2622.805171,
+     "low": 754.722068,
+     "mean": 845.17631095,
+     "n": 40,
+     "p50": 782.639742,
+     "p95": 832.988105,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5039116,
+    "load_after": [
+     4.19,
+     3.86,
+     3.72
+    ],
+    "load_before": [
+     4.24,
+     3.7,
+     3.65
+    ],
+    "mode": "serving",
+    "peak_kib": 5304712,
+    "ready_ms": 9747.445471,
+    "recall": {
+     "high": 4848.931242,
+     "low": 2791.283358,
+     "mean": 3602.807803225,
+     "n": 40,
+     "p50": 3431.637931,
+     "p95": 4362.768461,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       14,
+       15.675,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 6391.611855,
+     "low": 649.477765,
+     "mean": 3382.5935196500004,
+     "n": 40,
+     "p50": 4069.009613,
+     "p95": 5658.48445,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "off",
+    "runs": 40,
+    "search": {
+     "high": 274.517538,
+     "low": 150.828642,
+     "mean": 181.048463,
+     "n": 40,
+     "p50": 168.710266,
+     "p95": 252.849045,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 201.646484,
+     "low": 146.881724,
+     "mean": 161.15237414999999,
+     "n": 40,
+     "p50": 159.700274,
+     "p95": 176.483042,
+     "qps": 6.205239738377747,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 332.881267,
+     "low": 153.603593,
+     "mean": 318.357934575,
+     "n": 40,
+     "p50": 322.342499,
+     "p95": 330.386505,
+     "qps": 6.201407414870043,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 685.128584,
+     "low": 150.743312,
+     "mean": 618.044373525,
+     "n": 40,
+     "p50": 637.393172,
+     "p95": 674.069008,
+     "qps": 6.231467819175809,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 1346.562771,
+     "low": 156.715834,
+     "mean": 1173.14709765,
+     "n": 40,
+     "p50": 1268.705433,
+     "p95": 1334.955387,
+     "qps": 6.2363273725791855,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 315.81449,
+     "low": 239.391167,
+     "mean": 263.234874375,
+     "n": 40,
+     "p50": 264.18412,
+     "p95": 281.032078,
+     "qps": 3.798864681843034,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 536.276626,
+     "low": 253.811592,
+     "mean": 509.50983210000004,
+     "n": 40,
+     "p50": 514.812673,
+     "p95": 527.945651,
+     "qps": 3.877394477253106,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 1203.871135,
+     "low": 246.641335,
+     "mean": 1007.6962544,
+     "n": 40,
+     "p50": 1032.410996,
+     "p95": 1164.026358,
+     "qps": 3.821896171197968,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 2125.796143,
+     "low": 250.847191,
+     "mean": 1903.00120175,
+     "n": 40,
+     "p50": 2077.548943,
+     "p95": 2118.491455,
+     "qps": 3.8350424695618384,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 230.248835,
+     "low": 91.070667,
+     "mean": 105.22949967499999,
+     "n": 40,
+     "p50": 100.378908,
+     "p95": 128.266842
+    },
+    "workload_max_kib": 5305212,
+    "workload_samples": 3946
+   },
+   "seconds": 408,
+   "stage": {
+    "fact_get": {
+     "pg": {
+      "count": 10.05,
+      "ms": 1.7447651500000005
+     },
+     "txheld": {
+      "count": 2.000000000000001,
+      "ms": 1.8500345
+     },
+     "txwait": {
+      "count": 2.000000000000001,
+      "ms": 0.0004067499999999999
+     }
+    },
+    "fact_set": {
+     "embed": {
+      "count": 1.0000000000000004,
+      "ms": 52.983051350000004
+     },
+     "embedwait": {
+      "count": 2.000000000000001,
+      "ms": 0.00034825
+     },
+     "pg": {
+      "count": 236.97500000000008,
+      "ms": 19.508414600000005
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 21.725419000000002
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0011710000000000002
+     }
+    },
+    "hook": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 8.56420805
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 833.0981701250001
+     },
+     "pg": {
+      "count": 5621.524999999997,
+      "ms": 792.3434703749999
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8631525499999999
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 834.719928525
+     },
+     "txheld": {
+      "count": 1124.5,
+      "ms": 823.5493106249999
+     },
+     "txwait": {
+      "count": 1124.5,
+      "ms": 0.1352194
+     }
+    },
+    "recall": {
+     "annotate": {
+      "count": 1.0000000000000004,
+      "ms": 109.951196575
+     },
+     "embed": {
+      "count": 1.3499999999999999,
+      "ms": 105.423175625
+     },
+     "embedwait": {
+      "count": 1.3499999999999999,
+      "ms": 0.00024425
+     },
+     "neighbour": {
+      "count": 2.124999999999999,
+      "ms": 349.5471702500001
+     },
+     "neighbourwait": {
+      "count": 2.124999999999999,
+      "ms": 0.23956025
+     },
+     "pg": {
+      "count": 104.27499999999996,
+      "ms": 29.3777418
+     },
+     "rank": {
+      "count": 6.999999999999996,
+      "ms": 994.3822980500001
+     },
+     "searchheld": {
+      "count": 6.999999999999996,
+      "ms": 1115.4003377499998
+     },
+     "searchwait": {
+      "count": 6.999999999999996,
+      "ms": 0.002899500000000001
+     },
+     "seeds": {
+      "count": 1.0000000000000004,
+      "ms": 1907.7316368
+     },
+     "txheld": {
+      "count": 23.624999999999996,
+      "ms": 396.58256284999993
+     },
+     "txwait": {
+      "count": 23.624999999999996,
+      "ms": 0.06690422499999996
+     },
+     "vocabulary": {
+      "count": 1.0000000000000004,
+      "ms": 102.7152835
+     },
+     "writeheld": {
+      "count": 6.999999999999996,
+      "ms": 994.9619417749998
+     },
+     "writewait": {
+      "count": 6.999999999999996,
+      "ms": 0.38212877500000003
+     }
+    },
+    "recall_new": {
+     "annotate": {
+      "count": 1.0000000000000004,
+      "ms": 108.76504005
+     },
+     "embed": {
+      "count": 6.524999999999997,
+      "ms": 639.248104025
+     },
+     "embedwait": {
+      "count": 6.524999999999997,
+      "ms": 0.0011165
+     },
+     "neighbour": {
+      "count": 3.2499999999999987,
+      "ms": 528.5986738
+     },
+     "neighbourwait": {
+      "count": 3.2499999999999987,
+      "ms": 0.21103407500000002
+     },
+     "pg": {
+      "count": 115.52500000000002,
+      "ms": 25.6405103
+     },
+     "rank": {
+      "count": 6.524999999999997,
+      "ms": 976.651869025
+     },
+     "searchheld": {
+      "count": 6.524999999999997,
+      "ms": 1632.9686519
+     },
+     "searchwait": {
+      "count": 6.524999999999997,
+      "ms": 0.0029472499999999998
+     },
+     "seeds": {
+      "count": 1.0000000000000004,
+      "ms": 983.058831325
+     },
+     "txheld": {
+      "count": 26.05,
+      "ms": 528.9288249
+     },
+     "txwait": {
+      "count": 26.05,
+      "ms": 0.11312692500000002
+     },
+     "vocabulary": {
+      "count": 1.0000000000000004,
+      "ms": 103.45712120000002
+     },
+     "writeheld": {
+      "count": 6.524999999999997,
+      "ms": 977.3081275749998
+     },
+     "writewait": {
+      "count": 6.524999999999997,
+      "ms": 0.29845905000000006
+     }
+    },
+    "search": {
+     "cortex": {
+      "count": 1.0000000000000004,
+      "ms": 12.934302450000002
+     },
+     "embed": {
+      "count": 0.19999999999999998,
+      "ms": 14.831382224999999
+     },
+     "embedwait": {
+      "count": 0.19999999999999998,
+      "ms": 2.45e-05
+     },
+     "pg": {
+      "count": 25.974999999999984,
+      "ms": 4.976932425
+     },
+     "rank": {
+      "count": 1.0000000000000004,
+      "ms": 148.29354412500004
+     },
+     "searchheld": {
+      "count": 1.0000000000000004,
+      "ms": 179.07322257500002
+     },
+     "searchwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00028450000000000003
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.346369675000002
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0015734999999999998
+     },
+     "writeheld": {
+      "count": 1.0000000000000004,
+      "ms": 148.39516275000005
+     },
+     "writewait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00048374999999999997
+     }
+    },
+    "search_1": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.090272525
+     },
+     "pg": {
+      "count": 26.15,
+      "ms": 4.921890299999999
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 142.987472525
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 158.6064477
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 0.0002275
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.244774525
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0014295
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 143.085530275
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.000417
+     }
+    },
+    "search_2": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 12.79148405
+     },
+     "pg": {
+      "count": 26.35,
+      "ms": 4.689433225
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 144.60907319999998
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 160.77558575
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 155.632247575
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 15.940805000000001
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.629197275
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 144.7107389
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00048199999999999995
+     }
+    },
+    "search_4": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 12.8664509
+     },
+     "pg": {
+      "count": 26.125,
+      "ms": 4.896904924999999
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 143.554659425
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 160.0051067
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 455.8572919
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.227997725
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.8436856
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 143.65369785000001
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00047000000000000004
+     }
+    },
+    "search_8": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.05685085
+     },
+     "pg": {
+      "count": 26.325,
+      "ms": 4.656421625
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 143.6710429
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 159.86411425
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 1011.0842036
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 15.967490725
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.6151536
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 143.7684722
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.000462
+     }
+    },
+    "search_new_1": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 12.927595400000001
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 97.18793170000001
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00015125
+     },
+     "pg": {
+      "count": 26.45,
+      "ms": 5.017227350000001
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 147.97707452499998
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 261.33581375
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 0.00021625
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.329747875000002
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.00182825
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 148.089880575
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00058975
+     }
+    },
+    "search_new_2": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.0667877
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 92.636655775
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00025125
+     },
+     "pg": {
+      "count": 26.45,
+      "ms": 5.234701025
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 148.46705235
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 257.451014275
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 249.93665915000003
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.497730475
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0017719749999999999
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 148.59054012500002
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00061425
+     }
+    },
+    "search_new_4": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.323970675000002
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 97.3716323
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00016199999999999998
+     },
+     "pg": {
+      "count": 26.55,
+      "ms": 5.257414949999999
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 147.175523475
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 261.1818427
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 744.2800466
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.8032729
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.00188475
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 147.297989325
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0006345
+     }
+    },
+    "search_new_8": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.141182950000001
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 95.104110025
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00018875
+     },
+     "pg": {
+      "count": 26.425,
+      "ms": 4.992600475
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 148.9660335
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 260.28297455
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 1640.4793083749998
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.339448824999998
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0018635
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 149.10890502499998
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0006555
+     }
+    },
+    "store": {
+     "embed": {
+      "count": 1.0000000000000004,
+      "ms": 90.730646725
+     },
+     "embedwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00018100000000000004
+     },
+     "pg": {
+      "count": 12.899999999999993,
+      "ms": 2.2531622499999995
+     },
+     "txheld": {
+      "count": 2.000000000000001,
+      "ms": 2.308773325000001
+     },
+     "txwait": {
+      "count": 2.000000000000001,
+      "ms": 0.0007352499999999998
+     }
+    }
+   },
+   "stages": true
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.44,
+   "mode": "serving",
+   "name": "12-serving-on-seeded-stages",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "fact_get": {
+     "high": 3.09169,
+     "low": 1.801085,
+     "mean": 2.200288075,
+     "n": 40,
+     "p50": 2.106774,
+     "p95": 2.717051
+    },
+    "fact_set": {
+     "high": 109.690484,
+     "low": 59.599185,
+     "mean": 83.684634675,
+     "n": 40,
+     "p50": 83.385961,
+     "p95": 104.596115
+    },
+    "failures": [],
+    "filtered": 0,
+    "hook": {
+     "high": 2190.786371,
+     "low": 769.773181,
+     "mean": 978.656538125,
+     "n": 40,
+     "p50": 939.864274,
+     "p95": 1135.918845,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "idle_kib": 5024988,
+    "load_after": [
+     6.7,
+     6.09,
+     5.04
+    ],
+    "load_before": [
+     4.19,
+     3.86,
+     3.72
+    ],
+    "mode": "serving",
+    "peak_kib": 5504968,
+    "ready_ms": 9759.386234,
+    "recall": {
+     "high": 7742.642703,
+     "low": 5673.646163,
+     "mean": 6445.644482,
+     "n": 40,
+     "p50": 6403.626028,
+     "p95": 7268.802953,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       15,
+       15.0,
+       15
+      ],
+      "entities": [
+       10,
+       10.0,
+       10
+      ],
+      "seeds": [
+       15,
+       15.875,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "recall_new": {
+     "high": 13537.213651,
+     "low": 1109.027578,
+     "mean": 6327.19165375,
+     "n": 40,
+     "p50": 7043.845831,
+     "p95": 12188.828475,
+     "reply": {
+      "cut": [
+       0,
+       0.0,
+       0
+      ],
+      "edges": [
+       0,
+       10.375,
+       15
+      ],
+      "entities": [
+       1,
+       7.475,
+       10
+      ],
+      "seeds": [
+       1,
+       8.35,
+       16
+      ],
+      "texts": [
+       6,
+       6.0,
+       6
+      ]
+     }
+    },
+    "repeats": 0,
+    "reranker": "on",
+    "runs": 40,
+    "search": {
+     "high": 844.772888,
+     "low": 657.017261,
+     "mean": 747.1287583000001,
+     "n": 40,
+     "p50": 737.95844,
+     "p95": 818.093981,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_1": {
+     "high": 792.615604,
+     "low": 668.465461,
+     "mean": 734.6283109,
+     "n": 40,
+     "p50": 734.773902,
+     "p95": 783.165759,
+     "qps": 1.3612292509830959,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_2": {
+     "high": 1541.695439,
+     "low": 728.599818,
+     "mean": 1455.16716985,
+     "n": 40,
+     "p50": 1486.39381,
+     "p95": 1534.617787,
+     "qps": 1.3559795162271107,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_4": {
+     "high": 3130.49236,
+     "low": 732.278638,
+     "mean": 2846.623602725,
+     "n": 40,
+     "p50": 2958.088687,
+     "p95": 3024.635469,
+     "qps": 1.3461666202201434,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_8": {
+     "high": 6193.941549,
+     "low": 804.387514,
+     "mean": 5425.52727745,
+     "n": 40,
+     "p50": 5845.397025,
+     "p95": 6104.273087,
+     "qps": 1.3467596057331666,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_1": {
+     "high": 966.166203,
+     "low": 760.218227,
+     "mean": 869.740062575,
+     "n": 40,
+     "p50": 865.752149,
+     "p95": 941.529356,
+     "qps": 1.14976657534418,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_2": {
+     "high": 1875.69261,
+     "low": 865.561389,
+     "mean": 1758.1518463749999,
+     "n": 40,
+     "p50": 1784.338542,
+     "p95": 1841.272268,
+     "qps": 1.121890633215016,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_4": {
+     "high": 3812.510565,
+     "low": 898.327056,
+     "mean": 3554.687765625,
+     "n": 40,
+     "p50": 3675.008834,
+     "p95": 3788.641706,
+     "qps": 1.0804993238624077,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "search_new_8": {
+     "high": 7669.002338,
+     "low": 936.799168,
+     "mean": 6757.0965358250005,
+     "n": 40,
+     "p50": 7344.481523,
+     "p95": 7643.188204,
+     "qps": 1.0833091644689001,
+     "reply": {
+      "served": [
+       11,
+       11.0,
+       11
+      ]
+     }
+    },
+    "store": {
+     "high": 243.939803,
+     "low": 95.451633,
+     "mean": 115.877771625,
+     "n": 40,
+     "p50": 106.33821,
+     "p95": 150.712572
+    },
+    "workload_max_kib": 5505720,
+    "workload_samples": 8488
+   },
+   "seconds": 864,
+   "stage": {
+    "fact_get": {
+     "pg": {
+      "count": 10.625000000000005,
+      "ms": 1.4618979749999996
+     },
+     "txheld": {
+      "count": 2.000000000000001,
+      "ms": 1.5342794999999996
+     },
+     "txwait": {
+      "count": 2.000000000000001,
+      "ms": 0.00041725
+     }
+    },
+    "fact_set": {
+     "embed": {
+      "count": 1.0000000000000004,
+      "ms": 57.75091017500001
+     },
+     "embedwait": {
+      "count": 2.000000000000001,
+      "ms": 0.0003102499999999999
+     },
+     "pg": {
+      "count": 237.00000000000009,
+      "ms": 21.416090875000002
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 23.716775200000004
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.00128175
+     }
+    },
+    "hook": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 9.168156474999998
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 965.0860724250001
+     },
+     "pg": {
+      "count": 5621.7999999999965,
+      "ms": 920.4730419500003
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8787121250000001
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 967.4228833249998
+     },
+     "txheld": {
+      "count": 1124.6,
+      "ms": 955.7226182249998
+     },
+     "txwait": {
+      "count": 1124.6,
+      "ms": 0.14352764999999998
+     }
+    },
+    "recall": {
+     "annotate": {
+      "count": 1.0000000000000004,
+      "ms": 115.64794004999999
+     },
+     "embed": {
+      "count": 1.2,
+      "ms": 98.2949369
+     },
+     "embedwait": {
+      "count": 1.2,
+      "ms": 0.00021275000000000002
+     },
+     "neighbour": {
+      "count": 2.124999999999999,
+      "ms": 369.72074657499996
+     },
+     "neighbourwait": {
+      "count": 2.124999999999999,
+      "ms": 0.18631962499999993
+     },
+     "pg": {
+      "count": 105.72499999999995,
+      "ms": 24.369746649999993
+     },
+     "rank": {
+      "count": 6.999999999999996,
+      "ms": 3723.3932064
+     },
+     "rerank": {
+      "count": 6.999999999999996,
+      "ms": 2624.1446636
+     },
+     "searchheld": {
+      "count": 6.999999999999996,
+      "ms": 3838.9160290999994
+     },
+     "searchwait": {
+      "count": 6.999999999999996,
+      "ms": 0.0032322500000000003
+     },
+     "seeds": {
+      "count": 1.0000000000000004,
+      "ms": 1983.9215396749994
+     },
+     "txheld": {
+      "count": 23.7,
+      "ms": 418.634550825
+     },
+     "txwait": {
+      "count": 23.7,
+      "ms": 0.202454325
+     },
+     "vocabulary": {
+      "count": 1.0000000000000004,
+      "ms": 111.00788447499998
+     },
+     "writeheld": {
+      "count": 6.999999999999996,
+      "ms": 3724.220603699999
+     },
+     "writewait": {
+      "count": 6.999999999999996,
+      "ms": 0.6803701499999999
+     }
+    },
+    "recall_new": {
+     "annotate": {
+      "count": 1.0000000000000004,
+      "ms": 115.62784465000003
+     },
+     "embed": {
+      "count": 6.524999999999997,
+      "ms": 688.3737739999999
+     },
+     "embedwait": {
+      "count": 6.524999999999997,
+      "ms": 0.0010907500000000001
+     },
+     "neighbour": {
+      "count": 3.2499999999999987,
+      "ms": 567.1194363750001
+     },
+     "neighbourwait": {
+      "count": 3.2499999999999987,
+      "ms": 0.6881433249999998
+     },
+     "pg": {
+      "count": 120.075,
+      "ms": 28.3885125
+     },
+     "rank": {
+      "count": 6.524999999999997,
+      "ms": 3796.7827007749993
+     },
+     "rerank": {
+      "count": 6.524999999999997,
+      "ms": 2733.4237361
+     },
+     "searchheld": {
+      "count": 6.524999999999997,
+      "ms": 4503.653983
+     },
+     "searchwait": {
+      "count": 6.524999999999997,
+      "ms": 0.003115975000000001
+     },
+     "seeds": {
+      "count": 1.0000000000000004,
+      "ms": 1004.6517157750003
+     },
+     "txheld": {
+      "count": 26.175000000000004,
+      "ms": 564.7928020500001
+     },
+     "txwait": {
+      "count": 26.175000000000004,
+      "ms": 51.624555575
+     },
+     "vocabulary": {
+      "count": 1.0000000000000004,
+      "ms": 109.5209495
+     },
+     "writeheld": {
+      "count": 6.524999999999997,
+      "ms": 3797.6579714749996
+     },
+     "writewait": {
+      "count": 6.524999999999997,
+      "ms": 0.0045815
+     }
+    },
+    "search": {
+     "cortex": {
+      "count": 1.0000000000000004,
+      "ms": 13.579108
+     },
+     "embed": {
+      "count": 0.19999999999999998,
+      "ms": 14.870703349999998
+     },
+     "embedwait": {
+      "count": 0.19999999999999998,
+      "ms": 2.3499999999999995e-05
+     },
+     "pg": {
+      "count": 27.449999999999985,
+      "ms": 5.8039369249999995
+     },
+     "rank": {
+      "count": 1.0000000000000004,
+      "ms": 712.990539175
+     },
+     "rerank": {
+      "count": 1.0000000000000004,
+      "ms": 553.442486575
+     },
+     "searchheld": {
+      "count": 1.0000000000000004,
+      "ms": 744.9394768249999
+     },
+     "searchwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00029499999999999996
+     },
+     "txheld": {
+      "count": 5.1,
+      "ms": 17.56561475
+     },
+     "txwait": {
+      "count": 5.1,
+      "ms": 1.2540118250000003
+     },
+     "writeheld": {
+      "count": 1.0000000000000004,
+      "ms": 713.1350148000001
+     },
+     "writewait": {
+      "count": 1.0000000000000004,
+      "ms": 0.0005085
+     }
+    },
+    "search_1": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.530664150000002
+     },
+     "pg": {
+      "count": 27.5,
+      "ms": 5.2136423
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 715.4510816750001
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 555.1722743
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 732.182378625
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 0.00024625
+     },
+     "txheld": {
+      "count": 5.15,
+      "ms": 17.0919163
+     },
+     "txwait": {
+      "count": 5.15,
+      "ms": 0.83823235
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 715.5992005
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00048775
+     }
+    },
+    "search_2": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.674104224999999
+     },
+     "pg": {
+      "count": 27.2,
+      "ms": 5.6463766
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 719.032856275
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 558.03763255
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 736.970072125
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 715.615864
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.639505325
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 1.1208040000000001
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 719.18101095
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.000543
+     }
+    },
+    "search_4": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.670995975
+     },
+     "pg": {
+      "count": 27.075,
+      "ms": 4.94382675
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 725.071840225
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 561.089278875
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 742.31718735
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 2102.1519421000003
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 16.954636675
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.6445572
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 725.218599725
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0004855
+     }
+    },
+    "search_8": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.817792299999999
+     },
+     "pg": {
+      "count": 27.125,
+      "ms": 5.232124325
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 724.2810052
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 562.435835775
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 742.002714375
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 4681.195915575
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.4006805
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.6956037
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 724.44076475
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.00050725
+     }
+    },
+    "search_new_1": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.92818505
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 102.83482047499999
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00014925
+     },
+     "pg": {
+      "count": 27.4,
+      "ms": 5.7087422
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 747.340516075
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 586.4094416
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 867.4621343749999
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 0.00027425
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.59715315
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0022317500000000002
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 747.5077209
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0006935
+     }
+    },
+    "search_new_2": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.78509195
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 100.796693075
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.000167
+     },
+     "pg": {
+      "count": 27.1,
+      "ms": 5.393803050000001
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 772.798609
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 605.600094625
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 890.836518425
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 864.6397662249999
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.420043225
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0024677500000000003
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 772.9695190250001
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.000695
+     }
+    },
+    "search_new_4": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.932802474999999
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 111.329925875
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.000173
+     },
+     "pg": {
+      "count": 27.4,
+      "ms": 5.496476400000001
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 796.1596674499999
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 622.318958675
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 924.972664875
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 2626.8436699999997
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.569212525
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.0026089999999999998
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 796.3367223500001
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0006627499999999999
+     }
+    },
+    "search_new_8": {
+     "cortex": {
+      "count": 1.0,
+      "ms": 13.70789825
+     },
+     "embed": {
+      "count": 1.0,
+      "ms": 113.6667207
+     },
+     "embedwait": {
+      "count": 1.0,
+      "ms": 0.00016975
+     },
+     "pg": {
+      "count": 27.25,
+      "ms": 5.666088975
+     },
+     "rank": {
+      "count": 1.0,
+      "ms": 791.486841875
+     },
+     "rerank": {
+      "count": 1.0,
+      "ms": 616.3795895000001
+     },
+     "searchheld": {
+      "count": 1.0,
+      "ms": 922.569544525
+     },
+     "searchwait": {
+      "count": 1.0,
+      "ms": 5830.987594125
+     },
+     "txheld": {
+      "count": 5.0,
+      "ms": 17.58567065
+     },
+     "txwait": {
+      "count": 5.0,
+      "ms": 0.00271725
+     },
+     "writeheld": {
+      "count": 1.0,
+      "ms": 791.66802955
+     },
+     "writewait": {
+      "count": 1.0,
+      "ms": 0.0007665
+     }
+    },
+    "store": {
+     "embed": {
+      "count": 1.0000000000000004,
+      "ms": 100.36463189999999
+     },
+     "embedwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00019000000000000004
+     },
+     "pg": {
+      "count": 12.974999999999993,
+      "ms": 2.9863254500000007
+     },
+     "txheld": {
+      "count": 2.000000000000001,
+      "ms": 3.024414374999999
+     },
+     "txwait": {
+      "count": 2.000000000000001,
+      "ms": 0.00060325
+     }
+    }
+   },
+   "stages": true
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.562,
+   "mode": "hook",
+   "name": "13-hook-off-seeded-stages",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 5960.336143,
+     "low": 825.358812,
+     "mean": 3220.014635975,
+     "n": 40,
+     "p50": 3628.356413,
+     "p95": 3808.581835,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 4477.871023,
+     "low": 861.348139,
+     "mean": 3277.7188477000004,
+     "n": 40,
+     "p50": 3611.158527,
+     "p95": 3878.202478,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5052028,
+    "load_after": [
+     5.79,
+     5.95,
+     5.25
+    ],
+    "load_before": [
+     6.96,
+     6.16,
+     5.06
+    ],
+    "mode": "hook",
+    "peak_kib": 5066532,
+    "ready_ms": 12003.717516,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5067312,
+    "workload_samples": 2593
+   },
+   "seconds": 275,
+   "stage": {
+    "hook": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 9.267959725000003
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 3203.444497050001
+     },
+     "pg": {
+      "count": 5722.725000000002,
+      "ms": 3154.108641500001
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8990571000000003
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 3208.75614655
+     },
+     "txheld": {
+      "count": 1144.0500000000002,
+      "ms": 3195.4037459749993
+     },
+     "txwait": {
+      "count": 1144.0500000000002,
+      "ms": 0.223294
+     }
+    },
+    "hook_project": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 19.752064949999994
+     },
+     "embed": {
+      "count": 0.025,
+      "ms": 1.948895525
+     },
+     "embedwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00021975000000000006
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 3250.311993025001
+     },
+     "pg": {
+      "count": 5724.025000000003,
+      "ms": 3200.67743525
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8739235000000002
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 3255.9979992000003
+     },
+     "txheld": {
+      "count": 1145.0,
+      "ms": 3245.1962230750005
+     },
+     "txwait": {
+      "count": 1145.0,
+      "ms": 0.22328702499999997
+     }
+    }
+   },
+   "stages": true
+  },
+  {
+   "bank": "no-board",
+   "commit_ms": 2.636,
+   "mode": "hook",
+   "name": "14-hook-off-no-board-stages",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 4404.754789,
+     "low": 834.326328,
+     "mean": 3056.437997075,
+     "n": 40,
+     "p50": 3401.50093,
+     "p95": 3643.862683,
+     "reply": {
+      "bytes": [
+       2948,
+       2948.0,
+       2948
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 3651.099985,
+     "low": 844.508492,
+     "mean": 3054.30433735,
+     "n": 40,
+     "p50": 3425.23285,
+     "p95": 3551.02822,
+     "reply": {
+      "bytes": [
+       3140,
+       3140.0,
+       3140
+      ]
+     }
+    },
+    "idle_kib": 5083472,
+    "load_after": [
+     3.58,
+     5.03,
+     5.08
+    ],
+    "load_before": [
+     5.76,
+     5.94,
+     5.26
+    ],
+    "mode": "hook",
+    "peak_kib": 5098024,
+    "ready_ms": 10155.192006,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5098824,
+    "workload_samples": 2439
+   },
+   "seconds": 257,
+   "stage": {
+    "hook": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 9.38201235
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 3040.178455925
+     },
+     "pg": {
+      "count": 5721.650000000003,
+      "ms": 2990.8785825000004
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.9010419000000001
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 3045.0671640250002
+     },
+     "txheld": {
+      "count": 1144.0,
+      "ms": 3031.5510887500004
+     },
+     "txwait": {
+      "count": 1144.0,
+      "ms": 0.21365045000000005
+     }
+    },
+    "hook_project": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 19.4922626
+     },
+     "embed": {
+      "count": 0.025,
+      "ms": 1.881441225
+     },
+     "embedwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.0001912499999999999
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 3027.5222894750004
+     },
+     "pg": {
+      "count": 5724.600000000003,
+      "ms": 2978.7012137250003
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8595156
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 3032.8612879250004
+     },
+     "txheld": {
+      "count": 1145.05,
+      "ms": 3021.9449614000005
+     },
+     "txwait": {
+      "count": 1145.05,
+      "ms": 0.21327419999999997
+     }
+    }
+   },
+   "stages": true
+  },
+  {
+   "bank": "no-episodes",
+   "commit_ms": 2.596,
+   "mode": "hook",
+   "name": "15-hook-off-no-episodes-stages",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "failures": [],
+    "hook": {
+     "high": 299.951338,
+     "low": 18.668993,
+     "mean": 127.41146305,
+     "n": 40,
+     "p50": 127.913025,
+     "p95": 230.989312,
+     "reply": {
+      "bytes": [
+       2870,
+       2870.0,
+       2870
+      ]
+     }
+    },
+    "hook_project": {
+     "high": 429.287879,
+     "low": 34.511432,
+     "mean": 152.04144835,
+     "n": 40,
+     "p50": 146.497677,
+     "p95": 254.129254,
+     "reply": {
+      "bytes": [
+       3062,
+       3062.0,
+       3062
+      ]
+     }
+    },
+    "idle_kib": 5007148,
+    "load_after": [
+     3.62,
+     4.91,
+     5.04
+    ],
+    "load_before": [
+     3.87,
+     5.04,
+     5.08
+    ],
+    "mode": "hook",
+    "peak_kib": 5022196,
+    "ready_ms": 9571.174151,
+    "reranker": "off",
+    "runs": 40,
+    "workload_max_kib": 5022196,
+    "workload_samples": 111
+   },
+   "seconds": 23,
+   "stage": {
+    "hook": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 7.143869675000001
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 113.1917708
+     },
+     "pg": {
+      "count": 218.12499999999991,
+      "ms": 117.67192050000001
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8255945000000001
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 118.64682450000001
+     },
+     "txheld": {
+      "count": 44.00000000000001,
+      "ms": 119.22647409999999
+     },
+     "txwait": {
+      "count": 44.00000000000001,
+      "ms": 0.007731500000000001
+     }
+    },
+    "hook_project": {
+     "briefing": {
+      "count": 1.0000000000000004,
+      "ms": 16.896865525000003
+     },
+     "embed": {
+      "count": 0.025,
+      "ms": 1.74411155
+     },
+     "embedwait": {
+      "count": 1.0000000000000004,
+      "ms": 0.00017299999999999998
+     },
+     "episodes": {
+      "count": 1.0000000000000004,
+      "ms": 127.251806575
+     },
+     "pg": {
+      "count": 221.42500000000007,
+      "ms": 132.578363025
+     },
+     "queue": {
+      "count": 1.0000000000000004,
+      "ms": 0.8141259499999999
+     },
+     "register": {
+      "count": 1.0000000000000004,
+      "ms": 133.54503335
+     },
+     "txheld": {
+      "count": 45.0,
+      "ms": 136.45077395
+     },
+     "txwait": {
+      "count": 45.0,
+      "ms": 0.008015249999999998
+     }
+    }
+   },
+   "stages": true
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.44,
+   "mode": "trace",
+   "name": "16-trace-off-seeded",
+   "problems": [],
+   "reranker": "off",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": false
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "updates.check_releases": false
+    },
+    "idle_kib": 5046956,
+    "load_after": [
+     2.64,
+     3.84,
+     4.59
+    ],
+    "load_before": [
+     3.65,
+     4.9,
+     5.03
+    ],
+    "mode": "trace",
+    "peak_kib": 5156364,
+    "ready_ms": 9410.961642,
+    "reranker": "off",
+    "runs": 40,
+    "trace": {
+     "fact_get": {
+      "own_tables": [
+       "cms_counters",
+       "entities",
+       "entity_aliases",
+       "entries",
+       "memory_trace_invalidations",
+       "memory_traces",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 5.128016,
+        "query": "UPDATE entries e SET access_count = v.ac::integer FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::bigint[]) AS ac) v WHERE e.id = v.id AND e.access_count <> v.ac",
+        "rows": 95,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.233419,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.15886,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.08335999999999999,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.05702,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.05699,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.03389,
+        "query": "INSERT INTO cms_counters (id, preset_name, interaction_count, logical_turn_count, tier_queries, tier_hits, surprise_history, consolidation_events, updated_at) VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET preset_name = EXCLUDED.preset_name, interaction_count = EXCLUDED.interaction_count, logical_turn_count = EXCLUDED.logical_turn_count, tier_queries = EXCLUDED.tier_queries, tier_hits = EXCLUDED.tier_hits, surprise_history = EXCLUDED.surprise_history, consolidation_events = EXCLUDED.consolidation_events, updated_at = EXCLUDED.updated_at",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.01675,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.008638999999999999,
+        "query": "SELECT $1",
+        "rows": 4,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0046,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00257,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00249,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00146,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.00068,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 1,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 7
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "meta",
+       "principals"
+      ]
+     },
+     "fact_set": {
+      "own_tables": [
+       "entities",
+       "entity_aliases",
+       "entity_kinds",
+       "facts",
+       "lessons",
+       "meta",
+       "principal_activity"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 13.155213,
+        "query": "SELECT DISTINCT value FROM facts WHERE object_entity_id IS NULL AND value IS NOT NULL AND value ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 6.372422,
+        "query": "SELECT DISTINCT entity FROM lessons WHERE entity_id IS NULL AND entity IS NOT NULL AND entity ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 3.9153490000000004,
+        "query": "SELECT DISTINCT about FROM lessons WHERE object_entity_id IS NULL AND about IS NOT NULL AND about ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 2.8515319999999997,
+        "query": "SELECT DISTINCT entity FROM facts WHERE entity_id IS NULL AND entity IS NOT NULL AND entity ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 36,
+        "ms": 2.6362259999999993,
+        "query": "INSERT INTO facts (entity, attribute, entity_norm, attribute_norm, value, polarity, status, confidence, origin, support, provenance, asserted_at, last_confirmed, supersedes_value, superseded_by_value, superseded_at, embedding, entity_id, object_entity_id, freshness_class, kind, value_norm, stance, authority, distortion_tolerance, tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::float8, $9, $10, $11, $12, $13, $14, $15, $16, $17::real[]::vector, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32) RETURNING id",
+        "rows": 36,
+        "unresolved": false
+       },
+       {
+        "calls": 43,
+        "ms": 1.5479839999999998,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 80,
+        "ms": 0.5393859999999998,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 43,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.425149,
+        "query": "DELETE FROM facts WHERE (entity_norm, attribute_norm) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+        "rows": 28,
+        "unresolved": false
+       },
+       {
+        "calls": 14,
+        "ms": 0.29772,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 14,
+        "unresolved": false
+       },
+       {
+        "calls": 37,
+        "ms": 0.138519,
+        "query": "SELECT e.id,e.canonical,e.display,e.etype,e.created_at FROM entity_aliases a JOIN entities e ON e.id=a.entity_id WHERE a.alias=$1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.1091,
+        "query": "INSERT INTO entities (canonical,display,etype,created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (canonical) DO UPDATE SET etype=COALESCE(entities.etype,EXCLUDED.etype) RETURNING id,(xmax=$5)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.096779,
+        "query": "SELECT entity_norm, kind FROM entity_kinds",
+        "rows": 270,
+        "unresolved": false
+       },
+       {
+        "calls": 7,
+        "ms": 0.08364999999999999,
+        "query": "SELECT value FROM meta WHERE key = $1 FOR UPDATE",
+        "rows": 6,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 0.03873,
+        "query": "SELECT $1",
+        "rows": 24,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.033030000000000004,
+        "query": "INSERT INTO public.principal_activity (principal, last_seen_at) SELECT * FROM unnest($1::text[], $2::double precision[]) ON CONFLICT (principal) DO UPDATE SET last_seen_at = GREATEST(principal_activity.last_seen_at, EXCLUDED.last_seen_at)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.017299000000000002,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 23,
+        "ms": 0.00857,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 0.00793,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.00348,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00269,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00196,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00114,
+        "query": "START TRANSACTION",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 191,
+        "inserted": 1,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 37,
+        "inserted": 0,
+        "seq": 43,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "entity_kinds",
+        "updated": 0
+       },
+       {
+        "deleted": 28,
+        "idx": 8,
+        "inserted": 36,
+        "seq": 2,
+        "table": "facts",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "lessons",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 22,
+        "inserted": 2,
+        "seq": 0,
+        "table": "meta",
+        "updated": 12
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "hook": {
+      "own_tables": [
+       "client_sessions",
+       "edge_proposals",
+       "entities",
+       "entity_aliases",
+       "entity_proposals",
+       "episodes",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 8836,
+        "ms": 139.9689999999998,
+        "query": "INSERT INTO episodes (id, title, hint, started_at, ended_at, closed_by_new_start, session_key, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, closed_by_new_start = EXCLUDED.closed_by_new_start, session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
+        "rows": 8836,
+        "unresolved": false
+       },
+       {
+        "calls": 8857,
+        "ms": 11.605873999999979,
+        "query": "SELECT $1",
+        "rows": 8857,
+        "unresolved": true
+       },
+       {
+        "calls": 8,
+        "ms": 2.697193,
+        "query": "SELECT count(*) FILTER (WHERE kind = $1), count(*) FILTER (WHERE kind = $2), min(created_at) FILTER (WHERE kind = $3), min(created_at) FILTER (WHERE kind = $4 AND judge_verdict IS NULL) FROM entity_proposals WHERE status = $5",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8852,
+        "ms": 2.5210899999999423,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8852,
+        "ms": 2.285182000000035,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 1.311648,
+        "query": "SELECT count(*) FROM edge_proposals WHERE status = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.33638900000000005,
+        "query": "INSERT INTO client_sessions (session_key, registered_via, principal, started_at, policy_variant, episode_ids, start_times, project) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (session_key) DO UPDATE SET ended_at = $9, end_reason = $10, principal = COALESCE(client_sessions.principal, EXCLUDED.principal), policy_variant = COALESCE(client_sessions.policy_variant, EXCLUDED.policy_variant), project = COALESCE(client_sessions.project, EXCLUDED.project), episode_ids = CASE WHEN client_sessions.episode_ids @> EXCLUDED.episode_ids THEN client_sessions.episode_ids ELSE client_sessions.episode_ids || EXCLUDED.episode_ids END, start_times = client_sessions.start_times || EXCLUDED.start_times",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.319839,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.13427,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.119379,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.028929999999999997,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00737,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00446,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00403,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 8,
+        "seq": 0,
+        "table": "client_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "cms_counters",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "edge_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "entries",
+        "updated": 95
+       },
+       {
+        "deleted": 0,
+        "idx": 8836,
+        "inserted": 8,
+        "seq": 0,
+        "table": "episodes",
+        "updated": 8828
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 1,
+        "seq": 0,
+        "table": "meta",
+        "updated": 7
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "hook_project": {
+      "own_tables": [
+       "client_sessions",
+       "edge_proposals",
+       "entity_proposals",
+       "episodes",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 8900,
+        "ms": 138.03529899999964,
+        "query": "INSERT INTO episodes (id, title, hint, started_at, ended_at, closed_by_new_start, session_key, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, closed_by_new_start = EXCLUDED.closed_by_new_start, session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
+        "rows": 8900,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 22.732902,
+        "query": "SELECT episode_ids FROM client_sessions WHERE project = $1",
+        "rows": 55700,
+        "unresolved": false
+       },
+       {
+        "calls": 8920,
+        "ms": 11.81700499999995,
+        "query": "SELECT $1",
+        "rows": 8920,
+        "unresolved": true
+       },
+       {
+        "calls": 8916,
+        "ms": 2.519208999999975,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8916,
+        "ms": 2.2456810000000336,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.240342,
+        "query": "SELECT count(*) FILTER (WHERE kind = $1), count(*) FILTER (WHERE kind = $2), min(created_at) FILTER (WHERE kind = $3), min(created_at) FILTER (WHERE kind = $4 AND judge_verdict IS NULL) FROM entity_proposals WHERE status = $5",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 1.1459249999999999,
+        "query": "SELECT count(*) FROM edge_proposals WHERE status = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.24590899999999996,
+        "query": "INSERT INTO client_sessions (session_key, registered_via, principal, started_at, policy_variant, episode_ids, start_times, project) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (session_key) DO UPDATE SET ended_at = $9, end_reason = $10, principal = COALESCE(client_sessions.principal, EXCLUDED.principal), policy_variant = COALESCE(client_sessions.policy_variant, EXCLUDED.policy_variant), project = COALESCE(client_sessions.project, EXCLUDED.project), episode_ids = CASE WHEN client_sessions.episode_ids @> EXCLUDED.episode_ids THEN client_sessions.episode_ids ELSE client_sessions.episode_ids || EXCLUDED.episode_ids END, start_times = client_sessions.start_times || EXCLUDED.start_times",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.13487999999999997,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.0285,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00784,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00416,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00366,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "client_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "edge_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8900,
+        "inserted": 8,
+        "seq": 0,
+        "table": "episodes",
+        "updated": 8892
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 8
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "idle": {
+      "own_tables": [],
+      "statements": [
+       {
+        "calls": 3,
+        "ms": 0.05028,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 3,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.012060000000000001,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.00616,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.0061200000000000004,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0047,
+        "query": "SELECT $1",
+        "rows": 1,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 3,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 1,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "meta",
+       "principals"
+      ]
+     },
+     "recall": {
+      "own_tables": [
+       "edges",
+       "entities",
+       "entity_aliases",
+       "entity_communities",
+       "memory_trace_invalidations",
+       "meta",
+       "reference_chunks",
+       "relations",
+       "retrieval_events"
+      ],
+      "statements": [
+       {
+        "calls": 24,
+        "ms": 149.57450399999996,
+        "query": "SELECT id,src_id,relation,dst_id,confidence::text::double precision,origin,asserted_at FROM edges WHERE superseded_at IS NULL ORDER BY id",
+        "rows": 264000,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 141.196686,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities ORDER BY id",
+        "rows": 408000,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 27.571369999999998,
+        "query": "SELECT alias,entity_id FROM entity_aliases ORDER BY alias",
+        "rows": 19680,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 16.403784,
+        "query": "SELECT entity_id, community_id FROM entity_communities",
+        "rows": 104000,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 10.022974999999999,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 168,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 2.7218380000000004,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 56,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.6791120000000004,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 280,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 0.6785470000000002,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.31262,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.19160000000000002,
+        "query": "SELECT name,description,src_type,dst_type,transitive,inverse_of,builtin FROM relations ORDER BY name",
+        "rows": 88,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.16517999999999997,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 4,
+        "ms": 0.06385,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 4,
+        "unresolved": true
+       },
+       {
+        "calls": 8,
+        "ms": 0.02286,
+        "query": "SELECT $1",
+        "rows": 8,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.01305,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.00977,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.00877,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 4,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 24,
+        "inserted": 0,
+        "seq": 0,
+        "table": "edges",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 32,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 32,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_communities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 4,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 60,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 4,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 56,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "relations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 56,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "search": {
+      "own_tables": [
+       "memory_trace_invalidations",
+       "memory_traces",
+       "meta",
+       "principal_activity",
+       "reference_chunks",
+       "retrieval_events",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 8,
+        "ms": 1.3854250000000001,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 24,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.618908,
+        "query": "UPDATE retrieval_events SET params = jsonb_set(params, $3, $1) WHERE id = $2 AND jsonb_typeof(params) = $4",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.40834899999999996,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 40,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.39666999999999997,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 40,
+        "ms": 0.38525999999999994,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 56,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.27297,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.20473999999999998,
+        "query": "UPDATE retrieval_events SET served_facts = $1 WHERE id = $2",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.07502900000000001,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.04516,
+        "query": "INSERT INTO public.principal_activity (principal, last_seen_at) SELECT * FROM unnest($1::text[], $2::double precision[]) ON CONFLICT (principal) DO UPDATE SET last_seen_at = GREATEST(principal_activity.last_seen_at, EXCLUDED.last_seen_at)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.02685,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00643,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00483,
+        "query": "SELECT $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00428,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00421,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00101,
+        "query": "START TRANSACTION",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.00042,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 1,
+        "seq": 0,
+        "table": "cms_counters",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "entries",
+        "updated": 8
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 16
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 40
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "search_new": {
+      "own_tables": [
+       "memory_trace_invalidations",
+       "memory_traces",
+       "meta",
+       "reference_chunks",
+       "retrieval_events",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 8,
+        "ms": 1.6778140000000001,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 24,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.8401069999999999,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 40,
+        "unresolved": false
+       },
+       {
+        "calls": 40,
+        "ms": 0.581907,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 44,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.5260489999999999,
+        "query": "UPDATE retrieval_events SET params = jsonb_set(params, $3, $1) WHERE id = $2 AND jsonb_typeof(params) = $4",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.437359,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.313249,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 6,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.27142900000000003,
+        "query": "UPDATE retrieval_events SET served_facts = $1 WHERE id = $2",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.0938,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.01715,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.009159,
+        "query": "SELECT $1",
+        "rows": 3,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00475,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00193,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0019,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 9,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 16
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 5,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 35
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "store": {
+      "own_tables": [
+       "cms_counters",
+       "entries",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 3.43992,
+        "query": "UPDATE entries e SET access_count = v.ac::integer FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::bigint[]) AS ac) v WHERE e.id = v.id AND e.access_count <> v.ac",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.230204,
+        "query": "DELETE FROM entries WHERE id = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.780389,
+        "query": "INSERT INTO entries (band, text, embedding, surprise, ts, access_count, source, superseded_at, superseded_by_text, last_logical_turn, episode_id, episode_title, tags, slots, authority, distortion_tolerance, dream_state) VALUES ($1, $2, $3::real[]::vector, $4, $5, $13, $6, $14, $15, $16, $7, $8, $9, $10, $11, $12, $17) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.30499899999999996,
+        "query": "INSERT INTO meta (key, value) VALUES ($2, $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object($3, CASE WHEN jsonb_typeof(meta.value->$4) IS DISTINCT FROM $5 THEN $6 WHEN (meta.value->>$7)::numeric >= $8 AND (meta.value->>$9)::numeric < $10 THEN floor((meta.value->>$11)::numeric)::bigint ELSE $12 END + $13)",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.135019,
+        "query": "INSERT INTO cms_counters (id, preset_name, interaction_count, logical_turn_count, tier_queries, tier_hits, surprise_history, consolidation_events, updated_at) VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET preset_name = EXCLUDED.preset_name, interaction_count = EXCLUDED.interaction_count, logical_turn_count = EXCLUDED.logical_turn_count, tier_queries = EXCLUDED.tier_queries, tier_hits = EXCLUDED.tier_hits, surprise_history = EXCLUDED.surprise_history, consolidation_events = EXCLUDED.consolidation_events, updated_at = EXCLUDED.updated_at",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 20,
+        "ms": 0.037290000000000004,
+        "query": "SELECT $1",
+        "rows": 20,
+        "unresolved": true
+       },
+       {
+        "calls": 18,
+        "ms": 0.01168,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.01089,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 18,
+        "ms": 0.00676,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.00219,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0019700000000000004,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00189,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 5,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "edge_evidence",
+        "updated": 0
+       },
+       {
+        "deleted": 8,
+        "idx": 8,
+        "inserted": 8,
+        "seq": 0,
+        "table": "entries",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 22,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 9,
+        "inserted": 1,
+        "seq": 0,
+        "table": "meta",
+        "updated": 7
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     }
+    }
+   },
+   "seconds": 194,
+   "stage": {},
+   "stages": false
+  },
+  {
+   "bank": "seeded",
+   "commit_ms": 0.465,
+   "mode": "trace",
+   "name": "17-trace-on-seeded",
+   "problems": [],
+   "reranker": "on",
+   "result": {
+    "config": {
+     "memory": {
+      "deep_dream": {
+       "auto_tick": false,
+       "judges_enabled": false
+      },
+      "dream": {
+       "eligible_sources": [
+        "profile-fixture"
+       ],
+       "enabled": false,
+       "extractor_base_url": "",
+       "fallback_base_url": "",
+       "stall_notice": false
+      },
+      "reranker": {
+       "enabled": true
+      }
+     },
+     "updates": {
+      "check_releases": false,
+      "unattended_clients": false,
+      "unattended_daemon": false
+     }
+    },
+    "config_changes": {
+     "memory.dream.enabled": false,
+     "memory.dream.extractor_base_url": "",
+     "memory.dream.fallback_base_url": "",
+     "memory.reranker.enabled": true,
+     "updates.check_releases": false
+    },
+    "idle_kib": 5040292,
+    "load_after": [
+     3.33,
+     3.48,
+     4.27
+    ],
+    "load_before": [
+     2.64,
+     3.84,
+     4.59
+    ],
+    "mode": "trace",
+    "peak_kib": 5448076,
+    "ready_ms": 9817.85553,
+    "reranker": "on",
+    "runs": 40,
+    "trace": {
+     "fact_get": {
+      "own_tables": [
+       "cms_counters",
+       "entities",
+       "entity_aliases",
+       "entries",
+       "memory_trace_invalidations",
+       "memory_traces",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 5.450445,
+        "query": "UPDATE entries e SET access_count = v.ac::integer FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::bigint[]) AS ac) v WHERE e.id = v.id AND e.access_count <> v.ac",
+        "rows": 95,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.22428,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.17373999999999998,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.08054,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.05729,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.054179,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.035800000000000005,
+        "query": "INSERT INTO cms_counters (id, preset_name, interaction_count, logical_turn_count, tier_queries, tier_hits, surprise_history, consolidation_events, updated_at) VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET preset_name = EXCLUDED.preset_name, interaction_count = EXCLUDED.interaction_count, logical_turn_count = EXCLUDED.logical_turn_count, tier_queries = EXCLUDED.tier_queries, tier_hits = EXCLUDED.tier_hits, surprise_history = EXCLUDED.surprise_history, consolidation_events = EXCLUDED.consolidation_events, updated_at = EXCLUDED.updated_at",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.016560000000000002,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.00922,
+        "query": "SELECT $1",
+        "rows": 4,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0040999999999999995,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00215,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00208,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00085,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.0006399999999999999,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 1,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 7
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "meta",
+       "principals"
+      ]
+     },
+     "fact_set": {
+      "own_tables": [
+       "entities",
+       "entity_aliases",
+       "entity_kinds",
+       "facts",
+       "lessons",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 8.650035,
+        "query": "SELECT DISTINCT value FROM facts WHERE object_entity_id IS NULL AND value IS NOT NULL AND value ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 4.470258,
+        "query": "SELECT DISTINCT entity FROM lessons WHERE entity_id IS NULL AND entity IS NOT NULL AND entity ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 3.5813300000000003,
+        "query": "SELECT DISTINCT about FROM lessons WHERE object_entity_id IS NULL AND about IS NOT NULL AND about ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 36,
+        "ms": 2.412326,
+        "query": "INSERT INTO facts (entity, attribute, entity_norm, attribute_norm, value, polarity, status, confidence, origin, support, provenance, asserted_at, last_confirmed, supersedes_value, superseded_by_value, superseded_at, embedding, entity_id, object_entity_id, freshness_class, kind, value_norm, stance, authority, distortion_tolerance, tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::float8, $9, $10, $11, $12, $13, $14, $15, $16, $17::real[]::vector, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32) RETURNING id",
+        "rows": 36,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 2.066964,
+        "query": "SELECT DISTINCT entity FROM facts WHERE entity_id IS NULL AND entity IS NOT NULL AND entity ILIKE $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 43,
+        "ms": 1.3442749999999997,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 80,
+        "ms": 0.5051999999999999,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 43,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.39843999999999996,
+        "query": "DELETE FROM facts WHERE (entity_norm, attribute_norm) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+        "rows": 28,
+        "unresolved": false
+       },
+       {
+        "calls": 14,
+        "ms": 0.25848899999999997,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 14,
+        "unresolved": false
+       },
+       {
+        "calls": 37,
+        "ms": 0.130029,
+        "query": "SELECT e.id,e.canonical,e.display,e.etype,e.created_at FROM entity_aliases a JOIN entities e ON e.id=a.entity_id WHERE a.alias=$1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.12263000000000002,
+        "query": "SELECT entity_norm, kind FROM entity_kinds",
+        "rows": 270,
+        "unresolved": false
+       },
+       {
+        "calls": 7,
+        "ms": 0.08457999999999999,
+        "query": "SELECT value FROM meta WHERE key = $1 FOR UPDATE",
+        "rows": 6,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.07617,
+        "query": "INSERT INTO entities (canonical,display,etype,created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (canonical) DO UPDATE SET etype=COALESCE(entities.etype,EXCLUDED.etype) RETURNING id,(xmax=$5)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 0.03672999999999999,
+        "query": "SELECT $1",
+        "rows": 24,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.01896,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 23,
+        "ms": 0.010529999999999998,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 23,
+        "ms": 0.00749,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.0046500000000000005,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0019700000000000004,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0019,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 191,
+        "inserted": 1,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 37,
+        "inserted": 0,
+        "seq": 43,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "entity_kinds",
+        "updated": 0
+       },
+       {
+        "deleted": 28,
+        "idx": 8,
+        "inserted": 36,
+        "seq": 2,
+        "table": "facts",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "lessons",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 22,
+        "inserted": 2,
+        "seq": 0,
+        "table": "meta",
+        "updated": 12
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "hook": {
+      "own_tables": [
+       "client_sessions",
+       "edge_proposals",
+       "entities",
+       "entity_aliases",
+       "entity_proposals",
+       "episodes",
+       "meta",
+       "principal_activity"
+      ],
+      "statements": [
+       {
+        "calls": 8836,
+        "ms": 136.49050000000003,
+        "query": "INSERT INTO episodes (id, title, hint, started_at, ended_at, closed_by_new_start, session_key, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, closed_by_new_start = EXCLUDED.closed_by_new_start, session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
+        "rows": 8836,
+        "unresolved": false
+       },
+       {
+        "calls": 8856,
+        "ms": 11.573413999999987,
+        "query": "SELECT $1",
+        "rows": 8856,
+        "unresolved": true
+       },
+       {
+        "calls": 8853,
+        "ms": 2.467733999999964,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.335842,
+        "query": "SELECT count(*) FILTER (WHERE kind = $1), count(*) FILTER (WHERE kind = $2), min(created_at) FILTER (WHERE kind = $3), min(created_at) FILTER (WHERE kind = $4 AND judge_verdict IS NULL) FROM entity_proposals WHERE status = $5",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8852,
+        "ms": 2.2242530000000267,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 1.224797,
+        "query": "SELECT count(*) FROM edge_proposals WHERE status = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.30623900000000004,
+        "query": "INSERT INTO client_sessions (session_key, registered_via, principal, started_at, policy_variant, episode_ids, start_times, project) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (session_key) DO UPDATE SET ended_at = $9, end_reason = $10, principal = COALESCE(client_sessions.principal, EXCLUDED.principal), policy_variant = COALESCE(client_sessions.policy_variant, EXCLUDED.policy_variant), project = COALESCE(client_sessions.project, EXCLUDED.project), episode_ids = CASE WHEN client_sessions.episode_ids @> EXCLUDED.episode_ids THEN client_sessions.episode_ids ELSE client_sessions.episode_ids || EXCLUDED.episode_ids END, start_times = client_sessions.start_times || EXCLUDED.start_times",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.28854900000000006,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.12375,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.10776,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.03963,
+        "query": "INSERT INTO public.principal_activity (principal, last_seen_at) SELECT * FROM unnest($1::text[], $2::double precision[]) ON CONFLICT (principal) DO UPDATE SET last_seen_at = GREATEST(principal_activity.last_seen_at, EXCLUDED.last_seen_at)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.02694,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00738,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00452,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00418,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00064,
+        "query": "START TRANSACTION",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 8,
+        "seq": 0,
+        "table": "client_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "cms_counters",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "edge_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "entries",
+        "updated": 95
+       },
+       {
+        "deleted": 0,
+        "idx": 8836,
+        "inserted": 8,
+        "seq": 0,
+        "table": "episodes",
+        "updated": 8828
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 1,
+        "seq": 0,
+        "table": "meta",
+        "updated": 7
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "hook_project": {
+      "own_tables": [
+       "client_sessions",
+       "edge_proposals",
+       "entity_proposals",
+       "episodes",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 8900,
+        "ms": 154.141208,
+        "query": "INSERT INTO episodes (id, title, hint, started_at, ended_at, closed_by_new_start, session_key, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, closed_by_new_start = EXCLUDED.closed_by_new_start, session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
+        "rows": 8900,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 23.970252000000006,
+        "query": "SELECT episode_ids FROM client_sessions WHERE project = $1",
+        "rows": 55700,
+        "unresolved": false
+       },
+       {
+        "calls": 8920,
+        "ms": 12.541012000000018,
+        "query": "SELECT $1",
+        "rows": 8920,
+        "unresolved": true
+       },
+       {
+        "calls": 8,
+        "ms": 2.685882,
+        "query": "SELECT count(*) FILTER (WHERE kind = $1), count(*) FILTER (WHERE kind = $2), min(created_at) FILTER (WHERE kind = $3), min(created_at) FILTER (WHERE kind = $4 AND judge_verdict IS NULL) FROM entity_proposals WHERE status = $5",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8916,
+        "ms": 2.6572130000000196,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8916,
+        "ms": 2.429142999999987,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 1.3225440000000002,
+        "query": "SELECT count(*) FROM edge_proposals WHERE status = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.29527,
+        "query": "INSERT INTO client_sessions (session_key, registered_via, principal, started_at, policy_variant, episode_ids, start_times, project) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (session_key) DO UPDATE SET ended_at = $9, end_reason = $10, principal = COALESCE(client_sessions.principal, EXCLUDED.principal), policy_variant = COALESCE(client_sessions.policy_variant, EXCLUDED.policy_variant), project = COALESCE(client_sessions.project, EXCLUDED.project), episode_ids = CASE WHEN client_sessions.episode_ids @> EXCLUDED.episode_ids THEN client_sessions.episode_ids ELSE client_sessions.episode_ids || EXCLUDED.episode_ids END, start_times = client_sessions.start_times || EXCLUDED.start_times",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.15237900000000001,
+        "query": "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.03028,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00815,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00521,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00435,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "client_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "edge_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_proposals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 8900,
+        "inserted": 8,
+        "seq": 0,
+        "table": "episodes",
+        "updated": 8892
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 8
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "idle": {
+      "own_tables": [],
+      "statements": [
+       {
+        "calls": 3,
+        "ms": 0.051929,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 3,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.014449,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.00825,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 3,
+        "ms": 0.007130000000000001,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0039299999999999995,
+        "query": "SELECT $1",
+        "rows": 1,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 3,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 1,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 3,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "meta",
+       "principals"
+      ]
+     },
+     "recall": {
+      "own_tables": [
+       "edges",
+       "entities",
+       "entity_aliases",
+       "entity_communities",
+       "memory_trace_invalidations",
+       "meta",
+       "principal_activity",
+       "reference_chunks",
+       "relations",
+       "retrieval_events"
+      ],
+      "statements": [
+       {
+        "calls": 24,
+        "ms": 148.55210799999998,
+        "query": "SELECT id,src_id,relation,dst_id,confidence::text::double precision,origin,asserted_at FROM edges WHERE superseded_at IS NULL ORDER BY id",
+        "rows": 264000,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 141.341595,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities ORDER BY id",
+        "rows": 408000,
+        "unresolved": false
+       },
+       {
+        "calls": 24,
+        "ms": 28.179533999999997,
+        "query": "SELECT alias,entity_id FROM entity_aliases ORDER BY alias",
+        "rows": 19680,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 15.402225000000003,
+        "query": "SELECT entity_id, community_id FROM entity_communities",
+        "rows": 104000,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 9.97719,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 168,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 3.1607979999999993,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 56,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.486066,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 280,
+        "unresolved": false
+       },
+       {
+        "calls": 56,
+        "ms": 0.839586,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.29764,
+        "query": "SELECT alias FROM entity_aliases WHERE entity_id=$1 ORDER BY alias",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.21098999999999998,
+        "query": "SELECT name,description,src_type,dst_type,transitive,inverse_of,builtin FROM relations ORDER BY name",
+        "rows": 88,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.1305,
+        "query": "SELECT id,canonical,display,etype,created_at FROM entities WHERE canonical=$1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 6,
+        "ms": 0.0907,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 6,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.03569,
+        "query": "INSERT INTO public.principal_activity (principal, last_seen_at) SELECT * FROM unnest($1::text[], $2::double precision[]) ON CONFLICT (principal) DO UPDATE SET last_seen_at = GREATEST(principal_activity.last_seen_at, EXCLUDED.last_seen_at)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.024460000000000003,
+        "query": "SELECT $1",
+        "rows": 8,
+        "unresolved": true
+       },
+       {
+        "calls": 6,
+        "ms": 0.02213,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 6,
+        "ms": 0.018770000000000002,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 6,
+        "ms": 0.011859999999999999,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00066,
+        "query": "START TRANSACTION",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.00034,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 6,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 24,
+        "inserted": 0,
+        "seq": 0,
+        "table": "edges",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 32,
+        "inserted": 0,
+        "seq": 0,
+        "table": "entities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 32,
+        "table": "entity_aliases",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "entity_communities",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 6,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 62,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 6,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 56,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "relations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 56,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "search": {
+      "own_tables": [
+       "memory_trace_invalidations",
+       "memory_traces",
+       "meta",
+       "principal_activity",
+       "reference_chunks",
+       "retrieval_events",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 8,
+        "ms": 1.263142,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 24,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.666756,
+        "query": "UPDATE retrieval_events SET params = jsonb_set(params, $3, $1) WHERE id = $2 AND jsonb_typeof(params) = $4",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.500426,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.473857,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 40,
+        "unresolved": false
+       },
+       {
+        "calls": 40,
+        "ms": 0.3820679999999999,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 56,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.32971000000000006,
+        "query": "UPDATE retrieval_events SET served_facts = $1 WHERE id = $2",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.275618,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.127809,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.042969999999999994,
+        "query": "INSERT INTO public.principal_activity (principal, last_seen_at) SELECT * FROM unnest($1::text[], $2::double precision[]) ON CONFLICT (principal) DO UPDATE SET last_seen_at = GREATEST(principal_activity.last_seen_at, EXCLUDED.last_seen_at)",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.01718,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 1,
+        "unresolved": true
+       },
+       {
+        "calls": 4,
+        "ms": 0.009099999999999999,
+        "query": "SELECT $1",
+        "rows": 4,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00447,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00193,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.00182,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 1,
+        "ms": 0.0006,
+        "query": "START TRANSACTION",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.00032,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 9,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 1,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 16
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 40
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "search_new": {
+      "own_tables": [
+       "memory_trace_invalidations",
+       "memory_traces",
+       "meta",
+       "reference_chunks",
+       "retrieval_events",
+       "slot_reads"
+      ],
+      "statements": [
+       {
+        "calls": 8,
+        "ms": 1.4977810000000003,
+        "query": "SELECT text, source, ingested_at, embedding <=> $1::real[]::vector AS distance FROM reference_chunks ORDER BY distance, id COLLATE \"C\" LIMIT $2",
+        "rows": 24,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.8249659999999999,
+        "query": "INSERT INTO slot_reads (entity_norm, attribute_norm, read_count, last_read_at) SELECT e, a, $4, $3 FROM unnest($1::text[], $2::text[]) AS u(e, a) ON CONFLICT (entity_norm, attribute_norm) DO UPDATE SET read_count = slot_reads.read_count + $5, last_read_at = EXCLUDED.last_read_at",
+        "rows": 40,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.585707,
+        "query": "INSERT INTO retrieval_events (query_text, origin, session_id, episode_id, served, params, created_at) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 40,
+        "ms": 0.5718870000000001,
+        "query": "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 AND attribute_norm = $2 ORDER BY entry_id",
+        "rows": 44,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.5671149999999999,
+        "query": "UPDATE retrieval_events SET params = jsonb_set(params, $3, $1) WHERE id = $2 AND jsonb_typeof(params) = $4",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.330187,
+        "query": "UPDATE retrieval_events SET served_facts = $1 WHERE id = $2",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.29762800000000006,
+        "query": "SELECT i.entity_norm, i.attribute_norm, i.source_entry_id, i.invalidated_at, i.cause FROM memory_trace_invalidations i JOIN unnest($1::text[], $2::text[]) AS k(e, a) ON i.entity_norm = k.e AND i.attribute_norm = k.a ORDER BY i.entity_norm, i.attribute_norm, i.source_entry_id",
+        "rows": 6,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.130709,
+        "query": "SELECT value FROM meta WHERE key = $1",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.035909,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 5,
+        "ms": 0.011729,
+        "query": "SELECT $1",
+        "rows": 5,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00859,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00456,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.0037099999999999998,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_trace_invalidations",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 0,
+        "seq": 0,
+        "table": "meta",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 0,
+        "seq": 0,
+        "table": "principal_activity",
+        "updated": 1
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 8,
+        "table": "reference_chunks",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 16,
+        "inserted": 8,
+        "seq": 0,
+        "table": "retrieval_events",
+        "updated": 16
+       },
+       {
+        "deleted": 0,
+        "idx": 40,
+        "inserted": 5,
+        "seq": 0,
+        "table": "slot_reads",
+        "updated": 35
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     },
+     "store": {
+      "own_tables": [
+       "cms_counters",
+       "entries",
+       "meta"
+      ],
+      "statements": [
+       {
+        "calls": 1,
+        "ms": 4.159345,
+        "query": "UPDATE entries e SET access_count = v.ac::integer FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::bigint[]) AS ac) v WHERE e.id = v.id AND e.access_count <> v.ac",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 2.2717460000000003,
+        "query": "DELETE FROM entries WHERE id = $1",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.7958450000000001,
+        "query": "INSERT INTO entries (band, text, embedding, surprise, ts, access_count, source, superseded_at, superseded_by_text, last_logical_turn, episode_id, episode_title, tags, slots, authority, distortion_tolerance, dream_state) VALUES ($1, $2, $3::real[]::vector, $4, $5, $13, $6, $14, $15, $16, $7, $8, $9, $10, $11, $12, $17) RETURNING id",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 8,
+        "ms": 0.283588,
+        "query": "INSERT INTO meta (key, value) VALUES ($2, $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object($3, CASE WHEN jsonb_typeof(meta.value->$4) IS DISTINCT FROM $5 THEN $6 WHEN (meta.value->>$7)::numeric >= $8 AND (meta.value->>$9)::numeric < $10 THEN floor((meta.value->>$11)::numeric)::bigint ELSE $12 END + $13)",
+        "rows": 8,
+        "unresolved": false
+       },
+       {
+        "calls": 1,
+        "ms": 0.101339,
+        "query": "INSERT INTO cms_counters (id, preset_name, interaction_count, logical_turn_count, tier_queries, tier_hits, surprise_history, consolidation_events, updated_at) VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET preset_name = EXCLUDED.preset_name, interaction_count = EXCLUDED.interaction_count, logical_turn_count = EXCLUDED.logical_turn_count, tier_queries = EXCLUDED.tier_queries, tier_hits = EXCLUDED.tier_hits, surprise_history = EXCLUDED.surprise_history, consolidation_events = EXCLUDED.consolidation_events, updated_at = EXCLUDED.updated_at",
+        "rows": 1,
+        "unresolved": false
+       },
+       {
+        "calls": 20,
+        "ms": 0.03655,
+        "query": "SELECT $1",
+        "rows": 20,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.0303,
+        "query": "SELECT value FROM public.meta WHERE key = $1",
+        "rows": 2,
+        "unresolved": true
+       },
+       {
+        "calls": 18,
+        "ms": 0.011649999999999997,
+        "query": "BEGIN",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.00729,
+        "query": "SELECT principal, token_hash, tier, board, revoked_at IS NOT NULL, COALESCE((to_jsonb(p) ->> $1)::boolean, $2) FROM public.principals p",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 18,
+        "ms": 0.0062,
+        "query": "COMMIT",
+        "rows": 0,
+        "unresolved": false
+       },
+       {
+        "calls": 2,
+        "ms": 0.00489,
+        "query": "SELECT session_id, token_hash, principal, source, issuer, method, label, created_at, last_used_at, expires_at FROM public.console_sessions WHERE revoked_at IS NULL AND expires_at > EXTRACT($1 FROM clock_timestamp())::double precision",
+        "rows": 0,
+        "unresolved": true
+       },
+       {
+        "calls": 2,
+        "ms": 0.00409,
+        "query": "SELECT credential_id FROM public.maintainer_passkeys WHERE state = $1",
+        "rows": 0,
+        "unresolved": true
+       }
+      ],
+      "tables": [
+       {
+        "deleted": 0,
+        "idx": 1,
+        "inserted": 1,
+        "seq": 0,
+        "table": "cms_counters",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "console_sessions",
+        "updated": 0
+       },
+       {
+        "deleted": 5,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "edge_evidence",
+        "updated": 0
+       },
+       {
+        "deleted": 8,
+        "idx": 8,
+        "inserted": 8,
+        "seq": 1,
+        "table": "entries",
+        "updated": 8
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "maintainer_passkeys",
+        "updated": 0
+       },
+       {
+        "deleted": 22,
+        "idx": 8,
+        "inserted": 0,
+        "seq": 0,
+        "table": "memory_traces",
+        "updated": 0
+       },
+       {
+        "deleted": 0,
+        "idx": 10,
+        "inserted": 1,
+        "seq": 0,
+        "table": "meta",
+        "updated": 7
+       },
+       {
+        "deleted": 0,
+        "idx": 0,
+        "inserted": 0,
+        "seq": 2,
+        "table": "principals",
+        "updated": 0
+       }
+      ],
+      "unresolved_tables": [
+       "console_sessions",
+       "maintainer_passkeys",
+       "principals"
+      ]
+     }
+    }
+   },
+   "seconds": 224,
+   "stage": {},
+   "stages": false
+  }
+ ],
+ "commit": "99d930fc6d9c0a413dbf81d150f24cf184ba0a59",
+ "dirty": false,
+ "machine": "Linux dev box, 8 virtual CPUs, 20 GiB of memory",
+ "model_sha256": "1f57a0998d6031364c91aa16e7988abacfaf27abde23bcb20b605a23c47724ea",
+ "now": 1797947725.0,
+ "planned": [
+  "01-serving-off-seeded",
+  "02-serving-on-seeded",
+  "03-serving-on-seeded",
+  "04-serving-off-seeded",
+  "05-hook-off-seeded",
+  "06-hook-off-no-board",
+  "07-hook-off-no-episodes",
+  "08-hook-on-no-episodes",
+  "09-hook-on-no-board",
+  "10-hook-on-seeded",
+  "11-serving-off-seeded-stages",
+  "12-serving-on-seeded-stages",
+  "13-hook-off-seeded-stages",
+  "14-hook-off-no-board-stages",
+  "15-hook-off-no-episodes-stages",
+  "16-trace-off-seeded",
+  "17-trace-on-seeded"
+ ],
+ "pooled": {
+  "off": {
+   "fact_get": {
+    "high": 4.991688,
+    "low": 1.677405,
+    "mean": 1.9336130875,
+    "n": 80,
+    "p50": 1.869385,
+    "p95": 2.133443
+   },
+   "fact_set": {
+    "high": 100.18282,
+    "low": 58.699574,
+    "mean": 75.37970155000001,
+    "n": 80,
+    "p50": 75.431552,
+    "p95": 90.663837
+   },
+   "hook": {
+    "high": 2958.103442,
+    "low": 699.724033,
+    "mean": 797.0501155625,
+    "n": 80,
+    "p50": 744.634474,
+    "p95": 779.365727
+   },
+   "ready": {
+    "high": 10022.271134,
+    "low": 9787.849764,
+    "mean": 9905.060449,
+    "n": 2,
+    "p50": 9787.849764,
+    "p95": 10022.271134
+   },
+   "recall": {
+    "high": 4861.983101,
+    "low": 3058.918044,
+    "mean": 3594.9566288875003,
+    "n": 80,
+    "p50": 3406.029124,
+    "p95": 4375.445038
+   },
+   "recall_new": {
+    "high": 6506.449349,
+    "low": 654.68462,
+    "mean": 3395.18023505,
+    "n": 80,
+    "p50": 3997.547369,
+    "p95": 5681.005312
+   },
+   "search": {
+    "high": 264.159611,
+    "low": 149.999219,
+    "mean": 177.64791465000002,
+    "n": 80,
+    "p50": 164.33371,
+    "p95": 248.532261
+   },
+   "search_1": {
+    "high": 190.395481,
+    "low": 145.646621,
+    "mean": 160.67248367500002,
+    "n": 80,
+    "p50": 159.610193,
+    "p95": 174.632393
+   },
+   "search_2": {
+    "high": 343.713019,
+    "low": 158.955116,
+    "mean": 312.4888549875,
+    "n": 80,
+    "p50": 314.467159,
+    "p95": 332.856997
+   },
+   "search_4": {
+    "high": 698.436979,
+    "low": 162.985721,
+    "mean": 624.9733236875,
+    "n": 80,
+    "p50": 644.507158,
+    "p95": 675.570824
+   },
+   "search_8": {
+    "high": 1354.189289,
+    "low": 165.864821,
+    "mean": 1167.05976035,
+    "n": 80,
+    "p50": 1269.953465,
+    "p95": 1319.949698
+   },
+   "search_new_1": {
+    "high": 308.300046,
+    "low": 245.048545,
+    "mean": 259.9214421125,
+    "n": 80,
+    "p50": 257.557831,
+    "p95": 276.257411
+   },
+   "search_new_2": {
+    "high": 641.879325,
+    "low": 259.600773,
+    "mean": 516.5328765125,
+    "n": 80,
+    "p50": 515.866537,
+    "p95": 601.008744
+   },
+   "search_new_4": {
+    "high": 1082.307438,
+    "low": 256.454534,
+    "mean": 999.1775202499999,
+    "n": 80,
+    "p50": 1036.336291,
+    "p95": 1059.806547
+   },
+   "search_new_8": {
+    "high": 2326.210362,
+    "low": 257.847279,
+    "mean": 1920.0740882124999,
+    "n": 80,
+    "p50": 2074.459572,
+    "p95": 2305.034969
+   },
+   "search_new_wall": {
+    "high": 10688.493381,
+    "low": 10288.280454,
+    "mean": 10435.801520500001,
+    "n": 8,
+    "p50": 10355.178679,
+    "p95": 10688.493381
+   },
+   "search_wall": {
+    "high": 6550.287674,
+    "low": 6277.322612,
+    "mean": 6409.71476075,
+    "n": 8,
+    "p50": 6387.688876,
+    "p95": 6550.287674
+   },
+   "store": {
+    "high": 244.36528,
+    "low": 90.225511,
+    "mean": 105.82187576250001,
+    "n": 80,
+    "p50": 99.492936,
+    "p95": 128.933148
+   }
+  },
+  "on": {
+   "fact_get": {
+    "high": 11.047871,
+    "low": 1.710095,
+    "mean": 2.0314026875,
+    "n": 80,
+    "p50": 1.878555,
+    "p95": 2.185025
+   },
+   "fact_set": {
+    "high": 101.623901,
+    "low": 59.186082,
+    "mean": 75.7917042875,
+    "n": 80,
+    "p50": 75.793538,
+    "p95": 91.154029
+   },
+   "hook": {
+    "high": 2818.453457,
+    "low": 705.635468,
+    "mean": 772.0792027875,
+    "n": 80,
+    "p50": 744.69964,
+    "p95": 773.550452
+   },
+   "ready": {
+    "high": 9798.142072,
+    "low": 9643.928354,
+    "mean": 9721.035213,
+    "n": 2,
+    "p50": 9643.928354,
+    "p95": 9798.142072
+   },
+   "recall": {
+    "high": 7567.359714,
+    "low": 5436.10917,
+    "mean": 6261.7164172625,
+    "n": 80,
+    "p50": 6146.297262,
+    "p95": 7083.994026
+   },
+   "recall_new": {
+    "high": 13270.176095,
+    "low": 1046.617813,
+    "mean": 6105.776450175001,
+    "n": 80,
+    "p50": 6912.197335,
+    "p95": 11842.926996
+   },
+   "search": {
+    "high": 851.057085,
+    "low": 644.085311,
+    "mean": 718.6964505375,
+    "n": 80,
+    "p50": 711.283693,
+    "p95": 804.37264
+   },
+   "search_1": {
+    "high": 770.175771,
+    "low": 645.775907,
+    "mean": 704.2144622124999,
+    "n": 80,
+    "p50": 708.936985,
+    "p95": 740.017787
+   },
+   "search_2": {
+    "high": 1533.695211,
+    "low": 716.768349,
+    "mean": 1391.1080923875002,
+    "n": 80,
+    "p50": 1408.592935,
+    "p95": 1461.069804
+   },
+   "search_4": {
+    "high": 2990.133108,
+    "low": 671.699415,
+    "mean": 2712.366231175,
+    "n": 80,
+    "p50": 2805.784211,
+    "p95": 2897.474006
+   },
+   "search_8": {
+    "high": 5781.488002,
+    "low": 689.026948,
+    "mean": 5162.60469915,
+    "n": 80,
+    "p50": 5630.406751,
+    "p95": 5765.476535
+   },
+   "search_new_1": {
+    "high": 939.270398,
+    "low": 737.851658,
+    "mean": 841.0442811249999,
+    "n": 80,
+    "p50": 837.729507,
+    "p95": 899.144427
+   },
+   "search_new_2": {
+    "high": 1791.986166,
+    "low": 840.634233,
+    "mean": 1663.652526675,
+    "n": 80,
+    "p50": 1681.090376,
+    "p95": 1757.530582
+   },
+   "search_new_4": {
+    "high": 3474.238773,
+    "low": 840.537303,
+    "mean": 3242.7628812125,
+    "n": 80,
+    "p50": 3359.294128,
+    "p95": 3440.809742
+   },
+   "search_new_8": {
+    "high": 6996.754999,
+    "low": 883.163487,
+    "mean": 6187.49347405,
+    "n": 80,
+    "p50": 6726.392095,
+    "p95": 6943.75784
+   },
+   "search_new_wall": {
+    "high": 34271.768907,
+    "low": 33170.317461,
+    "mean": 33715.642176875,
+    "n": 8,
+    "p50": 33638.74094,
+    "p95": 34271.768907
+   },
+   "search_wall": {
+    "high": 28395.519438,
+    "low": 28013.182743,
+    "mean": 28205.47567275,
+    "n": 8,
+    "p50": 28207.073397,
+    "p95": 28395.519438
+   },
+   "store": {
+    "high": 255.928356,
+    "low": 86.95002,
+    "mean": 104.64629593750001,
+    "n": 80,
+    "p50": 99.948643,
+    "p95": 119.905962
+   }
+  }
+ },
+ "probe_sha256": "acadb2da48d81cbc01463619ae15301c5a4bd00eae7c646809161daa604d1bd0",
+ "quick": false,
+ "raw_rows_sha256": "1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe",
+ "rerankers": [
+  "off",
+  "on",
+  "on",
+  "off"
+ ],
+ "rows": {
+  "chronicle_events": 2900,
+  "client_sessions": 21000,
+  "cms_counters": 0,
+  "communities": 3400,
+  "console_sessions": 0,
+  "console_signin_codes": 0,
+  "coordination_agents": 290,
+  "coordination_events": 150001,
+  "coordination_lease_waiters": 0,
+  "coordination_leases": 50,
+  "coordination_messages": 360,
+  "coordination_wakes": 200,
+  "curation_judgments": 390,
+  "dismissed_pairs": 4700,
+  "dream_run_slots": 800,
+  "dream_runs": 50,
+  "edge_evidence": 2100,
+  "edge_proposals": 1800,
+  "edges": 11000,
+  "entities": 17000,
+  "entity_aliases": 820,
+  "entity_communities": 13000,
+  "entity_kinds": 270,
+  "entity_proposals": 4000,
+  "entity_sources": 13000,
+  "entries": 7000,
+  "entry_reinstatement_decisions": 0,
+  "episodes": 1100,
+  "facts": 16000,
+  "lesson_search_events": 6800,
+  "lessons": 6500,
+  "maintainer_bootstrap": 0,
+  "maintainer_nonces": 0,
+  "maintainer_passkeys": 0,
+  "memory_trace_invalidations": 2200,
+  "memory_traces": 14000,
+  "merge_decisions": 7700,
+  "meta": 5003,
+  "outcome_signals": 4600,
+  "principal_activity": 0,
+  "principals": 0,
+  "reference_chunks": 50,
+  "rejected_bearers": 0,
+  "relations": 11,
+  "retrieval_events": 16001,
+  "retrieval_uses": 4200,
+  "slot_reads": 8100,
+  "store_decisions": 1800,
+  "world_facts": 530
+ },
+ "runs": 40,
+ "seed": 1533
+}

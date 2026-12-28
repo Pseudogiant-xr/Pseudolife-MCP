@@ -25,8 +25,8 @@ pub(crate) mod cause {
     /// A CLI shim's `/health` answered `login_required` (naming its
     /// provider, or not).
     pub const SIGNED_OUT: &str = "signed_out";
-    /// The extract call, which sends the daemon's credentials, got HTTP
-    /// 401/403 or sign-in words in the answer.
+    /// The extract call got HTTP 401/403 or sign-in words in the answer, or
+    /// the primary probe got 401/403 for the key it sent.
     pub const AUTH_REFUSED: &str = "auth_refused";
     pub const CONNECTION_REFUSED: &str = "connection_refused";
     pub const TIMEOUT: &str = "timeout";
@@ -50,8 +50,8 @@ pub(crate) mod cause {
     /// The reply arrived, and the model's content was not the JSON the
     /// dream asked for.
     pub const BAD_OUTPUT: &str = "bad_output";
-    /// The primary probe's GET (sent without credentials) got 401/403, so
-    /// it says nothing of the key the extract calls send.
+    /// The primary probe got 401/403 for a GET that carried no key: none is
+    /// set, or the check was redirected (and made again without the key).
     pub const PROBE_REFUSED: &str = "probe_refused";
     /// The overdue rule: no dream succeeded while memories waited, and no
     /// pass recorded why.
@@ -318,11 +318,24 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 "{s} reports a signed-out CLI{serving}; sign in the CLI the shim runs, on the machine running it"
             ),
         },
-        cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{said}"
-        ),
+        cause::AUTH_REFUSED => {
+            // From the primary's health check, not an extract call: some
+            // servers take a key for the model and refuse it on /health.
+            let checked = fallback
+                || text(record, "last_error").is_some_and(|e| e.starts_with("primary /"));
+            let or_skip = if checked {
+                format!(
+                    "; if that key is right and only the health check refuses it, set the extractor mode to `primary` ({MODE_SETTING}) and recreate the daemon, so dreams go to it without a check first"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{or_skip}{said}"
+            )
+        }
         cause::PROBE_REFUSED => format!(
-            "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, let those two answer without one, or set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it and their own answer shows whether the key works"
+            "{s} refused the daemon's health check{err}, which carried no API key{serving}; set the key it expects in {key_setting} and recreate the daemon; if one is set already, the server redirected the check, which is then made again without the key: if it redirects every request, set its base URL to the API address on the server it redirects to, keeping the path and not `/health` ({url_setting}), for example `http://host/v1` becomes `https://host/v1`; if it redirects nothing but the health check, set the extractor mode to `primary` ({MODE_SETTING}) instead, so dreams go to it without a check first; then recreate the daemon"
         ),
         cause::CONNECTION_REFUSED => format!(
             "{s} refused the connection (nothing listens there){serving}; start it, or point its URL at where it listens ({url_setting})"
@@ -760,6 +773,14 @@ fn path_word(word: &str) -> bool {
 #[cfg(test)]
 pub(crate) fn safe_detail(raw: &str) -> Option<String> {
     safe_detail_with(raw, &[])
+}
+
+/// Whether `text` holds one of the daemon's `keys`, by the length rule
+/// [`safe_detail_with`] redacts with.
+pub(crate) fn carries_key(text: &str, keys: &[String]) -> bool {
+    keys.iter()
+        .map(|k| k.trim())
+        .any(|k| k.chars().count() >= MIN_KEY_CHARS && text.contains(k))
 }
 
 /// The first line of an upstream answer as the record may keep it

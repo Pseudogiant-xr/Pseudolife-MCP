@@ -84,7 +84,10 @@ duration, audit-prefix/hash and PID tampering.
 External DSNs and retained container transport are admitted. A lite-tier bank
 (embedded PostgreSQL) gets the shared plain refusal (`lease: <action> refused:
 <dir> holds a lite-tier bank ...`; the lite tier was retired on 14 November
-2026); native operator admission tests exercise it. Safe
+2026); native operator admission tests exercise it. A client whose own daemon
+address is not loopback passes over a lite folder nobody named: a running
+local container is used, with one line saying which bank that is, and
+without one the refusal names the daemon's host (#2141). Safe
 native PostgreSQL diagnostic classes replace interpreter exception names.
 Noncanonical argparse/path shapes remain excluded.
 

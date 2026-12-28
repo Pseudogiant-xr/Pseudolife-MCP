@@ -6,7 +6,9 @@
 //! Commit boundaries follow the service (`service.py`): every store call
 //! commits on its own unless Python wraps several in `storage.transaction()`.
 //! `accept_link` is upsert then status (two commits); `accept_merge` and
-//! `accept_junk` are audit, fold or delete, then status (three);
+//! `accept_junk` are audit, fold or delete, then status in one transaction,
+//! where the service committed each (#2289: a fold that failed left an
+//! `accepted` record of a merge that never happened);
 //! `reject_link` and `reject_entity` retire the automatic decision first
 //! (`confirm_human_proposal`, its own transaction), and `reject_entity` then
 //! writes status, audit and pair closure as one; `dismiss_pair` writes the
@@ -1145,27 +1147,33 @@ struct EntityRow {
 }
 
 async fn get_entity_proposal(client: &Client, pid: &Pid) -> Result<Option<EntityRow>, ToolError> {
+    reads(
+        client,
+        |c| async move { get_entity_proposal_body(c, pid).await },
+    )
+    .await
+}
+
+/// [`get_entity_proposal`] in the caller's transaction.
+async fn get_entity_proposal_body(c: &Client, pid: &Pid) -> Result<Option<EntityRow>, ToolError> {
     let Some(id) = pid.id else {
         return Ok(None);
     };
-    reads(client, |c| async move {
-        Ok(c.query_opt(
-            "SELECT kind, entity_id, into_id, score, reason, status \
-             FROM entity_proposals WHERE id = $1",
-            &[&id],
-        )
-        .await
-        .map_err(internal)?
-        .map(|r| EntityRow {
-            kind: r.get(0),
-            entity_id: r.get(1),
-            into_id: r.get(2),
-            score: r.get(3),
-            reason: r.get(4),
-            status: r.get(5),
-        }))
-    })
+    Ok(c.query_opt(
+        "SELECT kind, entity_id, into_id, score, reason, status \
+         FROM entity_proposals WHERE id = $1",
+        &[&id],
+    )
     .await
+    .map_err(internal)?
+    .map(|r| EntityRow {
+        kind: r.get(0),
+        entity_id: r.get(1),
+        into_id: r.get(2),
+        score: r.get(3),
+        reason: r.get(4),
+        status: r.get(5),
+    }))
 }
 
 /// `set_entity_proposal_status` (3922-3931): no pending guard.
@@ -1533,111 +1541,101 @@ async fn reject_link(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value
     Ok(json!({"rejected": ok, "id": pid.echo}))
 }
 
-/// A pending entity proposal of `kind`, else None.
-async fn pending_entity(
-    client: &Client,
+/// A pending entity proposal of `kind`, else None, in the caller's
+/// transaction.
+async fn pending_entity_body(
+    c: &Client,
     pid: &Pid,
     kind: &str,
 ) -> Result<Option<(i64, EntityRow)>, ToolError> {
-    Ok(get_entity_proposal(client, pid)
+    Ok(get_entity_proposal_body(c, pid)
         .await?
         .filter(|p| p.status == "pending" && p.kind == kind)
         .and_then(|p| pid.id.map(|id| (id, p))))
 }
 
-/// `service.graph_accept_entity_merge` (8965-8999): audit, fold, status.
+/// `service.graph_accept_entity_merge` (8965-8999): audit, fold and status,
+/// together or not at all.
 async fn accept_merge(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
-    let Some((id, prop)) = pending_entity(client, pid, "merge").await? else {
-        return Ok(not_pending("accepted", pid));
-    };
-    let g = graph::load_graph(client).await.map_err(internal)?;
-    let (disp, _) = displays(&g);
-    let (_, edges) = parse_graph(&g);
-    let facts = reads(client, |c| async move {
-        super::entity_fact_counts(c).await.map_err(internal)
-    })
-    .await?;
-    let evidence = merge_evidence(&edges, &facts);
-    let (mut frm, mut into) = (Some(prop.entity_id), prop.into_id);
-    if should_fold(frm, into, &evidence) && !crate::mutants::active("mcp-review-accept-no-fold") {
-        std::mem::swap(&mut frm, &mut into);
-    }
-    let decided_at = now();
-    // The audit row is written first: the fold deletes the accepted
-    // proposal's row (`merge_queue::rehome`), so this row is its record.
-    let (from_disp, into_disp) = (disp_or_unknown(&disp, frm), disp_or_unknown(&disp, into));
-    let reason = prop.reason.clone();
-    in_txn(client, |c| async move {
+    in_txn(ready.storage.client(), |c| async move {
+        let Some((id, prop)) = pending_entity_body(c, pid, "merge").await? else {
+            return Ok(not_pending("accepted", pid));
+        };
+        let g = graph::load_graph_body(c).await.map_err(internal)?;
+        let (disp, _) = displays(&g);
+        let (_, edges) = parse_graph(&g);
+        let facts = super::entity_fact_counts(c).await.map_err(internal)?;
+        let evidence = merge_evidence(&edges, &facts);
+        let (mut frm, mut into) = (Some(prop.entity_id), prop.into_id);
+        if should_fold(frm, into, &evidence) && !crate::mutants::active("mcp-review-accept-no-fold")
+        {
+            std::mem::swap(&mut frm, &mut into);
+        }
+        let decided_at = now();
+        // The audit row is written first: the fold deletes the accepted
+        // proposal's row (`merge_queue::rehome`), so this row is its record.
         let votes = entity_proposal_votes_body(c, id).await?;
         record_merge_decision_body(
             c,
             id,
-            &from_disp,
-            Some(&into_disp),
+            &disp_or_unknown(&disp, frm),
+            Some(&disp_or_unknown(&disp, into)),
             "accepted",
             prop.score,
-            reason.as_deref(),
+            prop.reason.as_deref(),
             decided_at,
             votes,
             decided_by,
         )
-        .await
+        .await?;
+        let ok = match (frm, into) {
+            (Some(f), Some(i)) => graph::merge_entity_body(
+                c,
+                f,
+                i,
+                graph::MergeCause::accepted(id, decided_by, FILING_GUARDS),
+            )
+            .await
+            .map_err(internal)?,
+            _ => false,
+        };
+        set_entity_proposal_status_body(c, id, "accepted", decided_at, decided_by).await?;
+        Ok(json!({"accepted": ok, "from": disp_get(&disp, frm), "into": disp_get(&disp, into)}))
     })
-    .await?;
-    let ok = match (frm, into) {
-        (Some(f), Some(i)) => graph::merge_entity(
-            client,
-            f,
-            i,
-            graph::MergeCause::accepted(id, decided_by, FILING_GUARDS),
-        )
-        .await
-        .map_err(internal)?,
-        _ => false,
-    };
-    in_txn(client, |c| async move {
-        set_entity_proposal_status_body(c, id, "accepted", decided_at, decided_by).await
-    })
-    .await?;
-    Ok(json!({"accepted": ok, "from": disp_get(&disp, frm), "into": disp_get(&disp, into)}))
+    .await
 }
 
-/// `service.graph_accept_entity_junk` (9006-9032): audit, delete, status.
+/// `service.graph_accept_entity_junk` (9006-9032): audit, delete and status,
+/// together or not at all.
 async fn accept_junk(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
-    let Some((id, prop)) = pending_entity(client, pid, "junk").await? else {
-        return Ok(not_pending("accepted", pid));
-    };
-    let g = graph::load_graph(client).await.map_err(internal)?;
-    let (disp, _) = displays(&g);
-    let display = disp_or_unknown(&disp, Some(prop.entity_id));
-    let reason = format!("junk: {}", py_fmt(&prop.reason));
-    in_txn(client, |c| async move {
+    in_txn(ready.storage.client(), |c| async move {
+        let Some((id, prop)) = pending_entity_body(c, pid, "junk").await? else {
+            return Ok(not_pending("accepted", pid));
+        };
+        let g = graph::load_graph_body(c).await.map_err(internal)?;
+        let (disp, _) = displays(&g);
+        let decided_at = now();
         let votes = entity_proposal_votes_body(c, id).await?;
         record_merge_decision_body(
             c,
             id,
-            &display,
+            &disp_or_unknown(&disp, Some(prop.entity_id)),
             None,
             "accepted",
             prop.score,
-            Some(&reason),
-            now(),
+            Some(&format!("junk: {}", py_fmt(&prop.reason))),
+            decided_at,
             votes,
             decided_by,
         )
-        .await
+        .await?;
+        let ok = graph::delete_entity_body(c, prop.entity_id)
+            .await
+            .map_err(internal)?;
+        set_entity_proposal_status_body(c, id, "accepted", decided_at, decided_by).await?;
+        Ok(json!({"accepted": ok, "entity": disp_get(&disp, Some(prop.entity_id))}))
     })
-    .await?;
-    let ok = graph::delete_entity(client, prop.entity_id)
-        .await
-        .map_err(internal)?;
-    in_txn(client, |c| async move {
-        set_entity_proposal_status_body(c, id, "accepted", now(), decided_by).await
-    })
-    .await?;
-    Ok(json!({"accepted": ok, "entity": disp_get(&disp, Some(prop.entity_id))}))
+    .await
 }
 
 /// `service.graph_reject_entity_proposal` (9039-9083): retire the automatic

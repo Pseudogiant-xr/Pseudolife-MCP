@@ -42,15 +42,13 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
       "rust/daemon/harness/run_scenarios/README.md"], set()),
     (["rust/parity/complete-console-registration/get-api-trace.md",
       "rust/parity/parity-rows/_section.md"], set()),
-    # The producer census is data no harness reads; `ops/integrate.py build`
-    # commits it to every batch whose members change what it scans.
-    (["rust/producer-census.json"], set()),
     # A row, its golden or its spec reaches the shard that runs it.
     (["rust/cli_harness/rows/doctor.py"], {"w1c-doctor"}),
     (["rust/cli_harness/goldens/test_login.linux.json"], {"w1c-connection"}),
-    (["rust/cli_harness/rows/invite.md", "rust/cli_harness/rows/audit.py"], {"w1c-pairing"}),
-    # Rows no shard replays since the freeze reach the floor only.
-    (["rust/cli_harness/rows/backup.py", "rust/cli_harness/goldens/migrate_flat.linux.json"], set()),
+    (["rust/cli_harness/rows/invite.md", "rust/cli_harness/goldens/migrate_flat.linux.json"], {"w1c-pairing"}),
+    # The rows no shard replays reach the one that runs their kept cases.
+    (["rust/cli_harness/rows/backup.py"], {"w1c-connect"}),
+    (["rust/cli_harness/rows/audit.fixtures.json", "rust/cli_harness/goldens/audit.linux.json"], {"w1c-connect"}),
     (["rust/cli_harness/rows/mail.py", "rust/cli_harness/specs/CLI-LEASE-core.md"], set()),
     # Python tests the harness never imports: the floor's MCP catalogue step.
     (["tests/test_shim.py", "tests/conftest.py"], set()),
@@ -97,7 +95,7 @@ def test_frozen_audit_seed_helper_only_reaches_floor():
 
 @pytest.mark.parametrize("path", [
     ".github/workflows/rust.yml", "rust/ci/coverage_plan.py", "rust/ci/parity_scope.py",
-    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/float_repr.rs",
+    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/src/float_repr.rs",
     "rust/daemon/harness/run.py",
     "pseudolife_memory/cli/doctor.py", "plugin/hooks/session-start.sh", "ops/Dockerfile.pg",
     "pyproject.toml", "uv.lock", "examples/hooks.py", "something/new.rs", "Rust/daemon/src/x.rs",
@@ -203,16 +201,24 @@ def test_ordinary_pr_precheck_imports_do_not_widen_batch_routing(tmp_path, monke
 
 def test_the_floor_is_cli_and_eval():
     # The brief from the 2026-10-20 root-cause report: cli, h5-w1a and eval
-    # on every Rust pull request; cli became five shards (2026-10-24), and
-    # cli-live and h5-w1a left with the Python freeze (14 November 2026).
-    assert set(FLOOR) == {"eval", "cli", "cli-store", "cli-startup"}
+    # on every Rust pull request; cli became five shards (2026-10-24),
+    # cli-live and h5-w1a left with the Python freeze (14 November 2026), and
+    # the updater tests of cli and cli-store got jobs of their own on hosted
+    # Windows (27 December 2026).
+    assert set(FLOOR) == {"eval", "cli", "cli-store", "cli-startup", "updater-1", "updater-2"}
     assert set(FLOOR) <= set(SUITES)
 
 
 def test_no_suite_left_that_held_only_live_comparisons():
     assert not {"cli-live", "judges", "h5-audit", "h5-backup", "h5-w1a", "h5-background",
                 "h5-daemon-mutants", "h5-graph-mutants", "h5-light"} & set(SUITES)
-    assert parity_scope.STATIC_EXCLUDE == () and parity_scope.ORACLE_MODULES == ()
+    assert parity_scope.ORACLE_MODULES == ()
+
+
+def test_the_updater_jobs_run_on_hosted_windows_only():
+    pairs = {(os_name, suite) for os_name, suite in pairs_of(expand(matrix(SUITES))) if suite.startswith("updater")}
+    assert pairs == {("windows-latest", "updater-1"), ("windows-latest", "updater-2")}
+    assert len(STATIC) == 2 and set(parity_scope.HOSTED_ONLY) == {"updater-1", "updater-2"}
 
 
 def test_startup_parts_share_one_physical_suite_on_each_os():
@@ -221,7 +227,7 @@ def test_startup_parts_share_one_physical_suite_on_each_os():
     values = parity_scope.pruned(SUITES, [], "workflow_dispatch")
     pairs = {(os_name, suite) for os_name in parity_scope.SYSTEMS for suite in values["suite"]
              if not any(rule.get("os") == os_name and rule.get("suite") == suite for rule in values["exclude"])}
-    assert len(pairs) == 16
+    assert len(pairs) == 18  # eight suites on both systems, the two updater jobs on Windows
     assert {(os_name, "cli-startup") for os_name in parity_scope.SYSTEMS} <= pairs
 
 
@@ -271,17 +277,14 @@ def test_supported_docs_do_not_widen_mixed_pr_parity(path):
     assert rows_for(path, {}) == ()
 
 
-@pytest.mark.parametrize("files, push_docs, pr_docs", [
-    (["docs/x.md"], True, True),
-    (["docs/x.md", "rust/producer-census.json"], False, True),
-    (["rust/producer-census.json"], False, False),
-    (["docs/x.md", "rust/producer-census.json", "rust/shim/src/main.rs"], False, False),
-    (["docs/x.md", "rust/contract-inventory.json"], False, False),
-    ([], False, False),
+@pytest.mark.parametrize("files, docs", [
+    (["docs/x.md"], True),
+    (["docs/x.md", "rust/shim/src/main.rs"], False),
+    (["docs/x.md", "rust/contract-inventory.json"], False),
+    ([], False),
 ])
-def test_only_prs_or_merge_groups_count_the_regenerated_census_as_docs(files, push_docs, pr_docs):
-    assert documentation_only(files) is push_docs
-    assert documentation_only(files, allow_generated_census=True) is pr_docs
+def test_only_a_nonempty_diff_of_documents_counts_as_docs(files, docs):
+    assert documentation_only(files) is docs
 
 
 def test_the_plan_pages_counted_as_docs_are_read_by_no_code():
@@ -451,7 +454,7 @@ def test_runtime_hook_trust_dependencies_select_doctor(path, doctor):
 
 
 @pytest.mark.parametrize("entry, user", [("hook_json.rs", "episode.rs"), ("lease", "board_audit"),
-                                         ("pairing", "pyjson.rs"), ("doorbell_files.rs", "doorbell_seen.rs")])
+                                         ("pairing", "console"), ("doorbell_files.rs", "doorbell_seen.rs")])
 def test_the_import_scan_sees_the_shared_helpers(entry, user):
     # The near misses the map leaves out: the scan must find their users.
     assert user in {entry_of(path) for path in users(entry)}
@@ -491,10 +494,12 @@ def test_the_output_is_one_line_of_json(tmp_path, monkeypatch, capsys):
     # doctor's row does not reach migrate_flat, so its Linux replay is skipped.
     assert lines[4] == "migrate_flat=false"
     values = json.loads(lines[0].removeprefix("parity="))
-    assert values["suite"] == ["eval", "cli", "cli-store", "cli-startup", "w1c-doctor"]
+    assert values["suite"] == ["eval", "cli", "cli-store", "cli-startup", "updater-1", "updater-2", "w1c-doctor"]
+    # What is written is the whole selection: no job left out on the way.
+    assert values == matrix(values["suite"])
     printed = capsys.readouterr().out
     assert "rust/cli_harness/rows/doctor.py -> w1c-doctor" in printed
-    assert "running 5 of 8 suites" in printed
+    assert "running 7 of 10 suites" in printed
     assert "Linux-only rows: none" in printed
 
 
@@ -555,14 +560,11 @@ def test_every_selfhosted_job_has_a_runner(tmp_path, monkeypatch, event, files):
         matched = [combo for combo in combos if combo["suite"] == entry["suite"]]
         assert matched, entry
     assert not set(lane["suite"]) & set(parity_scope.HOSTED_ONLY)
-    # Every selected suite but the hosted-only composites, whose parts the
-    # composite's selection always carries (select, LINUX_LIGHT).
-    from coverage_plan import COMPOSITES
+    # Every selected suite but the hosted-only ones, whose tests this lane
+    # runs in cli and cli-store.
     hosted = json.loads(output.read_text(encoding="utf-8").splitlines()[0].removeprefix("parity="))
     assert lane["suite"] == [suite for suite in hosted["suite"] if suite not in parity_scope.HOSTED_ONLY]
-    for name in parity_scope.HOSTED_ONLY:
-        if name in hosted["suite"]:
-            assert set(COMPOSITES[name]) & set(lane["suite"])
+    assert {"cli", "cli-store"} <= set(lane["suite"])
 
 
 def test_resolve_expands_the_full_matrix_once():
@@ -809,7 +811,7 @@ def test_a_pull_request_reaching_migrate_flat_replays_it_on_linux(path):
 
 
 @pytest.mark.parametrize("path", [
-    "docs/guide/install.md", "rust/PARITY.md", "rust/producer-census.json", "changelog.d/2026-12-04-x.md",
+    "docs/guide/install.md", "rust/PARITY.md", "changelog.d/2026-12-04-x.md",
     "rust/cli_harness/rows/doctor.py", "rust/cli_harness/goldens/audit.linux.json",
     "rust/cli_harness/specs/CLI-LEASE-core.md", "rust/shim/src/cli/doctor/mod.rs",
     "rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/transfer/mod.rs",

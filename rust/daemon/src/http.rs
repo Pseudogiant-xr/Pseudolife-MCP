@@ -1027,7 +1027,7 @@ pub(crate) mod tests {
     #[test]
     fn shadow_get_inventory_is_explicit_and_new_routes_are_refused() {
         let routes: serde_json::Value =
-            serde_json::from_str(include_str!("../harness/goldens/routes.json")).unwrap();
+            serde_json::from_str(include_str!("routes/routes.json")).unwrap();
         let refused = ["/api/dream/status", "/api/curation/duplicates"];
         for path in routes["GET"].as_array().unwrap() {
             let path = path.as_str().unwrap();

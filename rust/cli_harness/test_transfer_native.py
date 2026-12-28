@@ -35,7 +35,13 @@ def native(tmp_path):
                PSEUDOLIFE_MCP_DATABASE_URL="postgresql://nobody@127.0.0.1:9/pl_cf_absent",
                PSEUDOLIFE_RELEASE_CHECK="0", BROWSER="no-browser")
 
-    def run(*args, dsn=None, extra=None, bootstrap=None):
+    def run(*args, dsn=None, extra=None, bootstrap=None, wait=True):
+        # import refuses a bank that another session is on, and a session the
+        # test has closed can still be shown for a moment (#2192). Waiting here
+        # covers every test; --force ignores sessions, held ones included.
+        name = urlsplit(dsn).path.lstrip("/") if dsn else ""
+        if wait and "--force" not in args and _bank.NAMES.owns(name):
+            _bank.wait_idle(name)
         child = dict(env)
         if dsn:
             child["PSEUDOLIFE_MCP_DATABASE_URL"] = dsn
@@ -47,8 +53,13 @@ def native(tmp_path):
         command = [str(Path(binary).resolve()), *args]
         if bootstrap:
             command = [sys.executable, "-c", bootstrap, *command]
-        result = subprocess.run(command, cwd=tmp_path,
-                                env=child, capture_output=True, timeout=60)
+        try:
+            result = subprocess.run(command, cwd=tmp_path,
+                                    env=child, capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired as expired:
+            pytest.fail(shown(("none, still running after 60 s",
+                               *((stream or b"").decode("utf-8", "replace")
+                                 for stream in (expired.stdout, expired.stderr)))), pytrace=False)
         return result.returncode, result.stdout.decode("utf-8"), result.stderr.decode("utf-8")
     return run
 
@@ -61,13 +72,22 @@ def archive(path, manifest=None, members=None):
             out.writestr(name, value)
 
 
+def shown(result):
+    """The client's whole answer for a failure report."""
+    code, stdout, stderr = result
+    return f"exit {code}\nstdout: {stdout}\nstderr: {stderr}"
+
+
+def succeeded(result, report=""):
+    code, stdout, stderr = result
+    if code != 0 or stderr or report not in stdout:
+        pytest.fail(shown(result))
+
+
 def refused(result, cause):
     code, stdout, stderr = result
-    assert code == 1
-    assert not stdout
-    assert "defer" not in stderr.lower()
-    assert cause in stderr, stderr
-    assert " — " in stderr, stderr
+    if code != 1 or stdout or "defer" in stderr.lower() or cause not in stderr or " — " not in stderr:
+        pytest.fail(f"expected a refusal that names {cause!r}\n{shown(result)}")
 
 
 @contextmanager
@@ -83,7 +103,7 @@ def query_probe(bank, *, cast_error=None):
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     listener.settimeout(15)
-    state = {"settings": [], "cast_injected": False, "errors": []}
+    state = {"settings": [], "cast_injected": False, "errors": [], "answer": None}
     sockets, workers = [listener], []
     pending = [0]
 
@@ -162,14 +182,14 @@ def query_probe(bank, *, cast_error=None):
         for thread in workers:
             thread.join(timeout=5)
             assert not thread.is_alive(), "PostgreSQL probe did not stop"
-        assert not state["errors"], "PostgreSQL probe could not establish its connection"
+        assert not state["errors"], ("PostgreSQL probe could not establish its connection\n"
+                                     + (shown(state["answer"]) if state["answer"] else "no answer"))
 
 
 @pytest.mark.parametrize("mode", ["export", "import"])
 @pytest.mark.parametrize("flag", ["-h", "--help"])
 def test_help_is_independent_of_terminal_width(native, mode, flag):
-    code, stdout, stderr = native(mode, flag, extra={"COLUMNS": "120"})
-    assert code == 0 and "usage:" in stdout and not stderr
+    succeeded(native(mode, flag, extra={"COLUMNS": "120"}), "usage:")
 
 
 @pytest.mark.parametrize("args,cause", [
@@ -327,8 +347,8 @@ def test_schema_initialization_restores_session_timeouts(native, tmp_path, bank,
                     for setting in ("statement_timeout", "lock_timeout")]
     archive(tmp_path / "bank.zip", members={"meta.jsonl": '{"key":"timeout_probe","value":true}'})
     with query_probe(bank) as (dsn, probe):
-        result = native("import", "bank.zip", dsn=dsn)
-    assert result[0] == 0 and not result[2]
+        result = probe["answer"] = native("import", "bank.zip", dsn=dsn)
+    succeeded(result)
     assert probe["settings"] == expected
 
 
@@ -339,11 +359,11 @@ def test_cast_database_failures_do_not_blame_archive(native, tmp_path, bank, sta
         {"id": 1, "band": "test", "text": "cast probe", "embedding": vector, "ts": 1})})
     before = _bank.dump(bank)
     with query_probe(bank, cast_error=state) as (dsn, probe):
-        result = native("import", "bank.zip", dsn=dsn)
-    assert probe["cast_injected"]
+        result = probe["answer"] = native("import", "bank.zip", dsn=dsn)
+    assert probe["cast_injected"], shown(result)
     refused(result, state)
-    assert "retry" in result[2]
-    assert "correct the archive fields" not in result[2]
+    refused(result, "retry")
+    assert "correct the archive fields" not in result[2], shown(result)
     assert _bank.dump(bank) == before
 
 
@@ -363,7 +383,7 @@ def test_mid_load_failure_rolls_back_all_tables_and_schema(native, tmp_path, ban
         "entities.jsonl": json.dumps(row) + "\n" + json.dumps(row)})
     before = _bank.dump(bank)
     result = native("import", "bank.zip", dsn=_bank.url(bank))
-    assert result[0] == 1 and "archive rows were not committed" in result[2]
+    assert result[0] == 1 and "archive rows were not committed" in result[2], shown(result)
     assert _bank.dump(bank) == before
 
 
@@ -408,11 +428,83 @@ def test_success_commits_schema_and_data_together(native, tmp_path, bank):
     _bank.drop(bank)
     _bank.create(bank, schema=False)
     archive(tmp_path / "bank.zip", members={"meta.jsonl": '{"key":"native_roundtrip","value":{"ok":true}}'})
-    code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
-    assert code == 0 and "imported:" in stdout and not stderr
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)), "imported:")
     with _bank.connect(bank) as conn:
         assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == CURRENT_SCHEMA
         assert conn.execute("SELECT value FROM meta WHERE key='native_roundtrip'").fetchone()[0] == {"ok": True}
+
+
+def _entry(entry_id):
+    return {"id": entry_id, "band": "working", "text": f"note {entry_id}", "ts": 1,
+            "embedding": "[" + ",".join(["0"] * 1024) + "]"}
+
+
+def _record(provenance, **extra):
+    return {"entity": "deploys", "attribute": "approach", "entity_norm": "deploys",
+            "attribute_norm": "approach", "value": "verify live", "status": "current",
+            "confidence": 0.8, "provenance": provenance, "asserted_at": 1, "last_confirmed": 1, **extra}
+
+
+def _decision(record):
+    return {"id": 1, "store": "lesson", "entity_norm": "deploys", "attribute_norm": "approach",
+            "action": "retire", "record": record, "decided_at": 1}
+
+
+def _event(entry_id):
+    return {"id": 1, "recorded_at": 1, "actor": "a", "actor_norm": "a", "description": "d",
+            "description_norm": "d", "src_entry_id": entry_id}
+
+
+def _next_entry_id(bank):
+    """The id the bank gives the next note stored after the import."""
+    with _bank.connect(bank) as conn:
+        return conn.execute("SELECT nextval('entries_id_seq')").fetchone()[0]
+
+
+@pytest.mark.parametrize("member,row", [
+    pytest.param("lessons", _record(["episode:e", "entry:41", "signal:900"]), id="lesson"),
+    pytest.param("lessons", _record(["entry:41"], status="superseded"), id="superseded-lesson"),
+    pytest.param("facts", _record(["entry:3", "hand", "entry:41"]), id="fact"),
+    pytest.param("chronicle_events", _event(41), id="dated-event"),
+    pytest.param("store_decisions", _decision({"lesson": "x", "provenance": ["entry:41"]}),
+                 id="retired-lesson"),
+    pytest.param("store_decisions", _decision(
+        {"_curation_duplicate": {"a": {"provenance": ["entry:2"]}, "b": {"provenance": ["entry:41"]}}}),
+        id="folded-duplicate"),
+    pytest.param("store_decisions", _decision({"lesson": "x", "source_entry_ids": [2, 41]}),
+                 id="lesson-lineage"),
+])
+def test_an_id_a_record_still_names_is_not_given_to_a_new_note(native, tmp_path, bank, member, row):
+    """#2379: note 41 is gone, but the record still names it as its source."""
+    archive(tmp_path / "bank.zip", members={
+        "entries.jsonl": json.dumps(_entry(5)), f"{member}.jsonl": json.dumps(row)})
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)), "imported:")
+    assert _next_entry_id(bank) == 42
+
+
+@pytest.mark.parametrize("provenance", [
+    ["episode:e", "signal:900", "hand", "unattributed", "sources_forgotten"],
+    ["entry:3"],  # below the newest note
+    # Text that is not an id the daemon gave out: a sequence moved by the
+    # long ones could never number another note.
+    ["entry:", "entry:x", "entry:0", "entry:-9", "entry:009", "entry:9 ", " entry:9", "entry:9x",
+     "entry:9223372036854775807", "entry:99999999999999999999", "Entry:9", "note entry:9"],
+    [9, None, True, 9.5, {"entry": 9}, ["x"]],
+    [[["entry:9"]], {"id": "entry:9"}],  # lists in lists: no form the daemon writes
+    [], "entry", 9, {"entry": "entry-9"},
+])
+def test_provenance_without_a_later_id_leaves_the_next_id_as_it_was(native, tmp_path, bank, provenance):
+    """The near miss: such an archive imports, and the next note follows the newest one."""
+    archive(tmp_path / "bank.zip", members={
+        "entries.jsonl": json.dumps(_entry(5)),
+        "lessons.jsonl": json.dumps(_record(provenance)),
+        "facts.jsonl": json.dumps(_record(provenance)),
+        "store_decisions.jsonl": json.dumps(_decision(
+            {"provenance": provenance, "source_entry_ids": ["9", None, -9, 10 ** 15, [[9]], 3]})),
+        # A number no daemon gave out; taking it would leave no id for another note.
+        "chronicle_events.jsonl": json.dumps(_event(2 ** 63 - 1))})
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)), "imported:")
+    assert _next_entry_id(bank) == 6
 
 
 @pytest.mark.parametrize("member,row", [
@@ -426,8 +518,47 @@ def test_success_commits_schema_and_data_together(native, tmp_path, bank):
 ])
 def test_valid_archive_values_are_not_blocked(native, tmp_path, bank, member, row):
     archive(tmp_path / "bank.zip", members={member: row})
-    code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
-    assert code == 0 and "imported:" in stdout and not stderr
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)), "imported:")
+
+
+def test_import_refuses_an_open_session_and_the_runner_waits_for_a_closing_one(
+        native, tmp_path, bank, monkeypatch):
+    """#2192: the runner's wait is what separates the two. The session closes
+    only once the wait has seen it, so without the wait it stays open and the
+    second import is refused like the first."""
+    archive(tmp_path / "bank.zip")
+    _bank.wait_idle(bank)  # the fixture's own session, so that one is counted
+    held, seen = _bank.connect(bank), False
+    look = _bank._client_sessions
+
+    def close_once_seen(conn, name):
+        nonlocal seen
+        sessions = look(conn, name)
+        if sessions and not held.closed:  # it is open, so it is among them
+            seen = True
+            held.close()
+        return sessions
+
+    try:
+        refused(native("import", "bank.zip", dsn=_bank.url(bank), wait=False), "1 other connection(s)")
+        monkeypatch.setattr(_bank, "_client_sessions", close_once_seen)
+        succeeded(native("import", "bank.zip", dsn=_bank.url(bank)), "imported:")
+    finally:
+        held.close()
+    assert seen
+
+
+def test_a_session_that_never_closes_is_described_not_waited_out(bank):
+    _bank.wait_idle(bank)  # the fixture's own session
+    with _bank.connect(bank) as conn:
+        conn.execute("SET application_name = 'forgotten'")
+        with pytest.raises(RuntimeError) as failure:
+            _bank.wait_idle(bank, limit=0.2)
+    text = str(failure.value)
+    assert "1 client session(s) still open after 0.2 s" in text
+    assert "application_name='forgotten' state=idle in transaction age=" in text
+    leaked = any(private in text for private in (*_bank._login(), _bank._host_port()))
+    assert not leaked, "the test database's address reached the message (redacted)"
 
 
 @pytest.mark.parametrize("sql,cause", [
@@ -461,13 +592,13 @@ def test_export_schema_refusal_identifies_which_side_is_behind(native, tmp_path,
         conn.commit()
     result = native("export", "--out", "bank.zip", dsn=_bank.url(bank))
     refused(result, cause)
-    assert fix in result[2]
+    refused(result, fix)
     assert not (tmp_path / "bank.zip").exists()
     with _bank.connect(bank) as conn:
         conn.execute("INSERT INTO meta (key,value) VALUES ('schema_version',%s::jsonb) "
                      "ON CONFLICT (key) DO UPDATE SET value=excluded.value", (str(CURRENT_SCHEMA),))
         conn.commit()
-    assert native("export", "--out", "bank.zip", dsn=_bank.url(bank))[0] == 0
+    succeeded(native("export", "--out", "bank.zip", dsn=_bank.url(bank)))
 
 
 @pytest.mark.parametrize("timestamp", ["infinity", "-infinity", "12000-01-01 00:00:00+00", "2026-01-01 00:00:00+00"])
@@ -477,8 +608,7 @@ def test_export_native_timestamps_ignore_session_rendering(native, tmp_path, ban
         conn.execute('ALTER DATABASE "' + bank + '" SET timezone = \'America/New_York\'')
         conn.execute('ALTER DATABASE "' + bank + '" SET datestyle = \'SQL, DMY\'')
         conn.commit()
-    code, _, stderr = native("export", "--out", "./bank.zip", dsn=_bank.url(bank))
-    assert code == 0 and not stderr
+    succeeded(native("export", "--out", "./bank.zip", dsn=_bank.url(bank)))
     with zipfile.ZipFile(tmp_path / "bank.zip") as source:
         row = json.loads(source.read("chronicle_events.jsonl"))
     assert row["occurred_at"].startswith(timestamp.split(" ")[0])
@@ -493,8 +623,7 @@ def test_import_extended_timestamps_ignore_session_rendering(native, tmp_path, b
     row = dict(id=1, occurred_at=timestamp, recorded_at=1, actor="a", actor_norm="a",
                description="test", description_norm="test")
     archive(tmp_path / "bank.zip", members={"chronicle_events.jsonl": json.dumps(row)})
-    result = native("import", "bank.zip", dsn=_bank.url(bank))
-    assert result[0] == 0 and not result[2]
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)))
     with _bank.connect(bank) as conn:
         assert conn.execute("SELECT occurred_at = %s::timestamptz FROM chronicle_events", (timestamp,)).fetchone()[0]
 
@@ -506,10 +635,10 @@ def test_export_json_limit_refusal_and_near_miss(native, tmp_path, bank):
             conn.commit()
         result = native("export", "--out", "bank.zip", dsn=_bank.url(bank))
         if works:
-            assert result[0] == 0 and not result[2]
+            succeeded(result)
         else:
             refused(result, "meta.value")
-            assert "200" in result[2]
+            refused(result, "200")
             assert not (tmp_path / "bank.zip").exists()
 
 
@@ -522,7 +651,7 @@ def test_export_query_refusal_names_sqlstate_and_near_miss(native, tmp_path, ban
     with _bank.connect(bank) as conn:
         conn.execute("GRANT SELECT ON episodes TO CURRENT_USER")
         conn.commit()
-    assert native("export", "--out", "bank.zip", dsn=_bank.url(bank))[0] == 0
+    succeeded(native("export", "--out", "bank.zip", dsn=_bank.url(bank)))
 
 
 def test_non_utf8_server_refused_and_utf8_near_miss(native, tmp_path, bank):
@@ -536,7 +665,7 @@ def test_non_utf8_server_refused_and_utf8_near_miss(native, tmp_path, bank):
         refused(native(*args, dsn=_bank.url(bank)), "server_encoding")
     _bank.drop(bank)
     _bank.create(bank)
-    assert native("import", "bank.zip", dsn=_bank.url(bank))[0] == 0
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)))
 
 
 @pytest.mark.parametrize("kind,cause", [("encrypted", "encrypted"), ("checksum", "decompress")])
@@ -583,12 +712,12 @@ def test_import_schema_lock_failure_rolls_back_and_near_miss(native, tmp_path, b
     before = _bank.dump(bank)
     with _bank.connect(bank) as conn:
         conn.execute("LOCK TABLE episodes IN ACCESS SHARE MODE")
-        code, stdout, stderr = native("import", "bank.zip", "--force", dsn=_bank.url(bank))
-        assert code == 1 and not stdout and "55P03" in stderr
-        assert "stop competing database work and retry" in stderr
+        result = native("import", "bank.zip", "--force", dsn=_bank.url(bank))
+        refused(result, "55P03")
+        refused(result, "stop competing database work and retry")
         conn.rollback()
     assert _bank.dump(bank) == before
-    assert native("import", "bank.zip", dsn=_bank.url(bank))[0] == 0
+    succeeded(native("import", "bank.zip", dsn=_bank.url(bank)))
 
 
 def test_ci_provisions_database_before_native_transfer_tests():
@@ -619,6 +748,6 @@ def test_cast_batches_and_float4_near_miss(native, tmp_path, bank, invalid_last)
         refused(result, "entries.embedding")
         assert _bank.dump(bank) == before
     else:
-        assert result[0] == 0 and not result[2]
+        succeeded(result)
         with _bank.connect(bank) as conn:
             assert conn.execute("SELECT count(*) FROM entries").fetchone()[0] == 101

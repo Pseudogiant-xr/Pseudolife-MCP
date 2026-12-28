@@ -37,11 +37,18 @@ extern "C" fn receive(signal: libc::c_int, info: *mut libc::siginfo_t, _: *mut l
             unsafe { (*info).si_pid() }
         };
         FROM_PROCESS.store(sender != 0, Ordering::Relaxed);
-        let _ = RECEIVED.compare_exchange(0, signal, Ordering::Relaxed, Ordering::Relaxed);
         CANCELLED.store(true, Ordering::Relaxed);
-        LATEST.store(signal, Ordering::Relaxed);
-        COUNT.fetch_add(1, Ordering::Release);
+        record(signal);
     }
+}
+
+/// Leaves a cancelling signal for the command that owns the scope. Apart
+/// from `CANCELLED`, which is never reset: a test that records an interrupt
+/// here cannot cancel another test of its process (#1608, #1928).
+fn record(signal: libc::c_int) {
+    let _ = RECEIVED.compare_exchange(0, signal, Ordering::Relaxed, Ordering::Relaxed);
+    LATEST.store(signal, Ordering::Relaxed);
+    COUNT.fetch_add(1, Ordering::Release);
 }
 
 pub(super) struct Guard {
@@ -325,10 +332,10 @@ mod tests {
         let _command = COMMAND.lock().unwrap_or_else(|e| e.into_inner());
         RECEIVED.store(0, Ordering::Relaxed);
         COUNT.store(0, Ordering::Relaxed);
-        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // Interrupt the owned work.
+        record(libc::SIGINT); // Interrupt the owned work.
         let recovery = CleanupSignal::new();
         assert_eq!(received(), 0);
-        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // One more Ctrl+C during its cleanup.
+        record(libc::SIGINT); // One more Ctrl+C during its cleanup.
         let mut child = RecordingChild::default();
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -338,5 +345,6 @@ mod tests {
         drop(recovery);
         RECEIVED.store(0, Ordering::Relaxed);
         assert_eq!(*child.0.lock().unwrap(), [libc::SIGINT]);
+        assert!(!cancelled(), "cancelled the other tests of this process");
     }
 }

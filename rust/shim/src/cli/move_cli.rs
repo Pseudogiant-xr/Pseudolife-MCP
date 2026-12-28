@@ -128,7 +128,8 @@ struct Args<'a> {
 }
 
 /// Python's `str.isspace`: Unicode `White_Space` plus the four information
-/// separators U+001C..U+001F.
+/// separators U+001C..U+001F. A copy of `pytext.rs`'s, because this file may
+/// use no other module of the client (`tests/cli_move_contract.rs`).
 fn py_isspace(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }

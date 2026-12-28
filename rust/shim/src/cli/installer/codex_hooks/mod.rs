@@ -30,6 +30,7 @@ mod plugin;
 mod trust;
 mod verify;
 
+use crate::bank_store::{self, OpenError, TokenFor};
 use crate::setup::codex::{Rpc, SetupError};
 use crate::setup::codex_hook_consent::Consent;
 use serde_json::{Map, Value, json};
@@ -366,7 +367,7 @@ pub trait Host {
     type Codex: Codex;
     type Daemon: Daemon;
     fn codex(&self, home: &Path, cwd: &Path) -> Result<Self::Codex, Fail>;
-    fn daemon(&self, url: String, token: Option<String>) -> Self::Daemon;
+    fn daemon(&self, url: String, token: Option<TokenFor>) -> Self::Daemon;
     fn var(&self, key: &str) -> Option<String>;
     /// Whether `checkout`'s plugin folder is release `version`'s, so moving
     /// Codex's copy to that release keeps it equal to what this run vets;
@@ -379,7 +380,7 @@ const TOKEN_KEY: &str = "PSEUDOLIFE_MCP_TOKEN";
 const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 
 /// The child environment changes, the daemon URL and the bearer.
-type Connection = (Vec<(String, Option<String>)>, String, Option<String>);
+type Connection = (Vec<(String, Option<String>)>, String, Option<TokenFor>);
 
 /// The connection the check uses: the credential step's token file and
 /// URL over this process's environment (the hooks Codex starts inherit the
@@ -449,16 +450,15 @@ fn connection(host: &impl Host, home: &Path, report: &Report) -> Result<Connecti
     }
     let url = url.unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.to_owned());
     let token = match file {
-        Some(path) => crate::credentials::CredentialProvider::new(None, Some(PathBuf::from(&path)))
-            .and_then(|p| p.snapshot())
-            .map_err(|_| {
-                Fail::detail(format!(
+        Some(path) => {
+            bank_store::open(&url, Path::new(&path)).map_err(|error| match error {
+                OpenError::Elsewhere(refusal) => Fail::detail(refusal.to_string()),
+                OpenError::Unusable(_) => Fail::detail(format!(
                     "The configured credential file {path} is missing, unsafe, or malformed; repair it (rerun the installer), then retry."
-                ))
+                )),
             })?
-            .token()
-            .map(str::to_owned),
-        None => literal,
+        }
+        None => literal.map(|token| bank_store::given(&url, &token)),
     };
     Ok((environment, url, token))
 }
@@ -771,7 +771,7 @@ impl Host for RealHost {
             cwd: cwd.to_owned(),
         })
     }
-    fn daemon(&self, url: String, token: Option<String>) -> Self::Daemon {
+    fn daemon(&self, url: String, token: Option<TokenFor>) -> Self::Daemon {
         verify::RealDaemon { url, token }
     }
     fn var(&self, key: &str) -> Option<String> {

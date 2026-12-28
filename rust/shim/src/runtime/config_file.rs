@@ -16,8 +16,81 @@ pub(super) fn write_config_with(
     write_checked(path, before, after, before_replace, false)
 }
 
-pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
-    write_checked(path, before, after, || {}, true)
+pub(crate) fn write_antigravity(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+) -> std::result::Result<PathBuf, Stopped> {
+    write_raced(path, before, after, || {}, Raced::PutBackMarked)
+}
+
+/// [`write_config`] for a file that its app may be saving at the same moment:
+/// one that was refused, or found another file than `before`, leaves no
+/// folder, and one that ended halfway says which file it kept and what to do.
+pub(crate) fn write_shared(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+) -> std::result::Result<PathBuf, Stopped> {
+    write_raced(path, before, after, || {}, Raced::Shared)
+}
+
+/// A write that did not go through as asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stopped {
+    /// What happened, with the folder to look into when one is left.
+    pub why: String,
+    pub left: Left,
+}
+
+/// What a stopped write left behind. What nothing proves is uncertain, and is
+/// never concluded from the settings file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// Nothing moved: the file is what it was, or what the app saved.
+    Untouched,
+    /// Ours was in place, and the app may have read it. What the app saved is
+    /// in place now.
+    Theirs,
+    /// Ours may be in place, and a save of the app may have been replaced:
+    /// the message names what was kept.
+    Uncertain,
+}
+
+impl Stopped {
+    /// Reading the file again is enough to know what is in place.
+    pub(crate) fn settled(&self) -> bool {
+        self.left != Left::Uncertain
+    }
+}
+
+/// A check before anything was touched.
+impl From<String> for Stopped {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            left: Left::Untouched,
+        }
+    }
+}
+impl From<&str> for Stopped {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+/// What becomes of a save by the app that came between the last comparison
+/// and the replacement, which displaced it.
+#[derive(Clone, Copy, PartialEq)]
+enum Raced {
+    /// It stays in the recovery folder, which the error names.
+    Keep,
+    /// The same, and the error says what to do. A write that moved nothing
+    /// leaves no folder.
+    Shared,
+    /// It goes back into place, with a marker that stops every later run
+    /// while the outcome is not certain (Antigravity).
+    PutBackMarked,
 }
 
 const INTENT: &str = "antigravity.intent";
@@ -41,16 +114,21 @@ pub(crate) fn check_antigravity_recovery(path: &Path) -> Result<()> {
         {
             continue;
         }
-        let dir = item.path();
-        if dir.join(INTENT).try_exists().map_err(io_error)?
-            || (dir.join("contested").try_exists().map_err(io_error)?
-                && dir.join("previous").try_exists().map_err(io_error)?)
-        {
-            return Err(format!(
-                "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with observed, pending, previous and contested where present in {}, restore the intended settings, then move that backup directory outside the config folder and retry.",
-                dir.display()
-            ));
-        }
+        check_recovery(&item.path())?;
+    }
+    Ok(())
+}
+
+/// [`check_antigravity_recovery`] for one recovery folder.
+fn check_recovery(dir: &Path) -> Result<()> {
+    if dir.join(INTENT).try_exists().map_err(io_error)?
+        || (dir.join("contested").try_exists().map_err(io_error)?
+            && dir.join("previous").try_exists().map_err(io_error)?)
+    {
+        return Err(format!(
+            "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with observed, pending, previous and contested where present in {}, restore the intended settings, then move that backup directory outside the config folder and retry.",
+            dir.display()
+        ));
     }
     Ok(())
 }
@@ -96,6 +174,34 @@ fn write_checked(
     before_replace: impl FnOnce(),
     restore_conflicts: bool,
 ) -> Result<PathBuf> {
+    let raced = if restore_conflicts {
+        Raced::PutBackMarked
+    } else {
+        Raced::Keep
+    };
+    write_raced(path, before, after, before_replace, raced).map_err(|stopped| stopped.why)
+}
+
+fn write_raced(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    before_replace: impl FnOnce(),
+    raced: Raced,
+) -> std::result::Result<PathBuf, Stopped> {
+    write_raced_with(path, before, after, before_replace, || {}, raced)
+}
+
+/// [`write_raced`], with the moments before and after the replacement for a
+/// test that saves the file in them.
+fn write_raced_with(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    before_replace: impl FnOnce(),
+    after_replace: impl FnOnce(),
+    raced: Raced,
+) -> std::result::Result<PathBuf, Stopped> {
     // The folders on the way as the path names them, before resolving it: a
     // link there is followed only when no other account can change it
     // (`private_path`). Resolving first would hide such a link. The file
@@ -130,7 +236,7 @@ fn write_checked(
     let meta = match fs::metadata(&target) {
         Ok(meta) => Some(meta),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
+        Err(error) => return Err(io_error(error).into()),
     };
     // Refuse only what makes this write unsafe: another account's file (its
     // replacement would cross accounts), a redirect (above) or a hard link
@@ -183,13 +289,15 @@ fn write_checked(
                 case,
                 &owner_label(me),
                 &owner_label(meta.uid()),
-            ));
+            )
+            .into());
         }
         if meta.nlink() != 1 {
             return Err(format!(
                 "{} has another hard link, which would keep the old content, so it was not replaced; replace the links with one file (cp '{shown}' '{shown}.copy' && mv '{shown}.copy' '{shown}'), then retry",
                 target.display()
-            ));
+            )
+            .into());
         }
     }
     #[cfg(windows)]
@@ -228,13 +336,19 @@ fn write_checked(
     #[cfg(windows)]
     let pending_id = opened.identity;
     drop(opened.file);
-    let result = (|| {
+    let look = |path: &Path| match raced {
+        Raced::Shared => read_after(path),
+        Raced::Keep | Raced::PutBackMarked => read_optional(path),
+    };
+    let mut published = false;
+    let mut left = Left::Uncertain;
+    let result: Result<PathBuf> = (|| {
         if read_optional(&target)?.as_deref().unwrap_or_default() != before {
             return Err(
                 "client configuration changed during the edit; newer content was preserved".into(),
             );
         }
-        let replacing = restore_conflicts && meta.is_some();
+        let replacing = raced == Raced::PutBackMarked && meta.is_some();
         if replacing {
             start_replacement(&recovery)?;
         }
@@ -261,8 +375,13 @@ fn write_checked(
                 }
                 return Err(io_error(error));
             }
-            if read_optional(&previous)?.as_deref() != Some(before) {
-                if restore_conflicts {
+            published = true;
+            after_replace();
+            if look(&previous)?.as_deref() != Some(before) {
+                if raced == Raced::Shared {
+                    return Err("the app saved its settings at the same moment, and this change replaced that save".into());
+                }
+                if replacing {
                     restore_displaced(&target, &previous, after)?;
                     if !previous.try_exists().map_err(io_error)? {
                         finish_replacement(&recovery, false)?;
@@ -275,16 +394,28 @@ fn write_checked(
             // let other accounts write it; the backup is this user's alone.
             // Best effort: a backup left as it was is kept, never pruned.
             make_backup_private(&previous);
-            previous
-        } else if restore_conflicts {
+            previous.clone()
+        } else if raced == Raced::PutBackMarked {
             crate::setup::files::move_exclusive(&pending, &target).map_err(io_error)?;
+            observed.clone()
+        } else if raced == Raced::Shared {
+            create_shared(&pending, &target).map_err(io_error)?;
+            published = true;
+            after_replace();
             observed.clone()
         } else {
             // Atomic create-if-absent: a concurrent new file is never replaced.
             fs::hard_link(&pending, &target).map_err(io_error)?;
             observed.clone()
         };
-        if read_optional(&target)?.as_deref() != Some(after) {
+        let live = look(&target)?;
+        if live.as_deref() != Some(after) {
+            if raced == Raced::Shared {
+                if live.is_none() {
+                    return Err("the settings file was removed right after the change".into());
+                }
+                left = Left::Theirs;
+            }
             return Err(
                 "client configuration changed after the edit; newer content was preserved".into(),
             );
@@ -304,7 +435,112 @@ fn write_checked(
         }
         complete_backup(&target, backup);
     }
-    result.map_err(|error: String| format!("{error}; recovery files: {}", recovery.display()))
+    let why = match result {
+        Ok(backup) => return Ok(backup),
+        Err(why) => why,
+    };
+    if !published && untouched(&recovery, after) {
+        left = Left::Untouched;
+    }
+    match raced {
+        // They keep every recovery artifact, for the person who looks.
+        Raced::Keep => {}
+        Raced::PutBackMarked => {
+            left = match check_recovery(&recovery) {
+                Ok(()) if left == Left::Uncertain => Left::Theirs,
+                Ok(()) => left,
+                Err(_) => Left::Uncertain,
+            };
+        }
+        Raced::Shared if left == Left::Uncertain && meta.is_some() => {
+            // Where the exchange left it, or halfway there, or the copy of
+            // what was read before.
+            let halfway =
+                || read_after(&pending).is_ok_and(|held| held.is_some_and(|held| held != after));
+            let kept = if fs::symlink_metadata(&previous).is_ok() {
+                &previous
+            } else if halfway() {
+                &pending
+            } else {
+                &observed
+            };
+            let why = format!(
+                "{why}. The settings from before the change are kept as {}. If the app shows the right settings after a restart, nothing else is needed; if something is missing, it is in that file",
+                display_path(kept)
+            );
+            return Err(Stopped { why, left });
+        }
+        Raced::Shared if left != Left::Uncertain => {
+            for redundant in [&observed, &pending] {
+                let _ = fs::remove_file(redundant);
+            }
+            // What was displaced is a backup like any other.
+            if fs::remove_dir(&recovery).is_ok() {
+                return Err(Stopped { why, left });
+            }
+            complete_backup(&target, &previous);
+        }
+        Raced::Shared => {}
+    }
+    Err(Stopped {
+        why: format!("{why}; recovery files: {}", recovery.display()),
+        left,
+    })
+}
+
+/// Give the staged file its name where nothing has it. One exclusive rename
+/// leaves nothing half done; only a file system that has none (some network
+/// ones) gets a second name first, as an ordinary client's write does.
+fn create_shared(pending: &Path, target: &Path) -> io::Result<()> {
+    match crate::setup::files::move_exclusive(pending, target) {
+        Err(error) if cfg!(unix) && crate::setup::files::unsupported(&error) => {
+            fs::hard_link(pending, target)
+        }
+        done => done,
+    }
+}
+
+/// Whether Windows refused because another process holds the file:
+/// `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+pub(crate) fn held_open(error: &str) -> bool {
+    cfg!(windows)
+        && ["(os error 5)", "(os error 32)", "(os error 33)"]
+            .iter()
+            .any(|code| error.contains(code))
+}
+
+/// What `path` holds after the exchange, when [`read_optional`]'s "nothing was
+/// changed" would be false. While Windows reports the file in use it is read
+/// again for up to two seconds, as long as the installers' own writes wait
+/// (`cli::entries::json::retry_sharing`).
+fn read_after(path: &Path) -> Result<Option<Vec<u8>>> {
+    let mut attempts = 0;
+    loop {
+        match fs::read(path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if attempts < 40 && held_open(&error.to_string()) => {
+                #[cfg(all(test, windows))]
+                tests::release_marker_reader(&error);
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "{} could not be read after the change ({error})",
+                    display_path(path)
+                ));
+            }
+        }
+    }
+}
+
+/// Whether a refused write moved nothing: the staged file still waits at its
+/// own name, and nothing was displaced.
+fn untouched(recovery: &Path, after: &[u8]) -> bool {
+    read_after(&recovery.join("pending")).is_ok_and(|held| held.as_deref() == Some(after))
+        && fs::symlink_metadata(recovery.join("previous"))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 /// A save raced the final comparison. Inspect the file we actually moved,
@@ -495,10 +731,9 @@ fn has_access_acl(path: &Path) -> bool {
     }
 }
 
-#[cfg(windows)]
 /// A path as a user types it: Windows canonical paths drop the verbatim
 /// prefix (`\\?\`), which `takeown` and most tools do not accept.
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     let text = path.display().to_string();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");

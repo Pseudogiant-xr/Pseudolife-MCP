@@ -1,8 +1,8 @@
-<!-- i18n-sync: v18 -->
+<!-- i18n-sync: v20 -->
 
 # Pseudolife-MCP
 
-> Traducción del [README](../../README.md) canónico — sincronizado: v18 (2026-12-14)
+> Traducción del [README](../../README.md) canónico — sincronizado: v20 (2026-12-26)
 
 **Memoria persistente a largo plazo para Claude Code, Codex y otros clientes MCP.**
 
@@ -29,8 +29,8 @@ Lo que obtienes:
   salida y tus correcciones se convierten en pautas de qué hacer y qué
   evitar, que aparecen al inicio de cada sesión.
 - **Una consola web para observar cómo piensa** — la Cortex Console: flujo
-  de memoria, historial de hechos, atlas del grafo de conocimiento,
-  episodios de sesión y RAG de documentos.
+  de memoria, historial de hechos, atlas del grafo de conocimiento
+  y episodios de sesión.
 
 ## Inicio rápido
 
@@ -69,9 +69,10 @@ banco Docker.
 Para un banco duradero: el extractor incluido,
 volúmenes externos, servicios con verificación de salud, y herramientas de
 respaldo y reversión. Requiere Docker y al menos un agente de codificación
-compatible con MCP — Claude Code, Codex y Gemini CLI están integrados de
-extremo a extremo; cualquier otro recibe una configuración lista para
-pegar. Un solo comando desde el clone hasta el primer recuerdo:
+compatible con MCP. El instalador registra Claude Code, Claude Desktop,
+Codex, Gemini CLI y Google Antigravity; cualquier otro recibe una
+configuración lista para pegar. Un solo comando desde el clone hasta el primer
+recuerdo:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -138,8 +139,8 @@ Entre sesiones, el **sueño** destila el flujo en hechos canónicos,
 relaciones de grafo y lecciones de procedimiento. Donde hay hooks de
 sesión instalados — el plugin de Claude Code, el hook de `settings.json`
 de Claude Code que escribe el instalador o los hooks verificados de
-Codex —, al inicio de una sesión nueva un resumen inyecta aquello de lo que
-la memoria no está segura, las lecciones del trabajo anterior y dónde
+Codex —, al inicio de una sesión nueva un resumen inyecta
+las lecciones del trabajo anterior y dónde
 quedaste (el hook del plugin da en su lugar a una sesión reanudada o compactada un puntero
 más breve a ese resumen). El instalador no configura esos hooks para Gemini
 CLI ni para otros agentes MCP, así que esas configuraciones no reciben

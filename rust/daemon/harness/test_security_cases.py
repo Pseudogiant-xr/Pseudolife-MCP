@@ -1,4 +1,4 @@
-"""Security fixture and remote-bind admission safeguards."""
+"""Security fixture and loopback-bind admission safeguards."""
 import os
 from pathlib import Path
 import subprocess
@@ -12,17 +12,14 @@ import security_cases
 
 ORDINARY = ("security-open", "security-closed", "security-encodings",
             "security-encoding-priority", "security-terminal-byte")
-REMOTE = ("security-remote-open", "security-remote-auth")
 
 
-def test_unfiltered_golden_replay_keeps_ordinary_security_and_skips_remote(tmp_path, monkeypatch):
+def test_unfiltered_golden_replay_keeps_ordinary_security(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["run.py", "golden", "--rust-bin", "not-executed"])
     visited = []
 
     def replay(scenario, *args):
         visited.append(scenario.name)
-        if scenario.name in REMOTE:
-            run.load_golden(scenario.name)
         return {"scenario": scenario.name, "cases": [], "db_diffs": []}
 
     with patch.object(run.daemons, "scratch_root", return_value=tmp_path), \
@@ -30,13 +27,12 @@ def test_unfiltered_golden_replay_keeps_ordinary_security_and_skips_remote(tmp_p
             patch.object(run.pg, "existing", return_value=[]):
         assert run.main() == 0
     assert set(ORDINARY) <= set(visited)
-    assert not set(REMOTE) & set(visited)
 
 
 def test_admission_cases_cannot_declare_a_security_refusal():
     ordinary = [c for name in ORDINARY for c in run.SCENARIOS[name]().cases()]
     assert len(ordinary) == 75
-    for name in ORDINARY + REMOTE:
+    for name in ORDINARY:
         scenario = run.SCENARIOS[name]()
         cases = scenario.cases()
         assert cases
@@ -76,17 +72,16 @@ def test_security_mutant_requires_its_named_http_witness(tmp_path, monkeypatch, 
         assert run.main() == (0 if witness_caught else 1)
 
 
-@pytest.mark.parametrize("name", REMOTE)
 @pytest.mark.parametrize("reply", [subprocess.CompletedProcess([], 0, b"false\n", b""),
                                   subprocess.CompletedProcess([], 2, b"true\n", b""),
                                   subprocess.CompletedProcess([], 0, b"", b"")])
-def test_remote_refuses_unsupported_artifact_before_bank_or_listener(tmp_path, name, reply):
+def test_a_loopback_bind_scenario_refuses_an_unsupported_artifact_before_bank_or_listener(tmp_path, reply):
     with patch("subprocess.run", return_value=reply), \
             patch.object(run.pg, "create") as create, \
             patch.object(run.daemons, "python_daemon") as python_launch, \
             patch.object(run.daemons, "rust_daemon") as rust_launch:
         with pytest.raises(RuntimeError, match="refuse before any wildcard listener"):
-            run.run_scenario(run.SCENARIOS[name](), Path("not-executed"), tmp_path, "live")
+            run.run_scenario(run.SCENARIOS["trust-bind"](), Path("not-executed"), tmp_path, "golden")
     create.assert_not_called()
     python_launch.assert_not_called()
     rust_launch.assert_not_called()

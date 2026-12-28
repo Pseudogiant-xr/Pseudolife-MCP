@@ -557,6 +557,18 @@ def test_the_episode_candidate_is_absolute_from_a_relative_candidates_dir(tmp_pa
         str((tmp_path / "rust/target/release" / Path(env["PSEUDOLIFE_RUST_BINARY"]).name).resolve())]
 
 
+def test_a_pytest_selection_gets_the_native_client_its_tests_ask_for(tmp_path, monkeypatch):
+    """The tests under tests/ that need a built client read these two names
+    (tests/native_client_stub.py), as ci.yml sets them. Without them they
+    skip, and a skip is no evidence: a loop over them could never pass."""
+    monkeypatch.chdir(tmp_path)
+    env = stress.environment("pytest", ["tests/test_a.py"], Path("rust/target/release"), tmp_path)
+    client = Path(env["PSEUDOLIFE_NATIVE_TEST_BINARY"])
+    assert client == (tmp_path / env["PSEUDOLIFE_RUST_BINARY"]).resolve()
+    assert env["PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED"] == "1"
+    assert "pseudolife-stdio" in stress.needed_binaries("pytest", ["tests/test_a.py"])
+
+
 JUNIT = '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="{skipped}" tests="{tests}"></testsuite></testsuites>'
 
 
@@ -692,7 +704,7 @@ def test_dispatch_inputs():
     # freeze (14 November 2026).
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert inputs["selection"]["type"] == "string"
-    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 20}
+    assert inputs["iterations"] == {**inputs["iterations"], "type": "number", "default": 10}
     assert inputs["os"]["options"] == ["windows-latest", "ubuntu-latest"]
     assert inputs["os"]["default"] == "windows-latest"
 
@@ -780,7 +792,10 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     assert guard not in [step.get("name") for step in steps]
     cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"].pop("save-if") is False
-    assert steps == [step for step in base["steps"] if step.get("name") != guard]
+    ordinary_steps = [dict(step) for step in base["steps"] if step.get("name") != guard]
+    base_cache = next(step for step in ordinary_steps if uses_action(step, "Swatinem/rust-cache"))
+    base_cache["with"] = {key: value for key, value in base_cache["with"].items() if key != "save-if"}
+    assert steps == ordinary_steps
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
     upload = next(step for step in base["steps"] if uses_action(step, "actions/upload-artifact"))
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
@@ -1055,8 +1070,7 @@ def test_plan_says_whether_a_cargo_selection_needs_postgres(tmp_path, capsys, na
 
 
 @pytest.mark.parametrize("item", [
-    # A db_ test no profile covers would run without its database: it
-    # skips (returns early) and would count as run.
+    # A db_ test no profile covers: it is #[ignore], so nextest would not run it.
     f"{DAEMON_BIN}::bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction",
     # A profile's prefix in another target is not that profile's test.
     "pseudolife-stdio/bin/pseudolife-stdio::shadow::tests::db_added_entry_is_appended_and_searchable",
@@ -1088,11 +1102,11 @@ def test_plan_refuses_database_tests_mixed_with_tests_of_another_profile(tmp_pat
 def test_every_database_profile_names_its_setup():
     assert stress.CARGO_DATABASE_PROFILES["shadow-refresh"] == {
         "target": DAEMON_BIN,
-        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_"),
+        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::storable::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
-        "env": {"PL_SHADOW_REFRESH_REQUIRED": "1", "CUDA_VISIBLE_DEVICES": "-1",
-                "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
+        "env": {"CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
         "fixture": {"env": "PL_SHADOW_EMBED_FIXTURE", "dimension": 1024},
         "ort_env": "ORT_DYLIB_PATH",
     }
@@ -1101,17 +1115,17 @@ def test_every_database_profile_names_its_setup():
         assert all(prefix.rpartition("::")[2].startswith("db_") for prefix in profile["prefixes"]), name
 
 
-def test_a_database_selection_runs_serially_with_its_required_flag(tmp_path, monkeypatch):
+def test_a_database_selection_runs_its_ignored_tests_serially(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     argv = stress.command("cargo", SHADOW_SERVICE, tmp_path / "bin", tmp_path / "scratch", tmp_path / "a.tar.zst")
     # nextest runs each test in its own process, so the tests' in-process
     # database mutex cannot keep them off one another's shared bank.
     assert argv[argv.index("--test-threads") + 1] == "1"
     assert argv[argv.index("-E") + 1] == stress.filterset(SHADOW_SERVICE)
+    # They are #[ignore]: without this nextest selects none of them.
+    assert argv[argv.index("--run-ignored") + 1] == "all"
     env = stress.environment("cargo", SHADOW_SERVICE, tmp_path / "bin", tmp_path)
-    # Required: a missing setup panics, so it fails the iteration instead of skipping.
-    assert env == {"PSEUDOLIFE_MCP_PYTHON": sys.executable, "PL_SHADOW_REFRESH_REQUIRED": "1",
-                   "CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    assert env == {"PSEUDOLIFE_MCP_PYTHON": sys.executable, "CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
 
 
 @pytest.mark.parametrize("names, warned", [
@@ -1120,8 +1134,8 @@ def test_a_database_selection_runs_serially_with_its_required_flag(tmp_path, mon
     (["pseudolife-stdio/board_retry_contract"], False),
 ])
 def test_plan_warns_that_a_whole_binary_skips_its_database_tests(tmp_path, capsys, names, warned):
-    # A whole-binary item gets no database: its db_ tests return early and
-    # count as run, so the dispatcher is told to name them.
+    # A whole-binary item gets no database and its db_ tests, which are
+    # #[ignore], do not run, so the dispatcher is told to name them.
     assert stress.main(["plan", "--os", "windows-latest", "--selection", cargo_selection(names), "--iterations", "20",
                         "--github-output", str(tmp_path / "out")]) == 0
     out = capsys.readouterr().out
@@ -1207,7 +1221,6 @@ def test_a_database_iteration_gets_a_fresh_bank_fixture_and_runtime(tmp_path, mo
     # The tests assert the bank is a disposable pl_cf_ database.
     assert name.startswith("pl_cf_pgs_stress_")
     assert env["PL_SHADOW_REFRESH_DSN"] == f"postgresql://login:secret@127.0.0.1:5433/{name}"
-    assert env["PL_SHADOW_REFRESH_REQUIRED"] == "1"
     fixture_root = events[1][1]
     assert env["PL_SHADOW_EMBED_FIXTURE"] == str(fixture_root / "model")
     assert env["ORT_DYLIB_PATH"] == str(fixture_root / "onnxruntime.dll")
@@ -1317,7 +1330,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
 
 
 # The golden replay kinds (maintainer ruling, 30 November 2026, option A):
-# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# a Windows run.py scenario or CLI row gets its 10 hosted runs by replaying
 # its committed golden, as its parity shard does.
 
 

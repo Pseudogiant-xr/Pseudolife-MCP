@@ -13,7 +13,7 @@
 //! The fingerprints hash the same JSON Python's `json.dumps(sort_keys=True,
 //! separators=(",", ":"))` produced, so a host recorded by the Python helper
 //! keeps matching. Only named choices or status words reach stdout.
-use crate::cli::connect::files;
+use crate::cli::{connect::files, update::provider_env::left_to_file};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -759,7 +759,12 @@ fn write_env(
 /// Python `subprocess.run(..., text=True, errors="replace", timeout=30)`:
 /// stdout with universal newlines, or the refusal on any failure.
 fn run_command(argv: &[String]) -> Result<String, Refusal> {
-    output_within(argv, Duration::from_secs(30)).map_err(|_| Refusal(CHECK_FAILED.into()))
+    run_command_without(argv, &[])
+}
+
+/// `run_command` with the variables `without` taken out of its environment.
+fn run_command_without(argv: &[String], without: &[&str]) -> Result<String, Refusal> {
+    output_within(argv, without, Duration::from_secs(30)).map_err(|_| Refusal(CHECK_FAILED.into()))
 }
 
 /// The program the installer steps run for `program`: one named without a
@@ -780,11 +785,19 @@ pub(in crate::cli) fn program_path(program: &str) -> Option<PathBuf> {
 /// for a successful run: stdout with universal newlines, stderr discarded
 /// (it may carry resolved credentials). `Err(Unreached)` when the program
 /// cannot start or outlives `timeout` (then it is killed), `Err(Exited)`
-/// when it exits nonzero.
-pub(super) fn output_within(argv: &[String], timeout: Duration) -> Result<String, NotRun> {
+/// when it exits nonzero. The program does not see the variables `without`.
+pub(super) fn output_within(
+    argv: &[String],
+    without: &[&str],
+    timeout: Duration,
+) -> Result<String, NotRun> {
     let (program, rest) = argv.split_first().ok_or(NotRun::Unreached)?;
     let program = program_path(program).ok_or(NotRun::Unreached)?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    for name in without {
+        command.env_remove(name);
+    }
+    let mut child = command
         .args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -915,10 +928,14 @@ fn deployment(
         argv.extend(extra.iter().map(|a| (*a).to_owned()));
         argv
     };
-    let config: Value = serde_json::from_str(&run_command(&with(&["config", "--format", "json"]))?)
+    // What stage 7's `up` runs with (installer/postgres.rs), or its
+    // containers' hashes would not be the ones rendered here.
+    let without = left_to_file(&[env_file.to_path_buf()]);
+    let rendered = |extra: &[&str]| run_command_without(&with(extra), &without);
+    let config: Value = serde_json::from_str(&rendered(&["config", "--format", "json"])?)
         .map_err(|_| Refusal(READ_FAILED.into()))?;
     let mut service_hashes: BTreeMap<String, String> = BTreeMap::new();
-    for line in run_command(&with(&["config", "--hash", "*"]))?.lines() {
+    for line in rendered(&["config", "--hash", "*"])?.lines() {
         let mut parts = line.splitn(2, char::is_whitespace);
         let (Some(name), Some(value)) = (parts.next(), parts.next()) else {
             return refuse(READ_FAILED);
@@ -1217,33 +1234,10 @@ fn record(
 
 // -- Python-compatible JSON and base64 ----------------------------------------
 
-fn py_escape(text: &str, out: &mut String) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(text, ensure_ascii=True)`.
 pub(in crate::cli) fn py_json_string(text: &str) -> String {
     let mut out = String::new();
-    py_escape(text, &mut out);
+    crate::pytext::json_str(&mut out, text, true);
     out
 }
 
@@ -1255,7 +1249,7 @@ fn py_number(number: &serde_json::Number) -> String {
         return u.to_string();
     }
     let f = number.as_f64().unwrap_or(0.0);
-    crate::cli::connect::pyjson::float_repr(f)
+    crate::pytext::float_repr(f)
 }
 
 /// Python's `json.dumps(value, ensure_ascii=True)` with the given key order
@@ -1266,7 +1260,7 @@ fn py_dumps_with(value: &Value, sort: bool, item: &str, key: &str) -> String {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Number(n) => out.push_str(&py_number(n)),
-            Value::String(text) => py_escape(text, out),
+            Value::String(text) => crate::pytext::json_str(out, text, true),
             Value::Array(items) => {
                 out.push('[');
                 for (i, entry) in items.iter().enumerate() {
@@ -1287,7 +1281,7 @@ fn py_dumps_with(value: &Value, sort: bool, item: &str, key: &str) -> String {
                     if i > 0 {
                         out.push_str(item);
                     }
-                    py_escape(name, out);
+                    crate::pytext::json_str(out, name, true);
                     out.push_str(key);
                     walk(&map[*name], sort, item, key, out);
                 }

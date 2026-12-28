@@ -1,8 +1,8 @@
-<!-- i18n-sync: v18 -->
+<!-- i18n-sync: v20 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v18 (2026-12-14)
+[README original em inglês](../../README.md) — sincronizado: v20 (2026-12-26)
 
 **Memória de longo prazo persistente para Claude Code, Codex e outros clientes MCP.**
 
@@ -29,8 +29,8 @@ O que você ganha:
   correções viram orientações do tipo "faça"/"evite" exibidas no início
   de cada sessão.
 - **Um console web para observar o raciocínio** — o Cortex Console: fluxo
-  de memória, histórico de fatos, atlas do grafo de conhecimento,
-  episódios de sessão e RAG de documentos.
+  de memória, histórico de fatos, atlas do grafo de conhecimento
+  e episódios de sessão.
 
 ## Início rápido
 
@@ -67,9 +67,10 @@ ele faz backup do banco parado e o restaura no novo banco Docker.
 Para um banco de memória duradouro: o
 extrator incluído, volumes externos, serviços com health-check e
 ferramentas de backup/rollback. Requer Docker e pelo menos um agente de
-codificação compatível com MCP — Claude Code, Codex e Gemini CLI estão
-integrados de ponta a ponta; qualquer outro recebe configuração pronta
-para colar. Um único comando do clone até a primeira memória:
+codificação compatível com MCP. O instalador registra o Claude Code, o
+Claude Desktop, o Codex, o Gemini CLI e o Google Antigravity; qualquer
+outro recebe configuração pronta para colar. Um único comando do clone até a
+primeira memória:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -134,7 +135,7 @@ fluxo em fatos canônicos, relações de grafo e lições procedurais. Onde há
 hooks de sessão instalados — o plugin do Claude Code, o hook do
 `settings.json` do Claude Code gravado pelo instalador ou os hooks
 verificados do Codex —, no início de uma nova sessão um briefing injeta
-aquilo de que a memória não tem certeza, lições de trabalhos anteriores e
+lições de trabalhos anteriores e
 onde você parou (o hook do plugin dá, em vez disso, a uma sessão retomada ou compactada
 um ponteiro mais curto para ele). O instalador não configura esses hooks
 para o Gemini CLI nem para outros agentes MCP, então essas configurações

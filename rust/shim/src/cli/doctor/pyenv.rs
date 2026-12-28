@@ -1,4 +1,5 @@
 //! Read-only environment, path and configuration helpers for doctor.
+pub(super) use crate::pytext::py_strip as strip;
 use serde_json::Value;
 use std::{
     io::ErrorKind,
@@ -72,17 +73,6 @@ impl Env {
     pub(super) fn truthy(&self, key: &str) -> Res<Option<String>> {
         Ok(self.var(key)?.filter(|value| !value.is_empty()))
     }
-}
-
-/// `str.isspace()`.
-pub(super) fn is_space(character: char) -> bool {
-    matches!(character, '\t'..='\r' | '\u{1c}'..=' ' | '\u{85}' | '\u{a0}' | '\u{1680}'
-        | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
-}
-
-/// `str.strip()`.
-pub(super) fn strip(text: &str) -> &str {
-    text.trim_matches(is_space)
 }
 
 /// Normalize separators and dot components without resolving parent components.

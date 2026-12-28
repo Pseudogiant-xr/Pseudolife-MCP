@@ -1,6 +1,6 @@
 mod auth_fixture;
 mod common;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::lifecycle::{self, DaemonControl, EnsureOptions};
 use serde_json::{Value, json};
 use std::{
@@ -148,6 +148,7 @@ fn malformed_serve_command_is_nonfatal_before_healthy_startup() {
                 ("PSEUDOLIFE_MCP_NO_SPAWN", "0"),
                 ("PSEUDOLIFE_MCP_SERVE_COMMAND", command),
                 ("PSEUDOLIFE_MCP_PYTHON", "absent-fixture-python"),
+                PATIENT_PROBE,
             ],
         );
         shim.send(json!({"jsonrpc":"2.0","id":"open","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"spawn-policy-proof","version":"1"}}}));
@@ -251,6 +252,7 @@ fn auth_startup(degraded: bool, missing_file: bool) {
         .env("USERPROFILE", &home.0)
         .env("PSEUDOLIFE_AGENT_STATE_DIR", &home.0)
         .env("PSEUDOLIFE_MCP_NO_SPAWN", "1")
+        .env(PATIENT_PROBE.0, PATIENT_PROBE.1)
         .env("PSEUDOLIFE_MCP_DAEMON_URL", url);
     if missing_file {
         command.env("PSEUDOLIFE_MCP_TOKEN_FILE", home.path("missing-token"));

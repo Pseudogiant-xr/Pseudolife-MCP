@@ -377,14 +377,14 @@ message, then rerun the original installer:
 
 | What preflight found | Recovery |
 |---|---|
-| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url>`). |
+| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | An existing volume not recorded by this install | Restore the original `ops/.env`, including `POSTGRES_PASSWORD`, `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME`; do not delete the volume. For pre-rename volumes, use the exact names printed by preflight. |
 | Postgres rejects `POSTGRES_PASSWORD` | Restore that setting from the original `ops/.env`. If a stopped container records a different initialization password, start the original stack with its own compose file so preflight can verify the current password. |
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
-| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
+| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
@@ -568,8 +568,9 @@ ops/install.sh --client-only --client codex \
 ```
 
 Choose `--client claude`, `--client gemini`, or a comma-separated list as
-needed. On a remote client, use its reachable daemon URL and redeem an
-invite, or supply its own private token file. To repoint clients that are
+needed: every app in the list uses this one token file. On another computer,
+use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
+each with its own pairing code or private token file. To repoint clients that are
 already registered (connect does not create missing registrations, and does not
 change Google Antigravity's entry):
 
@@ -645,7 +646,8 @@ exactly as `install-autostart` wrote it; otherwise use the command in
 update's output, not that line.
 
 If the Console owns the extractor settings (`extractor_source: config`),
-configure its Extractor panel there instead. Check `pseudolife-mcp doctor`
+configure its Extractor panel there instead; the panel says whether a daemon
+restart is needed. Check `pseudolife-mcp doctor`
 and the Console's dream status after enabling an extractor.
 
 ### Updates, backups and names to preserve
@@ -786,8 +788,8 @@ What you get:
   into facts and a knowledge graph while you're not looking.
 - **Lessons from its own work** — successes, dead-ends, and your corrections
   become do/avoid guidance surfaced at the start of every session.
-- **A web console to watch it think** — the Cortex Console above, plus cited
-  world facts, session episodes, and document RAG.
+- **A web console to watch it think** — the Cortex Console above, with
+  cited world facts and session episodes.
 
 These LongMemEval and BEAM numbers were measured on the Python engine.
 
@@ -874,9 +876,9 @@ The bank with the bundled extractor, external volumes, health-checked
 services, and backup/rollback tooling. It requires:
 
 - Docker, with the compose v2 and buildx plugins;
-- at least one MCP-capable coding agent. Claude Code, Codex, and Gemini CLI
-  are wired end-to-end; anything else gets paste-ready config
-  ([provider matrix](docs/guide/providers.md)).
+- at least one MCP-capable coding agent. The installer registers Claude Code,
+  Claude Desktop, Codex, Gemini CLI and Google Antigravity; anything else
+  gets paste-ready config ([provider matrix](docs/guide/providers.md)).
 
 For Portainer, Dockge, Komodo or a plain compose folder, use the
 [supported external-stack path](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager);
@@ -992,8 +994,10 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-Hook-less providers (Gemini CLI and generic agents) are offered the
-standing block.
+The installer sets up no hooks for Gemini CLI and generic agents. It appends
+the standing block to their global instructions file instead
+(`--instructions skip` prevents that). Claude Desktop and Google Antigravity
+get neither; the server's own short instructions guide them.
 
 The related flags:
 
@@ -1100,7 +1104,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1136,7 +1140,9 @@ release set up.
 private token file, use `--token-file <new-path> --read-token` and supply
 the token through stdin; PowerShell uses `-TokenFile <new-path> -ReadToken`
 with the same stdin requirement. An unattended run refuses terminal token
-input instead of waiting for it.
+input instead of waiting for it. Name one app with `--client` / `-Client`, and
+use [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path):
+a run gives its one token file to every app that it sets up.
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -1376,14 +1382,16 @@ Five rows above are summaries. The rest of what those tools do:
   sender does nothing, `withheld` with the parked need, `no_path`,
   `capped`); only a T3 Code recipient's receipt also names its
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
-  - a parked peer rings only for mail that clears what it declared it
-    needs (or `urgent` mail);
-  - a peer parked `done` can ring without `urgent` for signed maintainer
-    mail or mail from the project's verified conductor
-    (`pseudolife-mcp lease conductor`). Otherwise it rings only for `urgent`
-    mail from a listed maintainer principal or the park's named clearer;
-  - an idle peer that has not parked rings only for `urgent` mail; plain
-    mail to it waits for its next turn
+  - a signed maintainer message, mail from the project's verified conductor
+    (`pseudolife-mcp lease conductor`) and the daemon's message that a lease
+    was granted to it can ring a peer without `urgent`, whatever its park
+    says;
+  - other mail rings a parked peer only when it clears what the peer
+    declared it needs, or is `urgent`;
+  - other mail rings a peer parked `done` only when it is `urgent` and comes
+    from a listed maintainer principal or the park's named clearer;
+  - other mail rings an idle peer that has not parked only when it is
+    `urgent`; plain mail waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
 
 **`memory_dream`**
@@ -1592,7 +1600,7 @@ from a release:
 
 ```bash
 pseudolife-mcp update            # the newest GitHub release
-pseudolife-mcp update --tag 0.27.0
+pseudolife-mcp update --tag <version>    # that release; an older one also needs --allow-downgrade
 pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when current
 ```
 
@@ -2010,10 +2018,13 @@ For a token-protected daemon, add a `headers` key to that Claude JSON entry:
 token itself in the file, which the stdio shim's token file avoids.
 
 **Claude Desktop** (the app, including its Cowork and Code sessions) — the
-installer writes the entry for you:
+installer writes the entry for you. For a bank on another computer, use [one
+run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path).
+For a bank on this computer, name your other apps too, because the list replaces
+the saved one. For example, with Claude Code:
 
 ```bash
-ops/install.sh --client claude-desktop      # Windows: ops\install.ps1 -Client claude-desktop
+ops/install.sh --client claude,claude-desktop      # Windows: ops\install.ps1 -Client "claude,claude-desktop"
 ```
 
 Desktop has no `mcp add`; its servers live in `claude_desktop_config.json`
@@ -2147,9 +2158,11 @@ or use Google Antigravity itself, which connects to the same bank via
 [the providers guide](docs/guide/providers.md#gemini-cli).
 
 **Any other MCP-capable agent** (Cursor, Windsurf, Zed, Copilot CLI, …) —
-add the generic `mcpServers` entry to that tool's MCP config (`ops/install.sh
---client generic` prints a stdio and an HTTP shape, neither with the
-token-file line below, which a token-gated daemon needs):
+add the generic `mcpServers` entry to that tool's MCP config. With `generic` in
+its `--client` list, the installer prints a stdio and an HTTP shape. For a bank
+on this computer, name your other apps in that list too, because it replaces the
+saved one. Neither shape has the token-file line below, which a token-gated
+daemon needs:
 
 ```json
 {
@@ -2249,9 +2262,11 @@ start).
 
 For an existing Codex installation, rerun the installer with
 `--codex-hook-trust yes` (`-CodexHookTrust yes`): a rerun of a Docker
-install does not ask, so it approves only with that flag. Add `--client`
-only to add Codex, naming every client you use. Or approve the handlers
-yourself in Codex's `/hooks`.
+install does not ask, so it approves only with that flag. For a bank on this
+computer, add `--client` only to add Codex, naming every app you use. For a bank
+on another computer, name `codex` alone, [with its own token
+file](docs/guide/remote-bank.md#with-the-installer-client-only-path). Or approve
+the handlers yourself in Codex's `/hooks`.
 
 The installer's step detects the hook source, backs up changed
 configuration, persists scoped trust through Codex, and verifies startup
@@ -2285,7 +2300,9 @@ hook definitions:
 - with the plugin, its `SubagentStart` and two `SubagentStop` handlers
   (Claude Code's subagent board hooks, a no-op in Codex, plus the park
   gate);
-- with the plugin, its `PreToolUse` guard.
+- with the plugin, its `PreToolUse` guard;
+- with the plugin, its `StopFailure` handler (Claude Code's wake hook after a
+  failed turn, a no-op in Codex), if Codex lists it.
 
 It does not approve other plugins or bypass future trust checks.
 
@@ -2496,8 +2513,9 @@ seeing and steering the memory a human otherwise can't observe:
   (accept/reject/leave with confidence, the model's reason in the tooltip)
   as a lead, never a decision.
 - **Insight**: hubs, communities and open questions from the graph digest.
-- **Settings**: every safe `config.yaml` scalar with live-vs-restart
-  badges, diff-preview, and atomic save.
+- **Settings**: every safe `config.yaml` scalar, with diff-preview and atomic
+  save. Each says whether it is live or [waits for a daemon
+  restart](docs/guide/configuration.md#connection--deployment-env-vars).
 
 Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,
 `#/coordination`) land on the matching view.
@@ -2508,7 +2526,8 @@ card, so checking that an update took needs no CLI command.
 The **Board** is the coordination view: active roster/status age, reported
 children, park needs/resume, resource holders and FIFO queues. It is
 read-only, except that a maintainer signed in with a passkey can also read
-a role's thread and send or withdraw passkey-signed messages there.
+a role's thread, send or withdraw passkey-signed messages there, and give or
+take the conductor and coordinator roles.
 
 - Pending mail counts are visible only for the caller's principal; the
   latest 100 retained send/read/ack/wake/expiry events omit all message
@@ -2527,7 +2546,10 @@ a role's thread and send or withdraw passkey-signed messages there.
   through this read.
 
 **Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open;
-`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set.
+`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set, or a
+browser that is signed in to the Console. The board's mailbox routes
+(`/api/coordination/*`), the hook routes (`/api/hook/*`), `/api/daemon-notice`
+and `/api/console/link` take the bearer only.
 The Console then shows a sign-in dialog: `pseudolife-mcp console` opens it
 signed in, and a token pasted under "Advanced" is stored in the browser.
 
@@ -2540,6 +2562,7 @@ gets HTTP 413 `{"error": "request_too_large"}`:
 | `/api/coordination/*` | 32 KiB |
 | The session-end hook | 16 KiB |
 | `/api/pair` | 1 KiB |
+| The Console's sign-in (`/api/console/session`, `/api/console/passkey-challenge`) | 1 KiB, or 8 KiB for a passkey sign-in |
 | Everything else | 256 KiB |
 
 **Offline build.** No CDN, fully offline: a Svelte build committed under
@@ -2570,7 +2593,7 @@ local daemon on port 8770
 | Procedural memory | `memory_outcome` (signals) → dream-synthesised lessons via `memory_lesson_search`; `prefers`/`avoids` graph edges; single-writer |
 | Sense of time + multi-writer | Per-write stamp (tx/valid time, HLC ordering, writer/session); `memory_history`; relative `age` on reads; one serialised writer, with a dormant per-slot `version` column for optimistic concurrency (not selectable yet) |
 | Episodes + tags | Session episodes daemon-owned, keyed by a resolved five-tier session identity; hook eager-open or lazy-open on first store + idle reaper + prune-empty + resume-after-reap; nested sub-episodes with subtree-expanded recall; multi-valued `tags=[...]` |
-| Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle only); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
+| Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle, a pointer to the briefing and the session's own handoff); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
 | Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
@@ -2641,9 +2664,12 @@ check `docker logs pseudolife-mcp-daemon`).
   Desktop-launched shim holds no credential: Desktop sanitizes the
   environment, so put `PSEUDOLIFE_MCP_TOKEN_FILE` in the entry's `env` (see
   Claude Desktop under [Wire into your coding
-  agent](#wire-into-your-coding-agent)) or re-run `ops/install.* --client
-  claude-desktop`, then fully quit and relaunch. On the Windows Store build
-  the file lives under
+  agent](#wire-into-your-coding-agent)) or re-run the installer. For a bank on
+  this computer, name `claude-desktop` and every other app you use in its
+  `--client` list. For a bank on another computer, name `claude-desktop` alone,
+  [with its own token file or pairing
+  code](docs/guide/remote-bank.md#with-the-installer-client-only-path). Then
+  fully quit and relaunch. On the Windows Store build the file lives under
   `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`. If the
   entry already carries `PSEUDOLIFE_MCP_TOKEN_FILE` and still 401s, the
   shim predates token-file support (releases through 0.15.0 read only
@@ -2684,9 +2710,9 @@ check `docker logs pseudolife-mcp-daemon`).
 #    before step 3, which removes the containers that know these names.
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
 # 3. Stop and remove the containers (volumes survive this).
-docker compose -f ops/docker-compose.yml down
-# 4. Remove the MCP registration. For Google Antigravity, remove only
-#    pseudolife-memory from mcpServers in ~/.gemini/config/mcp_config.json.
+docker compose -p pseudolife-mcp down
+# 4. Remove the MCP registrations. Claude Desktop and Google Antigravity have
+#    no command for it: see below.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
@@ -2717,23 +2743,43 @@ place.
 If the containers are already gone, step 2 cannot name the volumes. Leave them
 in place: they cost only disk space.
 
+Step 3 removes the containers by the name of their Compose project. If you
+chose another name, use it after `-p` (`docker compose ls -a` lists the names).
+If a stack manager deployed the bank, remove the stack there instead and keep
+its volumes.
+
+For step 4, two apps need an edit of their own file:
+
+- **Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
+  `claude_desktop_config.json` ([where it is](#wire-into-your-coding-agent)).
+  Also remove `pseudolife-memory` there if its `env` sets
+  `PSEUDOLIFE_WRITER_ID` to `claude-desktop`: older installers used that name.
+  Then fully quit and relaunch the app.
+- **Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
+  `~/.gemini/config/mcp_config.json`.
+
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
-a checkout. They stay until you delete them too. These steps also leave the old
-bank volume that `ops/migrate-pg18.ps1` kept.
+a checkout. They stay until you delete them too. If `ops/migrate-pg18.ps1` once
+moved this bank to PostgreSQL 18, it kept the PostgreSQL 16 volume with the
+bank as it was then. These steps leave that volume in place, unless step 2
+names it; `docker volume ls` lists it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
 `Unregister-ScheduledTask -TaskName "Pseudolife-MCP Daemon"`.
 
 Where an install wrote hooks into its clients' settings, also remove the
-SessionStart briefing hook — plus the UserPromptSubmit memory-change hook
+SessionStart briefing and board check-in hooks (`pseudolife-mcp briefing
+--hook-json`, the second with `--coordination`) — plus the UserPromptSubmit
+memory-change hook
 (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from
 `~/.claude/settings.json` and/or `~/.codex/hooks.json` (a timestamped
 `.bak-*` sits next to each edited file).
 
 ## Testing
 
-`pip install -r rust/ci/requirements-tests.txt`, then `pytest tests/`
+`pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt`,
+then `pytest tests/`
 ([CONTRIBUTING.md](CONTRIBUTING.md) has the setup). The Python suite covers
 the installers, plugin hooks, ops scripts and doc guards; the daemon and
 native client are tested in Rust (`cargo nextest run`, see
@@ -2902,13 +2948,12 @@ else stays `evergreen`, and event-shaped names (`…-date`, `…-at`,
 recorded deployment *date* never inherits the volatility of the deployment
 it describes.
 
-An entity with no recorded kind — which is every entity until the offline
-classifier assigns one — resolves `evergreen`, not `volatile`: personal
-cortex facts are mostly durable, and defaulting the other way would
-re-rank every existing bank on an assumption nothing has measured. Facts
-already in the bank before schema v23, and any entity the classifier
-hasn't reached, read back exactly as before, so nothing changes until an
-entity is deliberately classified.
+Nothing in Pseudolife assigns kinds today: a bank has them only if an earlier
+classifier run recorded them. An entity with no recorded kind resolves
+`evergreen`, not `volatile`: personal cortex facts are mostly durable, and
+defaulting the other way would re-rank every existing bank on an assumption
+nothing has measured. So pass `freshness_class` yourself for a fact that goes
+out of date.
 
 Both fields are descriptive, not enforcement — a stale fact is still
 returned, marked. Nothing is auto-deleted or auto-superseded on age.
@@ -3165,15 +3210,15 @@ fresh add, not an undo, and the full history (added, confirmed, removed,
 re-added) stays inspectable via `memory_history` / the store's
 `members(..., include_removed=True)` audit view.
 
-Members are never *contested* — there is no provenance-tier dispute path for
-a set the way there is for a scalar (see [Provenance
+Members are never *contested*: a second value landing on an
+already-populated set slot is just a second member, not a conflict to
+resolve. The slot itself can be, when a value is parked beside its members as
+a contender (see [Provenance
 contenders](#provenance-contenders--never-silently-overwrite-a-user-fact)
-below). A second value landing on an already-populated set slot is just a
-second member, not a conflict to resolve. (The one exception: an *add*
-against a slot that still holds a protected aggregate scalar — see
-[Conversion rules](#conversion-rules) below — parks as a scalar contender.
-Once a slot has actually converted to a set, this still holds: members
-themselves are never contested.) A set slot also caps at 100 concurrent
+below): an assistant-origin add to a set another origin built, or a scalar
+contender parked before the slot became a set. An *add* against a slot that
+still holds a protected aggregate scalar (see [Conversion
+rules](#conversion-rules) below) parks the same way. A set slot also caps at 100 concurrent
 members; further adds beyond the cap are dropped (`"member_capped"`, with a
 `note`; see [Tool errors and refusals](#tool-errors-and-refusals)) rather
 than silently applied or queued.
@@ -3256,7 +3301,11 @@ the same signal a scalar miss gives a caller — not as "found, zero members."
 `memory_search` and `cortex_search` surface a set slot's whole current
 membership as **one entry**, not one hit per member: `{"kind": "set",
 "value": "m1; m2 (2 members)", "members": [...], "score": <top member's
-score>, "contested": false, ...}`. The composed value lists whichever members
+score>, "contested": false, ...}`. While a value is parked at the slot,
+`contested` is `true` and the entry names it (`contender_value`,
+`contender_origin`). `memory_search` also gives the calls that add or
+discard it in `correct_with`; REST `/api/search` has no such hint for any
+fact. The composed value lists whichever members
 individually ranked highest first, then any current member that didn't rank
 on its own — so the full membership is always visible even when the query
 only matched one member by name. A set entry carries `last_confirmed`,
@@ -3407,10 +3456,12 @@ A shorter value, from the dream or from `memory_fact_set`, that repeats
 most of the current value's words counts as such an echo and keeps the
 current value. It does not count when it adds or drops a number (in digits
 or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, adds a quantifier, comparative, state,
+frequency or a measurement unit, says these in another order (2026-12-11 for
+2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
 tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
-other new value. The rule compares words, not their order, so a correction
-that only reorders the same words ("from Sydney to Melbourne") is still an
+other new value. A number the current value says twice and the new one once
+counts as dropped. The order of any other words is not compared, so a
+correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
 A write may only *supersede* a slot whose current value is backed by an
@@ -3507,8 +3558,8 @@ to disable and restore pure newer-wins — for scalar-vs-scalar conflicts;
 the aggregate conversion guard's contender parking (see [Conversion
 rules](#conversion-rules) above) applies regardless of this setting, since
 protecting a stated total isn't a provenance-tier concern. A Console change
-to `protect_provenance` or `memory.cortex.supersede_confidence_margin`
-applies to the next fact write, without a daemon restart.
+to `protect_provenance` or `memory.cortex.supersede_confidence_margin` is
+saved at once and applies after a daemon restart.
 
 ## World knowledge — the world cortex (schema v9)
 
@@ -3552,9 +3603,8 @@ listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 > The world cortex here is populated **manually** via `memory_world_set`.
-> The live-web `research_ingest` action (fetch + distil cited world facts
-> automatically) is an agent-side capability that depends on the agent's
-> web tool — it is not part of the standalone MCP server.
+> Nothing fetches facts from the web by itself: an agent looks them up with
+> its own web tool and records them with their source.
 
 ## Procedural memory — the lessons store (schema v10)
 
@@ -3609,23 +3659,9 @@ signals are kept as evidence but no longer offered. A rule signal whose own clai
 failed stays pending too; the clustering route, whose claims do not map to
 single signals, is acknowledged once any of its claims lands. This is a
 persistence guarantee, not evidence that every extracted lesson is correct or
-complete. A lost commit response triggers a durable-state check before retrying
-or saving; if that check is unavailable, the service latches until it succeeds
-or the daemon restarts.
-
-While latched, lesson reads and the lesson half of a save fail; `/health`
-reports `lesson_reconciliation_required` (status stays `ok`, so the container
-healthcheck does not restart the daemon by itself) and the daemon logs the
-latch at ERROR. Everything else still persists: the autosave and exit flush
-write weights, access counts, and dirty cortex and world slots, then report the
-lesson failure. That split matters because restarting is the operator's
-recovery: it rehydrates the durable bank and clears the latch, and it discards
-anything that was still only in memory. If selected signal rows have been
-removed or retargeted during an extended outage, their state may no longer
-prove the commit outcome: the service remains blocked for operator recovery
-instead of claiming a successful retry. This protocol does not repair
-historical losses or recover prior unsaved changes. It assumes the existing
-single-daemon writer.
+complete. A lost commit response triggers a check of the stored state before
+the batch is retried; if that check fails too, the dream's result says
+`reconciliation_required: true` with the error. Reads and other saves go on.
 
 **Lessons keep their sources, and only a forget retires them (2026-10-01).**
 Synthesis records where each lesson came from. Its `provenance` lists the
@@ -3809,7 +3845,8 @@ its unmatched outputs.
 A fifth layer holds *source material* rather than memories: the **reference
 bank**, a chunk store for background documents (papers, manuals, specs,
 codebases), kept in the Postgres bank's `reference_chunks` table since
-schema v57 (a pre-v57 ChromaDB store is imported once at start).
+schema v57 (release-mode `pseudolife-mcp update` imports a pre-v57 ChromaDB
+store).
 
 - `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
   `.html` file, chunks it, and indexes it.
@@ -3949,7 +3986,9 @@ The general codes are `invalid_argument`, `unknown_parameter`,
 `document_path_dotdot`, `document_unreadable` and `no_document_roots`
 (`document_ingest`; paths resolve on the server's filesystem, inside its
 documents directories),
-`internal_error` (the cause stays in the daemon log) and
+`unstorable_text` (text that PostgreSQL cannot store: a NUL character, or names
+or a list item too long for its indexes; the message names the field and what
+to change), `internal_error` (the cause stays in the daemon log) and
 `coordination_unavailable` (the board failed inside the call). A tool's own
 coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
 On a write tool, `internal_error` and `coordination_unavailable` add
@@ -3958,7 +3997,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. Before 0.17.0 such an argument was dropped without a word
+accepted names. The one exception is the session handle `episode`: every
+tool takes it, listed in its schema or not
+([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1
@@ -3967,6 +4008,10 @@ passed stray arguments now gets an error. Values are range-checked too:
 refuses a blank entity, attribute or value; and `memory_history` `as_of`
 takes an ISO-8601 date or epoch seconds, not words like "yesterday". Each
 is `invalid_argument` naming the parameter, never echoing its value.
+
+The REST route `POST /api/facts/set` answers `400` with the same code and
+message to text that cannot be stored. It also answers `400` to `null` or an
+object in place of text, and to a confidence that its column cannot hold.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:
@@ -4060,8 +4105,9 @@ final = fusion_weight * sigmoid(ce_score) + (1 - fusion_weight) * original
 ```
 
 The default `fusion_weight = 0.7` leans on the cross-encoder but
-preserves enough of the bi-encoder signal that recency / source /
-supersession multipliers still nudge order on near-ties. Off by
+preserves enough of the bi-encoder signal that source / supersession
+multipliers (and the recency boost, where you turned it on) still nudge order
+on near-ties. Off by
 default — enable per call with `rerank=True`, or globally via:
 
 ```yaml
@@ -4127,9 +4173,9 @@ tokenizer keeps underscored identifiers and dotted version strings
 whole, lowercases everything, and filters a tiny stop list.
 
 Since 2026-07-30 the same channel is also *available* for **cortex fact
-retrieval** (`cortex_search`), but ships **opt-in**
-(`memory.bm25.cortex_enabled = false`, or per-call `bm25=True`) — unlike
-the turn pool. The pre-registered A/B that decided this
+retrieval** (the facts that `memory_search` lists first), but ships **opt-in**
+(`memory.bm25.cortex_enabled = false`) — unlike the turn pool. The per-call
+`bm25` argument does not reach the facts. The pre-registered A/B that decided this
 (`evals/results/bm25-ab-confirmation.json`, `_s` haystacks, reproducible
 server, rag arm as byte-identical control): the fusion changed 56/78
 served fact contexts yet moved **nothing end to end** — cortex accuracy
@@ -4159,9 +4205,10 @@ memory:
     min_score: 0.1  # floor on normalised BM25 (drops noise)
 ```
 
-No external service or stored index: the scorer is built into the daemon. Cost is
-one O(N tokens) index rebuild per query, ≈ 20-50ms on a 40K-entry bank (a
-figure from the retired Python engine, not re-measured on the Rust daemon).
+No external service or stored index: the scorer is built into the daemon. It
+splits a note into words once, when a search first needs them, and keeps them
+in memory with the note while it runs; each query then counts over the notes it
+may return.
 
 `memory_search(..., bm25=True, explain=True)` records per-hit `raw_bm25`,
 `normalized`, and any BM25-only injections under `trace.bm25`.
@@ -4254,7 +4301,9 @@ the trace's `tiers` list reports `entry_count` (entries in the band),
 `filtered_out: true` with every entry excluded. An `eligible_count` of 0
 means the filters, not the ranking, removed the entry you expected.
 
-Also useful for state-probe queries where recency bias is unwelcome:
+The recency boost is off by default (`memory.recency_boost_enabled`), and the
+default bank with its single band has none. Where you turned it on, a
+state-probe query can go without it:
 
 ```python
 memory_search("current Python version", disable_recency_boost=True)
@@ -4271,8 +4320,8 @@ for both kill switches.
 
 The cortex's canonical facts are joined to a typed entity graph. Edges use
 a **closed relation vocabulary** — builtins `depends-on`*, `part-of`*,
-`runs-on`↔`hosts`, `uses`, `configures`, `stores-data-in`, `related-to`
-(* = transitive) — so a weak model can't fragment the graph with
+`runs-on`↔`hosts`, `uses`, `configures`, `stores-data-in`, `implements`,
+`prefers`, `avoids`, `related-to` (* = transitive) — so a weak model can't fragment the graph with
 `depends_on`/`dependsOn` variants: common forms normalize automatically,
 true unknowns are rejected *with suggestions*. Soft type hints warn but
 never reject.
@@ -4446,9 +4495,9 @@ to each other, only each to its own before/after.
 
 **Defaults for omitted arguments.** A `memory_recall` call (MCP or REST)
 that leaves out `hops` or `top_k` uses `memory.recall.default_hops`
-(default 3) and `memory.recall.default_top_k` (default 5), so a Console
-change applies to the next call; the Console's Recall page sends its own
-hop count. Explicit values are used as given.
+(default 3) and `memory.recall.default_top_k` (default 5). A Console change
+of either applies after a daemon restart; the Console's Recall page sends its
+own hop count. Explicit values are used as given.
 
 **Search fan-out caps (2026-09-04).** The output caps above bound what
 comes *back*; these bound what the walk *spends*. Each hop re-queried every
@@ -4498,9 +4547,10 @@ graph had no starting point. In that case fall back to `memory_search`.
 
 **Driver config.** By default `memory_recall` uses the **mechanical** seed
 driver (token-intersection heuristic — no LLM call, deterministic, fast).
-Set `PSEUDOLIFE_RECALL_DRIVER=llm` to use the dream endpoint for seed
-resolution (better recall on ambiguous entity names; requires the dream
-extractor to be configured).
+Set `memory.recall.driver: llm` in the daemon's `config.yaml` to use the dream
+endpoint for seed resolution (better recall on ambiguous entity names; requires
+the dream extractor to be configured). The variable `PSEUDOLIFE_RECALL_DRIVER`
+wins over it, but the Compose files do not pass it to the container.
 
 ---
 
@@ -4589,14 +4639,23 @@ prunes outcome signals and acknowledges its input batch, but extracts no facts, 
 ## Tier 2 — headless auto-sweep
 
 Point the daemon at any OpenAI-compatible endpoint and it dreams on its
-own — no agent, no manual trigger:
+own — no agent, no manual trigger. For the Docker stack, set these in
+`ops/.env` and recreate the daemon
+([the steps](#upgrading-the-extractor--bigger-local-models)):
 
-```powershell
-$env:PSEUDOLIFE_DREAM_BASE_URL = "http://localhost:11434/v1"   # e.g. Ollama
-$env:PSEUDOLIFE_DREAM_MODEL    = "qwen2.5:7b"
-# $env:PSEUDOLIFE_DREAM_API_KEY = "sk-..."           # hosted endpoints (Haiku, OpenRouter, ...)
-# $env:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS = "240"      # raise for a slow CPU / big model (default 240)
-# $env:PSEUDOLIFE_DREAM_MAX_TOKENS      = "2048"     # extractor output budget (default 2048)
+```dotenv
+# e.g. Ollama on this computer. The daemon runs in a container, where
+# localhost is the container and host.docker.internal is this computer.
+# With Docker Engine on Linux, Ollama must also listen beyond 127.0.0.1
+# (OLLAMA_HOST).
+PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:11434/v1
+PSEUDOLIFE_DREAM_MODEL=qwen2.5:7b
+# Hosted endpoints (Haiku, OpenRouter, ...):
+# PSEUDOLIFE_DREAM_API_KEY=sk-...
+# Raise for a slow CPU or a big model (the stack sets 480):
+# PSEUDOLIFE_DREAM_TIMEOUT_SECONDS=900
+# The extractor's output budget:
+# PSEUDOLIFE_DREAM_MAX_TOKENS=2048
 ```
 
 The daemon runs a background sweep every
@@ -4709,8 +4768,9 @@ and v4 stay in the tree as the gates' pre arms; `sonnet_extractor_v3.md` is
 an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
-set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start), then restart the shim. For an autostart
+set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in the shim's settings file
+(`ops/.env` for an autostart that an installer made; the task and unit read it
+at every start), then restart the shim. For an autostart
 the native client registered, that is `systemctl --user restart` on Linux
 and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
 install-autostart` command the first line of that file's shim block names
@@ -4828,23 +4888,61 @@ paired test, and not comparable to the ceiling's re-based 0.731), so point
 at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
-*From the Console (no restart):* the **Extractor** group in the Cortex
-Console's Settings view edits the endpoint, model, timeout, and token budget
-live — flip its "Settings source" switch to `config` first (while it is
-`env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
-settings and the panel's values are ignored). The API keys (primary and
-fallback) are not on the panel either way: each comes from its env
-variable, else from `memory.dream.extractor_api_key` /
-`memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
-flip: the **Dreamer** card at the top of the same view writes a model-only
-override (`memory.dream.extractor_model_override`) that wins over both
-owners while the endpoint wiring keeps its owner.
+*From the Console (no restart, unless a provider key is set):* the **Extractor** group in the Cortex
+Console's Settings view edits the endpoint, model, timeout, and token budget.
+A saved change counts from the next dream; one that is already running
+finishes with the settings it started with, and so does a judge. (The
+**Dream** and **Deep dream** groups work the same way; [which other settings
+need a restart](configuration.md#connection--deployment-env-vars) is in the
+configuration guide.)
+
+While the group's "Settings source" is `env`, the default, a
+`PSEUDOLIFE_DREAM_*` variable that is set wins over the panel's value, and the
+Docker stack always sets the endpoint, model, timeout, token budget and mode.
+To use the panel's values, set the source to `config` and, in the same save,
+fill in everything you rely on, because `config` ignores those variables: the
+endpoint URL and the model, the fallback URL and model if you use a fallback,
+and the timeout (240 seconds unless you set it; the Docker stack uses 480 for
+the bundled CPU extractor). Do not leave the endpoint or the model empty:
+without an extractor, dreams mark the waiting memories as processed and
+extract no facts.
+
+The API keys (primary and fallback) are not on the panel either way: each
+comes from its env variable, else from `memory.dream.extractor_api_key` /
+`memory.dream.fallback_api_key` in the daemon's config file. The daemon reads
+its keys only when it starts, so while one is set, also a judge's, the panel
+marks all settings of the three groups and the Dreamer card "restart required"
+and a change there waits for a restart. If the new address has another key, or
+none, change the key first, then recreate the container (the command is under
+*Via env* below): one that is only started again keeps the key it was created
+with. Where a stack manager runs the daemon, redeploy the stack there instead,
+and change the key there first if the new address needs it.
+
+The *model alone* needs no source flip: the **Dreamer** card at the top of the
+same view writes a model-only override
+(`memory.dream.extractor_model_override`) that wins over both owners while the
+endpoint wiring keeps its owner. Without a provider key it needs no restart
+either.
+
+The optional `llm` driver of `memory_recall` (Recall group, off by default)
+asks the dreams' primary extractor, with the same address, model and key, the
+Dreamer card's model included. It never asks the fallback. While the primary
+does not answer, and always in extractor mode `fallback`, `memory_recall`
+returns only what its first search finds, with `low_confidence: true` and no
+entities or connections. The default driver, `mechanical`, needs no model.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
 (`pseudolife-mcp update --reinstall --daemon-only --tag <the running version>`
 on a release install; a checkout deploy reruns `ops/update.sh` or
-`ops/update.ps1`):
+`ops/update.ps1`). An API key set in `ops/.env` is the one the daemon gets,
+even if the shell you run this in exports another. An address exported with that
+other key then goes unused too. Without one in the file, the address in the
+Compose files (the bundled extractor, unless you changed them; none for the
+fallback) or else in the daemon's settings counts, so put the address that your
+key belongs to in the file as well. Any other exported variable can still win
+over the file, and with a plain `docker compose` every one does, keys included:
+unset them in that shell first.
 
 ```dotenv
 # ops/.env — point dream consolidation at a local model server.
@@ -4914,7 +5012,8 @@ is up the installer asks the server from inside the daemon container and
 warns, marking the extractor endpoint `[!]` in its summary, when it cannot
 reach it. A key the server needs goes in `PSEUDOLIFE_DREAM_API_KEY` by hand,
 outside the managed block; the installer never takes one on its command
-line. A model id or URL is held to letters, digits and `. _ : / @ + -`, and
+line. When you name another server, change or remove its key too. A model id
+or URL is held to letters, digits and `. _ : / @ + -`, and
 a URL carrying `user:password@` is refused.
 
 The names used until 2026-09-28, `sonnet-only`, `sonnet-fallback`,
@@ -4977,7 +5076,8 @@ judge's model). `pseudolife-mcp update` on the machine that runs the daemon
 is all Pseudolife needs: no setting to edit and no shim to restart, except
 where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
 for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+line says so and names the update. If the line stays after the update, the
+shim may [still run the old CLI](#after-an-update-of-the-codex-cli).
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -5012,9 +5112,9 @@ for a shim from an earlier release that keeps running.
   successor by name, which an older shim runs as named: `gpt-6.1-terra` in
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
-  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
+  `memory.deep_dream`. In the `openai-fallback` mode the daemon's health
+  check carries the key too, and dreams stay on the fallback while the
+  shim's `/health` fails.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -5099,7 +5199,9 @@ ignores it and caches as before.
      registration binds loopback on a host without a `docker0` bridge.
 
    The shim also honors a concrete `claude-*` model named per request, so
-   the Console's **Dreamer** card switches the dreamer live — one click
+   the Console's **Dreamer** card switches the dreamer for the next dream
+   (one that is running keeps its model; [with a provider
+   key](#upgrading-the-extractor--bigger-local-models) after a restart) — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -5173,7 +5275,10 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side, and is switchable live in the Console's Extractor panel.
+   force a side. While the "Settings source" of the Console's Extractor panel
+   is `env`, the default, this variable wins. With `config` the panel's mode
+   counts, from the next dream on (after a restart while a provider key is
+   set), and the endpoints it uses have to be filled in there too.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -5196,7 +5301,10 @@ existing single-extractor behavior.
 primary only and is never sent to the fallback. The fallback sends its own
 key, `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`, or none at all — right for the
 bundled sidecar and both CLI shims, none of which checks one, so the pairs on
-this page set neither. A fallback that needs the primary's credential, such
+this page set neither. When you point an endpoint at another server, in the
+environment or in the Console's Extractor panel, change or remove its key
+too, before the restart that a change waits for while a key is set. A
+fallback that needs the primary's credential, such
 as a second model on the same hosted provider, needs the key set again under
 the fallback name.
 
@@ -5262,11 +5370,8 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` live,
-exactly like the Claude presets. On Windows the shim
-finds the official installer's `codex.exe` on its own (the
-`%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
-on auto-update — the shim re-resolves the newest at every start).
+`gpt-6.2-sol` / `gpt-6.3-astra` live, from the next dream on
+(with a provider key after a restart), exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
@@ -5284,6 +5389,24 @@ No shim is required for any endpoint that already speaks
 `/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
 directly via the env triple in the previous sections.
 
+### After an update of the Codex CLI
+
+The shim looks for the Codex CLI once, when it starts, and keeps that path. An
+update that replaces the program in place needs nothing more. When the update
+put it in another folder, start the shim again; an autostart does that when
+you restart the computer and sign in. At its start the shim takes the first of
+these:
+
+1. the path it was given: `--cli`, then `PSEUDOLIFE_CODEX_SHIM_CLI` in its
+   settings file (`ops/.env` for an autostart that an installer made), then
+   `PSEUDOLIFE_SHIM_CODEX_CLI` in its environment. A Linux autostart writes the
+   path into the settings file. If the CLI has moved since, correct it there:
+   the shim does not start while the path names a missing program;
+2. a `codex` on `PATH`, even when a newer one is installed elsewhere;
+3. on Windows, the newest `codex.exe` under
+   `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
+   version in a folder of its own.
+
 ## Reasoning effort — the dreamer's thinking budget
 
 The Claude CLI shim runs its default model, `claude-opus-5-6`, at `high`
@@ -5295,7 +5418,8 @@ with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 default, so what the dreamer spends there is decided outside this repo. To
 pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
-the **Effort** row on the Dreamer card). A set value rides every primary
+the **Effort** row on the Dreamer card; no restart unless a provider key is
+set). A set value rides every primary
 extractor request as `reasoning_effort`:
 
 - the Claude CLI shim maps it to `claude --effort`
@@ -5310,9 +5434,12 @@ Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
 flag for a pinned default without touching daemon config. A native
-autostart also reads it from `ops/.env`
+autostart also reads it from its settings file
 (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. That
+file is `ops/.env` for an autostart that an installer made. One you made with
+`install-autostart` reads the `--env-file` you gave, else the `ops/.env` of its
+`--repo`, else `~/.pseudolife-mcp/extractor-shims.env`. A
 request's value wins over the launch flag, and the launch flag over the
 default model's `high`.
 
@@ -5385,6 +5512,9 @@ daemon restart forgets them):
   `literal_exempt_confirmed` counts the adds the literal gate let through
   because they named a current list item exactly (only while
   `known_members_window` is above 0), reported the same way.
+  When a run could not store a claim or an event, its own result also has
+  `claims_not_stored`, how many, and `not_stored`, which names the field of
+  each one, and its note's id when it is known.
 
 The record is cleared by the guard that holds the flight, however the pass
 ends, so `running` never outlives the run. The Console's Observatory shows
@@ -5423,8 +5553,9 @@ backlog of 8 accumulates.
 
 **Want a fact canonical *now*, mid-session?** Two on-demand paths bypass
 the wait: `memory_fact_set` writes a canonical fact instantly, and
-`memory_dream(action="run")` forces a full consolidation sweep on the spot
-(the `/dream` command wraps it). `memory_search` finds the original prose
+`memory_dream(action="run")` runs one dream now, over at most
+`memory.dream.max_batch` (40) memories; repeat it for a longer backlog (the
+`/dream` command wraps it). `memory_search` finds the original prose
 the entire time regardless.
 
 **Privacy & cost.** Tier 0 is on-box and free. Tier 1 spends the agent
@@ -5459,9 +5590,10 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`,
-    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
-    also when the fallback then failed too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, its own `auth_refused`,
+    `cli_error`, `codex_refused_shim_model`, or the probe's own HTTP or
+    transport failure, also when the fallback then failed too), or the
+    extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
@@ -5487,7 +5619,8 @@ stall record and reports it:
     beside a fallback; with no fallback, each sweep tick makes one while a
     stall it could close is open and no pass is due. Each request has a 3 s
     timeout, and a check can make two (`/health`, then `/models` where
-    `/health` is a 404). Session start never checks.
+    `/health` is a 404). One that is redirected after carrying the key is
+    made again without it, inside the same 3 s. Session start never checks.
   - So once the primary answers, the stall closes at the next sweep tick
     (or, beside a fallback, the next status read): within one sweep
     interval (600 s by default), plus the
@@ -5499,9 +5632,12 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends no API key, so a primary that wants one even for
-    `/health` and `/models` answers 401 and is never closed by a check; its
-    next dream closes it.
+  - The check sends the primary's own API key, as its extract calls do, when
+    the primary has a model name, and does not send it to the fallback. A
+    redirect of that request is not followed: the check is made again
+    without the key, as for a server that has none. In mode `fallback`, where
+    no dream goes to the primary, the check carries no key, so a primary that
+    wants one for `/health` shows `primary_healthy: false` there.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -5517,11 +5653,20 @@ stall record and reports it:
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
-  sign-in error in its answer), `probe_refused` (the primary probe's
-  401/403; the probe sends no API key, so this says nothing of the key, and
-  the fix is to let `/health` and `/models` answer without one or to set
-  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
-  resolve from the daemon), `unreachable` (any other transport failure),
+  sign-in error in its answer, or the primary probe's 401/403 for the key it
+  sent; a server that takes the key for its model and refuses it on `/health`
+  serves dreams with the extractor mode set to `primary` and the daemon
+  recreated, since that mode makes no check before a dream),
+  `probe_refused` (the primary probe's 401/403 when no key went with it: set
+  the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is set,
+  the server redirected the check. If it redirects every request, set
+  `PSEUDOLIFE_DREAM_BASE_URL` to the API address on the server it redirects
+  to, keeping the path and not `/health`: `http://host/v1` becomes
+  `https://host/v1`. Do that only if that server is yours or your provider's.
+  If it redirects nothing but the health check, set the extractor mode to
+  `primary` instead; dreams follow no redirect, so that mode helps only
+  there. Recreate the daemon after either change), `connection_refused`,
+  `timeout`, `unresolved` (the host name does not resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
   (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
   old for it, or the plan has no such model), `codex_refused_shim_model` (the
@@ -5923,7 +6068,9 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. That model must
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. While that or any
+other provider key is set, a change of a judge's settings waits for a daemon
+restart. That model must
 answer with JSON only: a reply with text around its JSON is refused, in
 every mode, and the rows stay pending (see
 [Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).
@@ -6037,7 +6184,7 @@ those votes with no model call.
 
 - A row the gate refused for a lasting reason (no distinct model, an unknown
   second served model, a name veto, a variant conflict, an analyzer-filed
-  row) is left for a human.
+  or `same-words` row) is left for a human.
 - A graph-snapshot failure instead sends the row back to its first opinion
   next tick.
 - A recorded second or third vote whose endpoint has since reported serving
@@ -6115,7 +6262,7 @@ While first opinions wait, these second opinions take at most half of each
 batch.
 
 **The junk judge** (`junk_judge_mode`). `auto` deletes only under an
-evidence bar. Like the merge and store-curation judges, it reads only a
+evidence bar, and it leaves an entity with an alias alone. Like the merge and store-curation judges, it reads only a
 reply that is wholly JSON
 ([below](#judge-replies-must-be-wholly-json)).
 
@@ -6149,7 +6296,7 @@ Two mechanical additions stop the queues refilling:
 - **Analyzer duplicates.** Ordinary sweeps file a bounded slice of the
   Console's analyzer duplicate findings into the merge and link queues
   (`analyzer_file_duplicates`, on by default); a deep apply still performs
-  its full pass. Settling an analyzer link also closes its duplicate
+  its full pass, without the `same-words` pairs it leaves for a later apply. Settling an analyzer link also closes its duplicate
   finding, with bounded reconciliation for earlier terminal decisions.
   `judges_enabled=false` also stops this ordinary-sweep filing and
   reconciliation; explicit deep apply retains its separate switches.
@@ -6177,7 +6324,9 @@ the lines after it and the closing fence on a line of its own.
 - **In every mode:** the reading does not depend on the judge's mode, so
   `shadow` (the default for all three) refuses the same replies and records
   no verdicts.
-- **Where it shows:** only in the daemon log and in the queues, whose rows
+- **Where it shows:** in the dream status (`judge_failures`, with the fix as
+  `next_step`; after three sweeps in a row also as a reason for attention
+  and at session start), in the daemon log and in the queues, whose rows
   stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
   growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
   judge failed:` or `deep-dream curation judge failed:`, followed by an
@@ -6274,11 +6423,27 @@ Step C drains. It carries:
 - `pending` counts for the merge, junk and link queues;
 - the age of the oldest pending merge proposal (`oldest_merge_age_days`)
   and of the oldest one no judge has recorded a verdict on
-  (`oldest_unjudged_merge_age_days`);
+  (`oldest_unjudged_merge_age_days`), and of the oldest pending link and
+  junk proposal (`oldest_link_age_days`, `oldest_junk_age_days`);
 - the configured mode of every judge (`judges_enabled`, `judge_mode`,
   `link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
   `candidate_judge_mode`);
-- `attention: {needed, reasons}`;
+- `judge_failures`: for each judge (`merge`, `link`, `junk`, `curation`,
+  `candidate`) whose last sweep failed, how many sweeps in a row
+  (`consecutive`), the last error and when (`last_error`,
+  `last_error_at`), and for a refused reply what to change (`next_step`).
+  `last_error` is always one of the daemon's own phrases: an HTTP status, a
+  time-out, a connection that was refused, failed or closed early, or a
+  reply that was not only JSON; for anything else it points to the daemon
+  log. The error's full text is only in the daemon log. A second or third
+  opinion that fails counts for its judge, and `last_error` says which. A
+  sweep without an error clears it, and so does a daemon restart. A saved
+  change of an Extractor, Dream or Deep dream setting starts the count again
+  at the next sweep once the change counts, and while dreaming is switched off it is empty, because
+  no judge runs;
+- `attention: {needed, reasons, queues, seen}`, where `queues` names the
+  ones that wait too long or hold too much, and `seen` those among them
+  whose judge applies verdicts and has been through what is late;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -6314,9 +6479,9 @@ though the live gate, which reads the judging memo while the row is
 pending, may still apply it until `review_rejudge` re-asks it.
 
 The accept side also replays, from the audit row, the refusals the live
-accept path applies whatever the votes say: an analyzer-filed proposal, a
-name veto and a variant conflict are left for a human, so they never count
-as what `auto` would have applied. Not replayed:
+accept path applies whatever the votes say: an analyzer-filed or
+`same-words` proposal, a name veto and a variant conflict are left for a
+human, so they never count as what `auto` would have applied. Not replayed:
 
 - the `low_differential` exclusion (computed from the evidence at judging
   time), so the accept side still counts a few rows `auto` would skip;
@@ -6339,26 +6504,34 @@ fails the status call (a failure is an `error` field). The store-curation
 listing is not counted: it is recomputed on demand and capped at
 `curation_top_k` per store, so it cannot pile up.
 
-**When attention is needed.** Attention covers the merge queue, the one
-that piled up; the junk and link counts are reported only. It is needed
-when either rule holds (0 disables either rule):
+**When attention is needed.** The merge, link and junk queues are each held
+to the same two rules, and the judges to a third. Attention is needed when
+any of them holds (`review_queue_alert_pending: 0` turns the first off,
+`review_queue_alert_age_days: 0` the second):
 
-- the pending merge queue reaches
-  `memory.deep_dream.review_queue_alert_pending` (default 500) in any mode;
-- at least `review_queue_alert_min_pending` (default 100) merges wait and
-  one of them has waited longer than `review_queue_alert_age_days` (default
-  14). The merge measured is the oldest pending merge while no judge applies
-  merge verdicts (`judge_mode` `off` or `shadow`, or
-  `judges_enabled: false`), or the oldest merge no judge has recorded a
-  verdict on in `auto-reject` / `auto`, which catches a judge that is
-  configured but not running.
+- a queue reaches `memory.deep_dream.review_queue_alert_pending` proposals
+  (default 500) in any mode;
+- at least `review_queue_alert_min_pending` (default 100) proposals wait in
+  a queue and one of them has waited longer than
+  `review_queue_alert_age_days` (default 14), whether or not a judge has
+  seen it. The reason says which it is: a judge that applies verdicts
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
+  judged it, because it does not run, fails, has not come to it yet, or
+  has to judge it again after its model or policy changed; one that has
+  seen it without settling it, so that it waits for a further opinion or a
+  person; or a judge that is `off` or in `shadow`;
+- a judge has failed three sweeps in a row. The reason carries its last
+  error.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
-naming the count, the oldest age, the merge judge's mode and the remedy
-(`/dream`, and the judge modes or the judge endpoint); the plugin's hook,
-which reports the session's start source, leaves it out on a resume or
-compaction.
+naming each waiting queue's count, oldest age and judge mode, each failing
+judge, and the remedy (`/dream`, and for a judge that is off, in `shadow` or
+behind, its mode or its endpoint); the plugin's hook, which reports the session's start source,
+leaves it out on a resume or compaction.
+
+Contested facts are not one of these queues: no judge settles them, and a
+search marks each one for `memory_fact_resolve`.
 
 The defaults come from the live bank: a triage settled the merge queue on
 2026-09-02, and by 2026-09-29 it held 1,016 pending proposals (the merge
@@ -6370,7 +6543,8 @@ A dry-run (default) returns a preview of what it would change:
 
 - re-scored edges;
 - hard type-violation edges queued for supersession;
-- exact-duplicate entity pairs queued for merging;
+- exact-duplicate entity pairs an apply merges (`would_merge`), and pairs it
+  files in the review queue instead (`would_merge_propose`);
 - semantic link *candidates* across sessions (each with truncated context
   snippets; items the apply path would dedupe are flagged
   `already_proposed`).
@@ -6380,8 +6554,8 @@ Adding `apply=True` does three things, in order:
 1. It dumps the five graph tables to a JSON forensic record under
    `data_dir/graph_snapshots/` (refusing with `snapshot_failed` if it
    can't).
-2. It commits the safe self-clean (re-score + supersede violations + merge
-   exact dups).
+2. It commits the self-clean (re-score + supersede violations + merge exact
+   duplicates + delete empty junk).
 3. It returns `candidates` for review.
 
 The agent then drives Step C in the same session (see the `/dream` flow in
@@ -6393,6 +6567,35 @@ The agent then drives Step C in the same session (see the `/dream` flow in
   accept/reject before anything reaches live edges;
 - record clearly-distinct pairs with
   `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+**What merges without a verdict.** With `memory.deep_dream.auto_apply_safe`
+on (the default), an apply merges two entities by itself only when they have
+the same name in two spellings: letter case, quotation marks around the
+whole name, and which single separator joins two words (white space or one of
+`- _ / . :`) make no difference. `release 0.32.0` and `"Release-0.32.0"`
+merge. Single quotation marks count when the name ends in a digit, because
+the last one may be a unit (`'90s panel 6'`). Every other sign, every letter of every script, the word order and a
+separator between two digits count, so `C` and `C++`, `Müller GmbH` and
+`Möller GmbH`, or `1.2` and `12` stay apart. Names that share their words
+but differ in one of these (`PR #2411` and `pr-2411` too) wait in the review
+queue with the reason `same-words`, unless a merge veto refuses the pair (two
+different versions, for example): those just stay two entities. The merge judge
+does not accept a `same-words` row on its own. A pair that was already queued
+for another reason (`write-dedup`, for example) keeps that reason, and in
+`judge_mode: auto` two judges can accept it like any other. An apply never merges a pair
+that was dismissed or rejected, and while two spellings of a name are told apart,
+it merges no spelling of that name. The merge judge does not look at the other
+spellings: in `judge_mode: auto` it can still accept a pair of them that was
+queued for another reason. An apply files at most 20 new `same-words` pairs
+per set of words; the rest follow in later applies, or sooner from the sweep's
+own bounded slice of analyzer duplicates. A merge deletes one of the two entities;
+only a backup brings it back.
+
+**What is deleted without a verdict.** An apply deletes an entity with a
+pending junk proposal when it holds next to nothing. It counts the links and
+facts again as it deletes, and leaves an entity with an alias alone: an alias
+is what a merge leaves of the entity it took in, so what is there may be the
+other's.
 
 **After an entity merge.** Since 2026-12-11 every merge (an accepted
 proposal, the merge judge's accept, the exact-duplicate merge or the
@@ -6477,7 +6680,8 @@ but the server can't borrow *Claude's* judgment mid-call (Claude Code
 doesn't yet expose MCP sampling — see
 [feature request #1785](https://github.com/anthropics/claude-code/issues/1785)),
 so near-duplicate cleanup is surfaced as clusters for Claude to consolidate
-deliberately:
+deliberately. Both tools are in the `full` tier: if the client does not list
+them, call `memory_toolset(action="expand")` until it reports `full`.
 
 ```python
 memory_consolidation_candidates(query="MCP transport choice", top_k=20)
@@ -6565,10 +6769,15 @@ reliably — without the agent having to remember:
      resumes) that session's root episode immediately — no longer lazily
      on first store — and sets it as the machine-scoped active-session
      pointer. The returned briefing text carries a one-line **handle
-     advertisement**: the episode id (truncated) plus the instruction to
+     advertisement**: the root episode's id (truncated; also while a
+     sub-episode is open) plus the instruction to
      pass `episode="<id>"` to every memory tool that accepts it — the
      concurrency-correct channel, so attribution stays right even when other
-     sessions are open. A
+     sessions are open. Every tool accepts it: a call that records an
+     episode uses the one it names, and any other call ignores it. On
+     `memory_forget` and `memory_consolidation_candidates`, `episode` selects
+     the notes to act on, so leave it out there unless that is what you
+     mean. A
      SessionEnd hook closes that session's episode and clears the pointer
      when the session ends. If a client crashes without firing SessionEnd,
      the pointer expires after `PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS`
@@ -6828,7 +7037,8 @@ startup instruction for coordination check-in:
 It backs up your `settings.json`, then adds the hooks **alongside** any
 existing ones (idempotent — safe to re-run; it installs only what's
 missing). Requires `pseudolife-mcp` on PATH — the installers put the native
-client there, and say so when they cannot.
+client there, and say so when they cannot. `install-hook.sh` also needs Python 3;
+`./ops/install-hook-native.sh` does the same without it.
 
 Prefer to wire it by hand? The briefing's `--hook-json` flag emits the
 `hookSpecificOutput.additionalContext` payload Claude Code injects — the
@@ -6961,7 +7171,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
 | `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) are imported by the release update, not by the daemon. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
-| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
+| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `antigravity` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
 | `PSEUDOLIFE_MCP_AUTOSAVE_SECONDS` | `30` | Interval of the daemon's autosave loop, which saves the counters, access counts and any canonical change whose own save failed (entries write through at each call regardless). |
 | `PSEUDOLIFE_MALLOC_TRIM_SECONDS` | `60` | Daemon on Linux/glibc only (the Docker tier): how often a background thread calls `malloc_trim(0)` to hand back heap memory glibc keeps after embedder encode bursts. Measured 2026-09-23 with four persistent worker threads, 1,007-1,433 MiB of it was still resident at idle with the fp32 embedder (897-1,476 MiB bf16), and a trim took a median 7 ms with no measurable slowdown of the next encode (`evals/results/allocator-trim-pool-20260923.json`, `allocator-trim-probe-20260923.json`, `allocator-trim-latency-20260923.json`). It lowers what the daemon holds after a burst, not the peak of the burst itself. `0` disables. |
@@ -6980,11 +7190,49 @@ On the Docker tier `config.yaml` is `/data/config.yaml` in the daemon's
 state volume (compose sets `PSEUDOLIFE_MCP_DATA_DIR=/data`; `docker exec
 pseudolife-mcp-daemon cat /data/config.yaml` shows it), read at startup, so
 a hand-edited value applies after the daemon restarts (`docker restart
-pseudolife-mcp-daemon`), while a `PSEUDOLIFE_MCP_TOKENS` change is an
+pseudolife-mcp-daemon`). While a provider key is set, recreate the container
+instead, and change the key first if a new address has another one, or none
+([the command](dreaming.md#upgrading-the-extractor--bigger-local-models) is
+under *Via env*). A `PSEUDOLIFE_MCP_TOKENS` change is an
 `ops/.env` change and needs the container recreated with the new bearer
 settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout
 commands).
+
+**A change in the Console** (Settings view) is written to the same
+`config.yaml`, with a backup beside it. Each setting there says whether it is
+*live* or *restart required*:
+
+- **Live:** everything in the **Extractor**, **Dream** and **Deep dream**
+  groups and the **Dreamer** card while no provider key is set (next point),
+  the four settings under **Retention**, the surprise gate, and the retention
+  times of the retrieval log and of the outcome signals. The next dream, judge run, status read or sweep uses the
+  new value. One that is already running finishes with the settings it started
+  with, a judge switched from `auto` to `off` included. Two things to know:
+  while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
+  variable that is set wins over the endpoint settings saved there, and
+  before you switch the source to `config` the endpoint URL and the model have
+  to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
+  switching dreaming off stops the periodic check, while a session that closes
+  and a dream you start yourself still run.
+- **Restart required while a provider key is set:** the same three groups and
+  the **Dreamer** card, all of them, switching dreaming on or off included. The
+  daemon reads its keys only when it starts, so while it has one, for the
+  extractor, its fallback or a judge, dreams and judges keep the settings it
+  started with. If a new address has another key, or none, change the key
+  first, then recreate the container ([the
+  command](dreaming.md#upgrading-the-extractor--bigger-local-models) is under
+  *Via env*): one that is only started again keeps the key it was created with.
+- **Restart required:** every other setting (Retrieval, Reranker, Cortex,
+  Recall, MCP payloads and the rest). It is saved at once and used from the
+  next daemon start; until then the Console shows the saved value beside the
+  running one, and how to restart this daemon: `docker restart
+  pseudolife-mcp-daemon` for the container (while a provider key is set, the
+  command that recreates it), or stopping it and starting it again the way it
+  was started outside Docker.
+
+A value edited in the file by hand always waits for a restart, also in the
+live groups.
 
 An `ops/.env` copied from a Windows host carries CRLF line endings. Compose
 reads such a file fine, but a value the shell installer read from it ended
@@ -7023,13 +7271,17 @@ account changes are needed. Compose also enables `no-new-privileges` and
 restricts bootstrap capabilities; the running daemon has no effective or
 permitted capabilities.
 
-An explicit Docker `--user` override skips ownership migration (the Rust
-mirror runs that way); that account must already have access to
-its data and a writable home. Container metadata still names root for the
-bootstrap, and `docker exec` uses that configured user unless passed
-`--user`: inspect the running daemon's UID to check its runtime identity.
+An explicit Docker `--user` override skips ownership migration; that account
+must already have access to its data and a writable home. Container metadata
+still names root for the bootstrap, and `docker exec` uses that configured user
+unless passed `--user`: inspect the running daemon's UID to check its runtime identity.
 Backup/restore tools deliberately bypass the bootstrap using `--entrypoint`
 for administrative operations.
+
+`docker exec pseudolife-mcp-daemon pseudolife-daemon --help` lists the
+daemon's own commands. An argument it does not know is refused with exit code 2
+and starts nothing; the message names `pseudolife-mcp`, the client, which has
+all other commands.
 
 The PostgreSQL container (`pseudolife-mcp-postgres`) runs entirely as the
 image's `postgres` account, UID/GID `999:999`, with every capability dropped
@@ -7154,13 +7406,17 @@ a whole number of days, default 90, and `0` keeps the log forever.
 
 `wake` caps the rings the daemon decides at send (schema v49; see
 [park records and the wake decision](#park-records-and-the-wake-decision)).
-A ring can start an unattended model turn, so every ring and Codex attention
-decision is bounded:
+A ring can start an unattended model turn, so rings and Codex attention
+decisions are limited. A lease grant rings for its one message; the caps in this
+section hold for the rest:
 
-- `per_recipient_per_hour` (20) counts every ring to one address. It is the
-  figure the Claude Code Stop hook already used.
+- `per_recipient_per_hour` (20) counts the rings to one address, except those
+  for a signed maintainer message, mail from the project's conductor or a
+  lease grant. It is the figure the Claude Code Stop hook already used; the
+  hook's own limit counts every wake.
 - `urgent_per_sender_per_hour` (6) bounds the `urgent` flag.
-- `nightly_total` (200) is a rolling day of rings across the bank.
+- `nightly_total` (200) is a rolling day of rings across the bank, with the
+  same exceptions.
 - `fan_out_stagger_seconds` (30) spaces the rings from one sender's burst.
 - `active_seconds` (60) is the window in which a recipient's own last board
   action makes ordinary mail `hinted` rather than rung.
@@ -7176,8 +7432,10 @@ sessions plus five individual follow-ups per hour. Explicit settings are
 preserved (see [Reopening a done park](#reopening-a-done-park)). Unparked
 Codex urgency takes capped attention first, with unknown host turn state.
 
-The values are whole numbers; a cap of 0 rings nobody (or never honours
-`urgent`), and `active_seconds` is at least 1. Over a cap the send answers
+The values are whole numbers; a cap of 0 stops the rings it counts (or never
+honours `urgent`), and `active_seconds` is at least 1. So with `nightly_total: 0`
+a signed maintainer message, the project's conductor and a lease grant still
+ring. Over a cap the send answers
 `capped` with the cap's name. A ring the board carries through T3 Code also
 passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
@@ -7189,7 +7447,8 @@ does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
 
 Wake is on by default and policy-gated (maintainer decision, 2026-09-28), so
-the caps are the guarantee, not the usual rate. `/health` reports the caps in
+the caps, with the exceptions above, are the guarantee, not the usual rate.
+`/health` reports the caps in
 force, and `pseudolife-mcp doctor` prints them beside each registered
 client's wake path: `stop_hook` for Claude Code, `doorbell` for Codex. Each
 path reads:
@@ -7458,7 +7717,8 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    call, so a rotation needs no restart), `PSEUDOLIFE_MCP_DAEMON_URL` and
    `PSEUDOLIFE_AGENT_STATE_DIR` (`~/.pseudolife-mcp/claude-code-agents`, which
    keeps a resumed session's board address), and Gemini CLI with the first two.
-   Codex and Claude Desktop get their own credential files, as before.
+   Codex, Claude Desktop and Google Antigravity get their own credential
+   files.
 4. With the Claude Code plugin, it sets `PSEUDOLIFE_MCP_TOKEN_FILE` and
    `PSEUDOLIFE_MCP_DAEMON_URL` in the `env` block of `~/.claude/settings.json`.
    The plugin's hooks read the Claude Code process environment, not the MCP
@@ -7538,6 +7798,19 @@ In PowerShell set `$env:PSEUDOLIFE_TEST_DATABASE_URL` to that disposable
 fixture DSN before running the same command. There is no configured-bank or
 bench-server fallback.
 
+The command needs the `pseudolife-daemon` program and its embedding model
+where it runs. A normal install has both only in the daemon's container, so
+run it there, with a DSN that the container can reach:
+
+```sh
+docker exec -e PSEUDOLIFE_TEST_DATABASE_URL='postgresql://fixture@<host>:6543/postgres' pseudolife-mcp-daemon pseudolife-mcp doctor --disposable-proof
+```
+
+The proof starts a second daemon in that container, with a second copy of the
+model, and the two share its memory limit (6 GB by default). Going over it
+restarts the daemon you use, so raise `PSEUDOLIFE_DAEMON_MEM_LIMIT` first, or
+run the proof when nobody works with the bank.
+
 The command creates a fresh tagged bank, starts the installed native daemon
 on it, and uses its real authenticated HTTP API and the adapter to enqueue,
 observe a hint or synthetic listener ring, receive and acknowledge, then
@@ -7564,9 +7837,11 @@ MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
 and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+the daemon rings a parked session for mail that clears its need, any
+idle session for `urgent` mail, and either for a signed maintainer message, mail
+from the project's conductor or a lease granted to it
+([the wake decision](#park-records-and-the-wake-decision)), so park before you
+wait.
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -7865,9 +8140,8 @@ Three kinds of record do not stop the run:
   lock. While a `lease hold` of the lease runs here (its lock file held),
   that record is a live holder and the run waits for it.
 - The enclosing `lease run` of the same lease that started the run. `lease
-  run` names its leases in `PSEUDOLIFE_LEASES_HELD` and its pid in
-  `PSEUDOLIFE_LEASES_HELD_PIDS`; a recorded pid that is a live ancestor of
-  the run counts, and otherwise the lease's lock file here must be held.
+  run` names its leases in `PSEUDOLIFE_LEASES_HELD`, and the lease's lock file
+  here must be held.
   `ops/wsl-suite.ps1` applies the same check on the Windows side before it
   forwards a lease name into WSL, where the forwarded marker then counts.
 
@@ -8000,9 +8274,11 @@ revoke shows within a minute; for the brief it checks at each session start.
 the conductor to start this once with `pseudolife-mcp conductor-watch
 --detach --owner <its board address>` (`delegate-watch`, its older name,
 still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
-one board message per batch of events. The owner is by default the session
-whose `.agent` file sits beside its digest; `--owner` names another. The
-events are:
+one board message per batch of events. In Claude Code the owner is by default
+the session itself, whose `.agent` file sits beside its digest, and `--owner`
+names another. In a Codex session, or a shell that carries both hosts' session
+ids, `--owner` is required: it is the `agent_id` that session's
+`memory_agents(action="update")` returns. The events are:
 
 - a pull request opened, merged or closed, turning green (with its merge
   state), failing on its head, finishing with checks cancelled (reported
@@ -8022,7 +8298,8 @@ carries `clears="decision events"`, so park with
 `park_needs="decision events"` and `park_clear_by=<that id>` and the daemon
 rings you for it, then read with `memory_message(action="receive",
 ack=true)`. After 55 quiet minutes (`--quiet-after`) it sends one quiet line,
-unless you are parked `done`.
+unless you are parked `done`; a park that has lapsed (12 hours after it was
+set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
@@ -8101,11 +8378,13 @@ it, and `action="release"` frees it or leaves its queue. `coordinator:<project>`
 says who is coordinating, for peers to read; it grants nothing, since any
 session can claim it (the operator's `conductor:` grant does). A `claim:` lease lasts
 a day between renewals, any other an hour. A claim is advisory: it tells peers,
-it blocks no edit. A queued session is not told when its turn comes: it sees
-the grant the next time it lists or claims, and must renew within the same
-300 s window. `memory_agents(action="list")` carries the held and queued leases
-(resource leases before claims, and `leases_truncated` when the page cut some
-off), and `memory_agents(action="update", status=..., expect=SECONDS)` gives a
+it blocks no edit. A queued session is told when its turn comes: the daemon
+sends it one message per grant, which rings it if it has a live wake path. It
+must renew within 300 s of the grant, or within its `ttl` if that is shorter.
+`memory_agents(action="list")` carries
+the held and queued leases (resource leases before claims, and
+`leases_truncated` when the page cut some off), and
+`memory_agents(action="update", status=..., expect=SECONDS)` gives a
 status an expected duration: past it the peer list marks the row
 `status_overdue`. Over REST these are the coordination actions `lease`
 (acquire, renew, or queue once), `release`, and `leases`, a listing that needs
@@ -8165,28 +8444,13 @@ nearly every row read `claude-code` or `codex`. A name comes from one of three
 sources, and a lower one never replaces a name a higher one set:
 
 1. **`agent`**: `memory_agents(action="update", name=...)`. It outranks the
-   harness title, so a session whose row shows a stale title (after `/clear`
-   the Python Claude Code shim still reads the old transcript) can correct it, and
-   it serves any harness that keeps no title file of its own. `name=""`
-   clears the agent's own name and brings back the newest harness title,
-   which the daemon keeps meanwhile.
-2. **`harness`**: the title the harness already shows for the session, sent
-   only by the Python client; the native client reads no harness title, so on
-   it a row is named by the agent, then the session title, then its label
-   and short id. The Python Claude Code shim reads it from the session transcript,
-   `<config>/projects/*/<CLAUDE_CODE_SESSION_ID>.jsonl` (`config` is
-   `CLAUDE_CONFIG_DIR`, else `~/.claude`): the latest `custom-title` line
-   (the Desktop app's title or a rename), else the latest `agent-name`, else
-   the latest `ai-title` (the CLI's generated title). The Python Codex shim reads
-   each thread's name from `session_index.jsonl` under `CODEX_HOME` (else
-   `~/.codex`). The adapter sends it with its next heartbeat when it
-   changed, so a rename reaches the board within about 20 seconds, without
-   restarting the session. The reader looks at the end of the transcript
-   first, then reads at most 1 MiB per heartbeat and nothing at all while
-   the file is unchanged; any read or parse error just sends no name.
-   A generated title (`ai-title`) is written from your first prompt, so when
-   the Python client sends it, it reaches the roster and the coordination
-   audit log.
+   harness title, so a session whose row shows a wrong title can correct it.
+   `name=""` clears the agent's own name and brings back the newest harness
+   title, which the daemon keeps meanwhile.
+2. **`harness`**: the title the harness shows for the session, when a client
+   sends it. The native client reads no harness title and sends none, so with
+   it a row is named by the agent, then the session title, then its label and
+   short id.
 3. **`title`**: a `memory_session_title` rename names the rows registered
    under that session (their `episode` is its session key) when neither a
    harness nor an agent has named them, and only rows of the retitling
@@ -8313,15 +8577,16 @@ passkey signs the Console in with the same rights. A passkey can now get a
 bank bearer: see the [security posture](security-posture.md). Revoking a
 key signs out every browser it signed in.
 
-**Install and update do it for you.** A daemon-host install with a token
+**The installer does it for you.** A daemon-host install with a token
 ends by running `pseudolife-mcp console --unless-signed-in` (after the
 passkey offer, so the link is for the HTTPS address when you set one up):
 when a browser is signed in already, from the passkey setup or an earlier
 install, it says so in one line and opens nothing. An unattended install
 names the command instead, and a client-only install names it in its
-summary. `pseudolife-mcp update` names the command when the daemon offers
-sign-in and no browser is signed in yet, and the update that moves the bank
-to schema v59 says, once, which principals are now treated as yours.
+summary. An update signs no browser in and does not name the command: run
+`pseudolife-mcp console` when you want one signed in. Which principals count
+as yours is under `not_owner_principals` in
+[Experimental agent coordination](#experimental-agent-coordination).
 
 `console` picks the browser before it asks for a code, and the link always
 goes to it as one argument. With `BROWSER` unset (or empty), macOS runs
@@ -8505,9 +8770,15 @@ Only then is the key active.
 
 Add more keys from Settings: an active key approves the new one, which waits
 24 hours before it can sign anything, and any older key can cancel it in
-that time. A key can revoke itself; only the host revokes an older key:
-`pseudolife-mcp maintainer revoke <prefix>`, or `reset`, which revokes every
-key and reopens enrolment. `pseudolife-mcp maintainer list` shows them all.
+that time. If the approving key is revoked before the new one is created, the
+approval counts for nothing and the new key is refused; a key it added earlier
+stays. A key can revoke itself; only the host revokes an older key:
+`pseudolife-mcp maintainer revoke <prefix>`, or `reset --yes`, which revokes every
+key and reopens enrolment. A revoked passkey cannot be enrolled in the same
+bank again, not even after `reset`: create a new one, on the same device if you
+like. (Restoring an older backup undoes a revocation, see
+[Maintainer passkeys across a restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
+`pseudolife-mcp maintainer list` shows them all.
 An Ed25519 key of small order, a degenerate key no authenticator generates
 that would verify a forged signature over any message, is refused at
 enrolment and at every signature (`cose_key` in the daemon log), so such a
@@ -8540,8 +8811,8 @@ maintainer revoke <prefix>`) and enrol a real passkey.
 - A one-time enrolment code burns after 5 wrong attempts; run
   `pseudolife-mcp maintainer enrol-code` again for a new one.
 - Moving the bank to another host changes the name, so every passkey stops
-  working: run `pseudolife-mcp maintainer reset` on the new host and enrol
-  again.
+  working: run `pseudolife-mcp maintainer reset --yes` on the new host and
+  enrol again.
 - The board proves who sent a message. It does not change what an agent's
   harness lets the model do: an agent that reserves purchases or destructive
   actions for its own chat still asks there.
@@ -8804,8 +9075,10 @@ It is on by default since 2026-09-28 (before that, opt-in with
 coordination adapter is up (on by default with a bearer token, off with
 `PSEUDOLIFE_AGENT_COORDINATION=0`, which stays the master off switch). It
 rings only when the daemon decides a message should wake the task: the task
-is parked with a declared need and the message plausibly clears it, or an
-unparked task receives capped urgent mail with turn state unknown (see the
+is parked with a declared need and the message plausibly clears it, an
+unparked task receives capped urgent mail with turn state unknown, or the
+message is a signed one from the maintainer, from the project's conductor or
+says that a lease was granted to the task (see the
 `wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
 Set these in the Pseudolife MCP server's environment, next to
 `PSEUDOLIFE_AGENT_COORDINATION`, to turn it off or to name the CLI:
@@ -9502,7 +9775,10 @@ acknowledge what it reads, or hold a lease, to stay registered.
 
 `memory_agents(action="list")`
 shows peers active within the last hour, or within the last three hours while
-they hold a lease, leased first; it reports the number of other matching peers
+they hold a lease, leased first, and a parked session for as long as its park
+stands if the board can ring it through T3 Code. `project=` leaves out the peers
+of other projects; capital and small letters make no difference. The list
+reports the number of other matching peers
 as `idle_omitted` and sets `truncated` when the page cut listed peers; a peer's
 public agent ID stays addressable while its row exists. Each listed peer
 carries `status_set_at`, `status_age` and `status_stale`. The time comes from
@@ -9773,7 +10049,7 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
-| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
+| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; without `urgent`, a signed maintainer message (`reason: maintainer_message`), mail from that conductor (`reason: conductor`) and the daemon's message that a lease was granted to the recipient (`reason: lease_grant`) ring it whatever its park says; for any other mail a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` when that urgent reopen or mail from the project's conductor rings a done park (not for a signed maintainer message or a granted lease) |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
@@ -9859,6 +10135,22 @@ served from one whose turn started. Against a daemon older than v49 nothing
 rings; pull delivery, tool-result hints and the prompt-hook digest are
 unchanged.
 
+#### What rings a session that is not parked
+
+Plain mail to it waits for its next turn. These ring it, if it has a live wake
+path:
+
+- `urgent` mail, within the caps, once its own last board action is older than
+  `active_seconds`; before that the mail is `hinted`. An unparked Codex thread
+  gets one capped bell instead, because its turn state is unknown;
+- a signed message from the maintainer;
+- mail from the project's conductor, `urgent` or not;
+- the daemon's message that a lease was granted to it.
+
+The last three have limits of their own (see the `wake` caps under
+[Experimental agent coordination](#experimental-agent-coordination)) and ring a
+parked session too, whatever its park says.
+
 #### Reopening a done park
 
 A `done` park means "I expect no follow-up", not "unreachable" (maintainer
@@ -9879,14 +10171,14 @@ Other plain mail and ordinary peer urgency do not reopen it, including
   grant names one agent id, not a principal, and no session can take it, so
   it is a credential the maintainer hands out, not a board convention; a
   ring it causes still grants nothing;
-- **the park's named clearer**: `park_clear_by` is the sender's agent id, or
-  a lease the sender just released (`reason: clearer`).
+- **the park's named clearer**, with `urgent`: `park_clear_by` is the sender's
+  agent id, or a lease the sender just released (`reason: clearer`).
 
 Authority comes from the bearer, the lease table and the recipient's own
 park, never from the message: text that says "the maintainer says" or a
 `clears` naming a lease counts for nothing. A reopen is a ring like any
-other: the receipt carries `reopened: true`, the recipient's next turn
-starts with the mail, and the Stop hook's park gate asks it to park again.
+other: the receipt carries `reopened: true` (a signed maintainer message rings
+without that field), the recipient's next turn starts with the mail, and the Stop hook's park gate asks it to park again.
 Waking grants nothing: the mail is still agent-origin, and approval still
 comes from the maintainer in the session itself.
 
@@ -10100,8 +10392,8 @@ Pseudolife settings, and a T3 release can change them.
   item), and `listener_expired` for any other, such as one whose shim
   predates schema v60. Mail to `project:<name>` or `all` skips a session
   with no live attachment, and `memory_agents` list drops it an hour after
-  its last activity (it is counted in `idle_omitted`), so address it by
-  agent id.
+  its last activity (it is counted in `idle_omitted`), unless it is parked
+  and the board can ring it through T3; address it by agent id.
 - **What the board knows** (schema v60). When a T3 Code session's shim
   attaches, it tells the daemon which T3 thread and environment it runs in,
   and the daemon records that route on the session's board row. It is
@@ -10125,7 +10417,10 @@ Pseudolife settings, and a T3 release can change them.
     receive.` with `t3_thread_send` if its T3 Code can reach it, and
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
-    if it is urgent. A session that is still attached keeps the receipts
+    if it is urgent. After a database restore every sender gets that for a
+    session whose route the board still holds, until that session has attached
+    again
+    ([recovery guide](coordination-recovery.md)). A session that is still attached keeps the receipts
     above, or, once it agreed to rings through T3, the receipts that
     section describes. A retried send (the same `request_id`) answers with
     its first receipt, without the ids once the recipient no longer holds
@@ -10192,8 +10487,14 @@ Pseudolife settings, and a T3 release can change them.
       by the current session, unless it is a `done` park, whose reopen
       right stays with the exact address; no lease, conductor grant or
       urgent allowance moves.
-    A row still inside its attachment keeps its mail and its sends until
-    its attachment lapses. A session that starts while the earlier one
+    A row still inside its attachment keeps its mail until its attachment
+    lapses, and a send to its own address still reaches it. A send to `all`
+    or a project skips it; the thread's newer session gets such a send only
+    if it is one of the attached, recently active sessions (for a project,
+    of that project) the send goes to. An address that
+    `coordination-recovery recover` revoked after a database restore is no
+    thread's earlier address until it is rebound: its mail stays on it
+    ([recovery guide](coordination-recovery.md)). A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
     the mail, at its next attach after the earlier attachment lapses. The
     earlier session takes the thread back the same way: when it attaches on
@@ -10257,7 +10558,8 @@ Pseudolife settings, and a T3 release can change them.
     session has ended, and a lease no such session handed over (one the
     prune pass settled after an expiry, say) wait for the session's next
     turn (`host_unattended`) or until its own shim attaches again; a later
-    ring's notice counts all of its unread mail.
+    ring's notice counts all of its unread mail. After a database restore a
+    session's rings wait for its own shim to attach once, whoever sent them.
   - **The notice** is fixed and carries only a count, sent on the command's
     standard input, never on its command line: `Pseudolife board: 1
     addressed message is waiting for this session. Read it with
@@ -10386,11 +10688,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
-wake spends tokens, and two sessions can keep waking each other, so wakes are
+still cannot grant approval. That is why wake is policy-gated: a peer's message
+rings a parked session when it plausibly clears the need the session declared
+(the sender is the one it named, the message is tagged `clears=<need>`, or the
+sender set `urgent`), and never for chatter. What else rings a session, parked
+or not, is listed under
+[What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
+Every wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
 `pseudolife-mcp doctor` reports the hook's state under `wake.claude_code`.
@@ -10465,7 +10769,8 @@ also capped (below, and by the daemon's `wake` caps under
   (it expired or was removed, read or not), since clearing it leaves no
   park: the ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered
-  `ring_at` or the adapter's `served_at`; mail to another session and
+  `ring_at`; for a ring that was queued because no listener was armed, it
+  means the adapter's `served_at`; mail to another session and
   other wake decisions do not invalidate the park. The hook then ends
   a blocked turn at once with "Before
   ending: update your board status with why you stopped and what you need
@@ -10501,9 +10806,14 @@ also capped (below, and by the daemon's `wake` caps under
   session-end and coordination-start hooks say why on stderr; the Stop gate
   and the subagent-board hook keep their stderr closed, so for them the
   refusal shows only as a `token` line with value `rejected` in the digest
-  directory's `ledger.log` (no path or token). This applies to the bash
-  hooks (Linux, macOS, Git Bash); the native-Windows PowerShell hooks
-  (`lifecycle.ps1`) check only the token file itself today.
+  directory's `ledger.log` (no path or token). The hooks also compare the
+  daemon address with the one a stored token file names
+  ([Token files stored for an address](#token-files-stored-for-an-address)):
+  when `pseudolife-bank-address` beside the file does not hold the address
+  letter for letter, they ask the native client (`pseudolife-mcp
+  token-address-check`), and without its yes they send nothing. This applies
+  to the bash hooks (Linux, macOS, Git Bash); the native-Windows PowerShell
+  hooks (`lifecycle.ps1`) make the same checks and say nothing on stderr.
 - **The woke marker.** After a wake fires, the hook posts once to the daemon
   that this address's turn is starting, `POST /api/hook/woke?agent=<id>` (in
   the background, 2 s, the same bearer and URL as the gate, so a daemon that
@@ -10912,7 +11222,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   Every resident entry costs daemon RAM (a correction briefly holds a
   second copy of the bank), and search latency grows with the bank, since
-  the BM25 pool is rebuilt over every entry per query.
+  each query counts words over every entry.
 - **No NLI scorer.** The `cross-encoder/nli-deberta-v3-xsmall`
   contradiction model (~278 MB) is not wired in: the daemon reads no
   `memory.nli.*` setting and no daemon path constructs a scorer. The four-path
@@ -11013,8 +11323,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the LLM, so the natural way to reflect is for Claude to call
   `memory_store` with a self-composed summary.
 - **Lesson search returns `memory.lessons.top_k` lessons** (default `5`)
-  when a `memory_lesson_search` call omits `top_k`, so a Console change
-  applies to the next search; an explicit positive `top_k` is used as given.
+  when a `memory_lesson_search` call omits `top_k`; an explicit positive
+  `top_k` is used as given. A Console change applies after a daemon restart.
 - **Auto-outcome inference on** (`memory.lessons.infer_outcomes = true`) —
   a session episode that closes with entries but zero `memory_outcome`
   calls gets up to `memory.lessons.infer_outcomes_max_signals` (default
@@ -11339,8 +11649,8 @@ Defaults:
 - `PSEUDOLIFE_MCP_TIER_MAP="claude-desktop:minimal,claude-code:core"` sets
   per-client defaults by principal (writer id).
 
-Any caller can step its tier up or down at runtime with
-`memory_toolset(action="expand"|"collapse"|"status")`. The daemon emits
+Any caller can step its tier up at runtime, and down again as far as its
+default, with `memory_toolset(action="expand"|"collapse"|"status")`. The daemon emits
 `tools/list_changed` so the client refreshes its list. Eager-loading
 clients (Claude Desktop) start at about 18 KB of manifest (10 tools) on
 `minimal`; clients that defer schemas client-side (Claude Code) barely
@@ -11512,7 +11822,14 @@ code. Not moved:
 - A lite-tier bank (`backup`, `restore`, `export`, `import`, `invite`,
   `maintainer`, `lease`, `board-audit`): the lite tier is retired, and the
   one next step is to move the bank to the Docker tier with
-  [Move a lite bank to Docker](#move-a-lite-bank-to-docker).
+  [Move a lite bank to Docker](#move-a-lite-bank-to-docker). On a computer
+  whose apps use a daemon at another address, a lite folder you did not name
+  is usually an old one, so `invite`, `maintainer`, `lease`, `board-audit` and
+  `telemetry report` name that address and send you to the daemon's host
+  first; move the folder only if it is the bank you still use and it was never
+  moved. If a daemon container runs on such a computer too, `invite`,
+  `maintainer` and `lease` run in it, and one line on stderr says which bank
+  that is. `maintainer setup` is for the daemon's own computer.
 - `pseudolife-mcp serve`: it does not run the memory daemon, which is the
   Docker tier's `pseudolife-daemon`; start that with `docker start
   pseudolife-mcp-postgres pseudolife-mcp-daemon`, or install the Docker tier
@@ -11686,6 +12003,8 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -11696,12 +12015,13 @@ icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 
 from a normal shell, not an elevated one (an elevated shell's new file is
 owned by Administrators and fails the owner-only check). On the daemon's
-own host you can instead delete the file and rerun the installer for that
-client (`ops/install.sh --client <client>`, or `ops\install.ps1 -Client
-<client>` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment:
-it writes a missing file owner-only, but refuses to rewrite an existing
-file that is not already owner-only. A client-only install never writes
-the file; it uses the one you supplied.
+own host you can instead delete the file and rerun the installer with every
+app you use in its list (`ops/install.sh --client <apps>`, or
+`ops\install.ps1 -Client "<apps>"` on Windows) and with
+`PSEUDOLIFE_MCP_TOKEN` set in its environment: it writes a missing file
+owner-only, but refuses to rewrite an existing file that is not already
+owner-only. A client-only install never rewrites a file that exists: it uses
+the one you supplied, or creates it with `--pairing-code` or `--read-token`.
 
 Pseudolife's own token-file writer (the installer, Codex setup, the Claude
 Desktop registration, unattended updates) replaces only an existing file
@@ -11721,6 +12041,23 @@ write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
 Pseudolife writes: token files and client configs.
+
+### Token files stored for an address
+
+A token file that Pseudolife stores for a bank lies in a folder of that
+bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
+`pseudolife-bank-address` beside it holds the address in one line. (No
+command writes such files yet.) Whatever sends the token compares that
+address with the one it is about to use: the shim, the commands and the
+plugin's hooks. If they differ, or the file is damaged, the token is not
+sent. The shim then exits at startup, and the message names both addresses
+and the command that pairs this machine with the one in use.
+
+Spelling makes no difference: capitals, a slash at the end, a port left out
+when it is 80 or 443, a long form of an IPv6 address and an international
+host name all count as the address they mean. `localhost`, `127.0.0.1` and
+`[::1]` are three addresses. A token file without `pseudolife-bank-address`
+beside it, such as one you made yourself, is used as it is.
 
 ## Claude Code plugin
 
@@ -11853,7 +12190,7 @@ through one chokepoint, evaluated in strict precedence order:
 | tier | source | scope | notes |
 |---|---|---|---|
 | 1 | `X-PL-Session` header | per session | the stdio shim sends this on every call: Claude Code's own session id under Claude Code (the id tier 3 registers), one id per shim process elsewhere, the thread id on each Codex call; any integrator can |
-| 2 | explicit `episode` argument | per call | pass an open episode id (or its unambiguous ≥8-char prefix) on `memory_store` / `memory_outcome` / `memory_fact_set`, and on the lifecycle tools `memory_episode_start` / `memory_episode_end` / `memory_session_title` — where a resolved handle wins outright (they never consult the header tiers); the daemon mints it and advertises it in the SessionStart briefing |
+| 2 | explicit `episode` argument | per call | pass an open episode id (or its unambiguous ≥8-char prefix) on a write (`memory_store` / `memory_outcome` / `memory_fact_set` / `memory_set_add` / `memory_world_set` / `memory_supersede` / `memory_consolidate`), and on the lifecycle tools `memory_episode_start` / `memory_episode_end` / `memory_session_title` — where a resolved handle wins outright (they never consult the header tiers); on `memory_search` / `memory_recall` / `memory_lesson_search` it names only the episode of the event they log; the daemon mints it and advertises it in the SessionStart briefing |
 | 3 | hook-registered active session | machine-scoped pointer | the SessionStart hook forwards Claude Code's own `session_id`; a SessionEnd hook closes it. A singleton — concurrent sessions race it, which is why the lifecycle tools take the per-call handle |
 | 4 | `mcp-session-id` header | per connection | **retired** — the header names the connection (concurrent sessions share it) and the MCP 2026-07-28 revision (SEP-2567, "Sessionless") removes it from the protocol. `PSEUDOLIFE_LEGACY_TRANSPORT_SESSION=1` restores it for one release as a rollback hatch |
 | 5 | none | — | writer id + idle-gap sessionization (the reaper) — the documented floor when nothing above resolved |
@@ -11896,8 +12233,8 @@ through the stdio shim) or pass explicit tier-2 `episode` handles on its
 writes. The installer's shim mode wires **Codex** through the shim by
 default (2026-07-19), and **Gemini CLI** the same way (2026-08-29); each
 first-class provider's registration also carries its own
-`PSEUDOLIFE_WRITER_ID` (`claude-code` / `codex` / `gemini`) so a shared
-bank attributes writes per agent (see
+`PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
+`gemini` / `antigravity`) so a shared bank attributes writes per agent (see
 [the providers guide](providers.md)). ChatGPT connectors and other
 direct-HTTP clients still hit the tier-3 leak.
 
@@ -11973,8 +12310,9 @@ nothing when it is there.
   directories) adds documents directories, for example a directory you
   mount into the container yourself.
 - `PSEUDOLIFE_DAEMON_DOCUMENT_ROOTS` (a path list, `:`-separated on Linux
-  and macOS, `;` on Windows) names more; the shipped Compose files set it
-  to `/documents` beside the mount.
+  and macOS, `;` on Windows) names more; the Compose files that the
+  installer and `update` use set it to `/documents` beside the mount.
+  `ops/docker-compose.stack.yml` has neither: add both yourself.
 - The daemon reads from the union of both. With neither set every ingest is
   refused as `no_document_roots`, and a configured directory that does not
   exist is skipped.
@@ -12114,7 +12452,9 @@ pair together and copy it off-disk.
 Options:
 
 - `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs.
+  its state archive together and always keeps the newest three pairs, so 0
+  leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500`.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -12377,6 +12717,14 @@ hour a daylight-saving change repeats) is refused with `a backup stamped
 <time> already exists in <directory>` and keeps nothing. Retry a second
 later, or give concurrent backups separate `--out` directories.
 
+**Rotation.** Each run removes this command's own files in the backup
+directory once they are older than `--keep-days` (default 7), and never the
+files it has just written. `--keep-days 0` therefore removes every earlier
+backup and keeps only the new one; to keep every backup, pass a large number
+such as `36500`. A negative number is refused before anything is written, also
+for a Docker bank. A run without a database rotates state archives only and
+leaves earlier dumps alone.
+
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
 directory keeps its mode.
@@ -12390,16 +12738,41 @@ the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
 document store live only in that volume (the cortex, and ingested
 documents since v57, are in Postgres).
 
+- **Rotation.** `-KeepDays` / `--keep-days` (default 7) removes older
+  backups, never the files the run has just written. `-KeepDays 0` removes
+  every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
+  it spares those less than a day old, except on macOS, where `find` rounds
+  up. To keep every backup, pass a large
+  number such as `36500`. `-KeepDays` takes a fraction of a day, such as
+  `0.5`. A negative number or an empty value is refused. `--no-rotate` /
+  `-NoRotate` removes nothing older in that run, in the folder or on the
+  mirror. A run that cannot make a state archive, for example because the
+  daemon is stopped, removes none, so the last one stays, in the folder and on
+  the mirror. If the disk has no room for a new one, that goes on, with a
+  warning on every run, until you free some space.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
-  carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
+  carries the dump, the state archive and the manifest.
+  `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
-  per kind, which is handy for cloud-synced folders.
+  per kind by name, which is handy for cloud-synced folders. The complete
+  copy a run has just made always stays: beside N dumps with a tag in their
+  name (such as a migration's `pg18cut`), which sort above a date, the mirror
+  holds one more than N until you move or delete such a dump.
+  The files are copied with `.part` at the end of their names, checked and
+  then renamed, the dump last, so the mirror must allow renaming. A run that
+  fails there (a full drive, a share that drops out) prints a warning with
+  the reason, removes no older backup and still exits 0, because the backup in
+  `data\backups\` is safe. With no room for one more backup, every run warns
+  until you free some space. The scripts clear their own `.part` files
+  after about a week. A mirror that is the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add
   `-StateArchive <pseudolife_state-*.tgz>` / `--state-archive` to also
   restore the state volume (opt-in, so a DB-only restore never clobbers
-  current state).
+  current state). A rehearsal and a real restore both read the state archive
+  to its end first and stop if it is damaged. The safety backup a real
+  restore takes removes no older backup, whatever its age.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
@@ -12504,6 +12877,31 @@ python -m venv "<venv>"
 python -m venv '<venv>'
 & '<venv>\Scripts\python.exe' -m pip install 'pseudolife-mcp[lite]==0.23.1'
 ```
+
+**Documents from `document_ingest`** are in the bank since release 0.20.0;
+before that they lay in files beside it, which the Rust daemon does not read. If
+no release from 0.20.0 to 0.23.x has opened this bank yet, let the 0.23.x
+release open it once before step 1. Close your coding clients and stop the lite
+daemon first, then start that release's own daemon by its path, on this bank:
+
+```bash
+env -u PSEUDOLIFE_MCP_DATABASE_URL PSEUDOLIFE_MCP_DATA_DIR="<lite-data-dir>" \
+  "<venv>/bin/pseudolife-mcp" serve
+```
+
+```powershell
+# in a PowerShell window of its own, which you close afterwards
+Remove-Item Env:PSEUDOLIFE_MCP_DATABASE_URL -ErrorAction SilentlyContinue
+$env:PSEUDOLIFE_MCP_DATA_DIR = '<lite-data-dir>'
+& '<venv>\Scripts\pseudolife-mcp.exe' serve
+```
+
+When `http://127.0.0.1:8765/health` answers with the 0.23.x `version`, open one
+client and check that `document_search` finds one of your documents, then go on
+with step 1.
+The start copies the documents into the bank, and the backup then carries them.
+Without it they stay behind, and `pseudolife-mcp update` later refuses the
+moved bank.
 
 An initialized lite bank is deliberately refused by the Docker installer. A
 backup alone does not clear that guard: preserve the stopped cluster before
@@ -12636,6 +13034,11 @@ board's audit log deliberately stay behind, and the manifest lists exactly
 which tables were excluded. Ingested `document_ingest` documents live in
 the bank's `reference_chunks` table (since schema v57), so the export
 carries them.
+
+After an import, new notes are numbered after every note that the imported
+lessons, facts, dated events and retired records name as a source, including
+notes that no longer exist, so a new note never takes a number that one of them
+still names.
 
 Both commands need `PSEUDOLIFE_MCP_DATABASE_URL` (for the Docker tier that
 is `postgresql://pseudolife:<POSTGRES_PASSWORD from
@@ -13599,7 +14002,7 @@ The milestones:
 | v37 | Retire-not-delete (2026-09-03). `store_decisions` (`id`, `store`, `entity_norm`, `attribute_norm`, `action`, `decided_by`, `reason`, `record` JSONB, `decided_at`) — the FK-free audit of lesson/world forgets and restores. A `memory_forget(scope="lesson"\|"world")` now retires the slot's rows (`status='retired'`, rows kept; `memory.compaction` treats them like any non-live record) instead of deleting them, and the audit row carries the verbatim record so `lesson_restore` / `world_restore` (`memory_graph_review(action="restore_slot")`; the `POST /api/lessons/restore` and `POST /api/world/restore` routes are retired, see above) still work after compaction has purged the retired row. Also (no DDL): merge and junk rejects write text-keyed tombstones to `dismissed_pairs` (canonical pair / `junk:<canonical>` self-pair) so a verdict outlives the CASCADE-deleted proposal row. No column changes; the table starts empty on an existing bank, so the migration is a no-op there. Since 2026-10-01 (no DDL) the table also holds lesson lineage rows (`action='lineage'`, `decided_by='lesson_synthesis'`: the entries a synthesised lesson was derived from) and the `retire` rows of lessons retired because a forget removed their last lineage entry (`decided_by='source_cascade'`, `reason='source_forgotten'`). Additive/idempotent |
 | v38 | Durable dream acknowledgement. `entries.dream_state` records `pending`, `acknowledged`, or `legacy-covered`; pre-existing rows retain `NULL` for one-time classification against the legacy cursor and configured source eligibility. New writes default to `pending`, regardless of their timestamps. Exact-entry commit tokens use a bank-local secret in `meta`; logical export excludes that secret. The numeric cursor remains display metadata. This preserves the previous migration boundary; it does not repair historical skipped entries. Additive/idempotent |
 | v39 | `memory_trace_invalidations` preserves source-supersession events by normalized slot and source entry ID, without entry or fact foreign keys. Explicit correction records entry retirement and existing trace invalidations together. Events survive source deletion, cortex snapshots and compaction; confirmation still clears the served warning. Table creation and older logical imports reconstruct only surviving superseded source/trace pairs. **Upgrade effect:** the first v39 start materialises one event per surviving superseded-source trace pair — 2077 pairs on the reference bank on 2026-09-11, measured with `ops/measure_reverify_population.py`. That reproduces the warnings the bank already served, but from then on they no longer drain when the source is evicted or deleted; each clears only when its slot is confirmed again (`memory_fact_set` at the slot with the same or a new value, or accepting a contender). To clear a population deliberately, re-assert those slots. `re_verify` stays a passive flag and is still excluded from `correct_with`. Additive/idempotent |
-| v40 | Agent coordination (2026-09-11). Adds `coordination_agents` for bearer-owned instances, hashed credentials, explicit scope, activity and adapter attachment generations, and `coordination_messages` for one-recipient mail, per-recipient ordering, sender request-key deduplication, expiry and acknowledgment. Agent rows have no episode FK; episode cleanup cannot remove mail. No embeddings or changes to memory tables. Both tables are operational data excluded from portable knowledge exports. Additive/idempotent; existing banks start with empty coordination tables and the feature remains disabled until configured. |
+| v40 | Agent coordination (2026-09-11). Adds `coordination_agents` for bearer-owned instances, hashed credentials, explicit scope, activity and adapter attachment generations, and `coordination_messages` for one-recipient mail, per-recipient ordering, sender request-key deduplication, expiry and acknowledgment. Agent rows have no episode FK; episode cleanup cannot remove mail. No embeddings or changes to memory tables. Both tables are operational data excluded from portable knowledge exports. Additive/idempotent; existing banks start with empty coordination tables and the feature was then off until configured (it is on by default today). |
 | v41 | Audited continuum entry reinstatement (2026-09-22). Adds `entry_reinstatement_decisions`, an operation-keyed, FK-free append-only audit that survives later entry deletion. A single Postgres transaction binds the reviewed retirement preimage to the decision and clears only the entry's retirement fields; retries use the operation UUID. The first version refuses entries with trace invalidations and leaves all cortex state unchanged. Additive/idempotent; existing banks start with an empty decision table. |
 | v42 | Board audit log (2026-09-24). Adds `coordination_events`, an append-only, FK-free, sha256-hash-chained record of every agent-board mutation (register, update with the replaced values, attach, detach, send with its body, first read, ack, attempt, expire, prune, bank identity, restore recover/rebind), written in the mutation's own transaction and pruned only by its own `coordination.audit_retention_days` window (default 90, `0` keeps it forever), which logs its cuts. Adds `coordination_messages.first_read_at`. Operational data, excluded from portable exports like the other coordination tables; read and verified with `pseudolife-mcp board-audit`. The log is cut at most once a day, on UTC day boundaries, and only while the board is in use. Additive/idempotent; existing banks start with an empty log, and history before the upgrade is not reconstructed: a message still unacknowledged at the upgrade has no `send` event, and its first read afterwards is logged as its first read. |
 | v43 | Durable client-session record (2026-09-25). Adds `client_sessions`, one FK-free row per session key the daemon registered (the SessionStart hook, or `POST /api/episode/start` from the CLI episode hooks or a direct call; the stdio shim registers none, so shim-only sessions get no row): `registered_via` (`hook` \| `api`, the first registration's), the bearer's `principal`, `started_at` (first registration, never moves) and `start_times` (every registration, so a resumed client's new shim still pairs with it), `ended_at` + `end_reason` (the most recent close: `end` for SessionEnd or an episode-end call, `idle` for the reaper; cleared when the session registers again or a store or handle reopens it), the startup memory-policy `policy_variant` the hook assigned, and `episode_ids`, every root episode the session was given. A root that ends holding no entry is still pruned; the row is not, so the searches and outcomes of a session that stored nothing keep a session to count against, and an online `memory_policy.ab_arms` test keeps each session's arm. Written best-effort (a failed write never fails a session start); Postgres only; operational data, excluded from portable exports. Additive/idempotent; existing banks start with an empty table, and sessions before the upgrade are not reconstructed. [Episodes — session record](episodes.md#session-record) |
@@ -13616,7 +14019,7 @@ The milestones:
 | v54 | Maintainer messages and Board roles from the Console, proven by a passkey (2026-10-04). Three new tables: `maintainer_passkeys` (each WebAuthn credential the maintainer enrolled: its id, COSE public key, algorithm, sign count, label, who enrolled it, `pending`/`active`/`revoked` state, the end of its quarantine, its times, and `flagged_at` when its sign count went backwards), `maintainer_bootstrap` (the SHA-256 of each one-time host code that admits the first passkey, its expiry, which credential redeemed it, and `failed_attempts`, the wrong-code guesses that burn it at five) and `maintainer_nonces` (spent challenge nonces, kept 7 days past their payload's expiry so a clock step back cannot reopen one). `coordination_messages` gains `origin` (`agent`, or `maintainer` for a message the daemon verified from a passkey signature), `maintainer_proof` (the signed payload, authenticatorData, clientDataJSON, signature and passkey label, so a stored message can be re-verified) and `repudiated_at`. The challenge MAC key is the meta row `maintainer_secret_v1`. All three tables and the meta key stay out of logical exports (credentials of this deployment); a physical backup carries them. Additive/idempotent: `CREATE TABLE IF NOT EXISTS`, and the message columns are added only when missing. |
 | v55 | Board session names (2026-10-05). `coordination_agents` gains `name` (what the board shows for the row), `name_source` (who set it: `agent` — `memory_agents(action="update", name=...)` — over `harness` — the shim, from the title Claude Code or Codex already shows for the session — over `title` — a `memory_session_title` rename of the row's session; `''` means unnamed), `name_set_at` and `harness_name` (the newest harness title, kept while an agent name outranks it), plus a partial index on `episode` for the retitle path. An unnamed row reads as its label and the first 8 characters of its id. Additive/idempotent: the columns are added only when missing. |
 | v56 | Review-queue judge votes (2026-10-17). `edge_proposals` gains `judge2_verdict`, `judge2_confidence`, `judge2_model`, `judged2_at`, `judge2_relation`, `judge2_served_model` and `judge2_policy`: the link judge's second opinion beside its first (`link_judge_two_vote`, shadow by default). `entity_proposals` gains `judge2_served_model`, `judge2_policy`, `judge3_verdict`, `judge3_confidence`, `judge3_model`, `judged3_at`, `judge3_served_model` and `judge3_policy`: the merge judge's third opinion on a row whose first two disagree (`judge_tiebreak_mode`, shadow by default), and for each later vote the model its endpoint reported serving and that endpoint's judging-policy fingerprint. Both proposal tables gain `judge_served_model`: the model the first opinion's endpoint reported serving (`judge_model` is the configured name; the served name lived only in the judging memo, which every refresh prunes to pending rows). `merge_decisions` gains `votes` (JSONB): room for the judge votes a merge or junk proposal carried when it was decided, kept on the FK-free audit row because an accepted merge CASCADE-deletes the proposal with its votes; nothing writes it yet. All nullable; NULL = not asked (or, for a served model, not reported; for `votes`, no snapshot), the pre-v56 behaviour. Additive/idempotent (`ADD COLUMN IF NOT EXISTS`). |
-| v57 | Documents and CMS counters in the bank (2026-10-23). Ingested documents (`document_ingest` / `document_search`) move from the chromadb store under `<data_dir>/chromadb` into the `reference_chunks` table: chunk id (unchanged md5 of source, chunk index and text head), `source`, `chunk_index`, `text`, `embedding vector(1024)`, `metadata` (the chromadb metadata dict verbatim), `ingested_at` and `created_at`. Search is exact (`ORDER BY embedding <=> q, id COLLATE "C"`, no approximate index), so equal inputs serve equal results in one order. A start on a bank without the `reference_chroma_import` meta marker copies an existing chromadb store in once, committing page by page and writing the marker last, idempotently (`ON CONFLICT DO NOTHING`), reading a temporary copy so the store on disk stays byte-identical; vectors of another dimension are embedded again. Backups and transfers carry the documents inside the bank; an old backup whose documents are only in its state archive imports them at the first start after restore. File mode has no document store (a deprecation: file mode retires with the Rust cutover, decision D1). The same bump adds `cms_counters`, one row (`id = 1`) for the CMS counters that `memory_state/weights.pt` holds: `interaction_count`, `logical_turn_count`, `tier_queries`, `tier_hits` and `surprise_history` (per band, JSONB), `consolidation_events` (JSONB), `preset_name` and `updated_at`; storage mode writes it on every save instead of the file, and a start on a bank without the row imports an existing `weights.pt` (or its `.bak`) and renames it `*.imported`; a file newer than an existing row is imported only when it counts at least as many interactions. It is bank-local (not exported), like the file was. Additive/idempotent. |
+| v57 | Documents and CMS counters in the bank (2026-10-23). Ingested documents (`document_ingest` / `document_search`) move from the chromadb store under `<data_dir>/chromadb` into the `reference_chunks` table: chunk id (unchanged md5 of source, chunk index and text head), `source`, `chunk_index`, `text`, `embedding vector(1024)`, `metadata` (the chromadb metadata dict verbatim), `ingested_at` and `created_at`. Search is exact (`ORDER BY embedding <=> q, id COLLATE "C"`, no approximate index), so equal inputs serve equal results in one order. A start on a bank without the `reference_chroma_import` meta marker copies an existing chromadb store in once, committing page by page and writing the marker last, idempotently (`ON CONFLICT DO NOTHING`), reading a temporary copy so the store on disk stays byte-identical; vectors of another dimension are embedded again. Backups and transfers carry the documents inside the bank; an old backup whose documents are only in its state archive must go through release-mode `pseudolife-mcp update`, which imports them with the archived 0.23.1 image, before a Rust daemon opens the bank: the Rust daemon does not read that store. File mode has no document store (a deprecation: file mode retires with the Rust cutover, decision D1). The same bump adds `cms_counters`, one row (`id = 1`) for the CMS counters that `memory_state/weights.pt` holds: `interaction_count`, `logical_turn_count`, `tier_queries`, `tier_hits` and `surprise_history` (per band, JSONB), `consolidation_events` (JSONB), `preset_name` and `updated_at`; storage mode writes it on every save instead of the file, and a start on a bank without the row imports an existing `weights.pt` (or its `.bak`) and renames it `*.imported`; a file newer than an existing row is imported only when it counts at least as many interactions. It is bank-local (not exported), like the file was. Additive/idempotent. |
 | v58 | When each principal last connected, and the tokens the daemon refused (2026-10-30). Two new tables: `principal_activity` (one row per principal name, stored or environment — `PSEUDOLIFE_MCP_TOKENS` entries and `default` for `PSEUDOLIFE_MCP_TOKEN` — with `last_seen_at`, its last accepted request) and `rejected_bearers` (a refused bearer's first 8 hex SHA-256 characters as `hash_prefix`, never the token, with its `rejections` count and `first_seen_at` / `last_seen_at`; at most 1000 rows, none older than 90 days). The daemon keeps both in memory and writes them at most once a minute. `pseudolife-mcp invite --list` shows them (a last-seen column for every principal and a refused-tokens section; JSON `last_seen_at` and `rejected`), and `pseudolife-mcp doctor` prints the client's own `token_sha256_prefix` to match against. Serving telemetry of this daemon: both tables stay out of logical exports. Additive/idempotent: `CREATE TABLE IF NOT EXISTS`. |
 | v59 | Whose principals are the bank owner's, and the tables for Console sign-in (2026-11-02). `principals.owned` (`BOOLEAN NOT NULL DEFAULT TRUE`): every stored principal is the owner's unless `pseudolife-mcp invite --someone-else` made it someone else's; the migration marks every existing row the owner's, so an existing install needs no step. With the new config key `coordination.not_owner_principals` for environment principals, it decides whose mail the Console's Board shows: a token of the owner's sees the board metadata (never bodies) of all the owner's sessions, and any other token its own. `invite --list` gains an owner column. Two new tables, `console_sessions` (a signed-in browser: the SHA-256 of its token, the principal it acts as, what issued it and how, created, last used, expiry and revocation times) and `console_signin_codes` (a one-time sign-in code's SHA-256, the principal, issuer and origin it was issued for, its expiry and use), which `pseudolife-mcp console` and the Console's sign-in use (see [Signing in to the Console](#signing-in-to-the-console)); both are credentials and stay out of logical exports. `maintainer_passkeys.signs_in_as`: the principal a passkey will sign in to the Console as, filled once from the key's own `enrol` or `add` event in the board's audit log, and empty where retention pruned that event; a Console enrolment records it, and the passkey sign-in signs in as it (see [Signing in to the Console](#signing-in-to-the-console)). Additive/idempotent: guarded `ADD COLUMN` and `CREATE TABLE IF NOT EXISTS`. |
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
@@ -13701,7 +14104,11 @@ credentials and requires deliberate rebinds.
    will use; coordination is on by default, so a configuration without the key
    is refused. Retain the `allowed_principals` list needed for later mailbox
    ownership checks (without the key, only `default` is allowed).
-3. Restore the database using the normal backup procedure. Set
+3. Restore the database using the normal backup procedure, and keep the daemon
+   stopped: every restore command starts it at the end unless you add
+   `--leave-stopped` (`pseudolife-mcp restore`), `--no-start`
+   (`ops/restore.sh`) or `-NoStart` (`ops/restore.ps1`). A state archive that
+   you restore with it brings its own `config.yaml`: repeat step 2 then. Set
    `PSEUDOLIFE_MCP_DATABASE_URL` in the operator's environment to the restored
    database. Recovery uses this environment variable only: it does not start
    PostgreSQL, launch a daemon, load a model or apply schema migrations.
@@ -13716,7 +14123,8 @@ credentials and requires deliberate rebinds.
    an enabled configuration or a missing confirmation. The stopped-daemon flag
    is an operator assertion; it does not inspect or stop running processes.
 5. Rebind only the addresses you intend to resume. Each address must retain its
-   original principal, which must appear in `coordination.allowed_principals`:
+   original principal, which must appear in `coordination.allowed_principals`
+   or be a principal invited with board access:
 
    ```bash
    pseudolife-mcp coordination-recovery rebind --config <config.yaml> --confirm-daemon-stopped --agent <agent-id, or a unique prefix of 8 or more characters> --principal <principal> --bank-url http://127.0.0.1:8765 --state <new-private-state.json>
@@ -13732,8 +14140,25 @@ credentials and requires deliberate rebinds.
    file access. It prints no credentials and never overwrites old adapter state.
 6. After the intended addresses are rebound, enable coordination in the daemon
    configuration and restart the daemon. Point each adapter at its new explicit
-   state file. Wake remains off until separately requested at adapter launch;
-   restoring a backup never grants live delivery by itself.
+   state file. Restoring a backup never grants live delivery by itself:
+   - The optional push (`wake_enabled`) remains off until separately requested
+     at adapter launch.
+   - A T3 Code notice the backup still held waits: the board has no other
+     session start a turn for an address, and names its thread to nobody,
+     until that address's own adapter has attached again. From then on T3
+     Code notices work as before the backup, with no separate request. Launch
+     the adapter with `PSEUDOLIFE_AGENT_WAKE_HOOK=0` to keep them off.
+
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
 
 ## A move is not a restore
 
@@ -13792,7 +14217,7 @@ revoked after the backup is active again, and one enrolled after it is gone.
 Before step 6, with `PSEUDOLIFE_MCP_DATABASE_URL` still pointing at the
 restored database, run `pseudolife-mcp maintainer list` and
 `pseudolife-mcp maintainer revoke <prefix>` any key you revoked since the
-backup. If you cannot tell, `pseudolife-mcp maintainer reset` revokes every
+backup. If you cannot tell, `pseudolife-mcp maintainer reset --yes` revokes every
 key, rotates the secret and reopens enrolment; after step 6, enrol again with
 `pseudolife-mcp maintainer setup`.
 
@@ -13894,6 +14319,7 @@ run.
 | Claude Code | stdio shim / HTTP | SessionStart hook or plugin | UserPromptSubmit hook | `~/.claude/CLAUDE.md` |
 | Claude Desktop | stdio shim (entry written to `claude_desktop_config.json`) | — | — | — (server `instructions` only) |
 | OpenAI Codex | stdio shim / HTTP | SessionStart hook (trust required\*) | UserPromptSubmit hook | `~/.codex/AGENTS.md` |
+| Google Antigravity | stdio shim (entry written to `~/.gemini/config/mcp_config.json`) | — | — | — (server `instructions` only) |
 | Gemini CLI | stdio shim / HTTP | — | — | `~/.gemini/GEMINI.md` |
 | Other MCP agent | stdio / HTTP (pasted config) | — | — | `AGENTS.md` (your path) |
 
@@ -13922,13 +14348,12 @@ they do not enforce semantic compliance with every memory instruction:
    automatic.
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
-   file. For hook-less providers this supplies the full policy, without a
-   live briefing, so the installer recommends the append — but never writes a
-   standing file without consent: an interactive prompt, or an explicit
-   `--instructions append` / `--agents-file`. Codex's automatic-memory
-   approval also covers this fallback if hook verification fails. Unattended
-   Codex setup requires explicit `--codex-hook-trust yes` for that combined
-   approval; `--instructions skip` always prevents a standing-file edit.
+   file. For Gemini CLI and generic agents this supplies the full policy,
+   without a live briefing, so the installer appends it, and does not always
+   ask first. Codex's automatic-memory approval also covers this fallback if
+   hook verification fails. Unattended Codex setup requires explicit
+   `--codex-hook-trust yes` for that combined approval;
+   `--instructions skip` always prevents a standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -14026,8 +14451,8 @@ Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer
 offers to remove them once the plugin is installed and enabled for all
 projects (`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` does
-it unattended), and `ops/install-hook.* --remove-legacy` does the same by
-hand. Only the exact entries the installers wrote are removed, after a
+it unattended), and `ops/install-hook.sh --remove-legacy`
+(Windows: `ops\install-hook.ps1 -RemoveLegacy`) does the same by hand. Only the exact entries the installers wrote are removed, after a
 backup; an edited copy of one is listed for review and kept.
 
 With the coordination adapter enabled, the plugin's coordination
@@ -14043,10 +14468,10 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 ## Claude Desktop
 
-`--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
-does the merge as `pseudolife-mcp installer claude-desktop`, which the
-installers run. It also runs by hand with `--command <absolute shim path>`
+`claude-desktop` in the installer's `--client` list writes the stdio-shim
+entry into `claude_desktop_config.json` — Desktop has no `mcp add`. The
+native client does the merge as `pseudolife-mcp installer claude-desktop`,
+which the installers run. It also runs by hand with `--command <absolute shim path>`
 (`--dry-run` prints the resolved path and entry). What Desktop does
 differently, and what the entry carries because of it:
 
@@ -14159,12 +14584,13 @@ trust checks.
 For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
-with that flag. Add `--client` only to add Codex, naming every client you
-use.
+with that flag. For a bank on this computer, add `--client` only to add Codex,
+naming every app you use. For a bank on another computer, name `codex` alone,
+[with its own token file](remote-bank.md#with-the-installer-client-only-path).
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
-the three lifecycle scripts and writes manual definitions to the Codex home
+the hook scripts for the three lifecycle events and writes manual definitions to the Codex home
 (`~/.codex/hooks.json` by default). Known old manual definitions are handled
 to avoid duplicate PseudoLife events; unrelated hooks are preserved. An
 incomplete or unrecognized plugin bundle requires review rather than
@@ -14420,9 +14846,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer with
-`--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
-then retry the Codex task.
+fails, setup says so and suggests a rerun, which does not add them. Run
+`pseudolife-mcp installer codex-runtime-defaults` instead, and retry the Codex
+task.
 
 | Setting | Installer flag |
 |---|---|
@@ -14442,10 +14868,18 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
+These commands set up a new installation with Codex alone. On an existing one,
+rerun the installer as you installed it and add the flags that follow
+`--client codex` here:
+
+- **Bank on this computer:** name every app you use in `--client`, because the
+  list replaces the saved one. `--instructions append` then applies to each
+  listed app that has a standing file.
+- **Bank on another computer (client-only install):** name `codex` alone, [with
+  its own token file](remote-bank.md#with-the-installer-client-only-path).
+
 ```bash
-# Full unattended setup with automatic memory approved (on an existing
-# installation, rerun the installer as you installed it, adding
-# --codex-hook-trust yes):
+# Full unattended setup with automatic memory approved:
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
 # Standing instructions only:
 ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
@@ -14577,7 +15011,12 @@ upgrade the client or configure that entry manually before using the shim.
      registration (`~/.claude.json`, or under `CLAUDE_CONFIG_DIR`), else
      from the Codex one (`config.toml` under `CODEX_HOME`, default
      `~/.codex`). `credential_source` names which, and a daemon that
-     requires a token with none found reports `BearerMissing`.
+     requires a token with none found reports `BearerMissing`. A
+     registration's token is for the address in that registration. If the
+     shell names another one in `PSEUDOLIFE_MCP_DAEMON_URL`, the token is
+     not used, and `saved_login` says whose it is and names both
+     addresses. A Codex registration without an address is for
+     `http://127.0.0.1:8765`, where Codex connects then.
    - **Board.** Its `board` line says whether the agent board is on for
      that environment's token, or the daemon's reason it is off.
    - **Coordination.** Its `coordination` snapshot separates daemon
@@ -14772,19 +15211,20 @@ approval on first use. Verified live 2026-08-31: tools discovered, search
 and fact writes round-tripped, writes attributed as writer `antigravity`.
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
-(every provider): it makes the shim wait for the compose container instead
-of spawning a host fallback that can shadow the real bank after a reboot.
+(every provider): it makes the shim wait for the compose container, and
+keeps it from starting a daemon of its own even where
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one.
 
-Gemini CLI has no hook system that can inject session context, so the
-standing file supplies the policy: the installer offers to append the block
-to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
-it also reads `AGENTS.md` where that has been configured as the context
-file name).
+The installer sets up no hooks for Gemini CLI, so the standing file supplies
+the policy: the installer appends the block to `~/.gemini/GEMINI.md`
+(Gemini's default context file on a stock install; it also reads `AGENTS.md`
+where that has been configured as the context file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two `mcpServers` shapes, plus the usual config
-homes per tool:
+With `generic` in its `--client` list, the installer prints two `mcpServers`
+shapes, plus the usual config homes per tool. For a bank on this computer, name
+your other apps in that list too, because it replaces the saved one.
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the
@@ -14819,11 +15259,10 @@ the token itself. A local install that wires only `--client generic` writes
 no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
-hook layer to wire, so pair the config with a standing `AGENTS.md` block
-(the installer offers a consent-gated append to a path you choose, or
-`--agents-file <path>` non-interactively). Writes arrive as the neutral
-`mcp-client` writer unless you set `PSEUDOLIFE_WRITER_ID` in the server's
-`env`.
+hook layer to wire, so the installer appends the standing block to
+`~/AGENTS.md`, or to the file you name (`--agents-file <path>`). Writes
+arrive as the neutral `mcp-client` writer unless you set
+`PSEUDOLIFE_WRITER_ID` in the server's `env`.
 
 ## The AGENTS.md standard
 
@@ -14843,9 +15282,9 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
-shared bank can tell which agent wrote what, and toolset tiers can be keyed
-per client. HTTP registrations cannot carry env; there the daemon-side
+`gemini` / `antigravity`), which the shim forwards as the `X-PL-Writer`
+header — so a shared bank can tell which agent wrote what, and toolset tiers
+can be keyed per client. HTTP registrations cannot carry env; there the daemon-side
 default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
 neutral `mcp-client` for multi-provider and generic installs). Details:
 [session identity](configuration.md#session-identity) and
@@ -15614,9 +16053,10 @@ Not every claim deserves to become canonical. Three mechanisms decide:
   ([dreaming](dreaming.md#consolidation-quarantine--the-two-man-rule-opt-in)).
 - **Authority, distinct from provenance.** `origin` (user/action/agent/assistant)
   says *who* wrote a claim; a separate write-time `authority` label
-  (`directive`/`observation`/`quoted`) says *how* it was said — a quoted
-  third-party remark is demoted to a contender by the two-man rule rather
-  than landing as a standing fact, even from a `user`-origin write. Paired
+  (`directive`/`observation`/`quoted`) says *how* it was said — with
+  the opt-in quarantine on, a dream claim from a quoted third-party remark
+  parks as a contender rather than landing as a standing fact, even from a
+  `user`-origin note. Paired
   with a `distortion_tolerance` class
   (`constraint`/`procedural`/`belief`/`preference`/`episodic`), a
   `constraint`-labelled rule survives consolidation verbatim rather than
@@ -15633,14 +16073,16 @@ in a contender, not in `current`, when trust is low.
 
 Entity dedup is where an automatic graph quietly eats itself: fold
 `band.py` into `band` once and every fact attached to either becomes
-ambiguous. Merges here are **proposals**, not actions. They queue in the
+ambiguous. Merges here are **proposals**, not actions, with one exception:
+the deep dream merges two spellings of the same name by itself, unless you
+turn that off (`memory.deep_dream.auto_apply_safe`). Proposals queue in the
 **review queue** (the Console's Review view, or
 `memory_graph_review`), carry their evidence, and are subject to
 **merge vetoes** — name-shape rules that block a bad **fold direction** at
 filing time. Accepting or rejecting one writes an audit-stamped row in
 `merge_decisions`, marked `decided_by=agent` over MCP or `human` via the
 Console. A background judge may attach a *verdict* to a pending proposal;
-the verdict is a lead, never a decision
+by default the verdict is a lead, not a decision
 ([dreaming — deep dream](dreaming.md#deep-dream--full-corpus-graph-consolidation)).
 
 ### Staleness as a serving decision
@@ -15940,8 +16382,8 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Provenance tiers** (`user` > `action` > `agent` > `assistant` origin on every write) | A planted `agent`-origin claim cannot silently supersede a user-stated value. `assistant` is the floor tier — a fact the assistant itself stated in a turn, reachable only from a dream whose extraction prompt asks for a `speaker` label — and it cannot supersede a value of **any** other origin: it parks as a contender, and that rule is not gated on `protect_provenance`. The rule covers **scalar and set-valued slots** alike — an assistant claim cannot convert a scalar slot to a set, cannot join a member set any other tier built (it parks), and cannot retract a member it did not put there (the retraction is dropped). Keys on *who asserted*, not on what the text says | On |
 | **Contender parking** | A conflicting value is parked *against* the **slot** rather than taking `current`: `memory_fact_get` shows both, `memory_search` flags the slot `contested`, and `memory_fact_resolve` settles it. Poison must win an explicit decision, not a similarity contest | On |
 | **Consolidation quarantine** (the two-man rule, `memory.dream.quarantine_low_trust`) | The dream's privilege-escalation step: an untrusted agent-tier claim parks as a **contender** instead of taking `current`, promotable only by an explicit human resolve or an independent second witness | **Off** — opt-in |
-| **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges are **proposals** carrying their evidence; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (review required by default; `auto` is opt-in) |
-| **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
+| **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
+| **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
 | **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
@@ -16058,8 +16500,13 @@ problem than the limitation it hides.
    member, `memory_fact_set` to replace a value (history kept; check that the
    answer's `action` is `superseded`), or
    `memory_forget(scope="fact", ...)` to delete the slot with its history.
-   Dream edges extracted before schema v51 carry no evidence rows and are
-   not retired by the cascade.
+   Dream edges with no recorded source are not retired by the cascade:
+   those extracted before schema v51, those whose note did not hold both
+   names as the dream wrote them, those whose notes were all removed at the
+   capacity limit, and those a merge of two entities joined from such an
+   edge and one with a source (a `moved` row in `merge_decisions` then
+   names its notes). Retract what is poisoned with
+   `memory_graph_unrelate`.
 5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's
@@ -16136,7 +16583,8 @@ that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
 registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it. Memory keeps
+restart the session.` means the daemon or the link to it
+(`pseudolife-mcp doctor` checks that). Memory keeps
 working either way; fix that side, then start a new session.
 
 ### When the daemon is unreachable
@@ -16322,7 +16770,11 @@ Plain HTTP is acceptable only inside a private network you trust.
   never `0.0.0.0` blindly. Put the publish in the gitignored
   `ops/docker-compose.override.yml`, which `ops/update.ps1` and
   `ops/update.sh` add to every compose call; it sits beside the loopback
-  publish, so local clients keep working:
+  publish, so local clients keep working. If the installer made that file (its
+  first line begins with `# pseudolife-mcp install:`), it also rewrites or
+  removes it: delete that line, and the file is yours. Put the
+  `pseudolife-daemon` part below under the `services:` it has, and take
+  its `pseudolife-extractor` part out yourself if you ever want the sidecar back:
 
   ```yaml
   services:
@@ -16505,7 +16957,9 @@ clients on one machine.
 
 ## Admitting the new principals to the board
 
-The board admits only principals listed under
+A machine that you added with `invite` and `pair` needs nothing here, unless you
+invited it with `--no-board`. A principal from the daemon's environment
+(`PSEUDOLIFE_MCP_TOKENS`) is admitted to the board only when it is listed under
 `coordination.allowed_principals` in the daemon's `config.yaml`
 (`CoordinationConfig` in `rust/daemon/src/config.rs`). In the Docker
 install that file is `/data/config.yaml` inside the daemon container. Keep
@@ -16517,7 +16971,11 @@ coordination:
 ```
 
 The file is read at boot, so restart the daemon container
-(`docker restart pseudolife-mcp-daemon`). The key and its defaults are in
+(`docker restart pseudolife-mcp-daemon`; while an extractor, fallback or judge
+key is set, [the command that recreates
+it](dreaming.md#upgrading-the-extractor--bigger-local-models), under *Via
+env*, because a container that is only started again keeps the key it was created
+with). The key and its defaults are in
 [Configuration — turning the board on](configuration.md#turning-the-board-on).
 
 ## Setting up a client machine

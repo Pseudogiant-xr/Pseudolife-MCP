@@ -2,6 +2,8 @@
 //! and `codex-hooks`: the real binary in a throwaway home, talking to a fake
 //! `codex app-server` (this test binary, started through `CODEX_CLI_PATH`).
 //! Never the real home, never a real Codex configuration.
+mod auth_fixture;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -265,6 +267,89 @@ fn credentials_refuse_a_bad_installer_token_and_write_nothing() {
     let usage = home.run(&["codex-credentials", "--installer-token-stdin"], None);
     assert_eq!(usage.status.code(), Some(2));
     assert!(usage.stdout.is_empty());
+}
+
+/// The installers pipe a token file's content and name the file. The step
+/// asks the daemon only when the address beside that file is the daemon's.
+#[test]
+fn credentials_compare_the_address_beside_the_piped_tokens_file() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (asked, bearers) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let bearer = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .find(|line| line.to_ascii_lowercase().starts_with("authorization:"));
+            let _ = asked.send(bearer.unwrap_or_default());
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+        }
+    });
+    // The file as the client finds it: changed since the installer read it,
+    // the piped token is not known to belong to the address beside it.
+    let (same, changed) = ("fixture-token-abc", "fixture-token-new");
+    let gone = "";
+    for (beside, content, sent) in [
+        (None, same, true),
+        (None, "\u{feff}fixture-token-abc\r\n", true),
+        (None, gone, false),
+        (Some(url.clone()), gone, false),
+        (Some(url.clone()), same, true),
+        (Some(url.clone()), changed, false),
+        (None, changed, false),
+        (Some("https://bank.example.com:443".to_owned()), same, false),
+    ] {
+        let home = Home::new();
+        home.seed(json!({}));
+        let folder = home.0.join("stored");
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("codex.token");
+        fs::write(&file, content).unwrap();
+        auth_fixture::protect(&file).unwrap();
+        if let Some(beside) = &beside {
+            let name = pseudolife_stdio::bank_store::ADDRESS_FILE;
+            fs::write(folder.join(name), format!("{beside}\n")).unwrap();
+        }
+        let output = home.run(
+            &[
+                "codex-credentials",
+                "--installer-token-stdin",
+                "--installer-token-from",
+                file.to_str().unwrap(),
+                "--installer-daemon-url",
+                &url,
+            ],
+            Some(b"fixture-token-abc\n"),
+        );
+        let body = report(&output);
+        let seen: Vec<String> = bearers.try_iter().collect();
+        if sent {
+            assert_eq!(output.status.code(), Some(0), "{body}");
+            assert!(
+                seen.iter().any(|line| line.ends_with("fixture-token-abc")),
+                "{seen:?}"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{body}");
+            assert_eq!(seen, Vec::<String>::new());
+            let recovery = body["recovery"].as_str().unwrap();
+            if content == changed || content == gone {
+                assert!(recovery.contains("changed while it was read"), "{recovery}");
+            } else {
+                assert!(
+                    recovery.contains("https://bank.example.com:443")
+                        && recovery.contains(&format!("pseudolife-mcp connect {url} ")),
+                    "{recovery}"
+                );
+            }
+            assert!(!home.codex().join("pseudolife").exists());
+        }
+    }
 }
 
 /// Seed the fake with a registration whose literal token setup moves into a

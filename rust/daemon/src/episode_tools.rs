@@ -38,7 +38,7 @@ fn text_arg(a: &Map<String, Value>, key: &str) -> Option<String> {
 }
 
 /// The `episode` handle: `episode or None` ("" from clients means none).
-fn handle_arg(a: &Map<String, Value>) -> Option<String> {
+pub(crate) fn handle_arg(a: &Map<String, Value>) -> Option<String> {
     text_arg(a, "episode").filter(|h| !h.is_empty())
 }
 
@@ -47,6 +47,14 @@ fn caller(call: &ToolCall<'_>) -> Caller {
         header_session: call.ident.header_session.clone(),
         transport_session: call.ident.transport_session.clone(),
     }
+}
+
+/// A write's answer with the handle's `episode_warning`, when it has one.
+pub(crate) fn warned(mut out: Value, warning: Option<&str>) -> Value {
+    if let (Some(warning), Value::Object(map)) = (warning, &mut out) {
+        map.insert("episode_warning".into(), json!(warning));
+    }
+    out
 }
 
 /// `_episode_to_dict`.
@@ -74,9 +82,11 @@ where
 
 fn mcp_memory_episode_start<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
     Box::pin(async move {
-        let ready = app.service.ensure_init().await.map_err(internal)?;
         let title = text_arg(call.args, "title").unwrap_or_default();
         let hint = text_arg(call.args, "hint");
+        let texts = [("title", &*title), ("hint", hint.as_deref().unwrap_or(""))];
+        crate::storable::text(&texts)?;
+        let ready = app.service.ensure_init().await.map_err(internal)?;
         let (handle, caller) = (handle_arg(call.args), caller(&call));
         let r2 = ready.clone();
         detached(&ready, async move {
@@ -88,7 +98,7 @@ fn mcp_memory_episode_start<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
 
 /// `service.episode_start`: a sub-episode nested under the handle root's
 /// open subtree leaf (or the root itself), else under the caller's session,
-/// whose root opens lazily as a store opens it; then the sweep. An unknown
+/// whose root opens lazily as a store opens it; then the save. An unknown
 /// handle degrades to the no-handle path with `episode_warning`.
 async fn episode_start(
     ready: &Arc<Ready>,
@@ -196,6 +206,7 @@ fn mcp_memory_session_title<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
         if title.is_empty() {
             return Ok(json!({"ok": false, "reason": "empty title"}));
         }
+        crate::storable::text(&[("title", &title)])?;
         let ready = app.service.ensure_init().await.map_err(internal)?;
         let (handle, caller) = (handle_arg(call.args), caller(&call));
         // `_request_principal`: the bearer's principal, None when it names
@@ -491,6 +502,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: Some("k".into()),
             parent_id: None,
+            saved: Default::default(),
         }
     }
 

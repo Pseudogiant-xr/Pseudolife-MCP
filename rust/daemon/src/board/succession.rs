@@ -9,6 +9,9 @@
 //! row stops being superseded at its own next attach (spec 2026-12-09 board
 //! wake, §4.2).
 //!
+//! A row whose credential was revoked and not reissued takes no part (see
+//! [`BOUND`]), except that what it acknowledged stays settled ([`adopt`]).
+//!
 //! What follows the thread, and nothing else (no lease, grant, done-park
 //! reopen right or urgent allowance):
 //! - a send to a superseded row whose attachment has lapsed is refused with
@@ -39,6 +42,13 @@ pub const MOVE_EVENT: &str = "mail_moved";
 /// match and [`earlier_mail`] reports what it does; were it `false`, all of
 /// it would move and nothing would be reported.
 pub const STAYS: &str = "origin='maintainer'";
+/// The one condition, on a `coordination_agents` row, for being a thread's
+/// earlier address. `coordination-recovery recover` clears every credential
+/// of a restored bank and leaves the route columns; until the operator
+/// rebinds an address, a restore must not hand its old mail to a live
+/// session. Read by every query here that looks for superseded rows, and by
+/// [`host::displace`], which marks no row this does not match.
+pub const BOUND: &str = "credential_hash IS NOT NULL";
 
 /// What [`adopt`] did: how many messages moved, and from which lapsed
 /// earlier rows.
@@ -48,7 +58,9 @@ pub struct Adopted {
     pub from: Vec<String>,
 }
 
-/// The row was taken over on its T3 thread and still names that thread.
+/// The row was taken over on its T3 thread and still names that thread. It
+/// says nothing about [`BOUND`]: a send reaches only rows with a credential
+/// before it asks this, and a receipt must hide the ids of either kind.
 pub fn superseded(row: &AgentRow) -> bool {
     row.host_kind.as_deref() == Some(host::T3)
         && row.host_refused.as_deref() == Some(host::SUPERSEDED)
@@ -70,10 +82,11 @@ pub async fn holder(c: &impl GenericClient, row: &AgentRow) -> Result<Option<Age
         return Ok(None);
     }
     Ok(c.query_opt(
-        "SELECT * FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
+        &format!(
+            "SELECT * FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
              AND host_kind='t3' AND host_refused IS NULL AND host_env=$3 \
-             AND host_thread_id=$4 AND credential_hash IS NOT NULL \
-             ORDER BY agent_id LIMIT 1",
+             AND host_thread_id=$4 AND {BOUND} ORDER BY agent_id LIMIT 1"
+        ),
         &[
             &row.agent_id,
             &row.principal,
@@ -92,9 +105,11 @@ pub async fn predecessors(c: &impl GenericClient, holder: &AgentRow) -> Result<V
         return Ok(Vec::new());
     }
     Ok(c.query(
-        "SELECT agent_id FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
+        &format!(
+            "SELECT agent_id FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
              AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5 \
-             ORDER BY agent_id",
+             AND {BOUND} ORDER BY agent_id"
+        ),
         &[
             &holder.agent_id,
             &holder.principal,
@@ -118,8 +133,11 @@ pub async fn succeeds(c: &impl GenericClient, sender: &AgentRow, named: &str) ->
         return Ok(false);
     }
     Ok(c.query_opt(
-        "SELECT 1 FROM coordination_agents WHERE agent_id=$1 AND principal=$2 \
-         AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5",
+        &format!(
+            "SELECT 1 FROM coordination_agents WHERE agent_id=$1 AND principal=$2 \
+             AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5 \
+             AND {BOUND}"
+        ),
         &[
             &named,
             &sender.principal,
@@ -190,7 +208,11 @@ fn refusal_detail(old: &str, named: Option<&str>, held: bool) -> String {
 /// maintainer's), the daemon's own notices (they concern that row's own
 /// leases), and a copy of a request the thread already settled (another
 /// copy of the same sender and request id is on `holder`, or was
-/// acknowledged on any of the thread's rows), which is not moved again. (A
+/// acknowledged on any of the thread's rows), which is not moved again. A
+/// row that is not [`BOUND`] supplies no mail, but what it acknowledged is
+/// settled all the same. Known limit: not where it was the thread's holder,
+/// because [`host::displace`] clears its route fields and nothing ties it to
+/// the thread any more, so a copy it settled can move once. (A
 /// row that takes its thread back still reads its own unread copy, as it
 /// did before: nothing moves there.) `holder`'s queue limit is kept; what does not fit moves at a
 /// later call. The send event is left as written, so the sender's history
@@ -213,10 +235,13 @@ pub async fn adopt(
     }
     let thread: Vec<(String, bool)> = c
         .query(
-            "SELECT agent_id,(attachment_id IS NULL OR coalesce(lease_until,0)<=$6) \
-             FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
-             AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5 \
-             ORDER BY agent_id",
+            &format!(
+                "SELECT agent_id,({BOUND} \
+                 AND (attachment_id IS NULL OR coalesce(lease_until,0)<=$6)) \
+                 FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
+                 AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5 \
+                 ORDER BY agent_id"
+            ),
             &[
                 &holder.agent_id,
                 &holder.principal,
@@ -232,7 +257,7 @@ pub async fn adopt(
         .collect();
     let from: Vec<String> = thread
         .iter()
-        .filter(|(_, lapsed)| *lapsed)
+        .filter(|(_, supplies)| *supplies)
         .map(|(id, _)| id.clone())
         .collect();
     if from.is_empty() {
@@ -262,9 +287,11 @@ pub async fn adopt(
     // read the mail again under lock.
     let locked: Vec<String> = c
         .query(
-            "SELECT agent_id FROM coordination_agents WHERE agent_id=ANY($1) \
-             AND host_refused=$2 AND (attachment_id IS NULL OR coalesce(lease_until,0)<=$3) \
-             ORDER BY agent_id FOR UPDATE",
+            &format!(
+                "SELECT agent_id FROM coordination_agents WHERE agent_id=ANY($1) \
+                 AND host_refused=$2 AND (attachment_id IS NULL OR coalesce(lease_until,0)<=$3) \
+                 AND {BOUND} ORDER BY agent_id FOR UPDATE"
+            ),
             &[&from, &host::SUPERSEDED, &now],
         )
         .await?

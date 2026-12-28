@@ -486,7 +486,7 @@ def write(rel: str, text: str | bytes):
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text.replace("{HOME}", str(arm.home)), encoding="utf-8")
+            path.write_text(_fill(text, arm), encoding="utf-8")
     return step
 
 
@@ -995,6 +995,7 @@ def cases() -> list[Case]:
              routes=reg_routes))
     codex_toml = ('[mcp_servers.pseudolife-memory]\ncommand = "pseudolife-mcp"\n'
                   '[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = "fixture-token"\n'
+                  'PSEUDOLIFE_MCP_DAEMON_URL = "{URL}"\n'
                   'PSEUDOLIFE_WRITER_ID = "codex"\n')
     add(case("codex-registration-token", ["--host", "codex"], steps=[
         write(".claude.json", claude_registration({"PSEUDOLIFE_WRITER_ID": "claude-code"})),
@@ -1038,8 +1039,11 @@ def cases() -> list[Case]:
 
     # Codex's wake path: the shim's doorbell.
     def codex(env_block: str, extra: str = "") -> str:
+        """Codex's entry; a token in it has its address beside it."""
         return ('[mcp_servers.pseudolife-memory]\ncommand = "pseudolife-mcp"\n' + extra
-                + '[mcp_servers.pseudolife-memory.env]\n' + env_block)
+                + '[mcp_servers.pseudolife-memory.env]\n' + env_block.replace(
+                    'PSEUDOLIFE_MCP_TOKEN = "fixture-token"\n',
+                    'PSEUDOLIFE_MCP_TOKEN = "fixture-token"\nPSEUDOLIFE_MCP_DAEMON_URL = "{URL}"\n'))
     cli = "PSEUDOLIFE_CODEX_BIN = '{HOME}/bin/codex.exe'\n"
     for name, config in [
         ("doorbell-on", codex('PSEUDOLIFE_WRITER_ID = "codex"\nPSEUDOLIFE_MCP_TOKEN = "fixture-token"\n' + cli)),

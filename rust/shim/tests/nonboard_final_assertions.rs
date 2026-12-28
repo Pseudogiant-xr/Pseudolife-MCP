@@ -1,7 +1,7 @@
 mod auth_fixture;
 mod common;
 mod native_binary_fixture;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::{
     credentials::CredentialProvider,
     lifecycle::{self, ClientUpdates, Runtime},
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::mpsc,
@@ -187,34 +187,48 @@ fn test_two_sessions_starting_together_spawn_one_run() {
     );
 }
 
+/// Answers `GET /health` until the child has exited (`cancelled`), and is
+/// `Ok` once it answered one. The client drops its first health check after
+/// 250 ms and asks again, so on a slow runner a connection can end before its
+/// request was read; that one must not cost the child the next (#2583).
 fn runtime_update_health(socket: TcpListener, cancelled: mpsc::Receiver<()>) -> io::Result<()> {
     socket.set_nonblocking(true)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let (mut stream, _) = loop {
-        match socket.accept() {
-            Ok(connection) => break connection,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                match cancelled.recv_timeout(Duration::from_millis(5)) {
-                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Interrupted,
-                            "child exited before GET /health",
-                        ));
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                }
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "child never issued GET /health",
-                    ));
-                }
-            }
-            Err(error) => return Err(error),
+    // Only against a hang: the child gives up on its own after 5 s without an
+    // answer, but may take seconds to start on a loaded runner.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut result = Err(io::Error::new(
+        io::ErrorKind::Interrupted,
+        "child exited before GET /health",
+    ));
+    loop {
+        // A connection the client reset before it was accepted can surface
+        // here as an error of `accept` (Windows): it counts as an unread one.
+        match socket
+            .accept()
+            .and_then(|(stream, _)| answer_health(stream))
+        {
+            Ok(()) => result = Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) if result.is_err() => result = Err(error),
+            Err(_) => {}
         }
-    };
+        match cancelled.recv_timeout(Duration::from_millis(5)) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() >= deadline {
+            return result.map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("no complete GET /health in 30 s; last: {error}"),
+                )
+            });
+        }
+    }
+}
+
+fn answer_health(mut stream: TcpStream) -> io::Result<()> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut bytes = vec![];
     let mut chunk = [0; 4096];
@@ -247,6 +261,29 @@ fn runtime_update_health(socket: TcpListener, cancelled: mpsc::Receiver<()>) -> 
 }
 
 #[test]
+fn runtime_update_fixture_answers_after_a_connection_without_a_request() {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    let (cancel, cancelled) = mpsc::channel();
+    let worker = std::thread::spawn(move || runtime_update_health(socket, cancelled));
+    // A health check the client gave up before its request was read.
+    drop(TcpStream::connect(address).unwrap());
+    // Its next one, and one more: the client may drop an answered one too.
+    for _ in 0..2 {
+        let mut reply = Vec::new();
+        let answered = TcpStream::connect(address).and_then(|mut connection| {
+            connection.set_read_timeout(Some(Duration::from_secs(5)))?;
+            connection.write_all(b"GET /health HTTP/1.1\r\nHost: fixture\r\n\r\n")?;
+            connection.read_to_end(&mut reply)
+        });
+        assert!(answered.is_ok(), "the next health check: {answered:?}");
+        assert!(reply.starts_with(b"HTTP/1.1 200 OK"));
+    }
+    cancel.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+}
+
+#[test]
 fn runtime_update_fixture_cancels_when_child_exits_before_health() {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = socket.local_addr().unwrap();
@@ -261,7 +298,7 @@ fn runtime_update_fixture_cancels_when_child_exits_before_health() {
     let result = completion.recv_timeout(Duration::from_secs(1));
     if result.is_err() {
         // Release the old blocking implementation before reporting the RED.
-        let mut connection = std::net::TcpStream::connect(address).unwrap();
+        let mut connection = TcpStream::connect(address).unwrap();
         connection
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -312,6 +349,7 @@ fn built_binary_launches_updater_only_after_first_flushed_frame() {
                 home.path("runtimes").to_str().unwrap(),
             ),
             ("PSEUDOLIFE_DOCKER", docker.to_str().unwrap()),
+            PATIENT_PROBE,
         ],
     );
     let attempt = shim
@@ -333,9 +371,10 @@ fn built_binary_launches_updater_only_after_first_flushed_frame() {
         assert!(!attempt.exists(), "updater attempted before health request");
         std::thread::sleep(Duration::from_millis(5));
     }
-    // The local startup probe times out at 250 ms; hold it for a bounded
-    // interval below that deadline, checking the persistent markers throughout.
-    assert_updater_absent(&sentinel, &attempt, Duration::from_millis(100));
+    // Hold the answer for longer than the 250 ms the client would wait by
+    // default, as a slow runner does, checking the persistent markers
+    // throughout. `PATIENT_PROBE` keeps the check alive.
+    assert_updater_absent(&sentinel, &attempt, Duration::from_millis(400));
     health_gate.release();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !fixture
@@ -417,6 +456,7 @@ fn cancelled_session_without_a_first_frame_never_attempts_an_update() {
                 home.path("runtimes").to_str().unwrap(),
             ),
             ("PSEUDOLIFE_DOCKER", docker.to_str().unwrap()),
+            PATIENT_PROBE,
         ],
     );
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -437,6 +477,10 @@ fn cancelled_session_without_a_first_frame_never_attempts_an_update() {
         .state_dir()
         .join(".pseudolife-mcp/update-clients.99.0.0.attempt");
     assert!(shim.finish().is_empty());
+    assert!(
+        shim.stderr().contains("99.0.0"),
+        "the client never learned of the newer version, so it had no update to attempt"
+    );
     assert!(!attempt.exists());
     assert!(
         !shim

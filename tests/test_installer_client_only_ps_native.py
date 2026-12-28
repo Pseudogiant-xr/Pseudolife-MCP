@@ -960,6 +960,7 @@ Write-Output "URL=$codexCredentialUrl"
     assert proc.returncode == 0, _output(proc)
     helper = captured.read_text(encoding="utf-8")
     assert "--installer-token-stdin" in helper
+    assert f"--installer-token-from {token} " in helper
     assert f"--installer-daemon-url {REMOTE}" in helper
     assert f"STDIN={FIXTURE_TOKEN}" in helper
     assert "fixture-local-token" not in helper

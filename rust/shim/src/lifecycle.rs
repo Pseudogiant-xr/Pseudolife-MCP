@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-pub const PACKAGE_VERSION: &str = "0.32.0";
+pub const PACKAGE_VERSION: &str = "0.33.0";
 pub const SPAWN_WAIT: Duration = Duration::from_secs(25);
 pub const SPAWN_WAIT_ALIVE: Duration = Duration::from_secs(180);
 pub const EXTERNAL_WAIT: Duration = Duration::from_secs(5);
@@ -1035,6 +1035,14 @@ pub struct Runtime {
 impl Runtime {
     pub async fn from_environment() -> Result<Self, StartupError> {
         let url = daemon_url::from_environment().map_err(StartupError::fatal)?;
+        // Such a token file serves no call, whatever the daemon answers, so
+        // this comes before the first request and before a daemon is started.
+        if let Some(refusal) = CredentialProvider::from_environment(&url)
+            .ok()
+            .and_then(|provider| provider.address_refusal())
+        {
+            return Err(StartupError::fatal(format!("[shim] {refusal}")));
+        }
         let no_spawn = spawn_disabled(std::env::var("PSEUDOLIFE_MCP_NO_SPAWN").ok().as_deref());
         let mut no_spawn_reason = None;
         let launch = if no_spawn || !daemon_url::is_loopback(&url) {
@@ -1122,7 +1130,7 @@ impl Runtime {
             }
             notice_inert(health);
         }
-        let provider = CredentialProvider::from_environment()
+        let provider = CredentialProvider::from_environment(&url)
             .map_err(|error| StartupError::fatal(error.to_string()))?;
         if let Some(health) = &health {
             require_credential_for_auth(&url, health, &provider)?;

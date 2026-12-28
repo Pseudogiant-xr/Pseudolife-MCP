@@ -8,27 +8,8 @@ pub(super) fn input(text: &str) -> Result<Value, ()> {
 }
 
 pub(super) fn quoted(text: &str) -> String {
-    use std::fmt::Write;
-    let mut output = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => output.push_str("\\\""),
-            '\\' => output.push_str("\\\\"),
-            '\u{8}' => output.push_str("\\b"),
-            '\u{c}' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            ' '..='~' => output.push(c),
-            _ => {
-                let mut units = [0; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(output, "\\u{unit:04x}");
-                }
-            }
-        }
-    }
-    output.push('"');
+    let mut output = String::new();
+    crate::pytext::json_str(&mut output, text, true);
     output
 }
 

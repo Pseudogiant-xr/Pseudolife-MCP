@@ -8,6 +8,7 @@ use std::{
 };
 
 const LIMIT: usize = 4 * 1024 * 1024;
+const LOCK_NAME: &str = ".pseudolife-setup.lock";
 mod removal;
 
 /// Stable private advisory lock shared by native setup transactions. Refuse a
@@ -22,27 +23,56 @@ impl TransactionLock {
         let parent = config
             .parent()
             .ok_or_else(|| file_error(config, "parent"))?;
-        let path = parent.join(".pseudolife-setup.lock");
-        crate::credentials::reject_ancestor_redirects(&path)
-            .map_err(|_| file_error(&path, "path"))?;
-        fs::create_dir_all(parent).map_err(|_| file_error(&path, "parent"))?;
+        let path = parent.join(LOCK_NAME);
+        let opened = Self::open_in(parent, &path)?;
+        Self::lock(&path, opened, client)
+    }
+
+    /// The lock of `folder`, waiting up to `patience` for another holder:
+    /// for a short write that has nobody to ask.
+    pub(crate) fn wait_for(
+        folder: &Path,
+        patience: std::time::Duration,
+    ) -> Result<Self, SetupError> {
+        let path = folder.join(LOCK_NAME);
+        let opened = Self::open_in(folder, &path)?;
+        let deadline = std::time::Instant::now() + patience;
+        loop {
+            match opened.file.try_lock() {
+                Ok(()) => return Self::verified(&path, opened),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(SetupError::detail(format!(
+                        "Another Pseudolife command is changing {folder:?}; retry after it finishes."
+                    )));
+                }
+                Err(fs::TryLockError::Error(_)) => return Err(file_error(&path, "open")),
+            }
+        }
+    }
+
+    fn open_in(parent: &Path, path: &Path) -> Result<state::PrivateFile, SetupError> {
+        crate::credentials::reject_ancestor_redirects(path)
+            .map_err(|_| file_error(path, "path"))?;
+        fs::create_dir_all(parent).map_err(|_| file_error(path, "parent"))?;
         // Windows create() hardens the ACL after opening. Publish an already
         // private file so a racing installer never sees the inherited ACL.
         // POSIX create_new with mode 0600 is private and exclusive at creation.
         #[cfg(windows)]
-        let created = create_private_lock(&path);
+        let created = create_private_lock(path);
         #[cfg(unix)]
-        let created = state::create(&path);
-        let opened = created
-            .or_else(|_| open_published_lock(&path))
-            .map_err(|cause| file_error(&path, cause))?;
-        Self::lock(&path, opened, client)
+        let created = state::create(path);
+        created
+            .or_else(|_| open_published_lock(path))
+            .map_err(|cause| file_error(path, cause))
     }
 
     /// Discovery must not create a lock or a client directory. Reopen the
     /// publisher's lock and verify that it is still the same file.
     pub(crate) fn existing_antigravity(config: &Path) -> Result<Self, SetupError> {
-        let path = config.with_file_name(".pseudolife-setup.lock");
+        let path = config.with_file_name(LOCK_NAME);
         let opened = open_published_lock(&path).map_err(|_| {
             SetupError("Cannot verify Antigravity setup ownership. Let setup finish, then rerun the installer.")
         })?;
@@ -55,6 +85,10 @@ impl TransactionLock {
                 "Another {client} setup is in progress; retry after it finishes."
             ))
         })?;
+        Self::verified(path, opened)
+    }
+
+    fn verified(path: &Path, opened: state::PrivateFile) -> Result<Self, SetupError> {
         if state::open(path)
             .map_err(|cause| file_error(path, cause))?
             .identity
@@ -255,8 +289,87 @@ pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupErr
         .map_err(|error| file_error(path, publish_error(error)))
 }
 
+/// The longest wait for a program that keeps a file open. Not measured: the
+/// client holds a token file open for one read, and the installers' own
+/// writers wait as long (`cli::entries::json::retry_sharing`).
+pub(crate) const IN_USE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Publish a whole private file or none, for a caller that holds its
+/// folder's lock. Without `replace` a file already there is refused and left
+/// as it is. While Windows reports either name in use (a client reading the
+/// token, a scanner) the last step is tried again for a while.
+pub(crate) fn publish_waiting(path: &Path, bytes: &[u8], replace: bool) -> Result<(), SetupError> {
+    let staged = StagedPrivate::new(path, bytes)?;
+    if replace {
+        waiting(|| fs::rename(&staged.path, path))
+    } else {
+        move_waiting(&staged.path, path)
+    }
+    .map_err(|error| file_error(path, publish_error(error)))?;
+    sync_parent(path)
+}
+
+/// [`move_exclusive`], tried again while Windows reports a name in use.
+pub(crate) fn move_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
+    waiting(|| removal::restore_exclusive(from, to))
+}
+
+fn waiting(step: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let deadline = std::time::Instant::now() + IN_USE_PATIENCE;
+    retry_in_use(
+        step,
+        in_use,
+        || std::time::Instant::now() >= deadline,
+        pause_in_use,
+    )
+}
+
+/// The pause between two tries of a file in use.
+pub(crate) fn pause_in_use() {
+    // A test closes the file here, once a try has met it open.
+    #[cfg(test)]
+    crate::bank_store::tests::meanwhile();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+}
+
+/// Whether Windows refused a rename because a program holds the file:
+/// `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+fn in_use(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Call `step` again after `pause` while it fails as `held` says and
+/// `expired` is false. The clock and the pause are parameters so the policy
+/// is tested without real time.
+fn retry_in_use<T>(
+    mut step: impl FnMut() -> std::io::Result<T>,
+    held: impl Fn(&std::io::Error) -> bool,
+    mut expired: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+) -> std::io::Result<T> {
+    loop {
+        match step() {
+            Err(error) if held(&error) && !expired() => pause(),
+            result => return result,
+        }
+    }
+}
+
 pub(crate) fn move_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     removal::restore_exclusive(from, to)
+}
+
+/// The filesystem or kernel lacks the operation (not a refusal of this file).
+/// By number, because Rust sorts macOS's `ENOTSUP` under no kind of its own.
+pub(crate) fn unsupported(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        return [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code);
+    }
+    false
 }
 
 pub(crate) fn sync_parent(path: &Path) -> Result<(), SetupError> {
@@ -546,6 +659,32 @@ mod lock_retry_tests {
         );
         assert_eq!(result.ok(), Some(7));
         assert_eq!((opens.get(), pauses.get()), (4, 3));
+    }
+
+    #[test]
+    fn a_rename_is_tried_again_only_while_the_file_is_in_use() {
+        let error = |code| Err::<(), _>(std::io::Error::from_raw_os_error(code));
+        let held = |error: &std::io::Error| error.raw_os_error() == Some(32);
+        let (steps, pauses) = (Cell::new(0), Cell::new(0));
+        let step = |answers: &'static [i32]| {
+            steps.set(0);
+            pauses.set(0);
+            let steps = &steps;
+            move || {
+                let answer = answers.get(steps.get()).copied();
+                steps.set(steps.get() + 1);
+                answer.map_or(Ok(()), error)
+            }
+        };
+        let pause = || pauses.set(pauses.get() + 1);
+        assert!(retry_in_use(step(&[32, 32]), held, || false, pause).is_ok());
+        assert_eq!((steps.get(), pauses.get()), (3, 2));
+        let other = retry_in_use(step(&[32, 2, 32]), held, || false, pause).unwrap_err();
+        assert_eq!(other.raw_os_error(), Some(2));
+        assert_eq!((steps.get(), pauses.get()), (2, 1));
+        let late = retry_in_use(step(&[32, 32, 32]), held, || steps.get() > 1, pause).unwrap_err();
+        assert_eq!(late.raw_os_error(), Some(32));
+        assert_eq!((steps.get(), pauses.get()), (2, 1));
     }
 
     #[test]

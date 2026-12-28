@@ -3,7 +3,7 @@
 This increment serves `GET /api/search`; it does not close HTTP-READS or
 RETRIEVAL as a whole. The following omissions are explicit cutover work,
 not empty successful responses. Unwired HTTP handlers retain 501 after the
-existing gates. The route inventory is `harness/goldens/routes.json`.
+existing gates. The route inventory is `src/routes/routes.json`.
 
 Reference hits are served since B7's second Rust PR, as Python serves them
 (see "Document store (B7)" below); no schema change is included.
