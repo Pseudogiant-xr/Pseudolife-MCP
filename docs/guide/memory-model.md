@@ -5,6 +5,28 @@ contenders, the cited world cortex, procedural lessons, the reference bank
 for background documents, and the temporal / multi-writer stamp. Part of
 the [user guide](../../README.md#documentation).
 
+## The stores at a glance
+
+Pseudolife layers several stores that complement each other:
+
+- the **associative store**: a flat embedding store ranked by cosine
+  similarity fused with a BM25 lexical pool (on by default), with
+  conflict-aware admission and explicit replacement of a source note
+  ([retrieval](retrieval.md));
+- the **cortex**: slot-keyed canonical facts, one *current* value per
+  `entity.attribute` or a member set for set-valued slots, with provenance
+  tiers and parked contenders instead of silent overwrites;
+- a typed **knowledge graph** over those facts, with a closed relation
+  vocabulary and inference on read
+  ([retrieval and the graph](retrieval.md#knowledge-graph-ontology-lite));
+- the **world cortex**: durable, cited facts about external reality, whose
+  trust decays with age;
+- **procedural lessons** learned from the agent's own work;
+- a **reference bank** for documents, stored in the bank since schema v57.
+
+All of it lives in PostgreSQL behind one daemon
+([what an install consists of](install-and-move.md#what-an-install-consists-of)).
+
 ## Canonical facts — the cortex (schema v8)
 
 Alongside the associative store (a flat similarity-ranked pool since

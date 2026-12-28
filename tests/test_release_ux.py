@@ -28,10 +28,11 @@ from rust.daemon.harness.gen_schema_sql import load_schema_plan
 #
 # The deep material moved out of the README into docs/guide/ (2026-07-16
 # restructure — the README doubles as the PyPI description and had grown to
-# ~1450 lines). The guards moved WITH their content: the capabilities-table
-# schema claim stayed in the README, the DSN row now lives in
+# ~1450 lines). The guards moved WITH their content: the DSN row now lives in
 # docs/guide/configuration.md, and the no-test-count rule sweeps every
-# guide page.
+# guide page. On 2026-12-28 the README was cut to a front door again: the
+# capabilities table went to docs/guide/tools.md and the commands for each
+# agent to docs/guide/providers.md, and their guards followed them.
 
 _README = Path(__file__).resolve().parents[1] / "README.md"
 _DOCS_GUIDE = _README.parent / "docs" / "guide"
@@ -45,17 +46,20 @@ def _guide_pages() -> list[Path]:
 
 
 def test_readme_schema_version_matches_code() -> None:
-    """The schema version in README went stale three times (v11→13→19/20 vs
-    21) when hand-edited. Every explicit 'current schema' claim must match
-    ``SCHEMA_META_VERSION`` — the capabilities table in the README, and the
-    DSN row that moved to docs/guide/configuration.md."""
+    """The schema version in the docs went stale three times (v11→13→19/20
+    vs 21) when hand-edited. Every explicit 'current schema' claim must match
+    ``SCHEMA_META_VERSION`` — the capabilities table, which moved from the
+    README to docs/guide/tools.md, and the DSN row in
+    docs/guide/configuration.md."""
     schema_version = load_schema_plan()["schema_version"]
 
-    text = _README.read_text(encoding="utf-8")
-    claims = re.findall(r"\| Schema version \| v(\d+)", text)
-    assert claims, "README capabilities table must state the schema version"
+    row = r"\| Schema version \| v(\d+)"
+    claims = re.findall(row, (_DOCS_GUIDE / "tools.md").read_text(encoding="utf-8"))
+    assert claims, "the capabilities table in docs/guide/tools.md must state the schema version"
+    # A copy of the row that returns to the README is pinned as well.
+    claims += re.findall(row, _README.read_text(encoding="utf-8"))
     assert all(int(c) == schema_version for c in claims), (
-        f"README says schema v{claims}, code says v{schema_version}")
+        f"docs/guide/tools.md or the README says schema v{claims}, code says v{schema_version}")
     config_page = _DOCS_GUIDE / "configuration.md"
     conf = config_page.read_text(encoding="utf-8")
     dsn = re.findall(r"source of truth \(schema v(\d+)\)", conf)
@@ -129,21 +133,26 @@ def test_docs_guide_pages_are_linked_from_readme() -> None:
 
 def test_readme_documents_supported_mcp_clients() -> None:
     """A newcomer must be able to wire any supported coding agent into the
-    daemon from the README alone."""
-    text = _README.read_text(encoding="utf-8")
+    daemon by hand: the README links the providers guide's section for it,
+    and that page holds the command for each agent."""
+    readme = _README.read_text(encoding="utf-8")
+    assert "docs/guide/providers.md#registering-an-agent-by-hand" in readme
+    text = (_DOCS_GUIDE / "providers.md").read_text(encoding="utf-8")
+    assert "\n## Registering an agent by hand\n" in text
     assert "claude mcp add" in text
     assert ".mcp.json" in text
     assert "codex mcp add" in text
     assert ".codex/hooks.json" in text
     assert "gemini mcp add" in text
-    assert "docs/guide/providers.md" in text
 
 
 def test_readme_documents_the_agents_md_standard() -> None:
     """AGENTS.md is the cross-vendor standing-instructions standard; the
-    README must name it and show the @AGENTS.md import that bridges Claude
-    Code (the CLAUDE.md holdout) to it."""
-    text = _README.read_text(encoding="utf-8")
+    providers guide, which the README links, must name it and show the
+    @AGENTS.md import that bridges Claude Code (the CLAUDE.md holdout) to
+    it."""
+    assert "docs/guide/providers.md" in _README.read_text(encoding="utf-8")
+    text = (_DOCS_GUIDE / "providers.md").read_text(encoding="utf-8")
     assert "AGENTS.md" in text
     assert "@AGENTS.md" in text
 
@@ -665,7 +674,7 @@ def test_docs_tool_tier_counts_match_code() -> None:
         for tier in ranks
     }
     sites = [
-        _README,
+        _DOCS_GUIDE / "tools.md",
         _DOCS_GUIDE / "configuration.md",
         _README.parent / "ops" / ".env.example",
         _README.parent / "ops" / "docker-compose.yml",

@@ -431,13 +431,17 @@ def test_engine_stage_keeps_the_installed_engine_and_refuses_python(tmp_path, sc
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script):
+@pytest.mark.parametrize("keep", [False, True], ids=["builds-the-extractor", "keeps-the-extractor"])
+def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
+    """The disk check's decision to keep a working extractor image (issue
+    #2732) is one overlay more, after the engine's."""
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 7. bring the stack up", "# -- 8b. Claude Code plugin")
         ps = _PowerShell(tmp_path)
         state = (f"function Invoke-InstallerState {{ Add-Content -LiteralPath '{ps.calls}' -Value ('state|' + (@($args) -join ' ')); "
                  "'{\"action\":\"start\"}' }\n")
         proc = ps.run("$ClientOnly=$false\n$composeEngine='rust'\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n"
+                      f"$repo='/repo'\n$diskKeepExtractor=${str(keep).lower()}\n"
                       "$overrideFile='missing.yml'\n$engineFiles=@('C:\\fixture\\engine.yml')\n"
                       + state + ps.stub_function("docker") + ps.stub_function("Invoke-NativeHelper") + stage)
         calls, output, overlay = ps.logged(), _output(proc), "C:\\fixture\\engine.yml"
@@ -449,6 +453,7 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script):
         stage = _stage(script, "# ── 7. bring the stack up", "# ── 8b. Claude Code plugin")
         proc = shell.run("CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\nenv_file=fixture.env\ncompose_file=fixture.yml\n"
                          "override_file=missing.yml\nengine_files=(/fixture/engine.yml)\n"
+                         + ("repo=/repo\nDISK_KEEP_EXTRACTOR=1\n" if keep else "") +
                          'installer_state() { printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
                          'native_helper() { if [ "$1" = json-field ]; then cat >/dev/null; echo start;'
                          ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi; }\n'
@@ -461,6 +466,9 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script):
     assert not [call for call in calls if call.startswith("docker|")], calls
     planner = [call for call in calls if call.startswith("state|")]
     assert len(planner) == 2 and all(f"--overlay {overlay}" in call for call in planner)
+    for call in (up_call, *planner):
+        assert call.count("--overlay ") == 1 + keep, call
+        assert not keep or call.replace("\\", "/").endswith("--overlay /repo/ops/docker-compose.keep-extractor.yml"), call
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
