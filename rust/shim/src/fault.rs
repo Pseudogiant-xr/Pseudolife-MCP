@@ -16,8 +16,21 @@ pub(crate) const STOP_AT: &str = "PSEUDOLIFE_UNIT_TEST_STOP_AT";
 #[cfg(test)]
 pub(crate) const STOPPED: i32 = 97;
 
+/// What a test does at each point, in place of ending there.
+#[cfg(test)]
+type Watch = Box<dyn Fn() + Send>;
+#[cfg(test)]
+static WATCH: std::sync::Mutex<Option<Watch>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub(crate) fn watch(watch: Option<Watch>) {
+    *WATCH.lock().unwrap() = watch;
+}
+
 #[cfg(test)]
 fn counted() {
+    if let Some(watch) = &*WATCH.lock().unwrap() {
+        watch();
+    }
     use std::sync::{
         LazyLock,
         atomic::{AtomicU32, Ordering},

@@ -121,12 +121,10 @@ fn failed(recovery: impl Into<String>) -> Value {
 }
 
 fn fail_value(error: Fail) -> Value {
-    match error {
-        Fail::Helper(message) => failed(message),
-        Fail::Name(name) => failed(format!(
-            "{name} while writing; check the target's permissions, then re-run"
-        )),
-    }
+    failed(format!(
+        "{} while writing; check the target's permissions, then re-run",
+        error.0
+    ))
 }
 
 /// Arguments follow `installer credentials`.
@@ -277,7 +275,7 @@ fn mint(env_file: &Path) -> Value {
             Err(_) => return failed("ops/.env is not UTF-8 text; save it as UTF-8, then re-run"),
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return fail_value(Fail::Name(files::os_error_name(&error))),
+        Err(error) => return fail_value(Fail(files::os_error_name(&error))),
     };
     if !active_value(&text, TOKEN_KEY).is_empty() || !active_value(&text, TOKENS_KEY).is_empty() {
         return json!({"status": "present"});

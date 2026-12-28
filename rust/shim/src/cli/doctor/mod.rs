@@ -1028,6 +1028,9 @@ async fn diagnose(
             json!(format!("could not read client registrations: {cause}")),
         );
     }
+    if let Some(line) = clients::app_addresses(url.as_deref()).await {
+        put(&mut report, "app_addresses", json!(line));
+    }
     if let Some(line) = &left_out {
         put(&mut report, "saved_login", json!(line));
     }

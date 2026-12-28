@@ -1743,17 +1743,15 @@ def test_a_tokenless_managed_connection_sends_no_bearer(tmp_path):
                     "Git Bash cannot show an NTFS file is owner-only, so, as in "
                     "coordination-start.sh, the managed files are refused there")
 def test_an_explicit_token_file_needs_the_matching_managed_url(tmp_path):
-    """Beside a managed connection, an explicit PSEUDOLIFE_MCP_TOKEN_FILE is
-    honoured only with the managed URL named explicitly too; otherwise the
-    gate asks nothing (a credential must not go to a daemon it was not
-    recorded for)."""
+    """Beside a managed connection whose own login cannot be read, an explicit
+    PSEUDOLIFE_MCP_TOKEN_FILE is honoured only with the managed URL named
+    explicitly too; otherwise the gate asks nothing (a credential must not go to
+    a daemon it was not recorded for)."""
     server, requests = _gate_daemon("allow\n")
     try:
         url = f"http://127.0.0.1:{server.server_port}"
         managed_token = tmp_path / "home" / "pseudolife" / "token"
         managed_token.parent.mkdir(parents=True, exist_ok=True)
-        managed_token.write_text("managed-token\n")
-        managed_token.chmod(0o600)
         _managed_connection(tmp_path, url, managed_token.as_posix())
         explicit = tmp_path / "explicit-token"
         explicit.write_text("explicit-token\n")
@@ -1779,7 +1777,8 @@ def test_an_explicit_token_file_needs_the_matching_managed_url(tmp_path):
 def test_the_codex_bash_gate_uses_the_managed_connection(tmp_path):
     """Setup records the daemon URL and a rotatable bearer file in the Codex
     home's connection file; the gate reads them the way the sibling bash
-    hooks do, and an explicit daemon URL that disagrees stops the request."""
+    hooks do, before an explicit daemon URL that disagrees, which stops the
+    request only when the saved login cannot be read."""
     from tests.hook_helpers import connection_payload
     server, requests = _gate_daemon("allow\n")
     try:
@@ -1802,7 +1801,11 @@ def test_the_codex_bash_gate_uses_the_managed_connection(tmp_path):
         env["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://127.0.0.1:1"
         result, _ = _run(env)
         assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-        assert len(requests) == 1
+        assert len(requests) == 2 and requests[1] == requests[0]
+        token_file.unlink()
+        result, _ = _run(env)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+        assert len(requests) == 2
     finally:
         server.shutdown()
         server.server_close()

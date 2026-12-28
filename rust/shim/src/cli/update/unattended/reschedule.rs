@@ -256,18 +256,28 @@ fn installed_kind_on(
                 "Task Scheduler did not return it (`schtasks /Query` exited {code}: it is gone, or the query failed or timed out)"
             ));
         }
-        // Which token file it names is not a question of its shape.
-        let own = between(&xml, "<Arguments>", "</Arguments>")
-            .map(xml_unescape)
-            .and_then(|arguments| windows_script(&arguments))
-            .and_then(|script| script_token_file(&script));
-        let mut found = windows_parse(task, client, &xml, &|url| {
-            schedule_windows(&expected(url)?, own.as_deref())
-        });
-        found.token_file = own.or_else(|| {
-            let url = found.url.as_deref().filter(|_| !client)?;
-            inherited_token_file(url, user_environment())
-        });
+        let parse = |xml: &str| {
+            // Which token file it names is not a question of its shape.
+            let own = between(xml, "<Arguments>", "</Arguments>")
+                .map(xml_unescape)
+                .and_then(|arguments| windows_script(&arguments))
+                .and_then(|script| script_token_file(&script));
+            let mut found = windows_parse(task, client, xml, &|url| {
+                schedule_windows(&expected(url)?, own.as_deref())
+            });
+            found.token_file = own.or_else(|| {
+                let url = found.url.as_deref().filter(|_| !client)?;
+                inherited_token_file(url, user_environment())
+            });
+            found
+        };
+        let found = parse(&xml);
+        // A letter that the console's code page lacks can be all that differs.
+        if !found.shaped
+            && let Some(whole) = windows_definition(host, task)
+        {
+            return Ok(Some(parse(&whole)));
+        }
         Ok(Some(found))
     } else if host.linux {
         let name = if client {
@@ -1351,6 +1361,43 @@ fn changed_settings(settings: &str) -> Vec<String> {
     found
 }
 
+/// The definition of `task` with every letter as it is: `schtasks` writes in
+/// the console's code page, and this comes as base64, which none changes.
+fn windows_definition(host: &Host, task: &str) -> Option<String> {
+    let script = format!(
+        "$ErrorActionPreference='Stop';[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Export-ScheduledTask -TaskName {}))))",
+        powershell_literal(task).ok()?
+    );
+    let (code, text) = (host.run)(&crate::windows_powershell::encoded(&script).ok()?);
+    String::from_utf8(decode_base64(&text)?)
+        .ok()
+        .filter(|xml| code == 0 && !xml.is_empty())
+}
+
+/// Whether a daily task that starts at `start` misses a run that one of
+/// `--schedule`'s would make: that one runs the next time it is that time of
+/// day, as `start` writes it. Days are compared as a clock on the wall shows
+/// them, also in a week when the clocks change. A start in another time zone is
+/// on two days, there and here, and the later one counts.
+fn starts_later(start: &str, now: chrono::NaiveDateTime) -> bool {
+    use chrono::{DateTime, Local, NaiveDateTime};
+    let start = DateTime::parse_from_rfc3339(start)
+        .ok()
+        .map(|at| (at.naive_local(), at.with_timezone(&Local).naive_local()))
+        .or_else(|| {
+            let at = NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
+            Some((at, at))
+        });
+    start.is_some_and(|(written, here)| {
+        let next = if written.time() > now.time() {
+            Some(now.date())
+        } else {
+            now.date().succ_opt()
+        };
+        next.is_some_and(|next| written.max(here).date() > next)
+    })
+}
+
 /// A scheduled task's `/XML`, as `--schedule` registers it: one action
 /// exactly as it registers it for the URL it names (`expected` gives that),
 /// one daily calendar trigger, nothing disabled, an interactive logon.
@@ -1362,13 +1409,15 @@ fn windows_parse(
 ) -> Installed {
     let executable = between(xml, "<Command>", "</Command>").map(xml_unescape);
     let arguments = between(xml, "<Arguments>", "</Arguments>").map(xml_unescape);
-    let time = between(xml, "<StartBoundary>", "</StartBoundary>")
+    let start = between(xml, "<StartBoundary>", "</StartBoundary>");
+    let time = start
         .and_then(|start| start.split_once('T'))
         .and_then(|(_, time)| clock(time));
     let url = arguments.as_deref().and_then(windows_url);
     let triggers = between(xml, "<Triggers>", "</Triggers>").unwrap_or_default();
     // Settings `--schedule` never writes, which re-registering would drop:
-    // an end date would revive an expired task, a repetition or delay would
+    // an end date would revive an expired task, a start date that is still to
+    // come would be forgotten, a repetition or delay would
     // change when it runs, and elevation would be lost. `RunLevel` is read
     // only for `HighestAvailable`: the task `--schedule` registers
     // (`-RunLevel Limited`) exports no `RunLevel` at all (Windows dev VM,
@@ -1387,6 +1436,10 @@ fn windows_parse(
     .filter(|(element, _)| triggers.contains(element))
     .map(|(_, setting)| (*setting).to_owned())
     .collect();
+    let now = chrono::Local::now().naive_local();
+    if start.is_some_and(|start| starts_later(start, now)) {
+        found.insert(0, "a start date that is still to come".into());
+    }
     if xml.contains("<RunLevel>HighestAvailable</RunLevel>") {
         found.push("highest privileges".into());
     }
@@ -1424,8 +1477,9 @@ fn windows_parse(
         && !xml.contains("<Enabled>false</Enabled>")
         && xml.contains("<LogonType>InteractiveToken</LogonType>");
     let mut why = None;
-    // schtasks writes its XML in the console code page; a path outside it
-    // arrives as replacement characters and cannot be compared.
+    // Where only schtasks could be asked, which writes in the console code
+    // page: a path outside it arrives as replacement characters and cannot be
+    // compared.
     if xml.contains('\u{fffd}') {
         why = Some("Task Scheduler's description of it holds characters connect cannot read, such as a path outside the console code page".to_owned());
     }
@@ -1915,6 +1969,167 @@ mod tests {
         assert_eq!(found.time.as_deref(), Some("03:07"));
         assert_eq!(found.place, "the scheduled task 'T'");
         assert_eq!(found.remove, "schtasks /Delete /TN \"T\" /F");
+    }
+
+    #[test]
+    fn a_task_that_starts_on_a_later_day_is_named_and_not_written_again() {
+        use chrono::{Duration, Local, SecondsFormat::Secs};
+        let (command, arguments) = windows_expected(URL).unwrap();
+        let read = |start: &str| {
+            let xml = task_xml(&command, &arguments, |x| {
+                let old = between(&x, "<StartBoundary>", "</StartBoundary>").unwrap();
+                x.replace(old, start)
+            });
+            windows_parse("T", true, &xml, &windows_expected)
+        };
+        let now = Local::now();
+        let (local, zone) = ("%Y-%m-%dT%H:%M:%S", |at: chrono::DateTime<Local>| {
+            at.to_rfc3339_opts(Secs, false)
+        });
+        // What `--schedule` writes starts today, at a time that can be ahead.
+        for hours in [-24 * 400, -1, 1, 23] {
+            let start = now + Duration::hours(hours);
+            for start in [start.format(local).to_string(), zone(start)] {
+                let found = read(&start);
+                assert!(found.shaped && found.differs.is_none(), "{start}");
+            }
+        }
+        for hours in [24 * 2, 24 * 60] {
+            let start = now + Duration::hours(hours);
+            let utc = start.to_utc().to_rfc3339_opts(Secs, true);
+            for start in [start.format(local).to_string(), zone(start), utc] {
+                let found = read(&start);
+                assert_eq!(
+                    found.differs.as_deref(),
+                    Some("a start date that is still to come"),
+                    "{start}"
+                );
+                assert!(!found.shaped && found.mismatch.is_none(), "{start}");
+            }
+        }
+    }
+
+    /// One of `--schedule`'s runs the next time it is that time of day, so a task
+    /// that starts then loses nothing when it is written again.
+    #[test]
+    fn a_task_that_misses_the_next_run_starts_later() {
+        let day = |day, hour, minute| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+                .and_then(|day| day.and_hms_opt(hour, minute, 0))
+                .unwrap()
+        };
+        for (now, start, later) in [
+            // It is not that time yet: the next run is today.
+            (day(28, 9, 0), "2026-12-28T09:30:00", false),
+            (day(28, 9, 0), "2026-12-29T09:30:00", true),
+            (day(28, 0, 1), "2026-12-29T23:59:00", true),
+            // It has been that time: the next run is tomorrow.
+            (day(28, 9, 30), "2026-12-29T09:30:00", false),
+            (day(28, 10, 0), "2026-12-29T09:30:00", false),
+            (day(28, 10, 0), "2026-12-30T09:30:00", true),
+            (day(31, 23, 0), "2027-01-01T03:07:00", false),
+            (day(28, 9, 0), "2020-01-01T09:30:00", false),
+            (day(28, 9, 0), "no date", false),
+        ] {
+            assert_eq!(starts_later(start, now), later, "{now} {start}");
+        }
+    }
+
+    /// The time of day is written again as it stands there, also when the start
+    /// is in another time zone than this computer. So that one is compared with
+    /// the next run, and nothing of the days before the start is made up.
+    #[test]
+    fn a_start_in_another_time_zone_is_compared_by_the_time_that_is_written() {
+        use chrono::{FixedOffset, Local, NaiveDate, TimeZone};
+        let at = |(day, hour, minute): (u32, u32, u32)| {
+            let day = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            day.and_hms_opt(hour, minute, 0).unwrap()
+        };
+        for (now, written, ahead, later) in [
+            // One hour ahead of here: 09:30 there is 08:30 here.
+            ((28, 9, 0), (29, 9, 30), 1, true),
+            ((28, 10, 0), (29, 9, 30), 1, false),
+            ((28, 10, 0), (30, 9, 30), 1, true),
+            // It is the day before here, and the next 00:30 is a day early.
+            ((28, 0, 10), (29, 0, 30), 1, true),
+            // One hour behind: 09:30 there is 10:30 here.
+            ((28, 9, 0), (29, 9, 30), -1, true),
+            ((28, 10, 0), (29, 9, 30), -1, false),
+            // Far behind: 20:00 there is the next morning here.
+            ((28, 19, 0), (28, 20, 0), -11, true),
+        ] {
+            let (now, written) = (at(now), at(written));
+            let here = Local.offset_from_local_datetime(&written).unwrap();
+            let offset = FixedOffset::east_opt(here.local_minus_utc() + ahead * 3600).unwrap();
+            let start = offset.from_local_datetime(&written).unwrap().to_rfc3339();
+            assert_eq!(starts_later(&start, now), later, "{now} {start}");
+        }
+    }
+
+    /// `schtasks` writes in the console's code page, which spoils a letter; the
+    /// second read does not. Where that one fails, the first one counts.
+    #[cfg(windows)]
+    #[test]
+    fn a_task_whose_path_has_any_letter_is_read_as_it_is() {
+        let path = "C:\\Jos\u{e9} Pawe\u{142}\\bin\\pseudolife-mcp.exe";
+        let expected = |url: &str| {
+            let mut argv = argv(url)?;
+            argv[0] = path.into();
+            Ok(argv)
+        };
+        let (_, arguments) = windows_expected(URL).unwrap();
+        let xml = task_xml(path, &arguments, |x| x);
+        let whole = crate::windows_powershell::base64(xml.as_bytes());
+        for (spoiled, second, shaped, reads) in [
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (0, whole.clone()),
+                true,
+                2,
+            ),
+            (xml.replace('\u{142}', "l"), (0, whole.clone()), true, 2),
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (1, "no such cmdlet".to_owned()),
+                false,
+                2,
+            ),
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (0, String::new()),
+                false,
+                2,
+            ),
+            // One read is enough where nothing differs.
+            (xml.clone(), (1, String::new()), true, 1),
+        ] {
+            let count = std::cell::Cell::new(0);
+            let run = |argv: &[String]| {
+                count.set(count.get() + 1);
+                match argv[0].as_str() {
+                    "schtasks" => (0, spoiled.clone()),
+                    _ => second.clone(),
+                }
+            };
+            let host = Host {
+                windows: true,
+                linux: false,
+                dir: PathBuf::new(),
+                env: &|_| None,
+                home: PathBuf::new(),
+                run: &run,
+            };
+            let found = installed_kind_on(&host, &NAMES, true, &expected)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (found.shaped, count.get()),
+                (shaped, reads),
+                "{second:?}: {:?}",
+                found.why
+            );
+            assert_eq!(found.url.as_deref(), Some(URL));
+        }
     }
 
     #[test]
@@ -4296,6 +4511,86 @@ mod real_tests {
         assert!(
             gone,
             "the test schedule {task} / {unit} was not removed; remove it by hand"
+        );
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// A real task whose path has letters that the console's code page spoils or
+    /// lacks reads back as it was written, and a later start date is named.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "creates a real scheduled task under a unique name; dev machines only"]
+    fn a_real_task_reads_back_with_every_letter_and_its_start_date() {
+        let task = format!(
+            "Pseudolife Client Update test-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let names = Names {
+            task: "unused",
+            client_task: &task,
+            unit: "unused",
+            client_unit: "unused",
+        };
+        let argv = |url: &str| -> Result<Vec<String>> {
+            Ok([
+                "C:\\Jos\u{e9} Pawe\u{142}\\bin\\pseudolife-mcp.exe",
+                "update",
+                "--unattended",
+                "--daemon-url",
+                url,
+            ]
+            .map(str::to_owned)
+            .to_vec())
+        };
+        let url = "http://127.0.0.1:18765";
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // The console of an English or western European Windows.
+            let page = ["cmd", "/c", "chcp 850"].map(str::to_owned);
+            assert_eq!(seams::run_cli(&page, None, 30, false).0, 0);
+            write(
+                &mut options(url),
+                &names,
+                true,
+                4,
+                9,
+                &argv(url).unwrap(),
+                None,
+            )
+            .unwrap();
+            let read = || installed_kind_with(&names, true, &argv).unwrap().unwrap();
+            let found = read();
+            assert!(
+                found.shaped,
+                "{:?} {:?} {:?}",
+                found.why, found.differs, found.mismatch
+            );
+            assert_eq!(
+                (found.url.as_deref(), found.time.as_deref()),
+                (Some(url), Some("04:09"))
+            );
+            let later = format!(
+                "$t=Get-ScheduledTask -TaskName '{task}';$t.Triggers[0].StartBoundary=(Get-Date).AddDays(60).ToString('yyyy-MM-ddT04:09:00');$t|Set-ScheduledTask|Out-Null"
+            );
+            let (code, said) = run_windows_script(&later).unwrap();
+            assert_eq!(code, 0, "{said}");
+            let found = read();
+            assert_eq!(
+                found.differs.as_deref(),
+                Some("a start date that is still to come")
+            );
+            assert!(
+                !found.shaped && found.mismatch.is_none(),
+                "{:?}",
+                found.mismatch
+            );
+        }));
+        let remove = ["schtasks", "/Delete", "/F", "/TN", &task].map(str::to_owned);
+        assert_eq!(
+            seams::run_cli(&remove, None, 30, false).0,
+            0,
+            "remove {task} by hand"
         );
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);

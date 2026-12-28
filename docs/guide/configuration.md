@@ -1765,7 +1765,9 @@ bank. For an existing installation, rerunning the installer with Codex among
 its clients performs that setup from the configured bearer. A non-secret
 `pseudolife/connection.json` beneath the selected Codex home records the
 daemon URL and token-file path for hooks, which do not inherit the MCP
-server's environment. The setup refuses conflicting endpoints and follows no
+server's environment. While that file names both and the token can be read, the
+hooks use it before any `PSEUDOLIFE_MCP_*` address or login that Codex itself
+inherited. The setup refuses conflicting endpoints and follows no
 redirects. Upgrading an already running shim requires one reconnect to load
 the new code and file setting. Subsequent token-file replacements are read
 automatically; the replacement token must resolve to the same bank and
@@ -4934,9 +4936,10 @@ There is nothing to do, and each app that changed gets one line.
   or one whose address comes from a variable. When a bank does not answer,
   the next update tries again.
 - The login in Claude Code's settings stays where it is while another of its
-  servers depends on it, and both keep working. To let it move, give that
-  server a `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or the same address as the
-  settings.
+  servers, or the settings of a project, depend on it, and all of them keep
+  working. To let it move, give them a `PSEUDOLIFE_MCP_TOKEN_FILE` of their
+  own, or the same address as the settings. `update` and the installers look in
+  the same folders as [`connect`](remote-bank.md#moving-a-client-to-a-new-daemon).
 - An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, without a
   line, because its address can come from outside, for example from your shell.
   Codex is different: its server gets this variable from your shell only when
@@ -4967,6 +4970,10 @@ There is nothing to do, and each app that changed gets one line.
   What each run did is in `~/.pseudolife-mcp/unattended-update.log`.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
+
+To use a bank at another address, run `pseudolife-mcp connect <address>`. A
+stored login goes there only when you say that it is the same bank ([Moving a
+client to a new daemon](remote-bank.md#moving-a-client-to-a-new-daemon)).
 
 ## Claude Code plugin
 

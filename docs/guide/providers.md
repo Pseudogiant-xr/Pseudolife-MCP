@@ -875,13 +875,21 @@ It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
 `PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
 point a token file at a different bank. `update` and the installers keep its
-login in [the folder of its bank](configuration.md#token-files-stored-for-an-address);
-`connect` and `move` do not change the entry.
+login in [the folder of its bank](configuration.md#token-files-stored-for-an-address).
+
+To use a bank at another address, run `pseudolife-mcp connect <address>`, as
+for every other client ([Moving a client to a new
+daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
+itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
+bank's computer, then here:
+
+```bash
+pseudolife-mcp connect <address> --read-code --client antigravity
+```
 
 If Antigravity already works with your bank, you have nothing to do, even when
 an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet, lost its login, or stops after the
-bank's token or address changed:
+Antigravity). If it does not work yet and `connect` leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added

@@ -4,10 +4,14 @@
 //! subfolder of the main folder or of a linked worktree. A folder outside a
 //! repository, and a repository inside another one, are listed by themselves.
 //! (Claude Code 2.1.358 and Codex 0.180.0 on 26 December 2026.)
+//!
+//! Claude Code does not list the folder of a run that nobody attends
+//! (`claude -p`). It keeps a record of each session, which names the folder.
 use super::files;
 use crate::cli::project_name;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -20,7 +24,8 @@ const MOST: usize = 50_000;
 #[cfg(test)]
 const MOST: usize = 300;
 
-/// The longest search of one repository: a folder can lie on a slow network.
+/// The longest search of one repository, and of the records of sessions: a
+/// folder can lie on a slow network.
 const LONGEST: Duration = Duration::from_secs(30);
 /// One that took this long is not repeated in the same run.
 const SLOW: Duration = Duration::from_secs(2);
@@ -29,7 +34,6 @@ const SLOW: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(in crate::cli) struct Repository {
     /// Its main folder, or git's own folder where it has none.
-    #[allow(dead_code)] // For a caller that names the repository.
     pub main: PathBuf,
     /// The top of each worktree, and the folders below them with a file that
     /// `connect` looks for.
@@ -41,12 +45,21 @@ pub(in crate::cli) struct Repository {
     pub unread: Vec<String>,
 }
 
+/// The folders that the records of sessions name.
+struct Records {
+    folders: Rc<Vec<PathBuf>>,
+    /// Where they are, when they could not all be read in time.
+    cut: Option<PathBuf>,
+    slow: bool,
+}
+
 /// What was found, kept while the run looks at the same places.
 #[derive(Default)]
 pub(in crate::cli) struct Starts {
     /// By git's own folder and the main one: a worktree can lead to another main
     /// folder than the checkout itself.
     walked: RefCell<BTreeMap<(PathBuf, PathBuf), Rc<Repository>>>,
+    recorded: RefCell<Option<Records>>,
 }
 
 /// A path as it is without links, and as a person writes it.
@@ -167,6 +180,7 @@ impl Starts {
     /// files there are read again.
     pub(in crate::cli) fn forget(&self) {
         self.walked.borrow_mut().retain(|_, found| found.slow);
+        self.recorded.borrow_mut().take_if(|found| !found.slow);
     }
 
     /// The repository of `folder`, searched when a session can start anywhere in
@@ -210,12 +224,76 @@ impl Starts {
         found
     }
 
+    /// The main folder of the repository that `folder` is in, whose local
+    /// settings count there as well.
+    pub(in crate::cli) fn main_of(folder: &Path) -> Option<PathBuf> {
+        let (common, main) = repository(folder)?;
+        (main != common).then_some(main)
+    }
+
+    /// The folders that Claude Code's records of its sessions name; `records`
+    /// has a folder for each of them.
+    pub(in crate::cli) fn recorded(&self, records: &Path) -> Rc<Vec<PathBuf>> {
+        if let Some(known) = &*self.recorded.borrow() {
+            return Rc::clone(&known.folders);
+        }
+        let started = Instant::now();
+        let list = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+        // Two folders can share one for their records (`a/b` and `a-b`), so each
+        // record counts.
+        let files = list(records).flat_map(|folder| list(&folder.path()));
+        let sessions = files
+            .map(|file| file.path())
+            .filter(|file| file.extension().is_some_and(|kind| kind == "jsonl"));
+        let mut found = BTreeSet::new();
+        let mut cut = false;
+        for file in sessions {
+            let in_time = || started.elapsed() < LONGEST;
+            found.extend(started_in(&file, in_time));
+            if !in_time() {
+                cut = true;
+                break;
+            }
+        }
+        let folders = Rc::new(found.into_iter().collect());
+        *self.recorded.borrow_mut() = Some(Records {
+            folders: Rc::clone(&folders),
+            cut: cut.then(|| records.to_owned()),
+            slow: started.elapsed() > SLOW,
+        });
+        folders
+    }
+
     /// What could not be read, and why.
     pub(in crate::cli) fn unread(&self) -> Vec<String> {
         let walked = self.walked.borrow();
         let unread = walked.values().flat_map(|found| found.unread.clone());
         unread.collect()
     }
+
+    /// What is too large to be looked at as a whole.
+    pub(in crate::cli) fn cut(&self) -> Vec<PathBuf> {
+        let walked = self.walked.borrow();
+        let cut = walked.values().filter(|found| found.cut);
+        let recorded = self.recorded.borrow();
+        let records = recorded.iter().filter_map(|found| found.cut.clone());
+        cut.map(|found| found.main.clone()).chain(records).collect()
+    }
+}
+
+/// The folder that the session of this record started in: nothing else of it is
+/// kept.
+fn started_in(record: &Path, in_time: impl Fn() -> bool) -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        cwd: Option<PathBuf>,
+    }
+    let file = std::fs::File::open(record).ok()?;
+    let mut lines = BufReader::new(file)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .take_while(|_| in_time());
+    lines.find_map(|line| serde_json::from_slice::<Line>(&line).ok()?.cwd)
 }
 
 #[cfg(test)]
@@ -294,6 +372,7 @@ mod tests {
             for from in ["app", "app/a", "fix", "fix/c"] {
                 let found = starts.repository(&home.at(from)).unwrap();
                 assert_eq!(found.main, home.at("app"), "{from}");
+                assert_eq!(Starts::main_of(&home.at(from)), Some(home.at("app")));
                 let mut folders = found.folders.clone();
                 folders.sort();
                 // Each top counts for what lies above it, with files or without.
@@ -324,6 +403,8 @@ mod tests {
             assert_eq!(found.main, home.at("bare.git"), "{from}");
             let expected = [home.at("work"), home.at("work/sub")];
             assert_eq!(found.folders, expected, "{from}");
+            // It has no local settings that count elsewhere.
+            assert_eq!(Starts::main_of(&home.at(from)), None, "{from}");
         }
         home.put("app/.git/modules/part/HEAD", "ref: refs/heads/main\n");
         home.put("app/part/.git", "gitdir: ../.git/modules/part\n");
@@ -365,11 +446,9 @@ mod tests {
                 cases.reverse();
             }
             for (from, main, found) in cases {
-                let repository = starts.repository(&home.at(from)).unwrap();
-                // One without a main folder is listed by git's own.
-                let main = home.at(main.unwrap_or("proj/.bare"));
-                assert_eq!(repository.main, main, "{from}");
-                let folders = &repository.folders;
+                let main = main.map(|main| home.at(main));
+                assert_eq!(Starts::main_of(&home.at(from)), main, "{from}");
+                let folders = &starts.repository(&home.at(from)).unwrap().folders;
                 assert!(folders.contains(&home.at(found)), "{from}: {folders:?}");
             }
         }
@@ -388,6 +467,7 @@ mod tests {
         let found = starts.repository(&home.at("app")).unwrap();
         assert!(found.cut);
         assert_eq!(found.folders, [home.at("app"), home.at("app/z")]);
+        assert_eq!(starts.cut(), [home.at("app")]);
         // One that takes too long ends as well, and is not repeated.
         let mut late = Repository::default();
         walk(vec![home.at("app")], false, Duration::ZERO, &mut late);
@@ -399,6 +479,37 @@ mod tests {
             .borrow_mut()
             .insert(("slow".into(), "slow".into()), Rc::new(late));
         starts.forget();
-        assert_eq!(starts.walked.borrow().len(), 1);
+        assert_eq!(starts.cut().len(), 1);
+    }
+
+    #[test]
+    fn the_records_of_sessions_name_the_folder_each_started_in() {
+        let home = Folder::new();
+        let line = |folder: &str| serde_json::json!({"type": "user", "cwd": folder}).to_string();
+        let first = format!(
+            "{}\nnot json\n{}\n{}\n",
+            "{\"type\":\"mode\"}",
+            line("/a/b"),
+            line("/c")
+        );
+        home.put("projects/-a-b/1.jsonl", &first);
+        home.put("projects/-d/2.jsonl", &line("/d"));
+        home.put("projects/-e/3.jsonl", "{}\n");
+        home.put("projects/-e/note.txt", &line("/e"));
+        // Two folders whose records have one name, behind many without a folder,
+        // and a first line that is very long.
+        for number in 0..10 {
+            home.put(&format!("projects/-f-g/{number}.jsonl"), "{}\n");
+        }
+        home.put("projects/-f-g/98.jsonl", &line("/f/g"));
+        home.put("projects/-f-g/99.jsonl", &line("/f-g"));
+        let long = serde_json::json!({"text": "x".repeat(3 << 20), "cwd": "/h"}).to_string();
+        home.put("projects/-h/1.jsonl", &long);
+        let starts = Starts::default();
+        let found = starts.recorded(&home.at("projects"));
+        let expected = ["/a/b", "/d", "/f-g", "/f/g", "/h"].map(PathBuf::from);
+        let expected: BTreeSet<PathBuf> = expected.into();
+        assert_eq!(found.iter().cloned().collect::<BTreeSet<_>>(), expected);
+        assert!(Starts::default().recorded(&home.at("none")).is_empty());
     }
 }

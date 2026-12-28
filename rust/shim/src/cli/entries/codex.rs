@@ -7,12 +7,13 @@
 //! layer and needs no Codex on PATH. It is only written through Codex's own
 //! versioned interface, which refuses a file that changed in the meantime and
 //! shows whether a project or managed layer decides a setting.
-use super::codex_projects::{LONGEST, Projects, projects, shown};
+use super::codex_projects::{LONGEST, Projects, projects};
 use super::folders::HeldUp;
 use super::{
     Entry, FILE_KEY, Found, Kind, Pair, Replaced, SERVER, Setting, TOKEN_KEY, URL_KEY, Whole,
 };
 use crate::bank_address::Address;
+use crate::cli::connect::pair::shown;
 use crate::cli::connect::starts::Starts;
 use crate::runtime::registrations;
 use crate::setup::codex::{self, Rpc, SetupError};

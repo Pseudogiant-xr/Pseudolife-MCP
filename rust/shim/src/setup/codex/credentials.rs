@@ -407,6 +407,7 @@ async fn configure_credential_file_with_check(
         after: private_after,
         literal,
         write,
+        over: None,
     };
     let applied = apply_replace(client, cwd, plan).await?;
     let mut report = json!({"credential_file_configured":true,"credential_file_path":target,"daemon_url":url,

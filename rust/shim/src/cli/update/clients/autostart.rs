@@ -385,10 +385,7 @@ pub(super) fn move_settings_line(
     let staged = env_file.with_file_name(staged_name);
     let written = crate::cli::connect::files::write_private(&staged, text.as_bytes());
     let outcome = match written {
-        Err(crate::cli::connect::files::Fail::Helper(message)) => {
-            SettingsLine::Left(format!("writing it failed: {message}"))
-        }
-        Err(crate::cli::connect::files::Fail::Name(name)) => {
+        Err(crate::cli::connect::files::Fail(name)) => {
             SettingsLine::Left(format!("writing it failed ({name})"))
         }
         Ok(()) => {

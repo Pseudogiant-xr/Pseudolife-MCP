@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::engine::{Artifact, Dump, Hosts, Marker};
+use super::engine::{Artifact, Dump, Hosts, Marker, Unfinished};
 use super::probe::{self, Facts};
 use super::protocol::{Answer, Op, Request};
 use super::record::{Files, Record, Store};
@@ -652,28 +652,21 @@ impl<D: Docker, R: Remote> Hosts for Live<D, R> {
         super::get_json(url).ok()
     }
 
-    fn repoint(&mut self, url: &str) -> Result<(), String> {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished> {
+        let failed = |why: String| Unfinished { command: None, why };
+        let program = std::env::current_exe().map_err(|error| failed(error.to_string()))?;
         let mut command = std::process::Command::new(program);
         command
-            .args(["connect", url, "--yes"])
+            .args(["connect", url, "--yes", "--json", "--only-leaving"])
             .stdin(std::process::Stdio::null());
+        if let Some(old) = super::engine::leaving(&self.source) {
+            command.args(["--leaving", old]);
+        }
         no_window(&mut command);
         let output = command
             .output()
-            .map_err(|error| format!("connect could not be started: {error}"))?;
-        match output.status.code() {
-            // 3: no client registration on this host to re-point.
-            Some(0 | 3) => Ok(()),
-            code => Err(format!(
-                "connect {}: {}",
-                code.map_or_else(
-                    || "was stopped by a signal".to_owned(),
-                    |c| format!("exited {c}")
-                ),
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
-        }
+            .map_err(|error| failed(format!("connect could not be started: {error}")))?;
+        repointed(output.status.code(), &output.stdout, &output.stderr)
     }
 
     fn save(&mut self, record: &Record) -> Result<(), String> {
@@ -697,6 +690,47 @@ impl<D: Docker, R: Remote> Hosts for Live<D, R> {
     }
 }
 
+/// What `connect <url> --yes --json` did: the entries it left alone, or what is
+/// left to do.
+fn repointed(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<Vec<String>, Unfinished> {
+    let report: Value = serde_json::from_slice(stdout).unwrap_or_default();
+    match code {
+        // 3: no client registration on this host to re-point.
+        Some(0 | 3) => Ok(report["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            // This shell's own variables end with it.
+            .filter(|row| {
+                row["state"] == "manual"
+                    && !(row["client"] == "environment" && row["place"] == "process")
+            })
+            .filter_map(|row| {
+                Some(format!(
+                    "left as it is: {} ({}): {}",
+                    row["client"].as_str()?,
+                    row["place"].as_str()?,
+                    row["detail"].as_str()?
+                ))
+            })
+            .collect()),
+        code => Err(Unfinished {
+            command: report["command"].as_str().map(str::to_owned),
+            why: format!(
+                "connect {}: {}",
+                code.map_or_else(
+                    || "was stopped by a signal".to_owned(),
+                    |code| format!("exited {code}")
+                ),
+                report["error"].as_str().map_or_else(
+                    || String::from_utf8_lossy(stderr).trim().to_owned(),
+                    str::to_owned
+                )
+            ),
+        }),
+    }
+}
+
 /// This host's folder for move `id`'s files.
 pub(super) fn local_dir(store: &Files, id: &str) -> PathBuf {
     store.moves.join(id)
@@ -705,6 +739,56 @@ pub(super) fn local_dir(store: &Files, id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_says_what_connect_left() {
+        let report = |rows: Value, error: Option<&str>, command: Option<&str>| {
+            serde_json::to_vec(
+                &serde_json::json!({"rows": rows, "error": error, "command": command}),
+            )
+            .unwrap()
+        };
+        let rows = serde_json::json!([
+            {"client": "codex", "place": "registration", "state": "change", "detail": ""},
+            {"client": "gemini", "place": "registration", "state": "manual", "detail": "a variable"},
+            {"client": "environment", "place": "process", "state": "manual", "detail": "this shell"},
+            {"client": "environment", "place": "user", "state": "manual", "detail": "it stays"},
+        ]);
+        for code in [0, 3] {
+            assert_eq!(
+                repointed(Some(code), &report(rows.clone(), None, None), b""),
+                Ok(vec![
+                    "left as it is: gemini (registration): a variable".to_owned(),
+                    "left as it is: environment (user): it stays".to_owned()
+                ])
+            );
+        }
+        assert_eq!(repointed(Some(0), b"", b""), Ok(Vec::new()));
+        let named = "pseudolife-mcp connect http://new.example.com:8765 --read-code --yes";
+        assert_eq!(
+            repointed(
+                Some(5),
+                &report(rows, Some("codex stays"), Some(named)),
+                b""
+            ),
+            Err(Unfinished {
+                command: Some(named.to_owned()),
+                why: "connect exited 5: codex stays".to_owned(),
+            })
+        );
+        for (code, why) in [
+            (Some(101), "connect exited 101: panicked"),
+            (None, "connect was stopped by a signal: panicked"),
+        ] {
+            assert_eq!(
+                repointed(code, b"", b"panicked\n"),
+                Err(Unfinished {
+                    command: None,
+                    why: why.to_owned(),
+                })
+            );
+        }
+    }
 
     #[derive(Default)]
     struct RecordingDocker {
