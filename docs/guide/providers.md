@@ -140,9 +140,9 @@ To register it by hand for one project, copy
 native launcher (on Windows, the full path of
 `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe`, with each backslash
 doubled in JSON) against the daemon URL, reading the bearer from an
-owner-only token file (the installer writes
-`~/.pseudolife-mcp/claude-code.token`; a paired machine uses the file
-pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
+owner-only token file (the installer writes one in the
+[folder of its bank](configuration.md#token-files-stored-for-an-address); a
+paired machine uses the file pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
 with no bearer.
 
 Upgrading from the fallback to the plugin leaves its hooks in
@@ -834,7 +834,7 @@ MCP wiring is first-class and scriptable (flags verified against Gemini CLI
 
 ```bash
 gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
-  -e "PSEUDOLIFE_MCP_TOKEN_FILE=$HOME/.pseudolife-mcp/gemini.token" \
+  -e "PSEUDOLIFE_MCP_TOKEN_FILE=<token-file>" \
   -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 \
   pseudolife-memory "$HOME/.local/share/pseudolife-mcp/bin/pseudolife-mcp"
 # HTTP sends no token, so only for a daemon with no bearer:
@@ -842,9 +842,9 @@ gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
 ```
 
 `-s user` matters — Gemini defaults to *project* scope. The token file is
-the owner-only file holding the daemon's bearer (the installer writes
-`~/.pseudolife-mcp/gemini.token`; a paired machine uses the file pairing
-created); the token itself never goes on the command line.
+the owner-only file holding the daemon's bearer (the installer writes one in
+the [folder of its bank](configuration.md#token-files-stored-for-an-address);
+a paired machine uses the file pairing created); the token itself never goes on the command line.
 
 > **Auth caveat:** since 2026-06-18 Google no longer serves individual-tier
 > accounts (free, Google AI Pro, AI Ultra) through Gemini CLI — OAuth
@@ -874,13 +874,14 @@ The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
 `PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
-point a token file at a different bank. `update`, `connect` and `move` do not
-change the entry.
+point a token file at a different bank. `update` and the installers keep its
+login in [the folder of its bank](configuration.md#token-files-stored-for-an-address);
+`connect` and `move` do not change the entry.
 
 If Antigravity already works with your bank, you have nothing to do, even when
 an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet, or stops after the bank's token or
-address changed:
+Antigravity). If it does not work yet, lost its login, or stops after the
+bank's token or address changed:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added

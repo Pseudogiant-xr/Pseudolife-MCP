@@ -271,9 +271,10 @@ pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, th
 Antigravity, use [its own steps](providers.md#gemini-cli) instead.
 
 `pair` mints the bearer token on the new machine, writes it to an
-owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
-existing file), and sends the daemon only the token's SHA-256. The token
-never appears in a terminal, a chat, shell history or a network response.
+owner-only `<principal>.token` in the bank's own folder under
+`~/.pseudolife-mcp/banks` (never replacing an existing file), prints that
+path, and sends the daemon only the token's SHA-256. The token never appears
+in a terminal, a chat, shell history or a network response.
 `--read-code` reads the code from stdin instead of the command line. When
 an answer is lost on the way back, `pair` retries; if the outcome stays
 unknown, it keeps the token file and says so (exit 5), because the code may
@@ -448,10 +449,13 @@ section](providers.md#gemini-cli).
 
 ### The token file
 
-One file per client, `~/.pseudolife-mcp/<client>.token`, owner-only (mode
-`600` on Linux and macOS, an owner-only ACL on Windows). The shim refuses to
-start when the daemon requires auth and the file is missing or readable by
-anyone else.
+One file per client, owner-only (mode `600` on Linux and macOS, an
+owner-only ACL on Windows). The shim refuses to start when the daemon
+requires auth and the file is missing or readable by anyone else. You name
+the file you write, for example `~/.pseudolife-mcp/<client>.token`; the
+installer and `pseudolife-mcp update` then keep a copy in the folder of its
+bank, `~/.pseudolife-mcp/banks/<key>/`, and point the client at that one. A
+file you keep outside `~/.pseudolife-mcp` stays where it is.
 
 A paired machine has it already. For a token from the daemon's
 environment, the simplest way to write it is the installer's `--read-token`
@@ -728,9 +732,10 @@ first, and if one write fails the files already written are restored.
   - **What stays manual:** a schedule `connect` cannot re-create exactly as
     written, or the daemon's schedule after the daemon moved to another
     machine, is a `manual` row naming the command to run. So is:
-    - a scheduled task with a setting `--schedule` would drop (an end
-      date, a repetition, a delay, highest privileges), or with a second
-      action;
+    - a scheduled task with something `--schedule` would drop (an end date, a
+      repetition, a delay, highest privileges, a description, a folder to
+      start in, or a changed setting such as running on battery), or with a
+      second action;
     - a systemd schedule with a drop-in that sets anything not known to be
       harmless (its command, environment, timer, a `[Unit]` dependency);
     - a systemd schedule with dependency links (`.wants/`, `.requires/`,
@@ -751,8 +756,6 @@ first, and if one write fails the files already written are restored.
       timestamp. `connect` reads the files.
     - Another timer that also starts the update service runs it at other
       times; those runs use the new daemon too.
-    - A scheduled task's settings (power and idle conditions, wake) and its
-      other fields are not compared; re-creating a task resets them.
 - **Afterwards:** restart the sessions the report lists (and fully quit and
   relaunch Claude Desktop when its entry changed). Each session gets a new
   board address on the new URL.

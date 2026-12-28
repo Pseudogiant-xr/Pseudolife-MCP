@@ -19,6 +19,7 @@ from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token
 from tests.installer_fragments import _between, _marker_block
+from tests.test_installer_board_token_native import stored_token
 from tests.test_installer_existing_upgrade_native import _fixture_env
 
 
@@ -187,9 +188,30 @@ def test_claude_and_gemini_get_owner_only_token_files(tmp_path):
     assert "fixture-singular" not in _output(proc)
     assert re.search(r"(?m)^LEFT=\r?$", proc.stdout)
     for principal in ("claude-code", "gemini"):
-        target = ps.home / ".pseudolife-mcp" / f"{principal}.token"
+        target = stored_token(ps.home, principal)
         assert read_token(target) == "fixture-singular"
         assert f"{'CLAUDE' if principal == 'claude-code' else 'GEMINI'}={target}" in proc.stdout
+
+
+@pytest.mark.parametrize("transport,answer,shown", [
+    ("shim", "'One.'; 'Two.'", ["STEP One.", "STEP Two."]),
+    ("shim", "", []),
+    # A client that fails never fails the install.
+    ("shim", "if ($PSNativeCommandUseErrorActionPreference) { throw 'promoted' }; "
+             "$global:LASTEXITCODE = 1", []),
+    ("http", "'never'", []),
+], ids=["lines", "nothing", "failure", "http"])
+def test_the_logins_step_prints_one_line_for_each_app(tmp_path, transport, answer, shown):
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        f"$Transport = '{transport}'; $script:shimInstallPath = 'fixture'\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { Write-Output \"STEP $text\" }\n"
+        "function Invoke-NativeHelper { if (\"$args\" -ne 'app-logins') { throw 'step' }; "
+        + answer + " }\n" + _block("app logins") + "Write-Output 'NEXT'\n")
+    assert proc.returncode == 0, _output(proc)
+    lines = [line for line in proc.stdout.splitlines() if line]
+    assert lines == [*shown, "NEXT"]
 
 
 def test_token_map_entry_wins_for_its_principal(tmp_path):
@@ -200,8 +222,7 @@ def test_token_map_entry_wins_for_its_principal(tmp_path):
     proc = _client_files(ps, env_file, ["claude"])
     assert proc.returncode == 0, _output(proc)
     assert "fixture-mapped" not in _output(proc)
-    target = ps.home / ".pseudolife-mcp" / "claude-code.token"
-    assert read_token(target) == "fixture-mapped"
+    assert read_token(stored_token(ps.home, "claude-code")) == "fixture-mapped"
 
 
 def test_tokenless_install_writes_no_client_files(tmp_path):
@@ -229,8 +250,7 @@ def test_plugin_hooks_get_the_token_file_through_claude_settings(tmp_path):
     assert "hook authentication not verified" in proc.stdout
     data = json.loads(settings.read_text(encoding="utf-8"))
     assert data["enabledPlugins"] == {"x": True}
-    assert Path(data["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"]) == (
-        ps.home / ".pseudolife-mcp" / "claude-code.token")
+    assert Path(data["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"]) == stored_token(ps.home, "claude-code")
     assert data["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == "http://127.0.0.1:8765"
 
 
