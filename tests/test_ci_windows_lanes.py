@@ -212,7 +212,8 @@ def test_both_lanes_name_their_failures_and_keep_their_results():
 
 def test_the_nightly_lane_never_runs_for_a_pull_request_or_merge_group():
     job = jobs()[NIGHTLY]
-    assert job["if"] == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    assert job["if"] == ("github.event_name == 'schedule' || "
+                         "(github.event_name == 'workflow_dispatch' && inputs.lane != 'test-lite-macos')")
     assert "needs" not in job
 
 
