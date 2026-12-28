@@ -13,6 +13,7 @@
     keyChangeText,
     leaseName,
     leftPercent,
+    ownerOnly,
     projectsOf,
     reachText,
     rolesFor,
@@ -50,6 +51,7 @@
 
   const ready = $derived(readiness(now));
   const blocked = $derived(ready.ok ? "" : ready.title);
+  const guest = $derived(ownerOnly(maintainer.error));
   const settled = $derived(status !== null || maintainer.error !== null);
   const quarantined = $derived((status?.passkeys ?? []).filter((k) => inQuarantine(k, now)));
   const keyNotice = $derived(keyChangeNotices(now)[0] ?? null);
@@ -94,14 +96,14 @@
     {:else if project}
       <span class="project-one mono">{project}</span>
     {/if}
-    <span class="caption">Only you can give or take these roles.</span>
+    {#if !guest}<span class="caption">Only you can give or take these roles.</span>{/if}
   </div>
 
   {#if settled && !ready.ok}
     <p class="blocked" role="status">
       <span class="blocked-title">{ready.title}.</span>
       {ready.body}
-      <a href="#/settings?section=passkeys">Check passkeys in Console Settings</a>
+      {#if !guest}<a href="#/settings?section=passkeys">Check passkeys in Console Settings</a>{/if}
     </p>
   {/if}
   {#if keyNotice}

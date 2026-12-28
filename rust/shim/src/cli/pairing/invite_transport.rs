@@ -466,7 +466,8 @@ fn image_version(stdout: &str) -> Option<u64> {
 /// `describe_rows(..., not_owner=None)` over psql's JSON: a row is 12
 /// columns, or 13 with v59's `owned` (null for an environment row). The
 /// stopped daemon's `coordination.not_owner_principals` is in its volume,
-/// not this host's config, so an environment row's owner is unknown.
+/// not this host's config, and may name any row: only a row invited as
+/// someone else's has a known owner.
 fn decode_list(text: &str) -> Result<(Vec<invite_db::Listed>, Vec<invite_db::Rejected>), Refusal> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| LIST_ERROR)?;
     let mut rows = Vec::new();
@@ -520,11 +521,8 @@ fn decode_list(text: &str) -> Result<(Vec<invite_db::Listed>, Vec<invite_db::Rej
             paired_at: if stored { time(7)? } else { None },
             revoked_at: if stored { revoked } else { None },
             last_seen_at: time(10)?,
-            owner: stored.then(|| {
-                row.get(12)
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(true)
-            }),
+            owner: (stored && row.get(12).and_then(serde_json::Value::as_bool) == Some(false))
+                .then_some(false),
         });
     }
     rows.sort_by(|a, b| a.principal.cmp(&b.principal));
@@ -580,9 +578,8 @@ mod tests {
         assert_eq!(rows[1].board, None);
         assert_eq!(rejected[0].rejections, 3);
         assert!(decode_list(r#"{"principals":[[]],"rejected":[]}"#).is_err());
-        // A stored row from before v59 is the owner's; an environment
-        // row's owner is the stopped daemon's config, unknown here.
-        assert_eq!(rows[0].owner, Some(true));
+        // The stopped daemon's config may list either as someone else's.
+        assert_eq!(rows[0].owner, None);
         assert_eq!(rows[1].owner, None);
     }
 
@@ -809,7 +806,7 @@ mod tests {
             .collect();
         assert_eq!(
             owner,
-            [("env", None), ("guest", Some(false)), ("mine", Some(true))]
+            [("env", None), ("guest", Some(false)), ("mine", None)]
         );
     }
 

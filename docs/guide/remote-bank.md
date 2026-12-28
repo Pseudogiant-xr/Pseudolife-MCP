@@ -305,8 +305,8 @@ The rules:
   `--no-board` its board access. `--someone-else` marks a machine that is
   not yours: the bank owner's Console then does not show its board mail
   (schema v59; every other invited machine is the owner's, and so are the
-  `PSEUDOLIFE_MCP_TOKENS` principals unless `coordination.not_owner_principals`
-  lists them). `--mine` undoes a mistaken `--someone-else`. On a paired
+  `PSEUDOLIFE_MCP_TOKENS` principals, unless `coordination.not_owner_principals`
+  lists the name). `--mine` undoes a mistaken `--someone-else`. On a paired
   machine either flag alone changes only whose machine it is: no
   `--replace`, no new code, nothing to pair again. Both need the daemon at
   schema v59; an older bank or daemon image refuses them and names the
@@ -333,7 +333,8 @@ The rules:
   Neither needs a running daemon, so access can be withdrawn while it is
   down; `--bank <fingerprint>` makes them check the database is the bank
   you mean. With a Docker install's daemon container stopped, they run
-  through `psql` in the Postgres container.
+  through `psql` in the Postgres container, and the list shows `-` for the
+  owner of every machine but those invited with `--someone-else`.
   `invite laptop --replace` gives a paired machine a new code; its old
   token keeps working until the new code is redeemed. A revoked name can be
   invited again.

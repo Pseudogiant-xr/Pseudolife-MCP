@@ -340,4 +340,5 @@ export interface ApiErrorBody {
   error: string;
   detail?: string;
   hint?: string;
+  reason?: string;
 }

@@ -34,13 +34,16 @@ elevated line it prints comes first, then the installer once more.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -187,11 +190,10 @@ def write_config(repo: Path, kind: str, settings: dict) -> tuple[Path, list[str]
     kept unless the same key is given here. Returns the path and the
     keys that were moved."""
     path = env_file(repo)
-    if not path.is_file():
-        example = repo / "ops" / ".env.example"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(example.read_text(encoding="utf-8") if example.is_file() else "", encoding="utf-8")
-    lines = path.read_text(encoding="utf-8").splitlines()
+    example = repo / "ops" / ".env.example"
+    source = path if path.is_file() else example
+    before = source.read_text(encoding="utf-8") if source.is_file() else ""
+    lines = before.splitlines()
     block: list[str] = []
     kept: list[str] = []
     prefix = KINDS[kind]["prefix"]
@@ -228,9 +230,37 @@ def write_config(repo: Path, kind: str, settings: dict) -> tuple[Path, list[str]
     # Unchanged settings leave the file untouched, its modification time
     # included: the Windows autostart installers decide "nothing changed"
     # only when the recorded shim started after the file was last written.
-    if path.read_text(encoding="utf-8") != text:
-        path.write_text(text, encoding="utf-8")
+    if source is not path or before != text or (
+            os.name != "nt" and path.stat().st_mode & 0o077):
+        _write_settings(path, text)
     return path, sorted(moved)
+
+
+def _write_settings(path: Path, text: str) -> None:
+    """Replace ``ops/.env``, which may hold keys. On Linux and macOS it becomes a
+    file only its owner can read; a link in its place stays one, and the file it
+    leads to is replaced. On Windows the file keeps its folder's access list."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        path.write_text(text, encoding="utf-8")
+        return
+    target = path.resolve()
+    staged = None
+    try:
+        fd, staged = tempfile.mkstemp(prefix=".env.", dir=target.parent)
+        with open(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staged, target)
+    except BaseException as exc:
+        if staged:
+            with contextlib.suppress(OSError):
+                os.unlink(staged)
+        if isinstance(exc, OSError):
+            raise OSError(f"cannot write {target} as a file only you can read ({exc.strerror}); check that you "
+                          "own its folder and may write there, then run this again") from exc
+        raise
 
 
 # ── resolution ──────────────────────────────────────────────────────────────
@@ -320,12 +350,24 @@ def check(kind: str, repo: Path, settings: dict) -> list[str]:
 
 # ── state: the log, the pid file, the registration ──────────────────────────
 
+def _open_private(path: str, flags: int) -> int:
+    """An opener for the log: its owner's only, also one made earlier. A
+    device or pipe named as the log keeps its mode."""
+    fd = os.open(path, flags, 0o600)
+    if os.name != "nt":
+        info = os.fstat(fd)
+        if stat.S_ISREG(info.st_mode) and info.st_mode & 0o077:
+            with contextlib.suppress(OSError):
+                os.fchmod(fd, 0o600)
+    return fd
+
+
 def _log(log: str, text: str) -> None:
     """One timestamped runner line in the shim's log. The scheduled task has
     no console anyone reads, so this is where a failed start shows."""
     try:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "a", encoding="utf-8") as handle:
+        with open(log, "a", encoding="utf-8", opener=_open_private) as handle:
             handle.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] shim_autostart: {text}\n")
     except OSError:
         pass
@@ -468,7 +510,7 @@ def start(kind: str, repo: Path, settings: dict, *, foreground: bool) -> int:
         sys.stdout.flush()
         sys.stderr.flush()
         try:
-            fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            fd = _open_private(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
             os.dup2(fd, 1)
             os.dup2(fd, 2)
             os.close(fd)
@@ -476,7 +518,7 @@ def start(kind: str, repo: Path, settings: dict, *, foreground: bool) -> int:
             pass
         os.execvp(argv[0], argv)
     _log(log, f"starting {' '.join(argv)}")
-    handle = open(log, "ab")
+    handle = open(log, "ab", opener=_open_private)
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": handle, "stderr": subprocess.STDOUT, "cwd": str(repo),
                     "env": child_environment()}
     try:
@@ -630,7 +672,11 @@ def main(argv: list[str] | None = None) -> int:
     overrides = {k: getattr(args, k, None) for k in keys} if args.command in ("run", "config") else {}
     if args.command == "config":
         given = {k: v for k, v in overrides.items() if v not in (None, "")}
-        path, moved = write_config(repo, kind, given)
+        try:
+            path, moved = write_config(repo, kind, given)
+        except OSError as exc:
+            print(f"the {kind} shim's settings: {exc}", file=sys.stderr)
+            return 1
         print(f"wrote {', '.join(sorted(given)) or 'nothing'} for the {kind} shim into {path}")
         if moved:
             print(f"moved {', '.join(moved)} into the autostart block (the block is read last)")

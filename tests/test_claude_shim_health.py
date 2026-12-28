@@ -310,14 +310,14 @@ def test_chat_completions_thread_reasoning_effort(monkeypatch):
 
 
 def _echo_cli(system_prompt):
-    """A ClaudeCli whose `_run` records the --system-prompt it was handed."""
+    """A ClaudeCli whose `_run` records the system prompt it was handed."""
     seen = {}
     cli = shim.ClaudeCli(Path("claude.exe"), "claude-opus-5", 30.0,
                          system_override="OVERRIDE BODY")
 
     def fake_run(cmd, payload):
-        seen["system"] = (cmd[cmd.index("--system-prompt") + 1]
-                          if "--system-prompt" in cmd else None)
+        seen["system"] = (Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
+                          if "--system-prompt-file" in cmd else None)
         return 0, b'{"result": "ok"}', b""
 
     cli._run = fake_run

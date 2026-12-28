@@ -195,10 +195,10 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.run_tests(outcome)[0]["accepted"])
 
-    def test_the_groups_hold_the_51_tests_once_each(self):
+    def test_the_groups_hold_the_52_tests_once_each(self):
         tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
-        self.assertEqual(len(tests), 51)
-        self.assertEqual(len(set(tests)), 51)
+        self.assertEqual(len(tests), 52)
+        self.assertEqual(len(set(tests)), 52)
 
     def run_all(self, binaries=(Path("daemon"), Path("client")), **broken):
         seen = []

@@ -210,7 +210,6 @@ pub(super) fn isolation_notice(flag: &str, retry_after: std::time::Duration) -> 
 /// What one shim's serialized calls carry from call to call.
 #[derive(Default)]
 pub(super) struct Calls {
-    instructions: Option<Instructions>,
     /// Isolation flags this CLI refused, and when. A refused flag is left out
     /// until the health interval has passed, then offered again, so a CLI
     /// updated under a running shim regains isolation without a restart.
@@ -235,21 +234,32 @@ impl Calls {
     }
 }
 
+/// One call's system prompt in a file only this user can read, removed after
+/// the call. It never goes on the command line, which other accounts can list.
 pub(super) struct Instructions(PathBuf);
 impl Instructions {
-    pub fn new() -> Result<Self, std::io::Error> {
+    pub fn new(text: &str) -> Result<Self, std::io::Error> {
         let path =
-            std::env::temp_dir().join(format!("codex-shim-instr-{}.md", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("extractor-shim-instr-{}.md", uuid::Uuid::new_v4()));
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        opts.open(&path)?;
-        Ok(Self(path))
+        private_mode(&mut opts);
+        let mut file = opts.open(&path)?;
+        let written = Self(path);
+        file.write_all(text.as_bytes())?;
+        Ok(written)
     }
+}
+
+/// A file these options create is readable by its owner only.
+fn private_mode(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = options;
 }
 impl Drop for Instructions {
     fn drop(&mut self) {
@@ -360,7 +370,6 @@ pub(super) async fn call(
         }
         _ => system.into(),
     };
-    let mut payload = user.to_owned();
     let mut args: Vec<String> = if c.kind == Kind::Claude {
         [
             "-p",
@@ -408,48 +417,24 @@ pub(super) async fn call(
             args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
         }
     }
-    let mut claude_prompt = None;
-    if c.kind == Kind::Claude {
-        let batch = cfg!(windows)
-            && c.cli.extension().is_some_and(|s| {
-                matches!(
-                    s.to_string_lossy().to_ascii_lowercase().as_str(),
-                    "cmd" | "bat"
-                )
-            });
-        if !system.is_empty() && batch {
-            let file = Instructions::new()?;
-            fs::write(&file.0, system.as_bytes())?;
-            args.extend([
-                "--system-prompt-file".into(),
-                file.0.to_string_lossy().into_owned(),
-            ]);
-            claude_prompt = Some(file);
-        } else if !system.is_empty() && system.chars().count() <= 24000 {
-            args.extend(["--system-prompt".into(), system]);
-        } else if !system.is_empty() {
-            payload = format!("{system}\n\n{payload}");
-        }
-    } else {
-        if !system.is_empty() {
-            if calls.instructions.is_none() {
-                calls.instructions = Some(Instructions::new()?);
-            }
-            let path = &calls.instructions.as_ref().expect("instructions").0;
-            // Match Path.write_text's native newline translation.
-            fs::write(
-                path,
-                if cfg!(windows) {
-                    system.replace('\n', "\r\n")
-                } else {
-                    system
-                },
-            )?;
-            args.extend([
-                "-c".into(),
-                format!("model_instructions_file={}", path.display()),
-            ]);
-        }
+    // Held until the CLI has ended, retries included.
+    let mut prompt = None;
+    if !system.is_empty() {
+        // Codex: match Path.write_text's native newline translation.
+        let file = Instructions::new(&if c.kind == Kind::Codex && cfg!(windows) {
+            system.replace('\n', "\r\n")
+        } else {
+            system
+        })?;
+        let path = file.0.display();
+        args.extend(if c.kind == Kind::Claude {
+            ["--system-prompt-file".into(), path.to_string()]
+        } else {
+            ["-c".into(), format!("model_instructions_file={path}")]
+        });
+        prompt = Some(file);
+    }
+    if c.kind == Kind::Codex {
         args.push("-".into());
     }
     // Decided once per call: a flag refused during this call stays out of its
@@ -465,7 +450,7 @@ pub(super) async fn call(
             isolation_at..isolation_at,
             isolation.iter().map(|flag| (*flag).to_owned()),
         );
-        let (status, out, err) = run(c, &argv, &payload).await?;
+        let (status, out, err) = run(c, &argv, user).await?;
         if !status.success()
             && let Some(flag) = refused_isolation_flag(&String::from_utf8_lossy(&err))
                 .filter(|flag| isolation.contains(flag))
@@ -479,7 +464,7 @@ pub(super) async fn call(
         break (status, out, err);
     };
     let out = String::from_utf8_lossy(&out);
-    drop(claude_prompt);
+    drop(prompt);
     let err = String::from_utf8_lossy(&err);
     if !status.success() {
         let (mut detail, mut full) = cli_output(c.kind, &out, &err);
@@ -554,10 +539,30 @@ pub(super) fn log(c: &Config, line: &str) {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        private_mode(&mut options);
+        if let Ok(mut f) = options.open(path) {
             let _ = writeln!(f, "{line}");
         }
     }
+}
+
+/// Keeps a log an earlier shim created to its owner, once at start. Only a
+/// regular file: `--log` may name a device.
+pub(super) fn keep_log_private(c: &Config) {
+    #[cfg(unix)]
+    if let Some(path) = c.log.as_ref().filter(|path| path.is_file())
+        && let Ok(file) = OpenOptions::new().append(true).open(path)
+        && let Ok(info) = file.metadata()
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if info.is_file() && info.permissions().mode() & 0o077 != 0 {
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = c;
 }
 
 #[cfg(test)]
@@ -638,6 +643,11 @@ mod tests {
                 journal.display(),
                 dir.join("caching").display()
             );
+            // The prompt file the call names, as this run could read it.
+            script += &format!(
+                "for a in \"$@\"; do f=${{a#model_instructions_file=}}; case $f in */extractor-shim-instr-*) ls -l \"$f\" | cut -c1-10; cat \"$f\"; echo;; esac; done >> '{}'\n",
+                dir.join("prompts").display()
+            );
             for flag in refuse {
                 script += &format!(
                     "for a in \"$@\"; do [ \"$a\" = '{flag}' ] && {{ echo \"error: unknown option '{flag}'\" >&2; exit 1; }}; done\n"
@@ -665,6 +675,10 @@ mod tests {
             ];
             args.extend(extra.iter().map(Into::into));
             super::super::config::parse(args).unwrap().unwrap()
+        }
+        /// The mode and text of every prompt file a run was given.
+        fn prompts(&self) -> String {
+            fs::read_to_string(self.dir.join("prompts")).unwrap_or_default()
         }
         fn argvs(&self) -> Vec<String> {
             fs::read_to_string(self.dir.join("journal"))
@@ -711,13 +725,95 @@ mod tests {
                 .unwrap(),
             "OK"
         );
-        assert_eq!(
-            fake.argvs(),
-            [
-                ISOLATED.to_owned(),
-                format!("{ISOLATED}[--effort][low][--system-prompt][sys]")
-            ]
-        );
+        let argvs = fake.argvs();
+        assert_eq!(argvs.len(), 2);
+        assert_eq!(argvs[0], ISOLATED);
+        let with_prompt = format!("{ISOLATED}[--effort][low][--system-prompt-file][");
+        assert!(argvs[1].starts_with(&with_prompt), "{}", argvs[1]);
+    }
+
+    /// Each call's system prompt, however long, reaches the CLI as a file
+    /// only this user can read, and the file is gone afterwards.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_system_prompt_reaches_both_clis_in_a_private_file() {
+        let long = "known fact ".repeat(3000);
+        for kind in ["claude", "codex"] {
+            let fake = FakeClaude::new(&["--safe-mode"], None);
+            let c = super::super::config::parse(vec![
+                kind.into(),
+                "--cli".into(),
+                fake.dir.join("claude").into_os_string(),
+                "--model".into(),
+                "fixture".into(),
+            ])
+            .unwrap()
+            .unwrap();
+            let mut calls = Calls::default();
+            for system in ["known fact one", long.as_str()] {
+                let _ = call(&c, &mut calls, system, "hi", "fixture", None).await;
+            }
+            // Claude ran three times: once more without the refused flag.
+            let first = "-rw-------\nknown fact one\n";
+            let expected = if kind == "claude" {
+                format!("{first}{first}-rw-------\n{long}\n")
+            } else {
+                format!("{first}-rw-------\n{long}\n")
+            };
+            assert_eq!(fake.prompts(), expected, "{kind}");
+            for argv in fake.argvs() {
+                assert!(!argv.contains("known fact"), "{kind}: {argv}");
+                let path = argv
+                    .split(['[', ']', '='])
+                    .find(|a| a.contains("shim-instr-"));
+                assert!(!PathBuf::from(path.unwrap()).exists(), "{kind}: {argv}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_time_out_names_no_prompt() {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = FakeClaude::new(&[], None);
+        let cli = fake.dir.join("claude");
+        fs::write(&cli, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let c = fake.config_with(&["--call-timeout", "0.2"]);
+        let mut calls = Calls::default();
+        let error = call(&c, &mut calls, "known fact one", "hi", "fixture", None)
+            .await
+            .unwrap_err()
+            .message;
+        assert!(error.contains("timed out after 0.2 seconds"), "{error}");
+        assert!(!error.contains("known fact"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_is_its_owners_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = FakeClaude::new(&[], None);
+        let mode =
+            |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let new = fake.dir.join("logs/new.log");
+        let old = fake.dir.join("old.log");
+        fs::write(&old, "earlier line\n").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
+        for path in [&new, &old] {
+            let c = fake.config_with(&["--log", path.to_str().unwrap()]);
+            keep_log_private(&c);
+            log(&c, "a line");
+            assert_eq!(mode(path), 0o600, "{}", path.display());
+        }
+        assert_eq!(fs::read_to_string(&old).unwrap(), "earlier line\na line\n");
+        // A device stays as it is, and a missing log is not made here.
+        let null = mode(std::path::Path::new("/dev/null"));
+        keep_log_private(&fake.config_with(&["--log", "/dev/null"]));
+        assert_eq!(mode(std::path::Path::new("/dev/null")), null);
+        let missing = fake.dir.join("missing.log");
+        keep_log_private(&fake.config_with(&["--log", missing.to_str().unwrap()]));
+        assert!(!missing.exists());
     }
 
     #[cfg(unix)]

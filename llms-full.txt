@@ -4419,6 +4419,18 @@ CLI's own API-price figures; how a subscription's usage limits weigh cache
 writes was not measured. A Claude CLI that does not know the variable
 ignores it and caches as before.
 
+**Whom both CLI shims answer.** They answer programs: the daemon, under
+whatever address you configured, and command-line tools such as `curl`. They
+refuse browsers and web pages with HTTP 403, so look at `/health` with
+`curl`. A client that sends an `Accept-Language` header, or any
+`Accept-Encoding` other than plain `gzip`, as many HTTP libraries do, must
+reach the shim by an IP address, `localhost` or the name in the shim's
+`--host`; under any other name it gets HTTP 421 with that advice. The daemon
+sends neither header, so it needs no change. The shim asks for no password,
+so other accounts on the computer and other containers on the Docker bridge
+can call it too. It passes the system prompt to the CLI in a temporary file
+only your account can read, and keeps its log to your account as well.
+
 1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
    through the installed native client (`pseudolife-mcp extractor-shim
@@ -6819,22 +6831,26 @@ park. Give the maintainer's own client a `PSEUDOLIFE_MCP_TOKENS` entry of
 its own, list that principal here and in `allowed_principals`, and keep its
 bearer out of agent sessions.
 
-`not_owner_principals` (default empty, schema v59) names the environment
-principals that are someone else's rather than the bank owner's. Every
+`not_owner_principals` (default empty, schema v59) names the principals
+that are someone else's rather than the bank owner's, environment principals
+and paired machines alike. Every
 principal is the owner's unless it says otherwise: the `PSEUDOLIFE_MCP_TOKENS`
 names and `default` (for `PSEUDOLIFE_MCP_TOKEN`) unless listed here, and
 every machine invited with `pseudolife-mcp invite` unless it was invited with
 `--someone-else` (a re-invite keeps what the name was; `invite <name> --mine`
-undoes a mistaken `--someone-else`). A Console holding an owner principal's token shows the
+undoes a mistaken `--someone-else`). A name listed here is someone else's
+whatever its invite said. A Console holding an owner principal's token shows the
 board mail of all the owner's principals (see
 [whose mail the Console's Board shows](#whose-mail-the-consoles-board-shows)).
 List a name here when its token belongs to someone else: before `invite`
 existed, the token map was the way to give someone a token. The key is set
 in `config.yaml` only: `POST /api/config` refuses it, since every
-environment principal can call that route. It changes what the Console's
-Board shows and which sessions may send the board's T3 Code notices
-([Sessions run in T3 Code](#sessions-run-in-t3-code)), and nothing else;
-such a principal keeps the rights it had.
+environment principal can call that route. The daemon reads it at its next
+start. It changes what the Console's
+Board shows, which sessions may send the board's T3 Code notices
+([Sessions run in T3 Code](#sessions-run-in-t3-code)) and who the
+maintainer's side of the Console serves; such a principal keeps every other
+right it had.
 
 The installed shim starts its adapter (for Codex, its per-thread registry) by
 default when it holds a bearer token (`PSEUDOLIFE_MCP_TOKEN` or
@@ -7770,15 +7786,27 @@ search takes a role without scrolling.
 The Board lists every session, but its unread counts and its mail and wake
 timeline follow the principal of the token the Console uses (schema v59).
 When that principal is the bank owner's, they cover every principal of the
-owner's: the environment principals not listed in
-`coordination.not_owner_principals`, every invited machine not invited with
+owner's: the environment principals, every invited machine not invited with
 `pseudolife-mcp invite --someone-else` (and not revoked; `--mine` undoes
-that), and passkey-signed
-maintainer mail. Any other principal sees its own mail only. The timeline
+that), each unless `coordination.not_owner_principals` lists it, and
+passkey-signed maintainer mail. Any other principal sees its own mail only. The timeline
 shows who mailed whom and when, the wake decision and the delivery path,
 never a message body, and holds the newest 100 events across those
 principals. Mailboxes do not widen: receiving, acknowledging and reading
 history still need the exact principal and the session's own credential.
+
+The maintainer's side of the Console (signed messages and their replies,
+passkeys, recent key changes, and giving or taking roles) serves the owner's
+principals only: `/api/maintainer` and every route below it answer any other
+principal `403 principal_not_allowed` with `reason: not_owner`, and its Console
+says that only the bank owner can use this. They need Board access too: one of
+the owner's principals without it (a machine invited with `--no-board`, say)
+gets the same refusal without a reason, so use one that has it. The daemon reads its
+stored principals again about every 10 seconds, and a change of
+`--someone-else` or `--mine` counts from the next read that succeeds. While it
+cannot read them, the last answer holds until it is 60 seconds old; then an
+invited machine of the owner's gets `503 principals_unavailable` there until a
+read succeeds.
 
 This widens what a token can read: any token of the owner's, on any of the
 owner's machines, can read the board metadata of every one of the owner's
@@ -17093,8 +17121,8 @@ The rules:
   `--no-board` its board access. `--someone-else` marks a machine that is
   not yours: the bank owner's Console then does not show its board mail
   (schema v59; every other invited machine is the owner's, and so are the
-  `PSEUDOLIFE_MCP_TOKENS` principals unless `coordination.not_owner_principals`
-  lists them). `--mine` undoes a mistaken `--someone-else`. On a paired
+  `PSEUDOLIFE_MCP_TOKENS` principals, unless `coordination.not_owner_principals`
+  lists the name). `--mine` undoes a mistaken `--someone-else`. On a paired
   machine either flag alone changes only whose machine it is: no
   `--replace`, no new code, nothing to pair again. Both need the daemon at
   schema v59; an older bank or daemon image refuses them and names the
@@ -17121,7 +17149,8 @@ The rules:
   Neither needs a running daemon, so access can be withdrawn while it is
   down; `--bank <fingerprint>` makes them check the database is the bank
   you mean. With a Docker install's daemon container stopped, they run
-  through `psql` in the Postgres container.
+  through `psql` in the Postgres container, and the list shows `-` for the
+  owner of every machine but those invited with `--someone-else`.
   `invite laptop --replace` gives a paired machine a new code; its old
   token keeps working until the new code is redeemed. A revoked name can be
   invited again.
