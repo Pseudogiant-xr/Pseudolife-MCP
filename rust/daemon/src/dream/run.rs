@@ -1120,6 +1120,9 @@ struct SlotRow {
     chronicle_event_id: Option<i64>,
     /// Event rows journal `attribute_norm` "event", not `norm_key`.
     attribute_norm: Option<String>,
+    /// The write's own stamp, so that a write right after it is later than
+    /// the row (`dream::undo_slot`); None: now.
+    at: Option<f64>,
 }
 
 /// A claim's journaled pre-image: `(prev_kind, prev)` of `SlotRow`.
@@ -1192,7 +1195,7 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
         Some((v, s, c, p)) => (Some(v.clone()), Some(s.clone()), Some(*c as f32), p.clone()),
         None => (None, None, None, None),
     };
-    let at = now();
+    let at = row.at.unwrap_or_else(now);
     let row = &row;
     let (entity_norm, attribute_norm) = (&entity_norm, &attribute_norm);
     let (pv, ps, pp) = (&pv, &ps, &pp);
@@ -1737,6 +1740,7 @@ impl Pass<'_> {
                 src_entry_id: src_id,
                 chronicle_event_id: Some(ev_id),
                 attribute_norm: Some("event".into()),
+                at: None,
             };
             add_run_slot(self.ready, run_id, row).await?;
             self.c.run_seq += 1;
@@ -2170,7 +2174,8 @@ impl Pass<'_> {
                             crate::fact_resolve::cortex_resolve(self.svc, self.ready, r).await?;
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {
                             self.c.qt_promoted += 1;
-                            Ok(json!({"action": "quarantine_promoted"}))
+                            Ok(json!({"action": "quarantine_promoted",
+                                      "last_confirmed": rr["record"]["last_confirmed"]}))
                         } else {
                             let mut a = args();
                             a.provenance = marked(low, &witness);
@@ -2272,6 +2277,12 @@ impl Pass<'_> {
                 src_entry_id: src_id,
                 chronicle_event_id: None,
                 attribute_norm: None,
+                at: matches!(
+                    action.as_str(),
+                    "inserted" | "superseded" | "quarantine_promoted"
+                )
+                .then(|| res["last_confirmed"].as_f64())
+                .flatten(),
             };
             add_run_slot(self.ready, run_id, row).await?;
             self.c.run_seq += 1;
@@ -2352,7 +2363,7 @@ where
     // fallback can take a few seconds of probing.
     let flight = match state.flight.begin(trigger, now()) {
         Ok(flight) => flight,
-        Err(running) => return Start::Refused(super::flight::skipped_reply(&running)),
+        Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
     let built = match build().await {
         Ok(built) => built,

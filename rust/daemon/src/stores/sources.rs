@@ -108,6 +108,22 @@ pub fn is_reserved(token: &str) -> bool {
         || token.starts_with(ENTRY_PREFIX)
 }
 
+/// The name a promoted note leaves when its own source is none
+/// ([`names_a_note`]).
+pub const NOTE: &str = "note";
+
+/// Whether `p`, on a record, is the name of a note promoted onto it: every
+/// promotion leaves its note's source name (`store::promotion`), and the
+/// rest of a record's provenance is these tokens and the dream's marks.
+pub fn names_a_note(p: &str) -> bool {
+    !p.is_empty()
+        && !is_reserved(p)
+        && p != "unbacked"
+        && !["dream:", "quarantine:", "span:", "ep:", "src:"]
+            .iter()
+            .any(|mark| p.starts_with(mark))
+}
+
 fn is_marker(token: &str) -> bool {
     token == HAND || entry_id(token).is_some()
 }
