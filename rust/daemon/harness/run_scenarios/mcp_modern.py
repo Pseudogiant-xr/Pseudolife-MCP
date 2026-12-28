@@ -3,6 +3,7 @@
 import copy
 import http.client
 import json
+from pathlib import Path
 
 from mcp_wire import Session
 
@@ -11,11 +12,30 @@ VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
 
 
+# The tool list the daemon ships and, in its place, what a recording holds.
+TOOLS = Path(__file__).resolve().parents[2] / "src/mcp/tools.jsonl"
+SHIPPED_TOOLS = "<every tool of src/mcp/tools.jsonl, in order>"
+
+
+def scrub_tools(resp):
+    """The list is compared with the file it is built from, not with a copy
+    in the recording, which every edit of a tool's description would break."""
+    result = (resp.get("json") or {}).get("result") if isinstance(resp.get("json"), dict) else None
+    if isinstance(result, dict) and "tools" in result:
+        shipped = [json.loads(line) for line in TOOLS.read_text(encoding="utf-8").splitlines() if line]
+        if result["tools"] == shipped:
+            result["tools"] = SHIPPED_TOOLS
+    return resp
+
+
 def register(harness):
+    harness.register_response_scrub("/mcp", scrub_tools)
+
     class McpModern(harness.Scenario):
         name = "mcp-modern"
         env = {"PSEUDOLIFE_MCP_TOKEN": harness.T_DEFAULT}
         unreachable_database = True
+        read_only_bank = True  # never opened: only that it stays as it was
         settle = False
         snapshot_settle = False
         start_stages = ()

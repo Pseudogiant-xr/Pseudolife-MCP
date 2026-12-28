@@ -35,7 +35,8 @@ EXCEPTIONS = {
     },
     'w1a_golden': {name: 'Existing timeline/live-only scenario has no golden replay; both arms execute live.'
                    for name in ('lease-held', 'reaper', 'stamped', 'null-embedding',
-                                'unconstrained-dims', 'db-lost')},
+                                'unconstrained-dims')}
+                  | {'db-lost': 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'},
     'w1a_platform': {
         'linux': {},
         'windows': {},

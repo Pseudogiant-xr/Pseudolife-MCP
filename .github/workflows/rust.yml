@@ -1647,6 +1647,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py rust/daemon/harness/test_scenario_fixtures.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
           exit $LASTEXITCODE
+      # Daemon scenarios that ran only by hand until December 2026: a database
+      # that refuses connections, the MCP protocol without a session and its
+      # subscriptions, a search's explanation. Each runs as it is and once
+      # with a deliberate break it must notice. A step of its own, so that a
+      # red one is named by its step. Linux only: they rest on sockets and
+      # process stops, and a Windows leg first needs 10 clean hosted runs
+      # (CLAUDE.md). Ten minutes let one daemon that never starts reach its
+      # limit (180 s) and clean up (60 s) beside the others.
+      - name: Recorded daemon scenarios
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_RECORDED_SCENARIOS_DAEMON: rust/target/release/pseudolife-daemon
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-onnx-fixture.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_recorded_scenarios_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/recorded-daemon-scenarios.xml')
+          exit $LASTEXITCODE
       # The updater transaction tests, split by test function into two files
       # of about equal hosted Windows time (the shared fixture is
       # rust/cli_harness/update_transactions_support.py). On hosted Windows

@@ -1225,35 +1225,46 @@ class UnconstrainedDims(Scenario):
 
 
 class DbLost(Scenario):
-    """Storage exists, then the database refuses new connections: /health
-    pings fail (degraded, 503); allowed again, both recover."""
+    """Storage exists, then the database refuses new connections: /health's
+    ping, which opens a connection of its own, fails (degraded, 503); allowed
+    again, the daemon is ready without a restart.
+
+    Rust alone, against the values below: the rest of /health is not what
+    this scenario is about, and it changes with every release."""
     name = "db-lost"
+    native_validation = True
+    REFUSED = {"status": "degraded", "db": "error: <free>", "ready": False, "pending": []}
+    SERVING = {"status": "ok", "db": "ok", "ready": True, "pending": []}
 
     def __init__(self):
         self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
 
+    def prepare_home(self, home):
+        self.ci_fixture = True  # needs an embedder to become ready, not a real model
+        return super().prepare_home(home)
+
     def timeline(self, procs, holders):
         import psycopg
-        out = self.partial = []
-        dbs = [pg.name(f"{pg.PREFIX}db_lost_{side}") for side in ("py", "rs")]
+
+        def health(label, status, want):
+            got = call(procs["rust"].port, "GET", "/health")
+            body = got.get("json") or {}
+            c = case(label, "GET", "/health")
+            c["_answers"] = ({"status": status, "json": want},
+                             {"status": got["status"], "json": {k: body[k] for k in want if k in body}})
+            return c
+
+        db = pg.name(f"{pg.PREFIX}db_lost_rs")
+        if not pg.DISPOSABLE_NAME.fullmatch(db):
+            raise RuntimeError(f"refusing to fence non-disposable database {db!r}")
         with psycopg.connect(pg.dsn(pg.name(f"{pg.PREFIX}db_lost_t")), autocommit=True) as conn:
             assert_disposable(conn)
-            for db in dbs:
-                if not pg.DISPOSABLE_NAME.fullmatch(db):
-                    raise RuntimeError(f"refusing to fence non-disposable database {db!r}")
-                conn.execute(f'ALTER DATABASE "{db}" WITH ALLOW_CONNECTIONS false')
+            conn.execute(f'ALTER DATABASE "{db}" WITH ALLOW_CONNECTIONS false')
             try:
-                c = case("health while the database refuses connections", "GET", "/health")
-                c["_answers"] = (call(procs["python"].port, "GET", "/health"),
-                                 call(procs["rust"].port, "GET", "/health"))
-                out.append(c)
+                refused = health("health while the database refuses connections", 503, self.REFUSED)
             finally:
-                for db in dbs:
-                    conn.execute(f'ALTER DATABASE "{db}" WITH ALLOW_CONNECTIONS true')
-        c = case("health after connections are allowed again", "GET", "/health")
-        c["_answers"] = (call(procs["python"].port, "GET", "/health"), call(procs["rust"].port, "GET", "/health"))
-        out.append(c)
-        return out
+                conn.execute(f'ALTER DATABASE "{db}" WITH ALLOW_CONNECTIONS true')
+        return [refused, health("health after connections are allowed again", 200, self.SERVING)]
 
 
 class Encodings(Scenario):

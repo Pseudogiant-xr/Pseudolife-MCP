@@ -50,14 +50,18 @@ RETIRED_SUITES = frozenset({"cli-live", "judges", "h5-audit", "h5-backup", "h5-w
 UNREPLAYED_SCENARIOS = frozenset({
     # h5-w1a: live with a same-run recording, then its replay.
     "tokens", "tokenless", "pair-budget", "config", "extractor", "db-down", "lease-held", "reaper",
-    "dim-mismatch", "stamped", "seeded", "json-float-shortest-ties", "trust-bind", "null-embedding",
-    "unconstrained-dims", "db-lost", "encodings", "map-order", "map-order-reversed", "mcp-modern",
-    "mcp-modern-subscriptions", "mcp-cancellation", "mcp-modern-cancellation", "mcp-dream-rollback",
-    "mcp-search-explain",
+    "dim-mismatch", "stamped", "seeded", "trust-bind", "null-embedding", "unconstrained-dims", "encodings", "map-order",
+    "map-order-reversed", "mcp-cancellation", "mcp-modern-cancellation",
+    # Can go: Rust tests that CI runs check the same (29 December 2026).
+    "json-float-shortest-ties",  # pyjson.rs: json_float_shortest_ties
+    "mcp-dream-rollback",  # dream/rollback_recorded_tests.rs, dream/rollback_later_tests.rs
     # h5-background: live only.
     "session-reap", "session-restart", "session-resume-refusal", "session-sweep",
     "session-tombstone-restart", "sweep-recovery",
 })
+# Pytest files that run daemon scenarios, one run.py call each, and name them
+# as the keys of a literal SCENARIOS table.
+SCENARIO_FILES = ("rust/daemon/harness/test_recorded_scenarios_ci.py",)
 # Run text that starts a Python oracle to compare the candidate against, or
 # replays a recording the same run made from one. No job a pull request, a
 # batch, a master push, a schedule or manual CI starts may hold one.
@@ -227,13 +231,17 @@ def check(workflow):
     assert set(rows) == golden_rows | set(UNREPLAYED_ROWS), 'accepted row neither replayed nor named unreplayed'
     assert set(ROW_SUITES) == golden_rows, 'parity scope routes a row no shard replays'
 
-    # Every daemon scenario replays its committed golden, or is named.
+    # Every daemon scenario runs in a parity step, against its committed
+    # golden or the values it holds itself, or is named.
     golden_scenarios = set()
     for step in parity['steps']:
         for words in commands(step.get('run', '')):
             if words[:3] == ['python', 'rust/daemon/harness/run.py', 'golden'] and '--only' in words:
                 golden_scenarios.update(itertools.takewhile(lambda w: not w.startswith('--'),
                                                             words[words.index('--only') + 1:]))
+            if words[:3] == ['python', '-m', 'pytest']:
+                for path in set(SCENARIO_FILES) & set(words):
+                    golden_scenarios.update(assigned_list(path, 'SCENARIOS'))
     unknown = (golden_scenarios | UNREPLAYED_SCENARIOS) - daemon_scenarios()
     assert not unknown, f'unknown daemon scenario named: {sorted(unknown)}'
     assert golden_scenarios.isdisjoint(UNREPLAYED_SCENARIOS), 'a replayed daemon scenario is still named unreplayed'
