@@ -383,22 +383,26 @@ park. Give the maintainer's own client a `PSEUDOLIFE_MCP_TOKENS` entry of
 its own, list that principal here and in `allowed_principals`, and keep its
 bearer out of agent sessions.
 
-`not_owner_principals` (default empty, schema v59) names the environment
-principals that are someone else's rather than the bank owner's. Every
+`not_owner_principals` (default empty, schema v59) names the principals
+that are someone else's rather than the bank owner's, environment principals
+and paired machines alike. Every
 principal is the owner's unless it says otherwise: the `PSEUDOLIFE_MCP_TOKENS`
 names and `default` (for `PSEUDOLIFE_MCP_TOKEN`) unless listed here, and
 every machine invited with `pseudolife-mcp invite` unless it was invited with
 `--someone-else` (a re-invite keeps what the name was; `invite <name> --mine`
-undoes a mistaken `--someone-else`). A Console holding an owner principal's token shows the
+undoes a mistaken `--someone-else`). A name listed here is someone else's
+whatever its invite said. A Console holding an owner principal's token shows the
 board mail of all the owner's principals (see
 [whose mail the Console's Board shows](#whose-mail-the-consoles-board-shows)).
 List a name here when its token belongs to someone else: before `invite`
 existed, the token map was the way to give someone a token. The key is set
 in `config.yaml` only: `POST /api/config` refuses it, since every
-environment principal can call that route. It changes what the Console's
-Board shows and which sessions may send the board's T3 Code notices
-([Sessions run in T3 Code](#sessions-run-in-t3-code)), and nothing else;
-such a principal keeps the rights it had.
+environment principal can call that route. The daemon reads it at its next
+start. It changes what the Console's
+Board shows, which sessions may send the board's T3 Code notices
+([Sessions run in T3 Code](#sessions-run-in-t3-code)) and who the
+maintainer's side of the Console serves; such a principal keeps every other
+right it had.
 
 The installed shim starts its adapter (for Codex, its per-thread registry) by
 default when it holds a bearer token (`PSEUDOLIFE_MCP_TOKEN` or
@@ -1334,15 +1338,27 @@ search takes a role without scrolling.
 The Board lists every session, but its unread counts and its mail and wake
 timeline follow the principal of the token the Console uses (schema v59).
 When that principal is the bank owner's, they cover every principal of the
-owner's: the environment principals not listed in
-`coordination.not_owner_principals`, every invited machine not invited with
+owner's: the environment principals, every invited machine not invited with
 `pseudolife-mcp invite --someone-else` (and not revoked; `--mine` undoes
-that), and passkey-signed
-maintainer mail. Any other principal sees its own mail only. The timeline
+that), each unless `coordination.not_owner_principals` lists it, and
+passkey-signed maintainer mail. Any other principal sees its own mail only. The timeline
 shows who mailed whom and when, the wake decision and the delivery path,
 never a message body, and holds the newest 100 events across those
 principals. Mailboxes do not widen: receiving, acknowledging and reading
 history still need the exact principal and the session's own credential.
+
+The maintainer's side of the Console (signed messages and their replies,
+passkeys, recent key changes, and giving or taking roles) serves the owner's
+principals only: `/api/maintainer` and every route below it answer any other
+principal `403 principal_not_allowed` with `reason: not_owner`, and its Console
+says that only the bank owner can use this. They need Board access too: one of
+the owner's principals without it (a machine invited with `--no-board`, say)
+gets the same refusal without a reason, so use one that has it. The daemon reads its
+stored principals again about every 10 seconds, and a change of
+`--someone-else` or `--mine` counts from the next read that succeeds. While it
+cannot read them, the last answer holds until it is 60 seconds old; then an
+invited machine of the owner's gets `503 principals_unavailable` there until a
+read succeeds.
 
 This widens what a token can read: any token of the owner's, on any of the
 owner's machines, can read the board metadata of every one of the owner's
@@ -2909,14 +2925,14 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; without `urgent`, a signed maintainer message (`reason: maintainer_message`), mail from that conductor (`reason: conductor`) and the daemon's message that a lease was granted to the recipient (`reason: lease_grant`) ring it whatever its park says; for any other mail a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` when that urgent reopen or mail from the project's conductor rings a done park (not for a signed maintainer message or a granted lease) |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
-| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
+| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`, or `maintainer_hour` for signed maintainer messages to one recipient) | the parked need, if any; never with `maintainer_hour` |
 
 `reason` says which branch decided (`active`, `parked_done`, `wake_disabled`,
 `listener_unknown`, `listener_expired`, `listener_rearming`, `no_steer_path`,
-`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `conductor`,
-`need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed
-path at send time; it does not mean that a turn started, that the recipient
-read the message, or that it acted.
+`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `maintainer_message`,
+`conductor`, `lease_grant`, `need_not_cleared`, `no_park`, or a cap). `rung`
+is evidence of a known armed path at send time; it does not mean that a turn
+started, that the recipient read the message, or that it acted.
 
 A receipt for a recipient the board rings through T3 says what became of
 its notice and carries `wake.route`: `t3`, or `listener` once a withdrawal
@@ -6006,18 +6022,38 @@ in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
 run the launcher by the full path the installer and the session notices
 print.
 
-On a client machine, `pseudolife-mcp update --clients-only` uses
-`--daemon-url` first, then `PSEUDOLIFE_MCP_DAEMON_URL`. If neither is set
-and no local daemon container was found, it can read the private
-`pseudolife/connection.json` in the selected Codex home. It asks that
-daemon directly for its release on `/health` without a credential. A
-local container keeps the Docker update path. If Docker is installed but
-unavailable, only a remote connection can take the client path.
+**On a client machine** the update installs the release that the bank's
+daemon runs, so update the daemon first. It asks that daemon on `/health`,
+without a credential, and needs its address:
 
-An older updater such as 0.29.0 needs the URL before it can install the
-new client. Run `pseudolife-mcp update --clients-only --daemon-url https://bank.example.com`
-with your own daemon origin. If Codex refresh is deferred, run the printed
-command in a terminal to answer the hook approval question.
+```bash
+pseudolife-mcp update --daemon-url https://bank.example.com
+```
+
+- `PSEUDOLIFE_MCP_DAEMON_URL` in the environment does the same as the option,
+  which wins over it.
+- With neither, `pseudolife-mcp update --clients-only` can read the address
+  that is saved for Codex, in the private `pseudolife/connection.json` in the
+  selected Codex home. A plain `pseudolife-mcp update` does not read it: it
+  asks `http://127.0.0.1:8765`, and stops when no daemon answers there.
+- A local daemon container, even a stopped one, keeps the Docker update path.
+  Docker with only other containers does not. If Docker is installed but
+  unavailable, only a remote connection can take the client path.
+
+**An older client may need one of these once**, after the bank has the new
+release:
+
+- One such as 0.29.0 does not read the saved address: give it
+  `--daemon-url`, also with `--clients-only`.
+- 0.33.0 and earlier stop with `docker is installed but did not answer` where
+  Docker runs but holds no Pseudolife daemon. The command above, with an
+  address that is not loopback, goes on. If the bank is reached through a
+  tunnel at `127.0.0.1` or `localhost`, set `PSEUDOLIFE_DOCKER` to `none` for
+  that run, and add `--daemon-url` when the tunnel is not at
+  `http://127.0.0.1:8765`.
+
+If Codex refresh is deferred, run the printed command in a terminal to answer
+the hook approval question.
 
 | command | what it does |
 |---|---|
@@ -6816,9 +6852,8 @@ On a client-only machine the run reads the daemon's `/health` and, when the
 daemon runs a newer release than the current shim runtime here, installs
 exactly that release as a new shim runtime, refreshes the plugin cache and
 runs the Codex step, as `pseudolife-mcp update --clients-only` does. It
-never moves past the daemon's release and never downgrades; a daemon that
-does not answer changes nothing (attended, `--clients-only` falls back to
-the newest release; unattended it does not guess), and only a plain
+never moves past the daemon's release and never downgrades; when the daemon
+does not answer, nothing changes, as in an attended run, and only a plain
 release number (`N.N.N`) is installed, never a pre-release or anything else
 an unauthenticated `/health` might carry. It reads no knob and no
 board, and needs no bearer: running sessions keep their runtime and new

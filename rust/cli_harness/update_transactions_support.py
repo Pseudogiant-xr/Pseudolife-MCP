@@ -66,8 +66,7 @@ def release_files(a):
  # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
  return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
 if a[:1]==["inspect"] and a[-1:]==[PG]:
- # Real Docker: `[]` on stdout for a plain inspect of a missing object.
- if pg is None:code=1;out="Error: No such object: "+PG if "-f" in a else "[]"
+ if pg is None:code=1;out="error: no such object: "+PG
  elif "-f" in a:
   f=a[a.index("-f")+1]
   if "State.Status" in f:out=pg["Id"]+"|"+pg.get("status","running")+"|"+pg.get("health","healthy")
@@ -259,6 +258,10 @@ elif a[:1]==["cp"]:
 p.write_text(json.dumps(s))
 if mark:p.with_name(mark).touch()
 if slow:time.sleep(60);raise SystemExit(1)
+if code and "inspect" in a[:2] and a[0]!="manifest":
+ # A failed inspect answers `[]` on stdout, or an empty line with a format,
+ # whether the object or the engine is missing; the reason is on stderr.
+ sys.stderr.write(out+"\n");out="" if "-f" in a or "--format" in a else "[]"
 # The helpers' NUL-framed answers carry no trailing newline, as Docker relays them.
 sys.stdout.write(out if out.endswith("\0") else out+"\n")
 raise SystemExit(code)

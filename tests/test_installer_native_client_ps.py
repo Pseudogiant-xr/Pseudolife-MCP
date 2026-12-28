@@ -65,6 +65,7 @@ needs_client = pytest.mark.skipif(
 
 STUB = r'''#!/bin/sh
 printf '%s\n' "$*" >>"$NATIVE_CALLS"
+printf '%s\n' "$0" >>"$NATIVE_CALLS.from"
 case "$1" in
     version) [ -z "$STUB_HANG_VERSION" ] || sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
     runtime)
@@ -787,6 +788,53 @@ def test_a_machine_the_native_client_cannot_serve_is_refused_naming_no_python_ro
     assert not (tmp_path / "home" / "runtimes").exists()
 
 
+# Issue #2734: a hardened system lets no program run from its temporary
+# folder, or none from the home folders. Either one does for the installer.
+@pytest.mark.skipif(WINDOWS, reason="Windows has no noexec mount and keeps its temporary folder")
+@pytest.mark.parametrize("runs, used", [(True, "temp"), (False, "home")])
+def test_the_client_is_unpacked_where_a_program_may_run(tmp_path, runs, used):
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    forbid = "" if runs else "function Test-NativeRunsFrom([string]$Folder) { $false }\n"
+    result = _run("stub", tmp_path, forbid + "Initialize-NativeClient; Write-Host STAGED\n"
+                  "Write-Host \"MODE=$([System.IO.File]::GetUnixFileMode($script:nativeStageDir))\"",
+                  extra_env={"TMPDIR": str(temp)})
+    assert "STAGED" in result.stdout, result.stdout + result.stderr
+    if runs:  # other accounts may write to that folder: ours is private
+        assert "MODE=UserExecute, UserWrite, UserRead\n" in result.stdout, result.stdout
+    started = (tmp_path / "native-calls.from").read_text().splitlines()
+    assert started and all(path.startswith(f"{tmp_path / used}/") for path in started), started
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows has no noexec mount and keeps its temporary folder")
+def test_a_folder_where_a_program_may_not_run_is_told_by_trying_one(tmp_path):
+    (tmp_path / "file").touch()
+    result = _run("stub", tmp_path, f"Write-Host \"RUNS=$(Test-NativeRunsFrom '{tmp_path}')\"\n"
+                  f"Write-Host \"UNUSABLE=$(Test-NativeRunsFrom '{tmp_path / 'file'}')\"\n"
+                  "function Invoke-NativeBounded { throw 'Permission denied' }\n"
+                  f"Write-Host \"DENIED=$(Test-NativeRunsFrom '{tmp_path}')\"")
+    assert "RUNS=True" in result.stdout and "UNUSABLE=False" in result.stdout, result.stdout + result.stderr
+    assert "DENIED=False" in result.stdout, result.stdout + result.stderr
+    assert not list(tmp_path.glob("pseudolife-native-*"))
+
+
+@pytest.mark.skipif(not (native_client_stub.host_target() or "").endswith("linux-gnu"), reason="the Linux client's causes")
+@pytest.mark.parametrize("made, fix", [
+    ("#!/bin/sh\nexit 0\n", "No program may run from "),              # may not be run
+    ("#!/no/such/loader\n", "The Linux client needs glibc 2.35"),     # its loader is not there
+    ("", "Rerun; if it persists"),                                     # no such cause
+], ids=["not-permitted", "no-loader", "other-failure"])
+def test_a_client_that_does_not_start_gets_the_fix_of_its_own_cause(tmp_path, made, fix):
+    client = tmp_path / "client"
+    client.write_text(made, encoding="utf-8")
+    client.chmod(0o600 if "bin/sh" in made else 0o755)
+    body = (f"$startError = $null\ntry {{ $null = Invoke-NativeBounded '{client}' @('version') }} "
+            "catch { $startError = $_.Exception.GetBaseException().NativeErrorCode }\n"
+            "Write-Host \"FIX=$(Get-NativeLinuxRunFix 'it says' $startError '/some/folder')\"")
+    result = _run("stub", tmp_path, body)
+    assert f"FIX={fix}" in result.stdout, result.stdout + result.stderr
+
+
 @pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
 def test_no_powershell_refusal_names_the_python_route(tmp_path):
     result = _run("stub", tmp_path, "Stop-NativeInstall 'a cause' 'A fix.'\n", release=False)
@@ -837,11 +885,13 @@ def test_the_staging_folder_is_gone_when_the_installer_returns_to_an_open_sessio
         return (f"try {{ & '{installer}' -ClientOnly -DaemonUrl http://127.0.0.1:9 {credential} "
                 f"-Client {client} -ClaudePlugin skip -Instructions skip -NoArt -ClientUpdateSchedule no }} "
                 "catch { Write-Host \"THREW: $_\" }")
+    # Staged in the temporary folder, or beside the download.
+    staging = f"$env:TEMP,'{home / '.pseudolife-mcp' / 'downloads' / VERSION}'"
     command = "; ".join([
         run("claude", f"-TokenFile '{tmp_path / 'absent.token'}'"),
-        "Write-Host \"FIRST=$LASTEXITCODE LEFT=$(@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'pseudolife-native-*').Count)\"",
+        f"Write-Host \"FIRST=$LASTEXITCODE LEFT=$(@(Get-ChildItem {staging} -Filter 'pseudolife-native-*').Count)\"",
         run("generic", "-PairingCode ABCD-EFGH-JKMN"),
-        "Write-Host \"SECOND=$LASTEXITCODE LEFT=$(@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'pseudolife-native-*').Count)\"",
+        f"Write-Host \"SECOND=$LASTEXITCODE LEFT=$(@(Get-ChildItem {staging} -Filter 'pseudolife-native-*').Count)\"",
         "Write-Host \"SUBSCRIBERS=$(@(Get-EventSubscriber).Count)\"",
     ])
     env = {key: value for key, value in os.environ.items() if not key.startswith("PSEUDOLIFE_")}

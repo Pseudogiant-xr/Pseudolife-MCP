@@ -680,7 +680,7 @@ const BIND_FAILURE = "The passkey was not set to sign in";
  */
 export function bindFailureLine(e: unknown): string {
   if (e instanceof ApiError) {
-    const reason = (e.body as { reason?: unknown } | null)?.reason;
+    const reason = e.body?.reason;
     if (e.code === "principal_not_allowed" && reason === "not_owner") {
       return BIND_FAILURE + ". Only the bank owner's sign-in can do this. Switch accounts and try again.";
     }

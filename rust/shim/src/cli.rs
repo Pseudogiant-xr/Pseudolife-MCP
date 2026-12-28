@@ -45,6 +45,17 @@ pub(crate) fn process_table() -> Result<Option<connect::ProcessTable>, ()> {
     connect::process_table()
 }
 
+/// Replaces a settings file that may hold keys, for its owner only. A link in
+/// its place stays one: the file it leads to is replaced.
+pub(crate) fn write_private_settings(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
+    connect::files::write_private(path, data).map_err(|connect::files::Fail(cause)| {
+        format!(
+            "cannot write {} as a file only you can read ({cause}); check that you own its folder and may write there, then run this again",
+            path.display()
+        )
+    })
+}
+
 const HELP: &str = include_str!("cli_help.txt");
 /// Modes the native client recognises but hands back; none since `tunnel`
 /// answered or refused every argv itself (it now refuses every argv as

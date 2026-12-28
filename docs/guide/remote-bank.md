@@ -233,6 +233,12 @@ Plain HTTP is acceptable only inside a private network you trust.
         - "192.168.1.20:8765:8765"
   ```
 
+  Then run the installer again, which applies the file and keeps your
+  settings: `ops/install.sh --yes`, or `ops\install.ps1 -Yes` on Windows. A
+  plain `docker compose up -d` is not enough on a normal install: it looks for
+  an image that only the installer's own compose files name, and fails with
+  `pull access denied for pseudolife-daemon`.
+
 - **Reverse proxy:** terminate TLS at the proxy and forward to
   `127.0.0.1:8765`. The token relaxes the `Host` check, so the proxy's
   hostname needs no further configuration. Pass the daemon's error
@@ -299,8 +305,8 @@ The rules:
   `--no-board` its board access. `--someone-else` marks a machine that is
   not yours: the bank owner's Console then does not show its board mail
   (schema v59; every other invited machine is the owner's, and so are the
-  `PSEUDOLIFE_MCP_TOKENS` principals unless `coordination.not_owner_principals`
-  lists them). `--mine` undoes a mistaken `--someone-else`. On a paired
+  `PSEUDOLIFE_MCP_TOKENS` principals, unless `coordination.not_owner_principals`
+  lists the name). `--mine` undoes a mistaken `--someone-else`. On a paired
   machine either flag alone changes only whose machine it is: no
   `--replace`, no new code, nothing to pair again. Both need the daemon at
   schema v59; an older bank or daemon image refuses them and names the
@@ -327,7 +333,8 @@ The rules:
   Neither needs a running daemon, so access can be withdrawn while it is
   down; `--bank <fingerprint>` makes them check the database is the bank
   you mean. With a Docker install's daemon container stopped, they run
-  through `psql` in the Postgres container.
+  through `psql` in the Postgres container, and the list shows `-` for the
+  owner of every machine but those invited with `--someone-else`.
   `invite laptop --replace` gives a paired machine a new code; its old
   token keeps working until the new code is redeemed. A revoked name can be
   invited again.
@@ -580,10 +587,10 @@ token rotation therefore has to be written to both places.
 ### Keeping the client up to date
 
 A client machine's shim is not moved when the daemon is updated on its own
-host. `pseudolife-mcp update` (or `update --clients-only`) on the client
-machine installs the daemon's release as a new shim runtime and refreshes
-the plugin cache and the Codex step. The client-only installer offers to
-have that happen daily (one question, default no; `--client-update-schedule
+host. `pseudolife-mcp update --daemon-url <url>`, with the bank's address, on
+the client machine installs the daemon's release as a new shim runtime and
+refreshes the plugin cache and the Codex step. Update the daemon first. The
+client-only installer offers to have that happen daily (one question, default no; `--client-update-schedule
 yes` or `-ClientUpdateSchedule yes` answers it at 04:30, `HH:MM` at that
 time, `no` skips it). Without the installer, or to change the time, once:
 
@@ -798,13 +805,16 @@ before it could print one may need a new code.
   board address on the new URL.
 - **Going back:** run `connect` with the old URL, or restore the backups the
   report names.
+- **Clients at different addresses:** `pseudolife-mcp doctor` says so in
+  `app_addresses`, with the clients at each address and the command that
+  brings one over. The rest of its report is about one address only.
 - **With the installer:** a client-only installer run (answer 2, or
   `--daemon-url`) runs `connect` for the clients it installs, so re-running
   the installer against the new URL re-points them too.
 
-`--json` prints one machine-readable report; its `command` is the command that
-finishes what is left. Exit codes: 0 done or already current, 1 an entry could
-not be changed as planned (its line says why), 2 usage or not confirmed, 3 no
+`--json` prints one machine-readable report; its `logins` says what happens
+with each client, and its `command` is the command that finishes what is left. Exit
+codes: 0 done or already current, 1 an entry could not be changed as planned (its line says why), 2 usage or not confirmed, 3 no
 registration it can write (none found, or only `manual` ones), 4 nothing was
 changed (no answer, a login is missing or refused, or the question is open), 5
 applied but something is left (a client without a login there, the check

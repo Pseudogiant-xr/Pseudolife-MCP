@@ -88,6 +88,7 @@ BANK_TESTS = (
 CLIENT_TESTS = (
     "cli::pairing::invite_db::tests::db_re_inviting_a_revoked_name_ends_its_console_sessions",
     "cli::pairing::invite_db::tests::db_revoking_a_principal_ends_its_console_sessions",
+    "cli::pairing::invite_db::tests::db_the_list_shows_a_listed_machine_as_someone_elses",
 )
 # These create a database role, so they get a login that may, on a server of
 # its own (``role_bank``).

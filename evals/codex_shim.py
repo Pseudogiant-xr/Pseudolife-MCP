@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import ipaddress
 import json
 import os
 import re
@@ -357,7 +358,6 @@ class CodexCli:
         self._health_ttl = health_ttl
         self.lock = threading.Lock()
         self.calls = 0
-        self._instr: Path | None = None
         # (ok, /health body), replaced whole so a reader never pairs one
         # refresh's verdict with another's body. None until the first check.
         self._health_snapshot: tuple[bool, dict] | None = None
@@ -394,13 +394,6 @@ class CodexCli:
         argv.append("-")                  # prompt arrives on stdin
         return argv
 
-    def _instructions_path(self) -> Path:
-        if self._instr is None:
-            fd, p = tempfile.mkstemp(prefix="codex-shim-instr-", suffix=".md")
-            os.close(fd)
-            self._instr = Path(p)
-        return self._instr
-
     def _run(self, argv: list[str], payload: bytes) -> tuple[int, bytes, bytes]:
         """Spawn one call. Seam for tests, and the place the timeout kill-tree
         lives (``subprocess.run``'s timeout kills only the direct child)."""
@@ -425,15 +418,18 @@ class CodexCli:
             # untouched — the override targets claims extraction only.
             system = self.system_override + system[len(_SYSTEM_PROMPT):]
         with self.lock:
-            instructions = None
-            if system:
-                instructions = self._instructions_path()
-                instructions.write_text(system, encoding="utf-8")
             self.calls += 1
             n = self.calls
             t0 = time.monotonic()
-            rc, out, err = self._run(self._argv(instructions, model, effort),
-                                     user.encode("utf-8"))
+            if system:
+                # In a folder only this user can open, for this one call.
+                with tempfile.TemporaryDirectory(prefix="codex-shim-", ignore_cleanup_errors=True) as tmp:
+                    instructions = Path(tmp) / "instructions.md"
+                    instructions.write_text(system, encoding="utf-8")
+                    rc, out, err = self._run(self._argv(instructions, model, effort),
+                                             user.encode("utf-8"))
+            else:
+                rc, out, err = self._run(self._argv(None, model, effort), user.encode("utf-8"))
         if rc != 0:
             # Prefer a STRUCTURED reason; a stream with no agent_message
             # carries no reason at all, so the CLI's own text on stderr and
@@ -526,6 +522,52 @@ class CodexCli:
             self._health_refreshing = False
 
 
+# Who this shim answers: programs, the Pseudolife daemon first, that ask for
+# this computer by an address or a name it is known by. The daemon sends no
+# Origin, User-Agent, Accept-Encoding or Accept-Language; a Go proxy adds
+# "Accept-Encoding: gzip"; a browser always sends both Accept-* headers. The
+# native shim's rule and words (rust/shim/src/extractor_shim/caller.rs).
+_PROGRAMS_ONLY = (
+    "the extractor shim answers programs such as the Pseudolife daemon, not "
+    "web pages or browsers. To look at this address yourself, use curl")
+
+
+def _known_name(authority: str, bound: str) -> bool:
+    """An IP address, ``localhost`` or the name the shim listens on."""
+    if authority.startswith("["):
+        host, bracket, port = authority[1:].partition("]")
+        if not bracket:
+            return False
+        port = port.removeprefix(":")
+    else:
+        host, _, port = authority.partition(":")
+    if port and not (port.isascii() and port.isdigit()):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return bool(host) and host.lower() in ("localhost", bound.lower())
+
+
+def caller_refusal(headers, bound: str) -> tuple[int, str] | None:
+    """Why this request gets no answer, or None to serve it."""
+    if ("origin" in headers or "sec-fetch-site" in headers
+            or any(agent.lower().startswith("mozilla/")
+                   and "powershell/" not in agent.lower()
+                   for agent in headers.get_all("user-agent", []))):
+        return 403, _PROGRAMS_ONLY
+    hosts = headers.get_all("host", [])
+    plain = "accept-language" not in headers and all(
+        value.strip() == "gzip" for value in headers.get_all("accept-encoding", []))
+    known = len(hosts) == 1 and _known_name(hosts[0].strip(), bound)
+    if len(hosts) > 1 or not (known or plain):
+        return 421, (
+            f"the extractor shim is not known by the name '{', '.join(hosts)[:100]}'. "
+            "Use this computer's IP address in the URL instead of the name")
+    return None
+
+
 def make_handler(cli: CodexCli):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet per-request noise
@@ -539,7 +581,21 @@ def make_handler(cli: CodexCli):
             self.end_headers()
             self.wfile.write(body)
 
+        def _refused(self) -> bool:
+            """Answer a request this shim does not serve, before anything runs."""
+            refusal = caller_refusal(self.headers, getattr(self.server, "bound", ""))
+            if refusal is None:
+                return False
+            length = self.headers.get("content-length", "")
+            if length.isascii() and length.isdigit():
+                # Taken in, so the sender reads the reason, not a reset.
+                self.rfile.read(min(int(length), 1 << 20))
+            self._json(refusal[0], {"error": refusal[1]})
+            return True
+
         def do_GET(self):
+            if self._refused():
+                return
             if self.path == "/health":
                 ok, body = cli.health_answer()
                 self._json(200 if ok else 503, cli.noted(body))
@@ -559,6 +615,8 @@ def make_handler(cli: CodexCli):
                 self._json(404, {"error": "not found"})
 
         def do_POST(self):
+            if self._refused():
+                return
             if self.path not in ("/v1/chat/completions", "/chat/completions"):
                 self._json(404, {"error": "not found"})
                 return
@@ -670,6 +728,7 @@ def main():
     ok, detail = cli.health()
     print(f"codex_shim: health warm -> {'ok' if ok else detail}", flush=True)
     srv = ShimHTTPServer((args.host, args.port), make_handler(cli))
+    srv.bound = args.host
     if cli.retired:
         print(f"codex_shim: {retired_note(cli.retired)}", flush=True)
     print(f"codex_shim: serving {cli.model} on "

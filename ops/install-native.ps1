@@ -449,6 +449,38 @@ $NativeNewestRelease = "git fetch --tags origin; git checkout (git tag --list 'v
 # client (issue #1632) stops the install, before the host changes or, when
 # runtime install itself refuses later, part way.
 $NativeTunnelCause = "a tunnel is registered to start by itself through this machine's Python client, and the native client retired the tunnel command, so that registration would only fail"
+function Get-NativeLinuxRunFix([string]$Says, $StartError, [string]$Folder) {
+    # The fix for a staged client that did not start, by its cause
+    # (ops/install-native.sh, native_linux_run_fix). The loader names a missing
+    # symbol version; ENOENT (2) is a file that is there and whose loader is
+    # not (a system without glibc); EACCES (13) is one that may not be run.
+    if ($Says.Contains("GLIBC_") -or $StartError -eq 2) {
+        return "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system."
+    }
+    if ($StartError -eq 13) {
+        return "No program may run from $Folder (its file system is mounted noexec, or a security policy forbids it). Allow programs to run there (for a mount: sudo mount -o remount,exec <mount point>), then rerun."
+    }
+    return "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
+}
+function New-PrivateFolder([string]$Path) {  # on Linux and macOS: this account's alone from the start
+    $null = [System.IO.Directory]::CreateDirectory($Path, [System.IO.UnixFileMode]"UserRead, UserWrite, UserExecute")
+}
+function Test-NativeRunsFrom([string]$Folder) {
+    # Whether a program in this folder may run. One of its own is tried, in a
+    # folder that only this account can write to.
+    $trial = Join-Path $Folder ("pseudolife-native-" + [guid]::NewGuid().ToString("N"))
+    try {
+        New-PrivateFolder $trial
+        $program = Join-Path $trial "runs"
+        [System.IO.File]::WriteAllText($program, "#!/bin/sh`nexit 0`n")
+        [System.IO.File]::SetUnixFileMode($program, [System.IO.UnixFileMode]"UserRead, UserWrite, UserExecute")
+        return (Invoke-NativeBounded $program @()).Code -eq 0
+    } catch {
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $trial -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 function Remove-NativeStage {
     # This run's staging directory; the verified download is kept.
     if ($script:nativeStageDir -and (Test-Path -LiteralPath $script:nativeStageDir)) {
@@ -566,8 +598,14 @@ function Initialize-NativeClient {
         Remove-Item -LiteralPath $script:nativeArchive -Force
         Stop-NativeInstall "$name does not match the release's SHA256SUMS (the downloaded archive was removed)" "Rerun to download it again."
     }
-    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("pseudolife-native-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $stage | Out-Null
+    # As in ops/install-native.sh: the staged client is run, and a hardened
+    # system lets no program run from its temporary folder (noexec); it is
+    # unpacked beside the download then. Windows has no such mount.
+    $stageParent = [System.IO.Path]::GetTempPath()
+    $shared = -not $isZip  # a temporary folder that other accounts write to
+    if ($shared -and -not (Test-NativeRunsFrom $stageParent)) { $stageParent = $downloads; $shared = $false }
+    $stage = Join-Path $stageParent ("pseudolife-native-" + [guid]::NewGuid().ToString("N"))
+    if ($shared) { New-PrivateFolder $stage } else { New-Item -ItemType Directory -Path $stage | Out-Null }
     $script:nativeStageDir = $stage
     try {
         if ($isZip) {
@@ -588,6 +626,7 @@ function Initialize-NativeClient {
         try { [System.IO.File]::SetUnixFileMode($script:nativeStaged, [System.IO.UnixFileMode]"UserRead, UserWrite, UserExecute, GroupRead, GroupExecute, OtherRead, OtherExecute") } catch { }
     }
     $answer = $null
+    $startError = $null
     try {
         $answer = Invoke-NativeBounded $script:nativeStaged @("version")
         if ($answer.TimedOut) {
@@ -595,12 +634,16 @@ function Initialize-NativeClient {
         }
         $says = "$($answer.Out)$($answer.Err)".Trim()
         $ran = ($answer.Code -eq 0)
-    } catch { $says = $_.Exception.Message; $ran = $false }
+    } catch {
+        $says = $_.Exception.Message; $ran = $false
+        # The system's own reason that a program could not start (errno).
+        $startError = $_.Exception.GetBaseException().NativeErrorCode
+    }
     if (-not $ran) {
         if ($target -like "*windows*" -and $answer.Code -eq -1073741515) {
             Stop-NativeInstall "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
         }
-        $runFix = if ($target -like "*windows*") { "Check that nothing (an antivirus or an execution policy) blocks it, and rerun." } elseif ($target -like "*linux*") { "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system." } else { "The macOS client needs macOS 11 or newer." }
+        $runFix = if ($target -like "*windows*") { "Check that nothing (an antivirus or an execution policy) blocks it, and rerun." } elseif ($target -like "*linux*") { Get-NativeLinuxRunFix $says $startError $stageParent } else { "The macOS client needs macOS 11 or newer." }
         $detail = ($says -split "`n", 2)[0].Trim()
         if ($null -ne $answer.Code) {
             $detail = if ($detail) { "exit code $($answer.Code), $detail" } else { "exit code $($answer.Code)" }
@@ -1903,6 +1946,10 @@ function Invoke-EndpointPreflight {
     }
     if (($code -ge 200) -and ($code -lt 300)) {
         Step "Extractor endpoint answered at $ExtractorUrl/models."
+    } elseif (($code -eq 421) -and ("$($answer.Content)" -like "*extractor shim*")) {
+        # A Pseudolife extractor shim on another computer, asked by its name:
+        # it serves the daemon there, not PowerShell's own request headers.
+        Step "An extractor shim answered at $ExtractorUrl/models; it serves the daemon at this address."
     } elseif ($code -in 401, 403) {
         Write-Warning "$ExtractorUrl/models answered HTTP $($code): the server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env (outside the installer's managed block) before the first dream."
     } elseif ($code -ge 100) {

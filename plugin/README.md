@@ -312,9 +312,11 @@ By hand:
 The plugin lives in a cache Claude Code refreshes only on request, so it
 does not move when the daemon is redeployed. The updater moves it with the
 daemon: `pseudolife-mcp update` (`pseudolife-mcp update --clients-only` on its
-own; from a checkout, `ops\update.ps1 -All` / `ops/update.sh --all`)
-refreshes the marketplace clone, compares the plugin tree byte for byte
-against the cache, and runs `claude plugin update` only when they differ.
+own, on a client machine with `--daemon-url <url>`, the bank's address
+([when it can be left out](../docs/guide/configuration.md#updating-pseudolife-mcp-update));
+from a checkout, `ops\update.ps1 -All` / `ops/update.sh --all`) refreshes the marketplace
+clone, compares the plugin tree byte for byte against the cache, and runs
+`claude plugin update` only when they differ.
 The manifest carries no version, so Claude Code names each marketplace
 commit's copy by its commit and installs the new one beside the one
 running sessions use; nothing is uninstalled, and no session has to close.
