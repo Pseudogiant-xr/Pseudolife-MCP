@@ -1467,9 +1467,15 @@ mod tests {
             let Err(Refusal(text)) = read_text(&env) else {
                 panic!("read")
             };
-            assert!(text.contains(&env.display().to_string()), "{text}");
-            assert!(!text.contains("canary"), "{text}");
-            assert!(!text.contains("installer records"), "{text}");
+            assert!(
+                text.contains(&env.display().to_string()),
+                "the refusal does not name the file"
+            );
+            assert!(!text.contains("canary"), "the refusal shows the content");
+            assert!(
+                !text.contains("installer records"),
+                "the refusal gives the answer for a damaged file"
+            );
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
