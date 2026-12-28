@@ -247,14 +247,14 @@ impl Home {
         #[cfg(windows)]
         fs::write(
             &script,
-            "@echo off\r\nset WHAT=%~1\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n",
+            "@echo off\r\nset WHAT=%~1\r\nset NEXT=%~2\r\nif \"%WHAT%\"==\"--host\" set NEXT=%~4\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif exist \"%FAKE_DOCKER%\\%WHAT%.reason\" goto reason\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n:reason\r\nif \"%NEXT%\"==\"-f\" (echo.) else (echo [])\r\ntype \"%FAKE_DOCKER%\\%WHAT%.reason\" 1>&2\r\nexit /b 1\r\n",
         )
         .unwrap();
         // A shell writes it, so no descriptor of this process names the file
         // when it runs (ETXTBSY).
         #[cfg(unix)]
         {
-            let text = "#!/bin/sh\nwhat=$1\n[ \"$what\" != --host ] || what=$3\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
+            let text = "#!/bin/sh\n[ \"$1\" != --host ] || shift 2\nwhat=$1\nif [ -f \"$FAKE_DOCKER/$what.reason\" ]; then\n    if [ \"$2\" = -f ]; then echo; else echo '[]'; fi\n    IFS= read -r line < \"$FAKE_DOCKER/$what.reason\"\n    printf '%s\\n' \"$line\" >&2\n    exit 1\nfi\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
             assert!(
                 std::process::Command::new("/bin/sh")
                     .args([
@@ -269,6 +269,13 @@ impl Home {
                     .success()
             );
         }
+    }
+    /// Docker that has no answer about a container, for this `reason`. As
+    /// Docker 29.9.3 says it: `[]` on stdout, or an empty line for `inspect
+    /// -f`, whatever the reason is, and the reason on stderr.
+    fn docker_without_answer(&self, reason: &str) {
+        self.docker(0);
+        fs::write(self.at("docker/inspect.reason"), format!("{reason}\n")).unwrap();
     }
     /// This client as an installed one, which a schedule needs: a runtime of
     /// its own behind the launcher.
@@ -1249,5 +1256,83 @@ fn a_login_that_another_server_takes_from_the_settings_stays() {
             hooks[FILE_KEY],
             "{at:?}"
         );
+    }
+}
+
+const NO_CONTAINER: &str = "error: no such object: pseudolife-mcp-daemon";
+const NO_ENGINE: [&str; 4] = [
+    "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
+    "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+    "Cannot connect to the Docker daemon at tcp://127.0.0.1:1. Is the docker daemon running?",
+    // Not even a reason.
+    "",
+];
+
+/// A computer that uses Docker for other work and has its bank elsewhere is a
+/// client, as one without Docker is. Only the engine's own word that it has
+/// no such container says so: this computer's bank could be behind an engine
+/// that does not answer.
+#[test]
+fn update_takes_docker_without_the_banks_container_for_a_client_machine() {
+    let home = Home::new();
+    let far = bank(&[]);
+    let ways: [&[&str]; 4] = [
+        &[],
+        &["--clients-only"],
+        &["--daemon-url", &far.url],
+        &["--clients-only", "--daemon-url", &far.url],
+    ];
+    let check = |way: &[&str]| {
+        let tag = env!("CARGO_PKG_VERSION");
+        let common = ["update", "--check", "--json", "--tag", tag];
+        let output = home.client(&[&common, way].concat(), "");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (report["tier"].clone(), report.to_string())
+    };
+    home.docker_without_answer(NO_CONTAINER);
+    for way in ways {
+        let (tier, report) = check(way);
+        assert_eq!(tier, "client", "{way:?}: {report}");
+        assert!(!report.contains("start Docker"), "{way:?}: {report}");
+    }
+    for reason in NO_ENGINE {
+        home.docker_without_answer(reason);
+        for way in &ways[..2] {
+            let (tier, report) = check(way);
+            assert_ne!(tier, "client", "{way:?}, {reason}: {report}");
+            assert!(
+                report.contains("start Docker and retry. Nothing was changed"),
+                "{way:?}, {reason}: {report}"
+            );
+        }
+    }
+    // The container is there, running or not.
+    fs::remove_file(home.at("docker/inspect.reason")).unwrap();
+    for way in ways {
+        assert_eq!(check(way).0, "docker", "{way:?}");
+    }
+}
+
+/// The last step of an update looks for this computer's bank as well.
+#[test]
+fn a_lost_login_is_not_blamed_on_a_docker_that_answered() {
+    let home = Home::new();
+    let far = bank(&[("f-claude", "claude-code")]);
+    let lost = home.at(".pseudolife-mcp/claude-code.token");
+    let settle = |reason: &str| {
+        home.docker_without_answer(reason);
+        home.token(&lost, "gone");
+        let entry = server(json!({URL_KEY: far.url, FILE_KEY: lost}));
+        let data = json!({"mcpServers": {"pseudolife-memory": entry}});
+        home.json(&home.at(".claude.json"), data);
+        let lines = home.settle().join("\n");
+        assert!(lines.contains("does not accept its login"), "{lines}");
+        lines
+    };
+    let lines = settle(NO_CONTAINER);
+    assert!(!lines.contains("Docker"), "{lines}");
+    for reason in NO_ENGINE {
+        let lines = settle(reason);
+        assert!(lines.contains("Start Docker"), "{reason}: {lines}");
     }
 }

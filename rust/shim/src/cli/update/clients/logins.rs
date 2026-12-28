@@ -133,16 +133,9 @@ impl Docker for Cli {
         self.0 != "docker" || crate::cli::program_lookup::find_program_path("docker").is_some()
     }
     fn call(&self, arguments: &[&str]) -> (i32, String) {
-        use super::super::seams::{run_cli, run_cli_stderr_tail};
         let mut argv = vec![self.0.clone()];
         argv.extend(arguments.iter().map(|word| word.to_string()));
-        let (code, out) = run_cli(&argv, None, 60, false);
-        if code == 0 || !out.trim().is_empty() {
-            return (code, out);
-        }
-        // For a container it does not know, Docker prints an empty line and
-        // puts the reason on stderr.
-        run_cli_stderr_tail(&argv, None, 60)
+        super::super::seams::run_cli(&argv, None, 60, false)
     }
 }
 

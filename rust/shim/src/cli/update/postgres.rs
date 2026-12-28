@@ -678,12 +678,7 @@ impl Update {
     pub(crate) fn postgres_plan(&mut self, inputs: &Inputs<'_>) -> Result<Option<Plan>> {
         let (code, out) = self.docker_call(&["inspect", PG_CONTAINER]);
         if code != 0 {
-            // A missing container: Docker prints `[]` on stdout and the
-            // error on stderr, so only one of them may reach `out`.
-            let none = out.trim() == "[]"
-                || serde_json::from_str::<Value>(out.trim())
-                    .is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty));
-            if none || out.to_ascii_lowercase().contains("no such") {
+            if seams::says_no_container(&out) {
                 self.postgres_leave(format!(
                     "there is no {PG_CONTAINER} container here (an external database is not this update's to change)"
                 ));
