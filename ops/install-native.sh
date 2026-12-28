@@ -2102,6 +2102,118 @@ if [ -z "${CLIENT_ONLY:-}" ]; then
     fi
 fi
 # <<< memory check <<<
+# >>> disk check >>>
+# The disk Docker needs at the peak of an install, checked before anything is
+# pulled or built (issue #2732). The numbers were measured on a clean Ubuntu
+# 24.04 system in December 2026 and rounded up; docs/guide/install-and-move.md
+# has them. Refused is only what is known not to fit: a first install, or a
+# switch to the local extractor. Where part of it may be here already, or the
+# user's own override changes the extractor, the need is said and the install
+# goes on.
+DISK_DAEMON_GB=6
+DISK_SIDECAR_GB=18
+# Docker 28 and older, and a host upgraded from them, keep an image once.
+DISK_SIDECAR_ONCE_GB=7
+# What every install asks for: later steps refuse below 8 GiB.
+DISK_LEAST_GB=9
+EXTRACTOR_RECIPE=2
+docker_data_folder() {  # where this host's Docker keeps images; nothing when that is not here
+    local name system root rest images address
+    IFS='|' read -r name system root rest <<< "$disk_about"
+    # Docker Desktop keeps its data on a virtual disk of its own, and a remote
+    # Docker on another machine, whose name it then gives.
+    [ "$name" = "$(uname -n)" ] || return 0
+    case "$system" in *"Docker Desktop"*) return 0 ;; esac
+    [ -d "$root" ] || return 0
+    images="$root"
+    # Docker 29 and newer leave the images to containerd: one that Docker runs
+    # itself, under its root folder, or the system's, which says where. One
+    # started with options of its own may use another folder.
+    case "$rest" in *io.containerd.snapshotter*)
+        address="$(docker info --format '{{.Containerd.Address}}' 2>/dev/null)" || return 0
+        case "$address" in
+            */run/docker/containerd/containerd.sock) ;;
+            */run/containerd/containerd.sock)
+                case "$(ps -o args= -C containerd 2>/dev/null)" in ""|*" "*) return 0 ;; esac
+                images="$(containerd config dump 2>/dev/null | sed -n "s/^root = [\"']\(.*\)[\"']\$/\1/p")" || return 0 ;;
+            *) return 0 ;;
+        esac ;;
+    esac
+    [ -n "$images" ] && [ -d "$images" ] || return 0
+    # The models go into a volume under Docker's root folder. With images and
+    # volumes on two disks, neither reading speaks for the whole.
+    [ "$(df -Pk "$images" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" = "$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" ] || return 0
+    printf '%s\n' "$images"
+}
+# An extractor image of an older release works and is never built again here,
+# as in `pseudolife-mcp update`: stage 7 leaves its build out.
+DISK_KEEP_EXTRACTOR=""
+if [ -z "${CLIENT_ONLY:-}" ]; then
+    disk_need=0
+    disk_partly=""     # part of the need may be met already
+    disk_custom=""     # the user's own override says how to build the extractor
+    disk_build=""      # the local extractor is still to be built
+    disk_about="$(docker info --format '{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}' 2>/dev/null)" || disk_about=""
+    # containerd's store keeps an image packed and unpacked beside the build
+    # cache, so the model lies there three times.
+    disk_sidecar=$DISK_SIDECAR_ONCE_GB
+    case "$disk_about" in ""|*io.containerd.snapshotter*) disk_sidecar=$DISK_SIDECAR_GB ;; esac
+    if ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
+        disk_need=$DISK_DAEMON_GB
+        # An install that broke off, or a stack taken down.
+        if docker volume inspect pseudolife-mcp_pseudolife_rust_models >/dev/null 2>&1; then disk_partly=1; fi
+    elif [ "$disk_sidecar" = "$DISK_SIDECAR_GB" ]; then
+        # The build keeps what it took, and with this store it also replaces
+        # PostgreSQL's container, after a bank backup that asks for its own room.
+        disk_sidecar=$((disk_sidecar + DISK_LEAST_GB))
+    fi
+    if ! extractor_disables_sidecar; then
+        if [ -f "$override_file" ] && grep -q pseudolife-extractor "$override_file"; then
+            case "$(head -1 "$override_file")" in
+                "# pseudolife-mcp install: managed override "*) ;;
+                *) disk_partly=1; ! grep -q 'build["'"'"']*[[:space:]]*:' "$override_file" || disk_custom=1 ;;
+            esac
+        fi
+        if disk_labels="$(docker image inspect --format '{{json .Config.Labels}}' pseudolife-extractor:gemma4-e4b 2>/dev/null)"; then
+            case "$disk_labels" in
+                *"\"pseudolife.extractor.recipe\":\"$EXTRACTOR_RECIPE\""*) ;;  # this release's
+                *)
+                    if [ -n "$disk_custom" ]; then
+                        disk_build=1
+                    else
+                        DISK_KEEP_EXTRACTOR=1
+                        step "The local extractor stays as it is: the installer does not build an older release's image again."
+                    fi ;;
+            esac
+        else
+            disk_build=1
+        fi
+        [ -z "$disk_build" ] || disk_need=$((disk_need + disk_sidecar))
+    fi
+    if [ "$disk_need" -gt 0 ]; then
+        disk_folder="$(docker_data_folder)"
+        disk_free=""
+        [ -z "$disk_folder" ] || disk_free="$(df -Pk "$disk_folder" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 * 1024 / 1000000000 }')" || disk_free=""
+        case "$disk_free" in *[!0-9]*) disk_free="" ;; esac
+        disk_ask=$disk_need
+        [ "$disk_ask" -ge "$DISK_LEAST_GB" ] || disk_ask=$DISK_LEAST_GB
+        if [ -z "$disk_free" ]; then
+            step "Extractor mode $EXTRACTOR needs about $disk_ask GB of free disk in Docker's storage, which cannot be measured from here."
+        elif [ "$disk_free" -ge "$disk_need" ]; then
+            :
+        elif [ -n "$disk_partly" ]; then
+            step "Extractor mode $EXTRACTOR can need up to $disk_ask GB of free disk while it installs, and $disk_free GB are free in $disk_folder, where Docker keeps its data. Part of that may be here already, so the install goes on."
+        else
+            disk_left="Nothing was changed."
+            [ -z "${NATIVE_STAGED:-}" ] || disk_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+            disk_less=""
+            [ -z "$disk_build" ] || disk_less=", or rerun with a mode that runs no local model, which takes $DISK_LEAST_GB GB of free disk: --extractor claude-only, --extractor openai-only, or --extractor endpoint --extractor-url <url> --model <name>"
+            echo "Extractor mode $EXTRACTOR needs about $disk_ask GB of free disk while it installs, and $disk_free GB are free in $disk_folder, where Docker keeps its data. Free up space there$disk_less. $disk_left" >&2
+            exit 2
+        fi
+    fi
+fi
+# <<< disk check <<<
 
 # ── 3b. dreamer model choice (Claude-shim modes only) ──────────────────────
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
@@ -2514,6 +2626,7 @@ if [ -z "$CLIENT_ONLY" ]; then
     for engine_file in ${engine_files[@]+"${engine_files[@]}"}; do
         engine_state_args+=(--overlay "$engine_file")
     done
+    [ -z "${DISK_KEEP_EXTRACTOR:-}" ] || engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor.yml")
     compose_snapshot_json="$(installer_state plan --snapshot --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"})" || exit 1
     compose_plan="$(printf '%s' "$compose_snapshot_json" | native_helper json-field action)"
     case "$compose_plan" in

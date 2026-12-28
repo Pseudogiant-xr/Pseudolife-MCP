@@ -1963,6 +1963,112 @@ if (-not $ClientOnly) {
     }
 }
 # <<< memory check <<<
+# >>> disk check >>>
+# As in ops/install-native.sh: the disk Docker needs at the peak of an
+# install, checked before anything is pulled or built (issue #2732). Refused
+# is only a first install, or a switch to the local extractor, that is known
+# not to fit. Docker Desktop keeps its data
+# on a virtual disk of its own, whose room cannot be measured from here, so
+# there the need is only said.
+$DiskDaemonGb = 6
+$DiskSidecarGb = 18
+# Docker 28 and older, and a host upgraded from them, keep an image once.
+$DiskSidecarOnceGb = 7
+# What every install asks for: later steps refuse below 8 GiB.
+$DiskLeastGb = 9
+$ExtractorRecipe = "2"
+function Get-DockerDataFolder {
+    $name, $system, $root, $rest = $diskAbout -split '\|', 4
+    if ($name -cne [Environment]::MachineName -or $system -like "*Docker Desktop*" -or -not $root) { return $null }
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $null }
+    $images = $root
+    if ("$rest".Contains("io.containerd.snapshotter")) {
+        # As in ops/install-native.sh: Docker's own containerd keeps them under
+        # Docker's root folder, and the system's says where.
+        $address = Get-DockerSays @("info", "--format", "{{.Containerd.Address}}")
+        if ($address -like "*/run/containerd/containerd.sock") {
+            try {
+                $started = @(ps -o args= -C containerd 2>$null)
+                if (-not $started -or "$started".Trim().Contains(" ")) { return $null }
+                $images = @(containerd config dump 2>$null) -match "^root = " -replace "^root = [`"'](.*)[`"']$", '$1' | Select-Object -First 1
+            } catch { return $null }
+        } elseif ($address -notlike "*/run/docker/containerd/containerd.sock") { return $null }
+    }
+    if (-not $images -or -not (Test-Path -LiteralPath $images -PathType Container)) { return $null }
+    # The models go into a volume under Docker's root folder. With images and
+    # volumes on two disks, neither reading speaks for the whole.
+    try { if ([System.IO.DriveInfo]::new($images).TotalSize -ne [System.IO.DriveInfo]::new($root).TotalSize) { return $null } } catch { return $null }
+    return $images
+}
+function Get-DockerSays([string[]]$Ask) {  # nothing when Docker refuses
+    try { $says = & docker @Ask 2>$null } catch { return "" }
+    if ($LASTEXITCODE -ne 0) { return "" }
+    return "$says".Trim()
+}
+# An extractor image of an older release works and is never built again here,
+# as in `pseudolife-mcp update`: stage 7 leaves its build out.
+$diskKeepExtractor = $false
+if (-not $ClientOnly) {
+    $diskNeed = 0
+    $diskPartly = $false  # part of the need may be met already
+    $diskCustom = $false  # the user's own override says how to build the extractor
+    $diskBuild = $false   # the local extractor is still to be built
+    $diskAbout = Get-DockerSays @("info", "--format", "{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}")
+    # containerd's store keeps an image packed and unpacked beside the build
+    # cache, so the model lies there three times.
+    $diskSidecar = if (-not $diskAbout -or $diskAbout.Contains("io.containerd.snapshotter")) { $DiskSidecarGb } else { $DiskSidecarOnceGb }
+    if (-not (Get-DockerSays @("container", "inspect", "--format", "{{.Id}}", "pseudolife-mcp-daemon"))) {
+        $diskNeed += $DiskDaemonGb
+        # An install that broke off, or a stack taken down.
+        if (Get-DockerSays @("volume", "inspect", "--format", "{{.Name}}", "pseudolife-mcp_pseudolife_rust_models")) { $diskPartly = $true }
+    } elseif ($diskSidecar -eq $DiskSidecarGb) {
+        # The build keeps what it took, and with this store it also replaces
+        # PostgreSQL's container, after a bank backup that asks for its own room.
+        $diskSidecar += $DiskLeastGb
+    }
+    if (-not (Test-ExtractorDisablesSidecar)) {
+        $diskLabels = Get-DockerSays @("image", "inspect", "--format", "{{json .Config.Labels}}", "pseudolife-extractor:gemma4-e4b")
+        $diskOverride = if (Test-Path -LiteralPath $overrideFile -PathType Leaf) { "$(Get-Content -LiteralPath $overrideFile -Raw -Encoding UTF8)" } else { "" }
+        if ($diskOverride.Contains("pseudolife-extractor") -and -not $diskOverride.StartsWith("# pseudolife-mcp install: managed override ")) {
+            $diskPartly = $true
+            $diskCustom = $diskOverride -cmatch "build[`"']*\s*:"
+        }
+        if (-not $diskLabels) {
+            $diskBuild = $true
+        } elseif (-not $diskLabels.Contains("`"pseudolife.extractor.recipe`":`"$ExtractorRecipe`"")) {
+            if ($diskCustom) {
+                $diskBuild = $true
+            } else {
+                $diskKeepExtractor = $true
+                Step "The local extractor stays as it is: the installer does not build an older release's image again."
+            }
+        }
+        if ($diskBuild) { $diskNeed += $diskSidecar }
+    }
+    if ($diskNeed -gt 0) {
+        $diskFolder = Get-DockerDataFolder
+        $diskFree = $null
+        if ($diskFolder) { try { $diskFree = [long][Math]::Floor([System.IO.DriveInfo]::new($diskFolder).AvailableFreeSpace / 1e9) } catch { } }
+        $diskAsk = [Math]::Max($diskNeed, $DiskLeastGb)
+        if ($null -eq $diskFree) {
+            Step "Extractor mode $Extractor needs about $diskAsk GB of free disk in Docker's storage, which cannot be measured from here."
+        } elseif ($diskFree -lt $diskNeed -and $diskPartly) {
+            Step "Extractor mode $Extractor can need up to $diskAsk GB of free disk while it installs, and $diskFree GB are free in $diskFolder, where Docker keeps its data. Part of that may be here already, so the install goes on."
+        } elseif ($diskFree -lt $diskNeed) {
+            $diskLeft = "Nothing was changed."
+            if ($script:nativeStaged -and $script:nativeDownloads) {
+                $diskLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+            }
+            $diskLess = ""
+            if ($diskBuild) {
+                $diskLess = ", or rerun with a mode that runs no local model, which takes $DiskLeastGb GB of free disk: -Extractor claude-only, -Extractor openai-only, or -Extractor endpoint -ExtractorUrl <url> -Model <name>"
+            }
+            [Console]::Error.WriteLine("Extractor mode $Extractor needs about $diskAsk GB of free disk while it installs, and $diskFree GB are free in $diskFolder, where Docker keeps its data. Free up space there$diskLess. $diskLeft")
+            exit 2
+        }
+    }
+}
+# <<< disk check <<<
 
 # -- 3b. dreamer model choice (Claude-shim modes only) ---------------------------
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
@@ -2362,6 +2468,7 @@ if (-not $ClientOnly) {
     foreach ($engineFile in $engineFiles) {
         $engineStateArgs += @("--overlay", $engineFile)
     }
+    if ($diskKeepExtractor) { $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor.yml")) }
     $composeSnapshotJson = Invoke-InstallerState plan --snapshot --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
     $composePlan = ($composeSnapshotJson | ConvertFrom-Json).action
     if ($composePlan -eq 'unchanged') {

@@ -1,0 +1,7 @@
+# The installers add this file where the host has a working extractor image of
+# an older release (issue #2732): Compose then builds nothing for the service
+# and starts the image that is there. Building it again would take about 17 GB
+# of disk and download the 5.3 GB model once more.
+services:
+  pseudolife-extractor:
+    build: !reset null

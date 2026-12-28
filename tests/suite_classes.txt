@@ -81,6 +81,7 @@ live test_installer_client_update_schedule.py
 live test_installer_clone_authority.py
 live test_installer_console_signin.py
 live test_installer_daemon_arch.py
+live test_installer_disk_check.py
 live test_installer_engine_native.py
 live test_installer_env_file.py
 live test_installer_existing_upgrade_native.py

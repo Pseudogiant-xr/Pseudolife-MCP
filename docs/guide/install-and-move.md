@@ -46,6 +46,44 @@ applies), rounded to the nearest GiB:
   so does a daemon-only install below 4 GiB.
 - A host whose memory Docker does not report is not checked.
 
+**Disk.** Before anything is pulled or built, the installers compare what the
+chosen extractor mode needs at its peak with the free space where Docker keeps
+its data. A first install, or a switch to the local extractor, that does not
+fit is refused, with both numbers and the modes that need less.
+
+| What is still to be installed | Free disk asked for | Peak use |
+|---|---|---|
+| The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 18 GB | 17 GB |
+| The same on Docker's older image store | 7 GB | 6.2 GB |
+| A switch to the local extractor on an installed host | 27 GB (older store: 9 GB) | 17 GB (6.2 GB) |
+
+- Measured on 28 December 2026 on Ubuntu 24.04 with Docker 29.1.3. The 17 GB
+  are calculated from a build with a smaller model (2.6 GB instead of 5.3 GB);
+  the same calculation for the older store gave what a build with the real
+  model used there.
+- Docker 29 keeps new images in containerd's store, which holds the model
+  three times: packed, unpacked and in the build cache. A host upgraded from
+  Docker 28 keeps the older store, which holds it once.
+- A switch asks for 9 GB more on the newer store: the installer then also
+  replaces PostgreSQL's container, and backs the bank up first.
+- Of the 17 GB, 5.3 GB are build cache. The installer leaves it, because
+  without it the next build downloads the model again.
+- Whatever the mode, have 9 GB free: later steps refuse below 8 GiB on the disk
+  of your home folder, and a backup before an update needs the same.
+- What the host already has is not asked for again, so a rerun on an installed
+  host is not refused for space it does not use.
+- An extractor image from an older release stays as it is, and the installer
+  says so. To have it built again, remove it (`docker rm -f
+  pseudolife-mcp-extractor`, then `docker image rm
+  pseudolife-extractor:gemma4-e4b`) and run the installer again.
+- The installer says what it can need, and goes on, where it cannot tell
+  exactly: after an install that broke off, with a
+  `docker-compose.override.yml` of your own that changes the extractor (it may
+  build a smaller model), with Docker Desktop (its data is on a virtual disk of
+  its own), a remote Docker, Docker's images and volumes on two disks, or a
+  containerd that was started with options of its own.
+
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:
 

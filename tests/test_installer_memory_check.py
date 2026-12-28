@@ -37,13 +37,14 @@ def _between(source, start, end):
 
 def _run(tmp_path, script, *, extractor="", memtotal="", client_only=False, restored=False, staged=False,
          answer=None):
-    """Stage 3 with the extractor modes block; ``answer`` drives the
-    PowerShell menu (interactive), else the run is unattended."""
+    """Stage 3 with the extractor modes block, up to the disk check, which has
+    its own tests; ``answer`` drives the PowerShell menu (interactive), else
+    the run is unattended."""
     source = _text(script)
     if script.endswith(".ps1"):
         ps = _PowerShell(tmp_path)
         modes = _between(source, "# >>> extractor modes >>>", "# <<< extractor modes <<<")
-        stage = _between(source, "# -- 3. extractor choice", "# -- 3b. dreamer model choice")
+        stage = _between(source, "# -- 3. extractor choice", "# >>> disk check >>>")
         stubs = ("function docker { Add-Content -LiteralPath '" + _q(ps.calls) + "' -Value ('docker|' + ($args -join ' '))\n"
                  "  if ($args[0] -eq 'info') { $env:FAKE_MEMTOTAL } }\n"
                  "function claude { }\nfunction codex { }\n")
@@ -66,7 +67,7 @@ def _run(tmp_path, script, *, extractor="", memtotal="", client_only=False, rest
           "printf 'docker|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
           "[ \"$1\" != info ] || printf '%s\\n' \"$FAKE_MEMTOTAL\"\n")
     modes = _between(source, "# >>> extractor modes >>>", "# <<< extractor modes <<<")
-    stage = _between(source, "# ── 3. extractor choice", "# ── 3b. dreamer model choice")
+    stage = _between(source, "# ── 3. extractor choice", "# >>> disk check >>>")
     prelude = (f"EXTRACTOR='{extractor}'\nEXTRACTOR_URL=''\nMODEL=''\nMODEL_SET=''\nSHIM_PORT=0\n"
                f"CLIENT_ONLY='{'1' if client_only else ''}'\nINSTALLER_UNATTENDED=1\n"
                f"INSTALLER_RERUN='{'1' if restored else ''}'\nrestored_extractor='{'1' if restored else ''}'\n"
