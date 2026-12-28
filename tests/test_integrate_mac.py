@@ -285,6 +285,21 @@ def test_a_green_suite_leaves_the_mac_alone(batch, asked, monkeypatch, tmp_path,
     assert asked.verbs() == ["start"] and order_file(batch).is_file()
 
 
+@pytest.mark.parametrize("mode, stopped", [("red", True), ("unreachable", False), ("pass", False)])
+def test_only_a_red_harness_run_stops_the_mac(world, monkeypatch, capsys, mode, stopped):  # noqa: F811
+    # A machine that did not run it says nothing about the batch.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n", "rust/daemon/src/x.rs": "// x\n"}))
+    world.configure_remote()
+    assert _build() == 0, capsys.readouterr()
+    github = macs(world, "never")
+    with monkeypatch.context() as patch:
+        patch.setattr(integrate, "_wait_for_mac", lambda *a: 0)
+        assert mac() == 0, capsys.readouterr()
+    monkeypatch.setenv("FAKE_SSH_MODE", mode)
+    assert (integrate.main(["harness"]) == 0) is (mode == "pass"), capsys.readouterr()
+    assert ("cancel" in github.verbs()) is stopped and order_file(world).is_file() is not stopped
+
+
 def test_building_again_stops_the_mac_of_the_batch_before(batch, asked, capsys):
     _git(batch.work, "switch", "-q", "--detach", "origin/master")
     _git(batch.work, "branch", "-q", "-D", BATCH)

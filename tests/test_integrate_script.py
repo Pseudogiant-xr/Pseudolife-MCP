@@ -117,11 +117,11 @@ class FakeGh:
     VIEW_DEFAULTS = {"baseRefName": "master", "state": "OPEN", "isCrossRepository": False,
                      "mergeCommit": None, "labels": [], "mergeStateStatus": "CLEAN",
                      "statusCheckRollup": [
-                         {"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
-                         for name in ("scope", "test", "Parity / ubuntu-latest",
-                                      "Parity / windows-latest")]
-                     + [{"name": "test-lite-macos", "workflowName": "CI", "status": "COMPLETED",
-                         "conclusion": "SUCCESS"}]}
+                         {"name": "test-lite-macos", "workflowName": "CI", "status": "COMPLETED",
+                          "conclusion": "SUCCESS"},
+                         *({"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
+                           for name in ("scope", "test", "Parity / ubuntu-latest",
+                                        "Parity / windows-latest"))]}
 
     def pr(self, number: int) -> dict:
         return next(r for r in self.ready + self.history if r["number"] == number)
@@ -5040,6 +5040,8 @@ def test_merge_accepts_skipped_and_neutral_checks(world, capsys):
     _, batch = _opened(world, capsys)
     batch["statusCheckRollup"] = [
         _run("scope"), _run("test", "SKIPPED"),
+        # `guards` in place of the Python lanes: no Mac is needed.
+        _job("guards", "SUCCESS", 1, workflow="CI"), _job("test-lite-macos", "SKIPPED", 2, workflow="CI"),
         _run("Parity / ubuntu-latest", workflow="Rust shim"),
         _run("Parity / windows-latest", "SKIPPED", workflow="Rust shim"),
         _run("label-check", "NEUTRAL"),
