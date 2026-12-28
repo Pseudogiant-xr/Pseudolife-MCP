@@ -42,6 +42,12 @@ pub(crate) struct Installed {
     pub mismatch: Option<String>,
     /// The one command that removes exactly this schedule.
     pub remove: String,
+    /// The token file its run uses: its own, or on Windows, for a task from
+    /// an earlier release, the one of the User-scope environment.
+    pub token_file: Option<String>,
+    /// The unit's files are exactly what `--schedule` writes, and systemd's
+    /// user manager has not loaded the service yet.
+    pub unloaded: bool,
 }
 
 /// Why `connect` cannot vouch for a schedule, and the step that resolves it,
@@ -51,6 +57,8 @@ pub(crate) struct Installed {
 pub(crate) struct Blocker {
     pub cause: String,
     pub fix: String,
+    /// systemd's user manager still runs the service as it was before.
+    unloaded: bool,
 }
 
 impl Blocker {
@@ -58,6 +66,7 @@ impl Blocker {
         Blocker {
             cause: cause.into(),
             fix: fix.into(),
+            unloaded: false,
         }
     }
 
@@ -198,6 +207,8 @@ fn unvouched(dir: &Path, name: &str, client: bool, said: &dyn Fn(&str) -> Blocke
         encoded: false,
         mismatch: None,
         remove,
+        token_file: None,
+        unloaded: false,
     }
 }
 
@@ -245,9 +256,29 @@ fn installed_kind_on(
                 "Task Scheduler did not return it (`schtasks /Query` exited {code}: it is gone, or the query failed or timed out)"
             ));
         }
-        Ok(Some(windows_parse(task, client, &xml, &|url| {
-            schedule_windows(&expected(url)?)
-        })))
+        let parse = |xml: &str| {
+            // Which token file it names is not a question of its shape.
+            let own = between(xml, "<Arguments>", "</Arguments>")
+                .map(xml_unescape)
+                .and_then(|arguments| windows_script(&arguments))
+                .and_then(|script| script_token_file(&script));
+            let mut found = windows_parse(task, client, xml, &|url| {
+                schedule_windows(&expected(url)?, own.as_deref())
+            });
+            found.token_file = own.or_else(|| {
+                let url = found.url.as_deref().filter(|_| !client)?;
+                inherited_token_file(url, user_environment())
+            });
+            found
+        };
+        let found = parse(&xml);
+        // A letter that the console's code page lacks can be all that differs.
+        if !found.shaped
+            && let Some(whole) = windows_definition(host, task)
+        {
+            return Ok(Some(parse(&whole)));
+        }
+        Ok(Some(found))
     } else if host.linux {
         let name = if client {
             names.client_unit
@@ -255,6 +286,10 @@ fn installed_kind_on(
             names.unit
         };
         let roots = systemd_roots(&host.dir, host.env, &host.home);
+        // Which token file it names is not a question of its shape.
+        let own = fs::read_to_string(host.dir.join(format!("{name}.service")))
+            .ok()
+            .and_then(|unit| unit_token_file(&unit));
         let systemctl = |args: &[&str]| {
             let mut argv: Vec<String> = vec!["systemctl".into(), "--user".into()];
             argv.extend(args.iter().map(|arg| (*arg).to_owned()));
@@ -281,8 +316,17 @@ fn installed_kind_on(
                 }
                 Ok(out)
             },
-            &|url| service_body(name, &expected(url)?, &environment_lines(client, false)?),
+            &|url| {
+                let lines = environment_lines(client, own.as_deref())?;
+                service_body(name, &expected(url)?, &lines)
+            },
         )
+        .map(|found| {
+            found.map(|found| Installed {
+                token_file: own.clone(),
+                ..found
+            })
+        })
     } else {
         Ok(None)
     }
@@ -527,12 +571,16 @@ fn systemd_disagrees(
     // since then (or a report that does not say) is not yet in force, so
     // what connect read is not what runs.
     if stale {
-        return Some(Blocker::new(
-            format!(
-                "systemd's user manager has not loaded {unit}'s files as they are on disk (it reports NeedDaemonReload), so what runs may differ from what connect reads"
-            ),
-            "run `systemctl --user daemon-reload`, then re-run connect",
-        ));
+        return Some(Blocker {
+            // A move changes the service, and never the time alone.
+            unloaded: unit.ends_with(".service"),
+            ..Blocker::new(
+                format!(
+                    "systemd's user manager has not loaded {unit}'s files as they are on disk (it reports NeedDaemonReload), so what runs may differ from what connect reads"
+                ),
+                "run `systemctl --user daemon-reload`, then re-run connect",
+            )
+        });
     }
     let written = canonical(&dir.join(unit));
     match fragment.as_deref() {
@@ -1134,21 +1182,220 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The script of the encoded wrapper `--schedule` writes.
+fn windows_script(arguments: &str) -> Option<String> {
+    let (_, encoded) = arguments.split_once("-EncodedCommand ")?;
+    let units: Vec<u16> = decode_base64(encoded)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
 /// The daemon URL a task's arguments name: plain, or inside the encoded
-/// wrapper `--schedule` writes when layout overrides are set.
+/// wrapper `--schedule` writes when the run needs settings of its own.
 fn windows_url(arguments: &str) -> Option<String> {
-    if let Some(encoded) = arguments
-        .split_once("-EncodedCommand ")
-        .map(|(_, encoded)| encoded)
-    {
-        let bytes = decode_base64(encoded)?;
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        return flag_value(&String::from_utf16(&units).ok()?, '\'');
+    match windows_script(arguments) {
+        Some(script) => flag_value(&script, '\''),
+        None => flag_value(arguments, '"'),
     }
-    flag_value(arguments, '"')
+}
+
+/// The token file the wrapper's script sets for its run.
+fn script_token_file(script: &str) -> Option<String> {
+    let (_, value) = script.split_once("$env:PSEUDOLIFE_MCP_TOKEN_FILE=")?;
+    // Where the text ends before the statement does, the script names no file.
+    let (file, rest) = powershell_text(value)?;
+    rest.starts_with(';').then_some(file)
+}
+
+/// The quoted text that `script` starts with, as PowerShell reads what
+/// `powershell_quoted` writes, and what stands behind it.
+fn powershell_text(script: &str) -> Option<(String, &str)> {
+    let mut text = String::new();
+    let mut rest = script.strip_prefix('\'')?.chars();
+    while let Some(letter) = rest.next() {
+        if !single_quote(letter) {
+            text.push(letter);
+            continue;
+        }
+        let behind = rest.as_str();
+        match rest.next() {
+            Some(second) if single_quote(second) => text.push(second),
+            _ => return Some((text, behind)),
+        }
+    }
+    None
+}
+
+/// The address and the token file in a task's action, when `--schedule` writes
+/// exactly this action. Its parts are read, and what the same functions make of
+/// them must be the action again: anything a person changed in it could mean
+/// something else to the run than to this look. The launcher and the folders
+/// are the ones of the shell that wrote it, so they are not compared with this
+/// one's.
+fn own_action(xml: &str) -> Option<(String, Option<String>)> {
+    if actions(xml) != (1, 0) || xml.contains("<WorkingDirectory>") {
+        return None;
+    }
+    let program = xml_unescape(between(xml, "<Command>", "</Command>")?);
+    let arguments = xml_unescape(between(xml, "<Arguments>", "</Arguments>")?);
+    let url = windows_url(&arguments)?;
+    // By its name: Task Scheduler's text does not have every letter of a path.
+    let ours = |launcher: &str| launcher.ends_with("\\pseudolife-mcp.exe");
+    let Some(script) = windows_script(&arguments) else {
+        let same = windows_arguments(&scheduled(&program, &url)).ok()? == arguments;
+        return (ours(&program) && same).then_some((url, None));
+    };
+    let mut rest = script.as_str();
+    let mut set = Vec::new();
+    for key in LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]) {
+        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
+        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
+            let (value, behind) = powershell_text(value)?;
+            rest = behind.strip_prefix(';')?;
+            set.push((*key, value));
+        }
+    }
+    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    let chosen =
+        |(key, value): &(&str, String)| *key == "PSEUDOLIFE_SHIM_LAUNCHER" && *value == launcher;
+    let same = !set.is_empty()
+        && program.ends_with(crate::windows_powershell::PROGRAM)
+        && (ours(&launcher) || set.iter().any(chosen))
+        && windows_wrapper(&set, &scheduled(&launcher, &url)).ok()? == script
+        && wrapper_arguments(&script) == arguments;
+    let file = set.pop().filter(|(key, _)| !LAYOUT.contains(key));
+    same.then_some((url, file.map(|(_, file)| file)))
+}
+
+/// How many programs a task starts, and how many other actions it has. Every
+/// one counts, whatever its attributes (`<Exec id="x">`).
+fn actions(xml: &str) -> (usize, usize) {
+    let actions = between(xml, "<Actions", "</Actions>").unwrap_or_default();
+    let opens = |element: &str| {
+        actions
+            .match_indices(&format!("<{element}"))
+            .filter(|(at, _)| {
+                matches!(
+                    actions.as_bytes().get(at + element.len() + 1),
+                    Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')
+                )
+            })
+            .count()
+    };
+    let others = ["ComHandler", "SendEmail", "ShowMessage"].map(opens);
+    (opens("Exec"), others.iter().sum())
+}
+
+/// The token file a unit sets for its run, as [`unit_quote`] wrote it.
+fn unit_token_file(unit: &str) -> Option<String> {
+    let value = unit.lines().find_map(|line| {
+        line.strip_prefix("Environment=\"PSEUDOLIFE_MCP_TOKEN_FILE=")?
+            .strip_suffix('"')
+    })?;
+    let mut file = String::new();
+    let mut rest = value.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' => file.push(rest.next()?),
+            '%' => {
+                rest.next().filter(|next| *next == '%')?;
+                file.push('%');
+            }
+            _ => file.push(c),
+        }
+    }
+    Some(file)
+}
+
+/// What Task Scheduler does without a setting of the user's own. A task that
+/// `--schedule` registers has these values, and an export leaves some of them
+/// out.
+const TASK_DEFAULTS: [(&str, &[&str]); 21] = [
+    ("AllowHardTerminate", &["true"]),
+    ("AllowStartOnDemand", &["true"]),
+    ("DisallowStartIfOnBatteries", &["true"]),
+    ("DisallowStartOnRemoteAppSession", &["false"]),
+    ("Duration", &["PT10M"]),
+    ("ExecutionTimeLimit", &["PT72H", "P3D"]),
+    ("Hidden", &["false"]),
+    ("IdleSettings", &[""]),
+    ("MultipleInstancesPolicy", &["IgnoreNew"]),
+    ("Priority", &["7"]),
+    ("RestartOnIdle", &["false"]),
+    ("RunOnlyIfIdle", &["false"]),
+    ("RunOnlyIfNetworkAvailable", &["false"]),
+    ("StartWhenAvailable", &["false"]),
+    ("StopIfGoingOnBatteries", &["true"]),
+    ("StopOnIdleEnd", &["true"]),
+    ("UseUnifiedSchedulingEngine", &["true", "false"]),
+    ("Volatile", &["false"]),
+    ("WaitTimeout", &["PT1H"]),
+    ("WakeToRun", &["false"]),
+    // Whether the task is on is told apart.
+    ("Enabled", &["true", "false"]),
+];
+
+/// The settings in a task's `<Settings>` that somebody changed: every one that
+/// is not known to have the value `--schedule` gives it.
+fn changed_settings(settings: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for part in settings.split('<').skip(1) {
+        let (tag, text) = part.split_once('>').unwrap_or((part, ""));
+        if tag.starts_with(['/', '!']) {
+            continue;
+        }
+        let name = tag.trim_end_matches('/').trim();
+        let known = TASK_DEFAULTS
+            .iter()
+            .any(|(known, values)| *known == name && values.contains(&text.trim()));
+        if !known {
+            found.push(if plain(name) {
+                format!("a changed {name} setting")
+            } else {
+                "a setting that cannot be read".into()
+            });
+        }
+    }
+    found
+}
+
+/// The definition of `task` with every letter as it is: `schtasks` writes in
+/// the console's code page, and this comes as base64, which none changes.
+fn windows_definition(host: &Host, task: &str) -> Option<String> {
+    let script = format!(
+        "$ErrorActionPreference='Stop';[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Export-ScheduledTask -TaskName {}))))",
+        powershell_literal(task).ok()?
+    );
+    let (code, text) = (host.run)(&crate::windows_powershell::encoded(&script).ok()?);
+    String::from_utf8(decode_base64(&text)?)
+        .ok()
+        .filter(|xml| code == 0 && !xml.is_empty())
+}
+
+/// Whether a daily task that starts at `start` misses a run that one of
+/// `--schedule`'s would make: that one runs the next time it is that time of
+/// day, as `start` writes it. Days are compared as a clock on the wall shows
+/// them, also in a week when the clocks change. A start in another time zone is
+/// on two days, there and here, and the later one counts.
+fn starts_later(start: &str, now: chrono::NaiveDateTime) -> bool {
+    use chrono::{DateTime, Local, NaiveDateTime};
+    let start = DateTime::parse_from_rfc3339(start)
+        .ok()
+        .map(|at| (at.naive_local(), at.with_timezone(&Local).naive_local()))
+        .or_else(|| {
+            let at = NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
+            Some((at, at))
+        });
+    start.is_some_and(|(written, here)| {
+        let next = if written.time() > now.time() {
+            Some(now.date())
+        } else {
+            now.date().succ_opt()
+        };
+        next.is_some_and(|next| written.max(here).date() > next)
+    })
 }
 
 /// A scheduled task's `/XML`, as `--schedule` registers it: one action
@@ -1162,18 +1409,20 @@ fn windows_parse(
 ) -> Installed {
     let executable = between(xml, "<Command>", "</Command>").map(xml_unescape);
     let arguments = between(xml, "<Arguments>", "</Arguments>").map(xml_unescape);
-    let time = between(xml, "<StartBoundary>", "</StartBoundary>")
+    let start = between(xml, "<StartBoundary>", "</StartBoundary>");
+    let time = start
         .and_then(|start| start.split_once('T'))
         .and_then(|(_, time)| clock(time));
     let url = arguments.as_deref().and_then(windows_url);
     let triggers = between(xml, "<Triggers>", "</Triggers>").unwrap_or_default();
     // Settings `--schedule` never writes, which re-registering would drop:
-    // an end date would revive an expired task, a repetition or delay would
+    // an end date would revive an expired task, a start date that is still to
+    // come would be forgotten, a repetition or delay would
     // change when it runs, and elevation would be lost. `RunLevel` is read
     // only for `HighestAvailable`: the task `--schedule` registers
     // (`-RunLevel Limited`) exports no `RunLevel` at all (Windows dev VM,
     // 15 November 2026), and an absent element means least privilege.
-    let mut found: Vec<&str> = [
+    let mut found: Vec<String> = [
         ("<EndBoundary>", "an end date"),
         ("<Repetition>", "a repetition"),
         ("<RandomDelay>", "a random delay"),
@@ -1185,36 +1434,36 @@ fn windows_parse(
     ]
     .iter()
     .filter(|(element, _)| triggers.contains(element))
-    .map(|(_, setting)| *setting)
+    .map(|(_, setting)| (*setting).to_owned())
     .collect();
+    let now = chrono::Local::now().naive_local();
+    if start.is_some_and(|start| starts_later(start, now)) {
+        found.insert(0, "a start date that is still to come".into());
+    }
     if xml.contains("<RunLevel>HighestAvailable</RunLevel>") {
-        found.push("highest privileges");
+        found.push("highest privileges".into());
+    }
+    for (element, setting) in [
+        ("<Description>", "a description"),
+        ("<WorkingDirectory>", "a folder to start in"),
+    ] {
+        if xml.contains(element) {
+            found.push(setting.into());
+        }
+    }
+    match between(xml, "<Settings>", "</Settings>") {
+        Some(settings) => found.extend(changed_settings(settings)),
+        None if xml.contains("<Settings") => found.push("settings that cannot be read".into()),
+        None => {}
     }
     let differs = match found.as_slice() {
         [] => None,
-        [one] => Some((*one).to_owned()),
+        [one] => Some(one.clone()),
         [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
     };
-    // Every action counts, whatever its attributes (`<Exec id="x">`) or kind
-    // (`ComHandler`, `SendEmail`, `ShowMessage`): the one `--schedule`
-    // registers is a single `Exec`.
-    let actions = between(xml, "<Actions", "</Actions>").unwrap_or_default();
-    let opens = |element: &str| {
-        actions
-            .match_indices(&format!("<{element}"))
-            .filter(|(at, _)| {
-                matches!(
-                    actions.as_bytes().get(at + element.len() + 1),
-                    Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')
-                )
-            })
-            .count()
-    };
-    let other_actions: usize = ["ComHandler", "SendEmail", "ShowMessage"]
-        .iter()
-        .map(|element| opens(element))
-        .sum();
-    let one_action = opens("Exec") == 1 && other_actions == 0;
+    // The one action `--schedule` registers is a single `Exec`.
+    let (programs, other_actions) = actions(xml);
+    let one_action = programs == 1 && other_actions == 0;
     let one_trigger = triggers.matches("Trigger>").count() == 2
         && triggers.contains("<CalendarTrigger>")
         && triggers.contains("<DaysInterval>1</DaysInterval>");
@@ -1228,8 +1477,9 @@ fn windows_parse(
         && !xml.contains("<Enabled>false</Enabled>")
         && xml.contains("<LogonType>InteractiveToken</LogonType>");
     let mut why = None;
-    // schtasks writes its XML in the console code page; a path outside it
-    // arrives as replacement characters and cannot be compared.
+    // Where only schtasks could be asked, which writes in the console code
+    // page: a path outside it arrives as replacement characters and cannot be
+    // compared.
     if xml.contains('\u{fffd}') {
         why = Some("Task Scheduler's description of it holds characters connect cannot read, such as a path outside the console code page".to_owned());
     }
@@ -1269,7 +1519,7 @@ fn windows_parse(
     } else if !one_action {
         Some(format!(
             "it has {} actions where `update --schedule` registers one",
-            opens("Exec") + other_actions
+            programs + other_actions
         ))
     } else if !one_trigger {
         Some(
@@ -1301,6 +1551,8 @@ fn windows_parse(
             .as_deref()
             .is_some_and(|arguments| arguments.contains("-EncodedCommand ")),
         remove: format!("schtasks /Delete /TN \"{task}\" /F"),
+        token_file: None,
+        unloaded: false,
     }
 }
 
@@ -1371,8 +1623,7 @@ fn systemd_parse(
         .and_then(|time| at(time).ok())
         .is_some_and(|(hour, minute)| timer == timer_body(name, hour, minute));
     let mut why = None;
-    let shaped = overridden.is_none()
-        && enabled
+    let exact = enabled
         && timer_shaped
         && match url.as_deref() {
             Some(url) => match expected(url) {
@@ -1384,6 +1635,11 @@ fn systemd_parse(
             },
             None => false,
         };
+    let shaped = overridden.is_none() && exact;
+    if overridden.is_some() {
+        why = None;
+    }
+    let unloaded = exact && overridden.as_ref().is_some_and(|blocker| blocker.unloaded);
     // What differs, cheaply: the first line that is not what `--schedule`
     // writes from this shell (its command, environment or timer), named by
     // its key alone, because a value (an `Environment=` token, a command's
@@ -1436,6 +1692,8 @@ fn systemd_parse(
             file("service"),
             file("timer")
         ),
+        token_file: None,
+        unloaded,
     }
 }
 
@@ -1485,10 +1743,122 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
         reason,
     };
     command(url).map_err(|error| refuse(error.message))?;
-    if !client && !daemon_bearer_resolves(url) {
-        return Err(refuse(no_bearer_text(cfg!(windows))));
+    if !client && !credential(url, &token_source()) {
+        return Err(refuse(no_bearer_text(url, cfg!(windows))));
     }
     Ok(())
+}
+
+/// What the daemon's task of Windows runs with, for a look that changes
+/// nothing: whatever else somebody set in it does not matter here.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Task {
+    /// The time of a trigger that still starts it.
+    pub time: Option<String>,
+    /// `None` when its action is not one that `--schedule` writes.
+    pub url: Option<String>,
+    /// The token file that the task names itself. Without one, what the
+    /// User-scope environment has for its address: a file, or a token.
+    pub file: Option<String>,
+    pub token: Option<String>,
+    /// It is off, or each of its triggers is or has an end date that has
+    /// passed: it starts no more by itself.
+    pub ended: bool,
+}
+
+/// The daemon's task here, when Task Scheduler shows one.
+pub(crate) fn task(names: &Names) -> Option<Task> {
+    let query = ["schtasks", "/Query", "/TN", names.task, "/XML"].map(str::to_owned);
+    let (code, xml) = run_here(&query);
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+    (code == 0).then(|| task_in(&xml, &now.to_string(), user_environment))
+}
+
+/// What each trigger of a task holds. One that sets nothing stands without a
+/// closing tag, and is empty here.
+fn triggers(xml: &str) -> Vec<&str> {
+    let all = between(xml, "<Triggers>", "</Triggers>").unwrap_or_default();
+    let mut found = Vec::new();
+    // Every tag of a trigger ends its name so: `<CalendarTrigger>`,
+    // `<LogonTrigger id="x">`, `<LogonTrigger />`, `</CalendarTrigger>`.
+    for part in all.split("Trigger>") {
+        found.extend(part.matches("Trigger />").map(|_| ""));
+        found.extend(part.rsplit_once("</").map(|(held, _)| held));
+    }
+    found
+}
+
+fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
+    let (url, file) = own_action(xml).unzip();
+    // Local time, as Task Scheduler writes it.
+    let past = |end: &str| end.get(..now.len()).unwrap_or(end) < now;
+    let off = |part: &str| part.contains("<Enabled>false</Enabled>");
+    let ended = |part: &str| between(part, "<EndBoundary>", "</EndBoundary>").is_some_and(past);
+    let time = |part: &str| {
+        between(part, "<StartBoundary>", "</StartBoundary>")
+            .and_then(|start| clock(start.split_once('T')?.1))
+    };
+    let mut live = triggers(xml);
+    live.retain(|part| !off(part) && !ended(part));
+    let mut found = Task {
+        time: live.iter().find_map(|part| time(part)),
+        url,
+        file: file.flatten(),
+        token: None,
+        ended: live.is_empty() || between(xml, "<Settings>", "</Settings>").is_some_and(off),
+    };
+    if let (Some(url), None) = (&found.url, &found.file) {
+        let user = user();
+        if token_for_another(url, &user).is_none() {
+            // The file wins, as in the client itself.
+            found.token = user.token.filter(|_| user.file.is_none());
+            found.file = user.file;
+        }
+    }
+    found
+}
+
+/// What a person runs in PowerShell to set the daemon's task up again, for
+/// `url` and with this token file.
+pub(crate) fn task_again(url: &str, file: &str, time: Option<&str>) -> String {
+    let (url, file) = (powershell_quoted(url), powershell_quoted(file));
+    let time = time.unwrap_or("HH:MM");
+    format!(
+        "$env:PSEUDOLIFE_MCP_DAEMON_URL={url}; $env:PSEUDOLIFE_MCP_TOKEN_FILE={file}; pseudolife-mcp update --schedule {time} --daemon-url {url}"
+    )
+}
+
+/// Have systemd's user manager load the unit files that are on disk, as the
+/// last step of a write that was stopped before it.
+pub(crate) fn load_units() -> bool {
+    run_here(&["systemctl", "--user", "daemon-reload"].map(str::to_owned)).0 == 0
+}
+
+/// Write the daemon's schedule again, daily at `when` against `url`, for a
+/// run that uses `token_file`; `check` runs immediately before the write, and
+/// nothing is written when it refuses.
+pub(crate) fn retoken(
+    names: &Names,
+    when: &str,
+    url: &str,
+    token_file: &str,
+    check: &dyn Fn() -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let mut update = options(url);
+    let text = |error: UpdateError| error.message;
+    let (hour, minute) = at(when).map_err(text)?;
+    let argv = command(url).map_err(text)?;
+    check()?;
+    write(
+        &mut update,
+        names,
+        false,
+        hour,
+        minute,
+        &argv,
+        Some(token_file),
+    )
+    .map_err(text)
 }
 
 /// Why a re-creation stopped.
@@ -1514,7 +1884,7 @@ pub(crate) fn reschedule(
     let mut update = options(url);
     update.o.schedule = Some(when.to_owned());
     // The kind is worked out once: `same_kind` asks `client_kind`, and the
-    // verified answer is what `schedule_for` writes (`schedule_checked` would
+    // verified answer is what `schedule_for` writes ([`schedule`] would
     // ask again, and a daemon container started or stopped in between would
     // make it write the other kind).
     same_kind(&update, client).map_err(|refusal| Stop::Failed(refusal.reason))?;
@@ -1526,7 +1896,15 @@ pub(crate) fn reschedule(
             error
         })
     };
-    match schedule_for(&mut update, when, names, client, &command, &gate) {
+    match schedule_for(
+        &mut update,
+        when,
+        names,
+        client,
+        &command,
+        &token_source(),
+        &gate,
+    ) {
         Ok(()) => Ok(update.report.steps),
         Err(error) => Err(match changed.take() {
             Some(cause) => Stop::Changed(cause),
@@ -1591,6 +1969,167 @@ mod tests {
         assert_eq!(found.time.as_deref(), Some("03:07"));
         assert_eq!(found.place, "the scheduled task 'T'");
         assert_eq!(found.remove, "schtasks /Delete /TN \"T\" /F");
+    }
+
+    #[test]
+    fn a_task_that_starts_on_a_later_day_is_named_and_not_written_again() {
+        use chrono::{Duration, Local, SecondsFormat::Secs};
+        let (command, arguments) = windows_expected(URL).unwrap();
+        let read = |start: &str| {
+            let xml = task_xml(&command, &arguments, |x| {
+                let old = between(&x, "<StartBoundary>", "</StartBoundary>").unwrap();
+                x.replace(old, start)
+            });
+            windows_parse("T", true, &xml, &windows_expected)
+        };
+        let now = Local::now();
+        let (local, zone) = ("%Y-%m-%dT%H:%M:%S", |at: chrono::DateTime<Local>| {
+            at.to_rfc3339_opts(Secs, false)
+        });
+        // What `--schedule` writes starts today, at a time that can be ahead.
+        for hours in [-24 * 400, -1, 1, 23] {
+            let start = now + Duration::hours(hours);
+            for start in [start.format(local).to_string(), zone(start)] {
+                let found = read(&start);
+                assert!(found.shaped && found.differs.is_none(), "{start}");
+            }
+        }
+        for hours in [24 * 2, 24 * 60] {
+            let start = now + Duration::hours(hours);
+            let utc = start.to_utc().to_rfc3339_opts(Secs, true);
+            for start in [start.format(local).to_string(), zone(start), utc] {
+                let found = read(&start);
+                assert_eq!(
+                    found.differs.as_deref(),
+                    Some("a start date that is still to come"),
+                    "{start}"
+                );
+                assert!(!found.shaped && found.mismatch.is_none(), "{start}");
+            }
+        }
+    }
+
+    /// One of `--schedule`'s runs the next time it is that time of day, so a task
+    /// that starts then loses nothing when it is written again.
+    #[test]
+    fn a_task_that_misses_the_next_run_starts_later() {
+        let day = |day, hour, minute| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+                .and_then(|day| day.and_hms_opt(hour, minute, 0))
+                .unwrap()
+        };
+        for (now, start, later) in [
+            // It is not that time yet: the next run is today.
+            (day(28, 9, 0), "2026-12-28T09:30:00", false),
+            (day(28, 9, 0), "2026-12-29T09:30:00", true),
+            (day(28, 0, 1), "2026-12-29T23:59:00", true),
+            // It has been that time: the next run is tomorrow.
+            (day(28, 9, 30), "2026-12-29T09:30:00", false),
+            (day(28, 10, 0), "2026-12-29T09:30:00", false),
+            (day(28, 10, 0), "2026-12-30T09:30:00", true),
+            (day(31, 23, 0), "2027-01-01T03:07:00", false),
+            (day(28, 9, 0), "2020-01-01T09:30:00", false),
+            (day(28, 9, 0), "no date", false),
+        ] {
+            assert_eq!(starts_later(start, now), later, "{now} {start}");
+        }
+    }
+
+    /// The time of day is written again as it stands there, also when the start
+    /// is in another time zone than this computer. So that one is compared with
+    /// the next run, and nothing of the days before the start is made up.
+    #[test]
+    fn a_start_in_another_time_zone_is_compared_by_the_time_that_is_written() {
+        use chrono::{FixedOffset, Local, NaiveDate, TimeZone};
+        let at = |(day, hour, minute): (u32, u32, u32)| {
+            let day = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            day.and_hms_opt(hour, minute, 0).unwrap()
+        };
+        for (now, written, ahead, later) in [
+            // One hour ahead of here: 09:30 there is 08:30 here.
+            ((28, 9, 0), (29, 9, 30), 1, true),
+            ((28, 10, 0), (29, 9, 30), 1, false),
+            ((28, 10, 0), (30, 9, 30), 1, true),
+            // It is the day before here, and the next 00:30 is a day early.
+            ((28, 0, 10), (29, 0, 30), 1, true),
+            // One hour behind: 09:30 there is 10:30 here.
+            ((28, 9, 0), (29, 9, 30), -1, true),
+            ((28, 10, 0), (29, 9, 30), -1, false),
+            // Far behind: 20:00 there is the next morning here.
+            ((28, 19, 0), (28, 20, 0), -11, true),
+        ] {
+            let (now, written) = (at(now), at(written));
+            let here = Local.offset_from_local_datetime(&written).unwrap();
+            let offset = FixedOffset::east_opt(here.local_minus_utc() + ahead * 3600).unwrap();
+            let start = offset.from_local_datetime(&written).unwrap().to_rfc3339();
+            assert_eq!(starts_later(&start, now), later, "{now} {start}");
+        }
+    }
+
+    /// `schtasks` writes in the console's code page, which spoils a letter; the
+    /// second read does not. Where that one fails, the first one counts.
+    #[cfg(windows)]
+    #[test]
+    fn a_task_whose_path_has_any_letter_is_read_as_it_is() {
+        let path = "C:\\Jos\u{e9} Pawe\u{142}\\bin\\pseudolife-mcp.exe";
+        let expected = |url: &str| {
+            let mut argv = argv(url)?;
+            argv[0] = path.into();
+            Ok(argv)
+        };
+        let (_, arguments) = windows_expected(URL).unwrap();
+        let xml = task_xml(path, &arguments, |x| x);
+        let whole = crate::windows_powershell::base64(xml.as_bytes());
+        for (spoiled, second, shaped, reads) in [
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (0, whole.clone()),
+                true,
+                2,
+            ),
+            (xml.replace('\u{142}', "l"), (0, whole.clone()), true, 2),
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (1, "no such cmdlet".to_owned()),
+                false,
+                2,
+            ),
+            (
+                xml.replace('\u{e9}', "\u{fffd}"),
+                (0, String::new()),
+                false,
+                2,
+            ),
+            // One read is enough where nothing differs.
+            (xml.clone(), (1, String::new()), true, 1),
+        ] {
+            let count = std::cell::Cell::new(0);
+            let run = |argv: &[String]| {
+                count.set(count.get() + 1);
+                match argv[0].as_str() {
+                    "schtasks" => (0, spoiled.clone()),
+                    _ => second.clone(),
+                }
+            };
+            let host = Host {
+                windows: true,
+                linux: false,
+                dir: PathBuf::new(),
+                env: &|_| None,
+                home: PathBuf::new(),
+                run: &run,
+            };
+            let found = installed_kind_on(&host, &NAMES, true, &expected)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (found.shaped, count.get()),
+                (shaped, reads),
+                "{second:?}: {:?}",
+                found.why
+            );
+            assert_eq!(found.url.as_deref(), Some(URL));
+        }
     }
 
     #[test]
@@ -1731,6 +2270,68 @@ mod tests {
             assert!(!found.shaped, "{setting}");
             assert_eq!(found.differs.as_deref(), Some(setting));
         }
+        // What a person can change for the whole task.
+        let settings = |from: &'static str, to: &'static str| {
+            let found = read(&move |x: String| {
+                assert!(x.contains(from));
+                x.replacen(from, to, 1)
+            });
+            (found.shaped, found.differs)
+        };
+        let end = "</Settings>";
+        for (from, to, name) in [
+            (
+                end,
+                "<StartWhenAvailable>true</StartWhenAvailable></Settings>",
+                "StartWhenAvailable",
+            ),
+            (end, "<WakeToRun>true</WakeToRun></Settings>", "WakeToRun"),
+            (
+                end,
+                "<ExecutionTimeLimit>PT1H</ExecutionTimeLimit></Settings>",
+                "ExecutionTimeLimit",
+            ),
+            (end, "<Priority>4</Priority></Settings>", "Priority"),
+            (end, "<Unheard>x</Unheard></Settings>", "Unheard"),
+            (
+                "<DisallowStartIfOnBatteries>true<",
+                "<DisallowStartIfOnBatteries>false<",
+                "DisallowStartIfOnBatteries",
+            ),
+            (
+                "<StopIfGoingOnBatteries>true<",
+                "<StopIfGoingOnBatteries>false<",
+                "StopIfGoingOnBatteries",
+            ),
+        ] {
+            let wanted = format!("a changed {name} setting");
+            assert_eq!(settings(from, to), (false, Some(wanted)));
+        }
+        let restart = "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>";
+        let (shaped, differs) = settings(end, restart);
+        assert!(!shaped && differs.unwrap().contains("RestartOnFailure"));
+        for (from, to, wanted) in [
+            (
+                "<Settings>",
+                "<Settings lang=\"x\">",
+                "settings that cannot be read",
+            ),
+            (
+                "<URI>",
+                "<Description>nightly</Description><URI>",
+                "a description",
+            ),
+            (
+                "</Arguments>",
+                "</Arguments><WorkingDirectory>C:\\x</WorkingDirectory>",
+                "a folder to start in",
+            ),
+        ] {
+            assert_eq!(settings(from, to), (false, Some(wanted.to_owned())));
+        }
+        // The same values written out are no change.
+        let written = "<AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>false</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>P3D</ExecutionTimeLimit><Priority>7</Priority></Settings>";
+        assert_eq!(settings(end, written), (true, None));
         // Several are listed together.
         let both = read(&|x: String| {
             x.replace(
@@ -1810,6 +2411,268 @@ mod tests {
         let found = windows_parse("T", false, &lossy, &windows_expected);
         assert!(!found.shaped);
         assert!(found.why.unwrap().contains("console code page"));
+    }
+
+    fn encoded(script: &str) -> String {
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        format!(
+            "-NoLogo -NoProfile -NonInteractive -EncodedCommand {}",
+            base64(&bytes)
+        )
+    }
+
+    /// The daemon's task tells its address, its login and whether it runs on,
+    /// whatever else a person set in it.
+    #[test]
+    fn a_task_tells_what_it_runs_with() {
+        const NOW: &str = "2026-12-28T04:00:00";
+        let (command, plain) = windows_expected(URL).unwrap();
+        let text = |text: &str| Some(text.to_owned());
+        let user = |url, file, token| {
+            Source::of([url, file, token].map(|v: Option<&str>| v.map(str::to_owned)))
+        };
+        let read = |arguments: &str, edit: &dyn Fn(String) -> String, user: Source| {
+            task_in(&task_xml(&command, arguments, edit), NOW, || user)
+        };
+        let same = |xml: String| xml;
+        let far = "https://bank.example.com:8765";
+        // The login that the user's environment has for this address.
+        for (user, file, token) in [
+            (user(None, Some("/f"), None), text("/f"), None),
+            (user(Some(URL), None, Some("t")), None, text("t")),
+            (user(Some(URL), Some("/f"), Some("t")), text("/f"), None),
+            (user(Some(far), Some("/f"), Some("t")), None, None),
+            (user(None, None, None), None, None),
+        ] {
+            let found = read(&plain, &same, user);
+            assert!(!found.ended);
+            assert_eq!((found.time, found.url), (text("03:07"), text(URL)));
+            assert!((found.file, found.token) == (file, token));
+        }
+        // A task with a file of its own does not take the environment's.
+        let script = format!(
+            "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\x.token';& 'C:\\b\\pseudolife-mcp.exe' 'update' '--unattended' '--daemon-url' '{URL}';exit $LASTEXITCODE"
+        );
+        let xml = task_xml(POWERSHELL, &encoded(&script), same);
+        let found = task_in(&xml, NOW, || panic!("the environment was read"));
+        assert_eq!(
+            (found.url, found.file),
+            (text(URL), text("C:\\it's\\x.token"))
+        );
+        // Whether it still runs.
+        let end = |end: &str| {
+            let end = format!("</StartBoundary><EndBoundary>{end}</EndBoundary>");
+            move |xml: String| xml.replace("</StartBoundary>", &end)
+        };
+        let off = |xml: String| xml.replace("</Settings>", "<Enabled>false</Enabled></Settings>");
+        let on = |xml: String| xml.replace("</Settings>", "<Enabled>true</Enabled></Settings>");
+        let later = |xml: String| xml.replace("2026-11-14T03", "2027-06-01T03");
+        // Beside the daily one another trigger, before it or after it.
+        let trigger = |held: &str| format!("<TimeTrigger>{held}</TimeTrigger>");
+        let first = |other: String| {
+            move |xml: String| xml.replace("<Triggers>", &format!("<Triggers>{other}"))
+        };
+        let last = |other: String| {
+            move |xml: String| xml.replace("</Triggers>", &format!("{other}</Triggers>"))
+        };
+        const OFF: &str =
+            "<StartBoundary>2026-11-14T09:00:00</StartBoundary><Enabled>false</Enabled>";
+        const OVER: &str = "<StartBoundary>2026-11-14T09:00:00</StartBoundary><EndBoundary>2026-12-01T00:00:00</EndBoundary>";
+        // The daily one is off, and this is what stands beside it.
+        let alone = |other: &'static str| {
+            move |xml: String| {
+                xml.replace(
+                    "</CalendarTrigger>",
+                    "<Enabled>false</Enabled></CalendarTrigger>",
+                )
+                .replace("</Triggers>", &format!("{other}</Triggers>"))
+            }
+        };
+        let none = |xml: String| {
+            let (start, rest) = xml.split_once("<Triggers>").unwrap();
+            format!(
+                "{start}<Triggers />{}",
+                rest.split_once("</Triggers>").unwrap().1
+            )
+        };
+        for (what, edit, ended) in [
+            ("off", &off as &dyn Fn(String) -> String, true),
+            ("on", &on, false),
+            ("it ended", &end("2026-12-27T00:00:00"), true),
+            ("it ends later", &end("2027-01-01T00:00:00+11:00"), false),
+            ("it ends, by date", &end("2026-12-01"), true),
+            ("it starts later", &later, false),
+            ("one before is off", &first(trigger(OFF)), false),
+            ("one after is off", &last(trigger(OFF)), false),
+            ("one before is over", &first(trigger(OVER)), false),
+            ("one after is over", &last(trigger(OVER)), false),
+            ("the only one is off", &alone(""), true),
+            (
+                "both are off",
+                &alone("<BootTrigger><Enabled>false</Enabled></BootTrigger>"),
+                true,
+            ),
+            ("one at logon is left", &alone("<LogonTrigger />"), false),
+            (
+                "one with a name is left",
+                &alone("<BootTrigger id=\"b\"><Delay>PT1M</Delay></BootTrigger>"),
+                false,
+            ),
+            ("nothing starts it", &none, true),
+        ] {
+            let found = read(&plain, edit, Source::default());
+            // The time is one of a trigger that still starts it.
+            let time =
+                text("03:07").filter(|_| what == "off" || !(ended || what.ends_with("left")));
+            assert_eq!((found.ended, found.time), (ended, time), "{what}");
+        }
+    }
+
+    const POWERSHELL: &str = r"C:\Windows\System32/WindowsPowerShell/v1.0/powershell.exe";
+
+    /// A task is read when `--schedule` of this version or of an earlier one
+    /// writes its action, whatever launcher and folders it names.
+    #[test]
+    fn an_action_that_schedule_writes_is_read() {
+        let read =
+            |program: &str, arguments: &str| own_action(&task_xml(program, arguments, |xml| xml));
+        let (command, plain) = windows_expected(URL).unwrap();
+        let read_plain = Some((URL.to_owned(), None));
+        assert_eq!(read(&command, &plain), read_plain);
+        // As Task Scheduler gives back a name that its code page cannot write.
+        let lossy = "D:\\Jos\u{fffd}\\pseudolife-mcp\\bin\\pseudolife-mcp.exe";
+        assert_eq!(read(lossy, &plain), read_plain);
+        let file = "C:\\it's Jos\u{e9}\u{2019}s\\x.token";
+        let folders = [
+            ("PSEUDOLIFE_SHIM_RUNTIMES", "D:\\r"),
+            ("PSEUDOLIFE_SHIM_LAUNCHER", "D:\\own.exe"),
+            ("XDG_DATA_HOME", ""),
+            ("PSEUDOLIFE_MCP_DATA_DIR", "D:\\it's"),
+        ];
+        let token = ("PSEUDOLIFE_MCP_TOKEN_FILE", file);
+        for (set, launcher, found) in [
+            (vec![token], command.as_str(), Some(file)),
+            (folders.to_vec(), "D:\\own.exe", None),
+            (folders[2..3].to_vec(), &command, None),
+            ([&folders[..], &[token]].concat(), "D:\\own.exe", Some(file)),
+        ] {
+            let set: Vec<_> = set.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
+            let script = windows_wrapper(&set, &scheduled(launcher, URL)).unwrap();
+            assert_eq!(
+                read(POWERSHELL, &wrapper_arguments(&script)),
+                Some((URL.to_owned(), found.map(str::to_owned))),
+                "{script}"
+            );
+        }
+    }
+
+    /// Any other action could run with another address or login than this look
+    /// finds, so nobody is asked about it.
+    #[test]
+    fn an_action_that_somebody_changed_is_not_read() {
+        const FAR: &str = "https://bank.example.com:8765";
+        let none = |program: &str, arguments: &str, edit: &dyn Fn(String) -> String| {
+            let xml = task_xml(program, arguments, edit);
+            let found = task_in(&xml, "2026-12-28T04:00:00", || {
+                panic!("the environment was read")
+            });
+            assert!(found.url.is_none() && found.file.is_none(), "{xml}");
+        };
+        let same = |xml: String| xml;
+        let (command, plain) = windows_expected(URL).unwrap();
+        for changed in [
+            // The run takes the last address.
+            format!("{plain} \"--daemon-url\" \"{FAR}\""),
+            format!("{plain} --daemon-url {FAR}"),
+            format!("{plain} \"--daemon-url={FAR}\""),
+            format!("\"--daemon-url\" \"{FAR}\" {plain}"),
+            format!("{plain} \"--json\""),
+            format!("{plain} "),
+            format!(" {plain}"),
+            plain.replace("\"update\"", "update"),
+            plain.replace("\" \"", "\"  \""),
+            plain.replace("\"--unattended\" ", ""),
+            plain.replace(URL, "a\\\\\"b"),
+            String::new(),
+        ] {
+            none(&command, &changed, &same);
+        }
+        none(r"C:\fixture\bin\mine.exe", &plain, &same);
+        none(r"C:\fixture\bin\mine-pseudolife-mcp.exe", &plain, &same);
+        none(POWERSHELL, &plain, &same);
+
+        let set = [("PSEUDOLIFE_MCP_TOKEN_FILE", "C:\\x.token".to_owned())];
+        let argv = scheduled(&command, URL);
+        let script = windows_wrapper(&set, &argv).unwrap();
+        let token = "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\x.token';";
+        assert!(script.starts_with(token));
+        let far = format!("$env:PSEUDOLIFE_MCP_DAEMON_URL='{FAR}';");
+        for changed in [
+            script.replace(";exit", &format!(" '--daemon-url' '{FAR}';exit")),
+            script.replace(";exit", &format!(" --daemon-url {FAR};exit")),
+            script.replace(token, &token.replace("';", "' ;")),
+            script.replace(token, &token.replace("='", " = '")),
+            script.replace(token, &token.replace("';", "'+'b';")),
+            script.replace(token, &token.replace(".token", ".token\u{2019}b")),
+            script.replace(token, &format!("{token}{token}")),
+            script.replace(token, &format!("{token}{far}")),
+            script.replace(token, &format!("{token}$env:XDG_DATA_HOME='C:\\d';")),
+            script.replace(token, &format!("{token}$env:PSEUDOLIFE_MCP_TOKEN='t';")),
+            script.replace(token, &format!("{token}\n")),
+            script.replace(token, ""),
+            script.replace(";exit", ";& 'C:\\b.exe';exit"),
+            script.replace(";exit $LASTEXITCODE", ""),
+            script.replace("pseudolife-mcp.exe", "mine.exe"),
+            format!("{script} "),
+            format!(" {script}"),
+            format!("# {script}"),
+        ] {
+            assert_ne!(changed, script);
+            none(POWERSHELL, &wrapper_arguments(&changed), &same);
+        }
+        let encoded = wrapper_arguments(&script);
+        none(&command, &encoded, &same);
+        none(r"C:\tools\powershell.exe", &encoded, &same);
+        none(POWERSHELL, &format!("-NoExit {encoded}"), &same);
+        none(POWERSHELL, &encoded.replace("-NoProfile ", ""), &same);
+        // More than one action, in either place, or a folder to start in.
+        for (at, more) in [
+            ("<Exec>", "<Exec><Command>a.exe</Command></Exec><Exec>"),
+            (
+                "</Exec>",
+                "</Exec><Exec id=\"b\"><Command>a.exe</Command></Exec>",
+            ),
+            ("</Exec>", "</Exec><ComHandler></ComHandler>"),
+            (
+                "</Arguments>",
+                "</Arguments><WorkingDirectory>C:\\d</WorkingDirectory>",
+            ),
+        ] {
+            none(&command, &plain, &|xml| xml.replace(at, more));
+        }
+    }
+
+    /// The command a person copies: PowerShell takes each value as it is.
+    #[test]
+    fn the_command_for_a_new_task_quotes_what_it_names() {
+        assert_eq!(
+            task_again(URL, "C:\\it's\\\u{2019}$x\\a.token", Some("03:07")),
+            format!(
+                "$env:PSEUDOLIFE_MCP_DAEMON_URL='{URL}'; $env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\\u{2019}\u{2019}$x\\a.token'; pseudolife-mcp update --schedule 03:07 --daemon-url '{URL}'"
+            )
+        );
+        assert!(task_again(URL, "f", None).contains(" --schedule HH:MM "));
+        // Every mark that PowerShell takes for a single quote, and no other.
+        for mark in ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {
+            assert_eq!(
+                powershell_quoted(&format!("a{mark}")),
+                format!("'a{mark}{mark}'")
+            );
+        }
+        assert_eq!(
+            powershell_quoted("\u{2017}\"`\u{201c}"),
+            "'\u{2017}\"`\u{201c}'"
+        );
     }
 
     #[test]
@@ -2619,6 +3482,107 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_names_its_own_token_file() {
+        const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+        let argv = argv(URL).unwrap();
+        // The second one has every character that a form writes in its own way.
+        for file in [
+            "/home/user/.pseudolife-mcp/banks/0a/unattended-update.token",
+            "/home/a b/100%/o'brien/\"quoted\"/back\\slash$x.token",
+            "/home/\u{2018}a\u{2019}\u{201a}b\u{201b}'/x.token",
+            "/home/ends with one\u{2019}",
+        ] {
+            let lines = environment_lines(false, Some(file)).unwrap();
+            let unit = service_body(NAME, &argv, &lines).unwrap();
+            assert_eq!(unit_token_file(&unit).as_deref(), Some(file));
+            let script = windows_wrapper(&[(FILE, file.to_owned())], &argv).unwrap();
+            assert_eq!(script_token_file(&script).as_deref(), Some(file));
+            assert_eq!(flag_value(&script, '\'').as_deref(), Some(URL));
+            assert!(script.contains(&powershell_quoted(file)));
+        }
+        // Text that PowerShell ends before the statement does names no file.
+        for text in ["'/a\u{2019}b.token'", "'/a.token' + 'b'", "'/a.token"] {
+            let script = format!("$env:{FILE}={text};& 'x'");
+            assert_eq!(script_token_file(&script), None, "{text}");
+        }
+        let lines = environment_lines(false, None).unwrap();
+        assert_eq!(
+            unit_token_file(&service_body(NAME, &argv, &lines).unwrap()),
+            None
+        );
+        assert_eq!(
+            script_token_file(&windows_wrapper(&[], &argv).unwrap()),
+            None
+        );
+        // The clients' schedule has none.
+        assert_eq!(
+            environment_lines(true, Some("/x.token")).unwrap(),
+            environment_lines(true, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_schedule_keeps_its_shape_whatever_token_file_it_names() {
+        let home = scratch();
+        let dir = home.join("config/systemd/user");
+        fs::create_dir_all(&dir).unwrap();
+        let env = |_: &str| None;
+        let stale = std::cell::Cell::new("no");
+        let run = |argv: &[String]| -> (i32, String) {
+            match argv.get(2).map(String::as_str) {
+                Some("is-enabled") => (0, String::new()),
+                Some("show") => (
+                    0,
+                    format!(
+                        "NeedDaemonReload={}\nFragmentPath={}\nDropInPaths=\n",
+                        stale.get(),
+                        dir.join(argv.last().unwrap()).display()
+                    ),
+                ),
+                _ => (1, String::new()),
+            }
+        };
+        let host = Host {
+            windows: false,
+            linux: true,
+            dir: dir.clone(),
+            env: &env,
+            home: home.clone(),
+            run: &run,
+        };
+        let names = Names {
+            task: "unused",
+            client_task: "unused",
+            unit: NAME,
+            client_unit: "pseudolife-client-update-absent",
+        };
+        let expected = |url: &str| argv(url);
+        let put = |token_file: Option<&str>, more: &str| {
+            let lines = environment_lines(false, token_file).unwrap();
+            let body = service_body(NAME, &argv(URL).unwrap(), &lines).unwrap() + more;
+            fs::write(dir.join(format!("{NAME}.service")), body).unwrap();
+        };
+        fs::write(dir.join(format!("{NAME}.timer")), timer_body(NAME, 3, 7)).unwrap();
+        for file in [None, Some("/home/user/own.token")] {
+            put(file, "");
+            let found = &installed_on(&host, &names, &expected)[0];
+            assert!(found.shaped && !found.unloaded, "{file:?}");
+            assert_eq!(found.token_file.as_deref(), file);
+        }
+        // Written and not loaded yet, as a stopped run leaves it: the write
+        // can be finished, and until then nobody vouches for it.
+        stale.set("yes");
+        let found = &installed_on(&host, &names, &expected)[0];
+        assert!(found.unloaded && !found.shaped);
+        assert!(found.overridden.is_some());
+        // Near miss: another hand's change is not ours to load.
+        put(Some("/home/user/own.token"), "Nice=5\n");
+        let found = &installed_on(&host, &names, &expected)[0];
+        assert!(!found.unloaded && !found.shaped);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn discovery_builds_its_search_from_the_host_it_reads() {
         let home = scratch();
         let dir = home.join("config/systemd/user");
@@ -2657,7 +3621,7 @@ mod tests {
             unit: NAME,
             client_unit: "pseudolife-client-update-absent",
         };
-        let environment = environment_lines(false, false).unwrap();
+        let environment = environment_lines(false, None).unwrap();
         let expected = |url: &str| argv(url);
         fs::write(
             dir.join(format!("{NAME}.service")),
@@ -3426,6 +4390,7 @@ mod real_tests {
                 4,
                 9,
                 &argv("http://127.0.0.1:18765").unwrap(),
+                None,
             )
             .unwrap();
             let found: Vec<_> = installed_with(&names, &argv)
@@ -3528,6 +4493,7 @@ mod real_tests {
                     hour,
                     minute,
                     &argv(&new_url).unwrap(),
+                    None,
                 )
                 .unwrap();
             }
@@ -3545,6 +4511,86 @@ mod real_tests {
         assert!(
             gone,
             "the test schedule {task} / {unit} was not removed; remove it by hand"
+        );
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// A real task whose path has letters that the console's code page spoils or
+    /// lacks reads back as it was written, and a later start date is named.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "creates a real scheduled task under a unique name; dev machines only"]
+    fn a_real_task_reads_back_with_every_letter_and_its_start_date() {
+        let task = format!(
+            "Pseudolife Client Update test-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let names = Names {
+            task: "unused",
+            client_task: &task,
+            unit: "unused",
+            client_unit: "unused",
+        };
+        let argv = |url: &str| -> Result<Vec<String>> {
+            Ok([
+                "C:\\Jos\u{e9} Pawe\u{142}\\bin\\pseudolife-mcp.exe",
+                "update",
+                "--unattended",
+                "--daemon-url",
+                url,
+            ]
+            .map(str::to_owned)
+            .to_vec())
+        };
+        let url = "http://127.0.0.1:18765";
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // The console of an English or western European Windows.
+            let page = ["cmd", "/c", "chcp 850"].map(str::to_owned);
+            assert_eq!(seams::run_cli(&page, None, 30, false).0, 0);
+            write(
+                &mut options(url),
+                &names,
+                true,
+                4,
+                9,
+                &argv(url).unwrap(),
+                None,
+            )
+            .unwrap();
+            let read = || installed_kind_with(&names, true, &argv).unwrap().unwrap();
+            let found = read();
+            assert!(
+                found.shaped,
+                "{:?} {:?} {:?}",
+                found.why, found.differs, found.mismatch
+            );
+            assert_eq!(
+                (found.url.as_deref(), found.time.as_deref()),
+                (Some(url), Some("04:09"))
+            );
+            let later = format!(
+                "$t=Get-ScheduledTask -TaskName '{task}';$t.Triggers[0].StartBoundary=(Get-Date).AddDays(60).ToString('yyyy-MM-ddT04:09:00');$t|Set-ScheduledTask|Out-Null"
+            );
+            let (code, said) = run_windows_script(&later).unwrap();
+            assert_eq!(code, 0, "{said}");
+            let found = read();
+            assert_eq!(
+                found.differs.as_deref(),
+                Some("a start date that is still to come")
+            );
+            assert!(
+                !found.shaped && found.mismatch.is_none(),
+                "{:?}",
+                found.mismatch
+            );
+        }));
+        let remove = ["schtasks", "/Delete", "/F", "/TN", &task].map(str::to_owned);
+        assert_eq!(
+            seams::run_cli(&remove, None, 30, false).0,
+            0,
+            "remove {task} by hand"
         );
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);

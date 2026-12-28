@@ -90,6 +90,16 @@ on:
     # gets a full Python suite.
     - cron: "17 15 * * *"
   workflow_dispatch:
+    inputs:
+      # `python ops/integrate.py mac` starts a built batch's macOS job with
+      # this, while the batch still runs its local checks: hosted Macs are
+      # often taken (docs/dev/merge-batches.md, "Asking for the Mac early").
+      # Every other job, scope included, is skipped in such a run.
+      lane:
+        description: Every job, or only the macOS job
+        type: choice
+        options: [all, test-lite-macos]
+        default: all
 
 # Least-privilege GITHUB_TOKEN for every lane — CI only reads the repo
 # (CodeQL actions/missing-workflow-permissions; the default token can write).
@@ -123,6 +133,9 @@ jobs:
     # On a master push it also lists the jobs the merged batch passed on the
     # same tree (batch_passed, a JSON list of job names; empty or absent
     # runs everything), which needs read access to Actions and pull requests.
+    # On a batch's pull request it also says whether the macOS job was asked
+    # for early on this commit (mac_early).
+    if: inputs.lane != 'test-lite-macos'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -141,6 +154,7 @@ jobs:
       rust_docs: ${{ steps.docs.outputs.rust_docs }}
       batch_passed: ${{ steps.batch.outputs.passed }}
       push_passed: ${{ steps.push.outputs.passed }}
+      mac_early: ${{ steps.mac_early.outputs.early }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -173,6 +187,21 @@ jobs:
         # below) still concludes success; `guards` ran on it exactly then,
         # and the nightly runs the lanes. A lane the batch passed is covered.
         run: python3 -m ops.ci_push_passed --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT" --not-if-job-passed guards
+
+      # One Mac per batch: the job asked for early is the only one, and
+      # `ops/integrate.py merge` refuses the batch until it passed on this
+      # commit. Empty output or an API failure starts the job here as before.
+      - name: Check whether the batch asked for its macOS job early
+        id: mac_early
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python3 ops/ci_batch_passed.py --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT"
+          --early-job test-lite-macos
 
       - name: Classify the change
         id: scope
@@ -369,6 +398,7 @@ jobs:
           tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codeql_depinfo.py tests/test_codeql_test_code.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_shim_prompt.py tests/test_stop_wake_hook.py
           tests/test_batch_timeline.py tests/test_ci_merge_queue.py
           tests/test_extractor_model_lists.py tests/test_external_stack_compose.py tests/test_integrate_script.py
+          tests/test_integrate_mac.py
           tests/test_integrate_snapshot_admission.py
           tests/test_harness_database_turn.py tests/test_harness_database_turn_native.py tests/test_harness_selection.py
           tests/test_prune_worktrees.py
@@ -404,7 +434,7 @@ jobs:
     needs: scope
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
-    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
+    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') && inputs.lane != 'test-lite-macos' }}
     strategy:
       # One half's failure must not hide the other's.
       fail-fast: false
@@ -550,7 +580,7 @@ jobs:
     # master push and the nightly rely on. always(): it must also report when
     # a half failed, was cancelled or never started.
     needs: [scope, test-half]
-    if: ${{ always() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
+    if: ${{ always() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') && inputs.lane != 'test-lite-macos' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -576,7 +606,7 @@ jobs:
     needs: scope
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
-    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') }}
+    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') && inputs.lane != 'test-lite-macos' }}
     strategy:
       # One half's failure must not hide the other's.
       fail-fast: false
@@ -882,7 +912,7 @@ jobs:
     # it, so unlike `test` it needs no always(): a cancelled run cancels the
     # halves, which say so themselves and keep the head out of a merge.
     needs: [scope, test-lite-windows-half]
-    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') }}
+    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-windows') && inputs.lane != 'test-lite-macos' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -899,7 +929,7 @@ jobs:
     needs: scope
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
-    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-macos') }}
+    if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-macos') && needs.scope.outputs.mac_early != 'true' }}
     runs-on: macos-latest
     # The hook and installer tests need no embedding model. Batch #1745
     # attempt 2 (2026-11-19) hit 25 minutes after 2m57s of setup, a 4m13s
@@ -1031,12 +1061,12 @@ jobs:
         # BSD find and bash 3.2.
         # test_ops_restore_keeps_backups.py runs a real restore of old files
         # through ops/restore.sh with the BSD tools and bash 3.2.
-        # test_token_file_address.py's two tables run the hooks' address check
+        # test_token_file_address.py's three tests run the hooks' address check
         # there (bash 3.2, and the system's own cmp); its rows for every other
         # sender run on Linux and Windows.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_token_file_address.py::test_every_spelling_gets_one_verdict tests/test_token_file_address.py::test_a_bash_hook_says_yes_alone_only_to_the_stored_spelling tests/test_hook_glob_ranges.py tests/test_hook_project_name.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_codeql_depinfo.py tests/test_ops_backup_integrity.py tests/test_ops_restore_keeps_backups.py -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_token_file_address.py::test_every_spelling_gets_one_verdict tests/test_token_file_address.py::test_a_bash_hook_says_yes_alone_only_to_the_stored_spelling tests/test_token_file_address.py::test_a_token_in_a_banks_folder_goes_nowhere_without_its_address tests/test_hook_glob_ranges.py tests/test_hook_project_name.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_codeql_depinfo.py tests/test_ops_backup_integrity.py tests/test_ops_restore_keeps_backups.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -1049,7 +1079,7 @@ jobs:
     # first-attempt failures once and keeps the first attempt's junit and
     # attempts.json in the artifact, so a flake rate can be read off the
     # runs. Retries belong here only; the merge gate holds deterministic tests.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.lane != 'test-lite-macos')
     runs-on: windows-latest
     # Scheduled master run 44948665139 took 26m10s on 22 November 2026,
     # before this lane added test_installer_bank_question_native.py,
@@ -1245,7 +1275,7 @@ jobs:
     # Never scoped by the diff; skips a same-tree batch pass on push or a
     # same-SHA successful push on schedule, and runs when scope fails.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'frontend') }}
+    if: ${{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'frontend') && inputs.lane != 'test-lite-macos' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

@@ -4,20 +4,27 @@ use std::ffi::OsString;
 
 pub(super) const HELP: &str = "Usage: pseudolife-mcp connect [OPTIONS] URL
 
-Re-point existing client registrations at an http(s) daemon origin.
-Options may appear before or after URL; values also accept --option=value.
+Re-point existing client registrations at an http(s) daemon origin, each with
+the login stored for it. Options may appear before or after URL; values also
+accept --option=value.
 
-  --client NAMES     all, or comma-separated claude-code,codex,claude-desktop,gemini
+  --client NAMES     all, or comma-separated claude-code,codex,claude-desktop,gemini,
+                     antigravity
+  --code CODE        Redeem a pairing code: a new login for this bank
+  --read-code        Read the pairing code from the terminal or stdin
   --token-file PATH  Use an existing private token file
   --read-token       Read a token into a new --token-file after confirmation
-  --code CODE        Redeem a pairing code
-  --read-code        Read the pairing code from the terminal or stdin
+  --leaving URL      The bank at this old address is at the new one now, so its
+                     logins go along. May be given more than once
+  --only-leaving     Change only what is at an address given with --leaving
   --dry-run          Show the plan without writing files
   --yes              Apply without a confirmation prompt
   --json             Emit a JSON report
   -h, --help         Show this help
 
-connect never creates client registrations. Use --yes for unattended apply.";
+connect never creates client registrations. When the new address looks like the
+same bank, it asks once before it uses the logins you have. --yes does not
+answer that; --leaving does.";
 
 #[derive(Debug, Default)]
 pub(super) struct Args {
@@ -30,6 +37,10 @@ pub(super) struct Args {
     /// `--read-code`: the pairing code, read from stdin.
     pub read_code: bool,
     pub client: Option<String>,
+    /// `--leaving`: the addresses the bank had before.
+    pub leaving: Vec<String>,
+    /// `--only-leaving`: nothing at another address changes.
+    pub only_leaving: bool,
     pub dry_run: bool,
     pub yes: bool,
     pub json: bool,
@@ -79,8 +90,8 @@ pub(super) fn parse(values: &[OsString]) -> Result<Args, Refusal> {
             .split_once('=')
             .map_or((word, None), |(key, value)| (key, Some(value)));
         match option {
-            "--token-file" | "--client" | "--code" => {
-                if seen.contains(&option) {
+            "--token-file" | "--client" | "--code" | "--leaving" => {
+                if seen.contains(&option) && option != "--leaving" {
                     return Err(Refusal(format!(
                         "{option} was given more than once; pass it once"
                     )));
@@ -102,10 +113,12 @@ pub(super) fn parse(values: &[OsString]) -> Result<Args, Refusal> {
                 match option {
                     "--token-file" => args.token_file = Some(value.into()),
                     "--client" => args.client = Some(value.into()),
+                    "--leaving" => args.leaving.push(value.into()),
                     _ => args.code = Some(value.into()),
                 }
             }
-            "--read-token" | "--read-code" | "--dry-run" | "--yes" | "--json" => {
+            "--read-token" | "--read-code" | "--only-leaving" | "--dry-run" | "--yes"
+            | "--json" => {
                 if inline.is_some() {
                     return Err(Refusal(format!(
                         "{option} takes no value; use {option} alone"
@@ -114,6 +127,7 @@ pub(super) fn parse(values: &[OsString]) -> Result<Args, Refusal> {
                 match option {
                     "--read-token" => args.read_token = true,
                     "--read-code" => args.read_code = true,
+                    "--only-leaving" => args.only_leaving = true,
                     "--dry-run" => args.dry_run = true,
                     "--yes" => args.yes = true,
                     _ => args.json = true,
@@ -129,6 +143,7 @@ pub(super) fn parse(values: &[OsString]) -> Result<Args, Refusal> {
                     "--dry-run",
                     "--client",
                     "--code",
+                    "--leaving",
                     "--json",
                     "--yes",
                 ]
@@ -181,6 +196,16 @@ mod tests {
                 .unwrap()
                 .read_code
         );
+        let moved = [
+            "http://h:1",
+            "--leaving",
+            "http://a:1",
+            "--leaving=http://b:1",
+        ];
+        assert_eq!(
+            parse(&argv(&moved)).unwrap().leaving,
+            ["http://a:1", "http://b:1"]
+        );
     }
 
     #[test]
@@ -191,6 +216,8 @@ mod tests {
             &["http://h:1", "--code", "--yes"],
             &["http://h:1", "--client"],
             &["http://h:1", "--client", ""],
+            &["http://h:1", "--leaving"],
+            &["http://h:1", "--leaving", "--yes"],
             &[],
         ] {
             assert!(parse(&argv(shape)).is_err(), "{shape:?}");

@@ -126,13 +126,15 @@
    "json": {
     "content": [
      {
-      "text": "{\n  \"error\": \"no_committed_run\"\n}",
+      "text": "{\n  \"error\": \"already_undone\",\n  \"run_id\": 1,\n  \"detail\": \"Run 1 is undone already; nothing is left to do.\"\n}",
       "type": "text"
      }
     ],
     "isError": false,
     "structuredContent": {
-     "error": "no_committed_run"
+     "detail": "Run 1 is undone already; nothing is left to do.",
+     "error": "already_undone",
+     "run_id": 1
     }
    },
    "status": 200

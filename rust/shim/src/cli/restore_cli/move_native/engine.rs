@@ -112,8 +112,10 @@ pub(super) trait Hosts {
     fn target(&mut self, request: &Request, payload: Option<&Path>) -> Result<Answer, String>;
     /// `GET <url>/health` from this host.
     fn target_health(&mut self, url: &str) -> Option<Value>;
-    /// Point this host's clients at the target (`connect <url> --yes`).
-    fn repoint(&mut self, url: &str) -> Result<(), String>;
+    /// Point the clients of this host that use the moved bank at the target
+    /// (`connect <url> --yes`, with the bank's old address): the entries it
+    /// left alone, one line each.
+    fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished>;
     /// Write the record whole.
     fn save(&mut self, record: &Record) -> Result<(), String>;
     /// Whether the user asked the move to stop.
@@ -122,6 +124,14 @@ pub(super) trait Hosts {
     fn sleep(&mut self, pause: Duration);
     /// One progress line for the user.
     fn say(&mut self, line: &str);
+}
+
+/// What re-pointing the clients left to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Unfinished {
+    /// The command that finishes it, when `connect` named one.
+    pub command: Option<String>,
+    pub why: String,
 }
 
 /// The source's `/data/moved.json`.
@@ -692,10 +702,19 @@ impl<H: Hosts> Run<'_, H> {
                 .follow_ups
                 .push(format!("ssh {to} rm -f {}", claim_path()));
         }
-        if let Err(why) = self.hosts.repoint(&self.record.target_url) {
-            self.record
-                .follow_ups
-                .push(repoint_line(&self.record, &why));
+        match self.hosts.repoint(&self.record.target_url) {
+            Ok(alone) => {
+                for line in alone {
+                    self.hosts.say(&line);
+                }
+            }
+            Err(Unfinished { command, why }) => {
+                let line = match command {
+                    Some(command) => format!("{command}   # {why}"),
+                    None => repoint_line(&self.record, &why),
+                };
+                self.record.follow_ups.push(line);
+            }
         }
         self.record.phase = if self.record.follow_ups.is_empty() {
             Phase::Complete
@@ -2031,16 +2050,24 @@ fn planned_follow_ups(record: &Record) -> Vec<String> {
     steps
 }
 
+/// The command that points this machine's clients of the moved bank at it: it
+/// works as it stands, because it says where the bank was. A client of
+/// another bank stays there.
 fn repoint_line(record: &Record, detail: &str) -> String {
-    let argument = if record.carried_identities {
-        "<a file holding a carried source token>".to_owned()
-    } else {
-        format!("<a file holding a token of {}'s>", record.target)
-    };
+    use crate::cli::connect::argument;
     format!(
-        "pseudolife-mcp connect {} --token-file {argument} --yes   # {detail}",
-        record.target_url
+        "pseudolife-mcp connect {}{} --only-leaving --yes   # {detail}",
+        argument(&record.target_url),
+        leaving(&record.source)
+            .map_or_else(String::new, |old| format!(" --leaving {}", argument(old)))
     )
+}
+
+/// The address the bank's container published here, for `connect --leaving`.
+/// An entry that spells it another way (`localhost`) can mean another bank, so
+/// `connect` names it instead. `None` in a source without a published port.
+pub(super) fn leaving(source: &super::probe::Facts) -> Option<&str> {
+    Some(source.health_url.as_str()).filter(|url| !url.is_empty())
 }
 
 /// The tables a resume counts on the target: its own dump's and those its

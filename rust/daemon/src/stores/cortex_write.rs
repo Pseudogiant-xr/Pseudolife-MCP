@@ -909,6 +909,25 @@ impl CortexStore {
         Ok(self.contend(Some(idx), w, reason))
     }
 
+    /// An undo's write of the value a dream replaced, whatever its tier or
+    /// confidence: it confirms that value where it is current again, takes
+    /// an empty slot, and otherwise replaces the current value, which the
+    /// undo has checked is the dream's own. Nothing is parked, so a
+    /// contender of another value stays. Returns the record.
+    pub(crate) fn write_back(&mut self, w: &FactWrite<'_>) -> usize {
+        let key = slot_key(w.entity, w.attribute);
+        self.dirty_slots.insert(key.clone());
+        let Some(idx) = self.current.get(&key).copied() else {
+            let new = self.insert(w, None, None);
+            self.settle_matching_contender(&key, new, w);
+            return new;
+        };
+        if norm_value(&self.records[idx].value) == norm_value(w.value) {
+            return self.confirm(idx, w, w.support).record;
+        }
+        self.supersede(idx, key, w).record
+    }
+
     /// The supersede branch of `write_fact`: the current record at `idx`
     /// becomes `superseded` by `w`, which is inserted current.
     fn supersede(&mut self, idx: usize, key: SlotKey, w: &FactWrite<'_>) -> WriteOutcome {

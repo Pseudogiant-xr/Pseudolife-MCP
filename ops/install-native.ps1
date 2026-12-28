@@ -349,6 +349,9 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    # Named here, because without a console (a remote session) .NET reads these
+    # pipes in the system's code page whatever [Console]::OutputEncoding says.
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
     $process = [System.Diagnostics.Process]::Start($info)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()
@@ -361,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 8
+$NativeInstallerProtocol = 9
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -775,7 +778,33 @@ function Invoke-NativeHelper {
 # The rest of the run is inside try/finally, so the staging folder goes
 # whatever way it ends: an exit, an error or Ctrl-C, also when the script
 # returns to an open pwsh session (Remove-NativeStage; the download is kept).
+$savedOutputEncoding = $null
 try {
+# The programs whose output this run reads print UTF-8, but PowerShell decodes
+# it in the console's code page (850 or 437 in an ordinary window), so a path
+# under a home folder named José came back as another one (issue #2719). Set
+# once for the whole run; the finally below puts the former encoding back. A
+# host that refuses the setting installs as it did before.
+try {
+    $savedOutputEncoding = [Console]::OutputEncoding
+    if ($IsWindows) {
+        # .NET keeps the code page it read first, so one set since (chcp) does
+        # not show there: the console itself is asked.
+        try {
+            if (-not ("PseudolifeConsole.Native" -as [type])) {
+                Add-Type -Namespace PseudolifeConsole -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetConsoleOutputCP();
+'@
+            }
+            $codePage = [int][PseudolifeConsole.Native]::GetConsoleOutputCP()
+            if ($codePage -and $codePage -ne $savedOutputEncoding.CodePage) {
+                $savedOutputEncoding = [Text.Encoding]::GetEncoding($codePage)
+            }
+        } catch { }
+    }
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+} catch { }
 # >>> native client stage >>>
 # Fetched and verified before anything here changes: a refusal leaves the
 # host as it was. A rerun reads its recorded choices through it, so it is
@@ -1596,7 +1625,7 @@ function Invoke-ClientOnlyPreflight {
             Step "That is a pairing code: the token file $($script:TokenFile) is created by pairing, once the shim is installed."
         } else {
             $script:nativeHostChanging = $true
-            $tokenReport = "$tokenValue" | Invoke-NativeHelper credentials write-token-file --path $script:TokenFile
+            $tokenReport = "$tokenValue" | Invoke-NativeHelper credentials write-token-file --path $script:TokenFile --daemon-url $DaemonUrl
             $tokenValue = $null
             if ("$(Get-HelperStatus $tokenReport)" -ne "written") {
                 $problem = try { [string](($tokenReport -join "`n") | ConvertFrom-Json).recovery } catch { "no result" }
@@ -2824,7 +2853,7 @@ function Connect-ExistingRegistration([string[]]$Provider, [string]$Name, [switc
         if ($applyExit -ne 0) {
             if ($Grouped) { return $false }
             $meaning = switch ($applyExit) {
-                1 { "a write failed, and every file it wrote was rolled back" }
+                1 { "an entry could not be changed as planned (see its reason above), and the others are done" }
                 4 { "verification failed, and nothing was written (see its reason above)" }
                 5 { "the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect" }
                 default { "see its message above" }
@@ -3276,18 +3305,9 @@ foreach ($selectedClient in $clients) {
 # Claude Desktop launches MCP servers with a sanitized environment, so a
 # token-gated daemon needs a token FILE path on the entry - never the value,
 # and never an OS env var, which Desktop cannot see (2026-09-19 incident).
-# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise, when any token is
-# configured for the daemon, use a private default path. The registrar
-# WRITES that file (owner-only) from the token source below, or migrates a
-# literal already in the entry, and never points the entry at a file it did
-# not write or validate.
-function Get-DesktopTokenFile {
-    if ($env:PSEUDOLIFE_MCP_TOKEN_FILE) { return $env:PSEUDOLIFE_MCP_TOKEN_FILE }
-    $gated = $env:PSEUDOLIFE_MCP_TOKEN -or $env:PSEUDOLIFE_MCP_TOKENS -or
-        (Get-EnvValue "PSEUDOLIFE_MCP_TOKEN") -or (Get-EnvValue "PSEUDOLIFE_MCP_TOKENS")
-    if (-not $gated) { return $null }
-    return (Join-Path $env:USERPROFILE ".pseudolife-mcp\claude-desktop.token")
-}
+# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise the registrar puts
+# the daemon's token for Claude Desktop into the folder of this bank, and
+# never points the entry at a file it did not write or validate.
 # The singular daemon token, from the installer's environment or ops/.env
 # (a per-principal PSEUDOLIFE_MCP_TOKENS map names no single value to copy).
 function Get-DesktopTokenSource {
@@ -3359,9 +3379,10 @@ function Test-ClientTransport([string]$Provider, [string]$State) {
     return $false
 }
 # <<< client registration helpers <<<
-# Board credentials for the Claude Code and Gemini shims: an owner-only token
-# file per client holding its principal's own PSEUDOLIFE_MCP_TOKENS entry,
-# else the singular token; the shim re-reads it per call. Claude Code also
+# Board credentials for the Claude Code, Gemini and Antigravity shims: an
+# owner-only token file per client, in the folder of this bank, holding its
+# principal's own PSEUDOLIFE_MCP_TOKENS entry, else the singular token; the
+# shim re-reads it per call. Claude Code also
 # gets a private directory for its board address, keyed by session id so
 # `claude --resume <id>` keeps it. The plugin's hooks read the Claude Code
 # process environment, not the registration, so they get the file through
@@ -3373,21 +3394,20 @@ $claudeAgentStateDir = Join-Path $env:USERPROFILE ".pseudolife-mcp\claude-code-a
 $claudeConfigHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { $env:USERPROFILE }
 $claudeJson = Join-Path $claudeConfigHome ".claude.json"
 function Get-ClientTokenFile([string]$principal) {
-    # The token file it wrote or kept, or $null.
+    # The client's token file for this bank, or $null.
     if ($Transport -ne "shim") { return $null }
-    $target = Join-Path $env:USERPROFILE ".pseudolife-mcp\$principal.token"
     # The values ride process-scoped env vars the helper reads by NAME -
     # never a command-line argument, never printed.
     $env:PSEUDOLIFE_INSTALLER_TOKEN = Get-DesktopTokenSource
     $env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource
     try {
-        $clientOutput = Invoke-NativeHelper credentials token-file --principal $principal --path $target
+        $clientOutput = Invoke-NativeHelper credentials bank-login --principal $principal --daemon-url $clientDaemonUrl
     } finally {
         $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
         $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
     }
     switch ("$(Get-HelperStatus $clientOutput)") {
-        "ready" { return $target }
+        "ready" { return (($clientOutput -join "`n") | ConvertFrom-Json).path }
         "tokenless" { return $null }
         default {
             Write-Warning "Could not write the $principal token file ($($clientOutput -join ' ')); its registration gets no board credential."
@@ -3427,6 +3447,8 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
             }
         }
         { $_ -in "kept", "unchanged" } { }
+        # Another entry of Claude Code works with the login in the settings.
+        "held" { Write-Warning "$($settingsReport.recovery)." }
         default {
             $script:clientHookSettingsWarning = "Hook credentials were not written. Set the daemon URL and token file in the env block of $claudeHookSettings as shown above."
             Write-Warning "Could not give the Claude Code hooks the token file ($($settingsOutput -join ' ')). Set PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile and PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl in the env block of $claudeHookSettings."
@@ -3451,16 +3473,15 @@ function Install-SelectedClient([string]$selectedClient) {
         if ($ClientOnly) {
             $agArgs += @("--token-file", $TokenFile)
         } else {
-            $agArgs += @("--path", (Join-Path $antigravityHome ".pseudolife-mcp/antigravity-local.token"))
-            $env:PSEUDOLIFE_INSTALLER_TOKEN = Get-DesktopTokenSource
-            $env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource
+            # An entry that names a bank already keeps it.
+            $agTokenFile = Get-ClientTokenFile "antigravity"
+            if (-not $agTokenFile -and $tokenState -in "minted", "present", "remote") {
+                Write-ClientSetupFailure antigravity "The daemon requires a bearer token, and the client credential file could not be prepared. Repair its credential setup and rerun the installer."
+                return
+            }
+            $agArgs += @("--token-file=$agTokenFile", "--keep")
         }
-        try {
-            $agReport = Invoke-NativeHelper @agArgs | ConvertFrom-Json
-        } finally {
-            $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
-            $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
-        }
+        $agReport = Invoke-NativeHelper @agArgs | ConvertFrom-Json
         if ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
         } else {
@@ -3485,33 +3506,31 @@ function Install-SelectedClient([string]$selectedClient) {
             return
         }
         $desktopArgs = @("--command", $script:shimInstallPath, "--writer-id", "claude-desktop")
-        $desktopTokenFile = Get-DesktopTokenFile
         if ($ClientOnly) {
             # The operator's file as it is: a remote daemon's token is never copied.
             $desktopArgs += @("--daemon-url", $clientDaemonUrl, "--token-file", $TokenFile)
-        } elseif ($desktopTokenFile) {
-            if ($env:PSEUDOLIFE_MCP_TOKEN_FILE) {
-                $desktopArgs += @("--token-file", $desktopTokenFile)
-            } else {
-                $desktopArgs += @("--default-token-file", $desktopTokenFile)
-            }
+        } else {
+            $desktopArgs += @("--daemon-url", $clientDaemonUrl)
             # The token value rides a process-scoped env var the registrar
             # reads by NAME - never a command-line argument, never printed.
-            $env:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE = Get-DesktopTokenSource
-            $env:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE = Get-DesktopTokensSource
-            if ($env:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE) {
-                $desktopArgs += @("--token-from-env", "PSEUDOLIFE_DESKTOP_TOKEN_SOURCE")
-            } elseif ($env:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE) {
-                $desktopArgs += @("--tokens-from-env", "PSEUDOLIFE_DESKTOP_TOKENS_SOURCE")
+            $env:PSEUDOLIFE_INSTALLER_TOKEN = Get-DesktopTokenSource
+            $env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource
+            if ($env:PSEUDOLIFE_MCP_TOKEN_FILE) {
+                $desktopArgs += @("--token-file", $env:PSEUDOLIFE_MCP_TOKEN_FILE)
+                if ($env:PSEUDOLIFE_INSTALLER_TOKEN) {
+                    $desktopArgs += @("--token-from-env", "PSEUDOLIFE_INSTALLER_TOKEN")
+                } elseif ($env:PSEUDOLIFE_INSTALLER_TOKENS) {
+                    $desktopArgs += @("--tokens-from-env", "PSEUDOLIFE_INSTALLER_TOKENS")
+                }
             } else {
-                Write-Warning "The daemon is token-gated but no token source is set (environment or ops\.env) - the registrar can only reuse a credential already in the Desktop entry. If registration fails, configure a singular token or exactly one claude-desktop principal in PSEUDOLIFE_MCP_TOKENS."
+                $desktopArgs += "--own-bank"
             }
         }
         try {
             Invoke-NativeHelper claude-desktop @desktopArgs 2>&1 | Out-Host
         } finally {
-            $env:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE = $null
-            $env:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE = $null
+            $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
+            $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
         }
         Register-Result "claude-desktop" "shim-env" "Wired into Claude Desktop as pseudolife-desktop via the pseudolife-mcp shim (claude_desktop_config.json) - fully quit and relaunch Desktop to load it."
         return
@@ -3928,7 +3947,11 @@ function Install-SelectedClient([string]$selectedClient) {
             # re-pointed an existing registration already; one still naming
             # another daemon is one it could not write (a project scope, an
             # HTTP entry), or connect did not run (a shim from before it).
-            if ($ClientOnly -and -not ([string](claude mcp get pseudolife-memory 2>$null | Out-String)).Contains($clientDaemonUrl)) {
+            $claudeNamesBank = if ($ClientOnly) {
+                Get-HelperStatus ([string](claude mcp get pseudolife-memory 2>$null | Out-String) |
+                    Invoke-NativeHelper credentials names-address --daemon-url $clientDaemonUrl)
+            }
+            if ($ClientOnly -and "$claudeNamesBank" -ne "named") {
                 if ($script:connectCheckedClients -contains "claude") {
                     Write-ClientSetupFailure "claude" "The existing Claude Code registration does not name the daemon at $clientDaemonUrl, and pseudolife-mcp connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile in the entry it names."
                 } else {
@@ -4199,6 +4222,19 @@ if (-not $ClientOnly) {
     Invoke-EndpointContainerProbe
     if ($TestLogin) { Invoke-TestLoginSetup }
 }
+
+# >>> app logins >>>
+# Every app's login lies in the folder of its bank, whichever bank that is.
+# An app set up by an earlier release moves there by itself, and one that
+# lost its login gets a kept one back. One line for each app that changed.
+if (($Transport -eq "shim") -and $script:shimInstallPath) {
+    & {
+        # A failure here never fails the install, whatever the caller prefers.
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($loginLine in @(Invoke-NativeHelper app-logins)) { if ($loginLine) { Step $loginLine } }
+    }
+}
+# <<< app logins <<<
 
 # >>> client-only claude hook >>>
 # A client-only install's Claude Code session hook (deferred from section
@@ -4688,12 +4724,16 @@ $script:nativeRunDone = $true
 Write-Host "Done. First session: tell your coding agent to remember something."
 # <<< client setup result <<<
 } finally {
-    Remove-NativeStage
-    # An exit after the run's first change to the host (an exit, an error or
-    # Ctrl-C) says the run stopped part way; nothing is undone.
-    if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {
-        $part = "The install stopped part way: what the lines marked ==> above report stays as it is"
-        if ($script:nativeInstalledAt) { $part += ", the native client among it (installed at $($script:nativeInstalledAt))" }
-        [Console]::Error.WriteLine("$part. Rerun the installer to finish, once the cause this run reports is fixed.")
+    try {
+        Remove-NativeStage
+        # An exit after the run's first change to the host (an exit, an error or
+        # Ctrl-C) says the run stopped part way; nothing is undone.
+        if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {
+            $part = "The install stopped part way: what the lines marked ==> above report stays as it is"
+            if ($script:nativeInstalledAt) { $part += ", the native client among it (installed at $($script:nativeInstalledAt))" }
+            [Console]::Error.WriteLine("$part. Rerun the installer to finish, once the cause this run reports is fixed.")
+        }
+    } finally {
+        if ($savedOutputEncoding) { try { [Console]::OutputEncoding = $savedOutputEncoding } catch { } }
     }
 }

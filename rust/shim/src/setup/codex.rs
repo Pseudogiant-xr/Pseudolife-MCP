@@ -7,7 +7,8 @@ pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
-    CredentialCheck, ProbeFailure, verify_installer_credential, wait_for_credential,
+    CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards, forwards_address,
+    same_name, verify_installer_credential, wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
@@ -63,6 +64,11 @@ pub const fn SetupError(message: &'static str) -> SetupError {
     }
 }
 impl SetupError {
+    /// The request was answered, with a refusal.
+    pub(crate) fn is_rejection(&self) -> bool {
+        self.definite_rejection
+    }
+
     pub(crate) fn credential_check(&self) -> Option<CredentialCheckFailure> {
         self.credential_check
     }
@@ -367,8 +373,15 @@ pub struct ConnectionPlan {
     after: Map<String, Value>,
     literal: Option<String>,
     write: WritePlan,
+    /// The saved connection that this replaces, where the plan showed it.
+    over: Option<Option<(String, String)>>,
 }
 impl ConnectionPlan {
+    /// Write only while the hooks' saved connection is still `connection`.
+    pub(crate) fn over(mut self, connection: Option<(String, String)>) -> Self {
+        self.over = Some(connection);
+        self
+    }
     pub fn env(&self) -> &Map<String, Value> {
         &self.after
     }
@@ -377,11 +390,59 @@ impl ConnectionPlan {
     }
 }
 
+/// `token_file`: the file the registration names from now on; without one its
+/// own login stays.
 pub fn plan_replace(
     config: &Value,
     home: &Path,
     url: &str,
     token_file: Option<&Path>,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    let login = token_file.map_or(Login::Own, Login::Given);
+    plan_connection(config, home, url, login, no_spawn)
+}
+
+/// [`plan_replace`] with a login that does not lie in `token_file` yet: what
+/// the registration's own file holds is not compared with it.
+pub(crate) fn plan_new_login(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    token_file: &Path,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    plan_connection(config, home, url, Login::New(token_file), no_spawn)
+}
+
+/// [`plan_replace`] for a bank that asks for no login: the registration names
+/// none any more.
+pub(crate) fn plan_without_login(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    plan_connection(config, home, url, Login::Nothing, no_spawn)
+}
+
+/// What a plan does with the registration's login.
+#[derive(Clone, Copy)]
+enum Login<'a> {
+    /// It stays.
+    Own,
+    Nothing,
+    /// This file, or the one it has when that holds the same login.
+    Given(&'a Path),
+    /// This file.
+    New(&'a Path),
+}
+
+fn plan_connection(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    login: Login<'_>,
     no_spawn: bool,
 ) -> Result<ConnectionPlan, SetupError> {
     let url = validated_daemon_url(url)?;
@@ -414,8 +475,17 @@ pub fn plan_replace(
         after.insert(NO_SPAWN_KEY.to_owned(), json!("1"));
     }
     let mut literal = None;
-    if let Some(path) = token_file {
-        after.insert(FILE_KEY.to_owned(), json!(absolute(path)?));
+    if matches!(login, Login::Nothing) {
+        after.remove(FILE_KEY);
+        after.remove(TOKEN_KEY);
+    } else if let Login::Given(path) | Login::New(path) = login {
+        let path = absolute(path)?;
+        // The same login in the folder of the target's own bank stays.
+        let held = before.get(FILE_KEY).and_then(Value::as_str);
+        let same = |held| crate::bank_login::same(&url, held, &path.to_string_lossy());
+        if matches!(login, Login::New(_)) || !held.is_some_and(same) {
+            after.insert(FILE_KEY.to_owned(), json!(path));
+        }
     } else if !before.contains_key(FILE_KEY)
         && let Some(token) = before
             .get(TOKEN_KEY)
@@ -445,11 +515,12 @@ pub fn plan_replace(
         after,
         literal,
         write,
+        over: None,
     })
 }
 
 /// Whether the user's own layer, which sets `before`, decides the connection.
-fn users_connection(
+pub(crate) fn users_connection(
     effective: &Map<String, Value>,
     before: &Map<String, Value>,
 ) -> Result<bool, SetupError> {

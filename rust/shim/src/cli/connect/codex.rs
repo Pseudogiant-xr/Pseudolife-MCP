@@ -4,8 +4,12 @@
 //! layer. Two rows: the registration (`[mcp_servers.pseudolife-memory.env]`)
 //! and the hooks' connection file beside it.
 use super::discover::{self, Ctx, Edits, Row};
+use super::login::{Held, Use};
+use super::pair::{Layer, Over, shown};
 use super::pyjson::{Dict, J};
-use super::{FILE_KEY, Refusal, SERVER, Step, TOKEN_KEY, WriteFailed, files, paths};
+use super::{DEFAULT_URL, FILE_KEY, Refusal, SERVER, TOKEN_KEY, URL_KEY, paths};
+use crate::cli::entries;
+use crate::cli::entries::codex_projects::{self, passed_on};
 use crate::setup::codex::{self as setup, Rpc, SetupError};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -23,6 +27,8 @@ pub(super) trait Opener {
 
 /// The real Codex on PATH (or `CODEX_CLI_PATH`).
 pub(super) struct AppServer;
+/// The unit tests give it a stand-in (`kill_tests.rs`).
+#[cfg(not(test))]
 impl Opener for AppServer {
     type Client = setup::Client;
     async fn open(&self, home: &Path, cwd: &Path) -> Result<setup::Client, SetupError> {
@@ -34,27 +40,77 @@ impl Opener for AppServer {
     }
 }
 
-/// The replace plan, and the environment to show and confirm. Before a
-/// pairing names its token file, the plan shows the placeholder as written
-/// (Python's `str(token_file)`), not resolved against the working directory.
+/// What the registration holds. Codex gives its server these variables and
+/// those that `env_vars` forwards, and an entry that is completed in that way
+/// is refused before this counts. So one without an address is for the default
+/// one.
+fn held(env: Option<&serde_json::Map<String, Value>>) -> Held {
+    let value = |key: &str| env.and_then(|env| env.get(key));
+    let text = |key: &str| value(key).and_then(Value::as_str);
+    let address = match value(URL_KEY) {
+        None => Some(DEFAULT_URL),
+        Some(_) => text(URL_KEY),
+    };
+    Held::new(address, text(FILE_KEY), text(TOKEN_KEY))
+}
+
+/// The plan with the login that was decided for Codex, and what its
+/// registration gets. `addressed` is a project of [`Projects`]. `Err(Ok(why))`:
+/// it stays as it is.
 fn plan_for(
     ctx: &Ctx,
     config: &Value,
     home: &Path,
-) -> Result<(setup::ConnectionPlan, serde_json::Map<String, Value>), SetupError> {
-    let placeholder = ctx.token_file.as_deref() == Some(super::PAIRED_TOKEN_FILE);
-    let token_file = ctx
-        .token_file
-        .as_deref()
-        .filter(|_| !placeholder)
-        .map(Path::new);
-    let plan = setup::plan_replace(config, home, &ctx.url, token_file, ctx.remote)?;
-    let mut shown = plan.env().clone();
-    if placeholder {
-        shown.insert(FILE_KEY.to_owned(), json!(super::PAIRED_TOKEN_FILE));
-        shown.remove(TOKEN_KEY);
+    addressed: Option<&str>,
+) -> Result<(setup::ConnectionPlan, Use), Result<String, SetupError>> {
+    let user = setup::user_config(config, home).map_err(Err)?;
+    let env = user.config["mcp_servers"][SERVER]["env"].as_object();
+    let held = held(env);
+    if held.has_variable() {
+        return Err(Ok(discover::from_a_variable(ctx)));
     }
-    Ok((plan, shown))
+    let names = env.into_iter().flatten().map(|(name, _)| name.as_str());
+    if entries::other_spelling(names, cfg!(windows)) {
+        return Err(Ok(discover::another_spelling()));
+    }
+    if let Some(why) = discover::half_a_path(&held, ctx, "codex") {
+        return Err(Ok(why));
+    }
+    // Codex's setup changes no entry that is completed in this way.
+    let missing: Vec<&str> = [URL_KEY, FILE_KEY, TOKEN_KEY]
+        .into_iter()
+        .zip(passed_on(&config["config"]))
+        .filter(|(key, passed)| *passed && env.is_none_or(|env| !env.contains_key(*key)))
+        .map(|(key, _)| key)
+        .collect();
+    if !missing.is_empty() {
+        return Err(Ok(format!(
+            "it takes {} from what Codex itself inherits, so connect leaves it alone. Take that out of `env_vars` in its entry, then run connect again",
+            missing.join(" and ")
+        )));
+    }
+    if let Some(why) = addressed.and_then(|project| addressed_in(env, project)) {
+        return Err(Ok(why));
+    }
+    let login = ctx.logins.of("codex", &held);
+    let with = |file: Option<&Path>| {
+        setup::plan_replace(config, home, &ctx.url, file, ctx.remote).map_err(Err)
+    };
+    let plan = match &login {
+        Use::Stay => return Err(Ok(ctx.logins.reason("codex", &held))),
+        Use::Keep => with(None)?,
+        // What a code brings is not in that file yet, and half a path is not one
+        // to compare with.
+        Use::File(file) if ctx.logins.gets_new_login("codex") || held.half_path().is_some() => {
+            let file = Path::new(file);
+            setup::plan_new_login(config, home, &ctx.url, file, ctx.remote).map_err(Err)?
+        }
+        Use::File(file) => with(Some(Path::new(file)))?,
+        Use::Nothing => {
+            setup::plan_without_login(config, home, &ctx.url, ctx.remote).map_err(Err)?
+        }
+    };
+    Ok((plan, login))
 }
 
 /// An empty directory for the app-server's `cwd`, so no project layer
@@ -116,6 +172,66 @@ fn edits(before: &serde_json::Map<String, Value>, after: &serde_json::Map<String
         .collect()
 }
 
+/// What the projects that the user trusts mean for the user's entry.
+struct Projects {
+    /// What they put over it.
+    over: Over,
+    /// What has Codex pass a login on that it inherits.
+    takes: Option<String>,
+    /// The project that has it pass an address on and names none.
+    addressed: Option<String>,
+}
+
+/// Codex's own answers for the folders of the trusted projects.
+async fn projects(ctx: &Ctx, client: &mut impl Rpc, config: &Value) -> Projects {
+    // Two looks are compared, so no limit that only one of them can meet.
+    let told = codex_projects::projects(&ctx.starts, client, config, None).await;
+    let a_login = |[_, file, token]: [bool; 3]| file || token;
+    let mut takes = a_login(passed_on(&config["config"])).then(|| "its entry".to_owned());
+    let mut addressed = None;
+    let mut found = Vec::new();
+    for project in told.found {
+        let place = shown(&project.folder);
+        let named = Layer::named(project.named);
+        if takes.is_none() && !named.has_login() && a_login(project.passes_on) {
+            takes = Some(format!("the project {place}"));
+        }
+        if addressed.is_none() && project.passes_on[0] && named.values()[0].is_none() {
+            addressed = Some(place.clone());
+        }
+        found.push((place, named));
+    }
+    Projects {
+        over: Over::of_codex(found, told.unread),
+        takes,
+        addressed,
+    }
+}
+
+/// Why an entry without an address is not for the default one: in the project
+/// `addressed`, Codex passes on the one that it inherits.
+fn addressed_in(env: Option<&serde_json::Map<String, Value>>, addressed: &str) -> Option<String> {
+    if env.is_some_and(|env| env.contains_key(URL_KEY)) {
+        return None;
+    }
+    Some(format!(
+        "in the project {addressed} it takes {URL_KEY} from what Codex itself inherits, so connect leaves it alone. Give that project's entry an address and a token file of its own, then run connect again"
+    ))
+}
+
+/// Why the user's entry cannot change as `plan` says.
+fn held_up(ctx: &Ctx, over: &Over, plan: &setup::ConnectionPlan) -> Option<String> {
+    if plan.env() == plan.previous_env() {
+        return None;
+    }
+    let before = Layer::of(&dict(plan.previous_env()));
+    let mut after = Layer::of(&dict(plan.env()));
+    if !ctx.logins.looked() && after.address() != before.address() {
+        after = after.with_another_login();
+    }
+    over.holds(&before, &after)
+}
+
 /// `connect_cli._codex_rows`.
 pub(super) async fn rows(ctx: &Ctx, opener: &impl Opener) -> Result<Vec<Row>, Refusal> {
     let path = paths::codex_config()?;
@@ -154,6 +270,7 @@ pub(super) async fn rows_for(
 ) -> Result<Vec<Row>, Refusal> {
     let path = path.to_path_buf();
     let Some(command) = command else {
+        ctx.note(format!("codex: {}", path.display()), String::new());
         return unregistered(ctx, &path);
     };
     let home = home_of(&path);
@@ -171,24 +288,92 @@ pub(super) async fn rows_for(
         )?])
     };
     let planned = async {
-        let cwd = EmptyDir::new()?;
-        let mut client = opener.open(&home, &cwd.0).await?;
+        let cwd = EmptyDir::new().map_err(Err)?;
+        let mut client = opener.open(&home, &cwd.0).await.map_err(Err)?;
         let result = async {
             let config = client
                 .rpc("config/read", json!({"includeLayers": true, "cwd": cwd.0}))
-                .await?;
-            let (plan, shown) = plan_for(ctx, &config, &home)?;
-            let recorded = setup::read_connection(&connection)?;
-            Ok::<_, SetupError>((plan, shown, recorded))
+                .await
+                .map_err(Err)?;
+            let user = setup::user_config(&config, &home).map_err(Err)?;
+            ctx.note(format!("codex: {}", path.display()), {
+                let mut entry = user.config["mcp_servers"][SERVER].clone();
+                entry.sort_all_objects();
+                entry.to_string()
+            });
+            // A managed layer or a project's can decide over it. Codex gives
+            // these in another order each time.
+            let mut effect = config["config"]["mcp_servers"][SERVER].clone();
+            effect.sort_all_objects();
+            ctx.note(
+                "codex: its settings in effect".to_owned(),
+                effect.to_string(),
+            );
+            let recorded = setup::read_connection(&connection);
+            ctx.note(
+                format!("codex: {}", connection.display()),
+                format!("{:?}", recorded.as_ref().ok()),
+            );
+            let Projects {
+                over,
+                takes,
+                addressed,
+            } = projects(ctx, &mut client, &config).await;
+            for (who, text) in over.seen() {
+                ctx.note(who, text);
+            }
+            ctx.note(
+                "codex: what it passes on".to_owned(),
+                format!("{takes:?} {addressed:?}"),
+            );
+            *ctx.codex_takes_a_login.borrow_mut() = takes;
+            // Its own reason, before there is a choice for Codex to give one.
+            let recorded = recorded.map_err(Err)?;
+            let (plan, login) = plan_for(ctx, &config, &home, addressed.as_deref())?;
+            let stays = held_up(ctx, &over, &plan);
+            Ok::<_, Result<String, SetupError>>((plan, login, recorded, stays))
         }
         .await;
         opener.close(client).await;
         result
     };
-    let (plan, shown, recorded) = match planned.await {
-        Ok(found) => found,
-        Err(error) => return manual(&error.to_string()),
+    let (plan, login, recorded) = match planned.await {
+        Ok((plan, .., Some(why))) => {
+            let mut stays =
+                discover::manual("codex", "registration", Some(&path), Some(SERVER), why)?;
+            stays.held_up = true;
+            stays.held = Some(held(Some(plan.previous_env())));
+            return Ok(vec![stays]);
+        }
+        Ok((plan, login, recorded, None)) => (plan, login, recorded),
+        Err(Ok(why)) => {
+            return Ok(vec![discover::manual(
+                "codex",
+                "registration",
+                Some(&path),
+                Some(SERVER),
+                why,
+            )?]);
+        }
+        Err(Err(error)) => return manual(&error.to_string()),
     };
+    let (old_url, old_file) = recorded
+        .clone()
+        .map_or((None, None), |(u, f)| (Some(u), Some(f)));
+    let connected = Held::new(old_url.as_deref(), old_file.as_deref(), None);
+    if ctx.logins.is_apart(&connected) {
+        return Ok(vec![discover::manual(
+            "codex",
+            "connection",
+            Some(&connection),
+            None,
+            format!(
+                "what its hooks use {}. Codex changes both together, so it stays as it is",
+                ctx.logins.reason("codex", &connected)
+            ),
+        )?]);
+    }
+    let shown = plan.env().clone();
     let before = dict(plan.previous_env());
     let after = dict(&shown);
     let row_edits = edits(plan.previous_env(), &shown);
@@ -198,7 +383,7 @@ pub(super) async fn rows_for(
         .get(TOKEN_KEY)
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty() && !plan.previous_env().contains_key(FILE_KEY))
-        .filter(|_| ctx.token_file.is_none())
+        .filter(|_| login == Use::Keep)
         .map(str::to_owned);
     if literal.is_some() {
         notes.push(format!(
@@ -219,6 +404,7 @@ pub(super) async fn rows_for(
     )?;
     registration_row.changes = discover::changes(&before, &row_edits)?;
     registration_row.notes = notes;
+    registration_row.held = Some(held(Some(plan.previous_env())));
     registration_row.codex = Some(home.clone());
     registration_row.codex_after = Some(shown.clone());
     registration_row.credential = Some(match &literal {
@@ -230,9 +416,6 @@ pub(super) async fn rows_for(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let (old_url, old_file) = recorded
-        .clone()
-        .map_or((None, None), |(u, f)| (Some(u), Some(f)));
     let mut connection_changes = Vec::new();
     if old_url.as_deref() != Some(ctx.url.as_str()) {
         let shown = old_url.as_deref().map(super::url::shown).transpose()?;
@@ -253,6 +436,7 @@ pub(super) async fn rows_for(
         },
     )?;
     connection_row.changes = connection_changes;
+    connection_row.held = Some(connected);
     connection_row.notes = vec!["read by the plugin hooks in Codex context".to_owned()];
     connection_row.codex = Some(home);
     Ok(vec![registration_row, connection_row])
@@ -297,108 +481,84 @@ fn unregistered(ctx: &Ctx, path: &Path) -> Result<Vec<Row>, Refusal> {
     Ok(vec![discover::absent("codex", ctx)?])
 }
 
-/// `connect_cli._apply_codex`: one transaction through the app-server for
-/// both Codex rows; the three files it may write are recorded for the run's
-/// rollback, with what each held before and after.
+/// One transaction through the app-server for both Codex rows. The
+/// registration's address and token file change in one write, then the hooks'
+/// connection file does; each is a whole pair of its own, so a run that stops
+/// between the two leaves both working. A failure compensates itself.
 pub(super) async fn apply(
     ctx: &Ctx,
     rows: &mut [&mut Row],
-    steps: &mut Vec<Step>,
     opener: &impl Opener,
-) -> Result<(), WriteFailed> {
+) -> Result<(), super::Written> {
     let home = rows[0].codex.clone().expect("a Codex row");
-    let config = home.join("config.toml");
-    let watched = [
-        config.clone(),
-        setup::connection_path(&home),
-        setup::token_copy_path(&home),
-    ];
-    let mut originals = Vec::new();
-    for path in &watched {
-        // A file that cannot be read now must not be recorded as absent:
-        // the rollback would then remove it (Opus review).
-        match files::bytes(path) {
-            Ok(original) => originals.push(original),
-            Err(error) => {
-                return Err(WriteFailed {
-                    path: path.clone(),
-                    reason: format!(
-                        "{} while reading it before the Codex write; nothing of Codex was written",
-                        files::os_error_name(&error)
-                    ),
-                    events: Vec::new(),
-                });
-            }
-        }
-    }
-    let expected = rows
+    let (had, expected) = rows
         .iter()
-        .find_map(|row| row.codex_after.clone())
+        .find_map(|row| Some((row.held.clone()?, row.codex_after.clone()?)))
         .expect("the registration row's planned environment");
-    let first = steps.len();
-    for (path, original) in watched.iter().zip(originals) {
-        steps.push(Step {
-            path: path.clone(),
-            original,
-            written: None,
-            backup: None,
-        });
-    }
-    let mut failure_events = Vec::new();
+    let connected = rows
+        .iter()
+        .find(|row| row.place == "connection")
+        .and_then(|row| row.held.clone());
+    let failed = |reason: String| super::Written::Failed {
+        reason,
+        events: Vec::new(),
+    };
+    let cwd = EmptyDir::new().map_err(|error| failed(error.to_string()))?;
+    let mut client = opener
+        .open(&home, &cwd.0)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
     let outcome = async {
-        let cwd = EmptyDir::new().map_err(|e| (e.to_string(), json!({})))?;
-        let mut client = opener
-            .open(&home, &cwd.0)
-            .await
-            .map_err(|e| (e.to_string(), json!({})))?;
         let read = client
             .rpc("config/read", json!({"includeLayers": true, "cwd": cwd.0}))
             .await
-            .map_err(|e| (e.to_string(), json!({})))?;
-        let (plan, shown) =
-            plan_for(ctx, &read, &home).map_err(|e| (e.to_string(), json!({})))?;
+            .map_err(|error| failed(error.to_string()))?;
         // What was shown, confirmed and verified is what is written: a
         // configuration changed since the plan is refused untouched.
-        if shown != expected {
-            opener.close(client).await;
-            return Err((
-                "Codex's configuration changed after the plan was shown, so none of it was written; run connect again".to_owned(),
-                json!({}),
-            ));
+        let plan = match plan_for(ctx, &read, &home, None) {
+            Ok((plan, _)) if *plan.env() == expected && held(Some(plan.previous_env())) == had => {
+                plan
+            }
+            Ok(_) | Err(Ok(_)) => return Err(super::Written::Changed),
+            Err(Err(error)) => return Err(failed(error.to_string())),
+        };
+        ctx.starts.forget();
+        let Projects {
+            over,
+            takes,
+            addressed,
+        } = projects(ctx, &mut client, &read).await;
+        let not_its_own =
+            addressed.and_then(|project| addressed_in(Some(plan.previous_env()), &project));
+        if let Some(why) = not_its_own.or_else(|| held_up(ctx, &over, &plan)) {
+            return Err(failed(why));
         }
-        let applied = setup::apply_replace_detailed(&mut client, &cwd.0, plan)
+        // An entry that names a login has no use for another one.
+        if !Layer::of(&dict(plan.env())).has_login()
+            && plan.env() != plan.previous_env()
+            && let Some(place) = takes
+        {
+            return Err(failed(discover::passes_a_login_on(ctx, &place)));
+        }
+        // The hooks' connection is the other half of what was shown.
+        let connection = setup::read_connection(&setup::connection_path(&home))
+            .map_err(|error| failed(error.to_string()))?;
+        let now = connection.clone().unwrap_or_default();
+        if connected.is_some_and(|seen| seen != Held::new(Some(&now.0), Some(&now.1), None)) {
+            return Err(super::Written::Changed);
+        }
+        setup::apply_replace_detailed(&mut client, &cwd.0, plan.over(connection))
             .await
             .map(|applied| applied.report().clone())
-            .map_err(|failure| {
-                failure_events = failure.rollback.iter().map(to_j).collect();
-                (failure.reason.to_string(), failure.report)
-            });
-        opener.close(client).await;
-        applied
+            .map_err(|failure| super::Written::Failed {
+                reason: failure.reason.to_string(),
+                events: failure.rollback.iter().map(to_j).collect(),
+            })
     }
     .await;
-    for (offset, path) in watched.iter().enumerate() {
-        steps[first + offset].written = files::bytes(path).ok().flatten();
-    }
-    let report = match &outcome {
-        Ok(report) => report.clone(),
-        Err((_, report)) => report.clone(),
-    };
+    opener.close(client).await;
+    let report = outcome?;
     let backup = |key: &str| report[key].as_str().map(str::to_owned);
-    steps[first].backup = backup("backup");
-    steps[first + 1].backup = backup("connection_backup");
-    steps[first + 2].backup = backup("token_backup");
-    if let Err((reason, _)) = outcome {
-        // The app-server transaction compensated itself and kept what it
-        // could not safely undo: none of its files is this run's to restore
-        // from a snapshot (Codex review), so they leave the rollback list.
-        steps.truncate(first);
-        return Err(WriteFailed {
-            path: config,
-            reason,
-            events: failure_events,
-        });
-    }
     let created: Vec<String> = report["created"]
         .as_array()
         .map(|items| items.iter().filter_map(text_of).collect())

@@ -133,6 +133,7 @@ INTEGRITY_SCENARIOS: dict[str, tuple[str, bool]] = {
     "failing_dump": (COMPLETE_DUMP, True),
     "truncated": (TRUNCATED_DUMP, False),
     "quoted_marker": (QUOTED_MARKER_DUMP, False),
+    "damaged_byte": (COMPLETE_DUMP, False),
     "complete": (COMPLETE_DUMP, False),
 }
 
@@ -393,7 +394,10 @@ def _stage(root: Path, name: str, sql: str,
     pre-seeded with older backups."""
     sdir = scenario_dir(root, name)
     artifact = sdir / "artifact.sql.gz"
-    artifact.write_bytes(gzip.compress(sql.encode("utf-8")))
+    packed = bytearray(gzip.compress(sql.encode("utf-8")))
+    if name == "damaged_byte":
+        packed[-6] ^= 1  # its checksum, so that every line still unpacks
+    artifact.write_bytes(packed)
     mirror_dir: Path | None = None
     if mirror:
         mirror_dir = sdir / "mirror"
@@ -959,6 +963,13 @@ def test_a_quoted_marker_inside_copy_data_is_not_the_end(run_backup):
     assert res.returncode != 0, (
         "a truncated dump passed because a data row quoted the marker:\n"
         + res.stdout + res.stderr)
+    assert list(out_dir.glob("pseudolife_memory-*.sql.gz")) == [], res.detail()
+
+
+def test_a_damaged_dump_fails_the_backup(run_backup):
+    """The last line of a damaged file can still unpack."""
+    res, out_dir = run_backup("damaged_byte")
+    assert res.returncode != 0 and "INCOMPLETE" in res.stdout + res.stderr, res.detail()
     assert list(out_dir.glob("pseudolife_memory-*.sql.gz")) == [], res.detail()
 
 

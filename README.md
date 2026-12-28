@@ -1219,8 +1219,9 @@ session carries its own tier-1 identity. The same wiring by hand, where
 `pseudolife-mcp` is the native client the installer set up (it needs no
 host Python, and there is no package to pip install) and `<token-file>` is
 an owner-only file holding only the daemon's bearer token (the installer
-writes `~/.pseudolife-mcp/claude-code.token`; a manual stack has its
-`client.token`):
+keeps it in the
+[folder of its bank](docs/guide/configuration.md#token-files-stored-for-an-address);
+a manual stack has its `client.token`):
 
 ```bash
 claude mcp add --scope user pseudolife-memory \

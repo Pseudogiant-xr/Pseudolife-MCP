@@ -1486,7 +1486,7 @@
    "p": "rust/shim/src/cli/pairing/mod.rs",
    "d": [
     "invite <name> on the daemon host writes a principals row holding only the code's SHA-256 and prints the code once (15 min default, 24 h cap; --tier, --no-board, --list, --revoke, --replace); --someone-else marks a machine that is not the owner's and --mine undoes it (v59, kept on re-invite; refused on an older bank); --list shows every principal's last accepted request (v58), whether it is the owner's (v59) and the refused tokens by SHA-256 prefix, which doctor prints for its own token; refuses unless the local daemon reports auth on and its /health bank fingerprint matches the database",
-    "pair on the joining machine mints its own token into a new owner-only file and sends POST /api/pair {code, token_sha256}: the token never crosses the wire; the answer names principal, tier and bank, and the file becomes ~/.pseudolife-mcp/<principal>.token",
+    "pair on the joining machine mints its own token into a new owner-only file and sends POST /api/pair {code, token_sha256}: the token never crosses the wire; the answer names principal, tier and bank, and the file becomes <principal>.token in the folder of the bank's address under ~/.pseudolife-mcp/banks",
     "/api/pair sits before the bearer gate: any Origin is 403, JSON only, every refused redemption the same 400 pairing_refused (no oracle for which codes exist), a global budget of 20 failed redemptions a minute before 429"
    ]
   },
