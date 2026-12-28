@@ -58,10 +58,10 @@ PACKAGE = "pseudolife-daemon"
 DEV_BOX_HOST_PORT = "127.0.0.1:5434"
 # A mutants build honours this; a selection must run the code as shipped.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
-# One selection's tests take 0.03 to 11 s on a Linux dev box (20 runs of the
-# CI set, 10 December 2026; mail, the longest selection, took 11 s in two
-# runs on 24 December 2026, and 18 to 32 s in six that ran three at a time
-# beside other heavy work); a hung test is killed well inside the CI step's 10
+# One selection's tests take 0.03 to 9 s on a Linux dev box (20 runs of the
+# CI set, 10 December 2026; lease-recovery, the longest selection, took 8.1 to
+# 8.8 s in three runs on 24 December 2026, and 24.5 to 28.7 s in three beside
+# other heavy work); a hung test is killed well inside the CI step's 10
 # minutes, so the selections after it still run and report.
 SELECTION_TIMEOUT_SECONDS = 120
 
