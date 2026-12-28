@@ -144,8 +144,9 @@ def macs(world, *fates, **options) -> Macs:  # noqa: F811
     return world.gh.actions
 
 
-def order_file(world) -> Path:  # noqa: F811
-    return world.work / _git(world.work, "rev-parse", "--git-path", f"integrate-plans/{DATE}-batch-1.mac")
+def order_file(world, state="asked") -> Path:  # noqa: F811
+    name = f"{DATE}-batch-1{integrate.MAC_FILES[state]}"
+    return world.work / _git(world.work, "rev-parse", "--git-path", f"integrate-plans/{name}")
 
 
 def mac(*args) -> int:
@@ -218,6 +219,21 @@ def test_a_failed_macos_job_is_not_run_again_by_itself(batch, capsys):
     # A person may ask for it once more, on the same run.
     assert mac() == 0, capsys.readouterr()
     assert github.verbs() == ["start", "rerun-failed-jobs"]
+
+
+def test_a_failure_is_not_run_again_when_github_was_unreadable_until_then(batch, capsys):
+    github = macs(batch, "failure")
+    real = github.__call__
+
+    def unread(args):
+        said = real(args)
+        if args[0] == "workflow":
+            github.fail = integrate.MAC_READ_FAILURES - 1
+            integrate._sleep(1300)
+        return said
+
+    batch.gh.actions = unread
+    assert mac() == 1 and github.verbs() == ["start"]
 
 
 def test_a_second_mac_takes_up_the_run_of_the_first(batch, capsys):
@@ -301,6 +317,30 @@ def test_mac_asks_for_its_own_run_after_one_by_hand_got_no_mac(batch, capsys):
     assert github.verbs() == ["start"] and len(github.runs) == 2
 
 
+def test_mac_does_not_mistake_a_run_by_hand_for_its_own_unnamed_one(batch, capsys):
+    # An older gh does not name the run, and GitHub lists it a moment later.
+    github = macs(batch, "success", names_the_run=False)
+    _git(batch.work, "push", "-q", "origin", BATCH)
+    github.by_hand("never")
+    integrate._sleep(1000)
+    real, since = github.__call__, []
+
+    def late(args):
+        if since and integrate._clock() < since[0] + 20 and "/workflows/ci.yml/runs?" in " ".join(args):
+            own = github.runs.pop()
+            said = real(args)
+            github.runs.append(own)
+            return said
+        said = real(args)
+        if args[0] == "workflow":
+            since.append(integrate._clock())
+        return said
+
+    batch.gh.actions = late
+    assert mac() == 0, capsys.readouterr()
+    assert github.verbs() == ["start"]
+
+
 def test_mac_takes_the_macos_pass_of_a_run_by_hand(batch, capsys):
     github = macs(batch)
     _git(batch.work, "push", "-q", "origin", BATCH)
@@ -380,12 +420,13 @@ def test_a_red_suite_stops_the_mac(batch, asked, monkeypatch, tmp_path, capsys):
     assert "stopped the early macOS job" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("code, stopped", [(1, True), (2, False), (3, False)])
-def test_a_suite_without_a_result_stops_the_mac_only_when_it_was_red(batch, asked, monkeypatch, tmp_path, capsys,
-                                                                     code, stopped):
-    # 1 is a red run whose result could not be saved (a full disk); 2 and 3
-    # are ops/remote-suite.ps1 refusing, or a machine that did not start it.
-    _fake_remote_suite(batch, monkeypatch, tmp_path, code=code, writes=False)
+@pytest.mark.parametrize("code, saved, stopped", [(1, True, True), (1, False, False), (3, True, False),
+                                                  (255, True, False), (2, False, False)])
+def test_only_a_saved_red_result_of_the_suite_stops_the_mac(batch, asked, monkeypatch, tmp_path, capsys,
+                                                            code, saved, stopped):
+    # ops/remote-suite.ps1 also exits 1 when it could not start (a full disk),
+    # and it saves a result when the link (255) or the machine (3) failed.
+    _fake_remote_suite(batch, monkeypatch, tmp_path, code=code, writes=saved)
     assert integrate.main(["suite"]) == code
     assert ("cancel" in asked.verbs()) is stopped
 
@@ -461,7 +502,7 @@ def test_only_the_checked_commit_is_ever_pushed(batch, monkeypatch, capsys):
         return ask(plan)
 
     monkeypatch.setattr(integrate, "_ask_for_mac", rebuilt)
-    assert mac() == 4
+    assert mac() == 0, capsys.readouterr()
     assert _git(batch.origin, "rev-parse", BATCH) == batch.head != _git(batch.work, "rev-parse", BATCH)
     assert github.asked[0] == ["start", batch.head]
 
@@ -500,7 +541,7 @@ def test_building_the_next_batch_leaves_the_mac_of_an_open_one(batch, asked, cap
     assert _open(batch) == 0, capsys.readouterr()
     _git(batch.work, "switch", "-q", "--detach", "origin/master")
     assert _build() == 2 and "already open" in capsys.readouterr().err
-    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+    assert asked.verbs() == ["start"] and order_file(batch, "open").is_file()
 
 
 def test_a_batch_opened_during_the_next_build_keeps_its_mac(batch, asked, monkeypatch, capsys):
@@ -518,34 +559,155 @@ def test_a_batch_opened_during_the_next_build_keeps_its_mac(batch, asked, monkey
     monkeypatch.setattr(integrate, "_merge_batch", opened_meanwhile)
     monkeypatch.chdir(other)
     _build()
-    assert "the batch is open and needs it" in capsys.readouterr().out
-    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+    assert order_file(batch, "open").is_file() and asked.verbs() == ["start"]
 
 
 def test_a_red_suite_leaves_the_mac_of_an_open_batch(batch, asked, monkeypatch, tmp_path, capsys):
     assert _open(batch) == 0, capsys.readouterr()
     _fake_remote_suite(batch, monkeypatch, tmp_path, code=1)
     assert integrate.main(["suite"]) == 1
-    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+    assert asked.verbs() == ["start"] and order_file(batch, "open").is_file()
     assert mac("--stop") == 0                   # by hand it still stops
-    assert asked.verbs() == ["start", "cancel"] and not order_file(batch).exists()
+    assert asked.verbs() == ["start", "cancel"] and not order_file(batch, "open").exists()
 
 
-def test_a_mac_is_left_when_github_does_not_say_whether_the_batch_is_open(batch, asked, monkeypatch, capsys):
-    def unread(**kwargs):
-        raise integrate.Refusal("`gh pr list` failed (1): HTTP 502")
+def _wait_polls(monkeypatch, plan, order, count):
+    """The waiting `mac` for `count` looks at the batch; it must still wait."""
+    class Enough(Exception):
+        pass
 
-    monkeypatch.setattr(integrate, "_open_batches", unread)
-    integrate._stop_mac(order_file(batch), "the full suite did not pass")
-    assert "mac --stop" in capsys.readouterr().err
-    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        if len(polls) >= count:
+            raise Enough
+
+    with monkeypatch.context() as patch:
+        patch.setattr(integrate, "_sleep", sleep)
+        with pytest.raises(Enough):
+            integrate._wait_for_mac(plan, order)
 
 
-def test_an_open_batch_at_another_head_does_not_keep_this_mac(batch, asked, capsys):
-    batch.gh.history.append({"number": 5, "state": "OPEN", "headRefName": BATCH, "isCrossRepository": False,
-                             "url": "https://github.example/pr/5", "headRefOid": "5" * 40})
-    integrate._stop_mac(order_file(batch), "a new batch was built")
-    assert asked.verbs() == ["start", "cancel"] and not order_file(batch).exists()
+@pytest.mark.parametrize("since", ["branch-gone", "local-commit", "answer-lost-and-master-moved", "open-between",
+                                   "asked-meanwhile"])
+def test_a_waiting_mac_leaves_the_run_of_an_open_batch(batch, asked, monkeypatch, capsys, since):
+    # Its own CI left the job out, so whatever happens here it is still needed.
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    if since == "open-between":     # after the waiting `mac` read that it is over, before it stops the run
+        look = integrate._not_openable
+
+        def opened_meanwhile(plan):
+            monkeypatch.setattr(integrate, "_not_openable", look)
+            assert _open(batch) == 0, capsys.readouterr()
+            batch.gh.pr(900)["statusCheckRollup"] = lanes("SKIPPED")
+            return "master moved"
+
+        monkeypatch.setattr(integrate, "_not_openable", opened_meanwhile)
+    else:
+        assert _open(batch) == 0, capsys.readouterr()
+        batch.gh.pr(900)["statusCheckRollup"] = lanes("SKIPPED")
+    if since == "asked-meanwhile":
+        integrate.MacOrder.forget(BATCH)
+        order.save()
+    elif since == "branch-gone":
+        _git(batch.work, "switch", "-q", "--detach", "origin/master")
+        _git(batch.work, "branch", "-q", "-D", BATCH)
+    elif since == "local-commit":
+        _git(batch.work, "commit", "-q", "--allow-empty", "-m", "a merge of master, not pushed")
+    elif since == "answer-lost-and-master-moved":
+        lost = integrate.Plan.load(BATCH)
+        lost.pr = 0
+        lost.save()
+        _git(batch.seed, "switch", "-q", "-C", "master", "origin/master")
+        _git(batch.seed, "commit", "-q", "--allow-empty", "-m", "master moves")
+        _git(batch.seed, "push", "-q", "origin", "master")
+    _wait_polls(monkeypatch, plan, order, 3)
+    assert asked.verbs() == ["start"] and order_file(batch, "open").is_file()
+
+
+def test_open_waits_until_a_stopped_mac_has_ended(batch, asked, capsys):
+    # The batch's own CI would leave the job to a run that is about to end.
+    assert mac("--stop") == 0
+    assert _open(batch) == 2
+    assert "has not ended it yet" in capsys.readouterr().err
+    assert not [args for args, _ in batch.gh.calls if args[:2] == ["pr", "create"]]
+    integrate._sleep(10)
+    assert _open(batch) == 0, capsys.readouterr()
+
+
+def test_a_mac_asked_for_while_the_batch_opens_is_the_open_batchs(batch, asked, monkeypatch, capsys):
+    hand_over = integrate._hand_over_mac
+
+    def asked_meanwhile(plan):
+        order = integrate.MacOrder.of(plan)
+        hand_over(plan)
+        integrate.MacOrder.forget(BATCH)
+        order.save()
+
+    monkeypatch.setattr(integrate, "_hand_over_mac", asked_meanwhile)
+    assert _open(batch) == 0, capsys.readouterr()
+    assert order_file(batch, "open").is_file() and not order_file(batch).exists()
+
+
+def test_a_push_that_fails_leaves_the_mac_to_be_stopped(batch, asked, monkeypatch, capsys):
+    run = integrate.git
+
+    def refused(*args, **kwargs):
+        if args[0] == "push":
+            raise integrate.Refusal("`git push` failed (1)")
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(integrate, "git", refused)
+    assert _open(batch) == 2 and "Nothing was pushed" in capsys.readouterr().err
+    assert order_file(batch).is_file() and not order_file(batch, "open").exists()
+
+
+def test_open_waits_while_the_mac_is_being_asked_for(batch, capsys):
+    integrate.MacOrder(BATCH, batch.head, 0).save()
+    macs(batch)
+    assert _open(batch) == 2 and "right now" in capsys.readouterr().err
+    assert mac("--stop") == 0 and _open(batch) == 0, capsys.readouterr()
+
+
+def test_a_request_whose_answer_was_lost_is_found_again_and_blocks_nothing(batch, capsys):
+    github = macs(batch, "never", (0, "success"))
+    real = github.__call__
+
+    def lost(args):
+        said = real(args)
+        if args[0] == "workflow":
+            raise integrate.Refusal("`gh workflow run` failed (1): HTTP 502")
+        return said
+
+    batch.gh.actions = lost
+    assert mac() == 2 and "finds its run" in capsys.readouterr().err
+    assert not order_file(batch).exists()
+    batch.gh.actions = github
+    assert mac() == 0, capsys.readouterr()
+    assert github.verbs() == ["start", "cancel", "rerun-failed-jobs"]
+
+
+def test_mac_asks_for_nothing_when_its_pull_request_is_closed(batch, capsys):
+    github = macs(batch, "success")
+    opened(batch, capsys, lanes("SKIPPED"))
+    batch.gh.pr(900)["state"] = "CLOSED"
+    assert mac() == 2 and "nobody needs its Mac" in capsys.readouterr().err
+    assert github.asked == []
+
+
+def test_mac_stop_says_when_the_run_was_over(batch, asked, capsys):
+    integrate._sleep(1000)
+    assert mac("--stop") == 0 and "was over already" in capsys.readouterr().out
+    assert asked.verbs() == ["start"]
+
+
+def test_a_note_that_cannot_be_read_stops_nothing(batch, asked, capsys):
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    order_file(batch).write_text("{", encoding="utf-8")
+    with pytest.raises(integrate.Refusal, match="is gone from"):
+        integrate._wait_for_mac(plan, order)
+    assert asked.verbs() == ["start"]
 
 
 def test_mac_stop_ends_the_waiting_one_too(batch, asked, capsys):
@@ -585,15 +747,11 @@ def test_a_stacked_build_leaves_the_mac_of_its_open_parent(batch, asked, monkeyp
     assert asked.verbs() == ["start"]
 
 
-@pytest.mark.parametrize("end", ["branch-gone", "built-again", "master-moved", "another-open", "closed", "own-job"])
+@pytest.mark.parametrize("end", ["master-moved", "another-open", "closed", "own-job"])
 def test_a_waiting_mac_stops_its_run_when_the_batch_is_over(batch, asked, capsys, end):
-    if end in ("built-again", "master-moved", "another-open"):
-        plan = integrate.Plan.load(BATCH)
-        if end == "built-again":        # under the same name, at another head
-            again = integrate.Plan.load(BATCH)
-            again.head = _git(batch.work, "rev-parse", "origin/master")
-            again.save()
-        elif end == "master-moved":
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    if end in ("master-moved", "another-open"):
+        if end == "master-moved":
             _git(batch.seed, "switch", "-q", "-C", "master", "origin/master")
             _git(batch.seed, "commit", "-q", "--allow-empty", "-m", "master moves")
             _git(batch.seed, "push", "-q", "origin", "master")
@@ -601,20 +759,15 @@ def test_a_waiting_mac_stops_its_run_when_the_batch_is_over(batch, asked, capsys
             batch.gh.history.append({"number": 5, "state": "OPEN", "headRefName": "integrate/2026-10-18-batch-1",
                                      "isCrossRepository": False, "url": "https://github.example/pr/5",
                                      "headRefOid": "5" * 40})
-    elif end == "branch-gone":
-        plan = integrate.Plan.load(BATCH)
-        _git(batch.work, "switch", "-q", "--detach", "origin/master")
-        _git(batch.work, "branch", "-q", "-D", BATCH)
     else:
         assert _open(batch) == 0, capsys.readouterr()
-        plan = integrate.Plan.load(BATCH)
         pull = batch.gh.pr(900)
         pull["statusCheckRollup"] = lanes("SKIPPED")
         if end == "closed":
             pull["state"] = "CLOSED"
         else:       # opened between two requests: scope started the job itself
             pull["statusCheckRollup"] = [*lanes(None), _run(MAC, None, status="QUEUED")]
-    assert integrate._wait_for_mac(plan, integrate.MacOrder.load(order_file(batch))) == 4
+    assert integrate._wait_for_mac(plan, order) == 4
     assert asked.asked[1:] == [["cancel", str(RUN)]]
 
 
@@ -643,7 +796,7 @@ def test_open_names_the_early_run_and_merge_takes_its_pass(batch, capsys):
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
-    assert len(_merge_calls(batch)) == 1 and not order_file(batch).exists()
+    assert len(_merge_calls(batch)) == 1 and not order_file(batch, "open").exists()
 
 
 def test_open_names_no_run_of_an_earlier_head(batch, capsys):

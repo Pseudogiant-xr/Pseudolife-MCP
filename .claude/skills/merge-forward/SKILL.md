@@ -25,9 +25,9 @@ these must hold:
 
 1. **The previous batch head passed** every lane a batch runs: `test`,
    `test-lite-windows`, `test-lite-macos`, `frontend`,
-   CodeQL and both `Parity` gates. Where the batch asked for its Mac early,
-   its own `test-lite-macos` shows as skipped, and the early run on that head
-   must have passed. The merge-forward commit is the only
+   CodeQL and both `Parity` gates. Where its own `test-lite-macos` was
+   skipped because the batch had asked for its Mac early, the early run on
+   that head must have passed instead. The merge-forward commit is the only
    commit pushed since, since nothing is fixed inside a batch.
 2. **The two sides share no file except docs-only files** (as CLAUDE.md's
    "Docs-only changes" defines them). Compute it, don't eyeball it:

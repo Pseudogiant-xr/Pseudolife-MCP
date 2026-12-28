@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import datetime as dt
 import functools
 import importlib.util
@@ -3350,9 +3351,8 @@ def build(args: argparse.Namespace) -> int:
     if parent:
         plan.rust_check_recipe = _rust_check_recipe()
     plan.save()
-    if not parent:
-        # A batch built before in any worktree and not opened since is over.
-        _stop_macs(_worktree_plan_dirs(), "a new batch was built")
+    # A batch built before in any worktree and not opened since is over.
+    _stop_macs(_worktree_plan_dirs(), "a new batch was built")
     if plan.stacked_source and plan.stacked_source.compile_carried:
         plan.rust_check, plan.rust_check_where = "passed", source.rust_check_where
         errors = ""
@@ -3456,9 +3456,9 @@ def suite(args: argparse.Namespace) -> int:
     code = _run_remote_suite()
     results = sorted((p for p in _suite_results_dir().glob(f"*-remote-{head[:8]}.json")
                       if p.stat().st_mtime >= started - 1), key=lambda p: p.stat().st_mtime)
-    # Exit 1 is pytest's own red, whether or not its result could be saved;
-    # another one without a result is a run that never started.
-    if code == 1 or code and results:
+    # Only a saved result with pytest's own exit 1 is a red batch. Another code
+    # is a machine or a link that failed, and without a result nobody knows.
+    if code == 1 and results:
         _stop_mac(MacOrder.path(branch), "the full suite did not pass")
     if not results:
         print(f"integrate: the suite wrote no result for {head[:12]} (exit {code}); "
@@ -3731,21 +3731,26 @@ def _early_mac(plan: Plan):
                       + "; nothing was changed. Try again") from None
 
 
+# Where a request for a batch's Mac stands is the name of its file beside the
+# plan. A stop and `open` each take it by one rename, so only one of them
+# gets it: what `open` took is never stopped for a red gate, a new build or a
+# moved master, because the batch's own CI leaves the job out on its account.
+MAC_FILES = {"asked": ".mac", "open": ".mac-open", "stopped": ".mac-stopped"}
+
+
 @dataclass
 class MacOrder:
-    """The run `mac` started for one built head (0: about to be). Its file beside the plan is
-    also the sign that the batch still wants it: whoever ends the batch
-    removes the file, and a waiting `mac` then stops."""
+    """The run `mac` started for one built head (0: about to be)."""
     branch: str
     head: str
     run: int
 
     @staticmethod
-    def path(branch: str) -> Path:
-        return Plan.path(branch).with_suffix(".mac")
+    def path(branch: str, state: str = "asked") -> Path:
+        return Plan.path(branch).with_suffix(MAC_FILES[state])
 
-    def save(self) -> None:
-        MacOrder.path(self.branch).write_text(json.dumps(asdict(self)) + "\n", encoding="utf-8")
+    def save(self, state: str = "asked") -> None:
+        MacOrder.path(self.branch, state).write_text(json.dumps(asdict(self)) + "\n", encoding="utf-8")
 
     @staticmethod
     def load(path: Path) -> MacOrder | None:
@@ -3754,6 +3759,42 @@ class MacOrder:
             return MacOrder(str(raw["branch"]), str(raw["head"]), int(raw["run"]))
         except (OSError, KeyError, TypeError, ValueError):
             return None
+
+    @staticmethod
+    def of(plan: Plan) -> MacOrder | None:
+        """The request for this built head that nobody stopped."""
+        orders = (MacOrder.load(MacOrder.path(plan.branch, state)) for state in ("asked", "open"))
+        return next((order for order in orders if order and order.head == plan.head), None)
+
+    @staticmethod
+    def move(path: Path, state: str) -> MacOrder | None:
+        """Take the request at `path` over; None when somebody else did."""
+        target = path.with_suffix(MAC_FILES[state])
+        for _ in range(20):
+            try:
+                os.replace(path, target)
+                return MacOrder.load(target)
+            except PermissionError:     # Windows, while another process reads it
+                time.sleep(0.05)
+            except OSError:
+                break
+        return None
+
+    @staticmethod
+    def forget(branch: str) -> None:
+        for state in MAC_FILES:
+            with contextlib.suppress(OSError):      # Windows, while another process reads it
+                MacOrder.path(branch, state).unlink()
+
+    def state(self) -> str:
+        # Read in the order a request moves in, so that a move meanwhile is seen.
+        found = {state: MacOrder.load(MacOrder.path(self.branch, state)) for state in MAC_FILES}
+        for state, order in found.items():
+            if order == self:
+                return state
+        if any(found.values()):
+            return "stopped"        # another request took its place
+        raise Refusal(f"the note of the early macOS job of {self.branch} is gone from {Plan.path(self.branch).parent}")
 
 
 def _mac_needed(plan: Plan) -> bool:
@@ -3794,50 +3835,62 @@ def _stop_mac_run(order: MacOrder) -> bool:
 
 
 def _stop_macs(directories: list[tuple[Path, Path]], why: str, *, by_hand: bool = False) -> int:
-    """Stop every early macOS job asked for from these worktrees: how many
-    had an order."""
-    orders = [path for _, directory in directories for path in sorted(directory.glob("*.mac"))]
-    for path in orders:
-        _stop_mac(path, why, by_hand=by_hand)
-    return len(orders)
+    """Stop the early macOS jobs asked for from these worktrees, the ones of
+    an open batch only by hand: how many had one."""
+    states = ("asked", "open") if by_hand else ("asked",)
+    return sum([_stop_mac(path, why, by_hand=by_hand) for state in states for _, directory in directories
+                for path in sorted(directory.glob(f"*{MAC_FILES[state]}"))])
 
 
-def _stop_mac(path: Path, why: str, *, by_hand: bool = False) -> None:
-    """End the early macOS job of a batch that will not merge as built. Never
-    fails its caller: the job costs a Mac, not a wrong merge. A batch open at
-    that head keeps it, because its own CI left the job out: only `mac --stop`
-    ends that one, or the waiting `mac` once the pull request is over."""
-    order = MacOrder.load(path)
-    if order is not None and not by_hand:
-        try:
-            still_open = any((name, sha) == (order.branch, order.head) for _, name, _, sha in _open_batches())
-        except (Refusal, ValueError, TypeError, KeyError) as exc:
-            print(f"integrate: left the early macOS job of {order.branch} as it is, because whether the batch is "
-                  f"open could not be read ({exc}); if it is not, run `python ops/integrate.py mac --stop`",
-                  file=sys.stderr)
-            return
-        if still_open:
-            print(f"integrate: left the early macOS job of {order.branch} as it is, although {why}: the batch is "
-                  "open and needs it", flush=True)
-            return
-    path.unlink(missing_ok=True)        # a waiting `mac` asks no more
-    if order is None or not order.run:
-        return
+def _stop_mac(path: Path, why: str, *, by_hand: bool = False) -> bool:
+    """End the early macOS job of a batch that will not merge as built, unless
+    `open` took it first. Whether there was one. Never fails its caller: the
+    job costs a Mac, not a wrong merge."""
+    order = MacOrder.move(path, "stopped")      # a waiting `mac` asks no more
+    if order is None:
+        return False
+    if not order.run:
+        print(f"integrate: the early macOS job of {order.branch} was just being asked for; the `mac` that asks "
+              f"stops it: {why}", flush=True)
+        return True
     try:
         if _stop_mac_run(order):
             print(f"integrate: stopped the early macOS job of {order.branch} (run {order.run}): {why}", flush=True)
+        elif by_hand:
+            print(f"integrate: the early macOS job of {order.branch} (run {order.run}) was over already", flush=True)
     except (Refusal, ValueError, TypeError, KeyError) as exc:
         print(f"integrate: the early macOS job of {order.branch} may still run ({exc}); stop it with "
               f"`gh run cancel {order.run}`", file=sys.stderr)
+    return True
+
+
+def _hand_over_mac(plan: Plan) -> None:
+    """Before the batch opens: from here its own CI may leave the macOS job
+    to the early one, so nothing but its pull request ends that one."""
+    path, order = MacOrder.path(plan.branch), MacOrder.of(plan)
+    if order and not order.run:
+        raise Refusal("`mac` is asking for this batch's Mac right now; run `open` again once it has named its run "
+                      "(or, if that `mac` is gone, after `python ops/integrate.py mac --stop`)")
+    MacOrder.move(path, "open")
+    if path.exists():
+        raise Refusal(f"{path} is in use; no pull request was opened. Run `open` again")
+    stopped = MacOrder.load(MacOrder.path(plan.branch, "stopped"))
+    if stopped and stopped.head == plan.head and _early_mac(plan).state == "waiting":
+        raise Refusal("this batch's early macOS job was stopped and GitHub has not ended it yet, so the batch's own "
+                      "CI would wait for it; no pull request was opened. Run `open` again in a minute"
+                      + (f", or stop it with `gh run cancel {stopped.run}`" if stopped.run else ""))
 
 
 def _lane_run(run_id: int) -> bool:
     """Whether a manual run was asked for the macOS job alone, as only `mac`
     does: it alone skips scope. Any other run is somebody's own, with every
     job in it, and is never taken over or stopped."""
-    attempt = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"))["run_attempt"]
-    return [job.get("conclusion") for job in _attempt_jobs(run_id, int(attempt)) if job.get("name") == "scope"] \
-        == ["skipped"]
+    try:
+        attempt = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"))["run_attempt"]
+        jobs = _attempt_jobs(run_id, int(attempt))
+        return [job.get("conclusion") for job in jobs if job.get("name") == "scope"] == ["skipped"]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise Refusal(_unread(f"manual run {run_id}", exc) + "; nothing was changed. Try again") from None
 
 
 def _ask_for_mac(plan: Plan) -> int:
@@ -3877,26 +3930,35 @@ def _not_openable(plan: Plan) -> str:
 
 
 def _mac_unwanted(plan: Plan, order: MacOrder) -> str:
-    """Why nobody needs this head's Mac any more, or ""."""
-    if MacOrder.load(MacOrder.path(plan.branch)) != order:
+    """Why nobody needs this head's Mac any more, or "". Takes the request
+    over with the answer, so that `open` cannot count on it meanwhile."""
+    state = order.state()
+    if state == "stopped":
         return "the batch stopped it"
     now = Plan.load(plan.branch)
-    if _branch_head(plan.branch) != plan.head or now is None or now.head != plan.head:
-        return f"{plan.branch} is gone or was built again"
-    if not now.pr:
-        return _not_openable(plan)
-    view = _batch_view(now.pr)
-    if view["state"] != "OPEN":
-        return f"#{now.pr} is {view['state'].lower()}"
-    return f"#{now.pr}'s own CI has the job" if _own_mac(view) else ""
+    number = now.pr if now and now.head == plan.head else 0
+    if state == "asked" and number:     # opened while this `mac` asked
+        MacOrder.move(MacOrder.path(plan.branch), "open")
+        return ""
+    if state == "asked":
+        why = _not_openable(plan)
+    else:
+        # `open` saves the number after GitHub gave it, so it may be missing.
+        number = number or next(
+            (n for n, name, _, sha in _open_batches() if (name, sha) == (plan.branch, plan.head)), 0)
+        view = _batch_view(number) if number else None
+        why = ("" if view is None else f"#{number} is {view['state'].lower()}" if view["state"] != "OPEN" else
+               f"#{number}'s own CI has the job" if _own_mac(view) else "")
+    return why if why and MacOrder.move(MacOrder.path(plan.branch, state), "stopped") else ""
 
 
-def _wait_for_mac(plan: Plan, order: MacOrder) -> int:
+def _wait_for_mac(plan: Plan, order: MacOrder, asks: int = 1) -> int:
     """Until the macOS job has a result: ask again whenever GitHub gave no
     Mac, and stop when the batch is over. A new attempt of the same run is a
-    new request; a run found already over gets one first."""
+    new request; a run found already over (`asks` 0) gets one first."""
     name, url, started = _early_reader().MAC_JOB, f"run {order.run}", _clock()
-    asks = attempt = asked_after = failures = 0
+    attempt = asked_after = failures = 0
+    why = ""
     since, asked_at, running, withdrawn = started, started, False, False
 
     def minutes() -> str:
@@ -3904,7 +3966,8 @@ def _wait_for_mac(plan: Plan, order: MacOrder) -> int:
 
     while True:
         try:
-            if why := _mac_unwanted(plan, order):
+            why = why or _mac_unwanted(plan, order)
+            if why:
                 stopped = _stop_mac_run(order)
                 if not stopped and asked_after and asked_after == attempt \
                         and _clock() - asked_at < MAC_LISTED_SECONDS:
@@ -3916,9 +3979,8 @@ def _wait_for_mac(plan: Plan, order: MacOrder) -> int:
             url, now, over = run.get("html_url") or url, int(run["run_attempt"]), run.get("status") == "completed"
             conclusion, runner = (job or {}).get("conclusion"), (job or {}).get("runner_name")
             if now != attempt:
-                if attempt or not over:
-                    asks += 1
                 if attempt:
+                    asks += 1
                     print(f"asked for a Mac again (request {asks} of at most {MAC_ASKS})", flush=True)
                 attempt, since, running, withdrawn = now, _clock(), False, False
             if over and asks:
@@ -3981,7 +4043,10 @@ def mac(args: argparse.Namespace) -> int:
         print(f"this batch needs no Mac: its CI skips {name}, as for every change of only Rust or documentation")
         return 0
     if plan.pr:
-        if _own_mac(_batch_view(plan.pr)):
+        view = _batch_view(plan.pr)
+        if view["state"] != "OPEN":
+            raise Refusal(f"#{plan.pr} is {view['state'].lower()}, so nobody needs its Mac")
+        if _own_mac(view):
             print(f"#{plan.pr}'s own CI has {name}, so nothing is asked for; if GitHub gave it no Mac, rerun the "
                   "failed jobs of that run once its other jobs are over")
             return 0
@@ -3996,22 +4061,35 @@ def mac(args: argparse.Namespace) -> int:
         raise Refusal(f"a manual CI run on {head[:12]} has no result yet, and it is not known to be one of {name} "
                       f"alone ({early.why}). `mac` leaves it be: let it end, or cancel it, then rerun `mac`")
     # Saved before the request, so that whoever ends the batch meanwhile can
-    # say so by removing it.
+    # say so by taking it.
+    opened = MacOrder.load(MacOrder.path(branch, "open"))
+    state = "open" if plan.pr or opened and opened.head == head else "asked"
+    MacOrder.forget(branch)
     order = MacOrder(branch, head, early.run if ours else 0)
-    order.save()
+    order.save(state)
     if not ours:
-        placed, order = order, MacOrder(branch, head, _ask_for_mac(plan))
-        if MacOrder.load(MacOrder.path(branch)) != placed:
-            _stop_mac_run(order)
+        try:
+            order = MacOrder(branch, head, _ask_for_mac(plan))
+        except Refusal as exc:
+            MacOrder.path(branch, state).unlink(missing_ok=True)
+            raise Refusal(f"{exc}\nIf GitHub took the request all the same, `python ops/integrate.py mac` "
+                          "finds its run") from None
+        order.save(state)
+        if MacOrder.path(branch, "stopped").exists():
+            MacOrder.path(branch, state).unlink(missing_ok=True)
+            try:
+                _stop_mac_run(order)
+            except Refusal as exc:
+                raise Refusal(f"{exc}\nThe batch ended while its Mac was asked for; stop it with "
+                              f"`gh run cancel {order.run}`") from None
             print(f"stopped {name} (run {order.run}): the batch ended while it was asked for")
             return 4
-        order.save()
     if not ours:
         print(f"pushed {branch} at {head[:12]} and asked for a Mac (request 1 of at most {MAC_ASKS}): "
               f"run {order.run}. Go on with `suite` and `harness`; a red result of either stops it", flush=True)
     else:
         print(f"taking up the early {name}: {early.why}", flush=True)
-    return _wait_for_mac(plan, order)
+    return _wait_for_mac(plan, order, 1 if not ours or early.state == "waiting" else 0)
 
 
 def open_(args: argparse.Namespace) -> int:
@@ -4056,8 +4134,8 @@ def open_(args: argparse.Namespace) -> int:
     source = _check_stack_reuse(plan)
     suite = _suite_line(args, head, source)
     harness = _gate_result_line(args.harness, head, source)
-    order = MacOrder.load(MacOrder.path(branch))
-    text = body(plan, suite, harness, order.run if order and order.head == head else 0)
+    order = MacOrder.of(plan)
+    text = body(plan, suite, harness, order.run if order else 0)
     url = None
     if own:
         number, url, sha = own[0]
@@ -4077,6 +4155,7 @@ def open_(args: argparse.Namespace) -> int:
         except Refusal as exc:
             raise Refusal(f"{exc}\nNothing was pushed or commented on; fix the push "
                           "and rerun `open`.") from None
+        _hand_over_mac(plan)
         try:
             url = gh("pr", "create", "--base", BASE, "--head", plan.branch,
                      "--title", plan.title, "--body-file", "-", input=text).strip()
@@ -4091,6 +4170,7 @@ def open_(args: argparse.Namespace) -> int:
     # `merge` reads the plan to know which pull request is the batch.
     plan.pr = int(url.rstrip("/").rsplit("/", 1)[-1])
     plan.save()
+    MacOrder.move(MacOrder.path(branch), "open")    # one that `mac` asked for meanwhile
     try:
         _report_drops(plan, url, False, persist=True)
     except Refusal as exc:
@@ -4468,7 +4548,7 @@ def merge(args: argparse.Namespace) -> int:
     if unconfirmed:
         return 1
     Plan.path(plan.branch).unlink(missing_ok=True)
-    MacOrder.path(plan.branch).unlink(missing_ok=True)
+    MacOrder.forget(plan.branch)
     print("Next:\n"
           f"  1. Watch CI on master at {commit[:12] or 'the merge commit'}: `gh run list "
           f"--branch {BASE} --commit {commit or '<merge commit>'}`. A red run gets a "
