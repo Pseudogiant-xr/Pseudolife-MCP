@@ -9,6 +9,10 @@
 //! (the test PostgreSQL and the offline embedding fixture, since a send
 //! waits for the full service).
 //!
+//! `mail` borrows the fixture for ordinary mail between sessions. What this
+//! page says of scenarios, sources and routes is about the other three; it
+//! has a page of its own.
+//!
 //! Expected values come from the documented contract, not from the code:
 //! CHANGELOG.md "Lease queues recover missed turns", "Conductor mail reaches
 //! parked sessions", "a retried passkey-signed request no longer flags the
@@ -30,6 +34,7 @@
 //! [`Fixture::new`] clears what an earlier test could leave in the way.
 
 mod leases;
+mod mail;
 mod signed_actions;
 mod wakes;
 
@@ -68,10 +73,21 @@ fn object(v: Value) -> Map<String, Value> {
     }
 }
 
-/// A session's board address: its agent id and the headers it calls with.
+/// A session's board address: its agent id, whose bearer it calls with and
+/// the headers it sends.
 struct Session {
     id: String,
+    principal: &'static str,
     headers: HashMap<String, String>,
+}
+
+/// The bearer of `principal`.
+fn bearer(principal: &str) -> String {
+    if principal == CALLER {
+        TOKEN.to_string()
+    } else {
+        format!("{principal}-token")
+    }
 }
 
 /// A receipt's or an offer's decision and reason.
@@ -174,6 +190,9 @@ impl Fixture {
         config.coordination.maintainer_rp_id = RP_ID.into();
         config.coordination.maintainer_origin = ORIGIN.into();
         configure(&mut config.coordination);
+        // The other principals a test admits get a bearer of their own.
+        let mut others = config.coordination.allowed_principals.clone();
+        others.retain(|principal| principal != CALLER);
         let service = Arc::new(Service::new(
             config,
             DaemonEnv::from_env(&|_| None).unwrap(),
@@ -191,7 +210,7 @@ impl Fixture {
         service.install(&board);
         service.ensure_init().await.unwrap();
         let tokens = EnvTokens {
-            map: vec![],
+            map: others.into_iter().map(|p| (bearer(&p), p)).collect(),
             single: Some(TOKEN.into()),
         };
         let f = Self {
@@ -228,6 +247,16 @@ impl Fixture {
     // ── a session's own calls ──────────────────────────────────────────────
 
     async fn session(&self, label: &str, project: &str, capabilities: Value) -> Session {
+        self.session_of(CALLER, label, project, capabilities).await
+    }
+
+    async fn session_of(
+        &self,
+        principal: &'static str,
+        label: &str,
+        project: &str,
+        capabilities: Value,
+    ) -> Session {
         let row = self
             .app
             .board
@@ -235,7 +264,7 @@ impl Fixture {
                 "register",
                 object(json!({"label": label, "project": project, "capabilities": capabilities})),
                 &HashMap::new(),
-                CALLER,
+                principal,
             )
             .await
             .unwrap_or_else(|e| panic!("register {label}: {e:?}"));
@@ -247,13 +276,17 @@ impl Fixture {
                 row["credential"].as_str().unwrap().to_string(),
             ),
         ]);
-        Session { id, headers }
+        Session {
+            id,
+            principal,
+            headers,
+        }
     }
 
     async fn call(&self, s: &Session, action: &str, params: Value) -> Value {
         self.app
             .board
-            .dispatch(action, object(params), &s.headers, CALLER)
+            .dispatch(action, object(params), &s.headers, s.principal)
             .await
             .unwrap_or_else(|e| panic!("{action}: {e:?}"))
     }
@@ -359,14 +392,25 @@ impl Fixture {
         .await;
     }
 
-    // ── the maintainer's calls ─────────────────────────────────────────────
-
-    async fn http(&self, method: &str, route: &str, body: Option<&Value>) -> (u16, Value) {
-        let request = Request::builder()
+    /// One HTTP request with `principal`'s bearer and `headers`: the status
+    /// and the answer.
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        principal: &str,
+        headers: &HashMap<String, String>,
+        body: Option<&Value>,
+    ) -> (u16, Value) {
+        let mut request = Request::builder()
             .method(method)
-            .uri(format!("/api/maintainer{route}"))
-            .header("authorization", format!("Bearer {TOKEN}"))
-            .header("content-type", "application/json")
+            .uri(path)
+            .header("authorization", format!("Bearer {}", bearer(principal)))
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request
             .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
             .unwrap();
         // A task of its own, as the server runs each request: the maintainer
@@ -380,6 +424,14 @@ impl Fixture {
             .await
             .unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    // ── the maintainer's calls ─────────────────────────────────────────────
+
+    async fn http(&self, method: &str, route: &str, body: Option<&Value>) -> (u16, Value) {
+        let path = format!("/api/maintainer{route}");
+        self.request(method, &path, CALLER, &HashMap::new(), body)
+            .await
     }
 
     async fn accepted(&self, route: &str, body: &Value) -> Value {

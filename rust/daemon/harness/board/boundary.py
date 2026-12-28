@@ -133,6 +133,10 @@ SELECTIONS: dict[str, Selection] = {
     "signed-actions": Selection(
         "board::recovery_db_tests::signed_actions::", False, True,
         "the maintainer's passkey-signed actions: once, as signed, and refused otherwise (#2547)"),
+    "mail": Selection(
+        "board::recovery_db_tests::mail::", False, True,
+        "mail between sessions: whom it reaches, refusals, paging, delivery attempts, "
+        "acknowledgement and history (#2547)"),
 }
 
 # What the Linux cli-store parity shard runs (rust.yml "Board database
@@ -140,7 +144,7 @@ SELECTIONS: dict[str, Selection] = {
 # run that shard, and on the self-hosted Linux runner in nightlies that reuse
 # the parity steps. A new selection joins CI by its name here.
 CI: tuple[str, ...] = (
-    "conductor-authority",
+    "conductor-authority", "mail",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
     "succession-maintainer", "earlier-mail-init", "lease-recovery", "wake-order", "signed-actions",
