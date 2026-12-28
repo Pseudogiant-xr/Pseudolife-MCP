@@ -104,6 +104,7 @@ live test_installer_retired_daemon.py
 live test_installer_sandbox.py
 live test_installer_test_login_native.py
 live test_installer_unattended_native.py
+live test_integrate_mac.py
 live test_integrate_script.py
 live test_integrate_snapshot_admission.py
 live test_ladder_pair_compare.py

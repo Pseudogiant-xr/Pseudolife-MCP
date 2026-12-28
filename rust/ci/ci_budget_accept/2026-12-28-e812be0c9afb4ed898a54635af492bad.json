@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "frontend",
+  "before": "bd4d8278fea3653d",
+  "fingerprint": "90a98c15b975747f",
+  "reason": "Condition only: skipped in a manual run that asks for the macOS job alone. Every other run is unchanged."
+}

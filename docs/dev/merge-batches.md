@@ -123,7 +123,9 @@ Each change waits for hosted CI once, on its batch:
   `ops/ci_batch_passed.py`, which lists the jobs that passed on the batch
   pull request's latest run of the same workflow on that head. Only a job
   whose own conclusion there was `success` is skipped; a skipped, failed or
-  cancelled one runs. A Rust-only batch skipped the Python suite lanes, and
+  cancelled one runs. The macOS job also counts as passed when the batch
+  skipped it for an early run that passed on the same commit ([Asking for
+  the Mac early](#asking-for-the-mac-early)). A Rust-only batch skipped the Python suite lanes, and
   since the Python freeze its master push skips them too (`ci.yml`'s scope
   classifies the push by its merge); the next nightly (on master's tip,
   which contains it) then runs them, because `ops/ci_push_passed.py
@@ -487,7 +489,7 @@ another still succeeds and gates the wrong set.
   arguments resumes on the batch's own pull request without repeating a
   comment, even if master has moved since. Before the batch pull request
   exists, it refuses if the branch gained commits or master moved since
-  `build`. It then pushes the branch, opens the batch pull request titled
+  `build`. It then pushes the branch (which `mac` may have done), opens the batch pull request titled
   `integrate: <date> batch N (#a, #b)`, whose body lists each member's
   merged head, review link and CI plus the suite and Rust harness results,
   and comments on each dropped member.
@@ -640,6 +642,42 @@ never force-pushes. If
 the push or `gh pr create` fails, nothing is commented on and rerunning
 `open` with the same arguments finishes the job.
 
+## Asking for the Mac early
+
+GitHub often has no Mac free: of the 38 batches of 14 to 28 December 2026
+that needed one, 16 got it at once, 7 waited 5 to 13 minutes, and 15 got none
+before GitHub gave up. So a batch asks for its Mac as soon as it is built,
+while the local checks still run:
+
+```bash
+python ops/integrate.py mac
+```
+
+1. **Run the publication check on the batch first**, because `mac` pushes the
+   branch, so the batch is public from then on and not only from `open`.
+2. Run `mac` in the background, then go on with `suite` and `harness`. It
+   starts `ci.yml` by hand on the built head with only the macOS job, and
+   waits for the result.
+3. While GitHub has no Mac, `mac` asks again every 6 minutes, 12 times in
+   all, and prints each request. A job that ran and failed is not started
+   again: read it as any red check of the batch.
+4. `mac` stops its own run, by its number, when `suite` or `harness` is red,
+   when the batch is built again, or when its pull request is closed.
+   `python ops/integrate.py mac --stop` stops it by hand; use it when you drop
+   the batch for another reason. Delete the pushed branch of a batch that is
+   not opened.
+
+A batch that needs no Mac (only Rust, only documentation, or both) asks for
+none and pushes nothing. `open` need not wait for `mac`. The batch's own CI
+starts no second Mac while the early one waits, runs or has passed; in every
+other case it starts the macOS job itself, and `mac` then stops its own.
+Without `mac`, everything runs as before.
+
+`merge` takes an early result only from the newest manual run of the
+repository's own `ci.yml` that was asked for the job, on exactly the head it
+merges and from the batch's branch, when the macOS job and each of its test
+steps ended in success. Anything else counts as no result.
+
 ## Validating it
 
 1. The full suite runs on the batch head between `build` and `open`,
@@ -653,7 +691,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      batch head is not on origin yet, so `ops/remote-suite.ps1` carries it
      inside the dispatch as a git bundle of what `origin/master` lacks. The
      box's clone fetches origin, then the bundle, into the ref its test copy
-     is checked out from. Nothing is pushed before `open`.
+     is checked out from. `suite` itself pushes nothing.
    - **This PC only when he says so.** Local WSL is a candidate only while
      `~/.pseudolife-mcp/locks/pc-available` says the PC is available
      (`docs/dev/dev-machines.md` "Sharing"). Then
@@ -915,6 +953,11 @@ hold:
   not reported yet, refuses with "wait"; any other conclusion, `STALE` and
   `TIMED_OUT` included, refuses naming the check. A rerun that superseded
   a failure counts;
+- a Mac passed the macOS job on that head, in the batch's own CI or in an
+  early run ([Asking for the Mac early](#asking-for-the-mac-early)), unless
+  the batch needs none (its CI ran `guards` in place of the Python lanes). A
+  job still waiting refuses with "wait"; a result that is missing, not a
+  success or not readable refuses and names `mac`;
 - master has not moved since `build`, or the head contains current master.
 
 It then runs `gh pr merge <N> --merge --admin --match-head-commit <head>`,

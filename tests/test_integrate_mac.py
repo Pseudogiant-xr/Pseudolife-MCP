@@ -1,0 +1,432 @@
+"""ops/integrate.py mac: a batch's hosted Mac, asked for before the batch opens.
+
+The macOS job runs as a manual ci.yml run on the built head while the local
+checks run, and is asked for again while GitHub has no Mac. `merge` then takes
+that run in place of the job the batch's own CI skipped, so what it accepts is
+the guard under test here: a Mac's pass on exactly the merged commit, or
+nothing. What one manual run counts as is tested in test_ci_batch_passed.py.
+GitHub's runs are modelled on a clock (`Macs`); git is real, as in
+test_integrate_script.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from tests.test_integrate_script import (DATE, _build, _fake_remote_suite, _git, _green, _merge_calls, _open, _run,
+                                         integrate)
+from tests.test_integrate_script import world  # noqa: F401 - a fixture
+
+BATCH = f"integrate/{DATE}-batch-1"
+MAC = "test-lite-macos"
+CI = ".github/workflows/ci.yml"
+STEPS = integrate._early_reader().EARLY_JOBS[CI][MAC]
+RUN = 700
+
+
+class Macs:
+    """GitHub's manual ci.yml runs of the macOS job, on the script's clock.
+
+    `fates` says what each request comes to: "never" (no Mac; GitHub gives up
+    after 900 s), a conclusion of a job that got its Mac at once, or
+    (seconds until the Mac, conclusion). The job then runs 1200 s."""
+
+    def __init__(self, world, *fates, names_the_run=True):
+        self.world, self.fates, self.names_the_run = world, list(fates), names_the_run
+        self.runs: list[dict] = []
+        self.asked: list[list[str]] = []     # what was started, stopped and started again
+        self.fail = 0                        # reads that fail, from now on
+        self.change = {}                     # fields the run is answered with instead
+
+    def _start(self, run):
+        fate = self.fates.pop(0) if self.fates else "never"
+        wait, end = fate if isinstance(fate, tuple) else (0, fate)
+        now = integrate._clock()
+        run["attempts"].append({"at": now, "mac": None if end == "never" else now + wait, "end": end,
+                                "stopped": None})
+
+    def _job(self, run, number):
+        attempt, now = run["attempts"][number - 1], integrate._clock()
+        mac = attempt["mac"]
+        over = mac + 1200 if mac is not None else attempt["at"] + 900
+        if attempt["stopped"] is not None and attempt["stopped"] < over:
+            over, end = attempt["stopped"], "cancelled"
+        else:
+            end = attempt["end"] if mac is not None else "cancelled"
+        job = {"name": MAC, "head_sha": run["sha"], "status": "queued", "conclusion": None, "runner_name": "",
+               "steps": []}
+        if mac is not None and mac <= min(now, over):
+            job.update(status="in_progress", runner_name="GitHub Actions 7")
+        if now >= over:
+            job.update(status="completed", conclusion=end)
+            if job["runner_name"]:
+                job["steps"] = [{"name": step, "status": "completed", "conclusion": end} for step in STEPS]
+        return job
+
+    def _view(self, run):
+        job = self._job(run, len(run["attempts"]))
+        return {"id": run["id"], "path": CI, "event": "workflow_dispatch", "head_sha": run["sha"],
+                "head_branch": run["branch"], "head_repository": {"full_name": "o/r"},
+                "run_attempt": len(run["attempts"]), "status": job["status"], "conclusion": job["conclusion"],
+                "created_at": f"2026-12-28T00:00:{run['id'] - RUN:02}Z",
+                "html_url": f"https://github.example/actions/runs/{run['id']}", **self.change}
+
+    def __call__(self, args):
+        text = " ".join(args)
+        if args[0] == "workflow":
+            branch = args[args.index("--ref") + 1]
+            assert args == ["workflow", "run", "ci.yml", "--ref", branch, "-f", f"lane={MAC}"]
+            run = {"id": RUN + len(self.runs), "branch": branch, "attempts": [],
+                   "sha": _git(self.world.origin, "rev-parse", f"refs/heads/{branch}")}
+            self._start(run)
+            self.runs.append(run)
+            self.asked.append(["start", run["sha"]])
+            return f"https://github.com/o/r/actions/runs/{run['id']}\n" if self.names_the_run else ""
+        if "--method" in args:
+            assert args[:3] == ["api", "--method", "POST"], args
+            number, verb = re.fullmatch(r"repos/\{owner\}/\{repo\}/actions/runs/(\d+)/([a-z-]+)", args[3]).groups()
+            run = self.runs[int(number) - RUN]
+            state = self._view(run)["status"]
+            self.asked.append([verb, number])
+            if verb == "cancel":
+                assert state != "completed", "GitHub refuses to cancel a run that is over"
+                run["attempts"][-1]["stopped"] = integrate._clock() + 5
+            else:
+                assert verb == "rerun-failed-jobs" and state == "completed", text
+                self._start(run)
+            return "{}"
+        if self.fail:
+            self.fail -= 1
+            raise integrate.Refusal("`gh api` failed (1): HTTP 502")
+        path = args[1]
+        if "/workflows/ci.yml/runs?" in path:
+            sha = re.search(r"head_sha=([0-9a-f]+)", path).group(1)
+            rows = [self._view(run) for run in self.runs if run["sha"] == sha]
+            return json.dumps({"total_count": len(rows), "workflow_runs": rows})
+        if match := re.search(r"/actions/runs/(\d+)/attempts/(\d+)/jobs", path):
+            run = self.runs[int(match.group(1)) - RUN]
+            jobs = [{"name": "scope", "head_sha": run["sha"], "status": "completed", "conclusion": "skipped"},
+                    self._job(run, int(match.group(2)))]
+            return json.dumps({"total_count": len(jobs), "jobs": jobs})
+        return json.dumps(self._view(self.runs[int(path.rsplit("/", 1)[1]) - RUN]))
+
+    def verbs(self) -> list[str]:
+        return [what for what, _ in self.asked]
+
+
+@pytest.fixture
+def batch(world, capsys):  # noqa: F811 - the imported fixture
+    """A built batch of one ordinary member, not opened."""
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    assert _build() == 0, capsys.readouterr()
+    capsys.readouterr()
+    world.head = _git(world.work, "rev-parse", "HEAD")
+    return world
+
+
+def macs(world, *fates, **options) -> Macs:  # noqa: F811
+    world.gh.actions = Macs(world, *fates, **options)
+    return world.gh.actions
+
+
+def order_file(world) -> Path:  # noqa: F811
+    return world.work / _git(world.work, "rev-parse", "--git-path", f"integrate-plans/{DATE}-batch-1.mac")
+
+
+def mac(*args) -> int:
+    return integrate.main(["mac", *args])
+
+
+def lanes(state, *, guards=None, run="1") -> list[dict]:
+    """The batch pull request's checks, with the macOS job in `state`."""
+    def at(check, number):
+        return {**check, "detailsUrl": f"https://github.com/o/r/actions/runs/{number}/job/5"}
+    checks = [check for check in _green() if check["name"] != MAC]
+    checks += [at(_run(MAC, state), "1")] if state else []
+    return checks + ([at(_run("guards", guards), run)] if guards else [])
+
+
+# ── Asking ──
+
+def test_mac_pushes_the_batch_and_starts_only_the_macos_job_on_it(batch, capsys):
+    github = macs(batch, "success")
+    assert batch.remote_branches() == []
+
+    assert mac() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _git(batch.origin, "rev-parse", BATCH) == batch.head
+    assert github.asked == [["start", batch.head]]
+    assert "asked for a Mac (request 1 of at most 12)" in out and f"passed on {batch.head[:12]}" in out
+    assert batch.gh.mutations() == []       # no pull request, no comment
+
+
+def test_mac_finds_the_run_of_a_gh_that_does_not_name_it(batch, capsys):
+    github = macs(batch, "success", names_the_run=False)
+    assert mac() == 0, capsys.readouterr()
+    assert github.verbs() == ["start"]
+
+
+def test_mac_asks_again_until_there_is_a_mac_and_says_so(batch, capsys):
+    github = macs(batch, "never", "never", (60, "success"))
+
+    assert mac() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    # One run throughout, by its own id: each request replaces the one before.
+    assert github.verbs() == ["start", "cancel", "rerun-failed-jobs", "cancel", "rerun-failed-jobs"]
+    assert {number for what, number in github.asked if what != "start"} == {str(RUN)}
+    assert "request 2 of at most 12" in out and "request 3 of at most 12" in out and "has a Mac after" in out
+
+
+def test_mac_gives_up_after_its_limit_and_names_the_next_step(batch, capsys, monkeypatch):
+    monkeypatch.setattr(integrate, "MAC_ASKS", 3)
+    github = macs(batch)
+
+    assert mac() == 3
+
+    assert "no Mac for 3 requests" in capsys.readouterr().err
+    assert github.verbs() == ["start", *["cancel", "rerun-failed-jobs"] * 2, "cancel"]
+
+
+def test_mac_does_not_replace_a_request_that_got_its_mac_late(batch, capsys):
+    # Near miss: the Mac came just before the request would be replaced.
+    github = macs(batch, (integrate.MAC_ASK_AGAIN_SECONDS - 5, "success"))
+    assert mac() == 0, capsys.readouterr()
+    assert github.verbs() == ["start"]
+
+
+def test_a_failed_macos_job_is_not_run_again_by_itself(batch, capsys):
+    github = macs(batch, "failure", "success")
+    assert mac() == 1
+    assert "ended failure" in capsys.readouterr().err and github.verbs() == ["start"]
+    # A person may ask for it once more, on the same run.
+    assert mac() == 0, capsys.readouterr()
+    assert github.verbs() == ["start", "rerun-failed-jobs"]
+
+
+def test_a_second_mac_takes_up_the_run_of_the_first(batch, capsys):
+    github = macs(batch, "success")
+    assert mac() == 0 and mac() == 0, capsys.readouterr()
+    assert "already" in capsys.readouterr().out and github.verbs() == ["start"]
+
+
+def test_mac_survives_a_short_failure_of_github_and_reports_a_long_one(batch, capsys):
+    github = macs(batch, "success")
+    real = github.__call__
+
+    def flaky(args):
+        if github.runs and not github.verbs().count("flaked"):
+            github.asked.append(["flaked", ""])
+            github.fail = integrate.MAC_READ_FAILURES - 1
+        return real(args)
+
+    batch.gh.actions = flaky
+    assert mac() == 0, capsys.readouterr()
+    github.fail = 10 ** 6
+    batch.gh.actions = github
+    assert mac() == 2
+    assert "HTTP 502" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("files", [{"docs/guide.md": "guide\n"}, {"rust/daemon/src/x.rs": "// x\n"},
+                                   {"docs/guide.md": "guide\n", "rust/daemon/src/x.rs": "// x\n"}],
+                         ids=["documents", "rust", "both"])
+def test_a_batch_that_needs_no_mac_asks_for_none_and_pushes_nothing(world, capsys, files):  # noqa: F811
+    world.gh.add(10, world.pr(10, files))
+    assert _build() == 0, capsys.readouterr()
+    github = macs(world, "success")
+    assert mac() == 0
+    assert "needs no Mac" in capsys.readouterr().out
+    assert github.asked == [] and world.remote_branches() == []
+
+
+def test_mac_refuses_a_batch_that_open_would_refuse(batch, capsys):
+    github = macs(batch, "success")
+    batch.gh.history.append({"number": 5, "state": "OPEN", "headRefName": "integrate/2026-10-18-batch-1",
+                             "isCrossRepository": False, "url": "https://github.example/pr/5", "headRefOid": "5" * 40})
+    assert mac() == 2 and "already open" in capsys.readouterr().err
+    batch.gh.history.clear()
+    _git(batch.seed, "switch", "-q", "-C", "master", "origin/master")
+    _git(batch.seed, "commit", "-q", "--allow-empty", "-m", "master moves")
+    _git(batch.seed, "push", "-q", "origin", "master")
+    assert mac() == 2 and "moved since" in capsys.readouterr().err
+    assert github.asked == [] and batch.remote_branches() == []
+
+
+# ── Stopping ──
+
+@pytest.fixture
+def asked(batch, capsys, monkeypatch):
+    """The batch with a request that has no Mac yet, as another terminal's
+    `mac` left it."""
+    github = macs(batch, "never")
+    with monkeypatch.context() as patch:
+        patch.setattr(integrate, "_wait_for_mac", lambda *a: 0)
+        assert mac() == 0, capsys.readouterr()
+    assert order_file(batch).is_file()
+    capsys.readouterr()
+    return github
+
+
+def test_a_red_suite_stops_the_mac(batch, asked, monkeypatch, tmp_path, capsys):
+    _fake_remote_suite(batch, monkeypatch, tmp_path, code=1)
+    assert integrate.main(["suite"]) == 1
+    assert asked.asked[1:] == [["cancel", str(RUN)]] and not order_file(batch).exists()
+    assert "stopped the early macOS job" in capsys.readouterr().out
+
+
+def test_a_green_suite_leaves_the_mac_alone(batch, asked, monkeypatch, tmp_path, capsys):
+    _fake_remote_suite(batch, monkeypatch, tmp_path)
+    assert integrate.main(["suite"]) == 0, capsys.readouterr()
+    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+
+
+def test_building_again_stops_the_mac_of_the_batch_before(batch, asked, capsys):
+    _git(batch.work, "switch", "-q", "--detach", "origin/master")
+    _git(batch.work, "branch", "-q", "-D", BATCH)
+    assert _build("--dry-run") == 0, capsys.readouterr()
+    assert asked.verbs() == ["start"]           # a dry run changes nothing
+    assert _build() == 0, capsys.readouterr()
+    assert asked.asked[1:] == [["cancel", str(RUN)]]
+
+
+def test_building_the_next_batch_leaves_the_mac_of_an_open_one(batch, asked, capsys):
+    assert _open(batch) == 0, capsys.readouterr()
+    _git(batch.work, "switch", "-q", "--detach", "origin/master")
+    assert _build() == 2 and "already open" in capsys.readouterr().err
+    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+
+
+def test_mac_stop_ends_the_waiting_one_too(batch, asked, capsys):
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    assert mac("--stop") == 0
+    assert asked.verbs() == ["start", "cancel"]
+    assert integrate._wait_for_mac(plan, order, False) == 4     # the other terminal
+    assert asked.verbs() == ["start", "cancel"]                 # and asks no more
+    capsys.readouterr()
+    assert mac("--stop") == 0 and "no early macOS job" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("end", ["branch-gone", "closed", "own-job"])
+def test_a_waiting_mac_stops_its_run_when_the_batch_is_over(batch, asked, capsys, end):
+    if end == "branch-gone":
+        plan = integrate.Plan.load(BATCH)
+        _git(batch.work, "switch", "-q", "--detach", "origin/master")
+        _git(batch.work, "branch", "-q", "-D", BATCH)
+    else:
+        assert _open(batch) == 0, capsys.readouterr()
+        plan = integrate.Plan.load(BATCH)
+        pull = batch.gh.pr(900)
+        pull["statusCheckRollup"] = lanes("SKIPPED")
+        if end == "closed":
+            pull["state"] = "CLOSED"
+        else:       # opened between two requests: scope started the job itself
+            pull["statusCheckRollup"] = [*lanes(None), _run(MAC, None, status="QUEUED")]
+    assert integrate._wait_for_mac(plan, integrate.MacOrder.load(order_file(batch)), False) == 4
+    assert asked.asked[1:] == [["cancel", str(RUN)]]
+
+
+def test_only_the_batchs_own_run_is_ever_cancelled(batch, asked, capsys):
+    # A number that leads to a run of another commit cancels nothing.
+    asked.change = {"head_sha": "0" * 40}
+    assert mac("--stop") == 0
+    assert asked.verbs() == ["start"] and "may still run" in capsys.readouterr().err
+
+
+# ── The guard of the merge ──
+
+def opened(world, capsys, checks):  # noqa: F811
+    assert _open(world) == 0, capsys.readouterr()
+    capsys.readouterr()
+    world.gh.pr(900)["statusCheckRollup"] = checks
+
+
+def test_open_names_the_early_run_and_merge_takes_its_pass(batch, capsys):
+    macs(batch, "success")
+    assert mac() == 0, capsys.readouterr()
+    opened(batch, capsys, lanes("SKIPPED"))
+    (body,) = [text for args, text in batch.gh.calls if args[:2] == ["pr", "create"]]
+    assert f"manual CI run {RUN}" in body
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    assert len(_merge_calls(batch)) == 1 and not order_file(batch).exists()
+
+
+@pytest.mark.parametrize("fate, words", [
+    ("never", "Wait for it"), ((60, "success"), "Wait for it"), ("failure", "ended failure"),
+    ("cancelled", "ended cancelled"), ("timed_out", "ended timed_out"), ("neutral", "ended neutral"),
+    ("skipped", "no manual run was asked"),
+], ids=str)
+def test_merge_refuses_without_a_macs_pass(batch, capsys, monkeypatch, fate, words):
+    macs(batch, fate)
+    with monkeypatch.context() as patch:
+        patch.setattr(integrate, "_wait_for_mac", lambda *a: 0)
+        assert mac() == 0, capsys.readouterr()
+    if not isinstance(fate, tuple) and fate != "never":
+        integrate._sleep(1300)
+    opened(batch, capsys, lanes("SKIPPED"))
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "no Mac has passed" in err and words in err and _merge_calls(batch) == []
+
+
+@pytest.mark.parametrize("change", [{"head_branch": "master"}, {"path": ".github/workflows/other.yml"},
+                                    {"head_repository": {"full_name": "someone/r"}}, {"event": "push"},
+                                    {"head_sha": "0" * 40}], ids=str)
+def test_merge_refuses_the_pass_of_a_run_that_is_not_the_batchs(batch, capsys, change):
+    github = macs(batch, "success")
+    assert mac() == 0, capsys.readouterr()
+    opened(batch, capsys, lanes("SKIPPED"))
+    github.change = change
+    assert integrate.main(["merge"]) == 2
+    assert "python ops/integrate.py mac" in capsys.readouterr().err and _merge_calls(batch) == []
+
+
+def test_merge_refuses_when_the_early_run_cannot_be_read(batch, capsys):
+    github = macs(batch, "success")
+    assert mac() == 0, capsys.readouterr()
+    opened(batch, capsys, lanes("SKIPPED"))
+    github.fail = 10 ** 6
+    assert integrate.main(["merge"]) == 2
+    assert "HTTP 502" in capsys.readouterr().err and _merge_calls(batch) == []
+
+
+@pytest.mark.parametrize("checks, merges", [
+    (lanes("SUCCESS"), True),
+    (lanes("SKIPPED", guards="SUCCESS"), True),         # only Rust or documents: no Mac needed
+    (lanes("SKIPPED", guards="SUCCESS", run="2"), False),       # guards of another run say nothing
+    (lanes("SKIPPED", guards="SKIPPED"), False),        # the Python lanes ran, the Mac did not
+    (lanes("SKIPPED"), False), (lanes("NEUTRAL", guards="SUCCESS"), False),
+    (lanes(None, guards="SUCCESS"), False), (lanes(None), False),
+], ids=["own-pass", "not-needed", "guards-of-another-run", "guards-skipped", "skipped", "neutral", "absent-guards",
+        "absent"])
+def test_merge_without_an_early_run_needs_the_batchs_own(batch, capsys, checks, merges):
+    opened(batch, capsys, checks)
+    assert integrate.main(["merge"]) == (0 if merges else 2), capsys.readouterr()
+    assert bool(_merge_calls(batch)) is merges
+    if not merges:
+        assert "no Mac has passed" in capsys.readouterr().err
+
+
+def test_a_lane_runs_skipped_checks_never_stand_for_the_batchs(batch, capsys):
+    # GitHub lists no manual run among a pull request's checks today. If it
+    # did, the lane run's skipped `test` would be the newest of its name and
+    # hide a red one.
+    def at(name, conclusion, number, started="2026-10-21T10:00:00Z"):
+        return {**_run(name, conclusion, started=started),
+                "detailsUrl": f"https://github.com/o/r/actions/runs/{number}/job/1"}
+    later = "2026-10-21T11:00:00Z"
+    lane = [at("scope", "SKIPPED", 2, later), at("test", "SKIPPED", 2, later), at(MAC, "SUCCESS", 2, later)]
+    own = [at(name, "SUCCESS", 1) for name in ("scope", MAC, "Parity / ubuntu-latest", "Parity / windows-latest")]
+    opened(batch, capsys, [*own, at("test", "FAILURE", 1), *lane])
+    assert integrate.main(["merge"]) == 2
+    assert "test (FAILURE)" in capsys.readouterr().err and _merge_calls(batch) == []
+    # Nor does its macOS job pass as the batch's own: `early_job` judges it.
+    batch.gh.pr(900)["statusCheckRollup"] = [*(c for c in own if c["name"] != MAC), at("test", "SUCCESS", 1), *lane]
+    assert integrate.main(["merge"]) == 2
+    assert "no Mac has passed" in capsys.readouterr().err

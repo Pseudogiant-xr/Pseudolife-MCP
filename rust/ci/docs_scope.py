@@ -193,6 +193,15 @@ def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
     return [path for path in paths if is_documentation_path(path)]
 
 
+def batch_skips_suite(paths: list[str], regular: bool) -> bool:
+    """Whether ci.yml's scope skips the Python suite lanes, the macOS job
+    among them, for a batch with this net diff: documentation alone, Rust
+    alone, or only the two. `ops/integrate.py mac` asks before it orders a
+    Mac; the workflow decides for itself (test_docs_scope.py compares them)."""
+    rust_only = any(path.startswith("rust/") for path in paths) and all(map(RUST_ONLY.match, paths))
+    return rust_only or pull_request_docs(paths, regular) or bool(rust_docs_paths(paths, regular))
+
+
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, timeout=45).decode("utf-8")
 

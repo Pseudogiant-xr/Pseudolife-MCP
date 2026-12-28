@@ -29,6 +29,14 @@ none, so the push runs everything as before:
   (rust/ci/docs_scope.py never takes a batch merge's push as docs-only), so
   only a batch whose ``guards`` ran those steps stands in for them.
 
+ci.yml's macOS job may have been asked for early, before the batch's pull
+request was opened (``python ops/integrate.py mac``; docs/dev/merge-batches.md
+"Asking for the Mac early"). The batch's own run then skips it, and
+``early_job`` reads the early run instead: a manual run of the same workflow
+file on the same commit. Three readers share it: this decision, ``--early-job``
+(scope asks whether a batch already has its Mac) and ``ops/integrate.py
+merge``, where it guards the merge.
+
 Any API error, unexpected response or failed check names no job and prints one
 line saying why. The workflows decide what a name means (a job, or a parity
 matrix pair through rust/ci/parity_scope.py) and which jobs may never be
@@ -48,6 +56,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 MASTER = "refs/heads/master"
@@ -55,6 +64,15 @@ BATCH_PREFIX = "integrate/"
 PER_PAGE = 100
 TIMEOUT_SECONDS = 30
 API_VERSION = "2022-11-28"
+CI_WORKFLOW = ".github/workflows/ci.yml"
+MAC_JOB = "test-lite-macos"
+# The jobs a manual run may stand in for, by workflow, each with the steps
+# that hold its tests (tests/test_ci_batch_passed.py keeps them equal to the
+# job's own).
+EARLY_JOBS: dict[str, dict[str, tuple[str, ...]]] = {
+    CI_WORKFLOW: {MAC_JOB: ("Exercise updater terminal resume and first-answer publication",
+                            "Hook, installer and embedded-provider tests")},
+}
 
 
 class ApiError(Exception):
@@ -178,6 +196,75 @@ def _ran_steps(job: dict, steps: tuple[str, ...]) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class EarlyJob:
+    """What became of a job asked for early on one commit. ``state`` is
+    ``none`` (nobody asked), ``waiting`` (no result yet), ``passed`` or
+    ``ended`` (any other end: failed, cancelled, never given a machine)."""
+    state: str
+    why: str
+    run: int = 0
+
+
+def early_job(get: Get, *, repo: str, workflow: str, branch: str, head_sha: str, job: str) -> EarlyJob:
+    """The newest manual run of ``workflow`` that was asked for ``job`` on
+    exactly ``head_sha``, from ``branch`` of ``repo`` itself, decides alone:
+    an older pass does not outlive a newer run without one.
+
+    ``passed`` needs the job listed once in the run's latest attempt, on that
+    commit, completed with conclusion ``success``, and each step that holds
+    its tests listed once with ``success``. Raises NotABatchPass or ApiError
+    when GitHub's answer cannot be read; the caller then has no result."""
+    steps = EARLY_JOBS[workflow][job]
+    query = urllib.parse.urlencode({"event": "workflow_dispatch", "head_sha": head_sha, "per_page": PER_PAGE})
+    listing = get(f"/repos/{repo}/actions/workflows/{PurePosixPath(workflow).name}/runs?{query}")
+    _require(isinstance(listing, dict) and isinstance(listing.get("workflow_runs"), list)
+             and isinstance(listing.get("total_count"), int), "the manual runs could not be read")
+    _require(listing["total_count"] <= len(listing["workflow_runs"]), "the listing of manual runs is not complete")
+    runs = [run for run in listing["workflow_runs"]
+            if isinstance(run, dict) and run.get("path") == workflow and run.get("event") == "workflow_dispatch"
+            and run.get("head_sha") == head_sha and run.get("head_branch") == branch
+            and isinstance(run.get("head_repository"), dict)
+            and run["head_repository"].get("full_name") == repo]
+    for run in sorted(runs, key=lambda run: (str(run.get("created_at", "")), int(run.get("id") or 0)), reverse=True):
+        _require(isinstance(run.get("id"), int) and isinstance(run.get("run_attempt"), int),
+                 "a manual run has no id or attempt")
+        where = f"run {run['id']} attempt {run['run_attempt']}"
+        listed = [row for row in _jobs(get, repo, run) if isinstance(row, dict) and row.get("name") == job]
+        if not listed and run.get("status") != "completed":
+            return EarlyJob("waiting", f"{where} lists no {job} yet", run["id"])
+        _require(len(listed) <= 1, f"{where} lists {len(listed)} jobs named {job}")
+        if not listed or listed[0].get("conclusion") == "skipped":
+            continue        # this run was not asked for the job
+        found = listed[0]
+        _require(found.get("head_sha") == head_sha, f"{where}'s {job} ran on another commit")
+        if found.get("status") != "completed":
+            return EarlyJob("waiting", f"{where} is {found.get('status')}", run["id"])
+        if found.get("conclusion") != "success":
+            return EarlyJob("ended", f"{where} ended {found.get('conclusion')}", run["id"])
+        if not _ran_steps(found, steps):
+            return EarlyJob("ended", f"{where} did not run and pass every test step", run["id"])
+        return EarlyJob("passed", f"{where} passed", run["id"])
+    return EarlyJob("none", f"no manual run was asked for {job} on {head_sha[:12]}")
+
+
+def _early_passes(get: Get, repo: str, workflow: str, branch: str, head_sha: str, jobs: list[dict]) -> list[str]:
+    """The jobs the batch's own run skipped and an early run passed. One that
+    cannot be read counts as not passed and leaves the others alone."""
+    passed = []
+    for name in EARLY_JOBS.get(workflow, {}):
+        if [job.get("conclusion") for job in jobs if job.get("name") == name] != ["skipped"]:
+            continue
+        try:
+            early = early_job(get, repo=repo, workflow=workflow, branch=branch, head_sha=head_sha, job=name)
+        except (NotABatchPass, ApiError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"batch: {name}'s early run could not be read ({type(error).__name__}: {error})")
+            continue
+        if early.state == "passed":
+            passed.append(name)
+    return passed
+
+
 def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str,
            required_steps: dict[str, tuple[str, ...]] | None = None) -> tuple[list[str], str]:
     """The job names that passed on the merged batch, sorted, and why.
@@ -197,16 +284,36 @@ def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str
     except (ApiError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         return [], f"the GitHub API check failed ({type(error).__name__}: {error})"
     counts = Counter(job.get("name") for job in jobs)
-    passed = sorted({job["name"] for job in jobs
-                     if isinstance(job.get("name"), str) and counts[job["name"]] == 1
-                     and job.get("status") == "completed" and job.get("conclusion") == "success"
-                     and job.get("head_sha") == head_sha
-                     and _ran_steps(job, required_steps.get(job["name"], ()))})
+    passed = {job["name"] for job in jobs
+              if isinstance(job.get("name"), str) and counts[job["name"]] == 1
+              and job.get("status") == "completed" and job.get("conclusion") == "success"
+              and job.get("head_sha") == head_sha
+              and _ran_steps(job, required_steps.get(job["name"], ()))}
+    passed = sorted(passed.union(_early_passes(get, repo, workflow, pull["head"]["ref"], head_sha, jobs)))
     where = (f"{pull['head']['ref']}, head {head_sha[:12]}, run {run['id']} attempt {run['run_attempt']}, "
              f"the tree of {sha[:12]}")
     if not passed:
         return [], f"no job passed on batch #{number} ({where})"
     return passed, f"#{number} passed on the same tree ({where})"
+
+
+def has_early_job(env: dict[str, str] | os._Environ[str], workflow: str, job: str) -> bool:
+    """Whether the batch of this pull request already asked for ``job`` on
+    its head and that run may still pass: scope then starts no second one.
+    Nothing is accepted here. Anything unread is no, so the job runs."""
+    try:
+        _require(env.get("GITHUB_EVENT_NAME") == "pull_request" and env.get("HEAD_REF", "").startswith(BATCH_PREFIX),
+                 "not a batch's pull request")
+        token = env.get("GITHUB_TOKEN", "")
+        _require(token, "no GITHUB_TOKEN")
+        early = early_job(github_get(token, env.get("GITHUB_API_URL") or "https://api.github.com"),
+                          repo=env.get("GITHUB_REPOSITORY", ""), workflow=workflow, branch=env["HEAD_REF"],
+                          head_sha=env["HEAD_SHA"], job=job)
+        print(f"early: {job}: {early.state} ({early.why})")
+        return early.state in ("waiting", "passed")
+    except Exception as error:  # noqa: BLE001 - any failure must run the job, never fail scope
+        print(f"early: running {job} here: {type(error).__name__}: {error}")
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -215,7 +322,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--github-output", required=True)
     parser.add_argument("--require-step", action="append", default=[], metavar="JOB=STEP",
                         help="count JOB as passed only if its step STEP succeeded too (repeatable)")
+    parser.add_argument("--early-job", metavar="JOB",
+                        help="only say whether this batch's JOB was asked for early (output early=true or false)")
     options = parser.parse_args(argv)
+    if options.early_job:
+        early = has_early_job(os.environ, options.workflow, options.early_job)
+        with open(options.github_output, "a", encoding="utf-8") as output:
+            output.write(f"early={str(early).lower()}\n")
+        return 0
     passed: list[str] = []
     try:
         required: dict[str, tuple[str, ...]] = {}

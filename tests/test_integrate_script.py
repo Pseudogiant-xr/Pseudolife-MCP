@@ -96,6 +96,9 @@ class FakeGh:
         self.compare_error: str | None = None
         self.compare_short = 0
         self.compare_error_heads: dict[str, str] = {}   # head sha -> the error its compare gives
+        # Manual CI runs of the macOS job (tests/test_integrate_mac.py): called
+        # with each API path under /actions/. Unset, GitHub lists none.
+        self.actions = lambda args: json.dumps({"total_count": 0, "workflow_runs": []})
 
     def add(self, number: int, sha: str, *, title: str | None = None,
             labeled_at: str | None = None, **extra) -> None:
@@ -116,7 +119,9 @@ class FakeGh:
                      "statusCheckRollup": [
                          {"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
                          for name in ("scope", "test", "Parity / ubuntu-latest",
-                                      "Parity / windows-latest")]}
+                                      "Parity / windows-latest")]
+                     + [{"name": "test-lite-macos", "workflowName": "CI", "status": "COMPLETED",
+                         "conclusion": "SUCCESS"}]}
 
     def pr(self, number: int) -> dict:
         return next(r for r in self.ready + self.history if r["number"] == number)
@@ -188,6 +193,10 @@ class FakeGh:
         if args[0] == "api" and (any("code-scanning" in a or "/git/commits/" in a for a in args)
                                  or args[-2:] == ["--jq", ".content"]):
             return self._code_scanning(args)
+        if args == ["api", "repos/{owner}/{repo}"]:
+            return json.dumps({"full_name": "o/r"})
+        if args[:2] == ["workflow", "run"] or args[0] == "api" and any("/actions/" in a for a in args):
+            return self.actions(args)
         if args[0] == "api" and "/compare/" in args[1]:
             return self._compare(args)
         if args[0] == "api" and re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/\d+", args[1]):
@@ -4873,7 +4882,8 @@ def _run(name: str, conclusion: str | None = "SUCCESS", *, status: str = "COMPLE
 
 
 def _green(*extra: dict) -> list[dict]:
-    return [_run("scope"), *(_run(name) for name in REQUIRED), *extra]
+    own = [] if "test-lite-macos" in {check.get("name") for check in extra} else [_run("test-lite-macos")]
+    return [_run("scope"), *(_run(name) for name in REQUIRED), *own, *extra]
 
 
 def _job(name: str, conclusion: str | None, number: int, *, run: int = 1, started: str = "2026-12-24T01:00:00Z",
@@ -6436,12 +6446,13 @@ def test_open_judges_the_compile_check_before_the_suite_result(world, monkeypatc
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
-def test_build_names_the_remote_suite_step_first(world, capsys):
+def test_build_names_the_next_steps_in_order(world, capsys):
     _three_with_a_collision(world)
     assert _build() == 0
     out = capsys.readouterr().out
-    suite = out.index("1. python ops/integrate.py suite")
-    assert suite < out.index("2. python ops/integrate.py harness") < out.index("3. python ops/integrate.py open --suite")
+    suite = out.index("2. python ops/integrate.py suite")
+    assert out.index("python ops/integrate.py mac") < suite
+    assert suite < out.index("3. python ops/integrate.py harness") < out.index("4. python ops/integrate.py open --suite")
     assert "shim-tests" not in out and "--harness <harness.json>\n" in out
     assert "carried as a bundle" in out and integrate.SUITE_LOCAL_NOTE in out
 
