@@ -787,6 +787,22 @@ try {
 # host that refuses the setting installs as it did before.
 try {
     $savedOutputEncoding = [Console]::OutputEncoding
+    if ($IsWindows) {
+        # .NET keeps the code page it read first, so one set since (chcp) does
+        # not show there: the console itself is asked.
+        try {
+            if (-not ("PseudolifeConsole.Native" -as [type])) {
+                Add-Type -Namespace PseudolifeConsole -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetConsoleOutputCP();
+'@
+            }
+            $codePage = [int][PseudolifeConsole.Native]::GetConsoleOutputCP()
+            if ($codePage -and $codePage -ne $savedOutputEncoding.CodePage) {
+                $savedOutputEncoding = [Text.Encoding]::GetEncoding($codePage)
+            }
+        } catch { }
+    }
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 } catch { }
 # >>> native client stage >>>

@@ -152,7 +152,7 @@ def _write_crate(repo: Path, manifest: str | None = None) -> None:
 
 
 def _run(client: str, tmp_path: Path, body: str, *, release: bool = True, host_only: bool = False,
-         extra_env: dict[str, str] | None = None, manifest: str | None = None,
+         extra_env: dict[str, str] | None = None, manifest: str | None = None, creationflags: int = 0,
          **release_kwargs) -> subprocess.CompletedProcess:
     """``body`` run after the installer's native-client block; ``client``
     ("stub" or "real") is the release ``_release`` packs. A host-only
@@ -208,7 +208,8 @@ def _run(client: str, tmp_path: Path, body: str, *, release: bool = True, host_o
     })
     env.update(extra_env or {})
     result = installer_sandbox.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(script_file)],
-                                   env=env, root=tmp_path, capture_output=True, text=True, timeout=180)
+                                   env=env, root=tmp_path, capture_output=True, text=True, timeout=180,
+                                   creationflags=creationflags)
     assert not forbidden.exists(), f"the installer ran Python tooling: {forbidden.read_text()}"
     return result
 
@@ -909,6 +910,9 @@ class _Bank(BaseHTTPRequestHandler):
         pass
 
 
+# A console of its own for a test that sets the code page: the developer's and
+# the other tests' stays as it is.
+NEW_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BANK_TOKEN = "fixture-bank-token-0123456789abcdef"
 BANK_CONTEXT = {"bank_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "principal": "fixture"}
 
@@ -919,7 +923,8 @@ def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_pag
     # Issue #2719: the client names its launcher in UTF-8 and the window reads
     # it in its own code page; U+0142 is in neither page. The window has its
     # code page back after a run that ends well, one that exits with a refusal
-    # and one that stops on an error.
+    # and one that stops on an error. As after a chcp, .NET has another page
+    # cached when the first run starts, so the page is set and read natively.
     from tests.client_credentials_fixture import write_token_file
     from tests.test_installer_existing_upgrade_native import _fixture_env
     from tests.user_path_guard import user_path_unchanged
@@ -951,9 +956,15 @@ def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_pag
     install = (f"& '{repo / 'ops' / 'install.ps1'}' -ClientOnly -Client antigravity -Yes -NoArt "
                "-ClientUpdateSchedule no")
     bank = f"-DaemonUrl http://127.0.0.1:{server.server_port}"
-    note = f"[IO.File]::AppendAllText('{seen}', \"$LASTEXITCODE $([Console]::OutputEncoding.CodePage)`n\")"
+    console = ("Add-Type -Namespace Fixture -Name Console -MemberDefinition '"
+               "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\")] public static extern uint GetConsoleOutputCP(); "
+               "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\")] public static extern bool SetConsoleOutputCP(uint page);'")
+    page = "[Fixture.Console]::GetConsoleOutputCP()" if WINDOWS else "[Console]::OutputEncoding.CodePage"
+    note = f"[IO.File]::AppendAllText('{seen}', \"$LASTEXITCODE $({page})`n\")"
     command = "; ".join([
-        f"[Console]::OutputEncoding = [Text.Encoding]::GetEncoding({code_page})",
+        *([console, "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(1252)",
+           f"$null = [Fixture.Console]::SetConsoleOutputCP({code_page})"] if WINDOWS else
+          [f"[Console]::OutputEncoding = [Text.Encoding]::GetEncoding({code_page})"]),
         f"{install} {bank} -TokenFile '{token}'", note,
         f"{install} {bank} -TokenFile '{token}'", note,
         # No daemon answers here: the run exits 1.
@@ -966,8 +977,7 @@ def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_pag
             result = installer_sandbox.run(
                 [PWSH, "-NoProfile", "-NonInteractive", "-Command", command], env=env, root=tmp_path,
                 capture_output=True, stdin=subprocess.DEVNULL, timeout=300,
-                # A window of its own: the test sets its code page.
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=NEW_CONSOLE)
     finally:
         server.shutdown()
         server.server_close()
@@ -990,7 +1000,7 @@ def test_a_bounded_answer_is_read_as_utf8_in_any_code_page(tmp_path):
         "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)",
         f"$answer = Invoke-NativeBounded '{sys.executable}' @('-c', \"{code}\")",
         f"[IO.File]::WriteAllText('{said}', \"$($answer.Out)|$($answer.Err)\")",
-    ]), release=False)
+    ]), release=False, creationflags=NEW_CONSOLE)
     assert result.returncode == 0, result.stdout + result.stderr
     assert said.read_text(encoding="utf-8") == "Jos\u00e9 Pawe\u0142|Jos\u00e9 Pawe\u0142"
 
