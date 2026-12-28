@@ -35,18 +35,17 @@ DB="pseudolife_memory"
 DB_USER="pseudolife"
 APPLY=0
 NO_START=0
-same="" # the options a way back needs again
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --backup-file)      BACKUP_FILE="$2"; shift 2 ;;
         --state-archive)    STATE_ARCHIVE="$2"; shift 2 ;;
-        --container)        CONTAINER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
-        --daemon-container) DAEMON_CONTAINER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
-        --db)               DB="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
-        --user)             DB_USER="$2"; same="$same $1 $(printf %q "$2")"; shift 2 ;;
+        --container)        CONTAINER="$2"; shift 2 ;;
+        --daemon-container) DAEMON_CONTAINER="$2"; shift 2 ;;
+        --db)               DB="$2"; shift 2 ;;
+        --user)             DB_USER="$2"; shift 2 ;;
         --apply)            APPLY=1; shift ;;
-        --no-start)         NO_START=1; same="$same $1"; shift ;;
+        --no-start)         NO_START=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -226,11 +225,8 @@ else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2
     echo "==> Safety-dumping the current bank first..."
-    # Named here: another backup may put its own dump beside this one.
-    stamp="$(date +%Y%m%d-%H%M%S)"
-    safety="$repo/data/backups/pseudolife_memory-$stamp.sql.gz"
     "$(dirname "$0")/backup.sh" --container "$CONTAINER" --db "$DB" --user "$DB_USER" \
-        --daemon-container "$DAEMON_CONTAINER" --stamp "$stamp" --no-rotate
+        --daemon-container "$DAEMON_CONTAINER" --no-rotate
 
     echo "==> Stopping the daemon..."
     docker stop "$DAEMON_CONTAINER" >/dev/null
@@ -261,8 +257,7 @@ else
         echo "WARNING: could not revoke CONNECT on $DB from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again." >&2
     fi
     if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB"; then
-        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. The command below brings back the bank as it was when this restore started. If an earlier restore had failed before that, run the command which that one printed instead: this one would bring back what it left." >&2
-        echo "bash $(printf %q "$repo/ops/restore.sh") --apply --backup-file $(printf %q "$safety")$same" >&2
+        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with --apply --backup-file <the safety dump>, and with the same container, database and user options. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." >&2
         exit 1
     fi
 

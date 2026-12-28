@@ -12,9 +12,6 @@
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
 #   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
-#   ops/backup.sh --stamp <yyyymmdd-hhmmss>
-#                                  # the time in this run's file names, for a
-#                                  # caller that needs to know them (restore.sh)
 #
 # Runs pg_dump INSIDE the container (no local postgres client needed).
 # Each dump gets a pseudolife_manifest-<stamp>.json of its per-table row
@@ -44,7 +41,6 @@ MIRROR_KEEP="${PSEUDOLIFE_BACKUP_MIRROR_KEEP:-0}"
 MAX_ROW_DROP_PERCENT=25
 ACCEPT_ROW_DROP=0
 NO_ROTATE=0
-stamp="$(date +%Y%m%d-%H%M%S)"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -59,11 +55,9 @@ while [ $# -gt 0 ]; do
         --max-row-drop-percent) MAX_ROW_DROP_PERCENT="$2"; shift 2 ;;
         --accept-row-drop) ACCEPT_ROW_DROP=1; shift ;;
         --no-rotate)   NO_ROTATE=1; shift ;;
-        --stamp)       stamp="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-[[ $stamp =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "--stamp must be yyyymmdd-hhmmss" >&2; exit 2; }
 case "$MIRROR_KEEP" in
     ''|*[!0-9]*) echo "--mirror-keep must be a non-negative integer" >&2; exit 2 ;;
 esac
@@ -83,6 +77,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 [ -n "$OUT_DIR" ] || OUT_DIR="$repo/data/backups"
 mkdir -p "$OUT_DIR"
 
+stamp="$(date +%Y%m%d-%H%M%S)"
 out="$OUT_DIR/pseudolife_memory-$stamp.sql.gz"
 # This run's own files, which no rotation below may remove: a tagged mirror
 # dump sorts above their stamp.

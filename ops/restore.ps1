@@ -41,13 +41,6 @@ if ($NoStart -and -not $Apply) {
     throw "-NoStart applies to a real restore (-Apply); a rehearsal never starts or stops the daemon"
 }
 $repo = Split-Path -Parent $PSScriptRoot
-function Get-Quoted([string]$text) { # as one argument of a PowerShell command
-    "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($text) + "'"
-}
-# The options a way back needs again.
-$same = -join ("Container", "DaemonContainer", "Db", "User" | Where-Object { $PSBoundParameters.ContainsKey($_) } |
-    ForEach-Object { " -$_ $(Get-Quoted $PSBoundParameters[$_])" })
-if ($NoStart) { $same += " -NoStart" }
 
 # 1. Resolve + validate the backup artifact. With no file named, take the
 # newest dump the row-count gate did not hold: ops\backup.ps1 marks a dump
@@ -250,11 +243,8 @@ try {
         # ── REAL RESTORE ─────────────────────────────────────────────────
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
         Write-Host "==> Safety-dumping the current bank first..."
-        # Named here: another backup may put its own dump beside this one.
-        $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-        $safety = Join-Path $repo "data" "backups" "pseudolife_memory-$stamp.sql.gz"
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
-            -DaemonContainer $DaemonContainer -Stamp $stamp -NoRotate
+            -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
         docker stop $DaemonContainer | Out-Null
@@ -287,12 +277,7 @@ try {
             Write-Warning "could not revoke CONNECT on $Db from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again."
         }
         Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
-        if ($LASTEXITCODE -ne 0) {
-            # Not in the error: PowerShell wraps that, which breaks a copied command.
-            Write-Host "The command below brings back the bank as it was when this restore started. If an earlier restore had failed before that, run the command which that one printed instead: this one would bring back what it left."
-            Write-Host "& $(Get-Quoted $PSCommandPath) -Apply -BackupFile $(Get-Quoted $safety)$same"
-            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. The command that brings the bank back is above."
-        }
+        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with -Apply -BackupFile <the safety dump>, and with the same container, database and user options. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." }
 
         if ($StateArchive) {
             # Replace /data (the state volume) while the daemon is stopped.

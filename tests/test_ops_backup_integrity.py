@@ -135,11 +135,7 @@ INTEGRITY_SCENARIOS: dict[str, tuple[str, bool]] = {
     "quoted_marker": (QUOTED_MARKER_DUMP, False),
     "damaged_byte": (COMPLETE_DUMP, False),
     "complete": (COMPLETE_DUMP, False),
-    "stamped": (COMPLETE_DUMP, False),
-    "stamped_wrongly": (COMPLETE_DUMP, False),
 }
-# The time a caller names for the files of a run.
-STAMPS = {"stamped": "20260102-030405", "stamped_wrongly": "20260102-0304;5"}
 
 OLD_MIRROR_FILES = [
     "pseudolife_memory-20260701-000000.sql.gz",
@@ -753,8 +749,6 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=fail_dump,
                            daemon_data=out_dir.parent / "daemon_data")
         invoke = f'& "{BACKUP_PS1}" -OutDir "{out_dir.as_posix()}"'
-        if name in STAMPS:
-            invoke += f" -Stamp '{STAMPS[name]}'"
         scenarios.append(Scenario(name, setup, invoke))
     for name, (mirror_keep, env_keep) in MIRROR_SCENARIOS.items():
         artifact, out_dir, mirror = _stage(root, name, _dump_with(BASE),
@@ -820,8 +814,6 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
         setup = _sh_setup(artifact, env_keep=None, fail_dump=fail_dump,
                           daemon_data=out_dir.parent / "daemon_data")
         invoke = f'bash "{BACKUP_SH.as_posix()}" --out-dir "{out_dir.as_posix()}"'
-        if name in STAMPS:
-            invoke += f" --stamp '{STAMPS[name]}'"
         scenarios.append(Scenario(name, setup, invoke))
     for name, (mirror_keep, env_keep) in MIRROR_SCENARIOS.items():
         artifact, out_dir, mirror = _stage(root, name, _dump_with(BASE),
@@ -987,17 +979,6 @@ def test_complete_dump_still_succeeds(run_backup):
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
     assert len(list(out_dir.glob("pseudolife_memory-*.sql.gz"))) == 1, out
-
-
-def test_a_caller_can_name_the_time_in_the_file_names(run_backup):
-    """A restore names its safety dump, so its way back is that file and not
-    one that another backup writes meanwhile."""
-    res, out_dir = run_backup("stamped")
-    assert res.returncode == 0, res.detail()
-    assert {p.name for p in out_dir.glob("pseudolife_m*")} == {
-        f"pseudolife_memory-{STAMPS['stamped']}.sql.gz", _manifest_name(STAMPS["stamped"])}, res.detail()
-    res, out_dir = run_backup("stamped_wrongly")
-    assert res.returncode != 0 and not list(out_dir.glob("pseudolife_*")), res.detail()
 
 
 # ----------------------------------------------------------------------
