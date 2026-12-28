@@ -3351,7 +3351,7 @@ def build(args: argparse.Namespace) -> int:
         plan.rust_check_recipe = _rust_check_recipe()
     plan.save()
     if not parent:
-        # No batch is open, so one built before in any worktree is over.
+        # A batch built before in any worktree and not opened since is over.
         _stop_macs(_worktree_plan_dirs(), "a new batch was built")
     if plan.stacked_source and plan.stacked_source.compile_carried:
         plan.rust_check, plan.rust_check_where = "passed", source.rust_check_where
@@ -3793,19 +3793,33 @@ def _stop_mac_run(order: MacOrder) -> bool:
     return True
 
 
-def _stop_macs(directories: list[tuple[Path, Path]], why: str) -> int:
+def _stop_macs(directories: list[tuple[Path, Path]], why: str, *, by_hand: bool = False) -> int:
     """Stop every early macOS job asked for from these worktrees: how many
     had an order."""
     orders = [path for _, directory in directories for path in sorted(directory.glob("*.mac"))]
     for path in orders:
-        _stop_mac(path, why)
+        _stop_mac(path, why, by_hand=by_hand)
     return len(orders)
 
 
-def _stop_mac(path: Path, why: str) -> None:
+def _stop_mac(path: Path, why: str, *, by_hand: bool = False) -> None:
     """End the early macOS job of a batch that will not merge as built. Never
-    fails its caller: the job costs a Mac, not a wrong merge."""
+    fails its caller: the job costs a Mac, not a wrong merge. A batch open at
+    that head keeps it, because its own CI left the job out: only `mac --stop`
+    ends that one, or the waiting `mac` once the pull request is over."""
     order = MacOrder.load(path)
+    if order is not None and not by_hand:
+        try:
+            still_open = any((name, sha) == (order.branch, order.head) for _, name, _, sha in _open_batches())
+        except (Refusal, ValueError, TypeError, KeyError) as exc:
+            print(f"integrate: left the early macOS job of {order.branch} as it is, because whether the batch is "
+                  f"open could not be read ({exc}); if it is not, run `python ops/integrate.py mac --stop`",
+                  file=sys.stderr)
+            return
+        if still_open:
+            print(f"integrate: left the early macOS job of {order.branch} as it is, although {why}: the batch is "
+                  "open and needs it", flush=True)
+            return
     path.unlink(missing_ok=True)        # a waiting `mac` asks no more
     if order is None or not order.run:
         return
@@ -3951,7 +3965,7 @@ def mac(args: argparse.Namespace) -> int:
     """Ask for the built batch's Mac now, and stay until it has a result."""
     if args.stop:
         directory = Plan.path(f"{PREFIX}x").parent
-        if not _stop_macs([(Path.cwd(), directory)], "asked by hand"):
+        if not _stop_macs([(Path.cwd(), directory)], "asked by hand", by_hand=True):
             print("no early macOS job was asked for from this checkout")
         return 0
     branch, plan, head = _built_batch()

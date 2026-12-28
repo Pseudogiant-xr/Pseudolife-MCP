@@ -663,9 +663,11 @@ python ops/integrate.py mac
 3. While GitHub has no Mac, `mac` asks again every 6 minutes, 12 times in
    all, and prints each request. A job that ran and failed is not started
    again: read it as any red check of the batch.
-4. `mac` stops its own run, by its number, when `suite` or `harness` is red,
-   when a new batch is built in any worktree, when master moves or another
-   batch opens before this one does, or when its pull request is closed.
+4. `mac` stops its own run, by its number, when, before the batch is open,
+   `suite` or `harness` is red, a new batch is built in any worktree, master
+   moves or another batch opens. Once the batch is open the run goes on,
+   whatever is built on top of it, until the pull request is closed or its
+   own CI runs the job.
    `python ops/integrate.py mac --stop` stops it by hand; use it, in the
    checkout that asked, when you drop the batch for another reason. Delete
    the pushed branch of a batch that is not opened.

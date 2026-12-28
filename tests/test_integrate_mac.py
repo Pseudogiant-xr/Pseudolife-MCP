@@ -503,6 +503,51 @@ def test_building_the_next_batch_leaves_the_mac_of_an_open_one(batch, asked, cap
     assert asked.verbs() == ["start"] and order_file(batch).is_file()
 
 
+def test_a_batch_opened_during_the_next_build_keeps_its_mac(batch, asked, monkeypatch, capsys):
+    # `build` looks for an open batch at its start and merges for minutes.
+    other = batch.work.parent / "other"
+    _git(batch.work, "worktree", "add", "-q", "--detach", str(other), "origin/master")
+    merge = integrate._merge_batch
+
+    def opened_meanwhile(plan, members):
+        with monkeypatch.context() as patch:
+            patch.chdir(batch.work)
+            assert _open(batch) == 0, capsys.readouterr()
+        return merge(plan, members)
+
+    monkeypatch.setattr(integrate, "_merge_batch", opened_meanwhile)
+    monkeypatch.chdir(other)
+    _build()
+    assert "the batch is open and needs it" in capsys.readouterr().out
+    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+
+
+def test_a_red_suite_leaves_the_mac_of_an_open_batch(batch, asked, monkeypatch, tmp_path, capsys):
+    assert _open(batch) == 0, capsys.readouterr()
+    _fake_remote_suite(batch, monkeypatch, tmp_path, code=1)
+    assert integrate.main(["suite"]) == 1
+    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+    assert mac("--stop") == 0                   # by hand it still stops
+    assert asked.verbs() == ["start", "cancel"] and not order_file(batch).exists()
+
+
+def test_a_mac_is_left_when_github_does_not_say_whether_the_batch_is_open(batch, asked, monkeypatch, capsys):
+    def unread(**kwargs):
+        raise integrate.Refusal("`gh pr list` failed (1): HTTP 502")
+
+    monkeypatch.setattr(integrate, "_open_batches", unread)
+    integrate._stop_mac(order_file(batch), "the full suite did not pass")
+    assert "mac --stop" in capsys.readouterr().err
+    assert asked.verbs() == ["start"] and order_file(batch).is_file()
+
+
+def test_an_open_batch_at_another_head_does_not_keep_this_mac(batch, asked, capsys):
+    batch.gh.history.append({"number": 5, "state": "OPEN", "headRefName": BATCH, "isCrossRepository": False,
+                             "url": "https://github.example/pr/5", "headRefOid": "5" * 40})
+    integrate._stop_mac(order_file(batch), "a new batch was built")
+    assert asked.verbs() == ["start", "cancel"] and not order_file(batch).exists()
+
+
 def test_mac_stop_ends_the_waiting_one_too(batch, asked, capsys):
     plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
     assert mac("--stop") == 0
