@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
-use super::undo_slot::{Contender, Journaled, Slot, SlotUndo, Stamp, Window};
+use super::undo_slot::{Contender, Slot, SlotUndo, Stamp, Window};
 use crate::episodes::{self, Caller};
 use crate::fact_set::{PersistenceError, save_cortex};
 use crate::graph_review_tools::actions::{in_txn, reads};
@@ -141,6 +141,11 @@ async fn latest_committed(c: &Client) -> Result<Option<Run>, ToolError> {
     .map(run_of))
 }
 
+async fn is_undone(c: &Client, id: i64) -> Result<bool, ToolError> {
+    let sql = "SELECT 1 FROM dream_runs WHERE id = $1 AND status = 'rolled_back'";
+    Ok(c.query_opt(sql, &[&id]).await.map_err(internal)?.is_some())
+}
+
 async fn newer_than(c: &Client, id: i64) -> Result<Vec<Run>, ToolError> {
     Ok(
         c.query(&format!("{RUN_SQL} WHERE id > $1 ORDER BY id"), &[&id])
@@ -196,32 +201,6 @@ fn slot_of(r: &tokio_postgres::Row) -> Slot {
     }
 }
 
-/// What the journals of the run and of every newer one say of each slot.
-/// The newer ones are all undone by now, or the undo would be refused, but
-/// a value they confirmed or replaced still shows their citations and times.
-async fn journaled(c: &Client, id: i64) -> Result<HashMap<SlotKey, Journaled>, ToolError> {
-    let mut out: HashMap<SlotKey, Journaled> = HashMap::new();
-    for r in c
-        .query(
-            &format!(
-                "SELECT {ROW_SQL}, s.src_entry_id, \
-                 CASE WHEN s.run_id > $1 THEN r.rolled_back_at END \
-                 FROM dream_run_slots s JOIN dream_runs r ON r.id = s.run_id \
-                 WHERE s.run_id >= $1 AND s.kind <> 'event'"
-            ),
-            &[&id],
-        )
-        .await
-        .map_err(internal)?
-    {
-        let row = slot_of(&r);
-        out.entry(row.key())
-            .or_default()
-            .add(&row, r.get(13), r.get(14));
-    }
-    Ok(out)
-}
-
 /// Opens the run's progress before anything is undone: from here to the
 /// end of its undo, however many it takes, the retention prune leaves the
 /// run and its journal alone (`maintenance::prune_runs`). False when the run
@@ -272,7 +251,6 @@ struct Undo<'a> {
     writer: &'a str,
     run: i64,
     window: Window,
-    journaled: HashMap<SlotKey, Journaled>,
 }
 
 impl Undo<'_> {
@@ -325,11 +303,10 @@ impl Undo<'_> {
             freshness_class: crate::freshness::resolve_class(kind.as_deref(), &key.1).to_string(),
         };
         let state = |e| crate::fact_set::state_of(&states, &ws, e);
-        let journaled = self.journaled.get(key).cloned().unwrap_or_default();
         let outcomes: Vec<Outcome> = {
             let store = std::mem::take(&mut copy.store);
             let (state, vectors) = (&state, &vectors);
-            let mut undo = SlotUndo::new(store, &self.window, journaled, state, vectors, stamp);
+            let mut undo = SlotUndo::new(store, &self.window, state, vectors, stamp);
             let outcomes = rows.iter().map(|row| undo.reverse(row)).collect();
             copy.store = undo.store;
             outcomes
@@ -462,6 +439,13 @@ pub(crate) async fn rollback(
         let admitted = target.as_ref().map(Admitted::pin);
         (target, admitted)
     };
+    let latest = target.as_ref().map(|t| t.id);
+    if let Some(Some(named)) = run_id.filter(|r| *r != latest)
+        && reads(client, |c| async move { is_undone(c, named).await }).await?
+    {
+        return Ok(json!({"error": "already_undone", "run_id": named,
+                         "detail": format!("Run {named} is undone already; nothing is left to do.")}));
+    }
     let Some(target) = target else {
         return Ok(json!({"error": "no_committed_run"}));
     };
@@ -484,10 +468,7 @@ pub(crate) async fn rollback(
     }
     #[cfg(test)]
     gap::pause("rollback-admitted").await;
-    let ((rows, before), journaled) = reads(client, |c| async move {
-        Ok((journal(c, id).await?, journaled(c, id).await?))
-    })
-    .await?;
+    let (rows, before) = reads(client, |c| async move { journal(c, id).await }).await?;
     let undo = Undo {
         svc,
         ready,
@@ -498,7 +479,6 @@ pub(crate) async fn rollback(
             started_at: target.started_at,
             finished_at: target.finished_at,
         },
-        journaled,
     };
     // Newest first, and with a slot's newest row all of that slot's.
     let mut outcomes: BTreeMap<i32, Outcome> = BTreeMap::new();
@@ -658,9 +638,9 @@ fn unfinished(mut out: Map<String, Value>, id: i64, what: &str) -> Value {
         "next".into(),
         json!(format!(
             "{what}. Once the database accepts writes, run memory_dream(action=\"rollback\", \
-             run_id={id}): it does the rest and nothing twice. Always pass run_id. If it answers \
-             stale_run_id with a higher `latest`, a newer dream has finished meanwhile and has to \
-             be undone first; with a lower one, or no_committed_run, run {id} is undone already."
+             run_id={id}): it does the rest and nothing twice, and answers already_undone if this \
+             undo did finish. Always pass run_id. On stale_run_id a newer dream has finished \
+             meanwhile: this run can only be undone after that one."
         )),
     );
     Value::Object(out)

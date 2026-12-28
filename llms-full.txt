@@ -5880,12 +5880,14 @@ leave no row.
   the dream wrote is not there any more). If you have set the old value
   again yourself, your write stays as it is and gets the sources and tiers
   the value had before the dream. Where the bank cannot tell a later write of
-  the same value from a dream's confirm of it, the value stays too.
+  the same value from a dream's confirm of it, the value stays too. A value
+  put back is as old as it was before the dream, not new.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
   `outcome: "partial:..."` for what is still to do; the pass stays
   `committed`, is kept from the retention prune, and running the rollback
-  again with its `run_id` does the rest.
+  again with its `run_id` does the rest. If only the answer to its last step
+  was lost, that call says `already_undone`.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary

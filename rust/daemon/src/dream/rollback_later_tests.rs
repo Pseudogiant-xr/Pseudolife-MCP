@@ -1084,6 +1084,173 @@ async fn an_undo_does_not_bring_back_a_deleted_slot_a_newer_dream_filled() {
     assert_eq!(outcome(&older, "team"), "skipped:deleted_later");
 }
 
+/// An agent's parked value which a dream made current, a newer dream
+/// replaced and the agent then set again. Undoing both dreams leaves it. The
+/// near miss is the value nobody set again: it is parked as before.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_keeps_a_value_set_again_after_a_newer_dream_replaced_it() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for attribute in ["port", "host"] {
+        fact(&app, "Cache", attribute, "first", None).await;
+        let args = json!({"entity": "Cache", "attribute": attribute, "value": "second",
+                          "confidence": 0.3});
+        let out = tool(&app, "memory_fact_set", args).await;
+        assert_eq!(out["action"], "contested", "{out}");
+    }
+    for (value, sure) in [("second", 0.9), ("third", 0.95)] {
+        let claims = ["port", "host"].map(|a| said("Cache", a, value, sure, None));
+        pass_over(&svc, &ready, &[], &claims, &[]).await;
+        for attribute in ["port", "host"] {
+            let held = values(&ready, "Cache", attribute);
+            assert_eq!(held, [(value.to_string(), "current".to_string())]);
+        }
+    }
+    let args = json!({"entity": "Cache", "attribute": "port", "value": "second",
+                      "origin": "user", "confidence": 0.95});
+    let out = tool(&app, "memory_fact_set", args).await;
+    assert_eq!(out["action"], "superseded", "{out}");
+    let newer = rollback(&app, None).await;
+    for attribute in ["port", "host"] {
+        left(&ready, "Cache", attribute, &[("second", "current")], &newer).await;
+    }
+    let older = rollback(&app, None).await;
+    left(&ready, "Cache", "port", &[("second", "current")], &older).await;
+    assert_eq!(outcome(&older, "port"), "skipped:also_written_elsewhere");
+    left(
+        &ready,
+        "Cache",
+        "host",
+        &[("first", "current"), ("second", "contested")],
+        &older,
+    )
+    .await;
+}
+
+/// With traces off a note promoted onto the dream's value leaves only its
+/// name there, or `note` when it has none. A newer dream then replaced the
+/// value and was undone, and compaction took what that dream had displaced:
+/// the older dream's undo still leaves the value. The near miss is the value
+/// no note said.
+async fn an_undo_keeps_what_a_note_said(source: &str) {
+    let (svc, ready) = fixture_service_with(|c| {
+        c.memory.cortex_auto_promote = true;
+        c.memory.traces_enabled = false;
+    })
+    .await;
+    let app = app(&svc);
+    let dream = |value: &'static str, desk: &'static str| {
+        let claims = [
+            said("Jacque", "type", value, 0.9, None),
+            said("Dana", "desk", desk, 0.9, None),
+        ];
+        let (svc, ready) = (&svc, &ready);
+        async move { pass_over(svc, ready, &[], &claims, &[]).await }
+    };
+    dream("cat", "12").await;
+    note(&svc, &ready, "I have a Ragdoll cat named Jacque", source).await;
+    dream("dog", "13").await;
+    left(
+        &ready,
+        "Jacque",
+        "type",
+        &[("dog", "current")],
+        &json!(source),
+    )
+    .await;
+    let newer = rollback(&app, None).await;
+    left(&ready, "Jacque", "type", &[("cat", "current")], &newer).await;
+    {
+        let _ws = ready.write.lock().await;
+        let replayable = crate::dream::rollback::replayable_windows(&ready)
+            .await
+            .unwrap();
+        let later = now() + 31.0 * 86400.0;
+        let purged = ready
+            .cortex
+            .write(|s| s.compact(0, 30.0, later, &replayable));
+        assert!(purged >= 2, "nothing was compacted: {purged}");
+        crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    }
+    let older = rollback(&app, None).await;
+    left(&ready, "Jacque", "type", &[("cat", "current")], &older).await;
+    assert_eq!(outcome(&older, "type"), "skipped:also_written_elsewhere");
+    left(&ready, "Dana", "desk", &[], &older).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_keeps_a_value_a_note_said_whose_history_is_compacted() {
+    an_undo_keeps_what_a_note_said("agent").await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_keeps_a_value_a_nameless_note_said() {
+    an_undo_keeps_what_a_note_said("").await;
+}
+
+/// An undo failed at a slot; a newer dream then confirmed that slot's value
+/// and was undone, and the retention prune took that dream's journal. The
+/// next undo still knows the value as the dream's.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_unfinished_undo_does_not_need_a_pruned_dreams_journal() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let run_id = three_slots(&svc, &ready, &app).await;
+    fail_slot(&ready, "office").await;
+    let failed = undo(&svc, &ready).await.unwrap();
+    assert_eq!(failed["finished"], false, "{failed}");
+    mend_slot(&ready).await;
+    let again = [said("Dana", "office", "new", 0.8, None)];
+    let confirmed = pass_over(&svc, &ready, &[], &again, &[]).await;
+    rollback(&app, Some(json!(confirmed))).await;
+    let other = [said("Bob", "drink", "coffee", 0.8, None)];
+    let last = pass_over(&svc, &ready, &[], &other, &[]).await;
+    let pruned = crate::maintenance::prune_runs(ready.storage.client(), 1, now()).await;
+    assert_eq!(pruned.unwrap(), 1);
+    rollback(&app, Some(json!(last))).await;
+    let rolled = rollback(&app, Some(json!(run_id))).await;
+    left(&ready, "Dana", "office", &[("old", "current")], &rolled).await;
+    assert_eq!(outcome(&rolled, "office"), "reverted", "{rolled}");
+}
+
+/// A value put back is as old as it was: since when it holds and when it was
+/// last confirmed are what they were before the dream.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_does_not_make_the_old_value_look_new() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    member(&app, "Dana", "skills", "Rust").await;
+    member(&app, "Dana", "skills", "Go").await;
+    fact(&app, "Dana", "team", "billing", None).await;
+    let clocks = || {
+        let live = ready.cortex.snapshot();
+        let live = live.records.iter().filter(|r| r.status == "current");
+        let mut live: Vec<_> = live
+            .map(|r| (r.value.clone(), r.valid_time.unwrap(), r.last_confirmed))
+            .collect();
+        live.sort_by(|a, b| a.0.cmp(&b.0));
+        live
+    };
+    let before = clocks();
+    assert_eq!(before.len(), 3);
+    let claims = [
+        said("Dana", "team", "payments", 0.9, None),
+        op("Dana", "skills", "Go", "remove", 0),
+    ];
+    let text = "Dana went to payments and no longer writes Go.";
+    note(&svc, &ready, text, "conversation").await;
+    pass_over(&svc, &ready, &[text], &claims, &[]).await;
+    assert_ne!(clocks(), before);
+    let rolled = rollback(&app, None).await;
+    assert_eq!(clocks(), before, "{rolled}");
+}
+
 /// The retention prune while an undo is under way, and between a failed one
 /// and the next: the run and its journal stay until it is undone, and go
 /// then.
@@ -1193,14 +1360,15 @@ async fn an_undo_whose_commit_answer_is_lost_does_nothing_twice() {
 }
 
 /// The same at the last step: the run is marked, the answer says that this
-/// is not confirmed, and following it undoes no older dream.
+/// is not confirmed, and following it undoes no older dream and asks for no
+/// newer one to be undone.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_undo_whose_last_answer_is_lost_does_not_reach_the_dream_before() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     let kept = [said("Bob", "drink", "coffee", 0.8, None)];
-    let before = pass_over(&svc, &ready, &[], &kept, &[]).await;
+    pass_over(&svc, &ready, &[], &kept, &[]).await;
     let claims = [said("Dana", "team", "payments", 0.8, None)];
     let run_id = pass_over(&svc, &ready, &[], &claims, &[]).await;
     let (reached, go) = gap::install("rollback-read");
@@ -1219,14 +1387,19 @@ async fn an_undo_whose_last_answer_is_lost_does_not_reach_the_dream_before() {
         ("rolled_back".into(), true),
         "the lost answer was not staged: {lost}"
     );
-    let again = rollback(&app, Some(json!(run_id))).await;
-    assert_eq!(
-        again,
-        json!({"error": "stale_run_id", "latest": before}),
-        "{again}"
-    );
-    left(&ready, "Bob", "drink", &[("coffee", "current")], &again).await;
-    left(&ready, "Dana", "team", &[], &again).await;
+    for newer in [None, Some(said("Bob", "food", "cake", 0.8, None))] {
+        if let Some(claim) = newer {
+            pass_over(&svc, &ready, &[], &[claim], &[]).await;
+            left(&ready, "Bob", "food", &[("cake", "current")], &lost).await;
+        }
+        let again = rollback(&app, Some(json!(run_id))).await;
+        assert_eq!(again["error"], "already_undone", "{again}");
+        assert_eq!(again["run_id"], json!(run_id), "{again}");
+        left(&ready, "Bob", "drink", &[("coffee", "current")], &again).await;
+        left(&ready, "Dana", "team", &[], &again).await;
+    }
+    let stale = rollback(&app, Some(json!(run_id - 1))).await;
+    assert_eq!(stale["error"], "stale_run_id", "{stale}");
 }
 
 /// A dream that replaced `old` by `new` in Dana's team, office and desk; the

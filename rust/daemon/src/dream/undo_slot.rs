@@ -8,7 +8,11 @@
 //!
 //! What came after the dream stays. A row is reversed only while the slot
 //! still holds what the row wrote, and only while nobody else has written
-//! that same value ([`SlotUndo::written_elsewhere`]).
+//! that same value ([`SlotUndo::somebody_elses`]). Whether they have is read
+//! from the record alone, never from another run's journal or from history,
+//! which the retention prune and compaction may have taken: a value the
+//! undo puts back keeps the clocks and note names it had ([`Standing`]), so
+//! undoing a newer dream leaves nothing that looks like a later write.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -106,49 +110,44 @@ pub(super) struct Window {
     pub finished_at: Option<f64>,
 }
 
-/// What the journal accounts for in one slot: this run's writes there and
-/// those of newer runs, which are all undone by now.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Journaled {
-    /// The entries the rows cite.
-    entries: BTreeSet<i64>,
-    /// The newest time of a row whose write stamped a record that was there
-    /// already (a confirm, a park, a promotion); 0 without one. A row's time
-    /// is taken just after its write.
-    last_stamp: f64,
-    /// The values which the undo of a newer run may have written back, each
-    /// with the time its row replaced it and the time that run was undone.
-    written_back: Vec<(String, f64, f64)>,
+/// What a restored value keeps of the record it stands for, beside its
+/// sources, labels and tiers: since when it holds, when it was last
+/// confirmed, and the names of the notes that said it. `asserted_at` and
+/// `tx_time` are the undo's own, because the history reads order by them.
+struct Standing {
+    valid_time: f64,
+    last_confirmed: f64,
+    names: Vec<String>,
 }
 
-impl Journaled {
-    /// Accounts for `row`, which cites `entry`; `undone_at`: when its run
-    /// was undone, for a newer run's.
-    pub fn add(&mut self, row: &Slot, entry: Option<i64>, undone_at: Option<f64>) {
-        self.entries.extend(entry);
-        let action = row.action.as_str();
-        if !matches!(action, "inserted" | "superseded" | "member_added") {
-            self.last_stamp = self.last_stamp.max(row.at);
+impl Standing {
+    fn of(r: &CortexRecord) -> Standing {
+        Standing {
+            valid_time: since(r),
+            last_confirmed: r.last_confirmed,
+            names: names(r),
         }
-        if matches!(action, "confirmed" | "member_confirmed" | "contested") {
-            return;
-        }
-        if let (Some(prev), Some(undone_at)) = (&row.prev_value, undone_at) {
-            self.written_back
-                .push((norm_value(prev), row.at, undone_at));
-        }
+    }
+
+    /// Joins another record of the same value, whose place the restored one
+    /// takes.
+    fn join(&mut self, r: &CortexRecord) {
+        self.last_confirmed = self.last_confirmed.max(r.last_confirmed);
+        self.names.extend(names(r));
     }
 }
 
-/// A mark that only a promoted note leaves on a record: the note's own
-/// source name (`store::promotion`). The others in a record's provenance are
-/// the source tokens and the dream's marks.
-fn is_note_mark(p: &str) -> bool {
-    !sources::is_reserved(p)
-        && p != "unbacked"
-        && !["dream:", "quarantine:", "span:", "ep:", "src:"]
-            .iter()
-            .any(|mark| p.starts_with(mark))
+/// Since when the record's value holds: its first write, also where an undo
+/// has put it back since.
+fn since(r: &CortexRecord) -> f64 {
+    r.valid_time.filter(|t| *t != 0.0).unwrap_or(r.asserted_at)
+}
+
+/// The names of the notes promoted onto the record.
+fn names(r: &CortexRecord) -> Vec<String> {
+    let mut names = r.provenance.clone();
+    names.retain(|p| sources::names_a_note(p));
+    names
 }
 
 /// The stamps of what the undo writes.
@@ -183,10 +182,7 @@ fn newest<'a>(recs: impl Iterator<Item = &'a CortexRecord>) -> Option<&'a Cortex
 pub(super) struct SlotUndo<'a> {
     /// This slot's records alone (`CortexStore::slot_copy`).
     pub store: CortexStore,
-    /// How many of them the undo found; it appended the rest.
-    found: usize,
     window: &'a Window,
-    journaled: Journaled,
     /// What the bank holds now of an entry a record names.
     state: &'a dyn Fn(i64) -> EntryState,
     /// Embeddings of previous values no record here still carries, by
@@ -199,16 +195,13 @@ impl<'a> SlotUndo<'a> {
     pub fn new(
         store: CortexStore,
         window: &'a Window,
-        journaled: Journaled,
         state: &'a dyn Fn(i64) -> EntryState,
         vectors: &'a HashMap<String, Arc<[f32]>>,
         stamp: Stamp,
     ) -> SlotUndo<'a> {
         SlotUndo {
-            found: store.records.len(),
             store,
             window,
-            journaled,
             state,
             vectors,
             stamp,
@@ -255,83 +248,43 @@ impl<'a> SlotUndo<'a> {
     fn deleted_since(&self, row: &Slot) -> bool {
         self.displaced(row).is_none()
             && !(0..self.store.records.len()).any(|i| {
-                self.rec(i).asserted_at <= row.at
+                since(self.rec(i)) <= row.at
                     && (self.holds(i, row.written()) || self.holds(i, row.prev()))
             })
     }
 
-    /// Somebody other than the dream has written the value `row` wrote: the
-    /// user or an agent said it again after the dream (or parked it before),
-    /// so it is no longer the dream's to take back. Any record that held the
-    /// value since the row's write shows it, whatever a later dream or its
-    /// undo then made of it.
-    fn written_elsewhere(&self, row: &Slot) -> bool {
-        (0..self.store.records.len())
-            .filter(|&i| {
-                self.holds(i, row.written()) && self.rec(i).superseded_at.is_none_or(|t| t > row.at)
-            })
-            .any(|i| self.somebody_elses(i, row))
-    }
-
-    /// Record `i` carries a write that is not the dream's. Its marks say so:
-    /// every tool, REST and Console write leaves `hand`, and every promoted
-    /// note its source name and its `entry:<id>`, while the journal names
-    /// the entries the dreams cited. The tokens of a contender the row's
-    /// write took over came with it, and a parked record the dream promoted
-    /// may have had its marks before. Then the stamps decide, and where a
-    /// later dream's confirm stands in the way of those too, nothing tells
-    /// the two apart and the value stays.
+    /// Record `i`, which holds the value `row` wrote, is not only the
+    /// dream's: the user, an agent or a promoted note said it too. A value
+    /// that holds since after the row is a new write. On the dream's own
+    /// record every tool, REST and Console write leaves `hand`, and every
+    /// promoted note its name. Marks the record may have had before (it was,
+    /// or took over, a contender) count once anything confirmed it after the
+    /// row: a dream's confirm cannot be told from theirs, so the value stays.
     fn somebody_elses(&self, i: usize, row: &Slot) -> bool {
         let r = self.rec(i);
+        if since(r) > row.at {
+            return true;
+        }
         let promoted = row.action == "quarantine_promoted";
-        let mut hand_from_before = promoted;
-        let mut known: BTreeSet<String> = self
-            .journaled
-            .entries
-            .iter()
-            .map(|&e| sources::entry_token(e))
-            .collect();
-        for taken in self.store.records.iter().filter(|c| {
-            let at = c.superseded_at.unwrap_or(0.0);
-            c.status == "superseded"
-                && norm_value(&c.value) == norm_value(&r.value)
-                && norm_value(c.superseded_by_value.as_deref().unwrap_or(""))
-                    == norm_value(&r.value)
-                && self.window.started_at <= at
-                && at <= row.at
-        }) {
-            hand_from_before |= taken.provenance.iter().any(|t| t == sources::HAND);
-            known.extend(taken.provenance.iter().cloned());
-        }
+        let confirmed_later = r.last_confirmed > row.at;
         let hand = r.provenance.iter().any(|t| t == sources::HAND);
-        let note = r.provenance.iter().any(|t| is_note_mark(t));
-        let unknown_entry = r
-            .provenance
-            .iter()
-            .any(|t| sources::entry_id(t).is_some() && !known.contains(t));
-        if !promoted && ((hand && !hand_from_before) || note || unknown_entry) {
-            return true;
-        }
-        let confirmed = r.last_confirmed > r.asserted_at;
-        if confirmed && i < self.found && r.last_confirmed > self.journaled.last_stamp {
-            return true;
-        }
-        if !hand && !note {
-            return false;
-        }
-        if r.asserted_at > row.at {
-            return !self.written_back(i);
-        }
-        confirmed && self.journaled.last_stamp > row.at
+        (hand && (confirmed_later || !(promoted || self.took_over_a_hand_write(row))))
+            || (!names(r).is_empty() && (confirmed_later || !promoted))
     }
 
-    /// An undo wrote record `i` back: this one, or a newer run's.
-    fn written_back(&self, i: usize) -> bool {
-        let r = self.rec(i);
-        i >= self.found
-            || self.journaled.written_back.iter().any(|(v, from, to)| {
-                *v == norm_value(&r.value) && *from < r.asserted_at && r.asserted_at <= *to
-            })
+    /// The row's write settled a contender that a tool, REST or Console
+    /// write had parked, and took over its `hand`.
+    fn took_over_a_hand_write(&self, row: &Slot) -> bool {
+        let written = norm_value(row.written());
+        self.store.records.iter().any(|c| {
+            let at = c.superseded_at.unwrap_or(0.0);
+            c.status == "superseded"
+                && norm_value(&c.value) == written
+                && norm_value(c.superseded_by_value.as_deref().unwrap_or("")) == written
+                && self.window.started_at <= at
+                && at <= row.at
+                && c.provenance.iter().any(|t| t == sources::HAND)
+        })
     }
 
     /// The records holding the row's previous value, of its previous kind
@@ -517,11 +470,14 @@ impl<'a> SlotUndo<'a> {
 
     /// Writes the row's previous value back over whatever is current, with
     /// its sources, stance, labels and tiers. The caller has checked that
-    /// what is current is the dream's, or is that value already. `also`: the
-    /// sources of a member the value lives on as (the conversion unwind).
-    fn rewrite_prev(&mut self, row: &Slot, also: &[String]) -> String {
+    /// what is current is the dream's. `member`: the record the value lives
+    /// on as in a list, removed just now (the conversion unwind); its
+    /// sources, and what was said of it since, come with it.
+    fn rewrite_prev(&mut self, row: &Slot, member: Option<&CortexRecord>) -> String {
         let tiers = self.prev_tiers(row);
-        let source = match self.carried(row, also) {
+        let also = member.map(|m| sources::source_tokens(&m.provenance));
+        let standing = self.standing(row, member);
+        let source = match self.carried(row, &also.unwrap_or_default()) {
             Settled::Write(s) => s,
             Settled::Forgotten(_) => {
                 // Every note the displaced value came from was forgotten
@@ -573,9 +529,45 @@ impl<'a> SlotUndo<'a> {
             dream: false,
         };
         let cur = self.store.write_back(&w);
+        self.stand(cur, standing);
         let keep = self.direct_backing(row, cur, &support);
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         REVERTED.into()
+    }
+
+    /// What the value the row displaced keeps, joined by `member` and by a
+    /// contender that says the same; None when audit history was compacted.
+    fn standing(&self, row: &Slot, member: Option<&CortexRecord>) -> Option<Standing> {
+        let displaced = self.displaced(row)?;
+        let mut standing = Standing::of(displaced);
+        // The copy a conversion makes of the value says nothing new.
+        let copy = |m: &CortexRecord| {
+            m.asserted_at == displaced.asserted_at && m.last_confirmed == m.asserted_at
+        };
+        if let Some(m) = member
+            && !copy(m)
+        {
+            standing.join(m);
+        }
+        for r in self.same_value(row) {
+            if r.status == "contested" {
+                standing.join(r);
+            }
+        }
+        Some(standing)
+    }
+
+    /// Gives the restored record `rec` its [`Standing`].
+    fn stand(&mut self, rec: usize, standing: Option<Standing>) {
+        let Some(s) = standing else { return };
+        let r = &mut self.store.records[rec];
+        r.valid_time = Some(s.valid_time);
+        r.last_confirmed = s.last_confirmed;
+        for name in s.names {
+            if !r.provenance.contains(&name) {
+                r.provenance.push(name);
+            }
+        }
     }
 
     /// The previous value is back already, by somebody's later write at
@@ -683,7 +675,7 @@ impl<'a> SlotUndo<'a> {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None => ALREADY_GONE.into(),
             Some(i) if !self.holds(i, row.written()) => CHANGED_LATER.into(),
-            Some(_) if self.written_elsewhere(row) => WRITTEN_ELSEWHERE.into(),
+            Some(i) if self.somebody_elses(i, row) => WRITTEN_ELSEWHERE.into(),
             Some(_) => {
                 self.store
                     .retire_current(&row.entity, &row.attribute, self.stamp.now);
@@ -698,12 +690,12 @@ impl<'a> SlotUndo<'a> {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
             // A forget of the dream's note took its value.
-            None => self.rewrite_prev(row, &[]),
+            None => self.rewrite_prev(row, None),
             Some(i) if self.holds(i, row.written()) => {
-                if self.written_elsewhere(row) {
+                if self.somebody_elses(i, row) {
                     return WRITTEN_ELSEWHERE.into();
                 }
-                self.rewrite_prev(row, &[])
+                self.rewrite_prev(row, None)
             }
             Some(i) if self.holds(i, row.prev()) => self.join_prev(row, i),
             Some(_) => CHANGED_LATER.into(),
@@ -722,7 +714,7 @@ impl<'a> SlotUndo<'a> {
         match parked {
             Some(i) if self.holds(i, row.written()) => {
                 // Older than the run, or somebody else's as well.
-                if self.rec(i).asserted_at < self.window.started_at || self.written_elsewhere(row) {
+                if since(self.rec(i)) < self.window.started_at || self.somebody_elses(i, row) {
                     return WRITTEN_ELSEWHERE.into();
                 }
                 self.store.resolve(
@@ -760,7 +752,7 @@ impl<'a> SlotUndo<'a> {
         let (e, a, now) = (&row.entity, &row.attribute, self.stamp.now);
         let mut outcome = REVERTED;
         match self.member(row, row.written()) {
-            Some(_) if self.written_elsewhere(row) => return WRITTEN_ELSEWHERE.into(),
+            Some(i) if self.somebody_elses(i, row) => return WRITTEN_ELSEWHERE.into(),
             Some(_) => {
                 self.store
                     .remove_member(e, a, row.written(), now, None, false);
@@ -778,9 +770,9 @@ impl<'a> SlotUndo<'a> {
         if norm_value(&only.value) != norm_value(row.prev()) {
             return "partial:set_retained".into();
         }
-        let also = sources::source_tokens(&only.provenance);
+        let only = CortexRecord::clone(only);
         self.store.remove_member(e, a, row.prev(), now, None, false);
-        self.rewrite_prev(row, &also)
+        self.rewrite_prev(row, Some(&only))
     }
 
     /// A member the dream took from a list.
@@ -800,6 +792,7 @@ impl<'a> SlotUndo<'a> {
             // Every note it came from was forgotten (#2387).
             Settled::Forgotten(_) => return SOURCE_FORGOTTEN.into(),
         };
+        let standing = self.standing(row, None);
         let support = row.prev_support_or_agent();
         let added = self.store.add_member(&MemberWrite {
             entity: &row.entity,
@@ -823,6 +816,7 @@ impl<'a> SlotUndo<'a> {
             return "partial:member_not_restored".into();
         }
         if let Some(rec) = self.member(row, row.prev()) {
+            self.stand(rec, standing);
             let keep = self.direct_backing(row, rec, &support);
             self.restore_tiers(rec, tiers.as_ref(), &keep);
         }
