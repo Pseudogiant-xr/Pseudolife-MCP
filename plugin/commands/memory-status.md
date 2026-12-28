@@ -45,7 +45,8 @@ tools.
    — check for a wipe before anyone re-runs it with `--accept-row-drop`, on
    Windows `-AcceptRowDrop`). If the key is absent, suggest, on the Docker
    host, the checkout's `ops/backup.sh` and a daily cron entry for it that
-   sets `PATH` (Windows: `ops/backup.ps1` and `ops/install-backup-task.ps1`).
+   sets `PATH` and any `PSEUDOLIFE_BACKUP_MIRROR*` variable in use (Windows:
+   `ops/backup.ps1` and `ops/install-backup-task.ps1`).
    Without a checkout, suggest `pseudolife-mcp backup` there. It leaves no
    record, so where it is used an absent or old one does not mean that
    backups have stopped.
