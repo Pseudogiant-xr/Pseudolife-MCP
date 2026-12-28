@@ -37,8 +37,6 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# This script checks $LASTEXITCODE itself, with a message of its own.
-$PSNativeCommandUseErrorActionPreference = $false
 if ($NoStart -and -not $Apply) {
     throw "-NoStart applies to a real restore (-Apply); a rehearsal never starts or stops the daemon"
 }

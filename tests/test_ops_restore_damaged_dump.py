@@ -120,7 +120,6 @@ export -f docker
 
 _PS1_STUB = r'''
 $global:Sandbox = $ScenarioDir
-$global:PSNativeCommandUseErrorActionPreference = $true # a user's profile may set it
 function global:docker {
     $a = @($args | ForEach-Object { "$_" })
     Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "docker $($a -join ' ')"
