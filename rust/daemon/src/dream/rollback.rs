@@ -61,7 +61,8 @@ fn run_of(r: &tokio_postgres::Row) -> Run {
 /// dream run a rollback can still replay: any still running, and every
 /// committed one newer than the newest failed run, since a failed run
 /// refuses a rollback of every run before it (`newer_unjournaled_runs`)
-/// and the journal prune drops those runs before it; and the run of every
+/// and the journal prune drops those runs before it; every committed run
+/// whose undo is unfinished, which that prune spares; and the run of every
 /// rollback under way ([`Admitted`]), which replays even if a newer run
 /// fails meanwhile. A record one of them displaced is what its rollback
 /// restores from, so compaction keeps it (`CortexStore::compact`): without
@@ -71,9 +72,9 @@ pub(crate) async fn replayable_windows(ready: &Ready) -> Result<Vec<(f64, f64)>,
     let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query(
             "SELECT started_at, finished_at FROM dream_runs WHERE status = 'running' \
-             OR (status = 'committed' AND id > COALESCE( \
-               (SELECT max(id) FROM dream_runs WHERE status = 'failed'), 0))",
-            &[],
+             OR (status = 'committed' AND (tallies ? $1 OR id > COALESCE( \
+               (SELECT max(id) FROM dream_runs WHERE status = 'failed'), 0)))",
+            &[&UNDONE],
         )
         .await
     })
@@ -141,9 +142,34 @@ async fn latest_committed(c: &Client) -> Result<Option<Run>, ToolError> {
     .map(run_of))
 }
 
-async fn is_undone(c: &Client, id: i64) -> Result<bool, ToolError> {
-    let sql = "SELECT 1 FROM dream_runs WHERE id = $1 AND status = 'rolled_back'";
-    Ok(c.query_opt(sql, &[&id]).await.map_err(internal)?.is_some())
+/// The answer when nothing is left to undo of the run a caller names: it is
+/// undone, or not on record though a later run is (the retention prune took
+/// it). Neither names another run, because undoing that one instead would
+/// take away a dream nobody asked about.
+async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
+    let sql = "SELECT (SELECT status FROM dream_runs WHERE id = $1), \
+               EXISTS (SELECT 1 FROM dream_runs WHERE id > $1)";
+    let row = c.query_one(sql, &[&id]).await.map_err(internal)?;
+    let (status, later): (Option<String>, bool) = (row.get(0), row.get(1));
+    let (error, detail) = match status.as_deref() {
+        Some("rolled_back") => (
+            "already_undone",
+            format!("Run {id} is undone already; nothing is left to do."),
+        ),
+        None if later => (
+            "run_not_on_record",
+            format!(
+                "Run {id} is not on record, so there is nothing to undo it from. The retention \
+                 prune takes old runs, but never one whose undo has begun and is unfinished: if \
+                 you were finishing an undo of run {id}, it is done. Do not undo another run \
+                 for it."
+            ),
+        ),
+        _ => return Ok(None),
+    };
+    Ok(Some(
+        json!({"error": error, "run_id": id, "detail": detail}),
+    ))
 }
 
 async fn newer_than(c: &Client, id: i64) -> Result<Vec<Run>, ToolError> {
@@ -441,10 +467,9 @@ pub(crate) async fn rollback(
     };
     let latest = target.as_ref().map(|t| t.id);
     if let Some(Some(named)) = run_id.filter(|r| *r != latest)
-        && reads(client, |c| async move { is_undone(c, named).await }).await?
+        && let Some(answer) = reads(client, |c| async move { nothing_left(c, named).await }).await?
     {
-        return Ok(json!({"error": "already_undone", "run_id": named,
-                         "detail": format!("Run {named} is undone already; nothing is left to do.")}));
+        return Ok(answer);
     }
     let Some(target) = target else {
         return Ok(json!({"error": "no_committed_run"}));
@@ -638,9 +663,12 @@ fn unfinished(mut out: Map<String, Value>, id: i64, what: &str) -> Value {
         "next".into(),
         json!(format!(
             "{what}. Once the database accepts writes, run memory_dream(action=\"rollback\", \
-             run_id={id}): it does the rest and nothing twice, and answers already_undone if this \
-             undo did finish. Always pass run_id. On stale_run_id a newer dream has finished \
-             meanwhile: this run can only be undone after that one."
+             run_id={id}): it does the rest and nothing twice, and answers already_undone (or, \
+             much later, run_not_on_record) if this undo did finish. Always pass run_id. On \
+             stale_run_id a newer dream has finished meanwhile: this run can only be undone \
+             after that one. On newer_unjournaled_runs a newer dream failed, and this undo \
+             cannot be finished while that failed run is on record: set what is partial in \
+             details back by hand with memory_fact_set (memory_history has the old values)."
         )),
     );
     Value::Object(out)

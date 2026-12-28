@@ -1322,14 +1322,16 @@ leave no row.
   the dream wrote is not there any more). If you have set the old value
   again yourself, your write stays as it is and gets the sources and tiers
   the value had before the dream. Where the bank cannot tell a later write of
-  the same value from a dream's confirm of it, the value stays too. A value
-  put back is as old as it was before the dream, not new.
+  the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
   `outcome: "partial:..."` for what is still to do; the pass stays
   `committed`, is kept from the retention prune, and running the rollback
   again with its `run_id` does the rest. If only the answer to its last step
-  was lost, that call says `already_undone`.
+  was lost, that call says `already_undone`, or `run_not_on_record` once the
+  retention prune has taken the run. If a later dream fails first, the
+  rollback is refused (`newer_unjournaled_runs`) while that failed run is on
+  record: set back by hand what `details` still shows as `partial`.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
@@ -1353,8 +1355,8 @@ leave no row.
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, or committed after the last failed run), because only
-  that version records which notes supplied it.
+  that is running, committed after the last failed run, or whose rollback
+  is unfinished), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 older rows and their journals are pruned on the sweep tick beside

@@ -1015,7 +1015,7 @@ async fn an_undo_leaves_the_old_value_as_it_was_said_again() {
             r.authority.clone(),
             r.distortion_tolerance.clone(),
             r.writer_id.clone(),
-            r.last_confirmed,
+            r.valid_time,
             r.confidence,
         )
     };
@@ -1217,38 +1217,130 @@ async fn an_unfinished_undo_does_not_need_a_pruned_dreams_journal() {
     assert_eq!(outcome(&rolled, "office"), "reverted", "{rolled}");
 }
 
-/// A value put back is as old as it was: since when it holds and when it was
-/// last confirmed are what they were before the dream.
+/// A dream replaced two facts and took a member; its note was then corrected.
+/// What the undo puts back did not come from that note, so it carries no
+/// `re_verify`; nor does the old value the user had set again before the undo.
+/// The near miss is a value whose own note is corrected after the undo.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn an_undo_does_not_make_the_old_value_look_new() {
+async fn an_undo_puts_no_corrected_source_on_the_old_value() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
-    fact(&app, "Dana", "team", "billing", None).await;
+    let own = "Dana's team is billing.";
+    note(&svc, &ready, own, "agent").await;
+    let first = [said("Dana", "team", "billing", 0.8, Some(0))];
+    pass_over(&svc, &ready, &[own], &first, &[]).await;
+    fact(&app, "Dana", "office", "Sydney", None).await;
     member(&app, "Dana", "skills", "Rust").await;
     member(&app, "Dana", "skills", "Go").await;
-    fact(&app, "Dana", "team", "billing", None).await;
-    let clocks = || {
-        let live = ready.cortex.snapshot();
-        let live = live.records.iter().filter(|r| r.status == "current");
-        let mut live: Vec<_> = live
-            .map(|r| (r.value.clone(), r.valid_time.unwrap(), r.last_confirmed))
-            .collect();
-        live.sort_by(|a, b| a.0.cmp(&b.0));
-        live
-    };
-    let before = clocks();
-    assert_eq!(before.len(), 3);
+    let text = "Dana went to payments in Perth and no longer writes Go.";
+    note(&svc, &ready, text, "agent").await;
     let claims = [
-        said("Dana", "team", "payments", 0.9, None),
+        said("Dana", "team", "payments", 0.9, Some(0)),
+        said("Dana", "office", "Perth", 0.9, Some(0)),
         op("Dana", "skills", "Go", "remove", 0),
     ];
-    let text = "Dana went to payments and no longer writes Go.";
-    note(&svc, &ready, text, "conversation").await;
     pass_over(&svc, &ready, &[text], &claims, &[]).await;
-    assert_ne!(clocks(), before);
+    fact(&app, "Dana", "office", "Sydney", Some("user")).await;
+    let correct = |old: &'static str, new: &'static str| {
+        let app = &app;
+        async move {
+            let args = json!({"old_text": old, "new_text": new});
+            let out = tool(app, "memory_supersede", args).await;
+            assert_eq!(out["error"], Value::Null, "{out}");
+        }
+    };
+    let flagged = |attribute: &'static str| {
+        let app = &app;
+        async move {
+            let args = json!({"entity": "Dana", "attribute": attribute});
+            let out = tool(app, "memory_fact_get", args).await;
+            (out["record"]["re_verify"] == true, out)
+        }
+    };
+    correct(text, "Dana has not moved.").await;
+    let (warned, out) = flagged("team").await;
+    assert!(warned, "the dream's own value is not flagged: {out}");
+
     let rolled = rollback(&app, None).await;
-    assert_eq!(clocks(), before, "{rolled}");
+    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+    left(&ready, "Dana", "office", &[("Sydney", "current")], &rolled).await;
+    let both = [("Go", "current"), ("Rust", "current")];
+    left(&ready, "Dana", "skills", &both, &rolled).await;
+    for attribute in ["team", "office", "skills"] {
+        let (warned, out) = flagged(attribute).await;
+        assert!(!warned, "{attribute}: {out}");
+    }
+    correct(own, "Dana's team is ledger.").await;
+    let (warned, out) = flagged("team").await;
+    assert!(warned, "a correction of its own note is not seen: {out}");
+}
+
+/// An undo failed at the slot whose old value came from a note forgotten
+/// since, a later dream failed, and compaction ran. Once that failed run is
+/// off the record the undo is finished, and the forgotten value stays gone.
+/// The near miss is a slot whose old value was not forgotten.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let text = "Dana's office is in Sydney.";
+    note(&svc, &ready, text, "agent").await;
+    let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
+    pass_over(&svc, &ready, &[text], &first, &[]).await;
+    fact(&app, "Dana", "desk", "twelve", None).await;
+    let claims = [
+        said("Dana", "office", "Perth", 0.9, None),
+        said("Dana", "desk", "thirteen", 0.9, None),
+    ];
+    let run_id = pass_over(&svc, &ready, &[], &claims, &[]).await;
+    sql(
+        &ready,
+        "CREATE FUNCTION undo_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE EXCEPTION 'fixture failure'; END $$; \
+         CREATE TRIGGER undo_fails BEFORE INSERT ON facts \
+         FOR EACH ROW EXECUTE FUNCTION undo_fails()",
+    )
+    .await;
+    let failed = undo(&svc, &ready).await.unwrap();
+    assert_eq!(failed["finished"], false, "{failed}");
+    mend_slot(&ready).await;
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope": "memory", "text": text}),
+    )
+    .await;
+    assert_eq!(out["error"], Value::Null, "{out}");
+
+    let broken = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
+        .await
+        .unwrap();
+    let refused = rollback(&app, Some(json!(run_id))).await;
+    assert_eq!(refused["error"], "newer_unjournaled_runs", "{refused}");
+    {
+        let _ws = ready.write.lock().await;
+        let replayable = crate::dream::rollback::replayable_windows(&ready)
+            .await
+            .unwrap();
+        let later = now() + 31.0 * 86400.0;
+        ready
+            .cortex
+            .write(|s| s.compact(0, 30.0, later, &replayable));
+        crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    }
+    let other = [said("Bob", "drink", "coffee", 0.8, None)];
+    let last = pass_over(&svc, &ready, &[], &other, &[]).await;
+    crate::maintenance::prune_runs(ready.storage.client(), 1, now())
+        .await
+        .unwrap();
+    rollback(&app, Some(json!(last))).await;
+    let rolled = rollback(&app, Some(json!(run_id))).await;
+    assert_eq!(outcome(&rolled, "office"), "partial:source_forgotten");
+    left(&ready, "Dana", "office", &[], &rolled).await;
+    left(&ready, "Dana", "desk", &[("twelve", "current")], &rolled).await;
 }
 
 /// The retention prune while an undo is under way, and between a failed one
@@ -1400,6 +1492,20 @@ async fn an_undo_whose_last_answer_is_lost_does_not_reach_the_dream_before() {
     }
     let stale = rollback(&app, Some(json!(run_id - 1))).await;
     assert_eq!(stale["error"], "stale_run_id", "{stale}");
+
+    // The retention prune takes the run before anybody asks again. Runs that
+    // are on record, or never were, answer as before.
+    let latest = stale["latest"].as_i64().unwrap();
+    let pruned = crate::maintenance::prune_runs(ready.storage.client(), 1, now()).await;
+    assert_eq!(pruned.unwrap(), 2);
+    let gone = rollback(&app, Some(json!(run_id))).await;
+    assert_eq!(gone["error"], "run_not_on_record", "{gone}");
+    assert_eq!(gone["run_id"], json!(run_id), "{gone}");
+    assert_eq!(gone["latest"], Value::Null, "{gone}");
+    assert!(next.contains("run_not_on_record"), "{next}");
+    left(&ready, "Bob", "food", &[("cake", "current")], &gone).await;
+    let never = rollback(&app, Some(json!(latest + 98))).await;
+    assert_eq!(never["error"], "stale_run_id", "{never}");
 }
 
 /// A dream that replaced `old` by `new` in Dana's team, office and desk; the

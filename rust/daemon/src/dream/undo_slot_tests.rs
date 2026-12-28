@@ -195,8 +195,8 @@ fn a_value_put_back_keeps_who_said_it_without_its_history() {
         let (got, mut store) = undo(store, &newer, window(29.0), 40.0);
         assert_eq!(got, [REVERTED]);
         let live = &store.records[store.current[&slot_key("Dana", "team")]];
-        assert_eq!((live.asserted_at, since(live)), (40.0, 10.0));
-        assert_eq!(live.last_confirmed, if by.is_some() { 20.0 } else { 10.0 });
+        assert_eq!((live.asserted_at, live.last_confirmed), (40.0, 40.0));
+        assert_eq!(since(live), if by.is_some() { 20.0 } else { 10.0 });
 
         store.compact(0, 0.0, 45.0, &[(9.0, 12.0)]);
         assert_eq!(store.records.len(), 1);

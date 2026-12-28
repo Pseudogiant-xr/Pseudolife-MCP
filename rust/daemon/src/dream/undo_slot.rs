@@ -11,8 +11,9 @@
 //! that same value ([`SlotUndo::somebody_elses`]). Whether they have is read
 //! from the record alone, never from another run's journal or from history,
 //! which the retention prune and compaction may have taken: a value the
-//! undo puts back keeps the clocks and note names it had ([`Standing`]), so
-//! undoing a newer dream leaves nothing that looks like a later write.
+//! undo puts back keeps the note names it had and since when it was said
+//! ([`Standing`]), so undoing a newer dream leaves nothing that looks like a
+//! later write.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -111,28 +112,28 @@ pub(super) struct Window {
 }
 
 /// What a restored value keeps of the record it stands for, beside its
-/// sources, labels and tiers: since when it holds, when it was last
-/// confirmed, and the names of the notes that said it. `asserted_at` and
-/// `tx_time` are the undo's own, because the history reads order by them.
+/// sources, labels and tiers: when it was said ([`said`]) and the names of
+/// the notes that said it. Every other clock is the undo's own: the history
+/// reads order by `asserted_at` and `tx_time`, and a fact last confirmed
+/// before a note of the undone dream was corrected would be served as
+/// derived from that note (`annotate_evidence_supersession`).
 struct Standing {
     valid_time: f64,
-    last_confirmed: f64,
     names: Vec<String>,
 }
 
 impl Standing {
     fn of(r: &CortexRecord) -> Standing {
         Standing {
-            valid_time: since(r),
-            last_confirmed: r.last_confirmed,
+            valid_time: said(r).unwrap_or(since(r)),
             names: names(r),
         }
     }
 
     /// Joins another record of the same value, whose place the restored one
-    /// takes.
+    /// takes. One only dreams wrote says nothing about later writes.
     fn join(&mut self, r: &CortexRecord) {
-        self.last_confirmed = self.last_confirmed.max(r.last_confirmed);
+        self.valid_time = said(r).map_or(self.valid_time, |at| at.max(self.valid_time));
         self.names.extend(names(r));
     }
 }
@@ -141,6 +142,31 @@ impl Standing {
 /// has put it back since.
 fn since(r: &CortexRecord) -> f64 {
     r.valid_time.filter(|t| *t != 0.0).unwrap_or(r.asserted_at)
+}
+
+/// Whether anything confirmed the record after `at`. An undo stamps what it
+/// puts back as asserted and confirmed at once, which confirms nothing.
+fn confirmed_since(r: &CortexRecord, at: f64) -> bool {
+    r.last_confirmed > r.asserted_at && r.last_confirmed > at
+}
+
+/// When the user, an agent or a promoted note last said the record's value,
+/// as far as it tells: its last confirm may have been theirs. None where only
+/// dreams wrote it.
+fn said(r: &CortexRecord) -> Option<f64> {
+    let since = since(r);
+    (by_hand(r) || !names(r).is_empty()).then(|| {
+        if confirmed_since(r, since) {
+            r.last_confirmed
+        } else {
+            since
+        }
+    })
+}
+
+/// A tool, REST or Console write is on the record.
+fn by_hand(r: &CortexRecord) -> bool {
+    r.provenance.iter().any(|t| t == sources::HAND)
 }
 
 /// The names of the notes promoted onto the record.
@@ -266,9 +292,8 @@ impl<'a> SlotUndo<'a> {
             return true;
         }
         let promoted = row.action == "quarantine_promoted";
-        let confirmed_later = r.last_confirmed > row.at;
-        let hand = r.provenance.iter().any(|t| t == sources::HAND);
-        (hand && (confirmed_later || !(promoted || self.took_over_a_hand_write(row))))
+        let confirmed_later = confirmed_since(r, row.at);
+        (by_hand(r) && (confirmed_later || !(promoted || self.took_over_a_hand_write(row))))
             || (!names(r).is_empty() && (confirmed_later || !promoted))
     }
 
@@ -283,7 +308,7 @@ impl<'a> SlotUndo<'a> {
                 && norm_value(c.superseded_by_value.as_deref().unwrap_or("")) == written
                 && self.window.started_at <= at
                 && at <= row.at
-                && c.provenance.iter().any(|t| t == sources::HAND)
+                && by_hand(c)
         })
     }
 
@@ -562,7 +587,6 @@ impl<'a> SlotUndo<'a> {
         let Some(s) = standing else { return };
         let r = &mut self.store.records[rec];
         r.valid_time = Some(s.valid_time);
-        r.last_confirmed = s.last_confirmed;
         for name in s.names {
             if !r.provenance.contains(&name) {
                 r.provenance.push(name);
@@ -572,7 +596,8 @@ impl<'a> SlotUndo<'a> {
 
     /// The previous value is back already, by somebody's later write at
     /// `cur`: that record stays as they wrote it, and only the tiers and
-    /// sources the value had before the dream join it.
+    /// sources the value had before the dream join it. The undo confirms it,
+    /// as it does what it puts back itself ([`Standing`]).
     fn join_prev(&mut self, row: &Slot, cur: usize) -> String {
         let tiers = self.prev_tiers(row);
         let source = match self.carried(row, &[]) {
@@ -580,7 +605,9 @@ impl<'a> SlotUndo<'a> {
             Settled::Forgotten(_) => return SOURCE_FORGOTTEN.into(),
         };
         let keep = self.direct_backing(row, cur, "");
-        sources::merge(&mut self.store.records[cur].provenance, &source);
+        let r = &mut self.store.records[cur];
+        r.last_confirmed = self.stamp.now;
+        sources::merge(&mut r.provenance, &source);
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         self.store.dirty_slots.insert(row.key());
         REVERTED.into()
