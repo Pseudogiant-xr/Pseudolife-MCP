@@ -567,7 +567,11 @@ async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
     let refused = refused.await.unwrap_err().public();
     assert_eq!(refused.param.as_deref(), Some("message_id"));
 
-    let marked = r.f.call(&r.b, "attempt", attempt(json!(message))).await;
+    // Spaces around a good id are ignored, as in an acknowledgement.
+    let params = attempt(json!(format!(" {message} ")));
+    let (status, marked) = r.f.post(&r.b, "attempt", &params).await;
+    assert_eq!(status, 200, "{marked}");
+    assert_eq!(id(&marked), message);
     assert_eq!(marked["state"], "attempted");
 }
 
