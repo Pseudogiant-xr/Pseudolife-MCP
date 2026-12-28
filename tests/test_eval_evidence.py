@@ -2221,18 +2221,18 @@ _ALL500_ROWS = [
     ("hybrid", "| hybrid (facts + top-3 turns) | 0.664 | ~842 |", 0.664, 842),
     ("cascade", "| **commit-gated cascade** | **0.690** | ~883 |", 0.690, 883),
 ]
-for _doc, _slug in ((READ_ME, "readme"), (BENCH, "guide")):
-    for _arm, _needle, _acc, _tokens in _ALL500_ROWS:
-        CLAIMS.append(Claim(
-            id=f"all500-{_slug}-{_arm}", doc=_doc, needle=_needle,
-            artifacts=(ALLTYPES,),
-            value=(lambda a: lambda d: d["arms"][a]["accuracy"])(_arm),
-            stated=_acc, places=3))
-        CLAIMS.append(Claim(
-            id=f"all500-{_slug}-tokens-{_arm}", doc=_doc, needle=_needle,
-            artifacts=(ALLTYPES,),
-            value=(lambda a: lambda d: d["arms"][a]["context_tokens"])(_arm),
-            stated=_tokens, places=0))
+# The README's copy of this table went on 2026-12-28; the guide's stays.
+for _arm, _needle, _acc, _tokens in _ALL500_ROWS:
+    CLAIMS.append(Claim(
+        id=f"all500-guide-{_arm}", doc=BENCH, needle=_needle,
+        artifacts=(ALLTYPES,),
+        value=(lambda a: lambda d: d["arms"][a]["accuracy"])(_arm),
+        stated=_acc, places=3))
+    CLAIMS.append(Claim(
+        id=f"all500-guide-tokens-{_arm}", doc=BENCH, needle=_needle,
+        artifacts=(ALLTYPES,),
+        value=(lambda a: lambda d: d["arms"][a]["context_tokens"])(_arm),
+        stated=_tokens, places=0))
 
 # The per-type breakdown — the part that says where the memory loses. The
 # `cascade` column is a sibling key of `arms` in the summary, not a member
@@ -2272,37 +2272,8 @@ for _type, _needle, _r, _c, _h, _casc in _PER_TYPE:
         value=(lambda t: lambda d: d["types"][t]["cascade"])(_type),
         stated=_casc, places=3))
 
-# The README carries a narrower copy of the same breakdown (rag vs cascade
-# only). Its knowledge-update cascade cell is the retired 0.936, struck and
-# cross-referenced — pinned to the same artifact per the retire-at-the-old-
-# site rule.
-_PER_TYPE_README = [
-    ("knowledge-update",
-     "| knowledge-update (facts change) | 78 | 0.859 | ~~0.936~~ "
-     "(retired — [why](docs/guide/benchmarks.md"
-     "#the-knowledge-update-slice-78-of-the-500)) |", 0.859, 0.936),
-    ("single-session-user",
-     "| single-session-user | 70 | 0.929 | 0.943 |", 0.929, 0.943),
-    ("single-session-assistant",
-     "| single-session-assistant | 56 | 0.911 | 0.929 |", 0.911, 0.929),
-    ("single-session-preference",
-     "| single-session-preference | 30 | 0.800 | 0.700 |", 0.800, 0.700),
-    ("temporal-reasoning",
-     "| temporal-reasoning | 133 | 0.526 | 0.526 |", 0.526, 0.526),
-    ("multi-session",
-     "| multi-session | 133 | 0.504 | 0.474 |", 0.504, 0.474),
-]
-for _type, _needle, _r, _casc in _PER_TYPE_README:
-    CLAIMS.append(Claim(
-        id=f"all500-readme-type-{_type}-rag", doc=READ_ME, needle=_needle,
-        artifacts=(ALLTYPES,),
-        value=(lambda t: lambda d: d["types"][t]["arms"]["rag"])(_type),
-        stated=_r, places=3))
-    CLAIMS.append(Claim(
-        id=f"all500-readme-type-{_type}-cascade", doc=READ_ME, needle=_needle,
-        artifacts=(ALLTYPES,),
-        value=(lambda t: lambda d: d["types"][t]["cascade"])(_type),
-        stated=_casc, places=3))
+# The README carried a narrower copy of the same breakdown (rag vs cascade
+# only) until 2026-12-28; the guide's table above is now the only one.
 
 # The two-stack table that retires 0.936: same 78 questions, Qwen3.6 stack
 # vs the Qwen3.8 stack the bench migrated to on 2026-08-17. Both sides of
@@ -2343,21 +2314,6 @@ def _commit_precision(rows: list[dict]) -> float:
 
 
 for _cid, _doc, _needle, _art, _val, _stated, _places in [
-    ("abstain-old-readme", READ_ME,
-     "abstention behaviour as much as the memory: 32/78 abstentions",
-     E2E_ROWS, _abstains, 32, 0),
-    ("abstain-old-precision-readme", READ_ME,
-     "at 46/46 commit precision on the old stack, 22/78 at 0.839 on the "
-     "new one.", E2E_ROWS, _commit_precision, 1.0, 3),
-    ("abstain-old-commits-readme", READ_ME,
-     "at 46/46 commit precision on the old stack, 22/78 at 0.839 on the "
-     "new one.", E2E_ROWS, _commits_n, 46, 0),
-    ("abstain-new-readme", READ_ME,
-     "at 46/46 commit precision on the old stack, 22/78 at 0.839 on the "
-     "new one.", V38_ROWS_JSONL, _abstains, 22, 0),
-    ("abstain-new-precision-readme", READ_ME,
-     "at 46/46 commit precision on the old stack, 22/78 at 0.839 on the "
-     "new one.", V38_ROWS_JSONL, _commit_precision, 0.839, 3),
     ("abstain-old-guide", BENCH,
      "cortex arm abstained on **32 of 78** questions and its 46 commits were",
      E2E_ROWS, _abstains, 32, 0),
@@ -2417,20 +2373,18 @@ def _beam_abstention(arm: str) -> Callable[[dict], float]:
 
 
 for _cid, _doc, _needle, _art, _arm, _stated in [
-    ("beam-abstain-cortex-readme-teaser", READ_ME,
-     "abstention questions the fact spine scores **0.950**",
-     BEAM_Q38, "cortex", 0.950),
-    ("beam-abstain-cortex-readme-teaser-opus", READ_ME,
-     "abstention questions the fact spine scores **0.950**",
-     BEAM_OPUS, "cortex", 0.950),
-    ("beam-abstain-rag-readme-teaser", READ_ME,
-     "0.775, unchanged under two independent judges", BEAM_Q38, "rag", 0.775),
-    ("beam-abstain-rag-readme-teaser-opus", READ_ME,
-     "0.775, unchanged under two independent judges", BEAM_OPUS, "rag", 0.775),
-    ("beam-abstain-cortex-readme-body", READ_ME,
+    # Moved from the README to the guide on 2026-12-28; both arms under
+    # both judges, because the sentence says the two judges agree.
+    ("beam-abstain-cortex-guide", BENCH,
      "the fact-spine arm scores 0.950 against naive RAG's 0.775",
      BEAM_Q38, "cortex", 0.950),
-    ("beam-abstain-rag-readme-body", READ_ME,
+    ("beam-abstain-cortex-guide-opus", BENCH,
+     "the fact-spine arm scores 0.950 against naive RAG's 0.775",
+     BEAM_OPUS, "cortex", 0.950),
+    ("beam-abstain-rag-guide", BENCH,
+     "the fact-spine arm scores 0.950 against naive RAG's 0.775",
+     BEAM_Q38, "rag", 0.775),
+    ("beam-abstain-rag-guide-opus", BENCH,
      "the fact-spine arm scores 0.950 against naive RAG's 0.775",
      BEAM_OPUS, "rag", 0.775),
     ("beam-abstain-cortex-evals", EVALS,
@@ -3004,10 +2958,7 @@ def _pairs(arm: str, key: str) -> Callable[[dict], float]:
 
 _NOMEM_ABSTAIN = _beam_type("nomem", "abstention")
 for _cid, _doc, _needle, _art, _val, _stated, _places in [
-    ("beam-abstain-nomem-readme-teaser", READ_ME,
-     "an arm served no memory at all scores 1.000",
-     BEAM_CHIP12, _NOMEM_ABSTAIN, 1.000, 3),
-    ("beam-abstain-nomem-readme-body", READ_ME,
+    ("beam-abstain-nomem-guide", BENCH,
      "a no-memory arm scores 1.000", BEAM_CHIP12, _NOMEM_ABSTAIN, 1.000, 3),
     ("beam-abstain-nomem-evals-finding", EVALS,
      "an arm served no memory scores 1.000",
@@ -3094,7 +3045,7 @@ for _cid, _doc, _needle, _art, _val, _stated, _places in [
     ("beam-chip12-rag-ordering", EVALS,
      "event_ordering (0.496 vs 0.472)",
      BEAM_CHIP12, _beam_type("rag", "event_ordering"), 0.472, 3),
-    ("beam-abstain-rag-readme-fivearm", READ_ME, "(rag 0.725 there;",
+    ("beam-abstain-rag-guide-fivearm", BENCH, "(rag 0.725 there;",
      BEAM_CHIP12, _beam_type("rag", "abstention"), 0.725, 3),
     ("beam-chip12-p1b16-rag-control", EVALS,
      "exactly 0.0000 over all 400 rows",
@@ -3375,7 +3326,11 @@ def _check_raw_rows(claims: list[Claim]) -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest), (
                 f"{claim.id}: raw_rows_sha256 must be 64 lowercase hex digits")
     fingerprint = hashlib.sha256(json.dumps(sorted(legacy)).encode()).hexdigest()
-    assert fingerprint == "5b066db96a6f4cefe0b0e06a79498100311c6a19a46ac3c752b3d415266c36ff", (
+    # 2026-12-28: the README was cut to a front door. 34 claims on text that
+    # left it went (28 whose number the guide or evals/README.md still pins,
+    # 6 BEAM abstention ones that moved to the guide under new ids); no
+    # artifact or stated value is new.
+    assert fingerprint == "d99742b51d46e63cab3cace2fe884dd8ae12805bb6d2fc627fa1b6e5b270ead0", (
         "The historical claims changed. Supply raw_rows_sha256 on each new Claim "
         "as described in evals/README.md.")
 

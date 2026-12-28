@@ -19,11 +19,11 @@ REPO = Path(__file__).resolve().parent.parent
 RAW_BASE = "https://raw.githubusercontent.com/Pseudogiant-xr/Pseudolife-MCP/master"
 
 SUMMARY = (
-    "> Persistent long-term memory for Claude Code, Codex, and other MCP "
-    "clients: an associative store that ages and supersedes, a slot-keyed "
-    "canonical-fact cortex, dream consolidation into facts and a knowledge "
-    "graph, procedural lessons, and cited world facts — served by a local "
-    "daemon your coding agent calls over MCP."
+    "> One long-term memory that all your coding agents share, on your own "
+    "computer. Claude Code, Codex and other MCP clients read and write the "
+    "same memory: an associative store, a slot-keyed canonical-fact cortex, "
+    "dream consolidation into facts and a knowledge graph, procedural "
+    "lessons, and cited world facts, served by a local daemon over MCP."
 )
 
 # Curated index: (repo-relative path, one-line description). The test
@@ -32,10 +32,15 @@ SUMMARY = (
 # index.
 PAGES: list[tuple[str, str]] = [
     ("docs/guide/install-and-move.md",
-     "Installer setup, moving a retired lite bank, pseudolife-mcp move, and the supported "
+     "What the installer asks and sets up, unattended installs, disk sizes, "
+     "moving a retired lite bank, pseudolife-mcp move, removal, and the supported "
      "compose file for external stack managers; never hand-write a compose file"),
     ("README.md",
-     "Overview, quickstart, tool reference, and operations — start here"),
+     "What it is, what it costs, the quickstart, how to check and remove an "
+     "install, and an index of the guide — start here"),
+    ("docs/guide/tools.md",
+     "Every MCP tool with its arguments, the three toolset tiers, usage "
+     "patterns, and the capabilities table with the schema version"),
     ("docs/guide/memory-model.md",
      "The canonical-fact layers: cortex slots, supersession, contenders, "
      "world facts, lessons, and the temporal/multi-writer stamp"),
@@ -56,7 +61,16 @@ PAGES: list[tuple[str, str]] = [
      "rebind private adapter state, and explicitly resume delivery"),
     ("docs/guide/providers.md",
      "Per-coding-agent capability matrix, the hook-equivalent ladder, "
-     "the AGENTS.md standard, and writer ids"),
+     "registering an agent by hand, the AGENTS.md standard, and writer ids"),
+    ("docs/guide/console.md",
+     "The Cortex Console: its views, the Board, access to its API and the "
+     "limits on request bodies"),
+    ("docs/guide/troubleshooting.md",
+     "The checks to run first (doctor, /health), then each symptom with its "
+     "cause and fix"),
+    ("docs/guide/older-installs.md",
+     "Installs that need a step of their own: a lite bank, the retired "
+     "Python daemon, releases up to 0.15.0, upgrades that are not automatic"),
     ("docs/guide/benchmarks.md",
      "LongMemEval methodology and results, with the committed evidence "
      "artifacts behind each number"),

@@ -81,7 +81,7 @@ def test_every_marketplace_add_uses_the_https_url():
             seen += 1
             assert source == MARKETPLACE_URL, (
                 f"{path.relative_to(ROOT)}: `marketplace add {source}` — use {MARKETPLACE_URL}")
-    assert seen >= 8, "regex sanity: the README, plugin README, guides and i18n doors carry it"
+    assert seen >= 4, "regex sanity: the plugin README and three guide pages carry it"
     assert f'CLAUDE_PLUGIN_MARKETPLACE_SOURCE="{MARKETPLACE_URL}"' in _read("ops/install-native.sh")
     assert f'$claudePluginMarketplaceSource = "{MARKETPLACE_URL}"' in _read("ops/install-native.ps1")
 

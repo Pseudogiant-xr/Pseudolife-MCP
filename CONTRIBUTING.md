@@ -111,6 +111,11 @@ The documented invocation:
 python -m pytest -q -n 2 --dist loadfile
 ```
 
+The Python suite covers the installers, the plugin hooks, the ops scripts
+and the documentation guards; the daemon and the native client are tested
+in Rust (`cargo nextest run --locked` in `rust/`, see
+[rust/README.md](rust/README.md)).
+
 The suite loads no embedding model. It needs the test tooling, and for the
 installer tests that run the native client a debug build of it, named by its
 absolute path (with `.exe` on Windows) in `PSEUDOLIFE_NATIVE_TEST_BINARY`:
@@ -353,7 +358,7 @@ same change:
   matching header and apply any base DDL changes in `schema.sql`. Run
   `python rust/daemon/harness/gen_schema_sql.py` to derive `schema_meta.rs`,
   then run it with `--check`.
-- Update the capabilities table in `README.md`.
+- Update the capabilities table in `docs/guide/tools.md`.
 - Update the DSN row *and* the schema version-history table in
   `docs/guide/configuration.md` (both pinned by `tests/test_release_ux.py`).
 - Update the single `CURRENT_SCHEMA` literal in
