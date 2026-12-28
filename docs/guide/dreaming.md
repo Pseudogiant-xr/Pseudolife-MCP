@@ -615,6 +615,18 @@ CLI's own API-price figures; how a subscription's usage limits weigh cache
 writes was not measured. A Claude CLI that does not know the variable
 ignores it and caches as before.
 
+**Whom both CLI shims answer.** They answer programs: the daemon, under
+whatever address you configured, and command-line tools such as `curl`. They
+refuse browsers and web pages with HTTP 403, so look at `/health` with
+`curl`. A client that sends an `Accept-Language` header, or any
+`Accept-Encoding` other than plain `gzip`, as many HTTP libraries do, must
+reach the shim by an IP address, `localhost` or the name in the shim's
+`--host`; under any other name it gets HTTP 421 with that advice. The daemon
+sends neither header, so it needs no change. The shim asks for no password,
+so other accounts on the computer and other containers on the Docker bridge
+can call it too. It passes the system prompt to the CLI in a temporary file
+only your account can read, and keeps its log to your account as well.
+
 1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
    through the installed native client (`pseudolife-mcp extractor-shim

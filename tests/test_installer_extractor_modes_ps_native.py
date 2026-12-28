@@ -238,11 +238,11 @@ def test_the_shim_modes_still_write_the_shim_triple(tmp_path, mode, port, dream_
     assert f"PSEUDOLIFE_DREAM_EXTRACTOR_MODE={dream_mode}" in lines
 
 
-def _preflight(ps: _PowerShell, *, status: int | None = 200,
+def _preflight(ps: _PowerShell, *, status: int | None = 200, content: str = "",
                url: str = "http://pl.example.invalid:1234/v1"):
     """``status`` None: the stub throws, as an unreachable server does."""
     answer = ("throw 'unreachable'" if status is None
-              else f"return [pscustomobject]@{{ StatusCode = {status} }}")
+              else f"return [pscustomobject]@{{ StatusCode = {status}; Content = '{_q(content)}' }}")
     return ps.run(ps.stub_function("Invoke-WebRequest", answer)
                   + f"$Extractor = 'endpoint'\n$Model = 'm'\n$ExtractorUrl = '{_q(url)}'\n"
                   + _block("endpoint preflight") + "\nInvoke-EndpointPreflight\n")
@@ -263,6 +263,20 @@ def test_endpoint_preflight_warns_but_continues_when_the_server_answers(
     proc = _preflight(_PowerShell(tmp_path), status=status)
     assert proc.returncode == 0, _output(proc)
     assert "WARNING" in _output(proc) and says in _output(proc)
+
+
+def test_endpoint_preflight_knows_an_extractor_shim_asked_by_its_name(tmp_path):
+    """The shim answers PowerShell's own headers with 421 under a name, and
+    serves the daemon there (caller_refusal in evals/claude_shim.py)."""
+    shim = '{"error": "the extractor shim is not known by the name \'pl.example.invalid:1234\'."}'
+    (tmp_path / "shim").mkdir()
+    proc = _preflight(_PowerShell(tmp_path / "shim"), status=421, content=shim)
+    assert proc.returncode == 0, _output(proc)
+    assert "WARNING" not in _output(proc) and "An extractor shim answered" in _output(proc)
+    # Another server's 421 keeps its warning.
+    (tmp_path / "other").mkdir()
+    proc = _preflight(_PowerShell(tmp_path / "other"), status=421, content="Misdirected Request")
+    assert proc.returncode == 0 and "WARNING" in _output(proc)
 
 
 def test_endpoint_preflight_refuses_an_unreachable_server(tmp_path):

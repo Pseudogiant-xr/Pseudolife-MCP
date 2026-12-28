@@ -2,10 +2,10 @@
 
 Bridges the bench harness (which speaks ``/v1/chat/completions``) to the
 Claude Code CLI on the user's Max plan — no API key. Each POST spawns one
-``claude -p`` subprocess: the request's system message goes to
-``--system-prompt``, the user messages go to stdin, and the reply is parsed
-from ``--output-format json``. Tools and MCP servers are disabled so each
-call is a single pure completion.
+``claude -p`` subprocess: the request's system message goes to a private file
+(``--system-prompt-file``), the user messages go to stdin, and the reply is
+parsed from ``--output-format json``. Tools and MCP servers are disabled so
+each call is a single pure completion.
 
 Registered as the ``sonnet-5`` rung/extractor (ceiling probe, 2026-07-11).
 Cloud rung stays OUT of LADDER_ORDER — the default sweep remains
@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import ipaddress
 import json
 import logging
 import os
@@ -82,8 +83,6 @@ DEFAULT_CLI = Path(os.environ.get("PSEUDOLIFE_SHIM_CLAUDE_CLI")
                    or shutil.which("claude") or "claude")
 # A fenced reply ("```json\n...\n```") would fail the extractor's json.loads.
 _FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
-# Windows CreateProcess caps the command line at 32767 chars; leave margin.
-_MAX_ARGV_SYSTEM = 24000
 # Characters kept from each stream of a failed call, so a flood on one
 # cannot push the other's message out of the /health detail; a stream
 # that printed alone gets both shares.
@@ -658,21 +657,14 @@ class ClaudeCli:
             # model precedence), and that over the model's own default above;
             # unset everywhere = no flag, the CLI's per-model default serves.
             cmd += ["--effort", effort]
-        # cmd.exe truncates literal newlines in an npm .cmd/.bat launch.
-        # Keep the system role and exact UTF-8 text through the CLI's file flag.
-        file_system = bool(system and sys.platform == "win32"
-                           and self.cli.suffix.lower() in (".cmd", ".bat"))
-        if system and not file_system and len(system) <= _MAX_ARGV_SYSTEM:
-            cmd += ["--system-prompt", system]
-        elif system and not file_system:
-            # Too long for argv — prepend to stdin instead (rare; vocab hints
-            # keep the system message a few KB).
-            user = f"{system}\n\n{user}"
         with self.lock:
             self.calls += 1
             n = self.calls
             t0 = time.monotonic()
-            if file_system:
+            if system:
+                # A file in a folder only this user can open: the command line
+                # is readable by other accounts, and cmd.exe truncates literal
+                # newlines in an npm .cmd/.bat launch.
                 with tempfile.TemporaryDirectory(prefix="claude-shim-", ignore_cleanup_errors=True) as tmp:
                     prompt = Path(tmp) / "system.txt"
                     prompt.write_text(system, encoding="utf-8", newline="")
@@ -777,6 +769,52 @@ class ClaudeCli:
             self._health_refreshing = False
 
 
+# Who this shim answers: programs, the Pseudolife daemon first, that ask for
+# this computer by an address or a name it is known by. The daemon sends no
+# Origin, User-Agent, Accept-Encoding or Accept-Language; a Go proxy adds
+# "Accept-Encoding: gzip"; a browser always sends both Accept-* headers. The
+# native shim's rule and words (rust/shim/src/extractor_shim/caller.rs).
+_PROGRAMS_ONLY = (
+    "the extractor shim answers programs such as the Pseudolife daemon, not "
+    "web pages or browsers. To look at this address yourself, use curl")
+
+
+def _known_name(authority: str, bound: str) -> bool:
+    """An IP address, ``localhost`` or the name the shim listens on."""
+    if authority.startswith("["):
+        host, bracket, port = authority[1:].partition("]")
+        if not bracket:
+            return False
+        port = port.removeprefix(":")
+    else:
+        host, _, port = authority.partition(":")
+    if port and not (port.isascii() and port.isdigit()):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return bool(host) and host.lower() in ("localhost", bound.lower())
+
+
+def caller_refusal(headers, bound: str) -> tuple[int, str] | None:
+    """Why this request gets no answer, or None to serve it."""
+    if ("origin" in headers or "sec-fetch-site" in headers
+            or any(agent.lower().startswith("mozilla/")
+                   and "powershell/" not in agent.lower()
+                   for agent in headers.get_all("user-agent", []))):
+        return 403, _PROGRAMS_ONLY
+    hosts = headers.get_all("host", [])
+    plain = "accept-language" not in headers and all(
+        value.strip() == "gzip" for value in headers.get_all("accept-encoding", []))
+    known = len(hosts) == 1 and _known_name(hosts[0].strip(), bound)
+    if len(hosts) > 1 or not (known or plain):
+        return 421, (
+            f"the extractor shim is not known by the name '{', '.join(hosts)[:100]}'. "
+            "Use this computer's IP address in the URL instead of the name")
+    return None
+
+
 def make_handler(cli: ClaudeCli):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet per-request noise
@@ -790,7 +828,21 @@ def make_handler(cli: ClaudeCli):
             self.end_headers()
             self.wfile.write(body)
 
+        def _refused(self) -> bool:
+            """Answer a request this shim does not serve, before anything runs."""
+            refusal = caller_refusal(self.headers, getattr(self.server, "bound", ""))
+            if refusal is None:
+                return False
+            length = self.headers.get("content-length", "")
+            if length.isascii() and length.isdigit():
+                # Taken in, so the sender reads the reason, not a reset.
+                self.rfile.read(min(int(length), 1 << 20))
+            self._json(refusal[0], {"error": refusal[1]})
+            return True
+
         def do_GET(self):
+            if self._refused():
+                return
             if self.path == "/health":
                 ok, body = cli.health_answer()
                 self._json(200 if ok else 503, body)
@@ -807,6 +859,8 @@ def make_handler(cli: ClaudeCli):
                 self._json(404, {"error": "not found"})
 
         def do_POST(self):
+            if self._refused():
+                return
             if self.path not in ("/v1/chat/completions", "/chat/completions"):
                 self._json(404, {"error": "not found"})
                 return
@@ -960,6 +1014,7 @@ def main():
     ok, detail = cli.health()
     print(f"claude_shim: health warm -> {'ok' if ok else detail}", flush=True)
     srv = ShimHTTPServer((args.host, args.port), make_handler(cli))
+    srv.bound = args.host
     print(f"claude_shim: serving {args.model} on "
           f"http://{args.host}:{args.port}/v1", flush=True)
     srv.serve_forever()

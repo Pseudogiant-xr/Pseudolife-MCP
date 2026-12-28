@@ -232,9 +232,14 @@ pub(super) async fn maintainer(
     token: &str,
     timeout: Duration,
 ) -> Res<Map<String, Value>> {
-    let mut out = Map::new();
     let limits = (Some(1 << 20), Some(65536));
     let answer = get(url, "/api/maintainer", Some(token), timeout, false, limits).await;
+    maintainer_state(answer, token)
+}
+
+/// What the answer to `GET /api/maintainer` (`None`: there was none) says.
+fn maintainer_state(answer: Option<Answer>, token: &str) -> Res<Map<String, Value>> {
+    let mut out = Map::new();
     let answer = match answer {
         Some(answer) if answer.body_failed && !success(answer.status) => {
             return Err(Finding::new(&format!(
@@ -312,6 +317,11 @@ pub(super) async fn maintainer(
             }
             _ => ("off_or_invalid", "off - not configured, or configured in a way the daemon refuses (this daemon does not say which; its log names the rule)".to_owned()),
         }
+    } else if status == 403 && body.get("reason") == Some(&json!("not_owner")) {
+        (
+            "not_owner",
+            "not shown - these are the bank owner's passkeys, and this login is not the owner's; nothing to fix here".to_owned(),
+        )
     } else {
         let code = match body.get("error") {
             Some(Value::String(code)) if !code.is_empty() => {
@@ -377,6 +387,35 @@ pub(super) async fn health(
 #[cfg(test)]
 mod native_tests {
     use super::*;
+
+    /// A login that is not the owner's has nothing to repair; any other
+    /// refusal still points at the daemon.
+    #[test]
+    fn the_owners_passkeys_are_no_fault_of_another_login() {
+        let read = |body: &str| {
+            let answer = Answer {
+                status: 403,
+                board: vec![],
+                body: body.into(),
+                body_failed: false,
+                unsupported: false,
+            };
+            let Ok(out) = maintainer_state(Some(answer), "t0ken") else {
+                panic!("{body} was not understood");
+            };
+            (
+                out["state"].clone(),
+                out["line"].as_str().unwrap().to_owned(),
+            )
+        };
+        let (state, line) = read(r#"{"reason":"not_owner","error":"principal_not_allowed"}"#);
+        assert_eq!(state, "not_owner");
+        assert!(line.contains("bank owner's passkeys") && !line.contains("repair"));
+        let (state, line) = read(r#"{"error":"principal_not_allowed"}"#);
+        assert_eq!(state, "not_checked");
+        assert!(line.contains("HTTP 403 principal_not_allowed"), "{line}");
+    }
+
     #[test]
     fn native_probe_encoding_and_type_findings() {
         let mut failed = Vec::new();

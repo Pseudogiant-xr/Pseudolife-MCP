@@ -260,8 +260,21 @@ export function inQuarantine(k: Passkey, nowMs: number): boolean {
   return k.state === "active" && !!k.active_from && k.active_from * 1000 > nowMs;
 }
 
+/** The daemon serves passkeys, roles and signed messages to the bank owner's
+ * logins only: for anyone else this is the normal answer, not a fault. */
+export function ownerOnly(statusError: ApiError | null): boolean {
+  return statusError?.code === "principal_not_allowed" && statusError.body?.reason === "not_owner";
+}
+
 function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | null): Blocked | null {
   if (statusError) {
+    if (ownerOnly(statusError)) {
+      return {
+        ok: false,
+        title: "Only the bank owner can use this",
+        body: "This Console is not signed in as the owner, so it shows no passkeys and sends no signed messages. Your own mail works as usual.",
+      };
+    }
     if (statusError.status === 404) {
       return {
         ok: false,

@@ -22,9 +22,9 @@ const TIMELINE_SQL: &str = include_str!("console_timeline.sql");
 const EVENTS_CAP: i64 = 101;
 
 /// `principals.owner_principals` (v59): the environment principals (the
-/// token map's names, and `default` with a singular token) not listed in
-/// `coordination.not_owner_principals`, the owned stored principals that
-/// are not revoked, and `maintainer`; never `daemon`. Sorted, as Python's
+/// token map's names, and `default` with a singular token), the owned stored
+/// principals that are not revoked, and `maintainer`; never `daemon`, nor one
+/// listed in `coordination.not_owner_principals`. Sorted, as Python's
 /// `sorted(owners)` passes them.
 pub(crate) fn owner_principals(
     config: &CoordinationConfig,
@@ -35,14 +35,16 @@ pub(crate) fn owner_principals(
     if env.single.is_some() {
         owners.push("default".to_string());
     }
-    owners.retain(|p| !config.not_owner_principals.contains(p));
     // Only a fresh view: past its staleness limit the cache may still hold
     // a principal since revoked or made someone else's, and an environment
     // bearer never meets the stored view's 503 (principals.py).
     if store.available() {
         owners.extend(store.owned_principals());
     }
-    owners.retain(|p| p != super::store::DAEMON_PRINCIPAL);
+    // The list wins over what an invite recorded.
+    owners.retain(|p| {
+        p != super::store::DAEMON_PRINCIPAL && !config.not_owner_principals.contains(p)
+    });
     owners.push(super::store::MAINTAINER_PRINCIPAL.to_string());
     owners.sort();
     owners.dedup();
@@ -303,6 +305,13 @@ mod owner_tests {
             &snapshot(),
         );
         assert_eq!(owners, names(&["codex", "laptop", "maintainer"]));
+        // A paired machine that is listed is someone else's as well.
+        let config = CoordinationConfig {
+            not_owner_principals: names(&["laptop"]),
+            ..CoordinationConfig::default()
+        };
+        let owners = owner_principals(&config, &env(&[], true), &snapshot());
+        assert_eq!(owners, names(&["default", "maintainer"]));
     }
 
     #[test]

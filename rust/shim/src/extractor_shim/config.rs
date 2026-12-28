@@ -797,12 +797,9 @@ fn write_config(
     kept.push(chosen_begin(rerun, &raw));
     kept.extend(block.into_iter().map(|(k, v)| format!("{k}={}", quote(&v))));
     kept.push(END.into());
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let rendered = kept.join("\n") + "\n";
-    if rendered != raw {
-        fs::write(path, rendered).map_err(|e| e.to_string())?;
+    if rendered != raw || !private(path) {
+        crate::cli::write_private_settings(path, rendered.as_bytes())?;
     }
     println!(
         "wrote settings for the {} shim into {}",
@@ -810,6 +807,20 @@ fn write_config(
         path.display()
     );
     Ok(())
+}
+
+/// Whether only its owner can read the file (Windows: not looked at).
+fn private(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).is_ok_and(|info| info.permissions().mode() & 0o077 == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 /// Whether a `--cli` value names a path rather than a program to look up:
@@ -1264,6 +1275,60 @@ mod block_tests {
 
     fn write(seed: Option<&str>, kind: Kind, values: &[(&str, &str)]) -> String {
         write_with(seed, kind, values, Some((TASK, RERUN)))
+    }
+
+    /// The settings file may also hold the bank's keys, so it is its owner's
+    /// alone from its first byte, and stays where the user keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_file_is_its_owners_only() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let repo = Repo(std::env::temp_dir().join(format!("shim-mode-{}", uuid::Uuid::new_v4())));
+        let (ops, kept) = (repo.0.join("ops"), repo.0.join("kept"));
+        fs::create_dir_all(&kept).unwrap();
+        for folder in [&repo.0, &kept] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let env = ops.join(".env");
+        let values = BTreeMap::from([("port".to_owned(), "8082".to_owned())]);
+        let write = || write_config(&repo.0, &env, Kind::Claude, &values, None);
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        write().unwrap();
+        assert_eq!(mode(&env), 0o600, "a new file");
+        let text = fs::read_to_string(&env).unwrap();
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o644)).unwrap();
+        write().unwrap();
+        assert_eq!(mode(&env), 0o600, "an earlier file, its text unchanged");
+        assert_eq!(fs::read_to_string(&env).unwrap(), text);
+
+        // The file is replaced, not rewritten: without a folder to do that in,
+        // the earlier one stays and the answer says what to look at.
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&ops, fs::Permissions::from_mode(0o500)).unwrap();
+        // An account that may write anywhere, such as root, is not stopped.
+        if fs::write(ops.join("probe"), "").is_err() {
+            let error = write().unwrap_err();
+            assert!(
+                error.contains("check that you own its folder and may write there"),
+                "{error}"
+            );
+            assert_eq!(fs::read_to_string(&env).unwrap(), text);
+        }
+
+        // The user's own link to the file they keep elsewhere is followed.
+        fs::set_permissions(&ops, fs::Permissions::from_mode(0o700)).unwrap();
+        let target = kept.join("settings");
+        fs::write(&target, "PSEUDOLIFE_PG_PORT=5433\n").unwrap();
+        fs::remove_file(&env).unwrap();
+        symlink(&target, &env).unwrap();
+        write().unwrap();
+        assert!(fs::symlink_metadata(&env).unwrap().is_symlink());
+        assert_eq!(mode(&target), 0o600);
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .contains("PSEUDOLIFE_CLAUDE_SHIM_PORT=8082")
+        );
     }
 
     fn begin_lines(text: &str) -> Vec<&str> {
