@@ -37,6 +37,9 @@ const RP_ID: &str = "console.example.com";
 const ORIGIN: &str = "https://console.example.com:8443";
 const SECRET_HEX: &str = "4242424242424242424242424242424242424242424242424242424242424242";
 const UNREACHABLE: &str = "postgresql://unused@127.0.0.1:1/pl_cf_g2e_unused";
+/// Fails at once on every platform. Windows takes two seconds to refuse a
+/// closed port, too long for a test that asks for the bank dozens of times.
+const NO_ADDRESS: &str = "postgresql://unused@127.0.0.1:0/pl_cf_g2e_unused";
 
 fn sha(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
@@ -555,7 +558,7 @@ async fn maintainer_routes_serve_the_owners_logins() {
         link_row("visitor-tab", "visitor", "store", &sha(VISITOR_TOKEN)),
         link_row("caller-tab", "caller", "store", &sha(CALLER_TOKEN)),
     ];
-    let app = app(UNREACHABLE, true, rows, true);
+    let app = app(NO_ADDRESS, true, rows, true);
     let reads = crate::read::maintainer::PATHS.iter().map(|p| ("GET", *p));
     let actions = crate::maintainer_ops::PATHS.iter().map(|p| ("POST", *p));
     for (method, path) in reads.chain(actions) {
