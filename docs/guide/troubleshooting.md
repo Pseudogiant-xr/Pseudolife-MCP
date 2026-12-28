@@ -33,9 +33,10 @@ An installer that stops names what it found and the fix:
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
-  is built into its image. Later starts download nothing. If a rebuild
-  downloads the sidecar's model again, Docker's build cache was pruned;
-  the daemon's models are in their volume and are not affected.
+  is built into its image. During the daemon's download the installer shows
+  the size of each large file and how far it is. Later starts download nothing.
+  If a rebuild downloads the sidecar's model again, Docker's build cache was
+  pruned; the daemon's models are in their volume and are not affected.
 - **The daemon is unreachable after `wsl --shutdown`** (Windows). The
   forward of the host port is gone: `docker restart pseudolife-mcp-daemon`
   sets it up again.

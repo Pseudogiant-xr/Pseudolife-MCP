@@ -2909,14 +2909,14 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; without `urgent`, a signed maintainer message (`reason: maintainer_message`), mail from that conductor (`reason: conductor`) and the daemon's message that a lease was granted to the recipient (`reason: lease_grant`) ring it whatever its park says; for any other mail a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` when that urgent reopen or mail from the project's conductor rings a done park (not for a signed maintainer message or a granted lease) |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
-| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
+| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`, or `maintainer_hour` for signed maintainer messages to one recipient) | the parked need, if any; never with `maintainer_hour` |
 
 `reason` says which branch decided (`active`, `parked_done`, `wake_disabled`,
 `listener_unknown`, `listener_expired`, `listener_rearming`, `no_steer_path`,
-`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `conductor`,
-`need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed
-path at send time; it does not mean that a turn started, that the recipient
-read the message, or that it acted.
+`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `maintainer_message`,
+`conductor`, `lease_grant`, `need_not_cleared`, `no_park`, or a cap). `rung`
+is evidence of a known armed path at send time; it does not mean that a turn
+started, that the recipient read the message, or that it acted.
 
 A receipt for a recipient the board rings through T3 says what became of
 its notice and carries `wake.route`: `t3`, or `listener` once a withdrawal
@@ -6006,18 +6006,38 @@ in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
 run the launcher by the full path the installer and the session notices
 print.
 
-On a client machine, `pseudolife-mcp update --clients-only` uses
-`--daemon-url` first, then `PSEUDOLIFE_MCP_DAEMON_URL`. If neither is set
-and no local daemon container was found, it can read the private
-`pseudolife/connection.json` in the selected Codex home. It asks that
-daemon directly for its release on `/health` without a credential. A
-local container keeps the Docker update path. If Docker is installed but
-unavailable, only a remote connection can take the client path.
+**On a client machine** the update installs the release that the bank's
+daemon runs, so update the daemon first. It asks that daemon on `/health`,
+without a credential, and needs its address:
 
-An older updater such as 0.29.0 needs the URL before it can install the
-new client. Run `pseudolife-mcp update --clients-only --daemon-url https://bank.example.com`
-with your own daemon origin. If Codex refresh is deferred, run the printed
-command in a terminal to answer the hook approval question.
+```bash
+pseudolife-mcp update --daemon-url https://bank.example.com
+```
+
+- `PSEUDOLIFE_MCP_DAEMON_URL` in the environment does the same as the option,
+  which wins over it.
+- With neither, `pseudolife-mcp update --clients-only` can read the address
+  that is saved for Codex, in the private `pseudolife/connection.json` in the
+  selected Codex home. A plain `pseudolife-mcp update` does not read it: it
+  asks `http://127.0.0.1:8765`, and stops when no daemon answers there.
+- A local daemon container, even a stopped one, keeps the Docker update path.
+  Docker with only other containers does not. If Docker is installed but
+  unavailable, only a remote connection can take the client path.
+
+**An older client may need one of these once**, after the bank has the new
+release:
+
+- One such as 0.29.0 does not read the saved address: give it
+  `--daemon-url`, also with `--clients-only`.
+- 0.33.0 and earlier stop with `docker is installed but did not answer` where
+  Docker runs but holds no Pseudolife daemon. The command above, with an
+  address that is not loopback, goes on. If the bank is reached through a
+  tunnel at `127.0.0.1` or `localhost`, set `PSEUDOLIFE_DOCKER` to `none` for
+  that run, and add `--daemon-url` when the tunnel is not at
+  `http://127.0.0.1:8765`.
+
+If Codex refresh is deferred, run the printed command in a terminal to answer
+the hook approval question.
 
 | command | what it does |
 |---|---|
@@ -6816,9 +6836,8 @@ On a client-only machine the run reads the daemon's `/health` and, when the
 daemon runs a newer release than the current shim runtime here, installs
 exactly that release as a new shim runtime, refreshes the plugin cache and
 runs the Codex step, as `pseudolife-mcp update --clients-only` does. It
-never moves past the daemon's release and never downgrades; a daemon that
-does not answer changes nothing (attended, `--clients-only` falls back to
-the newest release; unattended it does not guess), and only a plain
+never moves past the daemon's release and never downgrades; when the daemon
+does not answer, nothing changes, as in an attended run, and only a plain
 release number (`N.N.N`) is installed, never a pre-release or anything else
 an unauthenticated `/health` might carry. It reads no knob and no
 board, and needs no bearer: running sessions keep their runtime and new

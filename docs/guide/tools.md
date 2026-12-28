@@ -146,6 +146,8 @@ Five rows above are summaries. The rest of what those tools do follows.
 - `run` uses the server-side extractor.
 - `runs` is the audit trail of recent passes.
 - `rollback` reverts the latest committed pass from its pre-image journal.
+  What you or an agent wrote after that pass stays, and the answer names it
+  ([details](dreaming.md#dream-runs--audit-and-rollback-schema-v27)).
 - `deep` is the full-corpus graph consolidation. It is a dry run unless
   `apply`, which snapshots the graph tables first. `snippets=false` omits
   candidate evidence. Responses carry evidence-enriched `merge_proposals`

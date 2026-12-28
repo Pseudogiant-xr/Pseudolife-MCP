@@ -682,7 +682,8 @@ message, then rerun the original installer:
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
 | A Python client choice recorded in `~/.pseudolife-mcp/client-engine` | Rerun with `PSEUDOLIFE_SHIM_ENGINE=native` (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`); that run moves the machine to the native client and removes the record. |
 | No native client for this platform, or none in the checkout's release | Run the installer on a platform releases carry (Linux x86_64 or aarch64, macOS Intel or Apple silicon, Windows x86_64); a machine there can use a daemon elsewhere with `--client-only`. |
-| The downloaded client does not run on this host | On Linux, use glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on macOS, 11 or newer; on Windows, check that nothing (an antivirus or an execution policy) blocks it. |
+| `ops/.env` belongs to another account, and this one may not read it | Run the installer as the account that installed Pseudolife from this checkout. On Linux and macOS the message names it. |
+| The downloaded client does not run on this host | On Linux, use glibc 2.35 or newer (Ubuntu 22.04, Debian 12), or, when the message says that no program may run from a folder, allow programs to run there as it says; on macOS, 11 or newer; on Windows, check that nothing (an antivirus or an execution policy) blocks it. |
 | Windows cannot start the client because a system library is missing (`0xC0000135`) | Install the Microsoft Visual C++ Redistributable for x64, or check out a release tag that bundles the Windows C runtime and rerun its installer. |
 | The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. |
 | The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works); if it is the retired Python daemon, move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`; then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. A bank volume the installer created that never held a deployment is not refused: a rerun finishes that install. |
@@ -999,8 +1000,8 @@ If the manager must perform the redeploy itself, first run the standalone
 backup below and retain the old image tag for rollback. Set
 `PSEUDOLIFE_IMAGE_TAG` in both manager and host env file to the chosen
 published release, redeploy the unchanged stack, and verify `/health` and
-a memory call. Run `pseudolife-mcp update --clients-only --tag <that-version>`
-on client machines afterwards.
+a memory call. Run `pseudolife-mcp update --clients-only --tag <that-version>
+--daemon-url <url>`, with the bank's address, on client machines afterwards.
 
 Before the manager's **next redeploy**, set `PSEUDOLIFE_IMAGE_TAG` in both
 its environment and the host env file to the version the successful update
