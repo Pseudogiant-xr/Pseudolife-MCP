@@ -401,7 +401,8 @@ private_regular() {
 # Prints the token in the file "$1" when it may go to the daemon address "$2",
 # and fails otherwise. A token file that Pseudolife stores for a bank lies
 # beside `pseudolife-bank-address`, which holds that bank's address in one
-# line. Without that file the token is printed as it is. This says yes alone
+# line. Without that file the token is printed as it is, except in a folder
+# `banks/<20 hexadecimal digits>`, where it has to be. This says yes alone
 # only when every byte of that file is the address in use, in the spelling
 # Pseudolife stores, and one line end. Everything else (another address or
 # spelling, a damaged file) the native client answers
@@ -411,24 +412,32 @@ private_regular() {
 # there, it is compared whole, in one reading, and the token is printed from
 # the file that was open before, so the two are one folder's.
 token_for_address() (
-    file=$1 url=$2 inside=$1 beside=pseudolife-bank-address
+    file=$1 url=$2 beside=pseudolife-bank-address
     launcher="" answer=""
     case "$OSTYPE" in
         msys*|mingw*|cygwin*) name=${file##*[/\\]} ;;
         *) name=${file##*/} ;;
     esac
     folder=${file%"$name"}
-    if [ -n "$folder" ]; then
-        # -P: a `..` after a link means here what it means to cat.
-        CDPATH='' cd -P -- "$folder" >/dev/null 2>&1 || exit 1
-        inside=./$name
-    fi
+    # -P: a `..` after a link means here what it means to cat.
+    CDPATH='' cd -P -- "${folder:-.}" >/dev/null 2>&1 || exit 1
+    inside=./$name
     # On Windows a shell stands in a folder's name, not in the folder; the open
     # file keeps Windows from renaming it.
     exec 3<&-
-    [ ! -f "$inside" ] || { exec 3< "$inside"; } 2>/dev/null
+    plain=""
+    [ ! -f "$inside" ] || { plain=1; exec 3< "$inside"; } 2>/dev/null
     if [ ! -e "$beside" ] && [ ! -L "$beside" ]; then
-        cat "$inside"
+        # In a folder that Pseudolife made for a bank, that file was lost. The
+        # path keeps the capitals it was given in, which some systems ignore.
+        hex='[0123456789abcdefABCDEF]' hex=$hex$hex$hex$hex$hex
+        case "$PWD" in
+            */[Bb][Aa][Nn][Kk][Ss]/$hex$hex$hex$hex)
+                printf '%s\n' "pseudolife-mcp: not sending the token in $file: $beside beside it, which names the address it is for, is missing; fix: on the bank's computer run \`pseudolife-mcp invite <name>\`, then here \`pseudolife-mcp connect <address> --read-code\`." >&2
+                exit 1 ;;
+        esac
+        # The file that was open during the look, not one by its name now.
+        if [ -n "$plain" ]; then { cat <&3; } 2>/dev/null; else cat "$inside"; fi
         exit
     fi
     # The stored spelling of the address in use, or nothing where that takes
@@ -479,6 +488,8 @@ token_for_address() (
                 exit 1 ;;
         esac
     fi
+    # Only an address is shown: anything more could hold a password.
+    case "${url#*://}" in *[@/?#]*) url="the address in use" ;; esac
     printf '%s\n' "pseudolife-mcp: not sending the token in $file to $url: $beside beside it does not hold that address, and no native client answered whether it means the same one; fix: update the native client (rerun the installer)." >&2
     exit 1
 )
@@ -521,6 +532,32 @@ claude_connection() {
     gate_auth "${PSEUDOLIFE_MCP_TOKEN:-}" "${PSEUDOLIFE_MCP_TOKEN_FILE:-}"
 }
 
+# Whether the saved connection holds an address and a login for it that can both
+# be read. It was saved as a whole, so it then counts before every variable that
+# Codex inherited. Anything else is for the checks below.
+saved_pair() {
+    local token
+    [ -n "$1" ] && [ -n "$2" ] && private_regular "$2" 4096 || return 1
+    token=$(token_for_address "$2" "${1%/}" 2>/dev/null) || return 1
+    case "${token%$'\r'}" in ''|*[[:space:]]*) return 1 ;; esac
+}
+
+# Reads the address and the token file of the saved connection from the file in
+# one read. False when it is not as `connect`, `update` and the installers write
+# it.
+read_connection() {
+    local first version url file last more=""
+    {
+        IFS= read -r first && IFS= read -r version && IFS= read -r url &&
+            IFS= read -r file && IFS= read -r last &&
+            ! IFS= read -r more && [ -z "$more" ]
+    } < "$1" || return 1
+    [ "$first$version$last" = '{  "version": 1,}' ] || return 1
+    URL_B64=$(printf '%s\n' "$url" |
+        sed -n 's/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p')
+    TOKEN_FILE_B64=$(printf '%s\n' "$file" |
+        sed -n 's/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p')
+}
 decode_connection_value() {
     local value
     if value=$(printf '%s' "$1" | base64 --decode 2>/dev/null); then
@@ -533,28 +570,28 @@ decode_connection_value() {
 # Codex's daemon: the managed connection file setup writes under the Codex
 # home (a canonical five-line record naming the daemon URL and a rotatable
 # bearer file, base64), else the explicit settings, with the same checks
-# coordination-start.sh and session-end.sh make: an explicit URL may not
-# disagree with the managed one, an explicit credential file needs the
-# matching managed URL, and a tokenless managed connection ignores both.
+# coordination-start.sh and session-end.sh make: a managed connection whose
+# address and login can both be read, and a tokenless one, ignore the explicit
+# settings. Else an explicit URL may not disagree with the managed one, and an
+# explicit credential file needs the matching managed URL.
 codex_connection() {
     local home="${CODEX_HOME:-${HOME}/.codex}" connection managed="" managed_url=""
-    local managed_token_file="" url_b64 token_b64 tokenless="" explicit_url="" token_file=""
+    local managed_token_file="" tokenless="" explicit_url="" token_file="" saved=""
     connection="$home/pseudolife/connection.json"
     if [ -e "$connection" ]; then
-        private_regular "$connection" 16384 || return 1
-        [ "$(wc -l < "$connection")" -eq 5 ] &&
-            [ "$(sed -n '1p' "$connection")" = '{' ] &&
-            [ "$(sed -n '2p' "$connection")" = '  "version": 1,' ] &&
-            [ "$(sed -n '5p' "$connection")" = '}' ] || return 1
-        url_b64=$(sed -n '3s/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p' "$connection")
-        token_b64=$(sed -n '4s/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p' "$connection")
-        managed_url=$(decode_connection_value "$url_b64")
-        managed_token_file=$(decode_connection_value "$token_b64")
+        private_regular "$connection" 16384 && read_connection "$connection" || return 1
+        managed_url=$(decode_connection_value "$URL_B64")
+        managed_token_file=$(decode_connection_value "$TOKEN_FILE_B64")
         [ -n "$managed_url" ] || return 1
         managed=1
     fi
     if [ -n "$managed" ] && [ -z "$managed_token_file" ]; then
         tokenless=1
+    elif [ -n "$managed" ] &&
+            [ -n "${PSEUDOLIFE_MCP_DAEMON_URL:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
+            saved_pair "$managed_url" "$managed_token_file"; then
+        saved=1
+        token_file=$managed_token_file
     else
         explicit_url="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
         token_file="${PSEUDOLIFE_MCP_TOKEN_FILE:-$managed_token_file}"
@@ -563,7 +600,7 @@ codex_connection() {
             [ "${explicit_url%/}" != "${managed_url%/}" ]; then
         return 1
     fi
-    if [ -z "$tokenless" ] && [ -n "$managed_url" ] &&
+    if [ -z "$tokenless$saved" ] && [ -n "$managed_url" ] &&
             [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
             { [ -z "$explicit_url" ] ||
               [ "${explicit_url%/}" != "${managed_url%/}" ]; }; then

@@ -19,17 +19,46 @@ pub fn effective_value(server: &Map<String, Value>, key: &str) -> Option<String>
     None
 }
 
+/// Whether two names are one variable: Windows does not look at the case.
+pub(crate) fn same_name(one: &str, other: &str) -> bool {
+    one == other || (cfg!(windows) && one.eq_ignore_ascii_case(other))
+}
+
+/// Whether Codex gives the server of this registration `key` from the shell.
+/// It gets the entry's variables and those that `env_vars` forwards, as
+/// `"NAME"` or `{ name = "NAME" }`.
+pub(crate) fn forwards(server: &Map<String, Value>, key: &str) -> bool {
+    let named = |item: &Value| {
+        let name = item.get("name").unwrap_or(item).as_str();
+        name.is_some_and(|name| same_name(name, key))
+    };
+    server
+        .get("env_vars")
+        .and_then(Value::as_array)
+        .is_some_and(|vars| vars.iter().any(named))
+}
+
+/// Whether the registration takes its address from the shell. An entry without
+/// an address that does not is for the default address.
+pub(crate) fn forwards_address(server: &Map<String, Value>) -> bool {
+    forwards(server, URL_KEY)
+}
+
 pub fn daemon_url(server: &Map<String, Value>) -> Result<String, SetupError> {
-    let url = effective_value(server, URL_KEY)
-        .or_else(|| {
-            if server.is_empty() {
-                std::env::var(URL_KEY).ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.to_owned());
-    validated_daemon_url(&url)
+    let forwarded = forwards_address(server);
+    let url = effective_value(server, URL_KEY).or_else(|| {
+        if server.is_empty() || forwarded {
+            std::env::var(URL_KEY).ok()
+        } else {
+            None
+        }
+    });
+    if url.is_none() && forwarded {
+        return Err(SetupError::detail(format!(
+            "Codex's entry takes {URL_KEY} from the shell it is started in, and none was found here; write the address into that entry's env, then retry. No connection settings were changed."
+        )));
+    }
+    validated_daemon_url(url.as_deref().unwrap_or(crate::daemon_url::DEFAULT_URL))
 }
 
 // The 21 November 2026 disposable-guest probe returned HTTP 200 after
@@ -197,6 +226,32 @@ pub async fn configure_credential_file(
         config,
         installer_connection,
         verify_installer_credential,
+        None,
+    )
+    .await
+}
+
+/// Where a token that the installer brought is kept, once the daemon at the
+/// address accepted it: the file for Codex to name.
+pub(crate) type Keep<'a> = &'a dyn Fn(&str, &str) -> Result<PathBuf, String>;
+
+/// [`configure_credential_file`], with the installer's token kept by `keep`
+/// instead of in Codex's own copy.
+pub(crate) async fn configure_credential_file_kept(
+    client: &mut impl Rpc,
+    home: &Path,
+    cwd: &Path,
+    installer_connection: Option<(&str, Option<&str>)>,
+    keep: Keep<'_>,
+) -> Result<Value, SetupError> {
+    configure_credential_file_with_check(
+        client,
+        home,
+        cwd,
+        None,
+        installer_connection,
+        verify_installer_credential,
+        Some(keep),
     )
     .await
 }
@@ -208,6 +263,7 @@ async fn configure_credential_file_with_check(
     config: Option<Value>,
     installer_connection: Option<(&str, Option<&str>)>,
     check: impl AsyncFnOnce(&TokenFor) -> Result<(), SetupError>,
+    keep: Option<Keep<'_>>,
 ) -> Result<Value, SetupError> {
     let config = match config {
         Some(value) => value,
@@ -263,7 +319,13 @@ async fn configure_credential_file_with_check(
             CredentialProvider::new(Some(token.to_owned()), None)
                 .map_err(|_| SetupError("The installer-provided daemon credential is invalid."))?;
             check(&bank_store::given(&url, token)).await?;
-            literal = Some(token.to_owned());
+            match keep {
+                Some(keep) => {
+                    let file = keep(&url, token).map_err(SetupError::detail)?;
+                    source = Some(file.to_string_lossy().into_owned());
+                }
+                None => literal = Some(token.to_owned()),
+            }
         }
         selected_url = Some(url);
     }
@@ -345,6 +407,7 @@ async fn configure_credential_file_with_check(
         after: private_after,
         literal,
         write,
+        over: None,
     };
     let applied = apply_replace(client, cwd, plan).await?;
     let mut report = json!({"credential_file_configured":true,"credential_file_path":target,"daemon_url":url,
@@ -407,6 +470,7 @@ mod tests {
                     let (url, token) = (pair.url(), pair.token());
                     installer_check_result(url, async |_| probe(url, token).await).await
                 },
+                None,
             )
             .await
         }

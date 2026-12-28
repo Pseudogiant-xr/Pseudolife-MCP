@@ -72,6 +72,8 @@ KNOWN = {
             "board::host::tests::a_binding_is_written_privately_and_rewritten_only_when_it_changes",
             "cli::connect::user_env::registry_tests::"
             "the_registry_backend_writes_reads_back_and_broadcasts_a_user_value",
+            "cli::update::unattended::schedule::reschedule::real_tests::"
+            "a_real_task_reads_back_with_every_letter_and_its_start_date",
         ),
     },
     f"{CLIENT}::board_host": {WINDOWS_VM: ("an_admitted_route_is_bound_under_the_bank",)},

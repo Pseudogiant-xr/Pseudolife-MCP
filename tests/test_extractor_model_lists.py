@@ -446,13 +446,6 @@ READERS: dict[tuple[str, str], Spot] = {
     (GUIDE, "Codex default"): _text_spot(
         r"`127\.0\.0\.1:8086`,\s+serving\s+`([^`]+)`\s+by\s+default", _same, _default(openai),
         "Another endpoint, serving `gpt-0-example` by default, is no business of this one."),
-    ("README.md", "GPT versions"): _text_spot(
-        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+([^()]+?)\s+\(", lambda listed: [word.removeprefix("GPT-") for word in _words(listed)],
-        lambda cat: list(dict.fromkeys(_parts(m["id"])[1] for m in cat.openai.models)),
-        "A free ChatGPT plan: GPT-0 (`gpt-0-example`) only.", ", GPT-{version}"),
-    ("README.md", "Codex default"): _text_spot(
-        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+[^()]+\(`([^`]+)`\s+by\s+default\)", _same, _default(openai),
-        "Another shim (`gpt-0-example` by default) is made up."),
     ("docs/atlas/atlas.json", "Codex default"): _json_spot(_atlas_default, _default(openai), _other_atlas_node),
     ("evals/claude_shim.py", "/models list"): _python_spot(
         _shim_models, lambda cat: [*_shims_order(cat.claude), "extractor", "bench"], _OTHER_LIST, _serve),

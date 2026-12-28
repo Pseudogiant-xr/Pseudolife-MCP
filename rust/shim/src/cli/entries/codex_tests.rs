@@ -186,9 +186,51 @@ fn every_form_of_the_registration_is_told_apart() {
     let entry = found(&home);
     assert_eq!(
         (entry.kind, entry.url.clone(), entry.literal),
-        (Kind::Program, Setting::Unset, true)
+        (
+            Kind::Program,
+            Setting::Text(crate::daemon_url::DEFAULT_URL.into()),
+            true
+        )
     );
     assert_eq!(entry.pair(), None);
+}
+
+/// Codex starts its server without the shell's variables, so an entry without
+/// an address is for the default one, unless it forwards the shell's.
+#[tokio::test]
+async fn a_registration_without_an_address_is_for_the_default_one() {
+    let home = Home::new();
+    let text = |more: &str| {
+        format!(
+            "[mcp_servers.pseudolife-memory]\ncommand = \"x\"\n{more}[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN_FILE = \"/old.token\"\n"
+        )
+    };
+    for more in [
+        "env_vars = [\"PSEUDOLIFE_MCP_DAEMON_URL\"]\n",
+        "env_vars = [\"HOME\", { name = \"PSEUDOLIFE_MCP_DAEMON_URL\" }]\n",
+    ] {
+        home.write(&text(more));
+        assert_eq!(found(&home).url, Setting::Unset, "{more}");
+    }
+    for more in ["", "env_vars = [\"HOME\"]\n"] {
+        home.write(&text(more));
+        let entry = found(&home);
+        let url = crate::daemon_url::DEFAULT_URL;
+        assert_eq!(entry.pair().unwrap().url, url, "{more}");
+        // Both are written together, so the entry names its bank from then on.
+        let mut fake = FakeCodex::new(&home.0, user(&text(more)));
+        let new = Pair {
+            url: url.into(),
+            file: "/banks/new.token".into(),
+        };
+        replace_through(&mut fake, &home.0, &home.0, &entry, &new)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.writes[0]["edits"][0]["value"],
+            json!({URL_KEY: url, FILE_KEY: "/banks/new.token"})
+        );
+    }
 }
 
 /// The lock of the other writers lies beside the file that a linked
@@ -279,4 +321,97 @@ fn a_saved_connection_without_a_token_is_not_given_one() {
         std::fs::read(&path).unwrap(),
         codex::connection_bytes(BANK, "")
     );
+}
+
+/// The token that a registration holds itself, for a comparison only.
+#[test]
+fn a_registration_can_hold_a_token_itself() {
+    for (server, held) in [
+        (
+            json!({"command": "x", "env": {TOKEN_KEY: "t-env"}}),
+            Some("t-env"),
+        ),
+        (
+            json!({"url": BANK, "http_headers": {"authorization": "Bearer t-header"}}),
+            Some("t-header"),
+        ),
+        (
+            json!({"url": BANK, "http_headers": {"Authorization": "Basic x"}}),
+            None,
+        ),
+        (json!({"url": BANK, "bearer_token_env_var": "TOKEN"}), None),
+        (json!({"command": "x", "env": {FILE_KEY: "/x.token"}}), None),
+    ] {
+        let entry = entry(&server);
+        assert_eq!(entry.token().as_deref(), held, "{server}");
+        assert!(!format!("{entry:?}").contains("t-"), "{server}");
+    }
+}
+
+/// Such an entry is not changed, and the token file it names still counts.
+#[test]
+fn an_entry_with_another_spelling_still_names_its_token_file() {
+    let lower = FILE_KEY.to_lowercase();
+    let named = |env: Value| {
+        let entry = entry_on(&json!({"command": "x", "env": env}), true);
+        assert_eq!(entry.kind, Kind::Other);
+        entry.file
+    };
+    let text = |text: &str| Setting::Text(text.to_owned());
+    assert_eq!(named(json!({&lower: "/x"})), text("/x"));
+    assert_eq!(named(json!({&lower: "/x", FILE_KEY: "/x"})), text("/x"));
+    assert_eq!(named(json!({&lower: "/x", FILE_KEY: "/y"})), Setting::Other);
+    assert_eq!(named(json!({URL_KEY.to_lowercase(): BANK})), Setting::Unset);
+}
+
+/// Windows reads a variable's name without regard to its case. An entry with
+/// another spelling of ours names a bank that this client would not see.
+#[test]
+fn another_spelling_of_a_variable_is_not_read_as_a_missing_one() {
+    let lower = URL_KEY.to_lowercase();
+    for (names, on_windows) in [
+        (vec![URL_KEY, FILE_KEY, "Path"], false),
+        (vec![lower.as_str(), FILE_KEY], true),
+        (vec![URL_KEY, lower.as_str()], true),
+        (vec!["Pseudolife_Mcp_Token"], true),
+    ] {
+        assert_eq!(
+            super::super::other_spelling(names.clone(), true),
+            on_windows
+        );
+        assert!(!super::super::other_spelling(names, false));
+    }
+    let found = entry(&json!({"command": "x", "env": {lower: BANK, FILE_KEY: "/x"}}));
+    let kind = if cfg!(windows) {
+        Kind::Other
+    } else {
+        Kind::Program
+    };
+    assert_eq!(found.kind, kind);
+}
+
+/// Codex is asked outside of every project first, and about the projects only
+/// when it matters.
+#[tokio::test]
+async fn codex_is_asked_what_else_sets_the_connection() {
+    let home = Home::new();
+    home.write(CONFIG);
+    let work = home.0.join("work");
+    std::fs::create_dir_all(work.join(".codex")).unwrap();
+    std::fs::write(work.join(".codex/config.toml"), "").unwrap();
+    let mut held = user(CONFIG);
+    held["projects"][work.to_str().unwrap()] = json!({"trust_level": "trusted"});
+    let mut fake = FakeCodex::new(&home.0, held);
+    let entry = found(&home);
+    let starts = Starts::default();
+    for everywhere in [false, true] {
+        let told = told_through(&mut fake, &home.0, everywhere, &starts);
+        let told = told.await.unwrap();
+        assert_eq!(told.undecided(&entry), None);
+        assert_eq!(told.projects.found.len(), usize::from(everywhere));
+    }
+    fake.project = json!({URL_KEY: "https://other.example.com"});
+    let told = told_through(&mut fake, &home.0, false, &starts);
+    let why = told.await.unwrap().undecided(&entry).unwrap();
+    assert!(why.starts_with("another configuration of Codex"), "{why}");
 }

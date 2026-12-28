@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=8
+NATIVE_INSTALLER_PROTOCOL=9
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1832,7 +1832,7 @@ client_only_preflight() {
         else
             NATIVE_HOST_CHANGING=1
             token_report=$(printf '%s\n' "$token_value" |
-                native_helper credentials write-token-file --path "$TOKEN_FILE") || true
+                native_helper credentials write-token-file --path "$TOKEN_FILE" --daemon-url "$DAEMON_URL") || true
             token_value=""
             case "$token_report" in
                 *'"written"'*) step "Wrote the token file $TOKEN_FILE (owner-only; the token is not shown)." ;;
@@ -2143,6 +2143,113 @@ if [ -z "${CLIENT_ONLY:-}" ]; then
     fi
 fi
 # <<< memory check <<<
+# >>> disk check >>>
+# The disk Docker needs at the peak of an install, checked before anything is
+# pulled or built (issue #2732). The numbers were measured on a clean Ubuntu
+# 24.04 system in December 2026 and rounded up; docs/guide/install-and-move.md
+# has them. Refused is only what is known not to fit: a first install, or a
+# switch to the local extractor. Where part of it may be here already, or the
+# user's own override changes the extractor, the need is said and the install
+# goes on.
+DISK_DAEMON_GB=6
+DISK_SIDECAR_GB=18
+# Docker 28 and older, and a host upgraded from them, keep an image once.
+DISK_SIDECAR_ONCE_GB=7
+# What every install asks for: later steps refuse below 8 GiB.
+DISK_LEAST_GB=9
+EXTRACTOR_RECIPE=2
+docker_data_folder() {  # where this host's Docker keeps images; nothing when that is not here
+    local name system root rest images address
+    IFS='|' read -r name system root rest <<< "$disk_about"
+    # Docker Desktop keeps its data on a virtual disk of its own, and a remote
+    # Docker on another machine, whose name it then gives.
+    [ "$name" = "$(uname -n)" ] || return 0
+    case "$system" in *"Docker Desktop"*) return 0 ;; esac
+    [ -d "$root" ] || return 0
+    images="$root"
+    # Docker 29 and newer leave the images to containerd: one that Docker runs
+    # itself, under its root folder, or the system's, which says where. One
+    # started with options of its own may use another folder.
+    case "$rest" in *io.containerd.snapshotter*)
+        address="$(docker info --format '{{.Containerd.Address}}' 2>/dev/null)" || return 0
+        case "$address" in
+            */run/docker/containerd/containerd.sock) ;;
+            */run/containerd/containerd.sock)
+                case "$(ps -o args= -C containerd 2>/dev/null)" in ""|*" "*) return 0 ;; esac
+                images="$(containerd config dump 2>/dev/null | sed -n "s/^root = [\"']\(.*\)[\"']\$/\1/p")" || return 0 ;;
+            *) return 0 ;;
+        esac ;;
+    esac
+    [ -n "$images" ] && [ -d "$images" ] || return 0
+    # The models go into a volume under Docker's root folder. With images and
+    # volumes on two disks, neither reading speaks for the whole.
+    [ "$(df -Pk "$images" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" = "$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" ] || return 0
+    printf '%s\n' "$images"
+}
+# An extractor image of an older release works and is never built again here,
+# as in `pseudolife-mcp update`: stage 7 leaves its build out.
+DISK_KEEP_EXTRACTOR=""
+if [ -z "${CLIENT_ONLY:-}" ]; then
+    disk_need=0
+    disk_partly=""     # part of the need may be met already
+    disk_build=""      # the local extractor is still to be built
+    disk_about="$(docker info --format '{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}' 2>/dev/null)" || disk_about=""
+    # containerd's store keeps an image packed and unpacked beside the build
+    # cache, so the model lies there three times.
+    disk_sidecar=$DISK_SIDECAR_ONCE_GB
+    case "$disk_about" in ""|*io.containerd.snapshotter*) disk_sidecar=$DISK_SIDECAR_GB ;; esac
+    if ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
+        disk_need=$DISK_DAEMON_GB
+        # An install that broke off, or a stack taken down.
+        if docker volume inspect pseudolife-mcp_pseudolife_rust_models >/dev/null 2>&1; then disk_partly=1; fi
+    elif [ "$disk_sidecar" = "$DISK_SIDECAR_GB" ]; then
+        # The build keeps what it took, and with this store it also replaces
+        # PostgreSQL's container, after a bank backup that asks for its own room.
+        disk_sidecar=$((disk_sidecar + DISK_LEAST_GB))
+    fi
+    if ! extractor_disables_sidecar; then
+        if [ -f "$override_file" ] && grep -q pseudolife-extractor "$override_file"; then
+            case "$(head -1 "$override_file")" in
+                "# pseudolife-mcp install: managed override "*) ;;
+                *) disk_partly=1 ;;
+            esac
+        fi
+        if disk_labels="$(docker image inspect --format '{{json .Config.Labels}}' pseudolife-extractor:gemma4-e4b 2>/dev/null)"; then
+            case "$disk_labels" in
+                *"\"pseudolife.extractor.recipe\":\"$EXTRACTOR_RECIPE\""*) ;;  # this release's
+                *)
+                    DISK_KEEP_EXTRACTOR=1
+                    step "The local extractor stays as it is: the installer does not build an older release's image again." ;;
+            esac
+        else
+            disk_build=1
+        fi
+        [ -z "$disk_build" ] || disk_need=$((disk_need + disk_sidecar))
+    fi
+    if [ "$disk_need" -gt 0 ]; then
+        disk_folder="$(docker_data_folder)"
+        disk_free=""
+        [ -z "$disk_folder" ] || disk_free="$(df -Pk "$disk_folder" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 * 1024 / 1000000000 }')" || disk_free=""
+        case "$disk_free" in *[!0-9]*) disk_free="" ;; esac
+        disk_ask=$disk_need
+        [ "$disk_ask" -ge "$DISK_LEAST_GB" ] || disk_ask=$DISK_LEAST_GB
+        if [ -z "$disk_free" ]; then
+            step "Extractor mode $EXTRACTOR needs about $disk_ask GB of free disk in Docker's storage, which cannot be measured from here."
+        elif [ "$disk_free" -ge "$disk_need" ]; then
+            :
+        elif [ -n "$disk_partly" ]; then
+            step "Extractor mode $EXTRACTOR can need up to $disk_ask GB of free disk while it installs, and $disk_free GB are free in $disk_folder, where Docker keeps its data. Part of that may be here already, so the install goes on."
+        else
+            disk_left="Nothing was changed."
+            [ -z "${NATIVE_STAGED:-}" ] || disk_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+            disk_less=""
+            [ -z "$disk_build" ] || disk_less=", or rerun with a mode that runs no local model, which takes $DISK_LEAST_GB GB of free disk: --extractor claude-only, --extractor openai-only, or --extractor endpoint --extractor-url <url> --model <name>"
+            echo "Extractor mode $EXTRACTOR needs about $disk_ask GB of free disk while it installs, and $disk_free GB are free in $disk_folder, where Docker keeps its data. Free up space there$disk_less. $disk_left" >&2
+            exit 2
+        fi
+    fi
+fi
+# <<< disk check <<<
 
 # ── 3b. dreamer model choice (Claude-shim modes only) ──────────────────────
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
@@ -2555,6 +2662,7 @@ if [ -z "$CLIENT_ONLY" ]; then
     for engine_file in ${engine_files[@]+"${engine_files[@]}"}; do
         engine_state_args+=(--overlay "$engine_file")
     done
+    [ -z "${DISK_KEEP_EXTRACTOR:-}" ] || engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor.yml")
     compose_snapshot_json="$(installer_state plan --snapshot --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"})" || exit 1
     compose_plan="$(printf '%s' "$compose_snapshot_json" | native_helper json-field action)"
     case "$compose_plan" in
@@ -3009,7 +3117,7 @@ connect_existing_registration() {
         if [ "$connect_rc" -ne 0 ]; then
             [ -z "$grouped" ] || return 1
             case "$connect_rc" in
-                1) connect_meaning="a write failed, and every file it wrote was rolled back" ;;
+                1) connect_meaning="an entry could not be changed as planned (see its reason above), and the others are done" ;;
                 4) connect_meaning="verification failed, and nothing was written (see its reason above)" ;;
                 5) connect_meaning="the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect" ;;
                 *) connect_meaning="see its message above" ;;
@@ -3435,22 +3543,9 @@ done
 # Claude Desktop launches MCP servers with a sanitized environment, so a
 # token-gated daemon needs a token FILE path on the entry — never the value,
 # and never an OS env var, which Desktop cannot see (2026-09-19 incident).
-# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise, when any token is
-# configured for the daemon, use a private default path. The registrar
-# WRITES that file (owner-only) from the token source below, or migrates a
-# literal already in the entry, and never points the entry at a file it did
-# not write or validate.
-desktop_token_file() {
-    if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-        echo "$PSEUDOLIFE_MCP_TOKEN_FILE"
-        return 0
-    fi
-    if [ -z "${PSEUDOLIFE_MCP_TOKEN:-}" ] && [ -z "${PSEUDOLIFE_MCP_TOKENS:-}" ] &&
-        [ -z "$(get_env PSEUDOLIFE_MCP_TOKEN)" ] && [ -z "$(get_env PSEUDOLIFE_MCP_TOKENS)" ]; then
-        return 0
-    fi
-    echo "$HOME/.pseudolife-mcp/claude-desktop.token"
-}
+# Honour an explicit PSEUDOLIFE_MCP_TOKEN_FILE; otherwise the registrar puts
+# the daemon's token for Claude Desktop into the folder of this bank, and
+# never points the entry at a file it did not write or validate.
 # The singular daemon token, from the installer's environment or ops/.env
 # (a per-principal PSEUDOLIFE_MCP_TOKENS map names no single value to copy).
 desktop_token_source() {
@@ -3523,9 +3618,10 @@ register_client() {
     fi
 }
 # <<< client registration helpers <<<
-# Board credentials for the Claude Code and Gemini shims: an owner-only token
-# file per client holding its principal's own PSEUDOLIFE_MCP_TOKENS entry,
-# else the singular token; the shim re-reads it per call. Claude Code also
+# Board credentials for the Claude Code, Gemini and Antigravity shims: an
+# owner-only token file per client, in the folder of this bank, holding its
+# principal's own PSEUDOLIFE_MCP_TOKENS entry, else the singular token; the
+# shim re-reads it per call. Claude Code also
 # gets a private directory for its board address, keyed by session id so
 # `claude --resume <id>` keeps it. The plugin's hooks read the Claude Code
 # process environment, not the registration, so they get the file through
@@ -3535,16 +3631,15 @@ CLIENT_DAEMON_URL="${DAEMON_URL:-$(get_env PSEUDOLIFE_MCP_DAEMON_URL)}"
 CLIENT_DAEMON_URL="${CLIENT_DAEMON_URL:-http://127.0.0.1:8765}"
 CLAUDE_AGENT_STATE_DIR="$HOME/.pseudolife-mcp/claude-code-agents"
 CLAUDE_JSON="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
-client_token_file() {  # $1 = principal; echoes the token file it wrote or kept, or nothing
+client_token_file() {  # $1 = principal; echoes its token file for this bank, or nothing
     [ "$TRANSPORT" = shim ] || return 0
-    client_target="$HOME/.pseudolife-mcp/$1.token"
     # The value rides process-scoped env vars, never an argument.
     client_output=$(PSEUDOLIFE_INSTALLER_TOKEN="$(desktop_token_source)" \
         PSEUDOLIFE_INSTALLER_TOKENS="$(desktop_tokens_source)" \
-        native_helper credentials token-file \
-        --principal "$1" --path "$client_target") || true
+        native_helper credentials bank-login \
+        --principal "$1" --daemon-url "$CLIENT_DAEMON_URL") || true
     case "$client_output" in
-        *'"ready"'*) printf '%s\n' "$client_target" ;;
+        *'"ready"'*) printf '%s' "$client_output" | native_helper json-field path ;;
         *'"tokenless"'*) ;;
         *) echo "WARNING: could not write the $1 token file ($client_output); its registration gets no board credential." >&2 ;;
     esac
@@ -3581,6 +3676,8 @@ if { [ "${HOOK_CLAUDE:-}" = plugin ] || [ -n "${CLIENT_ONLY:-}" ]; } && [ -n "$C
                 step "Claude Code plugin hooks: PSEUDOLIFE_MCP_TOKEN_FILE set in ~/.claude/settings.json (env)."
             fi ;;
         *'"kept"'*|*'"unchanged"'*) ;;
+        # Another entry of Claude Code works with the login in the settings.
+        *'"held"'*) echo "WARNING: $(printf '%s' "$settings_output" | native_helper json-field recovery)." >&2 ;;
         *) CLIENT_HOOK_SETTINGS_WARNING="Hook credentials were not written. Set the daemon URL and token file in the env block of $claude_hook_settings as shown above."
            echo "WARNING: could not give the Claude Code hooks the token file ($settings_output). Set PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE and PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL in the env block of $claude_hook_settings." >&2 ;;
     esac
@@ -3609,21 +3706,20 @@ for selected_client in $CLIENTS; do
         if [ -n "${CLIENT_ONLY:-}" ]; then
             ag_args+=(--token-file "$TOKEN_FILE")
         else
-            ag_args+=(--path "$HOME/.pseudolife-mcp/antigravity-local.token")
+            # An entry that names a bank already keeps it.
+            ag_token_file="$(client_token_file antigravity)"
+            if [ -z "$ag_token_file" ] && client_requires_bearer; then
+                warn_client_failure antigravity "The daemon requires a bearer token, and the client credential file could not be prepared. Repair its credential setup and rerun the installer."
+                continue
+            fi
+            ag_args+=(--token-file "$ag_token_file" --keep)
         fi
-        ag_token=""
-        ag_tokens=""
-        if [ -z "$CLIENT_ONLY" ]; then
-            ag_token="$(desktop_token_source)"
-            ag_tokens="$(desktop_tokens_source)"
-        fi
-        if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
+        if ag_report=$(native_helper "${ag_args[@]}"); then
             step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
         else
             ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
             warn_client_failure antigravity "${ag_why:-The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun.}"
         fi
-        unset ag_token ag_tokens
         continue
     fi
     if [ "$selected_client" = claude-desktop ]; then
@@ -3640,33 +3736,31 @@ for selected_client in $CLIENTS; do
             warn_client_failure claude-desktop "pseudolife-mcp shim installation did not yield a usable executable — Claude Desktop not wired. Re-run once the native client installs."
             continue
         fi
-        token_file="$(desktop_token_file)"
         token_source=""
         tokens_source=""
         desktop_args=(--command "$SHIM_PATH" --writer-id claude-desktop)
         if [ -n "${CLIENT_ONLY:-}" ]; then
             # The operator's file as it is: a remote daemon's token is never copied.
             desktop_args+=(--daemon-url "$CLIENT_DAEMON_URL" --token-file "$TOKEN_FILE")
-        elif [ -n "$token_file" ]; then
-            if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-                desktop_args+=(--token-file "$token_file")
-            else
-                desktop_args+=(--default-token-file "$token_file")
-            fi
+        else
+            desktop_args+=(--daemon-url "$CLIENT_DAEMON_URL")
             # The token value rides a process-scoped env var the registrar
             # reads by NAME — never a command-line argument, never printed.
             token_source="$(desktop_token_source)"
             tokens_source="$(desktop_tokens_source)"
-            if [ -n "$token_source" ]; then
-                desktop_args+=(--token-from-env PSEUDOLIFE_DESKTOP_TOKEN_SOURCE)
-            elif [ -n "$tokens_source" ]; then
-                desktop_args+=(--tokens-from-env PSEUDOLIFE_DESKTOP_TOKENS_SOURCE)
+            if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
+                desktop_args+=(--token-file "$PSEUDOLIFE_MCP_TOKEN_FILE")
+                if [ -n "$token_source" ]; then
+                    desktop_args+=(--token-from-env PSEUDOLIFE_INSTALLER_TOKEN)
+                elif [ -n "$tokens_source" ]; then
+                    desktop_args+=(--tokens-from-env PSEUDOLIFE_INSTALLER_TOKENS)
+                fi
             else
-                echo "WARNING: the daemon is token-gated but no token source is set (environment or ops/.env) — the registrar can only reuse a credential already in the Desktop entry. If registration fails, configure a singular token or exactly one claude-desktop principal in PSEUDOLIFE_MCP_TOKENS." >&2
+                desktop_args+=(--own-bank)
             fi
         fi
-        if PSEUDOLIFE_DESKTOP_TOKEN_SOURCE="$token_source" \
-                PSEUDOLIFE_DESKTOP_TOKENS_SOURCE="$tokens_source" \
+        if PSEUDOLIFE_INSTALLER_TOKEN="$token_source" \
+                PSEUDOLIFE_INSTALLER_TOKENS="$tokens_source" \
                 native_helper claude-desktop "${desktop_args[@]}"; then
             MCP_CLAUDE_DESKTOP=shim-env
         else
@@ -4134,7 +4228,9 @@ for selected_client in $CLIENTS; do
         # pipefail would read the CLI's SIGPIPE as a mismatch.
         if [ -n "${CLIENT_ONLY:-}" ]; then
             claude_registration_now=$(claude mcp get pseudolife-memory 2>/dev/null || true)
-            case "$claude_registration_now" in *"$CLIENT_DAEMON_URL"*) ;; *)
+            claude_registration_now=$(printf '%s\n' "$claude_registration_now" |
+                native_helper credentials names-address --daemon-url "$CLIENT_DAEMON_URL") || true
+            case "$claude_registration_now" in *'"named"'*) ;; *)
                 if client_connect_checked claude; then
                     warn_client_failure claude "The existing Claude Code registration does not name the daemon at $CLIENT_DAEMON_URL, and pseudolife-mcp connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE in the entry it names."
                 else
@@ -4492,6 +4588,15 @@ if [ -z "$CLIENT_ONLY" ]; then
         setup_test_login
     fi
 fi
+
+# >>> app logins >>>
+# Every app's login lies in the folder of its bank, whichever bank that is.
+# An app set up by an earlier release moves there by itself, and one that
+# lost its login gets a kept one back. One line for each app that changed.
+if [ "$TRANSPORT" = shim ] && [ -n "${SHIM_PATH:-}" ]; then
+    native_helper app-logins | while IFS= read -r login_line; do step "$login_line"; done || true
+fi
+# <<< app logins <<<
 
 # >>> client-only claude hook >>>
 # A client-only install's Claude Code session hook (deferred from section

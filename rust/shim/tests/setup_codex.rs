@@ -924,6 +924,64 @@ async fn isolated_credential_bootstrap_fixture() {
     assert_eq!(report["credential_file_path"], json!(token));
 }
 
+/// An entry with a token file and no address of its own. Codex starts a
+/// server without the shell's variables unless `env_vars` forwards them.
+#[tokio::test]
+async fn isolated_entry_without_an_address_fixture() {
+    if std::env::var_os("PSEUDOLIFE_TEST_CREDENTIAL_HOME").is_none() {
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "# fixture\n").unwrap();
+    let token = home.parent().unwrap().join("credential");
+    pseudolife_stdio::board::state::atomic_create(&token, b"fixture-token").unwrap();
+    // What the shell names, which counts only where the entry forwards it.
+    let named = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL").ok();
+    let default = Some("http://127.0.0.1:8765".to_owned());
+    for (forwarded, known) in [
+        (json!(["PSEUDOLIFE_MCP_DAEMON_URL"]), &named),
+        (json!([{"name": "PSEUDOLIFE_MCP_DAEMON_URL"}]), &named),
+        (json!(["PSEUDOLIFE_WRITER_ID"]), &default),
+    ] {
+        let mut client = Fake::new(&home);
+        for root in ["/config", "/layers/0/config"] {
+            let server =
+                &mut client.config.pointer_mut(root).unwrap()["mcp_servers"]["pseudolife-memory"];
+            server["env"] = json!({"PSEUDOLIFE_MCP_TOKEN_FILE": token});
+            server["env_vars"] = forwarded.clone();
+        }
+        let result = pseudolife_stdio::setup::codex::configure_credential_file(
+            &mut client,
+            &home,
+            &home,
+            None,
+            None,
+        )
+        .await;
+        if let Some(url) = known {
+            assert_eq!(result.unwrap()["daemon_url"], json!(url), "{forwarded}");
+            continue;
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("write the address"), "{error}");
+        assert!(!home.join("pseudolife").exists(), "nothing was written");
+        assert!(
+            !client
+                .calls
+                .iter()
+                .any(|(method, _)| method == "config/batchWrite")
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_address_that_codex_forwards_is_not_guessed() {
+    for mode in ["address-missing", "address-set"] {
+        isolated_fixture("isolated_entry_without_an_address_fixture", mode).await;
+    }
+}
+
 async fn isolated_fixture(name: &str, mode: &str) {
     use process_wrap::tokio::{CommandWrap, KillOnDrop};
     let home = Home::new();
@@ -948,6 +1006,9 @@ async fn isolated_fixture(name: &str, mode: &str) {
             "PSEUDOLIFE_MCP_NO_SPAWN",
             if mode.ends_with("true") { "yes" } else { "0" },
         );
+    }
+    if mode == "address-set" {
+        command.env("PSEUDOLIFE_MCP_DAEMON_URL", "https://bank.example.com");
     }
     for key in ["SYSTEMROOT", "WINDIR"] {
         if let Some(value) = std::env::var_os(key) {

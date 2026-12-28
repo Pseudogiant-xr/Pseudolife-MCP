@@ -18,6 +18,11 @@
 //!   for a pass that ended before it began dreaming (its extractor could
 //!   not be built), so no dream ran to record.
 //!
+//! An undo of a dream (`dream::rollback`) takes the same flight
+//! ([`Flights::begin_undo`]), so it never works beside a dream or another
+//! undo (#2721). It is no dream: it writes neither `running` nor `last`,
+//! and whoever it refuses is told that an undo holds the flight.
+//!
 //! Every lock is taken poison-tolerant, so a panic elsewhere can neither
 //! leave the record saying "running" nor make the status read panic.
 
@@ -179,7 +184,15 @@ impl LastRun {
 #[derive(Debug, Default)]
 struct State {
     running: Option<Progress>,
+    undoing: bool,
     last: Option<LastRun>,
+}
+
+/// Who holds the flight a caller was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Busy {
+    Dream(Progress),
+    Undo,
 }
 
 /// The dream's single flight and its record (`RunState::flight`).
@@ -191,13 +204,25 @@ impl Flights {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the flight for a pass `trigger` started at `now`, or returns
-    /// the running pass's progress, read under the same lock that holds it.
-    pub fn begin(&self, trigger: Trigger, now: f64) -> Result<Flight<'_>, Progress> {
-        let mut state = self.lock();
-        if let Some(running) = &state.running {
-            return Err(running.clone());
+    fn free(&self) -> Result<MutexGuard<'_, State>, Busy> {
+        let state = self.lock();
+        match &state.running {
+            _ if state.undoing => Err(Busy::Undo),
+            Some(running) => Err(Busy::Dream(running.clone())),
+            None => Ok(state),
         }
+    }
+
+    /// Takes the flight for an undo, or returns who holds it.
+    pub fn begin_undo(&self) -> Result<UndoFlight<'_>, Busy> {
+        self.free()?.undoing = true;
+        Ok(UndoFlight(self))
+    }
+
+    /// Takes the flight for a pass `trigger` started at `now`, or returns
+    /// who holds it (the running pass's progress), read under the same lock.
+    pub fn begin(&self, trigger: Trigger, now: f64) -> Result<Flight<'_>, Busy> {
+        let mut state = self.free()?;
         state.running = Some(Progress::new(trigger, now));
         Ok(Flight {
             flights: self,
@@ -215,6 +240,15 @@ impl Flights {
             state.running.as_ref().map_or(Value::Null, Progress::json),
             state.last.as_ref().map_or(Value::Null, LastRun::json),
         )
+    }
+}
+
+/// The flight an undo holds, until it is dropped.
+pub struct UndoFlight<'a>(&'a Flights);
+
+impl Drop for UndoFlight<'_> {
+    fn drop(&mut self) {
+        self.0.lock().undoing = false;
     }
 }
 
@@ -378,8 +412,25 @@ impl Drop for Flight<'_> {
 
 /// The reply to a caller refused the flight: the code callers already
 /// match, the running dream's record, and a sentence naming it.
-pub fn skipped_reply(running: &Progress) -> Map<String, Value> {
+pub fn skipped_reply(busy: &Busy) -> Map<String, Value> {
     let mut m = Map::new();
+    let running = match busy {
+        Busy::Dream(running) => running,
+        Busy::Undo => {
+            m.insert("skipped".into(), json!("undo_in_progress"));
+            m.insert("pulled".into(), json!(0));
+            m.insert("claims".into(), json!(0));
+            m.insert(
+                "detail".into(),
+                json!(
+                    "A dream is being undone (memory_dream(action=\"rollback\")). No dream runs \
+                     meanwhile, so this request did not run and was not queued. Run again in a \
+                     moment; the next sweep also does."
+                ),
+            );
+            return m;
+        }
+    };
     m.insert("skipped".into(), json!("dream_in_progress"));
     m.insert("pulled".into(), json!(0));
     m.insert("claims".into(), json!(0));
@@ -396,6 +447,30 @@ pub fn skipped_reply(running: &Progress) -> Map<String, Value> {
         )),
     );
     m
+}
+
+/// The answer of an undo refused the flight: nothing was changed.
+pub fn undo_refused(busy: &Busy) -> Value {
+    match busy {
+        Busy::Dream(running) => json!({
+            "error": "dream_in_progress",
+            "running": running.json(),
+            "detail": format!(
+                "A dream started by {} is running ({}), and a dream is never undone while one \
+                 runs. Nothing was changed. Undo again once memory_dream(action=\"status\") shows \
+                 running null; the latest run may then be that dream's, so look at \
+                 memory_dream(action=\"runs\") first.",
+                running.trigger.by(),
+                running.phase_text()
+            ),
+        }),
+        Busy::Undo => json!({
+            "error": "undo_in_progress",
+            "detail": "Another undo of a dream is running. This one changed nothing. Look at \
+                       memory_dream(action=\"runs\") in a moment: the run it undid shows \
+                       rolled_back, and undoing again would undo the run before it.",
+        }),
+    }
 }
 
 /// `done` as the write loop advances: `finish_at[i]` is how many pairs must
@@ -467,11 +542,11 @@ mod tests {
             p.pulled = Some(1);
             p.phase = "extract";
         });
-        let Err(running) = f.begin(Trigger::Rest, 11.0) else {
+        let Err(busy) = f.begin(Trigger::Rest, 11.0) else {
             panic!("a second flight was granted");
         };
-        assert_eq!(running.trigger, Trigger::Mcp);
-        let reply = skipped_reply(&running);
+        assert!(matches!(&busy, Busy::Dream(p) if p.trigger == Trigger::Mcp));
+        let reply = skipped_reply(&busy);
         assert_eq!(reply["skipped"], json!("dream_in_progress"));
         assert_eq!(reply["pulled"], json!(0));
         assert_eq!(reply["claims"], json!(0));
@@ -493,6 +568,33 @@ mod tests {
             f.begin(Trigger::Rest, 12.0).is_ok(),
             "the flight was released"
         );
+    }
+
+    /// An undo and a dream take the same flight, and the refused one is told
+    /// who holds it; the undo leaves no trace in the dreams' record.
+    #[test]
+    fn an_undo_holds_the_flight_and_is_no_dream() {
+        let f = Flights::default();
+        let undo = f.begin_undo().unwrap();
+        assert_eq!(f.view(), (Value::Null, Value::Null));
+        assert_eq!(f.begin(Trigger::Mcp, 1.0).err(), Some(Busy::Undo));
+        assert_eq!(f.begin_undo().err(), Some(Busy::Undo));
+        let reply = skipped_reply(&Busy::Undo);
+        assert_eq!(reply["skipped"], json!("undo_in_progress"));
+        let refused = undo_refused(&Busy::Undo);
+        assert_eq!(refused["error"], json!("undo_in_progress"));
+        drop(undo);
+        assert_eq!(f.view(), (Value::Null, Value::Null));
+
+        let flight = f.begin(Trigger::Mcp, 2.0).unwrap();
+        let busy = f.begin_undo().err().expect("an undo beside a dream");
+        let refused = undo_refused(&busy);
+        assert_eq!(refused["error"], json!("dream_in_progress"));
+        assert_eq!(refused["running"]["trigger"], json!("mcp"));
+        let detail = refused["detail"].as_str().unwrap();
+        assert!(detail.contains("Nothing was changed"), "{detail}");
+        drop(flight);
+        assert!(f.begin_undo().is_ok(), "the flight was released");
     }
 
     #[test]
@@ -691,7 +793,10 @@ mod tests {
             (Trigger::Mcp, "an agent through memory_dream"),
         ] {
             let p = Progress::new(t, 10.0);
-            let d = skipped_reply(&p)["detail"].as_str().unwrap().to_string();
+            let d = skipped_reply(&Busy::Dream(p.clone()))["detail"]
+                .as_str()
+                .unwrap()
+                .to_string();
             assert!(d.contains(by), "{d}");
             assert!(d.contains("pulling the backlog"), "{d}");
             assert!(!d.contains("ago"), "{d}");
@@ -701,7 +806,7 @@ mod tests {
         p.phase = "write";
         p.done = 12;
         assert!(
-            skipped_reply(&p)["detail"]
+            skipped_reply(&Busy::Dream(p.clone()))["detail"]
                 .as_str()
                 .unwrap()
                 .contains("12 of 40 memories done")
@@ -709,7 +814,7 @@ mod tests {
         p.phase = "extract_each";
         p.extracted = 3;
         assert!(
-            skipped_reply(&p)["detail"]
+            skipped_reply(&Busy::Dream(p.clone()))["detail"]
                 .as_str()
                 .unwrap()
                 .contains("one at a time, 3 of 40")

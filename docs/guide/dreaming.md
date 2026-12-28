@@ -58,7 +58,7 @@ required** if you'd rather not run one:
 | Tier | How it runs | Needs | Quality |
 |------|-------------|-------|---------|
 | **0 — none** | no extractor configured — the dream still runs, prunes and acknowledges input batches, but writes no canonical facts | nothing | none (single-writer cortex: `memory_fact_set` is your only writer) |
-| **1 — agent-driven** | the **agent itself** is the gateway: the `/dream` judgment session (its manual-extraction branch fires only when no endpoint is configured) | the agent you already run | highest |
+| **1 — agent-driven** | the **agent itself** is the gateway: the `/dream` judgment session (its manual-extraction branch fires only when no endpoint is configured or reachable) | the agent you already run | highest |
 | **2 — shipped default** | daemon auto-sweep calls an OpenAI-compatible endpoint — the bundled sidecar out of the box, or any endpoint you point it at | nothing (sidecar) / one base-URL + key + model | high; free if local |
 
 **Tier 1 — `/dream` (agent-driven).** Copy `examples/commands/dream.md` to
@@ -437,6 +437,20 @@ re-running with another mode switches it.
 | `endpoint` | any OpenAI-compatible server you name | never built |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
 <!-- <<< extractor catalogue: mode table <<< -->
+
+What each choice costs:
+
+- **The sidecar** is a local CPU model: its image is ~11.8 GB
+  ([What it takes on disk](install-and-move.md#what-it-takes-on-disk)), and
+  it needs the memory for a local model
+  ([memory](install-and-move.md#daemon-engine)). It keeps every note on the
+  machine and needs no plan.
+- **An `-only` mode** never builds or pulls the sidecar. Its dreams pause
+  while the CLI shim or the endpoint is down.
+- **A `-fallback` mode** builds the sidecar too and falls back to it.
+
+The earlier mode names `sonnet-*` and `codex-*` still work as deprecated
+spellings.
 
 The endpoint modes take the server's base URL and one of its model names:
 `--extractor endpoint --extractor-url http://127.0.0.1:1234/v1 --model
@@ -906,7 +920,10 @@ once, probes no endpoint, carries no `extractor` key and leaves the status's
 `last_dream_extractor` alone. For the few
 seconds a run spends choosing its extractor (in `auto` mode with a fallback
 it probes the primary first), the status already shows it as running, in
-the phase "pulling the backlog".
+the phase "pulling the backlog". A rollback
+([below](#dream-runs--audit-and-rollback-schema-v27)) holds the same guard:
+a dream that lands on one returns `{"skipped": "undo_in_progress"}` with a
+`detail`, and the status shows no running dream for it.
 
 ### Is a dream running?
 
@@ -1308,9 +1325,31 @@ leave no row.
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
 - `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse through the normal write paths — a
-  superseded value is superseded back (history preserved, nothing deleted),
-  a dream-inserted slot is retired, member adds/removes are mirrored.
+  replaying its journal in reverse: the value a dream replaced is current
+  again (history preserved, nothing deleted), a dream-inserted slot is
+  retired, member adds/removes are mirrored.
+  **What came after the dream stays.** A slot the user or an agent has
+  written since is left alone, and the answer's `details` name it with a
+  `why`: `skipped:superseded_by_later` (another value is there now),
+  `skipped:also_written_elsewhere` (the same value was said again, or parked
+  before the dream), `skipped:deleted_later`, or `skipped:already_gone` (what
+  the dream wrote is not there any more). If you have set the old value
+  again yourself, your write stays as it is and gets the sources and tiers
+  the value had before the dream. Where the bank cannot tell a later write of
+  the same value from a dream's confirm of it, the value stays too.
+  **A slot is undone whole or not at all.** If the database fails part way,
+  the answer has `finished: false`, a `next` sentence and
+  `outcome: "partial:..."` for what is still to do; the pass stays
+  `committed`, is kept from the retention prune, and running the rollback
+  again with its `run_id` does the rest. If only the answer to its last step
+  was lost, that call says `already_undone`, or `run_not_on_record` once the
+  retention prune has taken the run. If a later dream fails first, the
+  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
+  that failed run is on record; no command clears it.
+  **One at a time.** A rollback is refused with
+  `{"error": "dream_in_progress"}` while a dream runs and with
+  `{"error": "undo_in_progress"}` while another rollback does; ordinary
+  writes and searches go on meanwhile.
   Since 0.30.0 a value, list member or contender whose every source note
   has since been forgotten (`memory_forget`), with no direct write backing it
   since, is not brought back: that row
@@ -1330,8 +1369,8 @@ leave no row.
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, or committed after the last failed run), because only
-  that version records which notes supplied it.
+  that is running, committed after the last failed run, or whose rollback
+  is unfinished), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 older rows and their journals are pruned on the sweep tick beside

@@ -57,8 +57,8 @@ def test_llms_txt_shape() -> None:
 
 
 def test_unattended_token_input_always_names_its_output_file() -> None:
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
-    section = readme.split("### Unattended install\n", 1)[1].split("\nImage sizes", 1)[0]
+    guide = (REPO / "docs" / "guide" / "install-and-move.md").read_text(encoding="utf-8")
+    section = guide.split("## Unattended install\n", 1)[1].split("\n## Linux and Docker Engine notes", 1)[0]
     examples = re.findall(r"(?<!`)`([^`\n]+)`(?!`)", section)
     for read_flag, file_flag in (("--read-token", "--token-file"), ("-ReadToken", "-TokenFile")):
         mentions = [example for example in examples if read_flag in example]

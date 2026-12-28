@@ -133,6 +133,77 @@ fn check_recovery(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The name beside the settings that a replacement on Windows waits under
+/// until it has taken theirs: one for each recovery folder.
+fn staged_name(recovery: &Path) -> Option<PathBuf> {
+    let run = recovery
+        .file_name()?
+        .to_str()?
+        .strip_prefix(".client-native-backup-")?;
+    Some(recovery.with_file_name(format!(".client-native-pending-{run}")))
+}
+
+/// Finish a run that was stopped, where what it left behind proves that no
+/// save of the app was displaced: clear its marker, and before that give the
+/// settings their name back if Windows stopped between its two renames. The
+/// caller holds the setup lock, so no live run owns the marker. Everything
+/// else stays for [`check_antigravity_recovery`], and for its reader.
+pub(crate) fn clear_finished_antigravity(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("client config has no parent")?;
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_error(e)),
+    };
+    let missing = |path: &Path| {
+        fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    };
+    for item in entries {
+        let item = item.map_err(io_error)?;
+        let dir = item.path();
+        if !item
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".client-native-backup-")
+            || !item.file_type().map_err(io_error)?.is_dir()
+            || missing(&dir.join(INTENT))
+        {
+            continue;
+        }
+        let [observed, pending, previous] =
+            ["observed", "pending", "previous"].map(|name| dir.join(name));
+        // What the run had read, and was about to replace.
+        let Some(read) = read_optional(&observed)? else {
+            continue;
+        };
+        let same = |path: &Path| read_optional(path).is_ok_and(|held| held.as_ref() == Some(&read));
+        // Windows replaces with two renames. Stopped between them, or when
+        // the second one fails, the settings have no name but `previous`,
+        // and the new ones still wait, beside them or back in `pending`.
+        // Only a free name is taken: what the app has written since stays.
+        let waits =
+            || !missing(&pending) || staged_name(&dir).is_some_and(|staged| !missing(&staged));
+        let halfway = || !missing(&previous) && waits();
+        if halfway() && missing(path) && missing(&dir.join("contested")) && same(&previous) {
+            let _ = crate::setup::files::move_exclusive(&previous, path);
+            crate::fault::point();
+        }
+        // The displaced file, wherever the run was stopped: beside the marker,
+        // still under the staged name, or never moved at all.
+        let displaced = if missing(&previous) {
+            missing(&dir.join("contested")) && (same(&pending) || same(path))
+        } else {
+            missing(&dir.join("contested")) && same(&previous) && !halfway()
+        };
+        // Without the settings file the marker keeps everybody from writing
+        // a new one.
+        if displaced && !missing(path) {
+            finish_replacement(&dir, true)?;
+        }
+    }
+    Ok(())
+}
+
 fn start_replacement(recovery: &Path) -> Result<()> {
     use crate::setup::files::{create_exclusive, sync_parent};
     let intent = recovery.join(INTENT);
@@ -319,8 +390,10 @@ fn write_raced_with(
     };
     let recovery = parent.join(format!(".client-native-backup-{}", uuid::Uuid::new_v4()));
     crate::board::state::private_dir(&recovery).map_err(str::to_owned)?;
+    crate::fault::point();
     let observed = recovery.join("observed");
     crate::board::state::atomic_create(&observed, before).map_err(str::to_owned)?;
+    crate::fault::point();
     let pending = recovery.join("pending");
     let previous = recovery.join("previous");
     let mut opened = crate::board::state::create(&pending).map_err(str::to_owned)?;
@@ -336,6 +409,7 @@ fn write_raced_with(
     #[cfg(windows)]
     let pending_id = opened.identity;
     drop(opened.file);
+    crate::fault::point();
     let look = |path: &Path| match raced {
         Raced::Shared => read_after(path),
         Raced::Keep | Raced::PutBackMarked => read_optional(path),
@@ -351,6 +425,7 @@ fn write_raced_with(
         let replacing = raced == Raced::PutBackMarked && meta.is_some();
         if replacing {
             start_replacement(&recovery)?;
+            crate::fault::point();
         }
         before_replace();
         let backup = if meta.is_some() {
@@ -376,6 +451,7 @@ fn write_raced_with(
                 return Err(io_error(error));
             }
             published = true;
+            crate::fault::point();
             after_replace();
             if look(&previous)?.as_deref() != Some(before) {
                 if raced == Raced::Shared {
@@ -422,6 +498,7 @@ fn write_raced_with(
         }
         if replacing {
             finish_replacement(&recovery, false)?;
+            crate::fault::point();
         }
         Ok(backup)
     })();
@@ -1201,6 +1278,7 @@ fn replace_preserving(target: &Path, pending: &Path, previous: &Path) -> io::Res
         target,
         rustix::fs::RenameFlags::EXCHANGE,
     )?;
+    crate::fault::point();
     // If this rename fails, the displaced file remains in the private pending
     // path. Never delete it or roll back over a newer writer's target.
     fs::rename(pending, previous)
@@ -1228,10 +1306,10 @@ fn replace_preserving(target: &Path, pending: &Path, previous: &Path) -> io::Res
     // move beside the target keeps the correct inheritance context. Move the
     // sole pending name before publication: an AV deletion refusal must not
     // leave a changed, hard-linked target that subsequent retries reject.
-    let staged = target
+    let staged = pending
         .parent()
-        .ok_or_else(|| io::Error::other("configuration target has no parent"))?
-        .join(format!(".client-native-pending-{}", uuid::Uuid::new_v4()));
+        .and_then(staged_name)
+        .ok_or_else(|| io::Error::other("no name to stage the configuration under"))?;
     let staged_w = wide(&staged)?;
     let pending_w = wide(pending)?;
     let move_absent = |from: &[u16], to: &[u16]| -> io::Result<()> {
@@ -1247,6 +1325,7 @@ fn replace_preserving(target: &Path, pending: &Path, previous: &Path) -> io::Res
         }
     };
     move_absent(&pending_w, &staged_w)?;
+    crate::fault::point();
     // ReplaceFileW retains the actual displaced file and its attributes. All
     // buffers live for the call; no ACL-merge errors are ignored.
     let replaced = unsafe {
