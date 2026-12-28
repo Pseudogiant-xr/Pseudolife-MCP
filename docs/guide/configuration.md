@@ -4955,13 +4955,16 @@ There is nothing to do, and each app that changed gets one line.
   are the same bank.
 - A scheduled update in systemd moves too. One that you changed by hand, with a
   drop-in for example, stays as it is, and one line names it.
-- The scheduled task of Windows is never changed by an update. When its bank
-  refuses its login, one line says so and gives the command that sets the task
-  up again, for a new PowerShell window. The command makes the task new, so
-  what you changed in the task is lost. There is no line when the task runs
-  anything else than `update --schedule` wrote, names its token file without
-  the full path or no longer starts by itself, nor while Docker does not show
-  a bank of this computer's own.
+- The scheduled task of Windows is never changed by an update. When the update
+  can tell that the bank refuses the task's login, one line says so and gives
+  the command that sets the task up again, for a new PowerShell window. The
+  command makes the task new, so what you changed in the task is lost. The
+  update cannot tell, and prints no line, when the login is neither in the task
+  nor, for the task's address, in your Windows user environment, when the task
+  names its token file without the full path or runs anything else than
+  `update --schedule` writes, or while Docker does not show a bank of this
+  computer's own. A task that no longer starts by itself gets no line either.
+  What each run did is in `~/.pseudolife-mcp/unattended-update.log`.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 
