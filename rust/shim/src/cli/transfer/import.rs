@@ -27,10 +27,47 @@ const BACKFILL: &str = "INSERT INTO memory_trace_invalidations \
     FROM memory_traces t JOIN entries e ON e.id = t.entry_id \
     WHERE e.superseded_at IS NOT NULL \
     ON CONFLICT (entity_norm, attribute_norm, source_entry_id) DO NOTHING";
-const ENTRY_HIGHWATER: &str = "SELECT GREATEST(\
-    COALESCE((SELECT MAX(id) FROM entries), 0), \
-    COALESCE((SELECT MAX(source_entry_id) FROM memory_trace_invalidations), 0), \
-    COALESCE((SELECT MAX(entry_id) FROM entry_reinstatement_decisions), 0))";
+/// The largest entry id the imported bank has used, as far as its rows show:
+/// the entries themselves and every id a record still names after its entry
+/// was evicted or forgotten. A new entry that took such an id would pass for
+/// the old one, and forgetting it could retire a lesson or fact it never
+/// supplied (#2379). Ids kept in plain columns are read as they are. A
+/// lesson's or fact's sources are `entry:<id>` tokens in `provenance`
+/// (`rust/daemon/src/stores/sources.rs`), and `store_decisions.record` keeps
+/// the same tokens of retired records, at any depth, plus the lineage's
+/// `source_entry_ids`; a restore and a later forget read both again.
+///
+/// Only a token in the daemon's own form counts, of at most 15 digits: the
+/// daemon counts ids up one by one, so a longer number is no id it gave out,
+/// and moving the sequence near the bigint limit would leave a bank that can
+/// store nothing. A dated event's id has no foreign key and the same bound.
+/// A bank whose numbering was moved to the bound from outside, by an edited
+/// archive or a caller's text there, is not followed beyond it.
+/// An error here would refuse an archive that imports today, so the type is
+/// asked for by name: jsonpath's lax mode unwraps one level of a nested list
+/// for the filter and another for the comparison, and without it a list
+/// passes and fails the cast.
+const ENTRY_HIGHWATER: &str = r#"SELECT GREATEST(
+    COALESCE((SELECT MAX(id) FROM entries), 0),
+    COALESCE((SELECT MAX(source_entry_id) FROM memory_trace_invalidations), 0),
+    COALESCE((SELECT MAX(entry_id) FROM entry_reinstatement_decisions), 0),
+    COALESCE((SELECT MAX(src_entry_id) FROM chronicle_events
+        WHERE src_entry_id < 1000000000000000), 0),
+    COALESCE((SELECT MAX(substr(token #>> '{}', 7)::bigint) FROM (
+        SELECT jsonb_path_query(provenance,
+            '$[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM lessons
+        UNION ALL SELECT jsonb_path_query(provenance,
+            '$[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM facts
+        UNION ALL SELECT jsonb_path_query(record,
+            '$.**.provenance[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")')
+            FROM store_decisions
+    ) AS named(token)), 0),
+    COALESCE((SELECT MAX(floor((id #>> '{}')::numeric))::bigint FROM (
+        SELECT jsonb_path_query(record,
+            '$.**.source_entry_ids[*] ? (@.type() == "number"
+                && @ >= 1 && @ < 1000000000000000)')
+            FROM store_decisions
+    ) AS lineage(id)), 0))"#;
 
 enum Stop {
     Refuse(String),

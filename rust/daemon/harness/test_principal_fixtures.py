@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 import run
-from principal_fixture_vectors import AUTH, HEADERS, SIGNATURES
+from principal_fixture_vectors import AUTH, HEADERS
 
 
 @pytest.fixture
@@ -77,8 +77,7 @@ def test_seed_paths_without_package_or_connections(blocked, monkeypatch):
     bank = run.pg.PREFIX + "fixture"
     monkeypatch.setattr(bank_fixture, "assert_disposable_database", lambda conn: bank)
     monkeypatch.setattr(database_guard, "assert_disposable_database", lambda conn: bank)
-    for name in ("tokens", "pairing", "stamped", "json-float-shortest-ties", "null-embedding",
-                 "unconstrained-dims", "console-signin", "console-passkey-signin"):
+    for name in ("tokens", "stamped", "json-float-shortest-ties", "null-embedding", "unconstrained-dims"):
         run.SCENARIOS[name]().prepare_template("dbname=" + bank)
     assert conn.execute.called
 
@@ -149,24 +148,6 @@ def test_environment_vectors_and_wrong_parser_control(blocked):
         check(lambda env: ({}, None), environment_principal)
     with pytest.raises(AssertionError):
         check(env_auth, lambda *args: "default")
-
-
-def test_signer_vectors_and_bad_signature_control(blocked):
-    from run_scenarios.console_passkey import signer
-    for row in SIGNATURES:
-        key = signer(row["name"])
-        options = dict(row["options"])
-        if "signature" in options:
-            options["signature"] = bytes.fromhex(options["signature"])
-        assert key.id == row["id"]
-        assert key.cose_key().hex() == row["cose"]
-        actual = key.assertion(b"fixture-challenge", **options)
-        assert actual == row["assertion"]
-        assert key.assertion(b"next-challenge") == row["next"]
-        wrong = copy.deepcopy(actual)
-        wrong["response"]["signature"] = "wrong"
-        with pytest.raises(AssertionError):
-            assert wrong == row["assertion"]
 
 
 def test_host_shape_and_malformed_controls(blocked, tmp_path):

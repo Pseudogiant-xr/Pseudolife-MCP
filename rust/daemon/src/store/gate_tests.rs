@@ -23,7 +23,7 @@ use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
 use crate::service::{Ready, Service};
 
 pub(crate) fn fixture_dsn() -> String {
-    let dsn = std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable fixture bank DSN");
+    let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
     assert!(
         matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -167,8 +167,19 @@ pub(crate) async fn try_call(
     args: Value,
     from: Who<'_>,
 ) -> Result<Value, Value> {
+    try_call_as("default", app, tool, args, from).await
+}
+
+/// [`try_call`] by the named `principal`, which some tools ask for.
+pub(crate) async fn try_call_as(
+    principal: &str,
+    app: &crate::http::App,
+    tool: &str,
+    args: Value,
+    from: Who<'_>,
+) -> Result<Value, Value> {
     let ident = CallIdentity {
-        principal: "default".into(),
+        principal: principal.into(),
         writer: from.writer.unwrap_or("unknown").into(),
         header_session: from.session.map(str::to_string),
         transport_session: None,

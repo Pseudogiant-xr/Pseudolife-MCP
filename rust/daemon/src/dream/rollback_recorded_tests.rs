@@ -142,7 +142,7 @@ async fn pass_over(
 ) -> i64 {
     let pulled = {
         let _ws = ready.write.lock().await;
-        crate::dream::service::pull(ready, &svc.config.dream, 50)
+        crate::dream::service::pull(ready, &svc.runtime_config().dream, 50)
             .await
             .unwrap()
     };
@@ -242,11 +242,12 @@ fn shaped(
 
 /// The slot's current and contested records in the resident cortex.
 fn resident(ready: &Ready, entity: &str, attribute: &str) -> Vec<Live> {
+    let key = crate::stores::cortex::slot_key(entity, attribute);
     let snap = ready.cortex.snapshot();
     let mut out: Vec<Live> = snap
-        .records_for(entity, attribute)
-        .into_iter()
-        .map(|i| &snap.records[i])
+        .records
+        .iter()
+        .filter(|r| r.key == key)
         .filter(|r| matches!(r.status.as_str(), "current" | "contested"))
         .map(|r| {
             shaped(
@@ -918,14 +919,14 @@ async fn a_rollback_respects_writes_made_after_the_pass() {
             ("drink", "confirmed", "skipped:superseded_by_later"),
             ("members", "member_confirmed", "skipped:confirmed"),
             ("port", "superseded", "reverted"),
-            ("backend", "superseded", "partial:error:ValueError"),
+            ("backend", "superseded", "skipped:superseded_by_later"),
         ]),
         "{rolled}"
     );
     assert_eq!(rolled["run_id"], run_id, "{rolled}");
     assert_eq!(
         (&rolled["reverted"], &rolled["skipped"], &rolled["partial"]),
-        (&json!(1), &json!(2), &json!(3)),
+        (&json!(1), &json!(3), &json!(2)),
         "{rolled}"
     );
     holds(
@@ -999,7 +1000,7 @@ const GATE_NOTES: [(&str, &str); 3] = [
 /// holds the same witness, and promotes on an independent trusted one. The
 /// rollback reverses the promotion like an insert onto an empty slot, and
 /// by writing the previous value back over one; the two parked sightings
-/// are gone with it (`skipped:superseded_by_later`).
+/// are gone with it (`skipped:already_gone`).
 async fn a_rollback_reverses_a_quarantine_promotion(previous: Option<&str>) {
     let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
     let app = app(&svc);
@@ -1034,8 +1035,8 @@ async fn a_rollback_reverses_a_quarantine_promotion(previous: Option<&str>) {
         got,
         rows(&[
             ("eviction", "quarantine_promoted", "reverted"),
-            ("eviction", "contested", "skipped:superseded_by_later"),
-            ("eviction", "contested", "skipped:superseded_by_later"),
+            ("eviction", "contested", "skipped:already_gone"),
+            ("eviction", "contested", "skipped:already_gone"),
         ]),
         "{rolled}"
     );
@@ -1099,12 +1100,13 @@ async fn a_rollback_is_refused_behind_a_newer_failed_or_running_run() {
 
 /// `dream-rollback-persistence`: a reversal whose save fails, and a
 /// chronicle delete the database refuses (SQLSTATE 22012), are each
-/// reported on their own row (`partial:error:PersistenceError`,
-/// `partial:error:DivisionByZero`) while the later reversals and the final
-/// save go on and the run is marked rolled back.
+/// reported on every row of the slot or event they concern
+/// (`partial:error:PersistenceError`, `partial:error:DivisionByZero`), which
+/// is left as it was, while the later reversals go on. The run stays
+/// committed and the next undo does the rest (#2721).
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
+async fn a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     fact(&app, "Deploy Target", "region", "staging", None).await;
@@ -1166,7 +1168,7 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
     let rolled = rollback(&app, None).await;
     let (got, _) = details(&rolled);
     // The first chronicle delete fails with the database's own class and the
-    // member re-add's save with the save wrapper's; every other row reverts.
+    // list's save with the save wrapper's; every other row reverts.
     assert_eq!(
         got,
         rows(&[
@@ -1177,14 +1179,18 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
                 "member_removed",
                 "partial:error:PersistenceError"
             ),
-            ("requirements", "member_added", "reverted"),
+            (
+                "requirements",
+                "member_added",
+                "partial:error:PersistenceError"
+            ),
             ("region", "superseded", "reverted"),
         ]),
         "{rolled}"
     );
     assert_eq!(
         (&rolled["reverted"], &rolled["skipped"], &rolled["partial"]),
-        (&json!(3), &json!(0), &json!(2)),
+        (&json!(2), &json!(0), &json!(3)),
         "{rolled}"
     );
     // The failed delete is the `team` event's and the reverted one the
@@ -1212,14 +1218,36 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
         )],
         "{rolled}"
     );
+    assert_eq!(rolled["finished"], false, "{rolled}");
+    assert_eq!(
+        run_status(&ready, run_id).await,
+        ("committed".into(), false)
+    );
+    holds(
+        &ready,
+        "Release Runbook",
+        "requirements",
+        vec![set_member("changelog entry", &["action"], &["action"])],
+        &rolled,
+    )
+    .await;
+
+    let rolled = rollback(&app, Some(json!(run_id))).await;
+    let (got, _) = details(&rolled);
+    assert_eq!(
+        got,
+        rows(&[
+            ("event", "event_inserted", "reverted"),
+            ("requirements", "member_removed", "reverted"),
+            ("requirements", "member_added", "reverted"),
+        ]),
+        "{rolled}"
+    );
+    assert_eq!(rolled["done_by_an_earlier_undo"], 2, "{rolled}");
     assert_eq!(
         run_status(&ready, run_id).await,
         ("rolled_back".into(), true)
     );
-    // What the bank holds after the failed save, as the recording's did: the
-    // replaced value written back, and the removed member back at the tier
-    // its re-add wrote (the tier restore after it never ran), both saved by
-    // the final save.
     holds(
         &ready,
         "Deploy Target",
@@ -1232,7 +1260,7 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
         &ready,
         "Release Runbook",
         "requirements",
-        vec![set_member("signed tag", &["agent"], &[])],
+        vec![set_member("signed tag", &[], &[])],
         &rolled,
     )
     .await;
@@ -1261,3 +1289,6 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
     )
     .await;
 }
+
+#[path = "rollback_later_tests.rs"]
+mod later;

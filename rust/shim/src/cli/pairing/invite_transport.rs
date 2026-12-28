@@ -286,7 +286,10 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         }
         // No daemon container answers: a lite bank here is refused plainly.
         if let Some(bank) = crate::cli::retired::find_lite_bank(None) {
-            return Ok(report.fail(EXIT_REFUSED, &crate::cli::retired::lite_bank_refusal(&bank)));
+            return Ok(report.fail(
+                EXIT_REFUSED,
+                &crate::cli::retired::found_lite_refusal(&bank, "invite"),
+            ));
         }
         return Ok(report.fail(EXIT_REFUSED, "the pseudolife-mcp-daemon container is not running: start the daemon (an invite needs it to report its bank), then re-run"));
     }
@@ -323,6 +326,9 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         None if args.name.is_some() => exposed_url(port).await?,
         None => None,
     };
+    if let Some(note) = crate::cli::retired::containers_bank("invite") {
+        crate::stderrln!("{note}");
+    }
     let command =
         resolution::container_exec_for_engine(&docker, false, "invite", &forward(args, url), rust);
     let output = capture(&command, None).await;
@@ -347,7 +353,24 @@ fn by_hand(report: &mut Report, why: &str, sql: &str) -> u8 {
     report.fail(EXIT_FAILED, &format!("{why}. With the Postgres container running, the same change by hand is: docker exec -i {POSTGRES} psql -U pseudolife -d pseudolife_memory -c \"{sql}\""))
 }
 
+/// Whether the bank's PostgreSQL container runs, so that a command said to
+/// work on its bank does.
+async fn postgres_runs() -> bool {
+    let mut probe = resolution::container_inspect(&docker());
+    if let Some(name) = probe.last_mut() {
+        *name = POSTGRES.into();
+    }
+    resolution::inspect(&probe)
+        .await
+        .is_some_and(|o| o.status.success() && text(&o.stdout).trim() == "true")
+}
+
 async fn through_postgres(args: &Args, report: &mut Report) -> Result<u8, Refusal> {
+    if let Some(note) = crate::cli::retired::containers_bank("invite")
+        && postgres_runs().await
+    {
+        crate::stderrln!("{note}");
+    }
     let mut sql = if args.list {
         LIST.into()
     } else {

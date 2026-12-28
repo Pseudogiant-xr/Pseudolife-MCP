@@ -4,6 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// For a client whose test rests on the first `/health` answer. The client
+/// gives a local health check 250 ms; then it asks again, or gives up
+/// (`briefing`). On a slow runner the answer can go to a check it has already
+/// dropped, and the test fails, or passes without testing anything (#1944,
+/// #2583). With this budget the first check waits for its answer.
+pub const PATIENT_PROBE: (&str, &str) = ("PSEUDOLIFE_HOOK_PROBE_MS", "10000");
+
 pub struct DisposableHome(pub PathBuf);
 impl Default for DisposableHome {
     fn default() -> Self {

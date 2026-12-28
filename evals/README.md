@@ -269,6 +269,8 @@ serves another model, makes the run incomplete instead of being skipped.
 
 ## Offline supersession audit
 
+> **Historical:** `audit_supersessions.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its command below no longer runs.
+
 `audit_supersessions.py` reads a private snapshot and replays uniquely linked
 replacement pairs through the current contradiction detector on CPU. It uses
 persisted vectors and slots; it never calls an embedding model, NLI model,
@@ -4721,7 +4723,7 @@ bench can say about it: who may write is not one of its five rules.
 
 # LongMemEval-V2 pilot (`lme_v2_smoke.py`)
 
-> **Historical:** `lme_v2_smoke.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+> **Historical:** `lme_v2_smoke.py`, `lme_v2_check0.py` and `lme_v2_check_fixd.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
 
 [LongMemEval-V2](https://arxiv.org/abs/2605.12493) swaps chat sessions for
 **WorkArena agent trajectories** — what an agent saw and clicked in an
@@ -4915,7 +4917,7 @@ fails if the prose and the file diverge.
 
 # Which replay a probe reads (`bank_dumps.py`)
 
-> **Historical:** `bank_dumps.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+> **Historical:** `bank_dumps.py` and `distractor_scale_probe.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
 
 `band_ablation.py replay` writes one gzipped dump per question under
 `results/banks/<stem>-ablbands[-<preset>]`. Those directories are
@@ -5162,6 +5164,8 @@ reversal of the hold decision.
 ---
 
 # Retrieval telemetry, offline replay, and the graph ablation (2026-09-04)
+
+> **Historical:** all three scripts ran on the frozen Python engine and were deleted on 29 November 2026. This introduction describes them as they were.
 
 Three read-only harnesses over a **restored copy** of a live bank. None of
 them touches `pseudolife_memory` or the shared `pseudolife_memory_bench`:

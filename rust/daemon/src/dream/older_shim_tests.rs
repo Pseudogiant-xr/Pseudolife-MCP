@@ -56,6 +56,8 @@ impl Endpoint {
 
 const NO_PAGE: (u16, &[u8]) = (404, b"{}");
 const BUSY: (u16, &[u8]) = (503, b"{}");
+/// A `404` that breaks off before its body ends.
+const CUT_OFF: (u16, &[u8]) = (404, b"cut off");
 
 fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpoint {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -76,9 +78,10 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
             }
             let (status, answer, wait) = answer(&state, &seen, &line, &body);
             std::thread::sleep(Duration::from_millis(wait));
+            let missing = if answer == CUT_OFF.1 { 99 } else { 0 };
             let head = format!(
                 "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                answer.len()
+                answer.len() + missing
             );
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(&answer);
@@ -254,7 +257,8 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
 
 /// An endpoint with an API key is asked for exactly the model that is set,
 /// whatever lists itself there: a proxy may send the calls that carry the key
-/// to another server. The key goes with no other request.
+/// to another server. The list is read without the key; only the calls and
+/// the health check carry it.
 #[tokio::test]
 async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
     let sidecar = endpoint(NO_PAGE, None, Cli::Works);
@@ -271,7 +275,7 @@ async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
         assert_eq!(build(&cfg).await.1, "fallback");
         assert_eq!(shim.seen(), Vec::<String>::new());
         // The status says what the list says, and promises nothing.
-        let shown = status_extractor_fields(&cfg, None).await;
+        let shown = status_extractor_fields_with(&cfg, None, &|_| None).await;
         assert!(!shown.contains_key("primary_model_note"), "{name}");
         assert_eq!(shown["primary_healthy"], false);
         let served = &shown["primary_model_served"];
@@ -283,7 +287,7 @@ async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
         // A new list is read without the key.
         let fresh = older_shim(Cli::Works);
         cfg.extractor_base_url = Some(fresh.url.clone());
-        let _ = status_extractor_fields(&cfg, None).await;
+        let _ = status_extractor_fields_with(&cfg, None, &|_| None).await;
         assert!(!fresh.seen().contains(&"with the key".to_string()));
     }
 }
@@ -449,8 +453,9 @@ fn config(primary: &str, model: &str, fallback: Option<&str>) -> DreamConfig {
     }
 }
 
+/// The status over an empty environment: the process' own may hold a real key.
 async fn status(primary: &str, model: &str, fallback: Option<&str>) -> Map<String, Value> {
-    status_extractor_fields(&config(primary, model, fallback), None).await
+    status_extractor_fields_with(&config(primary, model, fallback), None, &|_| None).await
 }
 
 async fn build(cfg: &DreamConfig) -> Built {
@@ -503,7 +508,7 @@ async fn only_the_check_s_own_error_gives_up_an_older_shim() {
     let list = shim_0_31("gpt-5.6-terra");
     let error: (u16, &[u8]) = (200, br#"{"error": "upstream starting"}"#);
     let both: (u16, &[u8]) = (200, br#"{"data": [], "error": "upstream starting"}"#);
-    for unclear in [BUSY, error, both] {
+    for unclear in [BUSY, CUT_OFF, error, both] {
         let shim = older_shim(Cli::Works);
         let unclear = (unclear.0, unclear.1.to_vec());
         shim.now(|s| s.lists = vec![unclear.clone(), (200, list.clone()), unclear]);
@@ -589,14 +594,14 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
     ] {
         let long = format!("{}{said}", "codex exec failed: ".repeat(12));
         let body = json!({"status": "cli_error", "detail": long}).to_string();
-        let probe = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
+        let probe = probe_answer_cause("/health", 503, body.as_bytes(), false, &[]);
         assert_eq!(probe.cause, want, "{said}");
     }
     // Also in an answer longer than what else is read of it.
     let trace = "x".repeat(3 * AUTH_BODY_PEEK);
     let sentence = "The 'x' model requires a newer version of Codex.";
     let long = json!({"status": "cli_error", "detail": sentence, "trace": trace}).to_string();
-    let probe = probe_answer_cause("/health", 503, long.as_bytes(), &[]);
+    let probe = probe_answer_cause("/health", 503, long.as_bytes(), false, &[]);
     assert_eq!(probe.cause, cause::CODEX_REFUSED_SHIM_MODEL);
     let long = json!({"error": sentence, "trace": trace}).to_string();
     let answer = axum::http::Response::new(long.clone());

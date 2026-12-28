@@ -26,9 +26,10 @@ from rust.harness_support.database_guard import (
     FIXTURE_SLICE_ID, assert_disposable_database, fixture_database_pattern, refuse_production_database,
 )
 from rust.harness_support.database_turn import require_turn
-from rust.cli_harness.pg_create import create_from_default_template
+from rust.cli_harness.pg_create import create_from_default_template, drop_libpq_redirects
 from rust.cli_harness.run_names import RunNames
 
+drop_libpq_redirects()
 HOST_PORT = os.environ.get("PSEUDOLIFE_TEST_PG_HOST_PORT", "127.0.0.1:5433")
 LOGIN_FILE = Path(os.environ.get("PSEUDOLIFE_TEST_PG_LOGIN_FILE")
                   or Path.home() / ".pseudolife-mcp" / "test-pg.env")

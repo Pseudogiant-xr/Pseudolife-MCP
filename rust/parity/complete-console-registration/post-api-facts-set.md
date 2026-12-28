@@ -1,3 +1,3 @@
 | Method | Path | Phase | Status | Rust | Evidence |
 |---|---|---:|---|---|---|
-| POST | /api/facts/set | 4 | deferred | served | `routes/writes.rs`; `w2e_writes.py` differential Console write scenarios compare HTTP status, response bodies and persisted state |
+| POST | /api/facts/set | 4 | deferred | served | `routes/writes.rs`. `w2e_writes.py` compared HTTP status, response bodies and persisted state with the Python daemon in #1077 (October 2026) and again in the scheduled run of 13 November 2026 (run 43414735492), both times without a difference; that comparison cannot be run again. Rust tests today: `dream/forget_source_tests.rs::a_console_confirm_keeps_a_dreamed_value_through_a_forget` (a confirmation through the route) and `routes/writes.rs::console_numeric_conversions_keep_python_coercion_and_exception_classes`. The refusals have none (#2547) |

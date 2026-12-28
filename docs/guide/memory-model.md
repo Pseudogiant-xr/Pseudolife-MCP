@@ -5,6 +5,28 @@ contenders, the cited world cortex, procedural lessons, the reference bank
 for background documents, and the temporal / multi-writer stamp. Part of
 the [user guide](../../README.md#documentation).
 
+## The stores at a glance
+
+Pseudolife layers several stores that complement each other:
+
+- the **associative store**: a flat embedding store ranked by cosine
+  similarity fused with a BM25 lexical pool (on by default), with
+  conflict-aware admission and explicit replacement of a source note
+  ([retrieval](retrieval.md));
+- the **cortex**: slot-keyed canonical facts, one *current* value per
+  `entity.attribute` or a member set for set-valued slots, with provenance
+  tiers and parked contenders instead of silent overwrites;
+- a typed **knowledge graph** over those facts, with a closed relation
+  vocabulary and inference on read
+  ([retrieval and the graph](retrieval.md#knowledge-graph-ontology-lite));
+- the **world cortex**: durable, cited facts about external reality, whose
+  trust decays with age;
+- **procedural lessons** learned from the agent's own work;
+- a **reference bank** for documents, stored in the bank since schema v57.
+
+All of it lives in PostgreSQL behind one daemon
+([what an install consists of](install-and-move.md#what-an-install-consists-of)).
+
 ## Canonical facts — the cortex (schema v8)
 
 Alongside the associative store (a flat similarity-ranked pool since
@@ -98,13 +120,12 @@ else stays `evergreen`, and event-shaped names (`…-date`, `…-at`,
 recorded deployment *date* never inherits the volatility of the deployment
 it describes.
 
-An entity with no recorded kind — which is every entity until the offline
-classifier assigns one — resolves `evergreen`, not `volatile`: personal
-cortex facts are mostly durable, and defaulting the other way would
-re-rank every existing bank on an assumption nothing has measured. Facts
-already in the bank before schema v23, and any entity the classifier
-hasn't reached, read back exactly as before, so nothing changes until an
-entity is deliberately classified.
+Nothing in Pseudolife assigns kinds today: a bank has them only if an earlier
+classifier run recorded them. An entity with no recorded kind resolves
+`evergreen`, not `volatile`: personal cortex facts are mostly durable, and
+defaulting the other way would re-rank every existing bank on an assumption
+nothing has measured. So pass `freshness_class` yourself for a fact that goes
+out of date.
 
 Both fields are descriptive, not enforcement — a stale fact is still
 returned, marked. Nothing is auto-deleted or auto-superseded on age.
@@ -607,10 +628,12 @@ A shorter value, from the dream or from `memory_fact_set`, that repeats
 most of the current value's words counts as such an echo and keeps the
 current value. It does not count when it adds or drops a number (in digits
 or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, adds a quantifier, comparative, state,
+frequency or a measurement unit, says these in another order (2026-12-11 for
+2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
 tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
-other new value. The rule compares words, not their order, so a correction
-that only reorders the same words ("from Sydney to Melbourne") is still an
+other new value. A number the current value says twice and the new one once
+counts as dropped. The order of any other words is not compared, so a
+correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
 A write may only *supersede* a slot whose current value is backed by an
@@ -707,8 +730,8 @@ to disable and restore pure newer-wins — for scalar-vs-scalar conflicts;
 the aggregate conversion guard's contender parking (see [Conversion
 rules](#conversion-rules) above) applies regardless of this setting, since
 protecting a stated total isn't a provenance-tier concern. A Console change
-to `protect_provenance` or `memory.cortex.supersede_confidence_margin`
-applies to the next fact write, without a daemon restart.
+to `protect_provenance` or `memory.cortex.supersede_confidence_margin` is
+saved at once and applies after a daemon restart.
 
 ## World knowledge — the world cortex (schema v9)
 
@@ -752,9 +775,8 @@ listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 > The world cortex here is populated **manually** via `memory_world_set`.
-> The live-web `research_ingest` action (fetch + distil cited world facts
-> automatically) is an agent-side capability that depends on the agent's
-> web tool — it is not part of the standalone MCP server.
+> Nothing fetches facts from the web by itself: an agent looks them up with
+> its own web tool and records them with their source.
 
 ## Procedural memory — the lessons store (schema v10)
 
@@ -809,23 +831,9 @@ signals are kept as evidence but no longer offered. A rule signal whose own clai
 failed stays pending too; the clustering route, whose claims do not map to
 single signals, is acknowledged once any of its claims lands. This is a
 persistence guarantee, not evidence that every extracted lesson is correct or
-complete. A lost commit response triggers a durable-state check before retrying
-or saving; if that check is unavailable, the service latches until it succeeds
-or the daemon restarts.
-
-While latched, lesson reads and the lesson half of a save fail; `/health`
-reports `lesson_reconciliation_required` (status stays `ok`, so the container
-healthcheck does not restart the daemon by itself) and the daemon logs the
-latch at ERROR. Everything else still persists: the autosave and exit flush
-write weights, access counts, and dirty cortex and world slots, then report the
-lesson failure. That split matters because restarting is the operator's
-recovery: it rehydrates the durable bank and clears the latch, and it discards
-anything that was still only in memory. If selected signal rows have been
-removed or retargeted during an extended outage, their state may no longer
-prove the commit outcome: the service remains blocked for operator recovery
-instead of claiming a successful retry. This protocol does not repair
-historical losses or recover prior unsaved changes. It assumes the existing
-single-daemon writer.
+complete. A lost commit response triggers a check of the stored state before
+the batch is retried; if that check fails too, the dream's result says
+`reconciliation_required: true` with the error. Reads and other saves go on.
 
 **Lessons keep their sources, and only a forget retires them (2026-10-01).**
 Synthesis records where each lesson came from. Its `provenance` lists the
@@ -1009,7 +1017,8 @@ its unmatched outputs.
 A fifth layer holds *source material* rather than memories: the **reference
 bank**, a chunk store for background documents (papers, manuals, specs,
 codebases), kept in the Postgres bank's `reference_chunks` table since
-schema v57 (a pre-v57 ChromaDB store is imported once at start).
+schema v57 (release-mode `pseudolife-mcp update` imports a pre-v57 ChromaDB
+store).
 
 - `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
   `.html` file, chunks it, and indexes it.
@@ -1149,7 +1158,9 @@ The general codes are `invalid_argument`, `unknown_parameter`,
 `document_path_dotdot`, `document_unreadable` and `no_document_roots`
 (`document_ingest`; paths resolve on the server's filesystem, inside its
 documents directories),
-`internal_error` (the cause stays in the daemon log) and
+`unstorable_text` (text that PostgreSQL cannot store: a NUL character, or names
+or a list item too long for its indexes; the message names the field and what
+to change), `internal_error` (the cause stays in the daemon log) and
 `coordination_unavailable` (the board failed inside the call). A tool's own
 coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
 On a write tool, `internal_error` and `coordination_unavailable` add
@@ -1158,7 +1169,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. Before 0.17.0 such an argument was dropped without a word
+accepted names. The one exception is the session handle `episode`: every
+tool takes it, listed in its schema or not
+([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1
@@ -1167,6 +1180,10 @@ passed stray arguments now gets an error. Values are range-checked too:
 refuses a blank entity, attribute or value; and `memory_history` `as_of`
 takes an ISO-8601 date or epoch seconds, not words like "yesterday". Each
 is `invalid_argument` naming the parameter, never echoing its value.
+
+The REST route `POST /api/facts/set` answers `400` with the same code and
+message to text that cannot be stored. It also answers `400` to `null` or an
+object in place of text, and to a confidence that its column cannot hold.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:

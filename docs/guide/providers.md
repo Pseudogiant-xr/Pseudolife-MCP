@@ -7,8 +7,8 @@ lifecycle hooks, while generic MCP clients only get what the protocol
 itself delivers. This page is the honest map — what each provider gets,
 what its platform cannot support, and what to do about the gaps. The
 installer (`ops/install.sh` / `ops\install.ps1`) wires all of
-this and prints the same matrix and a per-agent ladder at the end of every
-run.
+this. On a first run at a terminal it prints the rows of this matrix for
+the agents you chose, and every run ends with a summary per agent.
 
 ## Capability matrix
 
@@ -17,6 +17,7 @@ run.
 | Claude Code | stdio shim / HTTP | SessionStart hook or plugin | UserPromptSubmit hook | `~/.claude/CLAUDE.md` |
 | Claude Desktop | stdio shim (entry written to `claude_desktop_config.json`) | — | — | — (server `instructions` only) |
 | OpenAI Codex | stdio shim / HTTP | SessionStart hook (trust required\*) | UserPromptSubmit hook | `~/.codex/AGENTS.md` |
+| Google Antigravity | stdio shim (entry written to `~/.gemini/config/mcp_config.json`) | — | — | — (server `instructions` only) |
 | Gemini CLI | stdio shim / HTTP | — | — | `~/.gemini/GEMINI.md` |
 | Other MCP agent | stdio / HTTP (pasted config) | — | — | `AGENTS.md` (your path) |
 
@@ -45,13 +46,12 @@ they do not enforce semantic compliance with every memory instruction:
    automatic.
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
-   file. For hook-less providers this supplies the full policy, without a
-   live briefing, so the installer recommends the append — but never writes a
-   standing file without consent: an interactive prompt, or an explicit
-   `--instructions append` / `--agents-file`. Codex's automatic-memory
-   approval also covers this fallback if hook verification fails. Unattended
-   Codex setup requires explicit `--codex-hook-trust yes` for that combined
-   approval; `--instructions skip` always prevents a standing-file edit.
+   file. For Gemini CLI and generic agents this supplies the full policy,
+   without a live briefing, so the installer appends it, and does not always
+   ask first. Codex's automatic-memory approval also covers this fallback if
+   hook verification fails. Unattended Codex setup requires explicit
+   `--codex-hook-trust yes` for that combined approval;
+   `--instructions skip` always prevents a standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -140,17 +140,17 @@ To register it by hand for one project, copy
 native launcher (on Windows, the full path of
 `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe`, with each backslash
 doubled in JSON) against the daemon URL, reading the bearer from an
-owner-only token file (the installer writes
-`~/.pseudolife-mcp/claude-code.token`; a paired machine uses the file
-pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
+owner-only token file (the installer writes one in the
+[folder of its bank](configuration.md#token-files-stored-for-an-address); a
+paired machine uses the file pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
 with no bearer.
 
 Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer
 offers to remove them once the plugin is installed and enabled for all
 projects (`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` does
-it unattended), and `ops/install-hook.* --remove-legacy` does the same by
-hand. Only the exact entries the installers wrote are removed, after a
+it unattended), and `ops/install-hook.sh --remove-legacy`
+(Windows: `ops\install-hook.ps1 -RemoveLegacy`) does the same by hand. Only the exact entries the installers wrote are removed, after a
 backup; an edited copy of one is listed for review and kept.
 
 With the coordination adapter enabled, the plugin's coordination
@@ -166,10 +166,10 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 ## Claude Desktop
 
-`--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
-does the merge as `pseudolife-mcp installer claude-desktop`, which the
-installers run. It also runs by hand with `--command <absolute shim path>`
+`claude-desktop` in the installer's `--client` list writes the stdio-shim
+entry into `claude_desktop_config.json` — Desktop has no `mcp add`. The
+native client does the merge as `pseudolife-mcp installer claude-desktop`,
+which the installers run. It also runs by hand with `--command <absolute shim path>`
 (`--dry-run` prints the resolved path and entry). What Desktop does
 differently, and what the entry carries because of it:
 
@@ -191,7 +191,7 @@ differently, and what the entry carries because of it:
   A `pseudolife-memory` entry the registrar did not write is left untouched
   and reported on every run, and `pseudolife-desktop` is written beside it,
   so Desktop loads both. Every rewrite backs the config up first
-  (`claude_desktop_config.json.bak-<timestamp>`). Afterwards Chat and Cowork
+  (`claude_desktop_config.json.bak-pseudolife-<timestamp>`). Afterwards Chat and Cowork
   list the tools as `mcp__pseudolife-desktop__*`.
 - **Sanitized launch environment.** Desktop starts MCP servers with PATH
   plus a few system variables — none of your shell's exports. So `command`
@@ -210,10 +210,11 @@ differently, and what the entry carries because of it:
   The shim reads the file first and unconditionally, so the registrar never
   points at a file it did not write or validate. With no token to write it
   registers without a credential and says so (exit 3): re-run with
-  `PSEUDOLIFE_MCP_TOKEN` set. Without a usable credential every session
-  fails as *"Couldn't start for Cowork and Code sessions … unhandled errors
-  in a TaskGroup"*, a 401 (or an unusable token file) the shim now names on
-  stderr at startup.
+  `PSEUDOLIFE_MCP_TOKEN` set. Without a usable credential the client exits
+  at startup and names the missing setting (or the unusable token file) on
+  stderr, which Desktop writes to its log
+  ([Troubleshooting](troubleshooting.md#claude-desktop)). The older message
+  *"unhandled errors in a TaskGroup"* came from the retired Python client.
 - **The shim must be able to read that file.** PyPI releases through
   0.15.0 read only the literal `PSEUDOLIFE_MCP_TOKEN`, which Desktop never
   delivers. Before writing anything the registrar runs `<command> --help`
@@ -274,20 +275,39 @@ choice picks among three outcomes:
 - standing instructions only;
 - skipping this integration.
 
-The automatic choice approves just PseudoLife's exact current hook
-definitions and permits the standing memory block as a fallback if
-verification fails. It does not approve unrelated hooks or turn off Codex's
-trust checks.
+The automatic choice approves PseudoLife's current hook definitions and
+permits the standing memory block as a fallback if verification fails:
+
+- the three SessionStart handlers (memory, memory policy, board check-in),
+  the two UserPromptSubmit handlers and SessionEnd;
+- with the plugin, its `Stop` entry (Claude Code's wake hook, on by
+  default; in Codex it runs only the park gate);
+- with the plugin, its `SubagentStart` and two `SubagentStop` handlers
+  (Claude Code's subagent board hooks, a no-op in Codex, plus the park
+  gate);
+- with the plugin, its `PreToolUse` guard;
+- with the plugin, its `StopFailure` handler (Claude Code's wake hook after
+  a failed turn, a no-op in Codex), if Codex lists it.
+
+The same consent approves the `memory_message` tool
+([below](#credentials-budgets-and-installer-flags)) and, if you said yes to
+Codex hook trust, each later release that an update installs
+([Plugin hooks: what an update refreshes](#plugin-hooks-what-an-update-refreshes)).
+It does not approve unrelated hooks or turn off Codex's trust checks. If
+automatic setup cannot use the installed runtime's trust interface, it
+reports the problem and asks you to open `/hooks` (Codex CLI) or
+Settings > Hooks (Codex app) to review and trust the definitions.
 
 For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
-with that flag. Add `--client` only to add Codex, naming every client you
-use.
+with that flag. For a bank on this computer, add `--client` only to add Codex,
+naming every app you use. For a bank on another computer, name `codex` alone,
+[with its own token file](remote-bank.md#with-the-installer-client-only-path).
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
-the three lifecycle scripts and writes manual definitions to the Codex home
+the hook scripts for the three lifecycle events and writes manual definitions to the Codex home
 (`~/.codex/hooks.json` by default). Known old manual definitions are handled
 to avoid duplicate PseudoLife events; unrelated hooks are preserved. An
 incomplete or unrecognized plugin bundle requires review rather than
@@ -543,9 +563,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer with
-`--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
-then retry the Codex task.
+fails, setup says so and suggests a rerun, which does not add them. Run
+`pseudolife-mcp installer codex-runtime-defaults` instead, and retry the Codex
+task.
 
 | Setting | Installer flag |
 |---|---|
@@ -565,10 +585,18 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
+These commands set up a new installation with Codex alone. On an existing one,
+rerun the installer as you installed it and add the flags that follow
+`--client codex` here:
+
+- **Bank on this computer:** name every app you use in `--client`, because the
+  list replaces the saved one. `--instructions append` then applies to each
+  listed app that has a standing file.
+- **Bank on another computer (client-only install):** name `codex` alone, [with
+  its own token file](remote-bank.md#with-the-installer-client-only-path).
+
 ```bash
-# Full unattended setup with automatic memory approved (on an existing
-# installation, rerun the installer as you installed it, adding
-# --codex-hook-trust yes):
+# Full unattended setup with automatic memory approved:
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
 # Standing instructions only:
 ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
@@ -662,8 +690,9 @@ board. The update paths:
   by default, and `-All` / `--all` also refresh host shims and client plugin
   caches, followed by a client restart.
 
-Follow the [README update recipe](../../README.md#updating) for the
-installer migration and Windows prerequisites. Existing custom MCP
+Follow [Updating](configuration.md#updating-pseudolife-mcp-update) for the
+steps of an update, and [An older install](older-installs.md) for an install
+that has a step of its own first. Existing custom MCP
 registrations are preserved. If one points at a Python interpreter (the
 retired Python client), step 3 below moves it.
 
@@ -700,7 +729,12 @@ upgrade the client or configure that entry manually before using the shim.
      registration (`~/.claude.json`, or under `CLAUDE_CONFIG_DIR`), else
      from the Codex one (`config.toml` under `CODEX_HOME`, default
      `~/.codex`). `credential_source` names which, and a daemon that
-     requires a token with none found reports `BearerMissing`.
+     requires a token with none found reports `BearerMissing`. A
+     registration's token is for the address in that registration. If the
+     shell names another one in `PSEUDOLIFE_MCP_DAEMON_URL`, the token is
+     not used, and `saved_login` says whose it is and names both
+     addresses. A Codex registration without an address is for
+     `http://127.0.0.1:8765`, where Codex connects then.
    - **Board.** Its `board` line says whether the agent board is on for
      that environment's token, or the daemon's reason it is off.
    - **Coordination.** Its `coordination` snapshot separates daemon
@@ -820,7 +854,7 @@ MCP wiring is first-class and scriptable (flags verified against Gemini CLI
 
 ```bash
 gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
-  -e "PSEUDOLIFE_MCP_TOKEN_FILE=$HOME/.pseudolife-mcp/gemini.token" \
+  -e "PSEUDOLIFE_MCP_TOKEN_FILE=<token-file>" \
   -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 \
   pseudolife-memory "$HOME/.local/share/pseudolife-mcp/bin/pseudolife-mcp"
 # HTTP sends no token, so only for a daemon with no bearer:
@@ -828,9 +862,9 @@ gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
 ```
 
 `-s user` matters — Gemini defaults to *project* scope. The token file is
-the owner-only file holding the daemon's bearer (the installer writes
-`~/.pseudolife-mcp/gemini.token`; a paired machine uses the file pairing
-created); the token itself never goes on the command line.
+the owner-only file holding the daemon's bearer (the installer writes one in
+the [folder of its bank](configuration.md#token-files-stored-for-an-address);
+a paired machine uses the file pairing created); the token itself never goes on the command line.
 
 > **Auth caveat:** since 2026-06-18 Google no longer serves individual-tier
 > accounts (free, Google AI Pro, AI Ultra) through Gemini CLI — OAuth
@@ -860,13 +894,22 @@ The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
 `PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
-point a token file at a different bank. `update`, `connect` and `move` do not
-change the entry.
+point a token file at a different bank. `update` and the installers keep its
+login in [the folder of its bank](configuration.md#token-files-stored-for-an-address).
+
+To use a bank at another address, run `pseudolife-mcp connect <address>`, as
+for every other client ([Moving a client to a new
+daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
+itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
+bank's computer, then here:
+
+```bash
+pseudolife-mcp connect <address> --read-code --client antigravity
+```
 
 If Antigravity already works with your bank, you have nothing to do, even when
 an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet, or stops after the bank's token or
-address changed:
+Antigravity). If it does not work yet and `connect` leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
@@ -895,19 +938,21 @@ approval on first use. Verified live 2026-08-31: tools discovered, search
 and fact writes round-tripped, writes attributed as writer `antigravity`.
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
-(every provider): it makes the shim wait for the compose container instead
-of spawning a host fallback that can shadow the real bank after a reboot.
+(every provider): it makes the shim wait for the compose container, and
+keeps it from starting a daemon of its own even where
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one.
 
-Gemini CLI has no hook system that can inject session context, so the
-standing file supplies the policy: the installer offers to append the block
-to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
-it also reads `AGENTS.md` where that has been configured as the context
-file name).
+The installer sets up no hooks for Gemini CLI, so the standing file supplies
+the policy: the installer appends the block to `~/.gemini/GEMINI.md`
+(Gemini's default context file on a stock install; it also reads `AGENTS.md`
+where that has been configured as the context file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two `mcpServers` shapes, plus the usual config
-homes per tool:
+With `generic` in its `--client` list, the installer prints two `mcpServers`
+shapes (in Zed, the key is `context_servers`), plus the usual config homes
+per tool. For a bank on this computer, name
+your other apps in that list too, because it replaces the saved one.
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the
@@ -942,11 +987,199 @@ the token itself. A local install that wires only `--client generic` writes
 no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
-hook layer to wire, so pair the config with a standing `AGENTS.md` block
-(the installer offers a consent-gated append to a path you choose, or
-`--agents-file <path>` non-interactively). Writes arrive as the neutral
-`mcp-client` writer unless you set `PSEUDOLIFE_WRITER_ID` in the server's
-`env`.
+hook layer to wire, so the installer appends the standing block to
+`~/AGENTS.md`, or to the file you name (`--agents-file <path>`). Writes
+arrive as the neutral `mcp-client` writer unless you set
+`PSEUDOLIFE_WRITER_ID` in the server's `env`.
+
+## Registering an agent by hand
+
+The installer writes every registration on this page. These are the same
+registrations by hand, for an agent it did not set up or a machine where
+you keep your own configuration. In each of them:
+
+- `<launcher>` is the full path of the native client that the installer
+  set up: `~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+  `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows. Do not
+  install the client with pip: PyPI stops at 0.27.0, the retired Python
+  client.
+- `<token-file>` is an owner-only file that holds only the daemon's bearer
+  token. The installer keeps it in the
+  [folder of its bank](configuration.md#token-files-stored-for-an-address);
+  a stack that you deployed yourself has its `client.token`. The client
+  reads the file on each call, so the token never appears in a registration.
+- `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on every registration: the client
+  then never starts a daemon of its own. It waits up to 5 seconds for the
+  daemon, and otherwise starts without memory and keeps retrying.
+
+### Claude Code
+
+```bash
+claude mcp add --scope user pseudolife-memory \
+  -e PSEUDOLIFE_WRITER_ID=claude-code -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  -e PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+```
+
+`--scope user` registers it for every project; drop it to register for the
+current project only. The installer also sets
+`PSEUDOLIFE_AGENT_STATE_DIR=~/.pseudolife-mcp/claude-code-agents`, which
+keeps a resumed session's address on the agent board.
+
+With the [plugin](../../plugin/README.md), also set
+`PSEUDOLIFE_MCP_TOKEN_FILE` and `PSEUDOLIFE_MCP_DAEMON_URL` in the `env`
+block of `~/.claude/settings.json`, because the plugin's hooks read Claude
+Code's own environment and not the registration. The plugin itself is two
+commands inside Claude Code:
+
+```text
+/plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
+/plugin install pseudolife-memory@pseudolife-mcp
+```
+
+Direct HTTP needs no client on the machine, but concurrent sessions then
+share one episode identity, so it fits a single session best. This bare
+form works only against a daemon with no bearer token, which the installer
+never sets up:
+
+```bash
+claude mcp add --transport http --scope user pseudolife-memory http://127.0.0.1:8765/mcp
+```
+
+The same as JSON goes into `~/.claude.json` under the top-level
+`mcpServers` key for every project, or into a `.mcp.json` at a project's
+root for that project:
+
+```json
+{
+  "mcpServers": {
+    "pseudolife-memory": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
+    }
+  }
+}
+```
+
+For a daemon that requires a token, add a `headers` key to that entry:
+`"headers": { "Authorization": "Bearer <your-token>" }`. That stores the
+token itself in the file, which the client's token file avoids.
+
+### Claude Desktop
+
+Name `claude-desktop` in the installer's `--client` list. For a bank on
+this computer, name your other apps too, because the list replaces the
+saved one:
+
+```bash
+ops/install.sh --client claude,claude-desktop      # Windows: ops\install.ps1 -Client "claude,claude-desktop"
+```
+
+For a bank on another computer, use
+[one run for each app](remote-bank.md#with-the-installer-client-only-path).
+
+Desktop has no `mcp add`: its servers are in `claude_desktop_config.json`
+([where it is](#claude-desktop)). The entry by hand:
+
+```json
+{
+  "mcpServers": {
+    "pseudolife-desktop": {
+      "command": "<launcher>",
+      "env": {
+        "PSEUDOLIFE_WRITER_ID": "claude-desktop",
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765",
+        "PSEUDOLIFE_MCP_TOKEN_FILE": "<token-file>"
+      }
+    }
+  }
+}
+```
+
+Both paths have to be absolute, because Desktop starts the client with
+almost none of your environment; in JSON on Windows, double each
+backslash. After any edit, quit Desktop fully from the tray or menu-bar
+icon and start it again: closing the window does not reload the file.
+
+### Codex
+
+Give Codex a token file of its own: with a token per principal, another
+client's file would make Codex act as that client.
+
+```bash
+codex mcp add pseudolife-memory \
+  --env PSEUDOLIFE_WRITER_ID=codex --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  --env PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
+  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+```
+
+Over HTTP, with no client on the machine, Codex sends the bearer from an
+environment variable:
+
+```bash
+codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp \
+  --bearer-token-env-var PSEUDOLIFE_MCP_TOKEN
+```
+
+Or the same entry in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pseudolife-memory]
+url = "http://127.0.0.1:8765/mcp"
+bearer_token_env_var = "PSEUDOLIFE_MCP_TOKEN"
+```
+
+For either HTTP form, export `PSEUDOLIFE_MCP_TOKEN` in the environment
+that starts Codex. The token stays out of `config.toml`, and Codex reads
+it when it connects. Without `--bearer-token-env-var` the registration
+works only against a daemon with no bearer token.
+
+### Gemini CLI and other agents
+
+The commands for Gemini CLI are under [Gemini CLI](#gemini-cli), and the
+JSON for any other agent under
+[Other MCP agents](#other-mcp-agents-cursor-windsurf-zed-copilot-cli-).
+
+### The standing instructions by hand
+
+The block in [`examples/CLAUDE.memory.md`](../../examples/CLAUDE.memory.md)
+teaches the loop: recall at the start (`memory_search`,
+`memory_lesson_search`, `memory_fact_get`, `memory_world_search`), capture
+as you go (`memory_store` with an honest `origin`, `memory_fact_set` for
+canonical facts, `memory_world_set` for cited external facts,
+`source="status"` for verbose logs, so that they stay out of the dream),
+and reflect at the end (`memory_outcome`, with `used_ids` naming the hits
+that you really used).
+
+`ops/install.sh --instructions append` writes it where it is not already
+present. By hand, first check that the file has no such block, then, from
+a checkout:
+
+```bash
+cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md
+cat examples/CLAUDE.memory.md >> ~/.codex/AGENTS.md
+cat examples/CLAUDE.memory.md >> ~/.gemini/GEMINI.md
+```
+
+```powershell
+Add-Content "$env:USERPROFILE\.claude\CLAUDE.md" (Get-Content examples\CLAUDE.memory.md -Raw)
+Add-Content "$env:USERPROFILE\.codex\AGENTS.md" (Get-Content examples\CLAUDE.memory.md -Raw)
+```
+
+A project's own `CLAUDE.md` or `AGENTS.md` works the same way.
+
+### Check a registration
+
+- `claude mcp list` should show `pseudolife-memory` as connected. In a
+  folder that you have not trusted, Claude Code shows `Not checked`
+  instead.
+- `codex mcp list` should list it as `enabled`; Codex does not test the
+  connection there.
+- `gemini mcp list` should list it.
+
+Then ask the agent to *"store a memory that this install works"*, run
+`pseudolife-mcp console`, and look for the note in the Stream view.
 
 ## The AGENTS.md standard
 
@@ -966,9 +1199,9 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
-shared bank can tell which agent wrote what, and toolset tiers can be keyed
-per client. HTTP registrations cannot carry env; there the daemon-side
+`gemini` / `antigravity`), which the shim forwards as the `X-PL-Writer`
+header — so a shared bank can tell which agent wrote what, and toolset tiers
+can be keyed per client. HTTP registrations cannot carry env; there the daemon-side
 default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
 neutral `mcp-client` for multi-provider and generic installs). Details:
 [session identity](configuration.md#session-identity) and

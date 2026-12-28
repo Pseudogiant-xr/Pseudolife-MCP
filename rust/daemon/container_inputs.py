@@ -36,7 +36,9 @@ def missing_compile_inputs(root: Path) -> list[str]:
     missing = []
     for crate in ("shim", "daemon", "shared"):
         base = root / "rust" / crate
-        sources = list((base / "src" if (base / "src").is_dir() else base).rglob("*.rs"))
+        # Both programs also take in files beside rust/shared/src by path.
+        inner = base / "src"
+        sources = list((inner if inner.is_dir() and crate != "shared" else base).rglob("*.rs"))
         test_modules = set()
         for source in sources:
             for name in re.findall(r'#\[cfg\(test\)\]\s*#\[path\s*=\s*"([^"]+)"\]\s*mod\s+\w+;', source.read_text(encoding="utf-8")):

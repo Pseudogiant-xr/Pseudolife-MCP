@@ -201,6 +201,9 @@ fn rename_args(body: &Map<String, Value>) -> Result<Option<(Value, String)>, Fai
 
 /// `episode_rename` after its empty-title check.
 async fn rename(ready: &Arc<Ready>, id: Value, title: String) -> Result<Value, Failure> {
+    if let Err(refused) = crate::storable::text(&[("title", &title)]) {
+        return Ok(json!({"ok": false, "reason": refused.advice}));
+    }
     let mut ws = ready.write.lock().await;
     hashable(&id)?;
     let Some(i) = id.as_str().and_then(|id| ws.log.index(id)) else {
@@ -331,6 +334,10 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
         None => {
             let hint = new_target_hint(hint)?;
             let title = py_strip(title.and_then(Value::as_str).unwrap_or("")).to_string();
+            let texts = [("title", &*title), ("hint", hint.as_deref().unwrap_or(""))];
+            if let Err(refused) = crate::storable::text(&texts) {
+                return Ok(refusal(refused.advice));
+            }
             let id = uuid::Uuid::new_v4().simple().to_string();
             ws.log.episodes.push(Episode {
                 id: id.clone(),

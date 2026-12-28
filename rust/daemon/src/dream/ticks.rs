@@ -9,6 +9,11 @@
 //! shape), and one Python lets propagate (the analyzer tick, `dream_status`)
 //! ends the tick, as an exception ends Python's.
 //!
+//! Each step is a run of its own: it takes one snapshot of the running
+//! settings at its start and finishes with it. A Console save therefore
+//! never lands inside a step and counts from the next one, not from the next
+//! tick, which can be many minutes of judging away.
+//!
 //! Of the review-queue judges between the merge judge and `dream_status`,
 //! the link, junk, curation and candidate judges run (`queue_judges.rs`,
 //! `curation_judge.rs`, `candidates.rs`).
@@ -19,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use super::run::StallTracker;
 use crate::bank::Entry;
-use crate::config::DreamConfig;
+use crate::config::{Config, DreamConfig};
 use crate::episodes::Caller;
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -48,14 +53,14 @@ fn log_value(prefix: &str, v: &Value) {
 /// recommends it, run the deep dream's apply without snippets (rescore,
 /// junk, scopes, proposals, snapshot first; never the judgment step).
 /// Never fails the sweep: a failure answers `fired: false` with its text.
-pub async fn deep_dream_tick(svc: &Service, ready: &Ready) -> Value {
-    let cfg = &svc.config.memory.deep_dream;
+pub async fn deep_dream_tick(svc: &Service, config: &Config, ready: &Ready) -> Value {
+    let cfg = &config.deep_dream;
     if !cfg.auto_tick || crate::mutants::active("mcp-sweep-no-deep-tick") {
         return json!({"fired": false, "reason": "disabled"});
     }
     let need = {
         let _ws = ready.write.lock().await;
-        super::service::deep_dream_need(ready, &svc.config, crate::episodes::now()).await
+        super::service::deep_dream_need(ready, config, crate::episodes::now()).await
     };
     let need = match need {
         Ok(n) => n,
@@ -64,7 +69,7 @@ pub async fn deep_dream_tick(svc: &Service, ready: &Ready) -> Value {
     if need.get("recommended").and_then(Value::as_bool) != Some(true) {
         return json!({"fired": false, "reason": "below_threshold", "need": need});
     }
-    let result = match super::deep::deep_dream(svc, ready, true, false).await {
+    let result = match super::deep::deep_dream(svc, config, ready, true, false).await {
         Ok(r) => r,
         Err(e) => return json!({"fired": false, "reason": format!("error: {}", error_text(&e))}),
     };
@@ -100,15 +105,27 @@ fn fired(v: &Value) -> bool {
     v.get("fired").and_then(Value::as_bool) == Some(true)
 }
 
+/// The settings the tick's next step runs with, or none when dreaming was
+/// switched off since the tick began: no further step starts. One snapshot
+/// answers both, so a save between them cannot start a step that it forbids.
+fn next_step(svc: &Service) -> Option<Arc<Config>> {
+    let config = svc.runtime_config();
+    config.dream.enabled.then_some(config)
+}
+
 /// `run_sweep_once` after the reapers and the `dream.enabled` gate.
 pub async fn sweep(
     svc: &Service,
     ready: &Arc<Ready>,
     stop: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
+    // Asked again here: pruning, or the bank's start, came before this.
+    let Some(config) = next_step(svc) else {
+        return Ok(());
+    };
     // The analyzer's bounded filing pass, before the judges so what it
     // files is eligible for this tick's review. Python lets it raise.
-    let analyzer = super::deep::analyzer_duplicate_tick(svc, ready)
+    let analyzer = super::deep::analyzer_duplicate_tick(&config.deep_dream, ready)
         .await
         .map_err(|e| error_text(&e))?;
     if analyzer.get("filed").and_then(Value::as_i64).unwrap_or(0) != 0
@@ -116,44 +133,85 @@ pub async fn sweep(
     {
         log_value("analyzer duplicate tick", &analyzer);
     }
-    let deep = deep_dream_tick(svc, ready).await;
+    let Some(config) = next_step(svc) else {
+        return Ok(());
+    };
+    let deep = deep_dream_tick(svc, &config, ready).await;
     if fired(&deep) {
         log_value("deep-dream tick fired", &deep);
     }
     // The merge judge checks its gates first and initializes inside its
     // own `try` (`service_dream.py:4576-4596`).
-    let judged = super::judge::deep_dream_judge(svc, stop).await;
+    let kept = |judge: &'static str, answer: &Map<String, Value>, asked: &Arc<Config>| {
+        let failures = &ready.dream_run.judge_failures;
+        failures.record(judge, answer, asked, crate::episodes::now());
+    };
+    // Each judge runs with the settings of the moment it is asked, and its
+    // failure counts under the same ones: one snapshot for both.
+    let Some(asked) = next_step(svc) else {
+        return Ok(());
+    };
+    let judged = super::judge::deep_dream_judge(svc, &asked, stop).await;
+    kept("merge", &judged, &asked);
     if super::judge::worth_logging(&judged) {
         log_value("deep-dream judge", &Value::Object(judged));
     }
     // The review-queue judges, each a bounded, mode-gated batch that never
     // fails the tick.
-    let links = super::queue_judges::deep_dream_judge_links(svc, stop).await;
+    let Some(asked) = next_step(svc) else {
+        return Ok(());
+    };
+    let links = super::queue_judges::deep_dream_judge_links(svc, &asked, stop).await;
+    kept("link", &links, &asked);
     if super::queue_judges::worth_logging(&links) {
         log_value("deep-dream judge_links", &Value::Object(links));
     }
-    let junk = super::queue_judges::deep_dream_judge_junk(svc, stop).await;
+    let Some(asked) = next_step(svc) else {
+        return Ok(());
+    };
+    let junk = super::queue_judges::deep_dream_judge_junk(svc, &asked, stop).await;
+    kept("junk", &junk, &asked);
     if super::queue_judges::worth_logging(&junk) {
         log_value("deep-dream judge_junk", &Value::Object(junk));
     }
-    let curation = super::curation_judge::deep_dream_judge_curation(svc, stop).await;
+    let Some(asked) = next_step(svc) else {
+        return Ok(());
+    };
+    let curation = super::curation_judge::deep_dream_judge_curation(svc, &asked, stop).await;
+    kept("curation", &curation, &asked);
     if super::queue_judges::worth_logging(&curation) {
         log_value("deep-dream judge_curation", &Value::Object(curation));
     }
-    let candidates = super::candidates::deep_dream_judge_candidates(svc, stop).await;
+    let Some(asked) = next_step(svc) else {
+        return Ok(());
+    };
+    let candidates = super::candidates::deep_dream_judge_candidates(svc, &asked, stop).await;
+    kept("candidate", &candidates, &asked);
     if super::queue_judges::worth_logging(&candidates) {
         log_value("deep-dream judge_candidates", &Value::Object(candidates));
     }
-    if *stop.borrow() {
-        return Ok(());
-    }
-    // Taken before the status reads whether a pass is due, so a store in
-    // between still counts as one for the stall probe.
-    let due_mark = DueMark::take(ready, &svc.config.dream);
-    let status = super::service::status(ready, &svc.config)
-        .await
-        .map_err(|e| error_text(&e))?;
-    stall_tick(svc, ready, &status, due_mark).await;
+    // Whether a dream is due, and the dream: one snapshot for both, so the
+    // settings that let it start are the ones it runs with.
+    let (config, status) = loop {
+        if *stop.borrow() {
+            return Ok(());
+        }
+        let Some(config) = next_step(svc) else {
+            return Ok(());
+        };
+        // Taken before the status reads whether a pass is due, so a store in
+        // between still counts as one for the stall probe.
+        let due_mark = DueMark::take(ready, &config.dream);
+        let status = super::service::status(ready, &config)
+            .await
+            .map_err(|e| error_text(&e))?;
+        stall_tick(svc, &config.dream, ready, &status, due_mark).await;
+        // Both wait seconds for health checks. After a save in between, the
+        // question is asked again under the new settings.
+        if Arc::ptr_eq(&config, &svc.runtime_config()) {
+            break (config, status);
+        }
+    };
     if status.get("would_fire").and_then(Value::as_bool) != Some(true)
         || crate::mutants::active("mcp-sweep-no-auto-dream")
     {
@@ -174,6 +232,7 @@ pub async fn sweep(
     // client's next use (`txn`).
     let job = super::run::run_auto(
         &me,
+        config,
         ready.clone(),
         background_caller(),
         background_writer(),
@@ -218,14 +277,19 @@ fn background_writer() -> String {
 /// due. Without a fallback, `dream_status` does not probe the primary, so
 /// the tick does: once, while a stall a healthy answer would close is open
 /// and no pass is due.
-pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value, due_mark: DueMark) {
-    let cfg = &svc.config.dream;
+pub async fn stall_tick(
+    svc: &Service,
+    cfg: &DreamConfig,
+    ready: &Ready,
+    status: &Value,
+    due_mark: DueMark,
+) {
     let would_fire = status.get("would_fire").and_then(Value::as_bool) == Some(true);
     if let Some(url) = primary_to_probe(status) {
         probe_for_stall(
             &ready.dream_run.stall,
             url,
-            || super::extractor::probe_endpoint(url, PRIMARY_ONLY_PROBE_SECONDS),
+            || super::extractor::primary_answers(cfg, url, PRIMARY_ONLY_PROBE_SECONDS),
             || due_mark.passed(ready, cfg),
         )
         .await;
@@ -240,7 +304,7 @@ pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value, due_mark: 
             cfg.sweep_interval_seconds,
         );
     }
-    stall_notify(svc, ready).await;
+    stall_notify(svc, cfg, ready).await;
 }
 
 /// The primary the sweep's tick probes for the stall, from its `dream_status`:
@@ -332,12 +396,12 @@ const PRIMARY_ONLY_PROBE_SECONDS: f64 = 3.0;
 /// `dream_stall_notify` (`service_dream.py:2973-3011`): post the board
 /// notice a stall owes, one notifier at a time; a notice nobody received
 /// stays owed. Never fails its caller.
-pub async fn stall_notify(svc: &Service, ready: &Ready) -> Option<i64> {
-    if !svc.config.dream.stall_notice {
+pub async fn stall_notify(svc: &Service, cfg: &DreamConfig, ready: &Ready) -> Option<i64> {
+    if !cfg.stall_notice {
         return None;
     }
     let _one = ready.dream_run.notify_lock.try_lock().ok()?;
-    let repeat = svc.config.dream.stall_repeat_hours * 3600.0;
+    let repeat = cfg.stall_repeat_hours * 3600.0;
     let (kind, record) = ready
         .dream_run
         .stall
@@ -380,6 +444,7 @@ pub fn fire_and_forget(svc: &Arc<Service>) {
             .spawn(async move {
                 super::run::run_auto(
                     &me,
+                    me.runtime_config(),
                     r2,
                     background_caller(),
                     background_writer(),
@@ -395,4 +460,44 @@ pub fn fire_and_forget(svc: &Arc<Service>) {
             Err(e) => eprintln!("session-end dream failed: {e}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// A run takes the running settings once, where it starts, and passes
+    /// them on: a second look in the middle of a run could see a save. So
+    /// every place under `dream/` that takes them is named here, with what
+    /// starts there. (`BootConfig` keeps the live groups out of any other
+    /// reader's reach; this is about looking twice.)
+    #[test]
+    fn a_run_takes_the_running_settings_once_where_it_starts() {
+        const STARTS: [(&str, usize); 2] = [
+            ("deep.rs", 1), // `memory_dream(action="deep")`
+            // The MCP dream; status, pull and commit.
+            ("service.rs", 2),
+        ];
+        // The tick: `next_step`, which every step of it starts with, and the
+        // comparison after the wait for whether a dream is due; and the dream
+        // a closed session starts. A step that asked the switch and its
+        // settings apart would be one more.
+        const TICKS: usize = 3;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dream");
+        let mut found: Vec<(String, usize)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter_map(|path| {
+                let name = path.file_name()?.to_str()?.to_string();
+                // A Windows checkout ends its lines with CRLF.
+                let source = std::fs::read_to_string(&path).ok()?.replace("\r\n", "\n");
+                // The code, not its tests.
+                let code = source.split("#[cfg(test)]\nmod ").next()?;
+                let calls = code.matches(".runtime_config()").count();
+                (calls > 0 && !name.ends_with("_tests.rs")).then_some((name, calls))
+            })
+            .collect();
+        found.sort();
+        let mut named: Vec<(String, usize)> = STARTS.map(|(n, c)| (n.to_string(), c)).into();
+        named.push(("ticks.rs".into(), TICKS));
+        assert_eq!(found, named);
+    }
 }

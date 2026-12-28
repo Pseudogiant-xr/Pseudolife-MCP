@@ -31,8 +31,8 @@ $fastPr = $env:GATE_EVENT -ceq 'pull_request' -and $results['scope'].result -ceq
 $pushPassed = $env:GATE_EVENT -ceq 'schedule' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.push_passed -ceq 'true'
 $noPairs = $env:GATE_EVENT -ceq 'push' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.parity_any -ceq 'false'
 $noBuilds = $noPairs -and $results['scope'].outputs.builds -ceq 'false'
-foreach ($job in @('rust', 'candidate', 'parity-checks')) {
-  $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
+foreach ($job in @('rust', 'rust-lint', 'candidate', 'parity-checks')) {
+  $skipChosen = $docsOnly -or ($fastPr -and $job -cnotin @('rust', 'rust-lint')) -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
   if ($results[$job].result -cne 'success' -and -not ($skipChosen -and $results[$job].result -ceq 'skipped')) {
     Write-Error "$job did not succeed"
     exit 1
@@ -57,12 +57,6 @@ UNREPLAYED_SCENARIOS = frozenset({
     # h5-background: live only.
     "session-reap", "session-restart", "session-resume-refusal", "session-sweep",
     "session-tombstone-restart", "sweep-recovery",
-    # Live only before the freeze too (coverage_plan EXCEPTIONS['daemon_scenarios']).
-    "pairing", "console-signin", "console-passkey-signin",
-    # The security remote-bind cases: no golden and, since 16 November 2026,
-    # no CI run; Rust tests hold every case (rust/daemon/src/http_security_tests.rs,
-    # rust/daemon/tests/security_admission.rs), and run.py runs them by hand.
-    "security-remote-open", "security-remote-auth",
 })
 # Run text that starts a Python oracle to compare the candidate against, or
 # replays a recording the same run made from one. No job a pull request, a
@@ -202,7 +196,11 @@ def check(workflow):
                             "&& needs.fixtures.result == 'success' }}"), 'parity event selection changed'
     matrix = parity["strategy"]["matrix"]
     assert matrix["os"] == SYSTEMS
-    assert not matrix.get("exclude"), 'required parity matrix leaves out a pair'
+    # The updater jobs exist on hosted Windows only; on Linux their tests run in
+    # cli and cli-store (test_workflow.py check_updater_parts holds that).
+    assert matrix.get("exclude") == [{"os": "ubuntu-latest", "suite": "updater-1"},
+                                     {"os": "ubuntu-latest", "suite": "updater-2"}], \
+        'required parity matrix leaves out a pair'
     assert not RETIRED_SUITES & set(matrix["suite"]), 'a retired live-comparison suite is back in the matrix'
     live = live_invocations(workflow)
     assert not live, f'a job starts a live comparison against the Python oracle: {live[0]}'
@@ -247,7 +245,7 @@ def check(workflow):
         and events.get('schedule') == [{'cron': NIGHTLY_CRON}, {'cron': WEEKLY_CRON}], 'CI events dropped or changed'
     assert {'pull_request', 'merge_group', 'workflow_dispatch'} <= set(events), 'CI events dropped or changed'
     gate = jobs['parity']
-    assert gate['needs'] == ['scope', 'rust', 'candidate', 'parity-checks'], 'Parity event gate lost dependency'
+    assert gate['needs'] == ['scope', 'rust', 'rust-lint', 'candidate', 'parity-checks'], 'Parity event gate lost dependency'
     assert gate['if'] == ("always() && (needs.scope.result != 'success' || "
                           f"needs.scope.outputs.docs != 'true') && ({ordinary_ci})")
     for job, os_name in ((gate, 'ubuntu-latest'), (jobs['parity-windows'], 'windows-latest')):
@@ -257,8 +255,8 @@ def check(workflow):
             k: v for k, v in gate.items() if k not in ('name', 'runs-on')}
     assert len(gate['steps']) == 2, 'Parity event gate steps changed'
     cancelled, required = gate['steps']
-    # A cancelled need fails its own step, which ops/integrate.py reads as
-    # "cancelled, no verdict"; the verdict step skips only in that case.
+    # A cancelled need fails its own step, which names the cause in the run;
+    # the verdict step skips only in that case.
     assert cancelled == PARITY_CANCELLED_STEP, 'Parity event gate can skip a cancelled job'
     assert required.get('shell') == 'pwsh' and required.get('if') == PARITY_VERDICT_IF \
         and not required.get('continue-on-error'), 'Parity event gate can skip failures'
@@ -267,7 +265,7 @@ def check(workflow):
     actual = [line.strip() for line in required['run'].splitlines() if line.strip()]
     expected = [line.strip() for line in PARITY_EVENT_GATE.splitlines() if line.strip()]
     assert actual == expected, 'Parity event gate accepts an unsupported result'
-    assert any(s.get("name") == "ported-row-ci-inventory" for s in jobs["rust"]["steps"])
+    assert any(s.get("name") == "ported-row-ci-inventory" for s in jobs["rust-lint"]["steps"])
 
 if __name__ == "__main__":
     import yaml

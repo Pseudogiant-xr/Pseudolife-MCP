@@ -6,6 +6,7 @@ use crate::board::{
 };
 use crate::credentials::{CredentialProvider, CredentialSnapshot};
 use crate::pg::{Dsn, PasswordEnvironment, Session, TlsEnvironment};
+use pseudolife_shared::sqlstate;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -23,10 +24,6 @@ mod process;
 #[allow(clippy::duplicate_mod)]
 #[path = "display.rs"]
 mod display;
-// The isolated proof contract includes this leaf without the CLI module tree.
-#[allow(clippy::duplicate_mod)]
-#[path = "../maintainer/sqlstate.rs"]
-mod sqlstate;
 
 const RECOVERY: &str = "Check the disposable fixture server and CREATE/DROP DATABASE permission; no host delivery has been verified.";
 const TOKEN: &str = "synthetic-proof-bearer";

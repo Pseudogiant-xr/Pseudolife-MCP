@@ -29,7 +29,7 @@ use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor
 use super::flight::{Flight, Trigger};
 use super::gates;
 use super::members_hint::{HintSlot, holds_member, members_ranked};
-use crate::config::DreamConfig;
+use crate::config::{Config, DreamConfig};
 use crate::episodes::Caller;
 use crate::fact_set::{CortexWriteArgs, LabelArg};
 use crate::mcp::dispatch::ToolError;
@@ -94,6 +94,8 @@ pub struct RunState {
     pub notify_lock: tokio::sync::Mutex<()>,
     /// `_last_dream_extractor`: `{which, base_url, at}`.
     pub last_dream_extractor: Mutex<Option<Value>>,
+    /// Which review judges failed their last sweeps (#1517).
+    pub judge_failures: super::judge_health::JudgeFailures,
     /// `_lesson_signal_cursor`: where the next capped lesson batch starts.
     pub(super) lesson_cursor: Mutex<Option<(f64, i64)>>,
     /// `_lesson_selected_cursor`: the last signal the latest selection took.
@@ -154,6 +156,9 @@ pub struct StallTracker {
     last_error: Option<String>,
     last_success_at: Option<f64>,
     due_since: Option<f64>,
+    /// The interval `due_since` is counted under, once a save changed the
+    /// schedule; `None` before the first one.
+    due_interval: Option<f64>,
     /// Set by the sweep's tick; `dream_status` applies the overdue rule
     /// only once a sweep is running.
     sweep_interval: Option<f64>,
@@ -215,7 +220,7 @@ const OVERDUE_SWEEPS: f64 = 3.0;
 /// connection and an unresolved host always do). An answer the endpoint
 /// gave (a model it does not serve, an error, a reply that is not one, a
 /// refused key), or a timeout or reset after connecting, says nothing a
-/// keyless `/health` read can contradict.
+/// healthy `/health` read can contradict.
 const TRANSPORT_CAUSES: [&str; 4] = [
     super::stall_text::cause::CONNECTION_REFUSED,
     super::stall_text::cause::TIMEOUT,
@@ -597,6 +602,16 @@ impl StallTracker {
         self.in_flight = self.in_flight.saturating_sub(1);
     }
 
+    /// Dreaming was switched on or off, or its interval changed: the
+    /// overdue rule counts the wait from here, for readers of `interval`
+    /// only. A status or a tick that began before the save still has the old
+    /// one and must not hold it against the new wait. An open stall stays,
+    /// since a failure recorded it, or a wait under the old schedule.
+    pub fn wait_anew(&mut self, interval: f64) {
+        self.due_since = None;
+        self.due_interval = Some(interval);
+    }
+
     /// The sweep's interval, which arms the overdue rule in `dream_status`.
     pub fn set_sweep_interval(&mut self, seconds: f64) {
         self.sweep_interval = Some(seconds);
@@ -613,6 +628,19 @@ impl StallTracker {
         self.check_overdue_at(backlog, min_batch, would_fire, interval, now());
     }
 
+    /// [`Self::check_overdue`] as if it were `ago` seconds earlier.
+    #[cfg(test)]
+    pub(crate) fn check_overdue_since(
+        &mut self,
+        backlog: i64,
+        min_batch: i64,
+        would_fire: bool,
+        interval: f64,
+        ago: f64,
+    ) {
+        self.check_overdue_at(backlog, min_batch, would_fire, interval, now() - ago);
+    }
+
     fn check_overdue_at(
         &mut self,
         backlog: i64,
@@ -621,6 +649,9 @@ impl StallTracker {
         interval: f64,
         now: f64,
     ) {
+        if self.due_interval.is_some_and(|counted| counted != interval) {
+            return;
+        }
         if !(would_fire && backlog >= min_batch) {
             self.due_since = None;
             return;
@@ -734,7 +765,7 @@ impl StallTracker {
         primary_url: Option<&str>,
         probe_started: f64,
         newly_due: impl FnOnce() -> bool,
-        overdue: (i64, i64, bool),
+        overdue: (i64, i64, bool, f64),
     ) -> (Value, Value) {
         Self::status_view_at(
             stall,
@@ -753,7 +784,7 @@ impl StallTracker {
         primary_url: Option<&str>,
         probe_started: f64,
         newly_due: impl FnOnce() -> bool,
-        (backlog, min_batch, would_fire): (i64, i64, bool),
+        (backlog, min_batch, would_fire, interval): (i64, i64, bool, f64),
         now: f64,
     ) -> (Value, Value) {
         let healthy = match (primary_healthy, primary_url) {
@@ -764,7 +795,9 @@ impl StallTracker {
         if let Some((url, pass_due)) = healthy {
             tracker.primary_answers_at(probe_started, pass_due, url, now);
         }
-        if let Some(interval) = tracker.sweep_interval() {
+        // Armed by the sweep's first tick; the interval is this status's own,
+        // since a save may have changed it after that tick.
+        if tracker.sweep_interval().is_some() && interval != 0.0 {
             tracker.check_overdue_at(backlog, min_batch, would_fire, interval, now);
         }
         tracker.snapshot()
@@ -1087,6 +1120,9 @@ struct SlotRow {
     chronicle_event_id: Option<i64>,
     /// Event rows journal `attribute_norm` "event", not `norm_key`.
     attribute_norm: Option<String>,
+    /// The write's own stamp, so that a write right after it is later than
+    /// the row (`dream::undo_slot`); None: now.
+    at: Option<f64>,
 }
 
 /// A claim's journaled pre-image: `(prev_kind, prev)` of `SlotRow`.
@@ -1159,7 +1195,7 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
         Some((v, s, c, p)) => (Some(v.clone()), Some(s.clone()), Some(*c as f32), p.clone()),
         None => (None, None, None, None),
     };
-    let at = now();
+    let at = row.at.unwrap_or_else(now);
     let row = &row;
     let (entity_norm, attribute_norm) = (&entity_norm, &attribute_norm);
     let (pv, ps, pp) = (&pv, &ps, &pp);
@@ -1434,6 +1470,8 @@ struct Counts {
     events_inserted: i64,
     events_duplicate: i64,
     events_pass_failed: bool,
+    /// The claims and events that could not be stored: note id and field.
+    not_stored: Vec<Value>,
     carried: BTreeSet<usize>,
     run_seq: i32,
 }
@@ -1620,6 +1658,19 @@ impl Pass<'_> {
         source.filter(|&i| i < self.entries.len())
     }
 
+    /// Counts what the bank cannot store, none of it written yet, and goes on.
+    #[allow(clippy::result_large_err)]
+    fn kept(&mut self, done: Result<(), ToolError>, note: Option<i64>) -> Result<(), ToolError> {
+        match done {
+            Err(ToolError::Refused { code, param, .. }) if code == crate::storable::CODE => {
+                eprintln!("dream claim not stored: note {note:?}, field {param:?}");
+                (self.c.not_stored).push(json!({"entry_id": note, "field": param}));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     /// `_write_event` (`service_dream.py:1830-1888`).
     async fn write_event(&mut self, ev: &Event, src_id: Option<i64>) -> Result<(), ToolError> {
         let desc = py_strip(&ev.description).to_string();
@@ -1643,14 +1694,23 @@ impl Pass<'_> {
         } else {
             ev.actor.clone()
         };
+        let phrase = ev.date_phrase.as_deref().unwrap_or("");
+        crate::storable::text(&[("event", &desc), ("actor", &actor), ("date_phrase", phrase)])?;
+        let fits = crate::storable::fits(self.ready.storage.client(), &actor, "", None).await;
+        fits.map_err(|mut e| {
+            if let ToolError::Refused { param, .. } = &mut e {
+                *param = Some(json!("actor"));
+            }
+            e
+        })?;
         let episode = self
             .note_index(ev.source)
             .and_then(|i| self.entries[i].episode_id.clone());
-        let occurred = if self.batch_has_date {
-            ev.date.clone()
-        } else {
-            None
-        };
+        // PostgreSQL reads no digits but ASCII ones in a date.
+        let occurred = ev
+            .date
+            .clone()
+            .filter(|d| self.batch_has_date && d.is_ascii());
         let (ev_id, inserted) = add_chronicle_event(
             self.ready,
             occurred.as_deref(),
@@ -1680,6 +1740,7 @@ impl Pass<'_> {
                 src_entry_id: src_id,
                 chronicle_event_id: Some(ev_id),
                 attribute_norm: Some("event".into()),
+                at: None,
             };
             add_run_slot(self.ready, run_id, row).await?;
             self.c.run_seq += 1;
@@ -1960,6 +2021,8 @@ impl Pass<'_> {
         )
         .await;
         let op = claim.op.clone().filter(|o| o == "add" || o == "remove");
+        // The trace lookup and a removal's trace send names no writer checked.
+        crate::storable::slot(self.ready.storage.client(), &ent, &attr, &[]).await?;
         let ent_norm = norm_key(&ent);
         if !known.contains(&ent_norm) && !new_entities.iter().any(|(k, _)| *k == ent_norm) {
             new_entities.push((ent_norm.clone(), ent.clone()));
@@ -2111,7 +2174,8 @@ impl Pass<'_> {
                             crate::fact_resolve::cortex_resolve(self.svc, self.ready, r).await?;
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {
                             self.c.qt_promoted += 1;
-                            Ok(json!({"action": "quarantine_promoted"}))
+                            Ok(json!({"action": "quarantine_promoted",
+                                      "last_confirmed": rr["record"]["last_confirmed"]}))
                         } else {
                             let mut a = args();
                             a.provenance = marked(low, &witness);
@@ -2213,6 +2277,12 @@ impl Pass<'_> {
                 src_entry_id: src_id,
                 chronicle_event_id: None,
                 attribute_norm: None,
+                at: matches!(
+                    action.as_str(),
+                    "inserted" | "superseded" | "quarantine_promoted"
+                )
+                .then(|| res["last_confirmed"].as_f64())
+                .flatten(),
             };
             add_run_slot(self.ready, run_id, row).await?;
             self.c.run_seq += 1;
@@ -2293,7 +2363,7 @@ where
     // fallback can take a few seconds of probing.
     let flight = match state.flight.begin(trigger, now()) {
         Ok(flight) => flight,
-        Err(running) => return Start::Refused(super::flight::skipped_reply(&running)),
+        Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
     let built = match build().await {
         Ok(built) => built,
@@ -2308,16 +2378,19 @@ where
     Start::Flying(flight, built, base_url)
 }
 
-/// `dream_run_auto` (`service_dream.py:2922-2951`).
+/// `dream_run_auto` (`service_dream.py:2922-2951`). `config` is the snapshot
+/// the caller takes as the dream starts: the whole dream runs on it, so a
+/// save counts from the next one.
 pub async fn run_auto(
     svc: &Arc<Service>,
+    config: Arc<Config>,
     ready: Arc<Ready>,
     caller: Caller,
     writer: String,
     limit: Option<i64>,
     trigger: Trigger,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.dream;
+    let cfg = &config.dream;
     // Counted until the pass is recorded, so no probe closes the stall
     // under a pass whose record may be a failure.
     let in_flight = InFlight::begin(&ready.dream_run.stall);
@@ -2336,12 +2409,15 @@ pub async fn run_auto(
             // Not a pass: the tracker records nothing for a skip
             // (`record_role_at`), so only the count ends, as before.
             drop(in_flight);
-            super::ticks::stall_notify(svc, &ready).await;
+            super::ticks::stall_notify(svc, cfg, &ready).await;
             return Ok(Value::Object(reply));
         }
     };
     // The flight is finished inside, so it is free again before the record.
-    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, flight).await?;
+    let mut result = dream_run(
+        svc, &config, &ready, &caller, &writer, &extractor, limit, flight,
+    )
+    .await?;
     result.insert("extractor".into(), json!(which));
     // No auto-mode probe ran (primary mode, or no fallback): a sign-in
     // failure asks the shim's /health once for who to sign in.
@@ -2360,7 +2436,7 @@ pub async fn run_auto(
             base_url.as_deref(),
         )
     });
-    super::ticks::stall_notify(svc, &ready).await;
+    super::ticks::stall_notify(svc, cfg, &ready).await;
     Ok(Value::Object(result))
 }
 
@@ -2386,8 +2462,10 @@ fn record_auto_pass(
 /// flight `pre_flight` took, which it consumes, so no pass runs without it or
 /// takes it twice. The guard's drop clears the record however the pass ends
 /// (`dream::flight`).
+#[allow(clippy::too_many_arguments)]
 async fn dream_run(
     svc: &Arc<Service>,
+    config: &Config,
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: &str,
@@ -2395,14 +2473,19 @@ async fn dream_run(
     limit: Option<i64>,
     flight: Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
-    let result = run_locked(svc, ready, caller, writer, extractor, limit, &flight).await;
+    let result = run_locked(
+        svc, config, ready, caller, writer, extractor, limit, &flight,
+    )
+    .await;
     flight.finish(&result);
     result
 }
 
 /// `_dream_run_locked` (`service_dream.py:1510-2394`).
+#[allow(clippy::too_many_arguments)]
 async fn run_locked(
     svc: &Arc<Service>,
+    config: &Config,
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: &str,
@@ -2410,7 +2493,6 @@ async fn run_locked(
     limit: Option<i64>,
     flight: &Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
-    let config = &svc.config;
     let cfg = &config.dream;
     let cap = limit.unwrap_or(cfg.max_batch);
     let pulled = {
@@ -2441,9 +2523,16 @@ async fn run_locked(
         // No new memories, but pending signals and closed sessions may
         // still wait: the stages run regardless, in Python's order.
         let outcome_inference = super::stages::infer_outcomes_stage(svc, ready, extractor).await?;
-        let digests = super::stages::generate_digests_stage(svc, ready, extractor).await?;
-        let lessons =
-            super::lessons::synthesize_lessons(svc, ready, caller, writer, extractor).await?;
+        let digests = super::stages::generate_digests_stage(svc, cfg, ready, extractor).await?;
+        let lessons = super::lessons::synthesize_lessons(
+            svc,
+            &config.memory,
+            ready,
+            caller,
+            writer,
+            extractor,
+        )
+        .await?;
         let graph_insight = crate::graph_insight::safe_refresh(svc, ready).await;
         let retyped = super::relations::retype_quarantined_links(
             svc,
@@ -2640,12 +2729,15 @@ async fn run_locked(
             match &p.item {
                 Extracted::Event(ev) => {
                     if chronicle_on {
-                        pass.write_event(ev, p.src_id).await?;
+                        let done = pass.write_event(ev, p.src_id).await;
+                        pass.kept(done, p.src_id)?;
                     }
                 }
                 Extracted::Claim(c) => {
-                    pass.claim(c, p.src_id, p.src, &known, &mut new_entities)
-                        .await?;
+                    let done = pass
+                        .claim(c, p.src_id, p.src, &known, &mut new_entities)
+                        .await;
+                    pass.kept(done, p.src_id)?;
                 }
             }
             let is_claim = matches!(p.item, Extracted::Claim(_));
@@ -2673,7 +2765,8 @@ async fn run_locked(
                     None if n == 1 => pass.entries[0].db_id,
                     None => None,
                 };
-                pass.write_event(&ev, ev_src).await?;
+                let done = pass.write_event(&ev, ev_src).await;
+                pass.kept(done, ev_src)?;
             }
         }
         let misses: Vec<Value> = pass
@@ -2748,6 +2841,7 @@ async fn run_locked(
         .collect();
     let relations_n = super::relations::extract_relations(
         svc,
+        cfg,
         ready,
         extractor,
         &texts,
@@ -2756,9 +2850,11 @@ async fn run_locked(
     )
     .await;
     let alias_candidates =
-        super::relations::propose_alias_candidates(svc, ready, &new_entities, &known).await;
+        super::relations::propose_alias_candidates(cfg, ready, &new_entities, &known).await;
     let outcome_inference = super::stages::infer_outcomes_stage(svc, ready, extractor).await?;
-    let lessons = super::lessons::synthesize_lessons(svc, ready, caller, writer, extractor).await?;
+    let lessons =
+        super::lessons::synthesize_lessons(svc, &config.memory, ready, caller, writer, extractor)
+            .await?;
     let tally = |k: &str| lessons.get(k).and_then(Value::as_i64).unwrap_or(0);
     if let Some(id) = pass.run_id
         && let Err(e) = update_run_tallies(
@@ -2820,6 +2916,10 @@ fn rust_only_counts(m: &mut Map<String, Value>, c: &Counts) {
         if n > 0 {
             m.insert(key.into(), json!(n));
         }
+    }
+    if !c.not_stored.is_empty() {
+        m.insert("claims_not_stored".into(), json!(c.not_stored.len()));
+        m.insert("not_stored".into(), json!(c.not_stored));
     }
 }
 
@@ -2989,6 +3089,66 @@ mod tests {
         assert!(t.cause.is_none() && t.endpoint.is_none() && t.detail.is_none());
     }
 
+    /// A shorter interval saved while a backlog is due (3600 s, then 30 s
+    /// two minutes later) must not turn the time already waited into a
+    /// stall: `wait_anew` starts the count again. Without it the rule opens
+    /// one at once, before a single sweep of the new length.
+    #[test]
+    fn a_new_interval_does_not_turn_the_old_wait_into_a_stall() {
+        for anew in [false, true] {
+            let mut t = StallTracker::default();
+            t.set_sweep_interval(3600.0);
+            t.check_overdue_at(10, 1, true, 3600.0, 0.0);
+            if anew {
+                t.wait_anew(30.0);
+            }
+            t.check_overdue_at(10, 1, true, 30.0, 120.0);
+            assert_eq!(t.snapshot().0.is_object(), !anew);
+            // The rule still holds under the new interval.
+            t.check_overdue_at(10, 1, true, 30.0, 220.0);
+            assert!(t.snapshot().0.is_object());
+        }
+    }
+
+    /// A status that began before the interval was raised from 30 s to 3600 s
+    /// ends after a new one started the new wait: it neither opens a stall by
+    /// the old interval nor clears the new wait.
+    #[test]
+    fn a_status_from_before_a_new_interval_does_not_touch_the_new_wait() {
+        let mut t = StallTracker::default();
+        t.wait_anew(3600.0);
+        t.check_overdue_at(10, 1, true, 3600.0, 0.0);
+        t.check_overdue_at(10, 1, true, 30.0, 200.0);
+        assert!(t.snapshot().0.is_null(), "judged by the old interval");
+        t.check_overdue_at(0, 1, false, 30.0, 300.0);
+        t.check_overdue_at(10, 1, true, 3600.0, 3.0 * 3600.0 + 1.0);
+        assert!(t.snapshot().0.is_object(), "the new wait began at 0");
+    }
+
+    /// The status asks with its own interval, not with the one the last tick
+    /// left: raised from 30 s to 3600 s, 200 s without a dream is no stall.
+    #[test]
+    fn the_status_uses_its_own_interval_for_the_overdue_rule() {
+        let mut t = StallTracker::default();
+        t.set_sweep_interval(30.0);
+        t.check_overdue_at(10, 1, true, 30.0, 0.0);
+        let t = Mutex::new(t);
+        let open = |interval: f64, now: f64| {
+            let due = (10, 1, true, interval);
+            let view = StallTracker::status_view_at(&t, None, None, 0.0, || false, due, now);
+            view.0.is_object()
+        };
+        assert!(!open(3600.0, 200.0));
+        assert!(open(30.0, 200.0));
+        // Before the first tick no sweep is known to run: no rule.
+        let mut fresh = StallTracker::default();
+        fresh.check_overdue_at(10, 1, true, 30.0, 0.0);
+        let fresh = Mutex::new(fresh);
+        let due = (10, 1, true, 30.0);
+        let view = StallTracker::status_view_at(&fresh, None, None, 0.0, || false, due, 200.0);
+        assert!(view.0.is_null());
+    }
+
     /// The overdue rule names no cause it did not see: `overdue` only when
     /// no failure recorded one.
     #[test]
@@ -3024,7 +3184,7 @@ mod stall_probe_tests;
 
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
-mod preimage_tests;
+pub(super) mod preimage_tests;
 
 #[cfg(test)]
 #[path = "members_hint_tests.rs"]

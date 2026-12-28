@@ -33,9 +33,10 @@ Selections that initialize the full service write the offline
 four-dimension embedding fixture and its config (``embedding_fixture``,
 ``writer_session_cases``), so they need ``onnx`` and ``onnxruntime``.
 
-To add a selection, give its tests' ``#[ignore]`` reason the words
-``board.boundary``, add it to ``SELECTIONS``, and add its name to ``CI`` or
-to ``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires each).
+To add a selection, add it to ``SELECTIONS`` and its name to ``CI``, or to
+``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires one of
+them). The Rust job fails on an ignored test that no script of CI's runs,
+unless ``KNOWN`` in ``ignored_tests.py`` lists it with a reason.
 """
 from __future__ import annotations
 
@@ -132,6 +133,10 @@ SELECTIONS: dict[str, Selection] = {
     "signed-actions": Selection(
         "board::recovery_db_tests::signed_actions::", False, True,
         "the maintainer's passkey-signed actions: once, as signed, and refused otherwise (#2547)"),
+    "mail": Selection(
+        "board::recovery_db_tests::mail::", False, True,
+        "mail between sessions: whom it reaches, refusals, paging, delivery attempts, "
+        "acknowledgement and history (#2547)"),
 }
 
 # What the Linux cli-store parity shard runs (rust.yml "Board database
@@ -139,7 +144,7 @@ SELECTIONS: dict[str, Selection] = {
 # run that shard, and on the self-hosted Linux runner in nightlies that reuse
 # the parity steps. A new selection joins CI by its name here.
 CI: tuple[str, ...] = (
-    "conductor-authority",
+    "conductor-authority", "mail",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
     "succession-maintainer", "earlier-mail-init", "lease-recovery", "wake-order", "signed-actions",
@@ -248,6 +253,10 @@ def run(binary: Path, name: str, port: str) -> str | None:
     print(f"board.boundary {name}: {len(expected)} test(s): {', '.join(expected) or '-'}", flush=True)
     if not expected:
         return verdict(0, "", expected)
+    # libtest matches anywhere in a name; ignored_tests.py counts only what the filter begins.
+    if stray := [test for test in expected if not test.startswith(selection.test)]:
+        return (f"the filter also matches {', '.join(stray)}: begin it with the full module path, or, "
+                "if it does already, give each test an exact selection")
     bank = pg.name("pl_cf_w2f_init_boundary")
     created = False
     try:

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "4fc3cdb55df15cb6",
+  "fingerprint": "6a0118f3eb26cae0",
+  "reason": "Only the nextest download changed: curl with retries in place of one Invoke-WebRequest for the same pinned archive, so a passing run costs the same seconds; only a run that would have failed takes longer, at most about seven minutes (300 s of retries plus one 120 s attempt)."
+}

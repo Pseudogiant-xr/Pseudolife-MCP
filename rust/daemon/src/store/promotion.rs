@@ -85,13 +85,21 @@ pub(super) async fn promote(
     slots: Vec<Slot>,
 ) -> usize {
     let support = norm_support(a.origin.or_else(|| source_origin(a.source)));
-    let provenance = if a.source.is_empty() {
-        Vec::new()
-    } else {
-        vec![a.source.to_string()]
-    };
+    // By its name the undo of a dream knows that a note said the value too.
+    let mut provenance = vec![a.source.to_string()];
+    if !crate::stores::sources::names_a_note(a.source) {
+        provenance.push(crate::stores::sources::NOTE.to_string());
+    }
+    let settings = svc.runtime_config();
     let mut written = 0;
     for slot in slots {
+        let db = ready.storage.client();
+        let others = [("value", slot.value.as_str()), ("source", a.source)];
+        let names = (&slot.entity, &slot.attribute);
+        if let Err(e) = crate::storable::slot(db, names.0, names.1, &others).await {
+            eprintln!("auto-promote skipped: {e:?}");
+            continue;
+        }
         let w = FactWrite {
             entity: &slot.entity,
             attribute: &slot.attribute,
@@ -141,7 +149,7 @@ pub(super) async fn promote(
         match crate::fact_set::ensure_subject_entity(ready.storage.client(), &slot.entity).await {
             Ok(Some(id)) => {
                 crate::dream::relations::propose_write_dedup(
-                    svc,
+                    &settings.dream,
                     ready.storage.client(),
                     id,
                     &slot.entity,

@@ -25,7 +25,8 @@ historical extreme-text exception expectations; raw observations are preserved.
 
 Per-cell raw response/expected hashes, actual exits, fixture bytes, original
 instrument bindings and cleanup are in `policy-evidence.json`/`policy-inputs.json`
-in the bundle. The new additive [evals/rust_port/test_lease_extreme_list_exit_policy.py](../../../evals/rust_port/test_lease_extreme_list_exit_policy.py)
-rejects unrelated list exit differences and malformed/no traceback; the current
-checker also replays all 32 captured cells and rejects 32 wrong-exit controls
-offline. No old test file or assertion is changed.
+in the bundle. The additive `evals/rust_port/test_lease_extreme_list_exit_policy.py`
+rejected unrelated list exit differences and malformed/no traceback; the
+checker of that time also replayed all 32 captured cells and rejected 32
+wrong-exit controls offline. Both were deleted on 29 November 2026 (they stand
+at `bf76676de`).

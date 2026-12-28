@@ -9,8 +9,12 @@ mod auth;
 mod background;
 mod background_sessions;
 mod bank;
+#[cfg(test)]
+#[path = "../../shared/bank_for_tests.rs"]
+mod bank_for_tests;
 mod board;
 mod briefing;
+mod command_line;
 mod config;
 mod config_check;
 mod config_io;
@@ -66,6 +70,7 @@ mod meta_filter;
 mod migrate_flat_config;
 mod mutants;
 mod native;
+mod note_text;
 mod onnx_artifacts;
 mod onnx_runtime;
 mod openblas_sdot;
@@ -74,7 +79,6 @@ mod principal_activity;
 #[cfg(feature = "principal-harness")]
 mod principal_probe;
 mod principals;
-mod py_repr_unicode14;
 mod pyjson;
 mod read;
 mod recall;
@@ -82,6 +86,7 @@ mod recall_mentions;
 mod recall_unicode14;
 mod release_check;
 mod routes;
+mod same_name;
 mod search;
 mod service;
 mod session_close;
@@ -94,6 +99,7 @@ mod shadow;
 mod slots;
 mod startup;
 mod static_files;
+mod storable;
 mod storage;
 #[cfg_attr(not(feature = "harness"), allow(dead_code))]
 mod store;
@@ -157,9 +163,14 @@ fn nodelay_listener(
 }
 
 fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match command_line::answer(&args) {
+        Some((0, help)) => return print!("{help}"),
+        Some((code, refusal)) => fail(code, &refusal),
+        None => {}
+    }
     // `provision <runtime>` installs a pinned native runtime and exits,
     // before anything that needs a bank or configuration.
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "migrate-flat-config") {
         std::process::exit(migrate_flat_config::command(&args[1..]));
     }
@@ -181,13 +192,6 @@ fn main() {
         && std::env::var_os("PSEUDOLIFE_DAEMON_HARNESS_CAPABILITIES").is_some()
     {
         println!("{}", mutants::supports_loopback_bind_fixture());
-        return;
-    }
-    // The binding sweep (harness/mcp_binding_sweep.py) drives the MCP
-    // argument binder directly: one {"tool", "args"} JSON object per line.
-    #[cfg(any(feature = "harness", feature = "mutants"))]
-    if std::env::var_os("PSEUDOLIFE_MCP_BIND_PROBE").is_some() {
-        mcp::binding::probe();
         return;
     }
     // The embedding harness exercises the same loader and encoder without a bank.
@@ -360,12 +364,9 @@ fn main() {
             background.start_bank_identity(service.clone());
             background.start_session_reaper(service.clone(), reap_every, idle_seconds);
         }
-        background.start_dream_sweep(
-            service.clone(),
-            service.config.dream.enabled,
-            service.config.memory.retrieval_log_enabled,
-            service.config.dream.sweep_interval_seconds,
-        );
+        if !read_only {
+            background.start_dream_sweep(service.clone(), service.config_changes());
+        }
         background.start_release_check(service.release_check.clone(), &service.config.updates);
         background.start_heap_trim(trim_every);
         let app = Arc::new(

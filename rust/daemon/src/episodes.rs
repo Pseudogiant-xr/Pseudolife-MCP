@@ -432,6 +432,13 @@ pub struct Caller {
     pub transport_session: Option<String>,
 }
 
+/// What [`WriteState::attribute`] made of a write's `episode` handle.
+pub struct Attribution {
+    pub caller: Caller,
+    pub root: Option<String>,
+    pub warning: Option<&'static str>,
+}
+
 /// The write path's resident state (Python keeps it on `MemoryService`).
 #[derive(Debug, Default)]
 pub struct WriteState {
@@ -666,6 +673,39 @@ impl WriteState {
             }
         }
         "unknown or closed episode handle"
+    }
+
+    /// What an `episode` handle gives a write, by `memory_store`'s rules: the
+    /// caller to stamp the write with (the handle's session, unless an
+    /// `X-PL-Session` header outranks it), the root the handle names, and the
+    /// warning when it names none. Without a handle the caller is unchanged.
+    pub async fn attribute(
+        &mut self,
+        client: &Client,
+        caller: &Caller,
+        handle: Option<&str>,
+    ) -> Attribution {
+        let mut out = Attribution {
+            caller: caller.clone(),
+            root: None,
+            warning: None,
+        };
+        let Some(handle) = handle.filter(|h| !h.is_empty()) else {
+            return out;
+        };
+        if crate::mutants::active("mcp-handle-no-write-stamp") {
+            return out;
+        }
+        match self.resolve_handle(client, Some(handle)).await {
+            Some((root, key)) => {
+                if caller.header_session.as_deref().is_none_or(str::is_empty) {
+                    out.caller.header_session = key;
+                }
+                out.root = Some(root);
+            }
+            None => out.warning = Some(self.handle_warning(Some(handle), caller)),
+        }
+        out
     }
 
     /// `_resolve_episode_handle` with `resume=True` (spec W2.3): the root id

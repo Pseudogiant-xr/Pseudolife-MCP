@@ -242,6 +242,13 @@ pub async fn apply_replace_detailed(
         &path,
         connection_bytes(&plan.url, target.as_deref().unwrap_or("")),
     )?;
+    // Read after the edit above took what it replaces, which it compares
+    // once more as it writes.
+    if let Some(over) = &plan.over
+        && read_connection(&path)? != *over
+    {
+        return Err(SetupError("Codex's saved connection changed during setup; no connection settings were written. Retry setup.").into());
+    }
     let _lock = files::TransactionLock::acquire(&plan.write.user.path)?;
     let current = client
         .rpc("config/read", json!({"includeLayers":true,"cwd":cwd}))

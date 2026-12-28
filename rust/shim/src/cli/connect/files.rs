@@ -14,14 +14,9 @@ pub(in crate::cli) enum Read {
     Ok(Dict),
 }
 
-/// A failure inside a write, named as Python names it.
+/// A failure inside a write: the exception's class name, as Python names it.
 #[derive(Debug)]
-pub(in crate::cli) enum Fail {
-    /// `client_config.HelperError`: its own message is shown.
-    Helper(String),
-    /// Anything else: only the exception's class name is shown.
-    Name(&'static str),
-}
+pub(in crate::cli) struct Fail(pub &'static str);
 
 /// The Python exception class an OS error becomes (CPython's errno and
 /// Windows error maps for the cases a config write meets).
@@ -180,13 +175,13 @@ fn make_private(file: &fs::File) -> Result<(), Fail> {
     #[cfg(windows)]
     {
         crate::credentials::windows_security::make_private(file)
-            .map_err(|_| Fail::Name("CredentialError"))
+            .map_err(|_| Fail("CredentialError"))
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|error| Fail::Name(os_error_name(&error)))
+            .map_err(|error| Fail(os_error_name(&error)))
     }
 }
 
@@ -195,7 +190,7 @@ fn make_private(file: &fs::File) -> Result<(), Fail> {
 pub(in crate::cli) fn write_private(path: &Path, data: &[u8]) -> Result<(), Fail> {
     let path = super::paths::realpath(path).unwrap_or_else(|| path.to_path_buf());
     let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| Fail::Name(os_error_name(&error)))?;
+    fs::create_dir_all(parent).map_err(|error| Fail(os_error_name(&error)))?;
     let mut temporary = None;
     let mut last = None;
     for _ in 0..16 {
@@ -206,19 +201,19 @@ pub(in crate::cli) fn write_private(path: &Path, data: &[u8]) -> Result<(), Fail
                 break;
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last = Some(error),
-            Err(error) => return Err(Fail::Name(os_error_name(&error))),
+            Err(error) => return Err(Fail(os_error_name(&error))),
         }
     }
     let Some((temporary, mut file)) = temporary else {
-        return Err(Fail::Name(last.as_ref().map_or("OSError", os_error_name)));
+        return Err(Fail(last.as_ref().map_or("OSError", os_error_name)));
     };
     let result = (|| {
         make_private(&file)?;
         file.write_all(data)
             .and_then(|()| file.sync_all())
-            .map_err(|error| Fail::Name(os_error_name(&error)))?;
+            .map_err(|error| Fail(os_error_name(&error)))?;
         drop(file);
-        fs::rename(&temporary, &path).map_err(|error| Fail::Name(os_error_name(&error)))
+        fs::rename(&temporary, &path).map_err(|error| Fail(os_error_name(&error)))
     })();
     if fs::symlink_metadata(&temporary).is_ok() {
         let _ = fs::remove_file(&temporary);
@@ -232,14 +227,11 @@ pub(in crate::cli) fn backup(path: &Path) -> Result<String, Fail> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or(Fail::Name("OSError"))?;
+        .ok_or(Fail("OSError"))?;
     let target = path.with_file_name(format!("{name}.bak-pseudolife-{stamp}"));
-    let data = fs::read(path).map_err(|error| Fail::Name(os_error_name(&error)))?;
+    let data = fs::read(path).map_err(|error| Fail(os_error_name(&error)))?;
     write_private(&target, &data)?;
-    target
-        .to_str()
-        .map(str::to_owned)
-        .ok_or(Fail::Name("OSError"))
+    target.to_str().map(str::to_owned).ok_or(Fail("OSError"))
 }
 
 /// `client_config._write_json`.

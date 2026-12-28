@@ -85,6 +85,34 @@ async fn finish(client: &Client, command: &str) -> Result<(), tokio_postgres::Er
     Ok(())
 }
 
+/// A test's lost answer: a COMMIT that took effect is reported as failed.
+#[cfg(test)]
+pub(crate) mod lost_answer {
+    use super::{Client, Ordering};
+
+    static LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// The answer of the `nth` COMMIT from now is lost.
+    pub(crate) fn arm(nth: u32) {
+        LEFT.store(nth, Ordering::SeqCst);
+    }
+
+    pub(super) async fn apply(
+        client: &Client,
+        committed: Result<(), tokio_postgres::Error>,
+    ) -> Result<(), tokio_postgres::Error> {
+        let left = LEFT.load(Ordering::SeqCst);
+        if committed.is_err() || left == 0 {
+            return committed;
+        }
+        LEFT.store(left - 1, Ordering::SeqCst);
+        match left {
+            1 => client.batch_execute("SELECT 1/0").await,
+            _ => committed,
+        }
+    }
+}
+
 /// `BEGIN`, the body, then `COMMIT`; `ROLLBACK` when the body or commit probe fails.
 ///
 /// # Panics
@@ -123,6 +151,8 @@ where
                     // resident copy before the next transaction notices.
                     let abandoned = CommitInFlight;
                     let committed = finish(client, "COMMIT").await;
+                    #[cfg(test)]
+                    let committed = lost_answer::apply(client, committed).await;
                     std::mem::forget(abandoned);
                     COMMIT_SENT.store(false, Ordering::SeqCst);
                     match committed {
@@ -164,17 +194,25 @@ pub async fn set_meta(
     key: &str,
     value: &serde_json::Value,
 ) -> Result<(), tokio_postgres::Error> {
-    run(client, |c| async move {
-        c.execute(
+    run(client, |c| write_meta(c, key, value)).await
+}
+
+/// [`set_meta`] inside the caller's transaction.
+pub async fn write_meta(
+    client: &Client,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<(), tokio_postgres::Error> {
+    client
+        .execute(
             "INSERT INTO meta (key, value) VALUES ($1, $2) \
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             &[&key, value],
         )
         .await
         .map(|_| ())
-    })
-    .await
 }
+
 /// Serialize a statement or read group on the same leased writer client.
 /// Recover a dropped transaction before allowing even an autocommit statement.
 /// Code already inside `run` uses its borrowed client directly, without nesting.

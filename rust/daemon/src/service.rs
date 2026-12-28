@@ -3,7 +3,7 @@
 //! exact failure recording and retry backoff of `MemoryService._ensure_init`.
 
 use crate::bank::Bank;
-use crate::config::{Config, DaemonEnv};
+use crate::config::{BootConfig, Config, DaemonEnv};
 use crate::embed::Embedder;
 use crate::startup::StartupState;
 use crate::storage::{OpenError, Storage};
@@ -141,9 +141,11 @@ pub struct Service {
     pub persist_errors: std::sync::atomic::AtomicU64,
     pub session_dream: Arc<dyn crate::background_sessions::SessionDream>,
     pub release_check: Arc<crate::release_check::ReleaseCheck>,
-    pub config: Config,
-    /// Live settings, published together only after their file replacement succeeds.
-    runtime_config: RwLock<Arc<Config>>,
+    pub config: BootConfig,
+    /// The running settings: one snapshot, replaced whole by a Console save
+    /// after its file was replaced. A channel, so a save also wakes the sweep
+    /// loop, which waits by these settings.
+    runtime_config: tokio::sync::watch::Sender<Arc<Config>>,
     pub env: DaemonEnv,
     pub data_dir: PathBuf,
     pub auth_configured: bool,
@@ -245,8 +247,8 @@ impl Service {
             persist_errors: std::sync::atomic::AtomicU64::new(0),
             session_dream: Arc::new(crate::background_sessions::DeferredSessionDream),
             release_check: Arc::new(crate::release_check::ReleaseCheck::default()),
-            runtime_config: RwLock::new(Arc::new(config.clone())),
-            config,
+            runtime_config: tokio::sync::watch::Sender::new(Arc::new(config.clone())),
+            config: config.into(),
             env,
             data_dir,
             auth_configured,
@@ -282,12 +284,30 @@ impl Service {
     /// A stable configuration for one operation. Restart-only fields retain
     /// their boot values even when the Console has saved another value.
     pub(crate) fn runtime_config(&self) -> Arc<Config> {
-        self.runtime_config.read().expect("runtime config").clone()
+        self.runtime_config.borrow().clone()
     }
 
-    pub(crate) fn update_runtime_config<R>(&self, update: impl FnOnce(&mut Config) -> R) -> R {
-        let mut current = self.runtime_config.write().expect("runtime config");
-        update(Arc::make_mut(&mut current))
+    /// The running settings and every later save, for a loop that waits by
+    /// them.
+    pub(crate) fn config_changes(&self) -> tokio::sync::watch::Receiver<Arc<Config>> {
+        self.runtime_config.subscribe()
+    }
+
+    /// Replace the running settings with `next`. Only the Console's save
+    /// calls it, under its write lock and after the file was replaced, so
+    /// nothing here can fail. A run that is going keeps the snapshot it took.
+    pub(crate) fn publish_config(&self, next: Config) {
+        let schedule = |c: &Config| (c.dream.enabled, c.dream.sweep_interval_seconds);
+        if schedule(&self.runtime_config()) != schedule(&next) {
+            // Before the new interval can be read: the overdue rule must not
+            // hold the time waited under the old schedule against the new one.
+            self.dream_run
+                .stall
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .wait_anew(next.dream.sweep_interval_seconds);
+        }
+        self.runtime_config.send_replace(Arc::new(next));
     }
 
     /// Install the handles the background dream work needs (once, at
@@ -880,18 +900,17 @@ impl Service {
                 Some((rows, current)) => (Arc::new(rows), current),
                 None => (old.episodes.clone(), old.current_episode.clone()),
             };
-            let cortex_rows = match &mut refresh.cortex {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.cortex.clone(),
-            };
-            let world_rows = match &mut refresh.world {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.world.clone(),
-            };
-            let lesson_rows = match &mut refresh.lessons {
-                Some((_, rows)) => Arc::new(std::mem::take(rows)),
-                None => old.lessons.clone(),
-            };
+            // A store that was not reloaded keeps its newest stamp.
+            let mut stamps = old.stamps;
+            if let Some((_, newest)) = &refresh.cortex {
+                stamps.cortex = *newest;
+            }
+            if let Some((_, newest)) = &refresh.world {
+                stamps.world = *newest;
+            }
+            if let Some((_, newest)) = &refresh.lessons {
+                stamps.lessons = *newest;
+            }
             let metadata = refresh
                 .metadata
                 .take()
@@ -900,9 +919,7 @@ impl Service {
             Arc::new(StartupState::from_parts(
                 episodes,
                 current_episode,
-                cortex_rows,
-                world_rows,
-                lesson_rows,
+                stamps,
                 metadata,
             ))
         } else {
@@ -1585,7 +1602,7 @@ impl crate::background::Duties for Service {
             // and deep ticks, the merge judge, `dream_status`, the stall tick
             // and the automatic dream (`dream/ticks.rs`), including all
             // review-queue judges.
-            if !self.config.dream.enabled {
+            if !config.dream.enabled {
                 return Ok(());
             }
             let ready = self.ensure_init_inner().await?;
@@ -2466,6 +2483,7 @@ mod tests {
             ));
             let out = crate::dream::lessons::synthesize_lessons(
                 &bank.service,
+                &bank.service.config.memory,
                 &bank.ready,
                 &crate::episodes::Caller::default(),
                 "fixture-writer",
@@ -2510,8 +2528,7 @@ mod tests {
     }
 
     fn identity_test_dsn() -> String {
-        let dsn =
-            std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable identity fixture DSN");
+        let dsn = crate::bank_for_tests::SERVICE.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
         assert!(
             matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -3007,10 +3024,13 @@ mod tests {
         let service = Service::new(config, env, PathBuf::from("unused"), String::new(), false);
         assert!(!service.config.memory.retrieval_log_enabled);
         assert!(!service.config.memory.cortex.read_tracking);
-        assert!(!service.config.dream.enabled);
+        assert!(!service.runtime_config().dream.enabled);
         for key in ["memory.retrieval_log.enabled", "memory.dream.enabled"] {
             assert_eq!(
-                crate::config_io::running(&service.config, crate::config_io::knob(key).unwrap()),
+                crate::config_io::running(
+                    &service.runtime_config(),
+                    crate::config_io::knob(key).unwrap()
+                ),
                 json!(false)
             );
         }
@@ -3419,10 +3439,9 @@ mod tests {
     // A real Service with the existing tiny CPU ONNX fixture exercises the
     // clock-only fast path without loading or encoding a real model.
     #[tokio::test]
+    #[ignore = "run by clock_retry_cases.py with a disposable PostgreSQL bank"]
     async fn db_clock_reseed_retry() {
-        let Ok(dsn) = std::env::var("PL_PGS_CLOCK_RETRY_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::CLOCK_RETRY.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -3454,14 +3473,18 @@ mod tests {
                 String::from_utf8_lossy(&result.stderr)
             );
         }
-        fn retained(ready: &Ready) -> Value {
-            json!({"startup": ready.startup.dump(), "entries": ready.bank.read().expect("bank lock").entries_dump()})
+        async fn retained(ready: &Ready) -> Value {
+            json!({"startup": ready.startup.dump(ready.storage.client()).await.unwrap(), "entries": ready.bank.read().expect("bank lock").entries_dump()})
         }
         let first = service.ensure_init().await;
         let first_ready = service.inner.lock().await.ready.clone();
+        let first_retained = match first_ready.as_deref() {
+            Some(ready) => Some(retained(ready).await),
+            None => None,
+        };
         let mut attempts = vec![json!({
             "ok": first.is_ok(), "error": first.err(),
-            "retained": first_ready.as_deref().map(retained), "same_as_first": null,
+            "retained": first_retained, "same_as_first": null,
         })];
         let storage = service
             .snapshot()
@@ -3514,12 +3537,18 @@ mod tests {
                             "embedder": Arc::ptr_eq(&original.embedder, &ready.embedder),
                         })
                     });
-                    json!({"ok": true, "startup": ready.startup.dump(),
+                    json!({"ok": true,
+                           "startup": ready.startup.dump(ready.storage.client()).await.unwrap(),
                            "entries": ready.bank.read().expect("bank lock").entries_dump(), "same_as_first": same})
                 }
-                Err(error) => json!({"ok": false, "error": error,
-                    "retained": service.inner.lock().await.ready.as_deref().map(retained),
-                    "same_as_first": null}),
+                Err(error) => {
+                    let ready = service.inner.lock().await.ready.clone();
+                    let retained = match ready.as_deref() {
+                        Some(ready) => Some(retained(ready).await),
+                        None => None,
+                    };
+                    json!({"ok": false, "error": error, "retained": retained, "same_as_first": null})
+                }
             });
             dump_db(phase);
         }
@@ -3552,10 +3581,9 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let dsn = std::env::var("PL_PGS_WRITER_DSN")
-            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
+        let dsn = crate::bank_for_tests::WRITER_SESSION.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

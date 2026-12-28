@@ -1226,6 +1226,9 @@ impl Update {
             if !self.o.unattended {
                 let healthy = before.as_ref().is_some_and(|h| h["status"] == "ok");
                 self.postgres_alone(&target, selected, healthy)?;
+                if !self.o.daemon_only {
+                    self.logins_alone();
+                }
             }
             return Ok(());
         }
@@ -1390,6 +1393,7 @@ impl Update {
             self.step("using the explicitly requested daemon bearer settings from --env-file");
         }
         self.set_rollback_scope(&config, &context.running)?;
+        provider_env::note_unused(self, &context.env_files);
         self.maintainer_context = Some((context.args.clone(), env.clone()));
         let token = if activating {
             engine::verify_identity(self, &identity, &context.running, &self.o.daemon_url)?;
@@ -2438,7 +2442,10 @@ impl Update {
             &[file.clone(), repo.join("ops/docker-compose.override.yml")],
             std::slice::from_ref(&env_file),
         );
-        let env = compose_environment(&[env_file], &engine::build_environment(&tree));
+        let env = compose_environment(
+            std::slice::from_ref(&env_file),
+            &engine::build_environment(&tree),
+        );
         let before = self.daemon_health();
         self.schema_before = before.as_ref().and_then(|v| v["schema"].as_i64());
         // Resolve this project's container and bank before backup. Plain
@@ -2488,6 +2495,7 @@ impl Update {
         })?;
         self.disk_storage(&daemon, pg.as_deref(), running["Image"].as_str())?;
         self.set_rollback_scope(&config, &running)?;
+        provider_env::note_unused(self, std::slice::from_ref(&env_file));
         self.maintainer_context = Some((compose.clone(), env.clone()));
         let ownership = self.ownership_preflight(&running)?;
         self.backup_around_ownership(ownership.as_ref(), &running, |u| {
@@ -2584,6 +2592,14 @@ impl Update {
                     display(&compose)
                 ),
             ];
+        }
+        if let Some(at) = self
+            .rollback_lines
+            .iter()
+            .position(|line| line.starts_with("docker compose "))
+        {
+            let unset = provider_env::unset_lines(std::slice::from_ref(&env_file));
+            self.rollback_lines.splice(at..at, unset);
         }
         if !self.rollback_lines.is_empty() {
             self.rollback_lines.extend(self.schema_rollback_note());

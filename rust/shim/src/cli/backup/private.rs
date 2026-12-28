@@ -9,6 +9,7 @@
 //! the connection string still goes to `pg_dump` as written there: the
 //! environment would re-encode a percent-encoded password through the ANSI
 //! code page.
+use crate::setup::files::unsupported;
 use std::{
     ffi::OsString,
     fs, io,
@@ -180,18 +181,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn same_file(_: &Path, _: &Path) -> bool {
-    false
-}
-
-/// The filesystem or kernel lacks the operation (not a refusal of this file).
-fn unsupported(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::Unsupported {
-        return true;
-    }
-    #[cfg(unix)]
-    if let Some(code) = error.raw_os_error() {
-        return [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code);
-    }
     false
 }
 

@@ -2,13 +2,15 @@
 
 Since 0.27.0, the last wheel, a release publishes no wheel and no MCP Registry
 entry. The `approve` job, on the protected `release` environment, is the one
-human approval: it comes after the native archives are attached and before any
-image or the readiness marker publishes."""
+human approval: it comes after the native archives are attached and the Rust
+image is built, and before any image or the readiness marker publishes."""
+from copy import deepcopy
 from fnmatch import fnmatchcase
 from graphlib import TopologicalSorter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,11 +18,14 @@ import sys
 import pytest
 import yaml
 
+from rust.ci import macos_binary, release_assets, release_image
 from rust.ci.ci_budget import can_start, needs_of
 
 
-NATIVE_BUILD_JOBS = {"rust-assets", "rust-assets-bundle"}
+NATIVE_BUILD_JOBS = {"rust-assets", "rust-assets-intel-mac", "rust-assets-bundle"}
 NATIVE_ASSET_JOBS = NATIVE_BUILD_JOBS | {"rust-assets-publish"}
+# Built before the approval into a workflow artifact, published after it.
+IMAGE_BUILD_JOB = "rust-image-build"
 PROTECTED_PUBLISHERS = {"approve", "images", "rust-image", "release-ready"}
 # The jobs the Python package needed; none may come back.
 RETIRED_JOBS = {"build", "publish", "registry"}
@@ -30,9 +35,13 @@ EXPECTED_GATES = {
         name: "github.event_name == 'release'"
         for name in ("guards", "approve", "images", "rust-image")
     },
-    "rust-assets": "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))",
+    **{
+        name: "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))"
+        for name in ("rust-assets", IMAGE_BUILD_JOB)
+    },
+    "rust-assets-intel-mac": "!cancelled() && needs.rust-assets.result == 'success'",
     "rust-assets-bundle": "!cancelled() && needs.rust-assets.result == 'success'",
-    "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success'",
+    "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' && needs.rust-assets-intel-mac.result == 'success'",
     "release-ready": (
         "!cancelled() && github.event_name == 'release' "
         "&& needs.rust-assets-publish.result == 'success' && needs.approve.result == 'success' "
@@ -66,16 +75,225 @@ def test_release_gate_rejects_added_dispatch_bypass(name):
         assert_release_gates(jobs)
 
 
-def test_rust_release_image_builds_the_rust_daemon(jobs):
-    job = jobs["rust-image"]
-    assert job["needs"] == "approve"
-    assert job["permissions"] == {"contents": "read", "packages": "write"}
-    build = next(s for s in job["steps"] if s.get("uses", "").startswith("docker/build-push-action@"))
+def _step(job, name):
+    return next(step for step in job["steps"] if step.get("name") == name)
+
+
+def assert_the_image_build_cannot_publish(job):
+    """Before the approval the image may exist only inside this run."""
+    assert job["permissions"] == {"contents": "read"}
+    text = str(job)
+    # The registry is named once, for the provenance attestation's subject.
+    assert text.count("ghcr.io") == 1
+    assert ('echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}"'
+            in _step(job, "Record the image name and build time")["run"])
+    for forbidden in ("secrets.", "github.token", "docker/login-action", "docker://",
+                      "docker push", "imagetools create", "release_image.py push", "push=true"):
+        assert forbidden not in text, forbidden
+    build = _step(job, "Build the Rust daemon image into an archive")["with"]
+    assert build["outputs"] == "type=oci,dest=${{ env.ARCHIVE }},name=${{ env.IMAGE }}"
+    assert not {"push", "load", "tags", "cache-to"} & build.keys()
+
+
+def test_the_rust_image_is_built_before_the_approval_and_not_published(jobs):
+    job = jobs[IMAGE_BUILD_JOB]
+    assert needs_of(job) == ["guards"]
+    assert_the_image_build_cannot_publish(job)
+    build = _step(job, "Build the Rust daemon image into an archive")
+    assert build["id"] == "daemon"
     assert build["with"]["file"] == "ops/Dockerfile.daemon-rust"
-    assert build["with"]["push"] is True
-    assert build["with"]["tags"].splitlines() == [
-        "ghcr.io/${{ env.OWNER_LC }}/pseudolife-daemon-rust:${{ env.VERSION }}"]
-    assert "BUILD_SOURCE=release" in build["with"]["build-args"]
+    assert build["with"]["platforms"] == "linux/amd64"
+    assert build["with"]["build-args"].splitlines() == [
+        "GIT_SHA=${{ github.sha }}", "GIT_DIRTY=false", "BUILD_TIME=${{ env.BUILD_TIME }}", "BUILD_SOURCE=release"]
+    assert job["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"}
+    # The maintainer is asked once the image exists, so a build that fails
+    # stops the release before the approval.
+    assert IMAGE_BUILD_JOB in needs_of(jobs["approve"])
+
+
+@pytest.mark.parametrize("change", [
+    lambda job: job["permissions"].update(packages="write"),
+    lambda job: _step(job, "Build the Rust daemon image into an archive")["with"].update(push=True),
+    lambda job: _step(job, "Build the Rust daemon image into an archive")["with"].update(
+        outputs="type=image,push-by-digest=true,name-canonical=true,push=true"),
+    lambda job: job["steps"].append({"uses": "docker/login-action@v3", "with": {"registry": "ghcr.io"}}),
+], ids=["package-permission", "push", "push-by-digest", "registry-login"])
+def test_an_image_build_that_could_publish_early_is_refused(jobs, change):
+    job = deepcopy(jobs[IMAGE_BUILD_JOB])
+    assert_the_image_build_cannot_publish(job)
+    change(job)
+    with pytest.raises(AssertionError):
+        assert_the_image_build_cannot_publish(job)
+
+
+def test_the_approved_image_is_the_archive_that_was_built(jobs):
+    build, publish = jobs[IMAGE_BUILD_JOB], jobs["rust-image"]
+    assert sorted(needs_of(publish)) == ["approve", IMAGE_BUILD_JOB]
+    assert publish["permissions"] == {"contents": "read", "packages": "write"}
+    # The digest comes from the build job's output, not from the archive.
+    assert publish["env"]["DIGEST"] == "${{ needs.rust-image-build.outputs.digest }}"
+    assert publish["env"]["ARCHIVE"] == build["env"]["ARCHIVE"]
+    uploaded = next(s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
+    downloaded = next(s for s in publish["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+    assert uploaded["with"]["name"] == downloaded["with"]["name"]
+    # Unpacked outside the checkout: an artifact must not be able to replace
+    # the script that checks it, in the job that may write packages.
+    assert downloaded["with"]["path"] == "${{ runner.temp }}/rust-daemon-image"
+    assert uploaded["with"]["path"] == "${{ env.ARCHIVE }}" and uploaded["with"]["if-no-files-found"] == "error"
+    # Nothing is built again: the archive goes to the release's own tag, and
+    # rust/ci/release_image.py refuses anything but the reported digest
+    # before and after the push (rust/ci/test_release_image.py).
+    assert not any(s.get("uses", "").startswith("docker/build-push-action@") for s in publish["steps"])
+    assert 'IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${GITHUB_REF_NAME#v}"' in _step(
+        publish, "Resolve the image name")["run"]
+    push = publish["steps"][-1]
+    assert push["run"] == ('python3 rust/ci/release_image.py push --archive "$RUNNER_TEMP/rust-daemon-image/$ARCHIVE" '
+                           '--digest "$DIGEST" --image "$IMAGE"')
+    assert publish["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"} and push["id"] == "daemon"
+    check = _step(build, "Check the archive holds the image the build reported")
+    assert check["run"] == 'python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"'
+    assert check["env"] == {"DIGEST": "${{ steps.daemon.outputs.digest }}"}
+
+
+def buildkit_problems(workflow, form):
+    """Why a release image may be built by another BuildKit than `form`, the
+    one rust/ci/release_image.py's provenance form was read from."""
+    image = str((workflow.get("env") or {}).get("BUILDKIT_IMAGE"))
+    problems = []
+    if not re.fullmatch(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", image):
+        problems.append(f"BUILDKIT_IMAGE {image!r} is not one version with its digest")
+    if image != form:
+        problems.append(f"BUILDKIT_IMAGE is {image}, but FORM_BUILDKIT in rust/ci/release_image.py is {form}: raise both "
+                        "together, then start release.yml by hand on that branch to check the new builder's record")
+    if "BUILDX_BUILDER" in (workflow.get("env") or {}):
+        problems.append("the workflow's env chooses another builder (BUILDX_BUILDER)")
+    for name, job in workflow["jobs"].items():
+        steps = job.get("steps") or []
+        uses = [str(step.get("uses", "")).partition("@")[0] for step in steps]
+        for step, action in zip(steps, uses):
+            given = step.get("with") or {}
+            if action == "docker/setup-buildx-action":
+                images = [opt.strip() for opt in str(given.get("driver-opts", "")).splitlines() if "image=" in opt]
+                if (images != ["image=${{ env.BUILDKIT_IMAGE }}"] or {"endpoint", "append"} & given.keys()
+                        or given.get("driver", "docker-container") != "docker-container"
+                        or str(given.get("use", True)).lower() != "true"):
+                    problems.append(f"{name} does not start its builder from BUILDKIT_IMAGE: {given}")
+            elif action == "docker/build-push-action" and (
+                    "builder" in given or "docker/setup-buildx-action" not in uses[:steps.index(step)]):
+                problems.append(f"{name} builds an image without the builder started from BUILDKIT_IMAGE")
+            if {"BUILDKIT_IMAGE", "BUILDX_BUILDER"} & (step.get("env") or {}).keys() or re.search(
+                    r"BUILDKIT_IMAGE|BUILDX_BUILDER|buildx (?:create|use)\b", step.get("run") or ""):
+                problems.append(f"{name} chooses a builder of its own in {step.get('name')!r}")
+        if {"BUILDKIT_IMAGE", "BUILDX_BUILDER"} & (job.get("env") or {}).keys():
+            problems.append(f"{name} chooses a builder of its own in its env")
+    return problems
+
+
+def test_both_images_are_built_by_the_buildkit_the_provenance_form_was_read_from(workflow):
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
+    builders = [name for name, job in workflow["jobs"].items() for step in job.get("steps") or []
+                if str(step.get("uses", "")).startswith("docker/setup-buildx-action@")]
+    assert builders == ["images", IMAGE_BUILD_JOB]
+
+
+def _action(job, action):
+    step, = (s for s in job["steps"] if str(s.get("uses", "")).startswith(action + "@"))
+    return step
+
+
+def _setup(job):
+    return _action(job, "docker/setup-buildx-action")
+
+
+def _build(job):
+    return _action(job, "docker/build-push-action")
+
+
+NEXT_BUILDKIT = "moby/buildkit:v9.9.9@sha256:" + "0" * 64
+
+
+def test_raising_buildkit_takes_both_places(workflow):
+    workflow["env"]["BUILDKIT_IMAGE"] = NEXT_BUILDKIT
+    problem, = buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+    assert "raise both together" in problem
+    assert buildkit_problems(workflow, NEXT_BUILDKIT) == []
+    # Another digest under the same version is another builder too.
+    form = release_image.FORM_BUILDKIT
+    workflow["env"]["BUILDKIT_IMAGE"] = form[:-1] + ("1" if form.endswith("0") else "0")
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+
+
+@pytest.mark.parametrize("image", ["moby/buildkit:buildx-stable-1", "moby/buildkit:v0.35.2", "moby/buildkit@sha256:" + "0" * 64])
+def test_a_buildkit_without_version_and_digest_is_refused_in_both_places(workflow, image):
+    workflow["env"]["BUILDKIT_IMAGE"] = image
+    problem, = buildkit_problems(workflow, image)
+    assert "is not one version with its digest" in problem
+
+
+@pytest.mark.parametrize("job", ["images", IMAGE_BUILD_JOB])
+@pytest.mark.parametrize("change", [
+    lambda job: _setup(job).pop("with"),
+    lambda job: _setup(job)["with"].update({"driver-opts": "image=moby/buildkit:latest"}),
+    lambda job: _setup(job)["with"].update(driver="remote", endpoint="tcp://builder:1234"),
+    lambda job: _setup(job)["with"].update(use=False),
+    lambda job: _setup(job)["with"].update(append="- endpoint: tcp://builder:1234"),
+    lambda job: job["steps"].remove(_setup(job)),
+    lambda job: _build(job).setdefault("env", {}).update(BUILDX_BUILDER="default"),
+    lambda job: _build(job)["with"].update(builder="default"),
+    lambda job: job.setdefault("env", {}).update(BUILDKIT_IMAGE="moby/buildkit:latest"),
+    lambda job: job["steps"].insert(1, {"name": "Own", "run": 'echo "BUILDKIT_IMAGE=moby/buildkit:latest" >> "$GITHUB_ENV"'}),
+    lambda job: job["steps"].insert(3, {"name": "Own", "run": "docker buildx create --use"}),
+], ids=["setting-gone", "another-image", "remote-builder", "not-used", "second-node", "builder-gone",
+        "step-env", "another-builder", "job-env", "written-env", "created"])
+def test_an_image_job_with_another_builder_is_refused(workflow, job, change):
+    change(workflow["jobs"][job])
+    problems = buildkit_problems(workflow, release_image.FORM_BUILDKIT)
+    assert problems and all(problem.startswith(f"{job} ") for problem in problems)
+
+
+@pytest.mark.parametrize("setting", [
+    {"version": "v0.39.1"}, {"driver": "docker-container"}, {"use": True},
+    {"driver-opts": "network=host\nimage=${{ env.BUILDKIT_IMAGE }}\n"},
+], ids=["buildx-version", "same-driver", "used", "another-option"])
+def test_other_builder_settings_are_allowed(workflow, setting):
+    _setup(workflow["jobs"]["images"])["with"].update(setting)
+    assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
+
+
+def test_a_builder_chosen_for_the_whole_workflow_is_refused(workflow):
+    workflow["env"]["BUILDX_BUILDER"] = "default"
+    assert "BUILDX_BUILDER" in buildkit_problems(workflow, release_image.FORM_BUILDKIT)[0]
+
+
+def test_all_five_clients_build_at_once_and_the_intel_one_runs_on_an_intel_mac(jobs):
+    strategy = jobs["rust-assets"]["strategy"]
+    assert strategy.keys() == {"fail-fast", "matrix"} and strategy["fail-fast"] is False
+    runners = {row["target"]: row["os"] for row in strategy["matrix"]["include"]}
+    assert set(runners) == set(release_assets.TARGETS)
+    # Built on Apple silicon, so the packaged binary also runs on an Intel Mac.
+    assert runners["x86_64-apple-darwin"] == runners["aarch64-apple-darwin"] == "macos-15"
+    assert jobs["rust-assets"]["env"]["MACOSX_DEPLOYMENT_TARGET"] == "{}.{}".format(*macos_binary.MINIMUM_MACOS)
+    check = jobs["rust-assets-intel-mac"]
+    assert check["runs-on"] == "macos-15-intel"
+    assert check["permissions"] == {"contents": "read"}
+    download = next(s for s in check["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+    assert download["with"] == {"name": "native-release-binary-x86_64-apple-darwin", "path": "release-assets"}
+    run = check["steps"][-1]["run"]
+    assert '"$(uname -m)" != x86_64' in run
+    assert run.splitlines()[-1] == "python rust/ci/release_assets.py smoke --target x86_64-apple-darwin"
+
+
+def test_a_job_reads_only_jobs_it_needs(jobs):
+    # GitHub leaves `needs.x` empty for a job that `needs` does not name, so a
+    # condition on it is never true and the job is skipped without a failure.
+    for name, job in jobs.items():
+        assert set(re.findall(r"needs\.([\w-]+)", str(job))) <= set(needs_of(job)), name
+
+
+@pytest.mark.parametrize("job", ["rust-assets-intel-mac", "rust-assets-bundle"])
+def test_nothing_is_attached_or_approved_without_every_client_check(jobs, job):
+    reachable = _reachable_jobs(jobs, "release", {job})
+    assert not (PROTECTED_PUBLISHERS | {"rust-assets-publish"}) & reachable
 
 
 def test_privileged_jobs_only_run_on_release_event(workflow, jobs):
@@ -110,8 +328,8 @@ def _reachable_jobs(jobs, event, unsuccessful=()):
 
 
 def test_dispatch_cannot_reach_any_publisher(jobs):
-    assert _reachable_jobs(jobs, "workflow_dispatch") == NATIVE_BUILD_JOBS
-    for name in NATIVE_BUILD_JOBS:
+    assert _reachable_jobs(jobs, "workflow_dispatch") == NATIVE_BUILD_JOBS | {IMAGE_BUILD_JOB}
+    for name in NATIVE_BUILD_JOBS | {IMAGE_BUILD_JOB}:
         assert jobs[name]["permissions"] == {"contents": "read"}
 
 
@@ -139,7 +357,7 @@ def test_version_guards_gate_the_native_build(jobs):
     assert guards["steps"][-2]["run"] == 'python rust/ci/release_version.py check --tag "$GITHUB_REF_NAME"'
     assert guards["steps"][-1]["run"] == "python rust/ci/release_assets.py version"
     assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in guards["steps"])
-    for name in NATIVE_ASSET_JOBS | PROTECTED_PUBLISHERS:
+    for name in NATIVE_ASSET_JOBS | PROTECTED_PUBLISHERS | {IMAGE_BUILD_JOB}:
         assert "guards" in _upstream(jobs, name), name
     assert _reachable_jobs(jobs, "release", {"guards"}) == set()
 
@@ -178,16 +396,16 @@ def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs)
     assert ready["permissions"] == {"contents": "write"}
     assert jobs["images"]["outputs"] == {"pg-digest": "${{ steps.pg.outputs.digest }}"}
     assert jobs["rust-image"]["outputs"] == {"digest": "${{ steps.daemon.outputs.digest }}"}
-    for name, step_ids in (("images", {"pg"}), ("rust-image", {"daemon"})):
-        builds = [s for s in jobs[name]["steps"] if s.get("uses", "").startswith("docker/build-push-action@")]
-        assert {s["id"] for s in builds} == step_ids
-        # The PostgreSQL image is pushed by digest and tagged only after its
-        # collation check (test_the_pg_image_is_tagged_only_after_its_collation_check).
-        by_digest = {"pg"}
-        assert all(s["with"].get("push") is True if s["id"] not in by_digest else
-                   s["with"].get("outputs") == "type=image,push-by-digest=true,name-canonical=true,push=true"
-                   and "push" not in s["with"]
-                   for s in builds)
+    # Every image build, by job. The PostgreSQL image is pushed by digest and
+    # tagged only after its collation check
+    # (test_the_pg_image_is_tagged_only_after_its_collation_check); the Rust
+    # image goes into an archive (test_the_rust_image_is_built_before_...).
+    builds = {(name, s["id"]): s["with"] for name, job in jobs.items() for s in job["steps"]
+              if s.get("uses", "").startswith("docker/build-push-action@")}
+    assert builds.keys() == {("images", "pg"), (IMAGE_BUILD_JOB, "daemon")}
+    assert builds["images", "pg"]["outputs"] == "type=image,push-by-digest=true,name-canonical=true,push=true"
+    assert not any("push" in build for build in builds.values())
+    for name in ("images", IMAGE_BUILD_JOB, "rust-image"):
         assert "continue-on-error" not in jobs[name]
         assert not any("continue-on-error" in s for s in jobs[name]["steps"])
     steps = [s for s in ready["steps"] if s.get("run") == "python rust/ci/release_assets.py publish-ready"]
@@ -236,7 +454,8 @@ def test_releases_publish_no_python_daemon_image(jobs):
         for step in job.get("steps", []):
             if step.get("uses", "").startswith("docker/build-push-action@"):
                 assert step["with"]["file"] != "ops/Dockerfile.daemon", name
-                pushed += [line.strip() for line in step["with"]["tags"].splitlines() if line.strip()]
+                pushed += [line.strip() for line in step["with"].get("tags", "").splitlines() if line.strip()]
+            pushed += re.findall(r"IMAGE=(ghcr\.io/[^\s\"]+)", step.get("run", ""))
     assert pushed, "no image build found"
     repositories = {tag.rsplit(":", 1)[0].rsplit("/", 1)[-1] for tag in pushed}
     assert repositories == {"pseudolife-pg", "pseudolife-daemon-rust"}
@@ -251,6 +470,8 @@ def test_release_ready_dependency_guard_rejects_early_publication():
 def test_release_ready_does_not_run_when_the_rust_image_is_skipped(jobs):
     reachable = _reachable_jobs(jobs, "release", {"rust-image"})
     assert reachable == jobs.keys() - {"rust-image", "release-ready"}
+    # An image that was not built stops the release before the approval.
+    assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {IMAGE_BUILD_JOB})
 
 
 def _environment_name(job):
@@ -357,7 +578,7 @@ def test_the_approval_check_fails_closed(jobs, tmp_path, approvals, status, ok):
 def test_native_archives_reach_the_release_before_approval(jobs):
     # The maintainer approves a release whose archives and SHA256SUMS are
     # already attached, so the marker never announces a release without them.
-    assert needs_of(jobs["approve"]) == ["rust-assets-publish"]
+    assert sorted(needs_of(jobs["approve"])) == ["rust-assets-publish", IMAGE_BUILD_JOB]
     for name in NATIVE_ASSET_JOBS:
         assert not PROTECTED_PUBLISHERS & _upstream(jobs, name), name
         assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {name}), name

@@ -7,7 +7,8 @@ pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
-    CredentialCheck, ProbeFailure, verify_installer_credential, wait_for_credential,
+    CredentialCheck, ProbeFailure, configure_credential_file_kept, forwards, forwards_address,
+    same_name, verify_installer_credential, wait_for_credential,
 };
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
@@ -63,6 +64,11 @@ pub const fn SetupError(message: &'static str) -> SetupError {
     }
 }
 impl SetupError {
+    /// The request was answered, with a refusal.
+    pub(crate) fn is_rejection(&self) -> bool {
+        self.definite_rejection
+    }
+
     pub(crate) fn credential_check(&self) -> Option<CredentialCheckFailure> {
         self.credential_check
     }
@@ -367,8 +373,15 @@ pub struct ConnectionPlan {
     after: Map<String, Value>,
     literal: Option<String>,
     write: WritePlan,
+    /// The saved connection that this replaces, where the plan showed it.
+    over: Option<Option<(String, String)>>,
 }
 impl ConnectionPlan {
+    /// Write only while the hooks' saved connection is still `connection`.
+    pub(crate) fn over(mut self, connection: Option<(String, String)>) -> Self {
+        self.over = Some(connection);
+        self
+    }
     pub fn env(&self) -> &Map<String, Value> {
         &self.after
     }
@@ -377,11 +390,59 @@ impl ConnectionPlan {
     }
 }
 
+/// `token_file`: the file the registration names from now on; without one its
+/// own login stays.
 pub fn plan_replace(
     config: &Value,
     home: &Path,
     url: &str,
     token_file: Option<&Path>,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    let login = token_file.map_or(Login::Own, Login::Given);
+    plan_connection(config, home, url, login, no_spawn)
+}
+
+/// [`plan_replace`] with a login that does not lie in `token_file` yet: what
+/// the registration's own file holds is not compared with it.
+pub(crate) fn plan_new_login(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    token_file: &Path,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    plan_connection(config, home, url, Login::New(token_file), no_spawn)
+}
+
+/// [`plan_replace`] for a bank that asks for no login: the registration names
+/// none any more.
+pub(crate) fn plan_without_login(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    no_spawn: bool,
+) -> Result<ConnectionPlan, SetupError> {
+    plan_connection(config, home, url, Login::Nothing, no_spawn)
+}
+
+/// What a plan does with the registration's login.
+#[derive(Clone, Copy)]
+enum Login<'a> {
+    /// It stays.
+    Own,
+    Nothing,
+    /// This file, or the one it has when that holds the same login.
+    Given(&'a Path),
+    /// This file.
+    New(&'a Path),
+}
+
+fn plan_connection(
+    config: &Value,
+    home: &Path,
+    url: &str,
+    login: Login<'_>,
     no_spawn: bool,
 ) -> Result<ConnectionPlan, SetupError> {
     let url = validated_daemon_url(url)?;
@@ -396,12 +457,7 @@ pub fn plan_replace(
         "Codex's effective configuration has no pseudolife-memory server.",
     ))?;
     let before = environment(user_server)?;
-    let effective_env = environment(effective)?;
-    let forwarded = effective.get("env_vars").and_then(Value::as_array);
-    if [URL_KEY, FILE_KEY, TOKEN_KEY].iter().any(|key| {
-        !same_env_value(key, effective_env.get(*key), before.get(*key))
-            || (forwarded.is_some_and(|f| f.iter().any(|v| v == key)) && !before.contains_key(*key))
-    }) {
+    if !users_connection(effective, &before)? {
         return Err(SetupError(
             "Connection settings come from another Codex configuration layer; replace mode did not change them.",
         ));
@@ -419,8 +475,17 @@ pub fn plan_replace(
         after.insert(NO_SPAWN_KEY.to_owned(), json!("1"));
     }
     let mut literal = None;
-    if let Some(path) = token_file {
-        after.insert(FILE_KEY.to_owned(), json!(absolute(path)?));
+    if matches!(login, Login::Nothing) {
+        after.remove(FILE_KEY);
+        after.remove(TOKEN_KEY);
+    } else if let Login::Given(path) | Login::New(path) = login {
+        let path = absolute(path)?;
+        // The same login in the folder of the target's own bank stays.
+        let held = before.get(FILE_KEY).and_then(Value::as_str);
+        let same = |held| crate::bank_login::same(&url, held, &path.to_string_lossy());
+        if matches!(login, Login::New(_)) || !held.is_some_and(same) {
+            after.insert(FILE_KEY.to_owned(), json!(path));
+        }
     } else if !before.contains_key(FILE_KEY)
         && let Some(token) = before
             .get(TOKEN_KEY)
@@ -450,7 +515,84 @@ pub fn plan_replace(
         after,
         literal,
         write,
+        over: None,
     })
+}
+
+/// Whether the user's own layer, which sets `before`, decides the connection.
+pub(crate) fn users_connection(
+    effective: &Map<String, Value>,
+    before: &Map<String, Value>,
+) -> Result<bool, SetupError> {
+    let effective_env = environment(effective)?;
+    let forwarded = effective.get("env_vars").and_then(Value::as_array);
+    Ok(![URL_KEY, FILE_KEY, TOKEN_KEY].iter().any(|key| {
+        !same_env_value(key, effective_env.get(*key), before.get(*key))
+            || (forwarded.is_some_and(|f| f.iter().any(|v| v == key)) && !before.contains_key(*key))
+    }))
+}
+
+/// Whether a value from an app-server is the one the file holds. It shows a
+/// whole number of seconds as a decimal one (Codex 0.180.0), and can show
+/// what is not set as null.
+fn shown_as(shown: Option<&Value>, held: Option<&Value>) -> bool {
+    let set = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
+    match (set(shown), set(held)) {
+        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
+        (Some(Value::Object(a)), Some(Value::Object(b))) => a
+            .keys()
+            .chain(b.keys())
+            .all(|key| shown_as(a.get(key), b.get(key))),
+        (Some(Value::Array(a)), Some(Value::Array(b))) => {
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| shown_as(Some(a), Some(b)))
+        }
+        (a, b) => a == b,
+    }
+}
+
+/// The write that sets the variables `set` in the user's registration
+/// `before` and changes nothing else, the hooks' saved connection included.
+/// `None` when the registration is gone or anything in it is different.
+pub(crate) fn plan_env(
+    config: &Value,
+    home: &Path,
+    before: &Map<String, Value>,
+    set: &[(&str, &str)],
+) -> Result<Option<WritePlan>, SetupError> {
+    let user = user_config(config, home)?;
+    let Some(shown) = server(&user.config).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let (held, mut after) = (environment(shown)?, environment(before)?);
+    for (key, value) in set {
+        after.insert((*key).to_owned(), json!(value));
+    }
+    // As it was read, or with this change already in it.
+    let mut done = before.clone();
+    done.insert("env".to_owned(), json!(after));
+    let is = |wanted: &Map<String, Value>| {
+        shown
+            .keys()
+            .chain(wanted.keys())
+            .all(|key| shown_as(shown.get(key), wanted.get(key)))
+    };
+    if !is(before) && !is(&done) {
+        return Ok(None);
+    }
+    let effective = server(&config["config"]).ok_or(SetupError(
+        "Codex's effective configuration has no pseudolife-memory server.",
+    ))?;
+    if !users_connection(effective, &held)? {
+        return Err(SetupError(
+            "Codex's connection settings come from a project or managed configuration, so they were not changed.",
+        ));
+    }
+    WritePlan::new(
+        config,
+        home,
+        vec![Edit::new(&["mcp_servers", SERVER, "env"], json!(after))],
+    )
+    .map(Some)
 }
 
 fn truthy(value: &str) -> bool {

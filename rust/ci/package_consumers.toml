@@ -210,10 +210,10 @@ class = "retained test tooling"
 reason = "Guard tests use Python paths as inputs or validate contract generation against Python."
 
 [[rules]]
-globs = ["rust/producer_census.py", "rust/contract_inventory.py"]
+globs = ["rust/contract_inventory.py"]
 kinds = ["command", "path"]
 class = "retained test tooling"
-reason = "The census and contract inventory read frozen package sources from Git at pinned commits, never the working tree; the command patterns only recognize Python CLI calls in shipped producers."
+reason = "The contract inventory reads frozen package sources from Git at pinned commits, never the working tree."
 
 [[rules]]
 globs = ["rust/ci/pr_precheck.py"]
@@ -258,7 +258,7 @@ class = "active dependency"
 reason = "Example and contributor configuration still names the Python package or entry point."
 
 [[rules]]
-globs = [".claude/skills/*.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/dev/*.md", "docs/guide/*.md", "docs/i18n/*.md", "frontend/README.md", "llms*.txt", "plugin/README.md", "rust/DEV.md", "rust/daemon/README.md", "rust/cli_harness/*.md", "rust/extractor_harness/README.md", "rust/producer-census.md"]
+globs = [".claude/skills/*.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/dev/*.md", "docs/guide/*.md", "docs/i18n/*.md", "frontend/README.md", "llms*.txt", "plugin/README.md", "rust/DEV.md", "rust/daemon/README.md", "rust/cli_harness/*.md", "rust/extractor_harness/README.md"]
 kinds = ["documentation"]
 class = "active dependency"
 reason = "Contributor and operator instructions still show package-backed commands or install steps."

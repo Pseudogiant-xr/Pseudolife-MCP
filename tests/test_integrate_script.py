@@ -27,6 +27,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-10-19"
+JUDGE = "ops/codeql_test_code.py"
 LABEL = "ready-to-batch"
 
 
@@ -77,29 +78,11 @@ class FakeGh:
         self.unmerged: set[int] = set()   # members `pr merge` leaves unmarked
         self.lag: dict[int, int] = {}       # reads of OPEN before a member shows MERGED
         self.fail_merge: str | None = None  # "before" or "after" merging
-        # A check run's annotation messages by job id; a missing id fails.
-        self.annotations: dict[str, list[str]] = {}
-        # The Actions API a failed gate is read through; a missing key fails.
-        self.actions_jobs: dict[str, dict] = {}      # job id -> the job
-        self.runs: dict[str, dict] = {}              # run id -> the run
-        self.attempt_jobs: dict[tuple[str, str], list[dict]] = {}   # (run, attempt)
-        self.files: dict[tuple[str, str], str] = {}  # (path, ref) -> file text
-        # `gh run list --commit <sha>`: the workflow runs on a head; every
-        # run completed unless a test says otherwise.
-        self.run_lists: dict[str, list[dict]] = {}
-        # Code scanning: every alert, open or dismissed; the tree of each
-        # commit an analysis ran on; alerts whose dismissal fails; and the
-        # batch whose `CodeQL` result turns green once none is open (None:
-        # it stays red).
+        # Code scanning: the open alerts, the tree of each commit an analysis
+        # ran on, and the text of (path, commit) the contents API serves.
         self.alerts: list[dict] = []
         self.trees: dict[str, str] = {}
-        self.fail_dismiss: set[int] = set()
-        # Extra instances of an alert on other refs, and the text of
-        # (path, commit) that the contents API serves for them.
-        self.instances: dict[int, list[dict]] = {}
         self.remote: dict[tuple[str, str], str] = {}
-        # Alerts whose instance listing leaves out their own merge-ref instance.
-        self.bare_instances: set[int] = set()
         # The re-check of dismissals as used in tests (#2201): the dismissed
         # alerts each ref lists, and the analyses each ref holds. Unset, a
         # batch's merge ref holds one analysis per category of its head's
@@ -108,12 +91,14 @@ class FakeGh:
         self.analyses: dict[str, list[dict]] = {}
         self.analysed: set[str] = set()     # commits an analysis listing named
         self.missing_commits: set[str] = set()  # commits GitHub answers 404 for
-        self.green_on_dismiss: int | None = None
         # The compare API `build` lists a member's commits through: an HTTP
         # error it answers with, or commits it leaves out of a listing.
         self.compare_error: str | None = None
         self.compare_short = 0
         self.compare_error_heads: dict[str, str] = {}   # head sha -> the error its compare gives
+        # Manual CI runs of the macOS job (tests/test_integrate_mac.py): called
+        # with each API path under /actions/. Unset, GitHub lists none.
+        self.actions = lambda args: json.dumps({"total_count": 0, "workflow_runs": []})
 
     def add(self, number: int, sha: str, *, title: str | None = None,
             labeled_at: str | None = None, **extra) -> None:
@@ -132,9 +117,11 @@ class FakeGh:
     VIEW_DEFAULTS = {"baseRefName": "master", "state": "OPEN", "isCrossRepository": False,
                      "mergeCommit": None, "labels": [], "mergeStateStatus": "CLEAN",
                      "statusCheckRollup": [
-                         {"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
-                         for name in ("scope", "test", "Parity / ubuntu-latest",
-                                      "Parity / windows-latest")]}
+                         {"name": "test-lite-macos", "workflowName": "CI", "status": "COMPLETED",
+                          "conclusion": "SUCCESS"},
+                         *({"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
+                           for name in ("scope", "test", "Parity / ubuntu-latest",
+                                        "Parity / windows-latest"))]}
 
     def pr(self, number: int) -> dict:
         return next(r for r in self.ready + self.history if r["number"] == number)
@@ -206,17 +193,10 @@ class FakeGh:
         if args[0] == "api" and (any("code-scanning" in a or "/git/commits/" in a for a in args)
                                  or args[-2:] == ["--jq", ".content"]):
             return self._code_scanning(args)
-        if args[0] == "api" and "/check-runs/" in args[1]:
-            # Every page: a timeout annotation can follow 30 others.
-            assert args[1].endswith("/annotations")
-            # One JSON string per message, so a multi-line message stays whole.
-            assert args[2:] == ["--paginate", "--jq", ".[].message | @json"], args
-            job = args[1].split("/")[-2]
-            if job not in self.annotations:
-                raise integrate.Refusal("`gh api` failed (1): HTTP 502")
-            return "".join(f"{json.dumps(m)}\n" for m in self.annotations[job])
-        if args[0] == "api" and any("/actions/" in a or "/contents/" in a for a in args):
-            return self._actions(args)
+        if args == ["api", "repos/{owner}/{repo}"]:
+            return json.dumps({"full_name": "o/r"})
+        if args[:2] == ["workflow", "run"] or args[0] == "api" and any("/actions/" in a for a in args):
+            return self.actions(args)
         if args[0] == "api" and "/compare/" in args[1]:
             return self._compare(args)
         if args[0] == "api" and re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/\d+", args[1]):
@@ -238,10 +218,6 @@ class FakeGh:
             if self.fail_create == "after":  # created, but the reply was lost
                 raise integrate.Refusal("`gh pr create` failed (1): HTTP 504")
             return url + "\n"
-        if args[:2] == ["run", "list"]:
-            commit = args[args.index("--commit") + 1]
-            return json.dumps(self.run_lists.get(
-                commit, [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]))
         if args[:2] == ["pr", "comment"] and self.fail_comments:
             self.fail_comments -= 1
             raise integrate.Refusal("`gh pr comment` failed (1): HTTP 502")
@@ -307,24 +283,8 @@ class FakeGh:
         return sha
 
     def _code_scanning(self, args: list[str]) -> str:
-        """The code-scanning REST calls `merge` makes for a red CodeQL result."""
+        """The code-scanning REST calls `merge` makes, all of them reads."""
         prefix = "repos/{owner}/{repo}/"
-        if args[1:3] == ["--method", "PATCH"]:
-            number = int(args[3].removeprefix(prefix + "code-scanning/alerts/"))
-            fields = dict(a.split("=", 1) for a in args[4:] if a != "-f")
-            assert args[4::2] == ["-f"] * 3, args
-            assert fields["state"] == "dismissed", fields
-            assert fields["dismissed_reason"] == "used in tests", fields
-            if len(fields["dismissed_comment"]) > 280 or number in self.fail_dismiss:
-                raise integrate.Refusal("`gh api` failed (1): HTTP 422")
-            alert = next(a for a in self.alerts if a["number"] == number)
-            alert.update(state="dismissed", dismissed_reason=fields["dismissed_reason"],
-                         dismissed_comment=fields["dismissed_comment"])
-            if self.green_on_dismiss and not any(a["state"] == "open" for a in self.alerts):
-                for check in self.pr(self.green_on_dismiss)["statusCheckRollup"]:
-                    if check.get("name") == "CodeQL" and check.get("workflowName") == "":
-                        check["conclusion"] = "SUCCESS"
-            return "{}"
         if "/git/commits/" in args[1]:
             assert args[2:] == ["--jq", ".tree.sha"], args
             sha = args[1].rsplit("/", 1)[1]
@@ -347,15 +307,6 @@ class FakeGh:
         assert len(args) == 2, args
         path, query = args[1].removeprefix(prefix).split("?")
         params = dict(q.split("=", 1) for q in query.split("&"))
-        if path.endswith("/instances"):
-            # Without `ref`, which is what lists every ref's instances.
-            assert set(params) == {"per_page", "page"}, params
-            number = int(path.split("/")[-2])
-            alert = next(a for a in self.alerts if a["number"] == number)
-            own = {"state": "open", **alert["most_recent_instance"]}
-            rows = ([] if number in self.bare_instances else [own]) + self.instances.get(number, [])
-            size, page = int(params["per_page"]), int(params["page"])
-            return json.dumps(rows[(page - 1) * size:page * size])
         if path == "code-scanning/analyses":
             ref = params["ref"]
             if ref in self.analyses:
@@ -386,36 +337,6 @@ class FakeGh:
         rows = [a for a in self.alerts if a["state"] == "open"
                 and a.get("listed_on", a["most_recent_instance"]["ref"]) == params["ref"]]
         return json.dumps(rows[(page - 1) * size:page * size])
-
-    def _actions(self, args: list[str]) -> str:
-        """The Actions REST calls that read a failed gate's run."""
-        unreadable = integrate.Refusal("`gh api` failed (1): HTTP 502")
-        prefix = "repos/{owner}/{repo}/"
-        if args[1:3] == ["-H", "Accept: application/vnd.github.raw+json"]:
-            assert len(args) == 4 and args[3].startswith(prefix + "contents/"), args
-            path, ref = args[3].removeprefix(prefix + "contents/").split("?ref=")
-            if (path, ref) not in self.files:
-                raise unreadable
-            return self.files[(path, ref)]
-        if args[1] == "--paginate":
-            # Every page: a matrix workflow lists more jobs than one page holds.
-            assert args[3:] == ["--jq", ".jobs[] | @json"], args
-            parts = args[2].removeprefix(prefix).split("/")
-            assert parts[:2] == ["actions", "runs"] and parts[3] == "attempts", args
-            # 100 a page made GitHub answer 502 on every try for a 140-job
-            # attempt (run 40995606796, 2026-10-30); 50 a page worked.
-            assert parts[5] == "jobs?per_page=50", args
-            key = (parts[2], parts[4])
-            if key not in self.attempt_jobs:
-                raise unreadable
-            # gh prints each `@json` string raw: one job's JSON per line.
-            return "".join(f"{json.dumps(j)}\n" for j in self.attempt_jobs[key])
-        assert len(args) == 2 and args[1].startswith(prefix + "actions/"), args
-        kind, ident = args[1].removeprefix(prefix + "actions/").split("/")
-        table = {"jobs": self.actions_jobs, "runs": self.runs}[kind]
-        if ident not in table:
-            raise unreadable
-        return json.dumps(table[ident])
 
 
 # Stands in for `cargo`: records its arguments, directory and the
@@ -518,14 +439,7 @@ def world(tmp_path, monkeypatch):
     return _make_world(tmp_path, monkeypatch)
 
 
-@pytest.fixture
-def world_without_guard(tmp_path, monkeypatch):
-    """Master as it is before the pull request that adds the Python freeze
-    guard lands: no commit on its history has ever touched the guard."""
-    return _make_world(tmp_path, monkeypatch, guard=False)
-
-
-def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
+def _make_world(tmp_path, monkeypatch, *, harness_guard=False):
     origin = tmp_path / "origin.git"
     seed = tmp_path / "seed"
     work = tmp_path / "work"
@@ -534,14 +448,13 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     _configure(seed)
     (seed / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
     (seed / "README.md").write_text("readme\n", encoding="utf-8")
-    # The workspace manifest the Rust compile check runs beside (the census
-    # does not scan it).
+    # The workspace manifest the Rust compile check runs beside.
     (seed / "rust").mkdir()
     (seed / "rust" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-    # Master as it was while the frozen package existed: a base with neither
-    # the package nor the guard is the retired freeze (its own tests below).
-    (seed / "pseudolife_memory").mkdir()
-    (seed / "pseudolife_memory" / "__init__.py").write_text("", encoding="utf-8")
+    # What decides test code for the re-check of dismissed alerts, which
+    # `merge` reads from the batch's base.
+    (seed / "ops").mkdir()
+    (seed / JUDGE).write_text((ROOT / JUDGE).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     if harness_guard:
         for name, text in {
             "ops/integrate.py": 'RUST_HARNESS = ("rust/test_base.py",)\n',
@@ -563,7 +476,9 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     _git(seed, "commit", "-q", "-m", "base")
     _git(seed, "remote", "add", "origin", str(origin))
     _git(seed, "push", "-q", "origin", "master")
-    _git(tmp_path, "clone", "-q", str(origin), str(work))
+    # The line-ending setting before the first checkout: Git for Windows turns
+    # an LF file into CRLF there, which reads as a change once _configure ran.
+    _git(tmp_path, "clone", "-q", "-c", "core.autocrlf=false", str(origin), str(work))
     _configure(work)
     monkeypatch.chdir(work)
     fake = FakeGh()
@@ -630,7 +545,7 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
                 (seed / name).unlink()
                 continue
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
-            # LF, as repository blobs are (and as the census is written).
+            # LF, as repository blobs are.
             (seed / name).write_text(text, encoding="utf-8", newline="\n")
         _git(seed, "add", "-A")
         # A reason line, as a member with no changelog fragment needs one
@@ -644,7 +559,7 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
         _git(seed, "switch", "-q", "-C", "master", "origin/master")
         for name, text in files.items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
-            # LF, as repository blobs are (and as the census is written).
+            # LF, as repository blobs are.
             (seed / name).write_text(text, encoding="utf-8", newline="\n")
         _git(seed, "add", "-A")
         _git(seed, "commit", "-q", "-m", "master moves")
@@ -657,17 +572,7 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
         return [b for b in out.splitlines() if b.startswith("integrate/")]
 
     w.pr, w.advance_master, w.remote_branches = pr, advance_master, remote_branches
-    # Master's Python freeze guard: build loads it from the base and refuses
-    # without one (ops/integrate.py _freeze_module).
-    if guard:
-        advance_master({"rust/ci/python_freeze.py": GUARD})
     return w
-
-
-# The Python freeze guard as master carried it until the package's deletion
-# (rust/ci/python_freeze.py at f5a944b06): a base that still holds the
-# package is judged with its own copy, so admission keeps these cases.
-GUARD = (ROOT / "tests" / "fixtures" / "python_freeze.py.txt").read_text(encoding="utf-8")
 
 
 def _docs_pr(world, files=None, **overrides):
@@ -686,19 +591,12 @@ def _docs_preview(world, head, *, preview_head=None):
     return base, tree
 
 
-# What rust/ci/docs_scope.py imports from the census module, stubbed: the
-# extension set, and the pinned-commit fetch that a test world's history
-# never needs (it reads no frozen package source).
-_CENSUS_IMPORTS = "EXTENSIONS = set()\ndef fetch_frozen_sources(root=None):\n    return True\n"
-
-
 @pytest.fixture
 def docs_world(world, monkeypatch):
     # The disposable origin carries the same classifier as CI in production.
     files = {path: (ROOT / path).read_text(encoding="utf-8")
              for path in integrate.DOCS_SCOPE_FILES}
-    files.update({integrate.CENSUS: _CENSUS_IMPORTS, "tests/__init__.py": "",
-                  "tests/test_docs.py": "def test_docs(): pass\n"})
+    files.update({"tests/__init__.py": "", "tests/test_docs.py": "def test_docs(): pass\n"})
     world.advance_master(files)
     _doc_targets(monkeypatch, ("tests/test_docs.py",))
     return world
@@ -856,7 +754,7 @@ def test_merge_docs_requires_a_positive_pr_number(world, capsys):
     assert not world.gh.calls
 
 
-@pytest.mark.parametrize("code", ["ops/example.py", "docs/example.py", "rust/producer-census.json",
+@pytest.mark.parametrize("code", ["ops/example.py", "docs/example.py", "rust/contract-inventory.json",
                                   "examples/CLAUDE.memory.md", "docs/example.bin"])
 def test_merge_docs_does_not_accept_docs_with_code(docs_world, capsys, code):
     head = _docs_pr(docs_world, {"docs/guide.md": "guide\n", code: "changed\n"})
@@ -1180,19 +1078,6 @@ def test_merge_docs_refuses_when_the_shared_scope_breaks(docs_world, capsys, fai
     assert not world.gh.mutations()
 
 
-def test_merge_docs_reports_census_drift_after_a_successful_merge(docs_world, capsys):
-    world = docs_world
-    world.advance_master({integrate.CENSUS: _CENSUS_IMPORTS + """
-import sys
-if __name__ == "__main__":
-    assert sys.argv[1:] == ["--ci-check"]
-    print("producer census is stale (report only); regenerate before using it in a port slice")
-"""})
-    _docs_preview(world, _docs_pr(world))
-    assert integrate.main(["merge-docs", "42"]) == 0
-    assert "The next integration batch regenerates it" in capsys.readouterr().out
-
-
 def test_merge_docs_isolates_the_doc_guard_environment(docs_world, capsys, monkeypatch):
     world = docs_world
     monkeypatch.setenv("GH_TOKEN", "synthetic-test-value")
@@ -1213,7 +1098,6 @@ def test_doc_guards_use_a_synthetic_username(monkeypatch):
     run = Mock(return_value=ok)
     monkeypatch.setattr(integrate, "git", Mock(return_value=ok))
     monkeypatch.setattr(integrate, "_run", run)
-    monkeypatch.setattr(integrate, "_census_run", Mock(return_value=ok))
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", caller)
         integrate._docs_guards(42, "master", "preview")
@@ -1240,7 +1124,6 @@ def test_doc_guards_keep_the_windows_architecture_and_still_drop_tokens(monkeypa
     run = Mock(return_value=ok)
     monkeypatch.setattr(integrate, "git", Mock(return_value=ok))
     monkeypatch.setattr(integrate, "_run", run)
-    monkeypatch.setattr(integrate, "_census_run", Mock(return_value=ok))
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", caller)
         integrate._docs_guards(42, "master", "preview")
@@ -1250,16 +1133,6 @@ def test_doc_guards_keep_the_windows_architecture_and_still_drop_tokens(monkeypa
     # The near misses: a look-alike name and the operator's tokens stay out.
     for name in ("PROCESSOR_ARCHITECTURE_TOKEN", "PROCESSOR_IDENTIFIER", "GH_TOKEN", "PSEUDOLIFE_MCP_TOKEN"):
         assert name not in env
-
-
-def test_merge_docs_refuses_a_hard_census_failure(docs_world, capsys):
-    world = docs_world
-    world.advance_master({integrate.CENSUS:
-                          _CENSUS_IMPORTS + "if __name__ == '__main__': raise SystemExit(1)\n"})
-    _docs_preview(world, _docs_pr(world))
-    assert integrate.main(["merge-docs", "42"]) == 2
-    assert "producer census check failed" in capsys.readouterr().err
-    assert not world.gh.mutations()
 
 
 @pytest.mark.parametrize(("reply", "reason"), [
@@ -1350,53 +1223,67 @@ def _publish(world) -> int:
     return code if code else _open(world)
 
 
-def test_old_builder_plan_opens_with_the_new_batch_script(world):
-    # The replay selector landed before admission. The old builder knows
-    # neither snapshot fields nor the new opener carried by this member.
-    world.advance_master({
-        "ops/integrate.py": "from dataclasses import dataclass\n@dataclass\nclass Member:\n    number: int\n",
-        "rust/ci/pr_precheck.py": (ROOT / "rust/ci/pr_precheck.py").read_text(encoding="utf-8"),
-        "rust/ci/parity_scope.py": (ROOT / "rust/ci/parity_scope.py").read_text(encoding="utf-8"),
-    })
-    base = _git(world.work, "rev-parse", "HEAD")
-    script = (ROOT / "ops/integrate.py").read_text(encoding="utf-8")
-    sha = world.pr(10, {"ops/integrate.py": script})
-    checks = []
-    for index, os in enumerate(("ubuntu-latest", "windows-latest"), 1):
-        name = f"Rust / {os}"
-        checks.append({"name": name, "status": "IN_PROGRESS", "detailsUrl":
-                       f"https://github.example/actions/runs/9/job/{index}"})
-        world.gh.actions_jobs[str(index)] = {
-            "name": name, "head_sha": sha, "run_id": 9, "run_attempt": 1,
-            "status": "in_progress", "conclusion": None,
-            "steps": [{"name": "Replay touched PR goldens", "number": 1,
-                       "status": "completed", "conclusion": "success"}],
-        }
-    world.gh.runs["9"] = {"head_sha": sha, "event": "pull_request",
-                          "path": ".github/workflows/rust.yml", "run_attempt": 1}
-    world.gh.add(10, sha, statusCheckRollup=checks)
-    assert integrate._fetch_head(10) == sha
-    branch = f"integrate/{DATE}-batch-1"
-    _git(world.work, "switch", "-qc", branch)
-    _git(world.work, "merge", "--no-ff", "--no-edit", sha)
-    plan = integrate.Plan(branch, base, head=_git(world.work, "rev-parse", "HEAD"),
-                          rust_check="not needed", merged=[integrate.Member(
-                              10, "admission bootstrap", sha, "https://github.example/pr/10", "NONE", "pending")])
-    raw = integrate.asdict(plan)
-    for field in ("snapshot_required", "snapshot", "snapshot_why"):
-        raw["merged"][0].pop(field)
-    path = integrate.Plan.path(branch)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(raw), encoding="utf-8")
-    assert integrate.Plan.load(branch).merged[0].snapshot_required is None
-    assert integrate._has_snapshot_selector(base)
-    assert (world.work / "ops/integrate.py").read_text(encoding="utf-8") == script
+# The plan `build` left for #2507 on 23 December 2026, as the script wrote it
+# while it still judged the Python freeze and the report-only check. The one
+# generated commit is under its present name, as the script before this one
+# records it.
+OLD_PLAN = json.loads((ROOT / "tests/fixtures/integrate-plan-20261223-batch-3.json").read_text(encoding="utf-8"))
 
-    assert _open(world) == 0
-    saved = integrate.Plan.load(branch)
-    assert saved.merged[0].snapshot_required is True
-    assert saved.merged[0].snapshot == "satisfied"
-    assert _git(world.origin, "rev-parse", branch) == plan.head
+
+def test_a_batch_an_earlier_script_built_still_opens_and_merges(world, capsys):
+    # The batch that lands a change to this script was built by the script
+    # before it, and `open` and `merge` read that plan with the new one.
+    assert {"labels", "report_only_red"} <= OLD_PLAN["merged"][0].keys()
+    sha = world.pr(10, {"b.txt": "b\n"})
+    world.gh.add(10, sha)
+    assert _build() == 0, capsys.readouterr()
+    path = integrate.Plan.path(f"integrate/{DATE}-batch-1")
+    built = json.loads(path.read_text(encoding="utf-8"))
+    member = {**OLD_PLAN["merged"][0], **{key: built["merged"][0][key] for key in (
+        "number", "title", "sha", "url", "snapshot_required", "snapshot")}}
+    path.write_text(json.dumps({**OLD_PLAN, **{key: built[key] for key in (
+        "branch", "base_sha", "head", "rust_check", "generated_commit")},
+        "pr": 0, "merged": [member]}), encoding="utf-8")
+
+    assert _open(world) == 0, capsys.readouterr()
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert "#10 MERGED" in capsys.readouterr().out
+
+
+def test_a_plan_the_old_after_drop_build_left_gets_the_ordinary_gates(world, capsys):
+    # `build --after-drop` once marked a plan so that `open` asked for no
+    # local suite and `merge` waited for few checks. Both ignore the mark.
+    _three_with_a_collision(world)
+    assert _build() == 0, capsys.readouterr()
+    path = integrate.Plan.path(f"integrate/{DATE}-batch-1")
+    built = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**built, "after_drop": {
+        "batch": 899, "branch": f"integrate/{DATE}-batch-0", "head": "e" * 40, "base": built["base_sha"],
+        "dropped": [{"number": 9, "sha": "d" * 40, "files": ["x.txt"]}],
+        "remaining": [{"number": m["number"], "sha": m["sha"], "files": 1} for m in built["merged"]]}}),
+        encoding="utf-8")
+    capsys.readouterr()
+
+    assert integrate.main(["open"]) == 2
+    assert "--suite" in capsys.readouterr().err and world.remote_branches() == []
+
+    assert _open(world) == 0, capsys.readouterr()
+    world.gh.pr(900)["statusCheckRollup"] = _green(_run("Rust / windows-latest", None, status="IN_PROGRESS"))
+    capsys.readouterr()
+    assert integrate.main(["merge"]) == 2
+    assert "Rust / windows-latest" in capsys.readouterr().err and _merge_calls(world) == []
+
+
+def test_every_field_of_a_real_earlier_plan_that_still_exists_is_kept(tmp_path):
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(OLD_PLAN), encoding="utf-8")
+    loaded = integrate.asdict(integrate.Plan.load(OLD_PLAN["branch"], path))
+    for key in OLD_PLAN.keys() & loaded.keys() - {"merged", "dropped"}:
+        assert loaded[key] == OLD_PLAN[key], key
+    assert OLD_PLAN["generated_commit"] and "generated_commit" in loaded
+    for old, new in zip(OLD_PLAN["merged"], loaded["merged"], strict=True):
+        assert old.keys() - new.keys() == {"labels", "report_only_red"}
+        assert {key: new[key] for key in old.keys() & new.keys()} == {key: old[key] for key in old.keys() & new.keys()}
 
 
 def test_plan_load_ignores_unknown_fields_at_every_dataclass_level(tmp_path, monkeypatch):
@@ -1428,7 +1315,7 @@ def test_plan_load_ignores_unknown_fields_at_every_dataclass_level(tmp_path, mon
 def _second_parents(origin: Path, branch: str) -> list[str]:
     """The heads merged into `branch`, in merge order (origin is bare)."""
     log = _git(origin, "log", "--first-parent", "--format=%P", f"master..{branch}")
-    # A generated census commit merges nothing, so it has no second parent.
+    # The generated commit merges nothing, so it has no second parent.
     return [line.split()[1] for line in reversed(log.splitlines()) if " " in line]
 
 
@@ -1643,17 +1530,13 @@ def test_no_clean_member_builds_nothing_and_reports_at_once(world, capsys):
     assert _git(world.work, "branch", "--list", "integrate/*") == ""
 
 
-def _cut(version: str) -> str:
-    return f'[project]\nname = "x"\nversion = "{version}"\n'
-
-
 @pytest.mark.parametrize("cut_first", [True, False])
 def test_a_release_cut_is_batched_alone(world, capsys, cut_first):
     # The release is tagged at the batch's merge, so anything beside the cut
     # would ship without being in its notes; the others keep their labels
     # and join the next batch.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
-    sha10 = world.pr(10, {"pyproject.toml": _cut("0.19.1")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
+    sha10 = world.pr(10, {"rust/shim/Cargo.toml": _crate("0.19.1")})
     sha11 = world.pr(11, {"b.txt": "b\n"})
     world.gh.add(10, sha10, labeled_at="2026-10-19T09:00:00Z" if cut_first else
                  "2026-10-19T10:00:00Z")
@@ -1676,14 +1559,12 @@ def _crate(version: str, dependency: str = "1") -> str:
 
 
 @pytest.mark.parametrize("files, cut", [
-    # A cut as one is made today: both versions move together.
-    ({"pyproject.toml": _cut("0.19.1"), "rust/shim/Cargo.toml": _crate("0.19.1")}, True),
-    # The native version alone (the cut after the wheel's last release),
-    # also behind a byte-order mark, which `git show` text keeps.
+    # The crate's version, also behind a byte-order mark, which `git show`
+    # text keeps.
     ({"rust/shim/Cargo.toml": _crate("0.19.1")}, True),
     ({"rust/shim/Cargo.toml": "﻿" + _crate("0.19.1")}, True),
-    # pyproject.toml alone, as before.
-    ({"pyproject.toml": _cut("0.19.1")}, True),
+    # Near miss: pyproject.toml holds pytest settings and no release version.
+    ({"pyproject.toml": '[project]\nname = "x"\nversion = "0.19.1"\n'}, False),
     # An ordinary change, and one that edits the crate but not its version.
     ({"b2.txt": "b\n"}, False),
     ({"rust/shim/Cargo.toml": _crate("0.19.0", "2")}, False),
@@ -1691,10 +1572,10 @@ def _crate(version: str, dependency: str = "1") -> str:
     # reader and its pins change, no version does.
     ({"rust/ci/release_version.py": "AUTHORITY = 'rust/shim/Cargo.toml'\n",
       "tests/test_plugin_packaging.py": "def test_pin(): pass\n"}, False),
-], ids=["both-versions", "native-only", "native-only-bom", "pyproject-only", "ordinary",
+], ids=["cut", "cut-bom", "pyproject-only", "ordinary",
         "crate-not-version", "reader-pr-shape"])
 def test_a_release_cut_is_a_change_of_the_release_version(world, capsys, files, cut):
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), "rust/shim/Cargo.toml": _crate("0.19.0")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
     sha10 = world.pr(10, files)
     sha11 = world.pr(11, {"b.txt": "b\n"})
     world.gh.add(10, sha10, labeled_at="2026-10-19T09:00:00Z")
@@ -1711,9 +1592,7 @@ def test_a_release_cut_is_a_change_of_the_release_version(world, capsys, files, 
 
 
 def test_a_crate_added_where_master_has_none_is_no_cut(world, capsys):
-    # A revision without the native crate gives no native signal, so only
-    # pyproject.toml's version decides, as before.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    # A revision without the native crate gives no signal.
     sha10 = world.pr(10, {"rust/shim/Cargo.toml": _crate("0.19.0")})
     sha11 = world.pr(11, {"b.txt": "b\n"})
     world.gh.add(10, sha10)
@@ -1722,28 +1601,6 @@ def test_a_crate_added_where_master_has_none_is_no_cut(world, capsys):
     assert _publish(world) == 0, capsys.readouterr()
 
     assert set(_second_parents(world.origin, f"integrate/{DATE}-batch-1")) == {sha10, sha11}
-
-
-def test_deleting_pyproject_with_the_package_is_no_cut(world, capsys):
-    # The pull request that deletes the Python package removes
-    # pyproject.toml; it changes no release version, so it batches with the
-    # rest instead of being taken for a cut.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), "rust/shim/Cargo.toml": _crate("0.19.0")})
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
-    _git(seed, "rm", "-q", "pyproject.toml")
-    _git(seed, "commit", "-q", "-m", "delete the package metadata", "-m", "Changelog: none - a test fixture")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
-    sha10 = _git(seed, "rev-parse", "HEAD")
-    sha11 = world.pr(11, {"b.txt": "b\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    assert set(_second_parents(world.origin, f"integrate/{DATE}-batch-1")) == {sha10, sha11}
-    assert "release cut" not in capsys.readouterr().out
 
 
 def test_a_controller_without_the_release_version_reader_is_refused(monkeypatch, tmp_path):
@@ -1765,12 +1622,12 @@ def test_a_controller_without_the_release_version_reader_is_refused(monkeypatch,
 
 def _fold_cut(world, number: int, version: str, *, fold: tuple[str, ...] = (),
               add: dict[str, str] | None = None, reason: bool = True) -> str:
-    """A version cut on master's tip: pyproject bumped, `fold` fragments
+    """A version cut on master's tip: the crate bumped, `fold` fragments
     deleted as ops/assemble_changelog.py would, `add` files written."""
     seed = world.gh.seed
     _git(seed, "fetch", "-q", "origin")
     _git(seed, "switch", "-q", "-C", f"pr-{number}", "origin/master")
-    (seed / "pyproject.toml").write_text(_cut(version), encoding="utf-8", newline="\n")
+    (seed / "rust/shim/Cargo.toml").write_text(_crate(version), encoding="utf-8", newline="\n")
     for name in fold:
         _git(seed, "rm", "-q", name)
     for name, text in (add or {}).items():
@@ -1788,7 +1645,7 @@ FRAGMENT_B = "changelog.d/2026-11-14-b.md"
 
 
 def test_a_cut_that_folded_every_fragment_on_master_joins(world, capsys):
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n",
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), FRAGMENT_A: "### Added (a)\n",
                           "changelog.d/README.md": "readme\n"})
     sha = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,))
     world.gh.add(10, sha)
@@ -1803,7 +1660,7 @@ def test_a_cut_that_folded_every_fragment_on_master_joins(world, capsys):
                          ids=["fragment-landed-after-the-fold", "cut-adds-a-fragment"])
 def test_a_cut_leaving_a_fragment_unfolded_is_left_out_and_the_rest_batch(world, capsys, late, adds):
     # The release would ship a change its notes do not describe.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
     sha10 = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,),
                       add={FRAGMENT_B: "### Added (b)\n"} if adds else None)
     if late:
@@ -1835,154 +1692,90 @@ def test_open_refuses_when_a_members_own_ci_went_red_after_build(world, capsys):
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
-def test_open_takes_a_member_whose_own_ci_was_cancelled_after_build(world, capsys):
-    # The near miss of the test above: a cancelled run is no known failure.
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
+FAILING = "left out #11: CI on its head is failing"
+
+
+# The checks GitHub held for two heads of November 2026 (names, states, times
+# and run links only). 75e94ba78: one push started two runs of each workflow,
+# and the second cancelled the first. The first Rust run (45458041196) was
+# rerun later, so its cancelled jobs are gone from the list; the first CI run
+# (45458041204) was not. 49248da9a: the Rust run was cancelled under way and
+# not rerun.
+CANCELLED_HEADS = json.loads((ROOT / "tests/fixtures/integrate-cancelled-heads.json").read_text(encoding="utf-8"))
+CANCELLED = "left out #11: CI on its head was cancelled"
+
+
+def _beside_a_ready_member(world, rollup):
+    sha10, sha11 = world.pr(10, {"b.txt": "b\n"}), world.pr(11, {"c.txt": "c\n"})
     world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[{"status": "IN_PROGRESS", "conclusion": None}])
+    world.gh.add(11, sha11, statusCheckRollup=rollup)
+
+
+@pytest.mark.parametrize("other", [
+    [("test", "SUCCESS", 5)],
+    # Another run of the check, in GitHub's list before or after it, never
+    # clears it: a partial rerun copies an old pass under a new job number,
+    # and a manual run skips the job on purpose.
+    [("Rust / ubuntu-latest", "SUCCESS", 5)],
+    [("Rust / ubuntu-latest", "SUCCESS", 15)],
+    [("Rust / ubuntu-latest", None, 15)],
+    [("Rust / ${{ matrix.os }}", "SKIPPED", 15)],
+], ids=["alone", "after-a-pass", "before-a-pass", "beside-a-run-under-way", "beside-a-skipped-matrix"])
+def test_a_member_with_a_cancelled_check_waits_for_its_rerun_and_keeps_its_label(world, capsys, other):
+    def job(name, conclusion, number):
+        return _job(name, conclusion, number, run=number // 10, started=f"2026-12-24T01:{number:02}:00Z")
+    _beside_a_ready_member(world, [job("Rust / ubuntu-latest", "CANCELLED", 10), *(job(*o) for o in other)])
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert f"{CANCELLED} (Rust / ubuntu-latest in run 1)" in out and "merged #11 " not in out, out
+    assert "`gh run rerun <run id>`, once no other run on the head is going; another run of the check" in out, out
+    assert "merged #10 " in out
+    assert world.gh.bodies("comment") == [] and world.gh.bodies("edit") == []
+
+
+def test_a_rerun_clears_the_cancelled_run_and_another_run_does_not():
+    checks = CANCELLED_HEADS["75e94ba78"]
+    rerun, left = "/runs/45458041196/", "/runs/45458041204/"
+    # The rerun: 15 of this run's jobs were cancelled or failed at first.
+    assert {c["conclusion"] for c in checks if rerun in c["detailsUrl"]} == {"SUCCESS", "SKIPPED"}
+    ci = [c for c in checks if c["workflowName"] == "CI"]
+    assert any(c["name"] == "guards" and c["conclusion"] == "SUCCESS" and left not in c["detailsUrl"] for c in ci)
+    assert integrate._checks_why(ci) == (
+        "cancelled", "frontend, guards, lock-resolve, scope, test, test-lite-macos, test-lite-windows in run 45458041204")
+    assert integrate._checks_why([c for c in checks if c["workflowName"] == "Rust shim"]) == ("green", "")
+
+
+def test_a_gate_that_failed_because_a_job_was_cancelled_names_the_run_to_rerun():
+    checks = CANCELLED_HEADS["49248da9a"]
+    (run,) = {integrate._ACTIONS_RUN.search(c["detailsUrl"]).group(1)
+              for c in checks if c["conclusion"] == "CANCELLED"}
+    jobs = f"Rust / ubuntu-latest, Rust / windows-latest in run {run}"
+    assert integrate._checks_why(checks) == (
+        "failing", f"Parity / ubuntu-latest, Parity / windows-latest; cancelled on the same head: {jobs}, "
+                   "so rerun the whole cancelled run first")
+    assert integrate._checks_why([c for c in checks if not c["name"].startswith("Parity / ")]) == ("cancelled", jobs)
+
+
+def test_open_refuses_a_member_whose_own_ci_was_cancelled_after_build(world, capsys):
+    _beside_a_ready_member(world, _green())
     assert _build() == 0
     capsys.readouterr()
-    world.gh.ready[1]["statusCheckRollup"] = [{"status": "COMPLETED", "conclusion": "CANCELLED"}]
+    world.gh.ready[1]["statusCheckRollup"] = [_job("guards", "CANCELLED", 7, run=6), _job("guards", "SUCCESS", 9, run=8)]
 
-    assert _open(world) == 0, capsys.readouterr()
+    assert _open(world) == 2
 
-    assert world.remote_branches() == [f"integrate/{DATE}-batch-1"]
-
-
-def _cancelled_job(job: str) -> dict:
-    """A cancelled Actions job as `gh pr list --json statusCheckRollup` lists it."""
-    return {"__typename": "CheckRun", "name": "Rust / windows-latest", "workflowName": "Rust shim",
-            "status": "COMPLETED", "conclusion": "CANCELLED",
-            "detailsUrl": f"https://github.com/o/r/actions/runs/7/job/{job}"}
+    err = capsys.readouterr().err
+    assert "#11's own CI was cancelled" in err and "(guards in run 6)" in err and "gh run rerun" in err, err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
-# GitHub reports a job that ran past its timeout-minutes as CANCELLED, with
-# this runner annotation (jobs 116301727515 and 116323387861, 2026-10-15).
-TIMEOUT = "The job has exceeded the maximum execution time of 25m0s"
-
-
-FAILING = "left out #11: CI on its head is failing"
-# The unverified reason names the read that failed, then this.
-UNVERIFIED = ("so a timeout or a failure is not ruled out; it joins a batch built "
-              "once that read succeeds")
-
-
-@pytest.mark.parametrize("messages, outcome", [
-    ([TIMEOUT, "The operation was canceled."], FAILING),   # a hang: a known failure
-    # The wording GitHub's runners used before (2023-24 public runs).
-    (["The job running on runner GitHub Actions 7 has exceeded the maximum execution "
-      "time of 10 minutes."], FAILING),
-    (None, UNVERIFIED),                                      # annotations unreadable
-    (["The operation was canceled."], None),                 # cancelled by hand
-    ([], None),
-    (["Note: The job has exceeded the maximum execution time of 25m0s"], None),
-    (["step log:\nThe job has exceeded the maximum execution time of 25m0s"], None),
-], ids=["timed-out", "older-wording", "unreadable", "cancelled", "no-annotations",
-        "quoted-near-miss", "multi-line-near-miss"])
-def test_a_cancelled_job_joins_unless_it_ran_past_its_timeout(world, capsys, messages, outcome):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[
-        {"status": "COMPLETED", "conclusion": "SUCCESS"}, _cancelled_job("123")])
-    if messages is not None:
-        world.gh.annotations["123"] = messages
-
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-
-    for message in (FAILING, UNVERIFIED):
-        assert (message in out) is (message == outcome), out
-    if outcome == UNVERIFIED:
-        # The true cause: which read failed, and how.
-        assert ("left out #11: the annotations of job 123 could not be read "
-                "(`gh api` failed (1): HTTP 502), so") in out, out
-
-
-@pytest.mark.parametrize("details_url", ["https://ci.example/build/1", None,
-                                         "https://github.com/o/r/actions/runs/7/job/"])
-def test_a_cancelled_check_that_is_no_actions_job_joins_unprobed(world, capsys, details_url):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[
-        dict(_cancelled_job("123"), detailsUrl=details_url)])
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    assert _second_parents(world.origin, f"integrate/{DATE}-batch-1") == [sha10, sha11]
-    assert not [args for args, _ in world.gh.calls if "/check-runs/" in " ".join(args)]
-
-
-def test_a_failure_beside_a_cancelled_job_needs_no_annotations(world, capsys):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[
-        _cancelled_job("123"), {"status": "COMPLETED", "conclusion": "FAILURE"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-    assert not [args for args, _ in world.gh.calls if "/check-runs/" in " ".join(args)]
-
-
-def test_a_timed_out_attempt_a_rerun_superseded_does_not_keep_a_member_out(world, capsys):
-    # gh can list an older attempt beside the rerun that replaced it; only the
-    # latest attempt of a check counts, as in `merge`.
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    timed_out = dict(_cancelled_job("123"), startedAt="2026-10-29T01:00:00Z",
-                     completedAt="2026-10-29T01:45:00Z")
-    rerun = dict(_cancelled_job("456"), conclusion="SUCCESS", startedAt="2026-10-29T02:00:00Z",
-                 completedAt="2026-10-29T02:20:00Z")
-    world.gh.add(11, sha11, statusCheckRollup=[timed_out, rerun])
-    world.gh.annotations["123"] = [TIMEOUT]
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    assert _second_parents(world.origin, f"integrate/{DATE}-batch-1") == [sha10, sha11]
-
-
-@pytest.mark.parametrize("suffix", ["?pr=11", "#step:4:1"])
-def test_a_job_url_with_a_query_or_fragment_is_still_read(world, capsys, suffix):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    job = _cancelled_job("123")
-    job["detailsUrl"] += suffix
-    world.gh.add(11, sha11, statusCheckRollup=[job])
-    world.gh.annotations["123"] = [TIMEOUT]
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_rerun_that_timed_out_after_an_earlier_pass_keeps_a_member_out(world, capsys):
-    # The reverse of the superseded case: the latest attempt is the timeout.
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    passed = dict(_cancelled_job("456"), conclusion="SUCCESS", startedAt="2026-10-29T01:00:00Z",
-                  completedAt="2026-10-29T01:20:00Z")
-    timed_out = dict(_cancelled_job("123"), startedAt="2026-10-29T02:00:00Z",
-                     completedAt="2026-10-29T02:45:00Z")
-    world.gh.add(11, sha11, statusCheckRollup=[timed_out, passed])
-    world.gh.annotations["123"] = [TIMEOUT]
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def _freeze_runs(*runs: tuple[str, str]) -> list[dict]:
-    """Python freeze runs on one head, one per event: (conclusion, start)."""
-    return [_run("Python freeze", None if conclusion == "IN_PROGRESS" else conclusion,
+def _event_runs(*runs: tuple[str, str]) -> list[dict]:
+    """Runs of one check on one head, one per event: (conclusion, start)."""
+    return [_run("Label check", None if conclusion == "IN_PROGRESS" else conclusion,
                  status="IN_PROGRESS" if conclusion == "IN_PROGRESS" else "COMPLETED",
-                 started=f"2026-11-14T01:{minute}:00Z" if minute else "", workflow="Python freeze")
+                 started=f"2026-11-14T01:{minute}:00Z" if minute else "", workflow="Label check")
             for conclusion, minute in runs]
 
 
@@ -1999,17 +1792,18 @@ def test_entries_with_no_check_name_never_replace_each_others_failure(world, cap
     assert FAILING in capsys.readouterr().out
 
 
-# #1537 at a5629d8fd: the push's run failed before the conductor added
-# `freeze-exception`, two runs were cancelled, and the label event's run
-# passed. gh pr checks shows only the last; build read every run.
-LABELLED_AFTER_OPENING = (("FAILURE", "00"), ("CANCELLED", "01"), ("CANCELLED", "02"), ("SUCCESS", "03"))
+# #1537 at a5629d8fd: the push's run failed before the conductor added a
+# label the check reads, and the label event's run passed. gh pr checks shows
+# only the last; build read every run. (Two more runs were cancelled there;
+# those would wait for a rerun now.)
+LABELLED_AFTER_OPENING = (("FAILURE", "00"), ("SUCCESS", "03"))
 
 
 def test_a_check_is_judged_by_its_latest_run_on_the_head(world, capsys):
     sha10 = world.pr(10, {"b.txt": "b\n"})
     sha11 = world.pr(11, {"c.txt": "c\n"})
     world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=_freeze_runs(*LABELLED_AFTER_OPENING))
+    world.gh.add(11, sha11, statusCheckRollup=_event_runs(*LABELLED_AFTER_OPENING))
 
     assert _build() == 0, capsys.readouterr()
 
@@ -2037,12 +1831,14 @@ def test_a_newer_failure_still_outweighs_an_older_success(world, capsys, runs):
     sha10 = world.pr(10, {"b.txt": "b\n"})
     sha11 = world.pr(11, {"c.txt": "c\n"})
     world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=_freeze_runs(*runs))
+    world.gh.add(11, sha11, statusCheckRollup=_event_runs(*runs))
 
     assert _build() == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
-    assert FAILING in out and "(Python freeze)" in out and "merged #11 " not in out
+    cancelled = "; cancelled on the same head: Label check, so rerun" in out
+    assert cancelled == any(conclusion == "CANCELLED" for conclusion, _ in runs), out
+    assert FAILING in out and "(Label check" in out and "merged #11 " not in out
 
 
 @pytest.mark.parametrize("runs, opens", [
@@ -2056,7 +1852,7 @@ def test_open_judges_a_members_checks_by_their_latest_run(world, capsys, runs, o
     world.gh.add(11, sha11)
     assert _build() == 0
     capsys.readouterr()
-    world.gh.ready[1]["statusCheckRollup"] = _freeze_runs(*runs)
+    world.gh.ready[1]["statusCheckRollup"] = _event_runs(*runs)
 
     code = _open(world)
 
@@ -2066,627 +1862,6 @@ def test_open_judges_a_members_checks_by_their_latest_run(world, capsys, runs, o
     else:
         assert code == 2 and "#11's own CI is now failing" in err
         assert world.remote_branches() == []
-
-
-def test_open_refuses_a_member_whose_own_job_timed_out_after_build(world, capsys):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[{"status": "IN_PROGRESS", "conclusion": None}])
-    assert _build() == 0
-    capsys.readouterr()
-    world.gh.ready[1]["statusCheckRollup"] = [_cancelled_job("123")]
-    world.gh.annotations["123"] = [TIMEOUT]
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#11" in err and "failing" in err
-    assert world.remote_branches() == []
-
-
-def test_open_refuses_without_dropping_when_annotations_cannot_be_read(world, capsys):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[{"status": "IN_PROGRESS", "conclusion": None}])
-    assert _build() == 0
-    capsys.readouterr()
-    world.gh.ready[1]["statusCheckRollup"] = [_cancelled_job("123")]   # unreadable
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#11" in err and "could not be read" in err and "run `open` again" in err
-    assert "failing" not in err and "Drop it" not in err
-    assert world.remote_branches() == []
-
-
-# PR #1059's head 3dda95a1 (2026-10-30): its Rust run (40992819326) was
-# cancelled after the `Rust / <os>` jobs started, and the `Parity / <os>` gate,
-# which runs under `always()`, still ran and failed only because the jobs it
-# needs were cancelled (job 123859514294). The run's jobs, as the Actions API
-# lists them: (id, name, conclusion), omitting the retired source-mutant job
-# so the fixture still describes the current workflow's gate dependencies.
-RUN, ATTEMPT, HEAD = "7", "1", "3dda95a1"
-_RUN_1059 = [
-    ("500", "Scope", "success"),
-    ("501", "Rust / ubuntu-latest", "cancelled"),
-    ("502", "Rust / windows-latest", "cancelled"),
-    ("503", "Rust daemon / disposable image", "cancelled"),
-    ("504", "Candidate / ${{ matrix.os }}", "skipped"),
-    ("505", "Parity checks / ${{ matrix.os }} / ${{ matrix.suite }}", "skipped"),
-    ("507", "Stress report", "skipped"),
-    ("508", "Parity / windows-latest", "failure"),
-    ("509", "Parity / ubuntu-latest", "failure"),
-]
-GATES = ("508", "509")
-
-
-def _actions_check(job: str, name: str, conclusion: str, workflow: str = "Rust shim") -> dict:
-    """An Actions job as `gh pr list --json statusCheckRollup` lists it."""
-    return {"__typename": "CheckRun", "name": name, "workflowName": workflow,
-            "status": "COMPLETED", "conclusion": conclusion.upper(),
-            "detailsUrl": f"https://github.com/o/r/actions/runs/{RUN}/job/{job}"}
-
-
-# The Parity gate's steps when a job it needs was cancelled: its dedicated
-# step fails and its verdict step skips (rust.yml since #1068).
-CANCEL_STEP = "A needed job was cancelled"
-VERDICT_STEP = "Require every Rust and parity job to pass"
-GATE_STEPS = [("Set up job", "success"), (CANCEL_STEP, "failure"),
-              (VERDICT_STEP, "skipped"), ("Complete job", "success")]
-WORKFLOW = (ROOT / ".github" / "workflows" / "rust.yml").read_text(encoding="utf-8")
-CANCEL_BLOCK = ("      - name: A needed job was cancelled\n"
-                "        if: ${{ contains(needs.*.result, 'cancelled') }}\n"
-                "        run: exit 1\n")
-VERDICT_IF = "        if: ${{ !contains(needs.*.result, 'cancelled') }}\n"
-assert WORKFLOW.count(CANCEL_BLOCK) == 1 and WORKFLOW.count(VERDICT_IF) == 1
-# The gate as heads before #1068 carry it (#1059's 3dda95a1): no dedicated
-# step, so a cancel fails the verdict step, as it did on job 123859514294.
-OLD_WORKFLOW = WORKFLOW.replace(CANCEL_BLOCK, "").replace(VERDICT_IF, "")
-OLD_GATE_STEPS = [("Set up job", "success"), (VERDICT_STEP, "failure"),
-                  ("Complete job", "success")]
-
-
-def _steps(steps) -> list[dict]:
-    return [{"number": n, "name": name, "status": "completed", "conclusion": conclusion}
-            for n, (name, conclusion) in enumerate(steps, 1)]
-
-
-def _gate_world(world, run=_RUN_1059, rollup: list[str] | None = None,
-                gate_steps=GATE_STEPS, head_workflow: str = WORKFLOW, checkout_workflow: str = WORKFLOW):
-    """PR #11 whose head carries `run` (by default #1059's jobs), listed in
-    its rollup (the given job ids, else every job that did not skip), with
-    `head_workflow` (the real rust.yml) as that head's workflow, the real
-    rust.yml in the checkout `build` runs from (untracked), the failed
-    gates' steps `gate_steps`, and every job's annotations empty (none ran
-    past its timeout)."""
-    workflows = world.work / ".github" / "workflows"
-    workflows.mkdir(parents=True, exist_ok=True)
-    (workflows / "rust.yml").write_text(checkout_workflow, encoding="utf-8")
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    jobs = {job: (name, conclusion) for job, name, conclusion in run}
-    ids = rollup if rollup is not None else [j for j, (_, c) in jobs.items() if c != "skipped"]
-    world.gh.add(11, sha11, statusCheckRollup=[_actions_check(j, *jobs[j]) for j in ids])
-    for job, (name, conclusion) in jobs.items():
-        world.gh.actions_jobs[job] = {"id": int(job), "name": name, "conclusion": conclusion,
-                                      "status": "completed", "run_id": int(RUN),
-                                      "run_attempt": int(ATTEMPT), "head_sha": HEAD,
-                                      "steps": _steps(
-                                          gate_steps if job in GATES and conclusion == "failure"
-                                          else [("Set up job", "success")])}
-        world.gh.annotations[job] = []
-    world.gh.runs[RUN] = {"id": int(RUN), "path": ".github/workflows/rust.yml",
-                          "head_sha": HEAD, "run_attempt": int(ATTEMPT)}
-    world.gh.attempt_jobs[(RUN, ATTEMPT)] = [
-        {"id": int(job), "name": name, "status": "completed", "conclusion": conclusion}
-        for job, (name, conclusion) in jobs.items()]
-    world.gh.files[(".github/workflows/rust.yml", HEAD)] = head_workflow
-    return sha10, sha11
-
-
-def _with(run, **conclusions) -> list[tuple[str, str, str]]:
-    """`run` with some jobs' conclusions replaced (by job id, as `j<id>`)."""
-    return [(job, name, conclusions.get(f"j{job}", conclusion)) for job, name, conclusion in run]
-
-
-def test_a_gate_that_failed_only_because_its_needed_jobs_were_cancelled_joins(world, capsys):
-    # #1059: `build` refused it as failing although nothing on its head failed.
-    sha10, sha11 = _gate_world(world)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    assert _second_parents(world.origin, f"integrate/{DATE}-batch-1") == [sha10, sha11]
-    # Every cancelled job the gates need was read for a timeout.
-    probed = {args[1].split("/")[-2] for args, _ in world.gh.calls
-              if "/check-runs/" in args[1]}
-    assert {"501", "502"} <= probed
-    # `merge` is unchanged: on a batch the same checks are red.
-    red, _ = integrate._merge_checks(world.gh.pr(11)["statusCheckRollup"])
-    assert {"Parity / ubuntu-latest (FAILURE)", "Parity / windows-latest (FAILURE)"} <= set(red)
-
-
-def test_the_gates_of_one_run_read_the_run_once(world, capsys):
-    _gate_world(world)
-
-    assert _build() == 0, capsys.readouterr()
-
-    reads = [args for args, _ in world.gh.calls if "/contents/" in " ".join(args)
-             or "/attempts/" in " ".join(args)]
-    assert len(reads) == 2, reads
-
-
-def test_static_parity_siblings_share_a_verdict_only_while_their_definitions_match():
-    jobs = integrate._workflow(WORKFLOW, "fixture workflow")["jobs"]
-    assert integrate._static_parity_peer("parity", jobs) == "parity-windows"
-    assert integrate._static_parity_peer("parity-windows", jobs) == "parity"
-    jobs["parity-windows"]["timeout-minutes"] += 1
-    assert integrate._static_parity_peer("parity", jobs) is None
-
-
-def test_a_failing_static_parity_peer_with_a_different_definition_keeps_a_member_out(world, capsys):
-    timeout_alias = "timeout-minutes: *parity_timeout"
-    assert WORKFLOW.count(timeout_alias) == 1
-    workflow = WORKFLOW.replace(timeout_alias, "timeout-minutes: 6")
-    # Only Ubuntu is in the rollup. The Windows failure must be found in
-    # the attempt listing even though both legs have cancellation-shaped steps.
-    _gate_world(world, rollup=["509"], head_workflow=workflow, checkout_workflow=workflow)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("job", GATES, ids=["windows", "ubuntu"])
-@pytest.mark.parametrize("sibling_conclusion", ["success", "cancelled", "failure"],
-                         ids=["own-failure", "cancelled-sibling", "cancel-step-sibling"])
-def test_a_static_parity_verdict_failure_keeps_a_member_out(world, capsys, job, sibling_conclusion):
-    sibling = next(gate for gate in GATES if gate != job)
-    # Report one verdict at a time. The run attempt is the only source for a
-    # second failure when the rollup shows the cancellation-shaped sibling.
-    rollup = [sibling] if sibling_conclusion == "failure" else [job]
-    _gate_world(world, _with(_RUN_1059, **{f"j{sibling}": sibling_conclusion}), rollup=rollup)
-    world.gh.actions_jobs[job]["steps"] = _steps([
-        ("Set up job", "success"), (CANCEL_STEP, "skipped"),
-        (VERDICT_STEP, "failure"), ("Complete job", "success"),
-    ])
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("run, rollup", [
-    # A needed shard failed: a real failure, though the gate's rollup row is
-    # all that names it here (and a cancel stopped the other shard).
-    (_with(_RUN_1059, j502="failure"), list(GATES)),
-    (_with(_RUN_1059, j502="timed_out"), list(GATES)),
-    # Every needed job passed and only one the gate does not need was
-    # cancelled: the gate failed on its own.
-    (_with(_RUN_1059, j501="success", j502="success"), None),
-    # A needed job never finished: nothing proves the cause.
-    (_with(_RUN_1059, j502=None), list(GATES)),
-], ids=["needed-failed", "needed-timed-out", "needs-passed", "needed-unfinished"])
-def test_a_gate_failure_with_another_cause_keeps_a_member_out(world, capsys, run, rollup):
-    _gate_world(world, run, rollup)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("run", [
-    # `Rust / <os>` needs only `Scope`, which passed.
-    _with(_RUN_1059, j501="failure", j508="success", j509="success"),
-    # A `!cancelled()` job, no gate, beside a cancelled job it needs: only
-    # `always()` lets a job run on after a cancel, so this failure is its own.
-    _with(_RUN_1059, j501="success", j502="success", j508="success", j509="success")
-    + [("510", "Fixtures / ubuntu-latest", "cancelled"),
-       ("511", "Parity checks / ubuntu-latest / cli-store", "failure")],
-], ids=["needs-passed", "need-cancelled"])
-def test_a_non_gate_failure_keeps_a_member_out(world, capsys, run):
-    _gate_world(world, run)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_gate_whose_needed_job_ran_past_its_timeout_keeps_a_member_out(world, capsys):
-    # GitHub reports the timed-out shard as cancelled; its annotation says why.
-    _gate_world(world, rollup=list(GATES))
-    world.gh.annotations["502"] = [TIMEOUT]
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("unreadable, what", [
-    ("job", "job 509"),
-    ("run", "run 7"),
-    ("workflow", ".github/workflows/rust.yml at 3dda95a1"),
-    ("attempt", "the jobs of run 7 attempt 1"),
-    ("annotations", "the annotations of job 502"),
-], ids=["job", "run", "workflow", "attempt", "annotations"])
-def test_a_gate_whose_run_cannot_be_read_is_unverified(world, capsys, unreadable, what):
-    _gate_world(world, rollup=list(GATES))
-    if unreadable == "job":
-        del world.gh.actions_jobs["509"]
-    elif unreadable == "run":
-        del world.gh.runs[RUN]
-    elif unreadable == "workflow":
-        world.gh.files.clear()
-    elif unreadable == "attempt":
-        world.gh.attempt_jobs.clear()
-    else:
-        del world.gh.annotations["502"]
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert UNVERIFIED in out and FAILING not in out, out
-    # The read that failed and GitHub's answer, not a generic "retry".
-    assert (f"left out #11: {what} could not be read (`gh api` failed (1): HTTP 502), "
-            f"{UNVERIFIED}") in out, out
-
-
-def test_open_refuses_without_dropping_when_a_gates_run_cannot_be_read(world, capsys):
-    _gate_world(world, rollup=list(GATES))
-    assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
-    world.gh.attempt_jobs.clear()
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#11" in err and "the jobs of run 7 attempt 1 could not be read" in err
-    assert "run `open` again" in err and "Drop it" not in err
-    assert world.remote_branches() == []
-
-
-@pytest.mark.parametrize("steps", [
-    # A head that breaks the gate before its cancelled-need step.
-    [("Set up job", "failure"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "skipped"),
-     ("Complete job", "success")],
-    # The verdict step failed (its own script, say: Codex's repro was a
-    # `throw` there beside a cancelled need), not the cancelled-need step.
-    [("Set up job", "success"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "failure"),
-     ("Complete job", "success")],
-    # Both failed.
-    [("Set up job", "success"), (CANCEL_STEP, "failure"), (VERDICT_STEP, "failure"),
-     ("Complete job", "success")],
-    # The cancelled-need step failed, and so did a later one.
-    [("Set up job", "success"), (CANCEL_STEP, "failure"), (VERDICT_STEP, "skipped"),
-     ("Complete job", "failure")],
-    # A failed step of another name.
-    [("Set up job", "success"), ("Run exit 1", "failure"), (VERDICT_STEP, "skipped"),
-     ("Complete job", "success")],
-    # No step failed: the job's failure is not its cancelled-need step.
-    [("Set up job", "success"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "success"),
-     ("Complete job", "success")],
-], ids=["setup-failed", "verdict-failed", "both-failed", "later-step-failed",
-        "other-step", "no-step-failed"])
-def test_a_gate_that_failed_outside_its_cancelled_need_step_keeps_a_member_out(
-        world, capsys, steps):
-    _gate_world(world, rollup=list(GATES), gate_steps=steps)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_head_whose_gate_has_no_cancelled_need_step_keeps_a_member_out(world, capsys):
-    # #1059's own head predates the step: its gate failed at the verdict,
-    # which a broken verdict script would do as well, so it stays failing.
-    _gate_world(world, rollup=list(GATES), gate_steps=OLD_GATE_STEPS,
-                head_workflow=OLD_WORKFLOW)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("change, admitted", [
-    # Keys that change what the step does.
-    (("        run: exit 1\n", "        run: exit 1\n        shell: bash\n"), False),
-    (("        run: exit 1\n", "        run: exit 1\n        continue-on-error: false\n"), False),
-    (("        run: exit 1\n", "        run: exit 1\n        env:\n          X: y\n"), False),
-    (("        run: exit 1\n", "        run: exit 1 || true\n"), False),
-    (("cancelled') }}\n        run", "cancelled') || always() }}\n        run"), False),
-    (("      - name: A needed job was cancelled\n", "      -\n"), False),
-    # An `id` changes nothing it does.
-    (("        run: exit 1\n", "        run: exit 1\n        id: cancelled\n"), True),
-], ids=["shell", "continue-on-error", "env", "run", "if", "unnamed", "id"])
-def test_only_the_exact_cancelled_need_step_is_read_as_a_cancel(world, capsys, change, admitted):
-    old, new = change
-    assert WORKFLOW.count(old) >= 1
-    block = CANCEL_BLOCK.replace(old, new)
-    assert block != CANCEL_BLOCK, change
-    _gate_world(world, rollup=list(GATES), head_workflow=WORKFLOW.replace(CANCEL_BLOCK, block))
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert (FAILING not in capsys.readouterr().out) is admitted
-
-
-@pytest.mark.parametrize("steps", [None, []], ids=["no-steps", "empty-steps"])
-def test_a_gate_whose_steps_cannot_be_read_is_unverified(world, capsys, steps):
-    _gate_world(world, rollup=list(GATES))
-    for job in GATES:
-        if steps is None:
-            del world.gh.actions_jobs[job]["steps"]
-        else:
-            world.gh.actions_jobs[job]["steps"] = steps
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert UNVERIFIED in out and FAILING not in out, out
-    assert "left out #11: the steps of job 508 could not be read (none listed), " in out, out
-
-
-@pytest.mark.parametrize("run_conclusion, run_attempt, admitted", [
-    # #1074's 7cb16da6: cancelling the run while its gate job was starting
-    # left the gate `failure` with no steps; the attempt itself concluded
-    # `cancelled`, so the gate never ran a verdict.
-    ("cancelled", ATTEMPT, True),
-    # The same record in an attempt that did not conclude cancelled proves
-    # no cancel reached the gate.
-    ("failure", ATTEMPT, False),
-    (None, ATTEMPT, False),
-    # The run's record describes a later attempt, not this one.
-    ("cancelled", str(int(ATTEMPT) + 1), False),
-])
-def test_a_gate_with_no_steps_in_a_cancelled_attempt_carries_no_verdict(
-        world, capsys, run_conclusion, run_attempt, admitted):
-    _gate_world(world, rollup=list(GATES))
-    for job in GATES:
-        world.gh.actions_jobs[job]["steps"] = []
-    world.gh.runs[RUN].update(conclusion=run_conclusion, run_attempt=int(run_attempt))
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert FAILING not in out, out
-    assert (UNVERIFIED not in out) is admitted, out
-    assert ("merged #11 " in out) is admitted, out
-
-
-@pytest.mark.parametrize("sibling", [
-    [("Set up job", "failure")],
-    OLD_GATE_STEPS,
-    [("Set up job", "success"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "failure"),
-     ("Complete job", "success")],
-], ids=["setup-failed", "old-gate", "verdict-failed"])
-def test_a_stepless_leg_does_not_excuse_a_sibling_leg_that_failed(world, capsys, sibling):
-    _gate_world(world, rollup=list(GATES))
-    world.gh.actions_jobs["508"]["steps"] = []
-    world.gh.actions_jobs["509"]["steps"] = _steps(sibling)
-    world.gh.runs[RUN]["conclusion"] = "cancelled"
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert FAILING in out and "merged #11 " not in out, out
-
-
-@pytest.mark.parametrize("conclusion", ["timed_out", "action_required"])
-def test_only_a_failed_stepless_leg_gives_no_verdict(world, capsys, conclusion):
-    # A sibling leg the rollup omits, stepless but timed out or needing
-    # action, is no cancel and must not be excused (Codex review of 758b7806).
-    _gate_world(world, rollup=["508"])
-    world.gh.actions_jobs["509"].update(conclusion=conclusion, steps=[])
-    for job in world.gh.attempt_jobs[(RUN, ATTEMPT)]:
-        if job["id"] == 509:
-            job["conclusion"] = conclusion
-    world.gh.runs[RUN]["conclusion"] = "cancelled"
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert "merged #11 " not in capsys.readouterr().out
-
-
-def test_a_stepless_gate_with_no_cancelled_need_is_unverified(world, capsys):
-    # The cancel landed after every job the gate needs had passed: nothing
-    # failed, but the gate gave no verdict, so it is not admitted either.
-    _gate_world(world, run=_with(_RUN_1059, j501="success", j502="success", j503="success"),
-                rollup=list(GATES))
-    for job in GATES:
-        world.gh.actions_jobs[job]["steps"] = []
-    world.gh.runs[RUN]["conclusion"] = "cancelled"
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert FAILING not in out and "merged #11 " not in out, out
-    assert "gate job 508 was cancelled before it ran a step" in out, out
-
-
-def test_a_stepless_gate_still_needs_its_other_jobs_clean(world, capsys):
-    # A cancelled attempt does not excuse a job that failed beside the gate.
-    _gate_world(world, run=_with(_RUN_1059, j500="failure"), rollup=list(GATES))
-    for job in GATES:
-        world.gh.actions_jobs[job]["steps"] = []
-    world.gh.runs[RUN]["conclusion"] = "cancelled"
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("sibling, outcome", [
-    # The rollup lists only one leg; the other failed before its
-    # cancelled-need step ran.
-    ([("Set up job", "failure"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "skipped"),
-      ("Complete job", "success")], FAILING),
-    # It failed at its verdict instead.
-    ([("Set up job", "success"), (CANCEL_STEP, "skipped"), (VERDICT_STEP, "failure"),
-      ("Complete job", "success")], FAILING),
-    # Its steps cannot be read.
-    (None, UNVERIFIED),
-    # It failed at its cancelled-need step too: the near miss that joins.
-    (GATE_STEPS, None),
-], ids=["setup-failed", "verdict-failed", "unreadable", "cancelled"])
-def test_a_failed_gate_leg_the_rollup_omits_is_read_too(world, capsys, sibling, outcome):
-    sha10, sha11 = _gate_world(world, rollup=["509"])
-    if sibling is None:
-        del world.gh.actions_jobs["508"]["steps"]
-    else:
-        world.gh.actions_jobs["508"]["steps"] = _steps(sibling)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    for message in (FAILING, UNVERIFIED):
-        assert (message in out) is (message == outcome), out
-
-
-# Text edits to the head's rust.yml (the checkout keeps the real one).
-TOP_DEFAULTS = ("\njobs:\n", "\ndefaults:\n  run:\n    working-directory: nowhere\njobs:\n")
-TOP_ENV = ("\nenv:\n", "\nenv:\n  BASH_ENV: ./broken.sh\n")
-GATE_NAME = "    name: Parity / ubuntu-latest\n"
-
-
-def _gate_key(text: str) -> tuple[str, str]:
-    return GATE_NAME, GATE_NAME + text
-
-
-@pytest.mark.parametrize("edit, admitted", [
-    (TOP_DEFAULTS, False),
-    (TOP_ENV, False),
-    (_gate_key("    defaults:\n      run:\n        working-directory: nowhere\n"), False),
-    (_gate_key("    env:\n      BASH_ENV: ./broken.sh\n"), False),
-    (_gate_key("    container: ubuntu:24.04\n"), False),
-    (_gate_key("    services:\n      db:\n        image: postgres:16\n"), False),
-    (("    timeout-minutes: &parity_timeout 5\n    steps: &parity_verdict_steps\n      # A cancelled",
-      "    timeout-minutes: &parity_timeout 6\n    steps: &parity_verdict_steps\n      # A cancelled"), False),
-    # A change outside the gate and the workflow's defaults and env.
-    (("    name: Rust daemon / disposable image\n",
-      "    name: Rust daemon / disposable image\n    timeout-minutes: 61\n"), True),
-], ids=["workflow-defaults", "workflow-env", "job-defaults", "job-env", "container",
-        "services", "timeout", "other-job"])
-def test_a_gate_whose_steps_inherit_other_settings_keeps_a_member_out(
-        world, capsys, edit, admitted):
-    old, new = edit
-    assert WORKFLOW.count(old) == 1, old
-    _gate_world(world, rollup=list(GATES), head_workflow=WORKFLOW.replace(old, new))
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert (FAILING not in capsys.readouterr().out) is admitted
-
-
-@pytest.mark.parametrize("edit, steps", [
-    # A step named like the cancelled-need step, placed before it.
-    (("      - name: A needed job was cancelled\n        if:",
-      "      - name: A needed job was cancelled\n        run: exit 1\n"
-      "      - name: A needed job was cancelled\n        if:"), None),
-    # A templated name.
-    (("      - name: A needed job was cancelled\n",
-      "      - name: ${{ 'A needed job was cancelled' }}\n"), None),
-    # An unnamed step, or one running an action.
-    (("        run: exit 1\n      - name: Require",
-      "        run: exit 1\n      - run: echo here\n      - name: Require"), None),
-    (("        run: exit 1\n      - name: Require",
-      "        run: exit 1\n      - uses: actions/checkout@v4\n      - name: Require"), None),
-    # The workflow is the real one, but the failed step sits where the
-    # verdict step is.
-    (None, [("Set up job", "success"), (VERDICT_STEP, "skipped"), (CANCEL_STEP, "failure"),
-            ("Complete job", "success")]),
-    (None, [("Set up job", "success"), ("Initialize containers", "success"),
-            (CANCEL_STEP, "failure"), (VERDICT_STEP, "skipped"), ("Complete job", "success")]),
-], ids=["duplicate-name", "templated-name", "unnamed-step", "action-step",
-        "swapped-positions", "shifted-positions"])
-def test_the_failed_step_must_be_the_cancelled_need_step_by_position(world, capsys, edit, steps):
-    head = WORKFLOW
-    if edit:
-        assert WORKFLOW.count(edit[0]) == 1, edit[0]
-        head = WORKFLOW.replace(*edit)
-    _gate_world(world, rollup=list(GATES), head_workflow=head,
-                gate_steps=steps or GATE_STEPS)
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("extra", [
-    # A job the gate needs only through `parity-checks` failed, so
-    # `parity-checks` skipped; its own row is absent from the rollup.
-    ("510", "Fixtures / ubuntu-latest", "failure"),
-    ("510", "Candidate harness / windows-latest", "timed_out"),
-    # A job the gate does not need at all.
-    ("510", "Parity live (non-gating) / ubuntu-latest / cli-store", "failure"),
-], ids=["fixtures-failed", "harness-timed-out", "unneeded-failed"])
-def test_a_failure_anywhere_in_the_gates_run_keeps_a_member_out(world, capsys, extra):
-    _gate_world(world, _RUN_1059 + [extra], rollup=list(GATES))
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_run_that_lists_a_job_the_workflow_read_lacks_keeps_a_member_out(world, capsys):
-    # GitHub ran the merge ref's copy of the workflow, which the API does not
-    # expose; a job the head's copy does not define shows they differ.
-    _gate_world(world, _RUN_1059 + [("510", "Parity extra / ubuntu-latest", "cancelled")],
-                rollup=list(GATES))
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_failure_the_checkout_defines_no_gate_for_reads_nothing(world, capsys):
-    # `Rust / <os>` runs under no `always()` in the checkout's rust.yml: a
-    # known failure with no API call, even when the API would not answer.
-    _gate_world(world, _with(_RUN_1059, j501="failure", j508="success", j509="success"),
-                rollup=["501"])
-    world.gh.actions_jobs.clear()
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-    # The members that join are read for the pull request checks (their
-    # REST record and the compare); the failing gate reads nothing.
-    checks = re.compile(r"/?repos/\{owner\}/\{repo\}/(pulls/\d+|compare/.*)")
-    assert not [args for args, _ in world.gh.calls if args[0] == "api"
-                and "/issues/" not in " ".join(args) and not checks.fullmatch(args[1])]
-
-
-def test_a_gate_in_another_workflow_of_the_checkout_is_no_match(world, capsys):
-    # The same check name from a workflow with a different name.
-    _gate_world(world, rollup=list(GATES))
-    rollup = world.gh.pr(11)["statusCheckRollup"]
-    for check in rollup:
-        check["workflowName"] = "CI"
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_a_cancelled_job_is_read_for_a_timeout_once(world, capsys):
-    _gate_world(world)
-
-    assert _build() == 0, capsys.readouterr()
-
-    reads = [args[1] for args, _ in world.gh.calls if "/check-runs/" in args[1]]
-    assert len(reads) == len(set(reads)), reads
-
-
-def test_a_gate_check_without_pyyaml_refuses_with_its_fix(world, capsys, monkeypatch):
-    _gate_world(world)
-    monkeypatch.setitem(sys.modules, "yaml", None)     # `import yaml` raises
-
-    assert _build() == 2
-
-    err = capsys.readouterr().err
-    assert "PyYAML" in err and "pip install pyyaml" in err
 
 
 def test_conflict_markers_a_member_committed_are_flagged_in_the_body(world, capsys):
@@ -2739,10 +1914,7 @@ def test_status_lists_each_labelled_pr_and_its_mergeability(world, capsys):
     [{"state": "PENDING"}],                            # a pending StatusContext
     [],                                                # no checks yet
     [{"status": "COMPLETED", "conclusion": "SUCCESS"}],  # green
-    [{"status": "COMPLETED", "conclusion": "CANCELLED"}],  # superseded or cancelled
-    [{"status": "COMPLETED", "conclusion": "SUCCESS"},
-     {"status": "COMPLETED", "conclusion": "CANCELLED"}],
-], ids=["in-progress", "status-pending", "none", "green", "cancelled", "partly-cancelled"])
+], ids=["in-progress", "status-pending", "none", "green"])
 def test_a_member_whose_own_ci_is_not_red_joins_the_batch(world, capsys, rollup):
     # The batch's CI is its members' CI, so a member waits on no run of its own.
     sha10 = world.pr(10, {"b.txt": "b\n"})
@@ -3314,17 +2486,14 @@ def test_an_unreadable_base_can_be_repaired_by_a_readable_batch_head(tmp_path, m
 
 
 @pytest.mark.parametrize("invalid", [False, True])
-def test_census_conflict_resolution_still_checks_the_tentative_harness_selection(monkeypatch, invalid):
-    from types import SimpleNamespace
-
+def test_budget_conflict_resolution_still_checks_the_tentative_harness_selection(monkeypatch, invalid):
     member = integrate.Member(12, "new test", "a" * 40, "https://github.example/pr/12", "NONE", "passing")
     plan = integrate.Plan("integrate/2026-11-17-batch-1", "b" * 40)
     before, merged = "c" * 40, "d" * 40
     current = [before]
     calls = []
     monkeypatch.setattr(integrate, "_fetch_head", lambda number: member.sha)
-    monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
-    monkeypatch.setattr(integrate, "_undo_merge_if_frozen", lambda *args: False)
+    monkeypatch.setattr(integrate, "_refuse_unreviewed_lanes", lambda *args: None)
     # This git models only the merge; the CI budget's per-merge check has its own tests.
     monkeypatch.setattr(integrate, "_undo_merge_if_budget_unaccepted", lambda *args: False)
     # So do the pull request checks: a pass, recorded as _admit requires.
@@ -3332,7 +2501,7 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
                         lambda plan, m: plan.hygiene.setdefault(m.sha, (m.number, ""))[1])
 
     def out(*args):
-        return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
+        return current[0] if args == ("rev-parse", "HEAD") else integrate.CI_BUDGET
     def git(*args, **kwargs):
         if args[:2] == ("reset", "--hard"):
             assert args[2] == before
@@ -3349,18 +2518,18 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
             raise integrate.Refusal("RUST_HARNESS omits the new test")
     monkeypatch.setattr(integrate, "_out", out)
     monkeypatch.setattr(integrate, "git", git)
-    monkeypatch.setattr(integrate, "_merge_census_conflict", resolve)
+    monkeypatch.setattr(integrate, "_merge_budget_conflict", resolve)
     monkeypatch.setattr(integrate, "_harness_recipe", recipe)
 
-    integrate._merge_members(plan, [member], freeze=object(), prepass=SimpleNamespace(refused={}))
+    integrate._merge_members(plan, [member])
 
     if invalid:
-        assert not plan.merged and not plan.census_conflicts
+        assert not plan.merged
         assert len(plan.dropped) == 1 and plan.dropped[0].member == member
         assert "RUST_HARNESS omits" in plan.dropped[0].reason
         assert current[0] == before
     else:
-        assert plan.merged == [member] and plan.census_conflicts == [member.number]
+        assert plan.merged == [member]
         assert not plan.dropped and current[0] == merged
     assert calls == [before, merged]
 
@@ -3469,11 +2638,7 @@ def test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips():
     # Without w2e lifecycle this would miss #877's break again.
     assert "rust/daemon/harness/test_w2e_lifecycle.py" in paths
     assert "rust/daemon/harness/test_profile_bank.py" in paths
-    # Census currency is CI's `--ci-check` verdict, not a test, so nothing
-    # under rust/ fails on a branch that leaves the census to the batch.
-    assert "committed_census_matches_current_tree" not in workflow
     assert "--deselect" not in integrate.RUST_HARNESS
-    assert "python rust/producer_census.py --ci-check" in workflow
 
 
 def _rust_member(world, number: int = 10, text: str = "pub fn record() {}\n") -> str:
@@ -3614,7 +2779,7 @@ def test_a_failed_check_sends_the_operator_to_master_before_bisecting(world, cap
                                                                      monkeypatch):
     # cargo's words cannot tell the batch from the machine: a lock file two
     # members left inconsistent fails like a download, and a missing linker
-    # prints "could not compile". Master decides, as for the census.
+    # prints "could not compile". Master decides.
     _rust_member(world)
     monkeypatch.setenv("FAKE_CARGO_EXIT", "101")
     monkeypatch.setenv("FAKE_CARGO_OFFLINE", "1")
@@ -5582,72 +4747,7 @@ try {
     assert lock.read_bytes() == b""
 
 
-# The real census module with only its snapshot cut down to its input
-# hashes and manual drift (the real SCOPES, EXTENSIONS, producer_paths and
-# manual_drift, with no contract sources), so the census `build` writes and
-# the `--ci-check` decision `open` makes are the real ones.
-_CENSUS_STUB = """\
-import functools, importlib.util, os
-from pathlib import Path
-
-if __name__ == "__main__" and "GH_TOKEN" in os.environ:
-    raise SystemExit("the census ran with the operator's GH_TOKEN")
-spec = importlib.util.spec_from_file_location("census_real", {real!r})
-census = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(census)
-ROOT = Path(__file__).resolve().parents[1]
-CURRENCY_INPUTS = census.CURRENCY_INPUTS
-census.CONTRACT_SOURCES = CONTRACT_SOURCES = ()
-census.MANUAL_SHA256 = MANUAL_SHA256 = {{}}
-producer_paths = census.producer_paths
-census.OUTPUT = ROOT / "rust/producer-census.json"
-census.snapshot = lambda: {{
-    "input_sha256": census.input_hashes(ROOT, census.producer_paths(ROOT)),
-    "manual_drift": census.manual_drift(ROOT),
-    "surface": [], "inventory_gaps": [], "no_observed_producer": [], "unresolved": []}}
-census.ci_currency_required = functools.partial(census.ci_currency_required, ROOT)
-
-if __name__ == "__main__":
-    census.main()
-"""
-
-
-def _stub(manual: dict[str, str] | None = None) -> str:
-    text = _CENSUS_STUB.format(real=str(ROOT / "rust" / "producer_census.py"))
-    if manual:
-        text = text.replace("MANUAL_SHA256 = {}", f"MANUAL_SHA256 = {manual!r}")
-    return text
-
-
-def _census(**scanned: str) -> str:
-    """The census `rust/producer_census.py` would write for these `ops/*.sh`
-    (a name with a slash is a path as it stands)."""
-    import hashlib
-    hashes = {(name if "/" in name else f"ops/{name}.sh"):
-              hashlib.sha256(text.encode()).hexdigest()
-              for name, text in sorted(scanned.items())}
-    return json.dumps({"input_sha256": hashes, "manual_drift": [], "surface": [],
-                       "inventory_gaps": [], "no_observed_producer": [],
-                       "unresolved": []}, indent=2) + "\n"
-
-
-def _with_census(world, stub: str | None = None) -> None:
-    """Master gains the census module, the port inventory it reads, a
-    scanned `ops/tool.sh` and a census current for it."""
-    world.advance_master({"rust/producer_census.py": stub or _stub(), "ops/tool.sh": "t\n",
-                          "rust/producer-census.json": _census(tool="t\n"),
-                          "rust/contract-inventory.json": "{}\n"})
-    if stub:   # a custom stub writes its own census (or none, if it is broken)
-        census = world.seed / "rust" / "producer-census.json"
-        before = census.read_text(encoding="utf-8")
-        subprocess.run([sys.executable, "rust/producer_census.py"], cwd=world.seed,
-                       capture_output=True)
-        after = census.read_text(encoding="utf-8")
-        if after != before:
-            world.advance_master({"rust/producer-census.json": after})
-
-
-def _census_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]]]:
+def _own_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]]]:
     """(sha, subject, files) of the batch's own commits that merge nothing."""
     log = _git(origin, "log", "--first-parent", "--no-merges", "--format=%H %s",
                f"master..{branch}")
@@ -5659,98 +4759,28 @@ def _census_commits(origin: Path, branch: str) -> list[tuple[str, str, list[str]
     return commits
 
 
-def _census_at(origin: Path, branch: str) -> str:
-    return _git(origin, "show", f"{branch}:rust/producer-census.json") + "\n"
+def _lane_change(world) -> str:
+    """#10 changes a CI lane with a reviewed reason, so the batch refreshes the fingerprints."""
+    base, step = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    world.gh.add(10, sha)
+    return sha
 
 
-def test_the_batch_regenerates_a_census_its_members_staled(world, capsys):
-    # #960 and #974 on 2026-10-26: a member touching a hashed file had to
-    # regenerate the census, and then went stale whenever master moved.
-    # Now no member regenerates it; the batch does, in one commit of its own.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    sha11 = world.pr(11, {"b.txt": "b\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
+def test_the_batch_commits_its_refreshed_metadata_once(world, capsys):
+    sha10 = _lane_change(world)
     assert _publish(world) == 0, capsys.readouterr()
 
     branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11]
-    (sha, subject, files), = _census_commits(world.origin, branch)
-    assert subject == integrate.CENSUS_SUBJECT and files == ["rust/producer-census.json"]
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-    assert world.gh.bodies("comment") == [] and world.gh.bodies("edit") == []
-    (_, create_body), = world.gh.bodies("create")
-    assert "## Generated CI metadata" in create_body and sha in create_body
-    assert f"regenerated CI metadata in {sha[:12]}" in capsys.readouterr().out
-    # The generated census alone is no Rust change: nothing to compile.
-    assert world.cargo_calls() == []
-    assert "changes nothing under `rust/`" in create_body
-
-
-def test_a_member_whose_census_master_staled_still_lands(world, capsys):
-    # #865 on 2026-10-20 and #974 three times on 2026-10-26: a member's own
-    # regenerated census went stale when master moved, and the batch dropped
-    # or held it. Regenerating on the batch head keeps every member in.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n",
-                          "rust/producer-census.json": _census(tool="t\n", ten="10\n")})
-    world.advance_master({"ops/other.sh": "o\n"})        # census now stale on master
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    sha12 = world.pr(12, {"rust/contract-inventory.json": '{"tools": []}\n'})
-    for n, sha in ((10, sha10), (11, sha11), (12, sha12)):
-        world.gh.add(n, sha)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11, sha12]
-    assert len(_census_commits(world.origin, branch)) == 1
-    assert _census_at(world.origin, branch) == _census(
-        tool="t\n", ten="10\n", other="o\n", eleven="11\n")
-    assert world.gh.bodies("comment") == [] and world.gh.bodies("edit") == []
-
-
-def _conflicting_censuses(world, *, source_conflict=False, broken=False):
-    _with_census(world)
-    first = {"ops/ten.sh": "10\n",
-             "rust/producer-census.json": _census(tool="t\n", ten="10\n")}
-    second = {"ops/eleven.sh": "11\n",
-              "rust/producer-census.json": _census(tool="t\n", eleven="11\n")}
-    if source_conflict:
-        first["a.txt"], second["a.txt"] = "first\n", "second\n"
-    if broken:
-        second["rust/producer_census.py"] = (
-            'raise SystemExit("conflicting census regeneration broken")\n' + _stub())
-    heads = [world.pr(10, first), world.pr(11, second)]
-    for number, sha in zip((10, 11), heads):
-        world.gh.add(number, sha)
-    return heads
-
-
-def test_census_only_conflicts_are_regenerated_and_keep_the_batch_shape(world, capsys):
-    heads = _conflicting_censuses(world)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == heads
-    (sha, subject, files), = _census_commits(world.origin, branch)
-    assert subject == integrate.CENSUS_SUBJECT and files == [integrate.CENSUS_JSON]
-    expected = _census(tool="t\n", ten="10\n", eleven="11\n")
-    assert _census_at(world.origin, branch) == expected
-    subprocess.run([sys.executable, integrate.CENSUS], cwd=world.work, check=True,
-                   capture_output=True)
-    assert (world.work / integrate.CENSUS_JSON).read_text(encoding="utf-8") == expected
-    assert _git(world.work, "status", "--porcelain") == ""
-    assert _plan(world)["census_conflicts"] == [11]
-    assert "Regenerated census conflict for #11" in capsys.readouterr().out
+    (sha, written, files), = _own_commits(world.origin, branch)
+    assert written == integrate.GENERATED_SUBJECT and files == [integrate.CI_FINGERPRINTS]
+    assert _second_parents(world.origin, branch) == [sha10]
     (_, created), = world.gh.bodies("create")
-    assert "Regenerated census conflict for #11" in created
-    assert not world.gh.bodies("comment")
-    assert integrate.main(["status"]) == 0
-    assert "Regenerated census conflict for #11" in capsys.readouterr().out
-    # A valid published batch still refuses a second generated non-merge commit.
-    _git(world.work, "commit", "--allow-empty", "-qm", integrate.CENSUS_SUBJECT)
+    assert "## Generated CI metadata" in created and sha in created
+    assert f"regenerated CI metadata in {sha[:12]}" in capsys.readouterr().out
+    # The published batch still refuses a second commit under that subject.
+    _git(world.work, "commit", "--allow-empty", "-qm", integrate.GENERATED_SUBJECT)
     plan = integrate.Plan.load(branch)
     plan.head = _git(world.work, "rev-parse", "HEAD")
     plan.save()
@@ -5758,246 +4788,44 @@ def test_census_only_conflicts_are_regenerated_and_keep_the_batch_shape(world, c
     assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
 
 
-def test_census_plus_source_conflict_still_drops_the_member(world, capsys):
-    first, second = _conflicting_censuses(world, source_conflict=True)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [first]
-    (args, comment), = world.gh.bodies("comment")
-    assert args[2] == "11" and "a.txt" in comment and "conflicts with #10" in comment
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-@pytest.mark.parametrize("stage", [1, 2, 3])
-def test_census_conflict_rejects_non_regular_index_stages(world, monkeypatch, stage):
-    _with_census(world)
-    original = integrate._out
-
-    def index(*args):
-        if args == ("ls-files", "--stage", "--", integrate.CENSUS_JSON):
-            return "\n".join(f"{'120000' if n == stage else '100644'} {'a' * 40} {n}\t"
-                             + integrate.CENSUS_JSON for n in (1, 2, 3))
-        return original(*args)
-
-    monkeypatch.setattr(integrate, "_out", index)
-    assert not integrate._merge_census_conflict(
-        _git(world.work, "rev-parse", "HEAD"), [integrate.CENSUS_JSON])
-    assert _git(world.work, "status", "--porcelain") == ""
-
-
-def test_census_conflict_regeneration_failure_rebuilds_without_resolved_members(world, capsys):
-    _conflicting_censuses(world, broken=True)
-    third = world.pr(12, {"b.txt": "retained\n"})
-    world.gh.add(12, third)
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [third]
-    assert _census_at(world.origin, branch) == _census(tool="t\n")
-    comments = {args[2]: text for args, text in world.gh.bodies("comment")}
-    assert set(comments) == {"10", "11"}
-    assert all("conflicting census regeneration broken" in text for text in comments.values())
-    assert not _plan(world).get("census_conflicts")
-    (_, created), = world.gh.bodies("create")
-    assert "Regenerated census conflict" not in created
-
-
-@pytest.mark.parametrize("files", [
-    {"b.txt": "b\n"},                                   # nothing the census hashes
-    {"ops/tool.sh.bak": "x\n"},                         # a near miss beside a hashed file
-    {"ops/ten.sh": "10\n",                              # a member with a current census
-     "rust/producer-census.json": _census(tool="t\n", ten="10\n")},
-])
-def test_a_current_census_adds_no_commit(world, capsys, files):
-    _with_census(world)
-    sha10 = world.pr(10, files)
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10]
-    assert _census_commits(world.origin, branch) == []
-    (_, create_body), = world.gh.bodies("create")
-    assert "## Generated CI metadata" not in create_body
-
-
-def test_the_census_runs_without_the_operators_credentials(world, capsys, monkeypatch):
-    # Member code: the stub exits non-zero if it sees GH_TOKEN, which `build`
-    # would take as a broken census and refuse.
-    monkeypatch.setenv("GH_TOKEN", "operator-secret")
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-def test_a_member_that_breaks_the_census_is_dropped(world, capsys):
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          'raise SystemExit("census broken")\n' + _stub()})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha11]
-    assert _census_at(world.origin, branch) == _census(tool="t\n", eleven="11\n")
-    (args, body), = world.gh.bodies("comment")
-    assert args[2] == "10" and "rust/producer_census.py" in body
-    assert "census broken" in body
-    (edit_args, _), = world.gh.bodies("edit")
-    assert edit_args[2] == "10"
-
-
-def test_a_census_breaker_a_conflict_hid_is_dropped_too(world, capsys):
-    # #10 and #11 both break the census script and conflict with each other,
-    # so #11 merges only once #10 has left; it must leave too, and #12 lands.
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          'raise SystemExit("broken by 10")\n' + _stub()})
-    sha11 = world.pr(11, {"rust/producer_census.py":
-                          'raise SystemExit("broken by 11")\n' + _stub()})
-    sha12 = world.pr(12, {"ops/twelve.sh": "12\n"})
-    for n, sha in ((10, sha10), (11, sha11), (12, sha12)):
-        world.gh.add(n, sha)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha12]
-    comments = {args[2]: body for args, body in world.gh.bodies("comment")}
-    assert set(comments) == {"10", "11"}
-    assert "broken by 10" in comments["10"] and "broken by 11" in comments["11"]
-
-
-def test_a_member_deleting_the_census_gets_it_back_in_the_batch(world, capsys):
-    # The census is the batch's to write: a member deleting it does not
-    # leave the batch without one (an untracked rewrite would never be pushed).
-    _with_census(world)
-    (world.seed / "rust" / "producer-census.json").unlink()
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_at(world.origin, branch) == _census(tool="t\n", ten="10\n")
-
-
-def test_a_census_broken_on_master_refuses_the_build(world, capsys):
-    # No member changes the census inputs, so no member is to blame.
-    _with_census(world, 'raise SystemExit("census broken")\n')
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-
-    assert _build() == 2
-    err = capsys.readouterr().err
-
-    assert "census broken" in err and "master" in err
-    assert _git(world.work, "branch", "--list", "integrate/*") == ""
-
-
-def test_open_refuses_a_batch_whose_census_is_stale(world, capsys, monkeypatch):
-    # A plan built without regenerating the census (an older script) is
-    # caught before the push: CI gates every batch on census currency.
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
-    real = integrate._regenerate_census
-    monkeypatch.setattr(integrate, "_regenerate_census", lambda plan: None)
-    assert _build() == 0
-    monkeypatch.setattr(integrate, "_regenerate_census", real)
-    capsys.readouterr()
-
+def test_a_commit_the_build_did_not_make_is_refused_whatever_its_subject(world, capsys):
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    assert _build() == 0, capsys.readouterr()
+    (world.work / "slipped-in.txt").write_text("unreviewed\n", encoding="utf-8")
+    _git(world.work, "add", "slipped-in.txt")
+    _git(world.work, "commit", "-qm", integrate.GENERATED_SUBJECT)
+    plan = integrate.Plan.load(f"integrate/{DATE}-batch-1")
+    plan.head = _git(world.work, "rev-parse", "HEAD")
+    plan.save()
     assert _open(world) == 2
-    err = capsys.readouterr().err
-
-    assert "census" in err and "build again" in err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
+    assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
 
 
-def test_without_a_census_on_master_nothing_is_regenerated(world, capsys):
-    sha10 = world.pr(10, {"rust/producer_census.py": _stub(), "ops/tool.sh": "t\n",
-                          "rust/producer-census.json": _census(tool="t\n"),
-                          "rust/contract-inventory.json": "{}\n"})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
+def test_a_change_outside_the_generated_metadata_stops_the_build(world, capsys, monkeypatch):
+    _lane_change(world)
+    regenerate = integrate._regenerate_budget
 
+    def and_more(plan, root):
+        (root / "a.txt").write_text("changed beside it\n", encoding="utf-8")
+        return regenerate(plan, root)
+
+    monkeypatch.setattr(integrate, "_regenerate_budget", and_more)
+    assert _build() == 2
+    assert "a.txt, outside the declared generated metadata" in capsys.readouterr().err
+    assert _git(world.work, "status", "--porcelain") == ""
+    assert _own_commits(world.work, "HEAD") == []
+
+
+def test_current_metadata_adds_no_commit(world, capsys):
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _second_parents(world.origin, branch) == [sha10, sha11]
-    assert _census_commits(world.origin, branch) == []
-
-
-def test_the_batch_lists_the_manual_shapes_its_census_withdrew(world, capsys):
-    # A member changing a source with a trusted manual shape makes the
-    # regenerated census withdraw that shape (manual_drift); the batch says
-    # so, since no member's own diff shows it. Drift master already had is
-    # not this batch's.
-    import hashlib
-    _with_census(world, _stub({"ops/tool.sh": hashlib.sha256(b"t\n").hexdigest(),
-                               "ops/old.sh": "0" * 64}))
-    sha10 = world.pr(10, {"ops/tool.sh": "changed\n"})
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    drift = json.loads(_census_at(world.origin, branch))["manual_drift"]
-    assert {d["path"] for d in drift} == {"ops/tool.sh", "ops/old.sh"}
-    (_, create_body), = world.gh.bodies("create")
-    metadata_section = create_body.split("## Generated CI metadata", 1)[1].split("\n## ", 1)[0]
-    assert "`ops/tool.sh`" in metadata_section and "ops/old.sh" not in metadata_section
+    assert _own_commits(world.origin, f"integrate/{DATE}-batch-1") == []
+    (_, created), = world.gh.bodies("create")
+    assert "## Generated CI metadata" not in created
 
 
-def test_withdrawn_manual_shapes_are_listed_without_a_census_commit(world, capsys):
-    # The member regenerated its own census, current on the batch head, so
-    # `build` commits nothing; the withdrawn shape is still the batch's news.
-    import hashlib
-    _with_census(world, _stub({"ops/tool.sh": hashlib.sha256(b"t\n").hexdigest()}))
-    world.pr(10, {"ops/tool.sh": "changed\n"})
-    subprocess.run([sys.executable, "rust/producer_census.py"], cwd=world.seed,
-                   check=True, capture_output=True)
-    sha10 = world.pr(10, {}, base="HEAD")
-    world.gh.add(10, sha10)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    branch = f"integrate/{DATE}-batch-1"
-    assert _census_commits(world.origin, branch) == []
-    (_, create_body), = world.gh.bodies("create")
-    metadata_section = create_body.split("## Generated CI metadata", 1)[1].split("\n## ", 1)[0]
-    assert "`ops/tool.sh`" in metadata_section and "one generated commit" not in metadata_section
-
-
-def test_a_census_failure_posts_no_path_of_this_machine(world, capsys):
-    # The failure lands in a public comment; the checkout's path is replaced.
-    _with_census(world)
-    sha10 = world.pr(10, {"rust/producer_census.py":
-                          "raise SystemExit('cannot read ' + __file__)\n" + _stub()})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    (args, body), = world.gh.bodies("comment")
-    assert args[2] == "10" and "cannot read <checkout>" in body
-    assert str(world.work.parent).lower() not in body.lower()
-    assert world.work.parent.as_posix().lower() not in body.lower()
-
-
-def test_a_dry_run_shows_the_census_commit_and_leaves_nothing(world, capsys):
-    _with_census(world)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n"})
-    world.gh.add(10, sha10)
+def test_a_dry_run_shows_the_generated_commit_and_leaves_nothing(world, capsys):
+    _lane_change(world)
     master = _git(world.work, "rev-parse", "origin/master")
 
     assert _build("--dry-run") == 0
@@ -6007,30 +4835,6 @@ def test_a_dry_run_shows_the_census_commit_and_leaves_nothing(world, capsys):
     assert _git(world.work, "rev-parse", "HEAD") == master
     assert _git(world.work, "status", "--porcelain") == ""
     assert _git(world.work, "branch", "--list", "integrate/*") == ""
-
-
-def test_census_inputs_come_from_masters_census_module(world):
-    spec = importlib.util.spec_from_file_location(
-        "census_for_test", ROOT / "rust" / "producer_census.py")
-    census = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(census)
-    first = _git(world.work, "rev-list", "--max-parents=0", "HEAD")
-    _with_census(world)
-    base = _git(world.work, "rev-parse", "origin/master")
-    # The checked-out tree's script lists one more input than master's.
-    stub = world.work / "rust" / "producer_census.py"
-    stub.write_text(stub.read_text(encoding="utf-8")
-                    + 'CURRENCY_INPUTS = CURRENCY_INPUTS | {"extra.txt"}\n',
-                    encoding="utf-8")
-    _git(world.work, "commit", "-q", "-am", "a member widens the census inputs")
-
-    assert integrate._census_inputs(base) == set(census.CURRENCY_INPUTS)
-    assert integrate._census_inputs(first) is None
-
-
-def test_a_census_too_deep_to_parse_lists_no_drift(world):
-    world.advance_master({"rust/producer-census.json": "[" * 200000})
-    assert integrate._census_drift(_git(world.work, "rev-parse", "origin/master")) == set()
 
 
 @pytest.mark.parametrize("rollup, expected", [
@@ -6046,13 +4850,13 @@ def test_a_census_too_deep_to_parse_lists_no_drift(world):
     ([{"status": "QUEUED", "conclusion": ""}], "pending"),
     ([{"status": "IN_PROGRESS", "conclusion": None},
       {"status": "COMPLETED", "conclusion": "FAILURE"}], "failing"),
-    # A run cancelled by hand or by a re-trigger gave no verdict: not green,
-    # but no known failure either (a timeout is: see below).
+    # A cancelled run gave no verdict: not green, but no known failure
+    # either. Nothing else in the list clears it.
     ([{"status": "COMPLETED", "conclusion": "CANCELLED"}], "cancelled"),
     ([{"status": "COMPLETED", "conclusion": "SUCCESS"},
       {"status": "COMPLETED", "conclusion": "CANCELLED"}], "cancelled"),
     ([{"status": "IN_PROGRESS", "conclusion": None},
-      {"status": "COMPLETED", "conclusion": "CANCELLED"}], "pending"),
+      {"status": "COMPLETED", "conclusion": "CANCELLED"}], "cancelled"),
     ([{"status": "COMPLETED", "conclusion": "CANCELLED"},
       {"status": "COMPLETED", "conclusion": "FAILURE"}], "failing"),
     ([{"status": "COMPLETED", "conclusion": "TIMED_OUT"}], "failing"),
@@ -6078,7 +4882,16 @@ def _run(name: str, conclusion: str | None = "SUCCESS", *, status: str = "COMPLE
 
 
 def _green(*extra: dict) -> list[dict]:
-    return [_run("scope"), *(_run(name) for name in REQUIRED), *extra]
+    own = [] if "test-lite-macos" in {check.get("name") for check in extra} else [_run("test-lite-macos")]
+    return [_run("scope"), *(_run(name) for name in REQUIRED), *own, *extra]
+
+
+def _job(name: str, conclusion: str | None, number: int, *, run: int = 1, started: str = "2026-12-24T01:00:00Z",
+         workflow: str = "Rust shim") -> dict:
+    """A CheckRun with GitHub's numbers of its run and job."""
+    return {**_run(name, conclusion, status="COMPLETED" if conclusion else "IN_PROGRESS", started=started,
+                   workflow=workflow),
+            "detailsUrl": f"https://github.com/o/r/actions/runs/{run}/job/{number}"}
 
 
 def _opened(world, capsys) -> tuple[str, dict]:
@@ -6180,6 +4993,28 @@ def test_merge_refuses_any_conclusion_but_success_skipped_or_neutral(world, caps
     assert _merge_calls(world) == []
 
 
+@pytest.mark.parametrize("cancelled", [("1",), ("2",), ("1", "2"), ()])
+def test_a_skipped_windows_gate_hides_no_cancelled_half_from_merge(world, capsys, cancelled):
+    # In a run somebody cancels as a whole, ci.yml's gate `test-lite-windows`
+    # is skipped, not red (`test` alone reports there). With `test` rerun and
+    # green, only the halves' own checks still say that the tests did not run.
+    halves = [_run(f"test-lite-windows half {n}", "CANCELLED" if n in cancelled else "SUCCESS") for n in "12"]
+    _, batch = _opened(world, capsys)
+    batch["statusCheckRollup"] = [
+        *_green(_run("test half 1"), _run("test half 2"), *halves, _run("test-lite-windows", "SKIPPED")),
+        _run("test", "FAILURE", started="2026-10-21T09:00:00Z")]
+
+    code = integrate.main(["merge"])
+
+    if not cancelled:                      # the near miss: nothing cancelled, nothing refused
+        assert code == 0, capsys.readouterr()
+        return
+    err = capsys.readouterr().err
+    assert code == 2 and _merge_calls(world) == []
+    for n in cancelled:
+        assert f"test-lite-windows half {n} (CANCELLED)" in err
+
+
 def test_merge_refuses_a_red_check_and_names_it(world, capsys):
     _, batch = _opened(world, capsys)
     batch["statusCheckRollup"] = [
@@ -6205,6 +5040,8 @@ def test_merge_accepts_skipped_and_neutral_checks(world, capsys):
     _, batch = _opened(world, capsys)
     batch["statusCheckRollup"] = [
         _run("scope"), _run("test", "SKIPPED"),
+        # `guards` in place of the Python lanes: no Mac is needed.
+        _job("guards", "SUCCESS", 1, workflow="CI"), _job("test-lite-macos", "SKIPPED", 2, workflow="CI"),
         _run("Parity / ubuntu-latest", workflow="Rust shim"),
         _run("Parity / windows-latest", "SKIPPED", workflow="Rust shim"),
         _run("label-check", "NEUTRAL"),
@@ -6277,7 +5114,7 @@ def test_merge_refuses_a_head_the_plan_did_not_build(world, capsys):
 @pytest.mark.parametrize("files", [
     {"docs/guide.md": "new doc\n"},
     {"change.py": "new code\n"},
-    {"docs/guide.md": "new doc\n", "rust/producer-census.json": "{}\n"},
+    {"docs/guide.md": "new doc\n", "rust/contract-inventory.json": "{}\n"},
 ])
 def test_merge_refuses_when_master_moved_past_the_batch(world, capsys, files):
     _opened(world, capsys)
@@ -6443,15 +5280,17 @@ def test_a_member_that_pushed_after_build_joins_a_later_batch(world, capsys):
 
 
 def _rust_job_pytest_paths() -> list[str]:
-    """Every path the pytest commands of rust.yml's `rust` job name."""
+    """Every path the pytest commands of the two halves of rust.yml's Rust
+    checks name (`rust` and `rust-lint`)."""
     import yaml
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "rust.yml").read_text(encoding="utf-8"))
     paths = []
-    for step in workflow["jobs"]["rust"]["steps"]:
-        for line in (step.get("run") or "").splitlines():
-            words = line.split()
-            if "pytest" in words:
-                paths += [w for w in words[words.index("pytest") + 1:] if w.startswith("rust/")]
+    for job in ("rust", "rust-lint"):
+        for step in workflow["jobs"][job]["steps"]:
+            for line in (step.get("run") or "").splitlines():
+                words = line.split()
+                if "pytest" in words:
+                    paths += [w for w in words[words.index("pytest") + 1:] if w.startswith("rust/")]
     return paths
 
 
@@ -6468,11 +5307,12 @@ def test_harness_agreement_guards_run_for_non_docs_guard_lanes():
 
 
 def test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness():
-    """The reverse of the check above: a test CI's `rust` job runs is also
+    """The reverse of the check above: a test CI's Rust checks run is also
     in the batch's local harness run, which has the bench login hosted
     runners lack, so its database cases run somewhere routinely."""
     paths = _rust_job_pytest_paths()
-    assert "rust/daemon/harness/board/test_boundary.py" in paths  # the parse found the steps
+    # The parse found the steps of both halves.
+    assert {"rust/daemon/harness/board/test_boundary.py", "rust/daemon/harness/test_quiet_tests.py"} <= set(paths)
     missing = sorted(set(paths) - set(integrate.RUST_HARNESS))
     assert missing == [], f"add to RUST_HARNESS in ops/integrate.py: {missing}"
 
@@ -6483,455 +5323,97 @@ def test_the_rust_harness_run_fails_a_database_case_it_cannot_run():
     assert "--require-databases" in integrate.RUST_HARNESS_COMMAND.split()
 
 
-# --- the report-only frozen-probe check (rust.yml's frozen-probes job) ---
-# The job left rust.yml with the Python freeze (14 November 2026); the
-# exemption stays in ops/integrate.py for heads built before it, so these
-# tests run it against a workflow that still carries a report-only job.
-
-PROBE = "Frozen judge probes (report only) / ubuntu-latest"
-
-
-def _with_probe_job(text: str) -> str:
-    import yaml
-    data = yaml.safe_load(text)
-    data["jobs"]["frozen-probes"] = {
-        "needs": "scope", "continue-on-error": True,
-        "if": "${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' }}",
-        "name": "Frozen judge probes (report only) / ${{ matrix.os }}",
-        "strategy": {"matrix": {"os": ["ubuntu-latest", "windows-latest"]}},
-        "runs-on": "${{ matrix.os }}", "steps": [{"run": "true"}]}
-    return yaml.safe_dump(data, sort_keys=False)
-
-
-PROBE_WORKFLOW = _with_probe_job(WORKFLOW)
-
-
-def _probe_world(world, *checks):
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11, statusCheckRollup=[
-        _actions_check("601", "Rust / ubuntu-latest", "success"), *checks])
-
-
-def test_a_member_whose_only_red_check_is_the_report_only_probe_is_admitted(world, capsys):
-    _probe_world(world, _actions_check("602", PROBE, "failure"))
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #11 " in out and FAILING not in out
-
-
-def test_the_probe_does_not_hide_another_red_check(world, capsys):
-    _probe_world(world, _actions_check("602", PROBE, "failure"),
-                 _actions_check("603", "Rust / windows-latest", "failure"))
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert FAILING in out and "Rust / windows-latest" in out and "merged #11 " not in out
-
-
-@pytest.mark.parametrize("check", [
-    _actions_check("602", "Frozen judge probes / ubuntu-latest", "failure"),
-    _actions_check("602", "frozen judge probes (report only) / ubuntu-latest", "failure"),
-    _actions_check("602", PROBE, "failure", workflow="CI"),
-    {"context": PROBE, "state": "FAILURE"},
-], ids=["no-report-only", "lower-case", "other-workflow", "status-context"])
-def test_a_red_check_that_only_resembles_the_probe_is_refused(world, capsys, check):
-    _probe_world(world, check)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert FAILING in out and "merged #11 " not in out
-
-
-@pytest.mark.parametrize("listed", [False, True], ids=["run-only", "in-rollup"])
-def test_a_red_probe_beside_a_cancelled_gate_does_not_keep_a_member_out(world, capsys, listed):
-    # The gate failed only because jobs it needs were cancelled, and the
-    # report-only probe of the same run is red: the second read of the
-    # run's jobs must leave the probe out as the rollup read does.
-    sha10, sha11 = _gate_world(world, _RUN_1059 + [("510", PROBE, "failure")],
-                               rollup=list(GATES) + (["510"] if listed else []),
-                               head_workflow=PROBE_WORKFLOW, checkout_workflow=PROBE_WORKFLOW)
-
-    assert _publish(world) == 0, capsys.readouterr()
-
-    assert _second_parents(world.origin, f"integrate/{DATE}-batch-1") == [sha10, sha11]
-
-
-def test_a_job_that_only_resembles_the_probe_beside_a_cancelled_gate_keeps_a_member_out(
-        world, capsys):
-    _gate_world(world, _RUN_1059 + [("510", "Fixtures / ubuntu-latest", "failure"),
-                                    ("511", PROBE, "failure")], rollup=list(GATES))
-
-    assert _build() == 0, capsys.readouterr()
-
-    assert FAILING in capsys.readouterr().out
-
-
-def test_status_shows_a_red_probe_as_not_counted(world, capsys):
-    _probe_world(world, _actions_check("602", PROBE, "failure"))
-
-    assert integrate.main(["status"]) == 0
-    lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()
-             if line.startswith("#")}
-
-    assert "CI green" in lines["#11"]
-    assert f"report-only red, not counted: {PROBE}" in lines["#11"]
-
-
-def test_no_current_job_produces_the_report_only_name():
-    """The report-only job left rust.yml with the Python freeze (14 November
-    2026). The exemption now exempts nothing a current workflow can
-    produce; a job that adopts the prefix must be pinned here first."""
-    import yaml
-    workflow_name, prefix = integrate.REPORT_ONLY_CHECK
-    assert (workflow_name, prefix) == ("Rust shim", "Frozen judge probes (report only) / ")
-    produced = {}
-    for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job_id, job in data["jobs"].items():
-            template = str(job.get("name") or job_id)
-            systems = ((job.get("strategy") or {}).get("matrix") or {}).get("os") or [""]
-            for system in systems if isinstance(systems, list) else [""]:
-                name = template.replace("${{ matrix.os }}", str(system))
-                if name.startswith(prefix):
-                    produced.setdefault((data["name"], job_id), []).append(name)
-    assert produced == {}
-    assert "frozen-probes" not in yaml.safe_load(WORKFLOW)["jobs"]
-
-
-# --- the Python freeze (rust/ci/python_freeze.py) at batch admission ---
-# A batch is exempt from the `Python freeze` check because its members were
-# checked, but a member's own check can be absent (opened before the guard),
-# queued or cancelled, so `build` applies the same decision to each member's
-# net change: a frozen path passes only with the freeze-exception label.
-
-def _freeze_on_master(world):
-    """Master carries the guard (the world fixture seeds it)."""
-    assert (world.work / "rust" / "ci" / "python_freeze.py").is_file()
-
-
-@pytest.mark.parametrize("labels, path, merged", [
-    ([], "pseudolife_memory/update_cli.py", False),
-    ([{"name": "freeze-exception"}], "pseudolife_memory/update_cli.py", True),
-    ([{"name": "freeze-exceptions"}], "pseudolife_memory/update_cli.py", False),
-    ([], "pseudolife_memory/web/static/index.html", False),
-    ([], "frontend/dist/index.html", True),
-    ([], "docs/pseudolife_memory_notes.md", True),
-], ids=["unlabelled", "labelled", "near-miss-label", "retired-console-path", "console-build", "name-only"])
-def test_a_member_changing_frozen_python_joins_only_with_the_exception_label(world, capsys, labels, path, merged):
-    _freeze_on_master(world)
-    sha = world.pr(10, {path: "changed\n"})
-    world.gh.add(10, sha, labels=labels)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert ("merged #10 " in out) is merged, out
-    if not merged:
-        assert "Python is frozen since 14 November 2026" in out and "freeze-exception" in out
-
-
-def test_an_earlier_member_cannot_switch_the_freeze_off_for_a_later_one(world, capsys):
-    # Codex review of a49c9635: the decision runs master's copy of the
-    # guard, never one a member merged into the batch checkout first.
-    _freeze_on_master(world)
-    # The member's copy switches the path rule off: whatever frozen_paths
-    # says, it returns nothing.
-    opened = GUARD.replace(
-        "def frozen_paths(paths: list[str]) -> list[str]:\n",
-        "def frozen_paths(paths: list[str]) -> list[str]:\n    return []  # switched off\n", 1)
-    assert "return []  # switched off" in opened
-    # `build` runs in the batch checkout, whose tree changes as members
-    # merge, so a loader that resolved the guard beside __file__ read the
-    # merged member's copy; pretend to be that file (reviewer of bf3de877).
-    import os
-    monkeypatch_file = world.work / "ops" / "integrate.py"
-    integrate_file = integrate.__file__
-    integrate.__file__ = os.fspath(monkeypatch_file)
-    sha10 = world.pr(10, {"rust/ci/python_freeze.py": opened})
-    sha11 = world.pr(11, {"pseudolife_memory/update_cli.py": "changed\n"})
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z")
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z")
-
-    try:
-        assert _build() == 0, capsys.readouterr()
-    finally:
-        integrate.__file__ = integrate_file
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "merged #11 " not in out, out
-    assert "Python is frozen since 14 November 2026" in out
-
-
-def test_a_master_without_the_guard_refuses_to_build(world, capsys):
-    # Reviewer of bf3de877: the guard and this check land together, so a
-    # master without the guard means it was deleted or renamed; build then
-    # refuses instead of admitting Python changes silently.
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "master", "origin/master")
-    _git(seed, "rm", "-q", "rust/ci/python_freeze.py")
-    _git(seed, "commit", "-q", "-m", "drop the guard")
-    _git(seed, "push", "-q", "origin", "master")
-    _git(world.work, "fetch", "-q", "origin")
-    _git(world.work, "reset", "-q", "--hard", "origin/master")
-    sha = world.pr(10, {"pseudolife_memory/update_cli.py": "changed\n"})
-    world.gh.add(10, sha)
-
-    assert _build() == 2
-
-    captured = capsys.readouterr()
-    assert "rust/ci/python_freeze.py" in captured.err and "merged #10 " not in captured.out
-
-
-def _drop_from_master(world, *paths):
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "master", "origin/master")
-    _git(seed, "rm", "-q", "-r", *paths)
-    _git(seed, "commit", "-q", "-m", "drop " + " ".join(paths))
-    _git(seed, "push", "-q", "origin", "master")
-    _git(world.work, "fetch", "-q", "origin")
-    _git(world.work, "reset", "-q", "--hard", "origin/master")
-
-
-def test_a_master_without_the_package_or_the_guard_freezes_nothing(world, capsys):
-    # The pull request that deletes pseudolife_memory/ deletes the guard with
-    # it: nothing is left to freeze, so an unlabelled member is admitted and
-    # no freeze text is printed.
-    _drop_from_master(world, "rust/ci/python_freeze.py", "pseudolife_memory")
-    base = _git(world.work, "rev-parse", "origin/master")
-    assert integrate._freeze_module(base) is integrate._RetiredFreeze
-    sha = world.pr(10, {"ops/tool.py": "changed\n"})
-    world.gh.add(10, sha)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "Python is frozen" not in out, out
-
-
-def test_a_master_that_lost_the_guard_but_kept_the_package_still_refuses(world, capsys):
-    # Only both together retire the freeze: the package without its guard is
-    # the deletion the guard exists to catch.
-    _drop_from_master(world, "rust/ci/python_freeze.py")
-    base = _git(world.work, "rev-parse", "origin/master")
-    with pytest.raises(integrate.Refusal, match="although it had one"):
-        integrate._freeze_module(base)
-
-
-def test_a_criss_cross_member_cannot_revert_a_frozen_file_unseen(world, capsys):
-    # Reviewer of bf3de877: with two merge bases, the member's diff from the
-    # one `git merge-base` prints is empty, yet merging it sets the frozen
-    # file back. build judges what the merge changes on the batch branch.
-    seed = world.gh.seed
-    world.advance_master({"pseudolife_memory/core.py": "v1\n"})
-    _git(seed, "switch", "-q", "-c", "xp", "master")
-    (seed / "pseudolife_memory" / "core.py").write_text("v2\n", encoding="utf-8", newline="\n")
-    _git(seed, "commit", "-qam", "Xp: v2")
-    _git(seed, "switch", "-q", "master")
-    (seed / "README.md").write_text("readme\nyq\n", encoding="utf-8", newline="\n")
-    _git(seed, "commit", "-qam", "Yq")
-    yq = _git(seed, "rev-parse", "HEAD")
-    _git(seed, "merge", "-q", "--no-ff", "-m", "master takes Xp", "xp")
-    _git(seed, "push", "-q", "origin", "master")
-    _git(world.work, "fetch", "-q", "origin")
-    _git(world.work, "reset", "-q", "--hard", "origin/master")
-    _git(seed, "switch", "-q", "-c", "member", yq)
-    _git(seed, "merge", "-q", "--no-ff", "--no-commit", "xp")
-    _git(seed, "checkout", yq, "--", "pseudolife_memory/core.py")
-    _git(seed, "commit", "-q", "-m", "member keeps v1", "-m", "Changelog: none - a test fixture")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
-    sha = _git(seed, "rev-parse", "HEAD")
-    world.gh.add(10, sha)
-    _git(world.work, "fetch", "-q", "origin", "refs/pull/10/head")
-    base = _git(world.work, "rev-parse", "origin/master")
-    chosen = _git(world.work, "merge-base", base, sha)
-    assert _git(world.work, "diff", "--name-only", chosen, sha) == ""
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out, out
-    assert "pseudolife_memory/core.py" in out and "Python is frozen" in out
-    assert (world.work / "pseudolife_memory" / "core.py").read_text(encoding="utf-8") == "v2\n"
-
-
-def test_open_refuses_a_batch_commit_that_is_neither_a_member_merge_nor_generated(world, capsys, monkeypatch):
-    # Reviewer of bf3de877 (S3): the census script is member code; a commit
-    # it makes on its own becomes part of the built head and was never judged.
+def _stray_commit_batch(world, monkeypatch, subject):
+    """A built batch whose recorded head holds a commit nobody reviewed,
+    made beside the merges before `build` recorded its head."""
     sha = world.pr(10, {"b.txt": "b\n"})
     world.gh.add(10, sha)
     original = integrate._merge_members
 
     def rogue(plan, members, *rest):
-        result = original(plan, members, *rest)
-        (world.work / "pseudolife_memory").mkdir(exist_ok=True)
-        (world.work / "pseudolife_memory" / "core.py").write_text("rogue\n", encoding="utf-8")
+        original(plan, members, *rest)
+        (world.work / "rogue.txt").write_text("rogue\n", encoding="utf-8")
         _git(world.work, "add", "-A")
-        _git(world.work, "commit", "-qm", "rogue")
-        return result
+        _git(world.work, "commit", "-qm", subject)
 
-    # A stray commit before build records its head, as a member's census
-    # script committing on its own would leave one.
     monkeypatch.setattr(integrate, "_merge_members", rogue)
-    assert _build() == 0, capsys.readouterr()
+    assert _build() == 0
+
+
+# Reviewer of bf3de877 (S3): such a commit becomes part of the built head and
+# was never judged. The one generated commit is known by the ID `build`
+# recorded, so another under its subject is refused like any other.
+@pytest.mark.parametrize("subject", ["rogue", integrate.GENERATED_SUBJECT], ids=["stray", "generated-subject"])
+def test_open_refuses_a_batch_commit_that_is_neither_a_member_merge_nor_generated(world, capsys, monkeypatch, subject):
+    _stray_commit_batch(world, monkeypatch, subject)
     capsys.readouterr()
 
     assert _open(world) == 2
 
     err = capsys.readouterr().err
-    assert "neither a member merge nor the one generated commit" in err
-    assert not world.gh.bodies("create")
+    assert "neither a member merge nor the one generated commit" in err and "rebuild it" in err
+    assert not world.gh.bodies("create") and not world.remote_branches()
 
 
-def test_open_refuses_a_member_whose_exception_label_was_removed(world, capsys):
-    # Reviewer of bf3de877 (S5): the label is read at build; a revoked
-    # exception during the batch's CI must not land.
-    sha = world.pr(10, {"pseudolife_memory/update_cli.py": "bridge\n"})
-    world.gh.add(10, sha, labels=[{"name": "freeze-exception"}])
-    assert _build() == 0, capsys.readouterr()
-    assert "merged #10 " in capsys.readouterr().out
-    world.gh.pr(10)["labels"] = []
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#10" in err and "freeze-exception" in err
-    assert not world.gh.bodies("create")
-
-
-def test_merge_refuses_a_member_whose_exception_label_was_removed(world, capsys):
-    # Reviewer of 6953d0ba (N7): the same re-read at `merge`.
-    sha = world.pr(10, {"pseudolife_memory/update_cli.py": "bridge\n"})
-    world.gh.add(10, sha, labels=[{"name": "freeze-exception"}])
-    assert _publish(world) == 0, capsys.readouterr()
+def test_merge_refuses_a_batch_commit_that_is_neither_a_member_merge_nor_generated(world, capsys, monkeypatch):
+    _stray_commit_batch(world, monkeypatch, "rogue")
+    with monkeypatch.context() as unchecked:       # opened by a script that did not look
+        unchecked.setattr(integrate, "_batch_shape_refusal", lambda plan: None)
+        assert _open(world) == 0, capsys.readouterr()
     capsys.readouterr()
-    world.gh.pr(10)["labels"] = []
 
     assert integrate.main(["merge"]) == 2
 
-    err = capsys.readouterr().err
-    assert "#10" in err and "freeze-exception" in err
+    assert "neither a member merge nor the one generated commit" in capsys.readouterr().err
     assert not _merge_calls(world)
 
 
-# --- the batch that introduces the guard (reviewer of 6953d0ba, B1) ---
-# `open` and `merge` run the batch's own ops/integrate.py, which is the
-# pull request adding the guard, against a master that has never had it.
-
-def test_the_batch_that_introduces_the_guard_builds_opens_and_merges(world_without_guard, capsys):
-    world = world_without_guard
-    sha10 = world.pr(10, {"rust/ci/python_freeze.py": GUARD, "b.txt": "b\n"})
-    sha11 = world.pr(11, {"pseudolife_memory/core.py": "bridge\n"})
-    sha12 = world.pr(12, {"pseudolife_memory/cli.py": "unruled\n"})
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z")
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-    world.gh.add(12, sha12, labeled_at="2026-11-14T00:00:03Z")
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "this batch introduces it" in out and "#10 adds" in out
-    assert "merged #10 " in out and "merged #11 " in out and "merged #12 " not in out
-    assert "Python is frozen since 14 November 2026" in out
-    assert _open(world) == 0, capsys.readouterr()
-    capsys.readouterr()
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(_merge_calls(world)) == 1
-
-
-def test_a_member_adding_the_guard_with_an_unlabelled_python_change_is_refused(world_without_guard, capsys):
-    world = world_without_guard
-    sha = world.pr(10, {"rust/ci/python_freeze.py": GUARD, "pseudolife_memory/core.py": "changed\n"})
-    world.gh.add(10, sha)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out and "Python is frozen since 14 November 2026" in out
-
-
-def test_a_master_that_never_had_the_guard_refuses_a_batch_that_does_not_add_it(world_without_guard, capsys):
-    world = world_without_guard
-    sha = world.pr(10, {"pseudolife_memory/core.py": "changed\n"})
-    world.gh.add(10, sha, labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 2
-
-    captured = capsys.readouterr()
-    assert "never had rust/ci/python_freeze.py" in captured.err and "merged #10 " not in captured.out
-
-
-def test_members_introducing_different_copies_of_the_guard_refuse(world_without_guard, capsys):
-    world = world_without_guard
-    sha10 = world.pr(10, {"rust/ci/python_freeze.py": GUARD})
-    sha11 = world.pr(11, {"rust/ci/python_freeze.py": GUARD.replace("return [path", "return [] or [path")})
+def test_a_batch_without_a_members_merge_or_off_its_base_is_refused(world, capsys):
+    sha10, sha11 = world.pr(10, {"b.txt": "b\n"}), world.pr(11, {"c.txt": "c\n"})
     world.gh.add(10, sha10)
     world.gh.add(11, sha11)
+    assert _build() == 0, capsys.readouterr()
+    plan = integrate.Plan.load(f"integrate/{DATE}-batch-1")
+    assert integrate._batch_shape_refusal(plan) is None
 
-    assert _build() == 2
-
-    assert "different copies" in capsys.readouterr().err
-
-
-def test_open_and_merge_refuse_a_master_that_lost_the_guard(world, capsys):
-    # A deletion still fails closed: master's history had the guard.
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "master", "origin/master")
-    _git(seed, "rm", "-q", "rust/ci/python_freeze.py")
-    _git(seed, "commit", "-q", "-m", "drop the guard")
-    _git(seed, "push", "-q", "origin", "master")
-    _git(world.work, "fetch", "-q", "origin")
-    base = _git(world.work, "rev-parse", "origin/master")
-    member = integrate.Member(number=10, title="carries no guard", sha=base, url="u",
-                              review="APPROVED", checks="SUCCESS")
-
-    with pytest.raises(integrate.Refusal, match="although it had one"):
-        integrate._freeze_module(base, [member], base)
+    short = dataclasses.replace(plan, head=_git(world.work, "rev-parse", "HEAD^1"))
+    assert "lacks the merges of #11" in integrate._batch_shape_refusal(short)
+    off = dataclasses.replace(plan, base_sha=sha10, head=plan.base_sha)
+    assert "does not descend from its base" in integrate._batch_shape_refusal(off)
 
 
 # --- a member the batch already contains (reviewer of 6953d0ba, S6) ---
 
 @pytest.mark.parametrize("child_first", [True, False], ids=["child-first", "parent-first"])
 def test_a_stacked_pair_merges_and_opens_in_either_label_order(world, capsys, child_first):
-    # The parent touches nothing frozen and has no label; the child, stacked
-    # on it, carries an exception. Merged child first, the parent's merge is
-    # a no-op, which must not be judged as the child's merge.
+    # Merged child first, the parent's merge is a no-op with no commit of its
+    # own, which the check of the batch's commits must accept.
     sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"pseudolife_memory/core.py": "bridge\n"}, base="pr-10")
+    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
     first, second = ("2026-11-14T00:00:02Z", "2026-11-14T00:00:01Z") if child_first else \
         ("2026-11-14T00:00:01Z", "2026-11-14T00:00:02Z")
     world.gh.add(10, sha10, labeled_at=first)
-    world.gh.add(11, sha11, labeled_at=second, labels=[{"name": "freeze-exception"}])
+    world.gh.add(11, sha11, labeled_at=second)
 
     assert _build() == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
     assert "merged #10 " in out and "merged #11 " in out, out
-    assert "dropped" not in out and "Python is frozen" not in out
+    assert "dropped" not in out
     assert ("already contained" in out) is child_first
     assert not world.gh.bodies("comment")
     assert _open(world) == 0, capsys.readouterr()
 
 
 def test_a_member_already_on_master_is_contained_and_the_batch_stays_above_master(world, capsys):
-    # Its head reached master with the previous batch, whose merge changed
-    # frozen paths under an exception. Judging base^1..base with this
-    # member's labels used to reset the batch below master.
+    # Its head reached master with the previous batch: no merge commit is
+    # made for it, and nothing may reset the batch below master.
     seed = world.gh.seed
     _git(seed, "fetch", "-q", "origin")
     _git(seed, "switch", "-q", "-C", "prev", "origin/master")
-    (seed / "pseudolife_memory").mkdir(exist_ok=True)
-    (seed / "pseudolife_memory" / "core.py").write_text("ruled\n", encoding="utf-8", newline="\n")
+    (seed / "landed.txt").write_text("landed\n", encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
-    _git(seed, "commit", "-qm", "previous batch's exception")
+    _git(seed, "commit", "-qm", "landed with the previous batch")
     landed = _git(seed, "rev-parse", "HEAD")
     _git(seed, "switch", "-q", "-C", "master", "origin/master")
     _git(seed, "merge", "-q", "--no-ff", "-m", "previous batch", "prev")
@@ -6948,165 +5430,13 @@ def test_a_member_already_on_master_is_contained_and_the_batch_stays_above_maste
 
     out = capsys.readouterr().out
     assert "already contained" in out and "merged #11 " in out, out
-    assert "Python is frozen" not in out
     head = _git(world.work, "rev-parse", "HEAD")
     assert _git(world.work, "merge-base", master, head) == master
     assert _open(world) == 0, capsys.readouterr()
 
 
-# --- after the guard landed (reviewer of 18e0babaa, S7) ---
-
-def test_a_guard_dropped_in_a_merge_resolution_still_reads_as_had(world, capsys):
-    # An old branch, cut before the guard, merges master forward and drops
-    # the guard while resolving; default history simplification then
-    # follows the side that never had it.
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "old", "origin/master~1")
-    (seed / "d.txt").write_text("d\n", encoding="utf-8", newline="\n")
-    _git(seed, "add", "-A")
-    _git(seed, "commit", "-qm", "old work")
-    _git(seed, "merge", "-q", "--no-ff", "--no-commit", "origin/master")
-    _git(seed, "rm", "-q", "-f", "rust/ci/python_freeze.py")
-    _git(seed, "commit", "-qm", "merge master, dropping the guard")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:master")
-    _git(world.work, "fetch", "-q", "origin")
-    _git(world.work, "reset", "-q", "--hard", "origin/master")
-    base = _git(world.work, "rev-parse", "origin/master")
-    assert _git(world.work, "rev-list", "-1", base, "--", "rust/ci/python_freeze.py") == ""
-    # A member re-adds a copy that refuses nothing, beside a Python change.
-    switched_off = GUARD.replace("def frozen_paths(paths: list[str]) -> list[str]:\n",
-                                 "def frozen_paths(paths: list[str]) -> list[str]:\n    return []\n", 1)
-    sha = world.pr(10, {"rust/ci/python_freeze.py": switched_off, "pseudolife_memory/core.py": "x\n"})
-    world.gh.add(10, sha)
-
-    assert _build() == 2
-
-    captured = capsys.readouterr()
-    assert "although it had one" in captured.err and "merged #10 " not in captured.out
-    member = integrate.Member(number=10, title="re-adds", sha=sha, url="u", review="APPROVED",
-                              checks="SUCCESS")
-    with pytest.raises(integrate.Refusal, match="although it had one"):
-        integrate._freeze_module(base, [member], sha)     # what open and merge load
-
-
-def test_a_shallow_checkout_refuses_to_guess_whether_master_had_the_guard(world_without_guard, capsys,
-                                                                            monkeypatch):
-    world = world_without_guard
-    sha = world.pr(10, {"rust/ci/python_freeze.py": GUARD})
-    world.gh.add(10, sha)
-    real = integrate._out
-    monkeypatch.setattr(integrate, "_out", lambda *args: "true"
-                        if args == ("rev-parse", "--is-shallow-repository") else real(*args))
-
-    assert _build() == 2
-
-    assert "shallow clone" in capsys.readouterr().err
-
-
-def test_the_first_landing_path_is_dead_once_master_has_the_guard(world, capsys):
-    # One member deletes the guard and another re-adds a copy that refuses
-    # nothing: master's own copy still decides every member.
-    switched_off = GUARD.replace("def frozen_paths(paths: list[str]) -> list[str]:\n",
-                                 "def frozen_paths(paths: list[str]) -> list[str]:\n    return []\n", 1)
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
-    _git(seed, "rm", "-q", "rust/ci/python_freeze.py")
-    _git(seed, "commit", "-qm", "delete the guard")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
-    sha10 = _git(seed, "rev-parse", "HEAD")
-    sha11 = world.pr(11, {"rust/ci/python_freeze.py": switched_off}, base="pr-10")
-    sha12 = world.pr(12, {"pseudolife_memory/core.py": "unruled\n"})
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z")
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z")
-    world.gh.add(12, sha12, labeled_at="2026-11-14T00:00:03Z")
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "this batch introduces it" not in out
-    assert "merged #12 " not in out and "Python is frozen since 14 November 2026" in out
-
-
-# --- a stacked parent needs its own label (reviewer of 6953d0ba0 and 18e0babaa, N10) ---
-
-@pytest.mark.parametrize("child_first", [True, False], ids=["child-first", "parent-first"])
-def test_a_stacked_parents_unlabelled_python_change_lands_under_no_label(world, capsys, child_first):
-    # The parent writes the Python change and carries no label; the child,
-    # stacked on it, carries one. Each pull request is judged on its own
-    # change against master, so neither lands the parent's exception.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    first, second = ("2026-11-14T00:00:02Z", "2026-11-14T00:00:01Z") if child_first else \
-        ("2026-11-14T00:00:01Z", "2026-11-14T00:00:02Z")
-    world.gh.add(10, sha10, labeled_at=first)
-    world.gh.add(11, sha11, labeled_at=second, labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out and "merged #11 " not in out, out
-    assert "Python is frozen since 14 November 2026" in out
-    assert "carries #10's change to the frozen Python package" in out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
-def test_a_stacked_child_needs_the_label_for_its_parents_python_change_too(world, capsys):
-    # Labelled parent, unlabelled child: the child's own change against
-    # master holds the parent's, so it waits; the parent lands alone.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z", labels=[{"name": "freeze-exception"}])
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z")
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "merged #11 " not in out, out
-    # Reviewer of the third task: it waits for #10 rather than being told
-    # to rewrite in Rust a change it did not make, and keeps its label.
-    assert "left out #11" in out and "joins once #10 has landed" in out
-    assert not [args for args, _ in world.gh.bodies("comment") if args[2] == "11"]
-
-
-def test_open_refuses_a_contained_member_whose_label_was_removed(world, capsys):
-    # The parent is contained in its child's merge; open still reads its label.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:01Z", labels=[{"name": "freeze-exception"}])
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert "already contained" in out and "merged #11 " in out, out
-    world.gh.pr(10)["labels"] = []
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#10" in err and "freeze-exception" in err
-    assert not world.gh.bodies("create")
-
-
-def test_a_ready_child_carrying_a_waiting_parents_python_change_is_left_out(world, capsys):
-    # Security review of the stacked-member rule: the parent is listed but
-    # not ready (its CI is failing), so it never merges; its unlabelled
-    # Python change must not land under its ready, labelled child.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z",
-                 statusCheckRollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #11 " not in out and "carries #10's change to the frozen Python package" in out, out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
 def test_a_second_cut_is_still_batched_alone_when_the_first_leaves_a_fragment_unfolded(world, capsys):
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
     sha10 = _fold_cut(world, 10, "0.19.1")                       # folds nothing
     sha11 = _fold_cut(world, 11, "0.20.0", fold=(FRAGMENT_A,))
     sha12 = world.pr(12, {"b.txt": "b\n"})
@@ -7119,223 +5449,6 @@ def test_a_second_cut_is_still_batched_alone_when_the_first_leaves_a_fragment_un
     out = capsys.readouterr().out
     assert "merged #10 " not in out and "merged #11 " in out and "merged #12 " not in out, out
     assert "#11 is a release cut; it is batched alone" in out
-
-
-@pytest.mark.parametrize("labelled", [False, True])
-def test_a_release_cut_editing_the_packaged_compose_needs_only_the_label(world, capsys, labelled):
-    # The dry run of a real cut showed the guard's "make the change in Rust"
-    # advice, which a cut cannot follow: its next step is the label.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"),
-                          "pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.0\n"})
-    sha = _fold_cut(world, 10, "0.19.1", add={"pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.1\n"})
-    world.gh.add(10, sha, labels=[{"name": "freeze-exception"}] if labelled else [])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert ("merged #10 " in out) is labelled, out
-    if not labelled:
-        assert "This is a release cut" in out and "freeze-exception" in out
-        assert "then re-apply `ready-to-batch`" in out
-
-
-# --- the third task's review round ---
-
-def test_a_release_cut_stacked_on_an_unlabelled_python_parent_does_not_land_it(world, capsys):
-    # Codex and the reviewer: the cut search narrowed the members to the cut
-    # before the freeze looked at its parent.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    seed = world.gh.seed
-    _git(seed, "switch", "-q", "-C", "pr-11", "pr-10")
-    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
-    _git(seed, "commit", "-qam", "cut 0.19.1")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/11/head")
-    sha11 = _git(seed, "rev-parse", "HEAD")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z")
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #11 " not in out and "merged #10 " not in out, out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
-def test_a_cut_the_freeze_refuses_does_not_evict_the_rest(world, capsys):
-    world.advance_master({"pyproject.toml": _cut("0.19.0"),
-                          "pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.0\n"})
-    sha10 = _fold_cut(world, 10, "0.19.1", add={"pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.1\n"})
-    sha12 = world.pr(12, {"b.txt": "b\n"})
-    world.gh.add(10, sha10, labeled_at="2026-10-19T09:00:00Z")
-    world.gh.add(12, sha12, labeled_at="2026-10-19T09:30:00Z")
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out and "merged #12 " in out, out
-    assert "batched alone" not in out
-
-
-def test_the_cut_hint_is_only_for_the_version_file(world, capsys):
-    # A cut that also edits package code is not told a label covers it.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
-    sha = _fold_cut(world, 10, "0.19.1", add={"pseudolife_memory/compose/docker-compose.yml": "image: x\n",
-                                               "pseudolife_memory/core.py": "code\n"})
-    world.gh.add(10, sha)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out and "it is a release cut" in out
-    assert "pseudolife_memory/core.py" in out and "label or no label" in out
-    assert "This is a release cut" not in out
-
-
-def test_a_child_carrying_an_unlisted_unlabelled_parent_is_left_out(world, capsys):
-    # The reviewer's P1: the parent is an open pull request with no batch
-    # label at all, so build never lists it.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.history.append({"number": 10, "state": "OPEN", "headRefName": "pr-10", "headRefOid": sha10,
-                             "labels": [], "baseRefName": "master"})
-    world.gh.add(11, sha11, labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #11 " not in out and "carries #10's change to the frozen Python package" in out, out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
-def test_open_refuses_a_carried_parent_whose_label_was_removed(world, capsys):
-    # The reviewer's P5: a labelled parent that did not merge itself (its CI
-    # is failing) rides in its labelled child; its label is then removed.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z", labels=[{"name": "freeze-exception"}],
-                 statusCheckRollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert "merged #11 " in out, out
-    world.gh.pr(10)["labels"] = []
-
-    assert _open(world) == 2
-
-    err = capsys.readouterr().err
-    assert "#10" in err and "no longer carries the freeze-exception" in err
-    assert not world.gh.bodies("create")
-
-
-
-# --- the fourth review round (independent review of 17f9c8d54) ---
-
-def _three_stack(world, middle: dict[str, str]) -> None:
-    """#10 (labelled) changes the package; #11, unlabelled, is stacked on it
-    with ``middle``; #12, labelled, is stacked on #11."""
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, middle, base="pr-10")
-    sha12 = world.pr(12, {"d.txt": "d\n"}, base="pr-11")
-    label = [{"name": "freeze-exception"}]
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z", labels=label)
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z")
-    world.gh.add(12, sha12, labeled_at="2026-11-14T00:00:03Z", labels=label)
-
-
-def test_a_labelled_child_joins_beside_its_labelled_grandparent_over_a_waiting_middle(world, capsys):
-    # The reviewer's P4: #11 only waits for #10 (its Python change is
-    # #10's), so it does not keep #12 out.
-    _three_stack(world, {"c.txt": "c\n"})
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "merged #12 " in out, out
-    assert "left out #11" in out and "joins once #10 has landed" in out
-    assert _open(world) == 0, capsys.readouterr()
-
-
-def test_a_middle_with_its_own_python_change_still_keeps_its_labelled_child_out(world, capsys):
-    # The near miss: #11 edits the file #10 labelled, so its own change is
-    # not #10's. It is refused, and #12, which carries it, is left out with
-    # a next step that grants nothing.
-    _three_stack(world, {"pseudolife_memory/core.py": "middle\n"})
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "merged #11 " not in out and "merged #12 " not in out, out
-    assert "dropped #11: Python is frozen since 14 November 2026" in out
-    assert "left out #12: its head carries #11's change to the frozen Python package" in out
-    assert "the maintainer rules #11's change an exception" in out
-    assert "once #11 carries the label" not in out
-    assert (world.work / "pseudolife_memory" / "core.py").read_text(encoding="utf-8") == "parent\n"
-
-
-def test_a_parent_targeting_another_branch_is_still_judged(world, capsys):
-    # The reviewer's P2: #10 targets a middle-of-stack branch, not master.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.history.append({"number": 10, "state": "OPEN", "headRefName": "pr-10", "headRefOid": sha10,
-                             "labels": [], "baseRefName": "pr-9"})
-    world.gh.add(11, sha11, labels=[{"name": "freeze-exception"}])
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #11 " not in out and "carries #10's change to the frozen Python package" in out, out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
-@pytest.mark.parametrize("labelled", [False, True])
-def test_a_release_cut_changing_package_code_is_refused_label_or_not(world, capsys, labelled):
-    # The reviewer's P3: a labelled cut skipped every scope check. A cut may
-    # change only the version file inside the package; the rest batch.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"),
-                          "pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.0\n"})
-    sha10 = _fold_cut(world, 10, "0.19.1", add={"pseudolife_memory/compose/docker-compose.yml": "image: x:0.19.1\n",
-                                                 "pseudolife_memory/core.py": "code\n"})
-    sha12 = world.pr(12, {"b.txt": "b\n"})
-    world.gh.add(10, sha10, labeled_at="2026-10-19T09:00:00Z",
-                 labels=[{"name": "freeze-exception"}] if labelled else [])
-    world.gh.add(12, sha12, labeled_at="2026-10-19T09:30:00Z")
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " not in out and "merged #12 " in out and "batched alone" not in out, out
-    assert ("dropped #10: it is a release cut, and its change against master also changes "
-            "pseudolife_memory/core.py") in out
-    assert "label or no label" in out
-    assert not (world.work / "pseudolife_memory" / "core.py").exists()
-
-
-def test_a_plan_without_carried_parents_saves_no_carried_key(world, capsys):
-    # A revert of this change, landed as a batch, runs the old loader
-    # (Plan(**raw), which knows no `carried`) on a plan the new build saved.
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    world.gh.add(10, sha10)
-    assert _build() == 0, capsys.readouterr()
-    path = integrate.Plan.path(f"integrate/{DATE}-batch-1")
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    assert "carried" not in saved
-    old_fields = {f.name for f in dataclasses.fields(integrate.Plan)} - {"carried"}
-    assert set(saved) <= old_fields
-    assert integrate.Plan.load(f"integrate/{DATE}-batch-1").carried == []
-
-
-def test_a_plan_with_carried_parents_keeps_them(world, capsys):
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labeled_at="2026-11-14T00:00:01Z", labels=[{"name": "freeze-exception"}],
-                 statusCheckRollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])
-    world.gh.add(11, sha11, labeled_at="2026-11-14T00:00:02Z", labels=[{"name": "freeze-exception"}])
-    assert _build() == 0, capsys.readouterr()
-    plan = integrate.Plan.load(f"integrate/{DATE}-batch-1")
-    assert plan.carried == [10]
-    saved = json.loads(integrate.Plan.path(plan.branch).read_text(encoding="utf-8"))
-    assert saved["carried"] == [10]
 
 
 def test_a_member_whose_change_cannot_be_read_refuses_the_build_and_keeps_its_label(world, capsys):
@@ -7361,7 +5474,7 @@ def _failing_open_listing(world, monkeypatch, *, rows=None):
 
     def gh(*args, input=None):
         args = list(args)
-        if args[:2] == ["pr", "list"] and "--label" not in args and "number,headRefOid,labels" in args:
+        if args[:2] == ["pr", "list"] and "--label" not in args and "number,headRefOid" in args:
             if rows is None:
                 raise integrate.Refusal("`gh pr list --state open` failed (1): HTTP 502")
             return json.dumps(rows)
@@ -7375,7 +5488,7 @@ def test_a_failed_open_listing_names_its_cause(world, capsys, monkeypatch):
     world.gh.add(10, sha10)
     _failing_open_listing(world, monkeypatch)
 
-    assert _build() == 2
+    assert _build("--expect", "10") == 2
 
     err = capsys.readouterr().err
     assert "HTTP 502" in err and "every open pull request" in err and "gh auth status" in err, err
@@ -7385,10 +5498,10 @@ def test_a_failed_open_listing_names_its_cause(world, capsys, monkeypatch):
 def test_an_open_listing_cut_off_at_its_limit_refuses_the_build(world, capsys, monkeypatch):
     sha10 = world.pr(10, {"b.txt": "b\n"})
     world.gh.add(10, sha10)
-    rows = [{"number": 2000 + i, "headRefOid": "", "labels": []} for i in range(integrate.OPEN_PR_LIMIT)]
+    rows = [{"number": 2000 + i, "headRefOid": ""} for i in range(integrate.OPEN_PR_LIMIT)]
     _failing_open_listing(world, monkeypatch, rows=rows)
 
-    assert _build() == 2
+    assert _build("--expect", "10") == 2
 
     err = capsys.readouterr().err
     assert f"limit of {integrate.OPEN_PR_LIMIT}" in err and "OPEN_PR_LIMIT" in err, err
@@ -7398,58 +5511,22 @@ def test_an_open_listing_cut_off_at_its_limit_refuses_the_build(world, capsys, m
 def test_an_open_listing_just_under_its_limit_builds(world, capsys, monkeypatch):
     sha10 = world.pr(10, {"b.txt": "b\n"})
     world.gh.add(10, sha10)
-    rows = [{"number": 2000 + i, "headRefOid": "", "labels": []} for i in range(integrate.OPEN_PR_LIMIT - 1)]
+    rows = [{"number": 2000 + i, "headRefOid": ""} for i in range(integrate.OPEN_PR_LIMIT - 1)]
     _failing_open_listing(world, monkeypatch, rows=rows)
 
-    assert _build() == 0, capsys.readouterr()
+    assert _build("--expect", "10") == 0, capsys.readouterr()
     assert "merged #10 " in capsys.readouterr().out
-
-
-# --- a release cut over a parent that only waits is still batched alone ---
-
-def _cut_over_a_waiting_parent(world):
-    """#10 (freeze-exception) edits the packaged compose copy; #11, unlabelled,
-    is stacked on it with nothing frozen of its own, so it only waits for
-    #10; #12, a labelled release cut, is stacked on #11; #13 is ordinary."""
-    compose = "pseudolife_memory/compose/docker-compose.yml"
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), compose: "image: x:0.19.0\n"})
-    label = [{"name": "freeze-exception"}]
-    sha10 = world.pr(10, {compose: "image: x:0.19.0-a\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    sha12 = world.pr(12, {"pyproject.toml": _cut("0.19.1"), compose: "image: x:0.19.1\n"}, base="pr-11")
-    sha13 = world.pr(13, {"b.txt": "b\n"})
-    world.gh.add(10, sha10, labeled_at="2026-11-15T00:00:01Z", labels=label)
-    world.gh.add(11, sha11, labeled_at="2026-11-15T00:00:02Z")
-    world.gh.add(12, sha12, labeled_at="2026-11-15T00:00:03Z", labels=label)
-    world.gh.add(13, sha13, labeled_at="2026-11-15T00:00:04Z")
-
-
-@pytest.mark.parametrize("dry_run", [False, True], ids=["build", "dry-run"])
-def test_a_release_cut_carrying_a_waiting_parent_is_still_batched_alone(world, capsys, dry_run):
-    # Codex (W5's run over a range including adcdb1cba): the cut search
-    # skipped a cut whose head carried any refused entry, a waiting one
-    # included, while the merge skips only refused entries that are not
-    # waiting; so the skipped cut merged beside the others.
-    _cut_over_a_waiting_parent(world)
-
-    assert _build(*(["--dry-run"] if dry_run else [])) == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "#12 is a release cut; it is batched alone" in out, out
-    assert "merged #12 " in out
-    for other in (10, 11, 13):
-        assert f"merged #{other} " not in out, out
 
 
 def test_a_cut_that_reaches_the_merge_beside_others_refuses_the_build(world, capsys, monkeypatch):
     # The backstop: whatever lets a cut through the cut search beside other
     # members (here the search is bypassed), the build refuses.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
     sha10 = _fold_cut(world, 10, "0.19.1")
     sha11 = world.pr(11, {"b.txt": "b\n"})
     world.gh.add(10, sha10, labeled_at="2026-11-15T00:00:01Z")
     world.gh.add(11, sha11, labeled_at="2026-11-15T00:00:02Z")
-    monkeypatch.setattr(integrate, "_release_cut_alone", lambda plan, members, refused=None: members)
+    monkeypatch.setattr(integrate, "_release_cut_alone", lambda plan, members: members)
 
     assert _build() == 2
 
@@ -7461,20 +5538,6 @@ def test_a_cut_that_reaches_the_merge_beside_others_refuses_the_build(world, cap
 # --- the dry run names what would refuse a waiting member once it is ready ---
 
 _FAILING = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
-
-
-def test_a_waiting_member_shows_its_freeze_refusal_too(world, capsys):
-    # The conductor's report: a pending replay printed only "replay
-    # pending" and hid the refusals that followed it for an hour.
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "unruled\n"})
-    world.gh.add(10, sha10, statusCheckRollup=_FAILING)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "#10 CI on its head is failing" in out, out
-    assert "#10, once ready: Python is frozen since 14 November 2026" in out
-    assert out.count("Python is frozen") == 1      # the own diff and the merge agree: said once
 
 
 def test_a_waiting_member_beside_a_batch_shows_its_budget_refusal(world, capsys, monkeypatch):
@@ -7489,9 +5552,8 @@ def test_a_waiting_member_beside_a_batch_shows_its_budget_refusal(world, capsys,
         if m.sha == sha12:
             raise ValueError("ci.yml/test-lite-linux, ci.yml/guards changed without a reviewed "
                              "cost reason; run ci_budget.py accept for each")
-        return []
 
-    monkeypatch.setattr(integrate, "_budget_member_evidence", budget)
+    monkeypatch.setattr(integrate, "_refuse_unreviewed_lanes", budget)
 
     assert _build("--dry-run") == 0, capsys.readouterr()
 
@@ -7585,27 +5647,6 @@ def _ci_budget(test: float = 1.0, lint: float = 1.0) -> str:
 
 
 _COMBINED_DROP = "dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept covers (ci.yml/test: "
-
-
-def test_a_census_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
-    # Conductor round 2: the census-conflict path keeps a merge, so it must
-    # run the per-merge check too. #11 conflicts only in the census, and its
-    # workflow edit merges with #10's into a definition neither accepted.
-    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
-    _with_census(world)
-    _ci_master(world, base)
-    sha10 = world.pr(10, {"ops/ten.sh": "10\n", "rust/producer-census.json": _census(tool="t\n", ten="10\n"),
-                          ".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
-    sha11 = world.pr(11, {"ops/eleven.sh": "11\n", "rust/producer-census.json": _census(tool="t\n", eleven="11\n"),
-                          ".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
-    world.gh.add(10, sha10)
-    world.gh.add(11, sha11)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "merged #10 " in out and "census conflict awaits" not in out, out
-    assert _COMBINED_DROP in out, out
 
 
 def test_a_budget_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
@@ -7773,18 +5814,6 @@ def test_a_waiting_member_shows_its_conflict_with_master(world, capsys):
     assert "#10, once ready: its merge onto master conflicts in a.txt" in capsys.readouterr().out
 
 
-def test_a_waiting_member_carrying_a_refused_parent_says_so(world, capsys):
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, statusCheckRollup=_FAILING)
-    world.gh.add(11, sha11, labels=[{"name": "freeze-exception"}], statusCheckRollup=_FAILING)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "#11, once ready: its head carries #10's change to the frozen Python package" in out, out
-
-
 def test_a_waiting_head_that_moved_is_said_and_the_build_stands(world, capsys, monkeypatch):
     # Both reviews: the report ran the budget check on a head the checkout
     # never fetched, and its Refusal ended a valid build with exit 2.
@@ -7797,9 +5826,8 @@ def test_a_waiting_head_that_moved_is_said_and_the_build_stands(world, capsys, m
     def budget(base, m):
         if m.sha == "f" * 40:
             raise integrate.Refusal("`git merge-base` failed (128): Not a valid commit name")
-        return []
 
-    monkeypatch.setattr(integrate, "_budget_member_evidence", budget)
+    monkeypatch.setattr(integrate, "_refuse_unreviewed_lanes", budget)
 
     assert _build() == 0, capsys.readouterr()
 
@@ -7807,34 +5835,6 @@ def test_a_waiting_head_that_moved_is_said_and_the_build_stands(world, capsys, m
     assert "merged #10 " in out and "merged #11 " in out, out
     assert "#12, once ready: its listed head ffffffffffff is not in this checkout" in out
     assert integrate.Plan.load(f"integrate/{DATE}-batch-1") is not None
-
-
-def test_a_waiting_child_of_a_labelled_parent_is_not_told_to_rewrite_in_rust(world, capsys):
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"}, base="pr-10")
-    world.gh.add(10, sha10, labels=[{"name": "freeze-exception"}], statusCheckRollup=_FAILING)
-    world.gh.add(11, sha11, statusCheckRollup=_FAILING)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "#11, once ready: its own change against master holds #10's labelled change" in out, out
-    assert "make the change in Rust" not in out
-    assert "#10, once ready: nothing else refuses it" in out
-
-
-def test_a_waiting_member_carrying_a_refused_parent_and_its_own_change_names_both(world, capsys):
-    sha10 = world.pr(10, {"pseudolife_memory/core.py": "parent\n"})
-    sha11 = world.pr(11, {"pseudolife_memory/other.py": "child\n"}, base="pr-10")
-    world.gh.history.append({"number": 10, "state": "OPEN", "headRefName": "pr-10", "headRefOid": sha10,
-                             "labels": [], "baseRefName": "master"})
-    world.gh.add(11, sha11, statusCheckRollup=_FAILING)
-
-    assert _build("--dry-run") == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    line = next(line for line in out.splitlines() if line.startswith("  #11, once ready:"))
-    assert "Python is frozen" in line and "carries #10's change" in line, line
 
 
 def test_a_budget_only_conflict_is_not_reported_as_one(world, capsys):
@@ -7850,7 +5850,7 @@ def test_a_budget_only_conflict_is_not_reported_as_one(world, capsys):
 
 
 def test_a_waiting_release_cut_shows_its_unfolded_fragments(world, capsys):
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
     sha10 = _fold_cut(world, 10, "0.19.1")
     world.advance_master({FRAGMENT_A: "### Added (a)\n"})
     world.gh.add(10, sha10, statusCheckRollup=_FAILING)
@@ -7874,12 +5874,12 @@ def _fake_remote_suite(world, monkeypatch, tmp_path, *, code=0, writes=True):
     results.mkdir(exist_ok=True)
     seen = []
 
-    def run(head, selection=None):
+    def run():
         seen.append(_origin_refs(world))
         if writes:
+            head = integrate._out("rev-parse", "HEAD")
             (results / f"20261116-150000-remote-{head[:8]}.json").write_text(
-                json.dumps({"machine": "remote", "commit": head, "args": list(selection or []),
-                            "exit_code": code}),
+                json.dumps({"machine": "remote", "commit": head, "args": [], "exit_code": code}),
                 encoding="utf-8")
         return code
 
@@ -7900,10 +5900,7 @@ def test_suite_runs_the_batch_remotely_and_pushes_nothing(world, monkeypatch, tm
 
     out = capsys.readouterr().out
     assert seen == [before] and _origin_refs(world) == before   # nothing pushed
-    # This world's master has no ci.yml, so the Rust-only classifier says why it
-    # cannot decide, and the suite runs.
-    assert out.splitlines()[0].startswith("integrate: cannot tell whether this batch is Rust-only")
-    assert out.splitlines()[1] == (f"integrate: running {head[:12]}'s full suite on the remote machine, "
+    assert out.splitlines()[0] == (f"integrate: running {head[:12]}'s full suite on the remote machine, "
                                    "with the real native client; the batch head travels as a bundle, "
                                    "nothing is pushed")
     assert f"open --suite {results / f'20261116-150000-remote-{head[:8]}.json'}" in out
@@ -8032,7 +6029,7 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
     # merge bases and names one, which lacks the other's fragment. What the
     # merge leaves decides, and it leaves nothing the cut folded.
     fragment_c = "changelog.d/2026-11-14-c.md"
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), "changelog.d/README.md": "readme\n"})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), "changelog.d/README.md": "readme\n"})
     world.gh.add(10, world.pr(10, {"a.txt": "a\n", FRAGMENT_A: "### Added (a)\n"}))
     world.gh.add(12, world.pr(12, {"b.txt": "b\n", FRAGMENT_B: "### Added (b)\n"}))
     if extra == "batch":
@@ -8044,7 +6041,7 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
     for member in ("pr-10", "pr-12"):
         _git(seed, "merge", "-q", "--no-ff", "--no-edit", member)
     _git(seed, "rm", "-q", FRAGMENT_A, FRAGMENT_B)
-    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    (seed / "rust/shim/Cargo.toml").write_text(_crate("0.19.1"), encoding="utf-8", newline="\n")
     if extra == "cut":
         (seed / fragment_c).write_text("### Added (c)\n", encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
@@ -8074,7 +6071,7 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
 def test_a_fragment_master_edited_after_the_fold_is_unfolded(world, capsys):
     # The cut deleted it, master changed it: git reports a conflict and
     # keeps master's text, which the cut's notes do not have.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
     sha10 = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,))
     world.advance_master({FRAGMENT_A: "### Added (a, corrected)\n"})
     sha11 = world.pr(11, {"b.txt": "b\n"})
@@ -8092,7 +6089,7 @@ def test_a_fragment_master_edited_after_the_fold_is_unfolded(world, capsys):
 
 def test_a_cut_whose_merge_cannot_be_read_stops_the_build(world, monkeypatch, capsys):
     # Never "nothing unfolded" because git gave no answer.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
     world.gh.add(10, _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,)))
     real = integrate.git
 
@@ -8357,10 +6354,9 @@ def test_stacked_harness_gate_bundles_the_literal_ref_and_unmerged_parent(world,
     assert result[:2] == (0, "")
 
 
-@pytest.mark.parametrize("extra", [("--after-drop", "900"), ("--from-stacked", "stacked/x")])
-def test_stacked_build_modes_are_mutually_exclusive(extra):
+def test_stacked_build_modes_are_mutually_exclusive():
     with pytest.raises(SystemExit, match="2"):
-        _build("--stacked", *extra)
+        _build("--stacked", "--from-stacked", "stacked/x")
 
 
 def test_the_remote_run_is_asked_for_the_remote_and_the_real_client(world, monkeypatch):
@@ -8371,7 +6367,7 @@ def test_the_remote_run_is_asked_for_the_remote_and_the_real_client(world, monke
 
     monkeypatch.setattr(integrate, "_out", lambda *args: str(world.work))
     monkeypatch.setattr(integrate.subprocess, "run", lambda argv, **kw: calls.append((argv, kw)) or Done())
-    assert integrate._run_remote_suite("0" * 40) == 7
+    assert integrate._run_remote_suite() == 7
     ((argv, kw),) = calls
     assert argv[:3] == ["pwsh", "-NoProfile", "-File"] and argv[3].endswith("remote-suite.ps1")
     assert kw["env"]["PSEUDOLIFE_SUITE_WHERE"] == "remote"
@@ -8452,1780 +6448,22 @@ def test_open_judges_the_compile_check_before_the_suite_result(world, monkeypatc
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
-def test_build_names_the_remote_suite_step_first(world, capsys):
+def test_build_names_the_next_steps_in_order(world, capsys):
     _three_with_a_collision(world)
     assert _build() == 0
     out = capsys.readouterr().out
-    suite = out.index("1. python ops/integrate.py suite")
-    assert suite < out.index("2. python ops/integrate.py harness") < out.index("3. python ops/integrate.py open --suite")
+    suite = out.index("2. python ops/integrate.py suite")
+    assert out.index("python ops/integrate.py mac") < suite
+    assert suite < out.index("3. python ops/integrate.py harness") < out.index("4. python ops/integrate.py open --suite")
     assert "shim-tests" not in out and "--harness <harness.json>\n" in out
     assert "carried as a bundle" in out and integrate.SUITE_LOCAL_NOTE in out
 
 
-# ── Rule 1: a batch built again after a drop (maintainer ruling, 17 November 2026) ──
-
-def _linked(check: dict, url: str) -> dict:
-    return {**check, "detailsUrl": url}
-
-
-OLD_RUN = "https://github.example/actions/runs/1/job/"
-NEW_RUN = "https://github.example/actions/runs/2/job/"
-
-
-def _closed_red(world, capsys, files: dict[int, dict[str, str]] | None = None, drop: int = 11,
-                rollup: list[dict] | None = None) -> str:
-    """#10, #11 and #12 built and opened as #900, which went red in hosted CI
-    and was closed; `drop` loses its label, and the checkout is back on
-    master with the plan kept. Returns the closed batch's head."""
-    files = files or {10: {"b.txt": "b\n"}, 11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
-    for n, changed in files.items():
-        world.gh.add(n, world.pr(n, changed))
-    assert _publish(world) == 0, capsys.readouterr()
-    head = _git(world.work, "rev-parse", "HEAD")
-    closed = world.gh.pr(900)
-    closed["state"] = "CLOSED"
-    closed["statusCheckRollup"] = rollup if rollup is not None else [
-        _linked(_run("scope"), OLD_RUN + "1"), _linked(_run("test", "FAILURE"), OLD_RUN + "2"),
-        _linked(_run("Parity / ubuntu-latest"), OLD_RUN + "3"),
-        _linked(_run("Parity / windows-latest"), OLD_RUN + "4"),
-        _linked(_run("Rust / windows-latest"), OLD_RUN + "5")]
-    world.gh.ready = [r for r in world.gh.ready if r["number"] != drop]
-    _git(world.work, "switch", "-q", "--detach", "origin/master")
-    _git(world.work, "branch", "-q", "-D", f"integrate/{DATE}-batch-1")
-    capsys.readouterr()
-    return head
-
-
-def _batch_plan_path(world, n: int) -> Path:
-    return world.work / _git(world.work, "rev-parse", "--git-path",
-                             f"integrate-plans/{DATE}-batch-{n}.json")
-
-
-def _after_drop_opened(world, capsys, checks: list[dict], **closed) -> str:
-    """A batch built `--after-drop 900` and opened as #901, its head's checks
-    `checks`; returns its head."""
-    _closed_red(world, capsys, **closed)
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    assert integrate.main(["open"]) == 0, capsys.readouterr()
-    world.gh.pr(901)["statusCheckRollup"] = checks
-    head = _git(world.work, "rev-parse", "HEAD")
-    # As GitHub lists them: a workflow run is in progress while any of its
-    # checks is.
-    running = any(integrate._unfinished(c) for c in checks)
-    world.gh.run_lists[head] = [{"status": "IN_PROGRESS" if running else "COMPLETED",
-                                 "name": "CI", "databaseId": 1}]
-    capsys.readouterr()
-    return head
-
-
-def _comments_on(world, number: int) -> list[str]:
-    return [body for args, body in world.gh.bodies("comment") if args[2] == str(number)]
-
-
-def test_a_batch_after_a_drop_opens_without_a_suite_and_merges_on_test(world, capsys):
-    old_head = _closed_red(world, capsys)
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    record = json.loads(_batch_plan_path(world, 2).read_text(encoding="utf-8"))["after_drop"]
-    assert record["batch"] == 900 and record["head"] == old_head
-    assert [d["number"] for d in record["dropped"]] == [11]
-    assert record["dropped"][0]["files"] == ["c.txt"]
-    assert [r["number"] for r in record["remaining"]] == [10, 12]
-    assert "after a drop" in out and "No local suite or harness run" in out
-    assert "open --suite" not in out
-
-    # No suite result and no harness note: the mode needs neither.
-    assert integrate.main(["open"]) == 0, capsys.readouterr()
-    (_, body) = world.gh.bodies("create")[-1]
-    assert "## After a drop" in body and f"`{old_head}`" in body
-    assert "- Dropped: #11" in body and "`c.txt`" in body
-    assert "Local full suite: not run: a batch built after a drop" in body
-    head = _git(world.work, "rev-parse", "HEAD")
-    # `test` passed here; the Parity lanes and a Rust job still run, and
-    # each succeeded on the closed batch's head.
-    world.gh.pr(901)["statusCheckRollup"] = [
-        _linked(_run("scope"), NEW_RUN + "1"), _linked(_run("test"), NEW_RUN + "2"),
-        _run("Parity / ubuntu-latest", None, status="IN_PROGRESS"),
-        _run("Parity / windows-latest", None, status="IN_PROGRESS"),
-        _run("Rust / windows-latest", None, status="QUEUED")]
-    capsys.readouterr()
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    (args,) = _merge_calls(world)
-    assert args[2] == "901" and args[args.index("--match-head-commit") + 1] == head
-    (comment,) = _comments_on(world, 901)
-    for name, job in (("Parity / ubuntu-latest", 3), ("Parity / windows-latest", 4),
-                      ("Rust / windows-latest", 5)):
-        assert (f"- {name}: carried, success on #900's head {old_head[:12]} "
-                f"({OLD_RUN}{job})") in comment
-    assert f"- test: success on this head ({NEW_RUN}2)" in comment
-    assert "- Rust / windows-latest: running" in comment     # every check, as it stands
-    assert comment.strip() in out
-
-
-def test_an_ordinary_build_ignores_a_closed_batch(world, capsys):
-    # The near miss: without --after-drop nothing changes.
-    _closed_red(world, capsys)
-
-    assert _build() == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert "after a drop" not in out and "open --suite" in out
-    assert "after_drop" not in json.loads(_batch_plan_path(world, 2).read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("state, words", [("OPEN", "close it first"),
-                                          ("MERGED", "nothing to repeat")])
-def test_after_drop_refuses_a_closed_batch_that_is_open_or_merged(world, capsys, state, words):
-    _closed_red(world, capsys)
-    world.gh.pr(900)["state"] = state
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert f"#900 is {state.lower()}, not closed unmerged" in err and words in err
-
-
-def test_after_drop_refuses_without_the_closed_batchs_plan_here(world, capsys):
-    _closed_red(world, capsys)
-    _batch_plan_path(world, 1).unlink()
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "holds no plan for" in err and "went red before it opened" in err
-
-
-def test_after_drop_refuses_a_closed_batch_whose_head_is_not_the_plans(world, capsys):
-    _closed_red(world, capsys)
-    world.gh.pr(900)["headRefOid"] = "f" * 40
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "its hosted results are not the plan's head's" in capsys.readouterr().err
-
-
-def test_after_drop_refuses_once_master_moved(world, capsys):
-    _closed_red(world, capsys)
-    world.advance_master({"e.txt": "e\n"})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "not the closed batch's base" in err and "tested another master" in err
-
-
-def test_after_drop_refuses_when_nothing_was_dropped(world, capsys):
-    _closed_red(world, capsys)
-    # #11 kept its label after all.
-    world.gh.add(11, _git(world.seed, "rev-parse", "pr-11"))
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "nothing was dropped" in capsys.readouterr().err
-    assert _git(world.work, "branch", "--list", f"integrate/{DATE}-batch-2") == ""
-
-
-def test_after_drop_refuses_a_member_that_joined_since(world, capsys):
-    _closed_red(world, capsys)
-    world.gh.add(13, world.pr(13, {"f.txt": "f\n"}))
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "#13 joined since #900" in capsys.readouterr().err
-
-
-def test_after_drop_refuses_a_remaining_member_that_moved(world, capsys):
-    _closed_red(world, capsys)
-    world.gh.pr(12)["headRefOid"] = world.pr(12, {"d.txt": "d2\n"})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "#12 moved from" in err and "tested the old head" in err
-
-
-@pytest.mark.parametrize("path", [
-    "tests/conftest.py", "tests/pg_fixtures.py", "tests/data/cases.json",
-    "rust/daemon/harness/conftest.py", "rust/ci/parity_scope.py", "rust/ci/ci_budget.json",
-    "rust/ci/ci_budget_accept/2026-11-17-abc.json",
-    ".github/workflows/ci.yml", "ops/integrate.py", "pyproject.toml",
-    "ops/requirements.lock.txt", "rust/shim/Cargo.toml", "rust/Cargo.lock"])
-def test_after_drop_refuses_a_dropped_member_touching_shared_code(world, capsys, path):
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {path: "x = 1\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and path in err
-
-
-@pytest.mark.parametrize("path", [
-    "tests/test_new_thing.py", "rust/daemon/harness/test_slice.py",
-    "rust/shim/src/lib.rs", "docs/dev/merge-batches.md",
-    "rust/producer-census.json", "rust/ci/ci_budget_fingerprints.json",
-    "rust/ci/ci_budget_accept/imported-abc.json"])
-def test_after_drop_takes_a_dropped_member_that_touches_only_its_own_files(world, capsys, path):
-    # The near misses: an ordinary test file, a test under rust/, source,
-    # docs, and the generated metadata the batch's own commit rewrites.
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {path: "x = 1\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-
-
-def test_after_drop_refuses_a_file_the_dropped_and_a_remaining_member_share(world, capsys):
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"c.txt": "c\n", "README.md": "x\n"},
-                                12: {"README.md": "x\n", "d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "dropped #11 and #12 both change README.md" in capsys.readouterr().err
-
-
-def test_after_drop_refuses_heads_that_differ_beyond_the_dropped_files(world, capsys):
-    # The carried jobs ran on the closed head's tree: here that head had a
-    # file the new one lacks although no member changes it.
-    old_head = _closed_red(world, capsys)
-    _git(world.work, "switch", "-q", "--detach", old_head)
-    (world.work / "stray.txt").write_text("stray\n", encoding="utf-8")
-    _git(world.work, "add", "stray.txt")
-    _git(world.work, "commit", "-q", "-m", "stray")
-    stray = _git(world.work, "rev-parse", "HEAD")
-    _git(world.work, "switch", "-q", "--detach", "origin/master")
-    path = _batch_plan_path(world, 1)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["head"] = stray
-    path.write_text(json.dumps(raw), encoding="utf-8")
-    world.gh.pr(900)["headRefOid"] = stray
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "differs from #900's head" in err and "stray.txt" in err
-
-
-@pytest.mark.parametrize("conclusion", ["FAILURE", "CANCELLED", "TIMED_OUT"])
-def test_after_drop_merge_refuses_a_finished_failure_even_of_a_carried_job(world, capsys,
-                                                                          conclusion):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest", conclusion)])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert f"Rust / windows-latest ({conclusion})" in capsys.readouterr().err
-    assert _merge_calls(world) == [] and _comments_on(world, 901) == []
-
-
-def test_after_drop_merge_waits_for_test_on_the_new_head(world, capsys):
-    # `test` succeeded on the closed head (a Rust job went red there), and
-    # still it is never carried: it must pass on the new head.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test", None, status="IN_PROGRESS"),
-        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("Rust / windows-latest", "FAILURE")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "cannot carry (test" in capsys.readouterr().err and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("old", ["SKIPPED", "NEUTRAL", "FAILURE", "missing"])
-def test_after_drop_carries_only_a_job_that_succeeded_on_the_closed_head(world, capsys, old):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest", None, status="QUEUED")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"),
-                *([] if old == "missing" else [_run("Rust / windows-latest", old)])])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "cannot carry (Rust / windows-latest)" in err and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("settled", [False, True])
-def test_after_drop_carries_an_absent_required_lane_only_once_every_run_finished(
-        world, capsys, settled):
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest")])
-    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1},
-                                {"status": "COMPLETED" if settled else "IN_PROGRESS",
-                                 "name": "Rust", "databaseId": 2}]
-
-    code = integrate.main(["merge"])
-
-    captured = capsys.readouterr()
-    if settled:
-        assert code == 0, captured
-        assert "Parity / windows-latest: carried (absent here" in captured.out
-    else:
-        assert code == 2 and "Parity / windows-latest (not reported yet)" in captured.err
-
-
-def test_after_drop_merges_a_rust_only_head_whose_test_scope_skipped(world, capsys):
-    # The maintainer's ruling: `test` skipped because a successful `scope`
-    # judged the head Rust-only is accepted; the rest carries as ever.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test", "SKIPPED"),
-        _run("Parity / ubuntu-latest", None, status="IN_PROGRESS"),
-        _run("Parity / windows-latest")])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    (args,) = _merge_calls(world)
-    assert args[args.index("--match-head-commit") + 1] == head
-    (comment,) = _comments_on(world, 901)
-    assert "- test: skipped on this head" in comment
-    assert "- Parity / ubuntu-latest: carried, success on #900's head" in comment
-
-
-@pytest.mark.parametrize("scope, expect", [
-    (_run("scope", None, status="IN_PROGRESS"), "cannot carry (scope)"),
-    (_run("scope", "FAILURE"), "scope (FAILURE)"),
-    (_run("scope", "SKIPPED"), "`scope` did not succeed there (skipped)"),
-    (None, "`scope` did not succeed there (missing)")])
-def test_after_drop_takes_a_skipped_test_only_behind_a_successful_scope(world, capsys,
-                                                                        scope, expect):
-    _after_drop_opened(world, capsys, [
-        *([] if scope is None else [scope]), _run("test", "SKIPPED"),
-        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert expect in capsys.readouterr().err and _merge_calls(world) == []
-
-
-def test_after_drop_refuses_a_neutral_test(world, capsys):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test", "NEUTRAL"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "`test` was neutral" in err and "without --after-drop" in err
-
-
-def test_after_drop_waits_for_a_test_not_reported_yet(world, capsys):
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")])
-    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "test (not reported yet)" in capsys.readouterr().err and _merge_calls(world) == []
-
-
-def test_after_drop_merge_refuses_when_the_closed_batch_moved(world, capsys):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest", None, status="IN_PROGRESS")])
-    world.gh.pr(900)["headRefOid"] = "e" * 40
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "closed batch #900 now reads head" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
-def test_after_drop_merge_reads_every_check_again_before_the_click(world, capsys):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest", None, status="QUEUED")])
-    original = world.gh.__class__.__call__
-    reads = []
-
-    def turning_red(self, *args, input=None):
-        out = original(self, *args, input=input)
-        if list(args[:3]) == ["pr", "view", "901"] and "statusCheckRollup" in args[-1]:
-            reads.append(1)
-            if len(reads) == 1:
-                # The carried job fails between the first read and the second.
-                self.pr(901)["statusCheckRollup"][-1] = _run(
-                    "Rust / windows-latest", "FAILURE", started="2026-10-21T11:00:00Z")
-        return out
-
-    world.gh.__class__ = type("TurningRed", (world.gh.__class__,), {"__call__": turning_red})
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "Rust / windows-latest (FAILURE)" in capsys.readouterr().err
-    # Nothing said and nothing clicked: the comment follows the second read.
-    assert _merge_calls(world) == [] and _comments_on(world, 901) == []
-
-
-def test_after_drop_open_still_refuses_a_failed_compile_check(world, capsys, monkeypatch):
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {"c.txt": "c\n"},
-                                12: {"rust/x.rs": "fn x() {}\n"}})
-    monkeypatch.setenv("FAKE_CARGO_EXIT", "101")
-    assert _build("--after-drop", "900") == 1
-    monkeypatch.delenv("FAKE_CARGO_EXIT")
-    capsys.readouterr()
-    created = len(world.gh.bodies("create"))
-
-    assert integrate.main(["open"]) == 2
-
-    assert "does not compile" in capsys.readouterr().err
-    assert len(world.gh.bodies("create")) == created
-
-
-def test_after_drop_refuses_a_closed_pull_request_that_is_not_a_batch(world, capsys):
-    _closed_red(world, capsys)
-    world.gh.pr(900)["headRefName"] = "feature/not-a-batch"
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "not an integrate/ batch into master" in capsys.readouterr().err
-
-
-def _record_plans(world, capsys) -> tuple:
-    """The closed batch's plan and a stand-in for the batch built again."""
-    _closed_red(world, capsys)
-    old = integrate.Plan.load(f"integrate/{DATE}-batch-1")
-    new = integrate.Plan(branch=f"integrate/{DATE}-batch-2", base_sha=old.base_sha,
-                         head=old.head, merged=[m for m in old.merged if m.number != 11])
-    return old, new
-
-
-def test_after_drop_refuses_a_build_that_itself_left_a_member_out(world, capsys):
-    old, new = _record_plans(world, capsys)
-    new.dropped = [integrate.Dropped(old.merged[0], "conflicts with #12 in b.txt")]
-
-    with pytest.raises(integrate.Refusal, match="this build itself left out #10"):
-        integrate._after_drop_record(new, old)
-
-
-def test_after_drop_refuses_a_head_this_checkout_lacks(world, capsys):
-    old, new = _record_plans(world, capsys)
-    gone = next(m for m in old.merged if m.number == 11)
-    gone.sha = "0" * 40
-
-    with pytest.raises(integrate.Refusal, match="#11's head 000000000000 from #900 is not in this checkout"):
-        integrate._after_drop_record(new, old)
-
-    old.merged = [m for m in old.merged if m.number != 11] + [
-        integrate.Member(**{**dataclasses.asdict(gone), "sha": _git(world.seed, "rev-parse", "pr-11")})]
-    old.head = "1" * 40
-    with pytest.raises(integrate.Refusal, match="closed batch's head 111111111111 is not in this checkout"):
-        integrate._after_drop_record(new, old)
-
-
-@pytest.mark.parametrize("path", [
-    "frontend/package.json", "frontend/package-lock.json", "rust/rust-toolchain.toml",
-    "rust/.cargo/config.toml"])
-def test_after_drop_refuses_a_dropped_member_changing_a_build_input(world, capsys, path):
-    # Codex review of f299e9604: the frontend's manifests and the pinned Rust
-    # toolchain are build inputs every job of theirs shares.
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {path: "x = 1\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and path in err
-
-
-@pytest.mark.parametrize("importer", [
-    "from test_fixture_mod import thing\n",
-    "def test_it():\n    from tests.test_fixture_mod import thing\n",
-    "import test_fixture_mod\n"])
-def test_after_drop_refuses_a_dropped_test_module_other_tests_import(world, capsys, importer):
-    # Codex review of f299e9604: a test module another test imports is a
-    # shared fixture, though test-named.
-    world.advance_master({"tests/test_user.py": importer})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"tests/test_fixture_mod.py": "thing = 2\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and "tests/test_fixture_mod.py" in err
-
-
-def test_after_drop_takes_a_dropped_test_module_nothing_imports(world, capsys):
-    # The near miss: a name that merely starts the same is not an import.
-    world.advance_master({"tests/test_user.py": "from test_fixture_mod_other import thing\n"})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"tests/test_fixture_mod.py": "thing = 2\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-
-
-@pytest.mark.parametrize("first", ["FAILURE", "CANCELLED", "TIMED_OUT"])
-def test_after_drop_merge_refuses_a_failure_whose_rerun_still_runs(world, capsys, first):
-    # Codex review of f299e9604 (P1): the latest run alone reads as pending,
-    # which the fast path would carry from the closed head.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"),
-        _run("Rust / windows-latest", first, started="2026-10-21T10:00:00Z"),
-        _run("Rust / windows-latest", None, status="IN_PROGRESS",
-             started="2026-10-21T11:00:00Z")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "no finished rerun has replaced the failure" in err and "Rust / windows-latest" in err
-    assert _merge_calls(world) == [] and _comments_on(world, 901) == []
-
-
-def test_after_drop_merge_takes_a_failure_a_finished_rerun_replaced(world, capsys):
-    # The near miss: the rerun finished green, so the failure is history.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"),
-        _run("Rust / windows-latest", "FAILURE", started="2026-10-21T10:00:00Z"),
-        _run("Rust / windows-latest", "SUCCESS", started="2026-10-21T11:00:00Z")])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-def test_after_drop_refuses_a_closed_batch_already_rebuilt_after_a_drop(world, capsys):
-    # Opus review of f299e9604: #901, built from #900 after a drop, went red
-    # too; its checks are newer, so #900's must not be carried again.
-    _after_drop_opened(world, capsys, [_run("scope"), _run("test", "FAILURE")])
-    world.gh.pr(901)["state"] = "CLOSED"
-    world.gh.ready = [r for r in world.gh.ready if r["number"] != 12]
-    _git(world.work, "switch", "-q", "--detach", "origin/master")
-    _git(world.work, "branch", "-q", "-D", f"integrate/{DATE}-batch-2")
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "already built again after a drop and opened as #901" in err
-    assert "`build --after-drop 901`" in err
-
-
-def test_after_drop_refuses_a_closed_batch_from_a_fork(world, capsys):
-    _closed_red(world, capsys)
-    world.gh.pr(900)["isCrossRepository"] = True
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "not an integrate/ batch into master" in capsys.readouterr().err
-
-
-def test_after_drop_merge_refuses_a_closed_batch_reopened(world, capsys):
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest", None, status="IN_PROGRESS")])
-    world.gh.pr(900)["state"] = "OPEN"
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "closed batch #900 now reads open, not closed" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
-def test_after_drop_refuses_a_dropped_file_a_workflow_names(world, capsys):
-    # Opus review of f299e9604: a CI script or Dockerfile a workflow runs is
-    # an input of every job that runs it.
-    world.advance_master({".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n"
-                                                      "      - run: bash ops/ci_tests.sh\n"})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {"ops/ci_tests.sh": "exit 0\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and "ops/ci_tests.sh" in err
-
-
-def test_after_drop_refusal_leaves_the_checkout_as_it_was(world, capsys):
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {"tests/conftest.py": "x = 1\n"},
-                                12: {"d.txt": "d\n"}})
-    before = _git(world.work, "rev-parse", "HEAD")
-
-    assert _build("--after-drop", "900") == 2
-
-    assert _git(world.work, "rev-parse", "HEAD") == before
-    assert _git(world.work, "branch", "--list", f"integrate/{DATE}-batch-2") == ""
-    assert _git(world.work, "status", "--porcelain") == ""
-    assert not _batch_plan_path(world, 2).exists()
-
-
-def test_after_drop_waits_when_no_run_on_the_new_head_is_listed(world, capsys):
-    # No workflow run listed yet: nothing has settled, so an absent required
-    # lane waits rather than being carried.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest")])
-    world.gh.run_lists[head] = []
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "Parity / windows-latest (not reported yet)" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("result", [{"exit_code": 1}, {"commit": "f" * 40}])
-def test_after_drop_open_still_checks_a_suite_result_it_is_given(world, capsys, result):
-    _closed_red(world, capsys)
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    capsys.readouterr()
-
-    before = world.gh.bodies("create")
-    assert _open(world, **result) == 2, capsys.readouterr()
-    assert world.gh.bodies("create") == before
-
-
-@pytest.mark.parametrize("edit", [{"exit_code": 1}, {"commit": "f" * 40},
-                                 {"exit_code": None, "not_run": "offline"}])
-def test_after_drop_open_checks_each_supplied_gate_result(world, capsys, edit):
-    _closed_red(world, capsys)
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    before = world.gh.bodies("create")
-    assert integrate.main(["open", "--harness", str(_gate_result(world, **edit))]) == 2
-    assert world.gh.bodies("create") == before
-
-
-@pytest.mark.parametrize("kind,label", [("suite", "Local full suite"),
-    ("rust-harness", "Rust harness Python tests")])
-def test_after_drop_open_records_a_passing_supplied_result(world, capsys, kind, label):
-    _closed_red(world, capsys)
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    head = _git(world.work, "rev-parse", "HEAD")
-    flag = {"suite": "--suite", "rust-harness": "--harness"}[kind]
-    path = _suite_result(world) if kind == "suite" else _gate_result(world)
-    assert integrate.main(["open", flag, str(path)]) == 0, capsys.readouterr()
-    (_, body) = world.gh.bodies("create")[-1]
-    line = next(line for line in body.splitlines() if line.startswith(f"- {label}"))
-    assert f"passed at `{head}`" in line and "not run" not in line
-
-
-def test_after_drop_body_says_the_harness_was_not_run(world, capsys):
-    _after_drop_opened(world, capsys, [_run("scope")])
-
-    (_, body) = world.gh.bodies("create")[-1]
-    assert "Rust harness Python tests" in body
-    line = next(l for l in body.splitlines() if l.startswith("- Rust harness Python tests"))
-    assert "not run: a batch built after a drop skips the suite and harness" in line
-    assert "Shim unit tests" not in body and "shim" not in line
-
-
-def test_after_drop_carries_a_status_context_that_succeeded(world, capsys):
-    status = {"__typename": "StatusContext", "context": "CodeQL", "state": "SUCCESS",
-              "targetUrl": OLD_RUN + "9"}
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        {**status, "state": "PENDING", "targetUrl": NEW_RUN + "9"}],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), status])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    (comment,) = _comments_on(world, 901)
-    assert f"- CodeQL: carried, success on #900's head" in comment and OLD_RUN + "9" in comment
-
-
-def test_after_drop_never_carries_a_job_across_workflows(world, capsys):
-    # The same job name in another workflow is another check.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("lint", None, status="IN_PROGRESS", workflow="Rust shim")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("lint", workflow="CI")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "cannot carry (lint)" in capsys.readouterr().err
-
-
-def test_after_drop_judges_only_ci_s_own_test_and_scope(world, capsys):
-    # A job named `test` in another workflow is not the required `test`.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test", "SKIPPED", workflow="Other"),
-        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "test (not reported yet)" in capsys.readouterr().err
-
-
-SUMMARY_WORKFLOW = """name: Rust shim
-on: pull_request
-jobs:
-  parity-checks:
-    name: Parity checks / ${{ matrix.os }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo shard
-  parity:
-    name: Parity / ${{ matrix.os }}
-    needs: [parity-checks]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo summary
-"""
-
-
-def test_after_drop_says_a_summary_job_waits_for_the_carried_jobs_it_needs(world, capsys):
-    # The conductor's finding on #1671: a summary job that failed on the
-    # closed head (one shard went red) must pass anew, so it waits for the
-    # carried shards it needs, and the fast path saves no time; `merge`
-    # says so, naming them.
-    world.advance_master({".github/workflows/rust.yml": SUMMARY_WORKFLOW})
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / windows-latest"),
-        _run("Parity checks / ubuntu-latest", None, status="IN_PROGRESS", workflow="Rust shim"),
-        _run("Parity / ubuntu-latest", None, status="QUEUED", workflow="Rust shim")],
-        rollup=[_run("scope"), _run("test"), _run("Parity / windows-latest"),
-                _run("Parity checks / ubuntu-latest", workflow="Rust shim"),
-                _run("Parity checks / macos-latest", "FAILURE", workflow="Rust shim"),
-                _run("Parity / ubuntu-latest", "FAILURE", workflow="Rust shim")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "cannot carry (Parity / ubuntu-latest" in err
-    assert ("Parity / ubuntu-latest did not pass on #900's head, so it must pass on this one; "
-            "it needs Parity checks / ubuntu-latest, which is carried but still running") in err
-    assert "the fast path saves no time here" in err
-
-
-def test_after_drop_names_no_summary_for_a_job_that_needs_nothing_carried(world, capsys):
-    # The near miss: a waiting job whose inputs are not carried gets no note.
-    world.advance_master({".github/workflows/rust.yml": SUMMARY_WORKFLOW})
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / windows-latest"),
-        _run("Parity / ubuntu-latest", None, status="QUEUED", workflow="Rust shim")],
-        rollup=[_run("scope"), _run("test"), _run("Parity / windows-latest"),
-                _run("Parity / ubuntu-latest", "FAILURE", workflow="Rust shim")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "cannot carry (Parity / ubuntu-latest)" in err and "saves no time" not in err
-
-
-@pytest.mark.parametrize("importer", [
-    "from tests import test_fixture_mod\n",
-    "from tests import test_fixture_mod as fm\n",
-    "from tests import (\n    other,\n    test_fixture_mod,\n)\n"])
-def test_after_drop_refuses_a_test_module_imported_through_its_package(world, capsys, importer):
-    # Codex review of a219cbb26: `from cli_harness.rows import test_login`.
-    world.advance_master({"tests/test_user.py": importer})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"tests/test_fixture_mod.py": "thing = 2\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    assert "tests/test_fixture_mod.py" in capsys.readouterr().err
-
-
-def test_after_drop_takes_a_file_a_workflow_names_only_in_a_comment(world, capsys):
-    # Codex review of a219cbb26: a comment is not a workflow input.
-    world.advance_master({".github/workflows/ci.yml": "# ops/ci_tests.sh is described elsewhere\n"
-                                                      "jobs:\n  t:\n    steps:\n"
-                                                      "      - run: echo ok\n"})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {"ops/ci_tests.sh": "exit 0\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-
-
-@pytest.mark.parametrize("path", [
-    "rust/.config/nextest.toml", "pytest.ini", "rust/clippy.toml", "rust/rustfmt.toml",
-    "frontend/tsconfig.json", "frontend/vite.config.ts", ".python-version"])
-def test_after_drop_refuses_a_dropped_member_changing_a_tools_own_settings(world, capsys, path):
-    # Codex review of 5291a869 (P1): `cargo nextest` reads .config/nextest.toml
-    # with no workflow naming it.
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {path: "x = 1\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and path in err
-
-
-@pytest.mark.parametrize("settled", [False, True])
-def test_after_drop_needs_a_job_that_failed_on_the_closed_head_to_run_here(world, capsys,
-                                                                          settled):
-    # Codex review of 5291a869 (P2): a job that failed on the closed head and
-    # is not reported on the new one yet is waited for, and refused once
-    # every run there finished without it.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("Rust daemon / disposable image", "FAILURE")])
-    world.gh.run_lists[head] = [{"status": "COMPLETED" if settled else "IN_PROGRESS",
-                                 "name": "Rust", "databaseId": 2}]
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    if settled:
-        assert "Rust daemon / disposable image did not pass on #900's head (failure)" in err
-        assert "never ran on #901's head" in err
-    else:
-        assert "Rust daemon / disposable image (not reported here yet" in err
-    assert _merge_calls(world) == []
-
-
-def test_after_drop_ignores_a_job_that_passed_on_the_closed_head_and_is_absent_here(world, capsys):
-    # The near miss: absent here and successful there is not waited for.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("Rust daemon / disposable image")])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-# CodeQL's checks are never carried after a drop: the analysis reads the
-# whole tree, and the new head lost the dropped members' code. Two kinds: the
-# jobs of .github/workflows/codeql.yml and the result code scanning posts
-# from their uploads, a check named `CodeQL` in no workflow.
-CODEQL_CHECKS = [("Analyze (rust)", "CodeQL"), ("CodeQL", "")]
-
-
-@pytest.mark.parametrize("name, workflow", CODEQL_CHECKS)
-def test_after_drop_never_carries_a_codeql_check(world, capsys, name, workflow):
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run(name, None, status="IN_PROGRESS", workflow=workflow)],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run(name, workflow=workflow)])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert f"cannot carry ({name}" in err and "CodeQL's checks" in err
-    assert _merge_calls(world) == []
-
-    # Once it passed on the new head itself (and code scanning posted its
-    # result there), the batch merges.
-    world.gh.pr(901)["statusCheckRollup"][-1] = _linked(_run(name, workflow=workflow),
-                                                        NEW_RUN + "9")
-    if workflow:
-        world.gh.pr(901)["statusCheckRollup"].append(_run("CodeQL", workflow=""))
-    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    (comment,) = _comments_on(world, 901)
-    assert f"- {name}: success on this head ({NEW_RUN}9)" in comment
-    assert f"{name}: carried" not in comment
-
-
-@pytest.mark.parametrize("old", ["SUCCESS", "FAILURE", "NEUTRAL"])
-@pytest.mark.parametrize("settled", [False, True])
-@pytest.mark.parametrize("name, workflow", CODEQL_CHECKS)
-def test_after_drop_waits_for_a_codeql_check_not_reported_here_yet(world, capsys, name,
-                                                                    workflow, settled, old):
-    # Never carried, whatever it concluded on the closed head. Code scanning
-    # posts its result after the analysis runs, so that one is waited for even
-    # once every run here finished; an analysis job missing then means the
-    # CodeQL workflow did not run here, which refuses.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run(name, old, workflow=workflow)])
-    world.gh.run_lists[head] = [{"status": "COMPLETED" if settled else "IN_PROGRESS",
-                                 "name": "CI", "databaseId": 1}]
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    if settled and workflow:
-        assert f"{name} ran on #900's head but never on #901's head" in err
-        assert "the CodeQL workflow did not run here" in err
-    else:
-        assert f"{name} (not reported here yet; CodeQL's checks are never carried" in err
-        assert "If it never appears, close #901 and build again without --after-drop" in err
-    assert _merge_calls(world) == []
-
-
-def test_after_drop_waits_for_the_codeql_result_the_closed_head_never_got(world, capsys):
-    # The closed batch closed before code scanning posted its result: the new
-    # head's own result is still waited for, though nothing on the closed
-    # head names it.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("Analyze (rust)", workflow="CodeQL")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("Analyze (rust)", workflow="CodeQL")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "CodeQL (not reported here yet; CodeQL's checks" in err
-    # The wait names its way out, since the result may never be posted.
-    assert "If it never appears, close #901 and build again without --after-drop" in err
-    assert _merge_calls(world) == []
-
-    world.gh.pr(901)["statusCheckRollup"].append(_run("CodeQL", workflow=""))
-    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-def test_after_drop_waits_for_the_codeql_result_when_only_this_head_ran_codeql(world, capsys):
-    # The closed batch predates codeql.yml, so nothing on its head is
-    # CodeQL's: the analysis on this head still needs its own result.
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("Analyze (rust)", workflow="CodeQL")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest")])
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "CodeQL (not reported here yet; CodeQL's checks" in err
-    assert "Analyze (rust) (not reported" not in err
-    assert _merge_calls(world) == []
-
-    world.gh.pr(901)["statusCheckRollup"].append(_linked(_run("CodeQL", workflow=""),
-                                                         NEW_RUN + "8"))
-    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    (comment,) = _comments_on(world, 901)
-    assert f"- CodeQL: success on this head ({NEW_RUN}8)" in comment
-
-
-@pytest.mark.parametrize("analysed", [True, False], ids=["with-analysis", "status-only"])
-def test_after_drop_never_takes_a_codeql_status_context_for_the_result(world, capsys,
-                                                                       analysed):
-    # A status context named CodeQL is another check: it neither stands in
-    # for code scanning's result when the analysis ran, nor makes the batch
-    # wait for that result when it did not.
-    status = {"__typename": "StatusContext", "context": "CodeQL", "state": "SUCCESS",
-              "targetUrl": NEW_RUN + "7"}
-    analysis = [_run("Analyze (rust)", workflow="CodeQL")] if analysed else []
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        *analysis, status],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), *analysis])
-
-    if analysed:
-        assert integrate.main(["merge"]) == 2
-        assert "CodeQL (not reported here yet; CodeQL's checks" in capsys.readouterr().err
-        assert _merge_calls(world) == []
-    else:
-        assert integrate.main(["merge"]) == 0, capsys.readouterr()
-        assert "not reported here yet" not in capsys.readouterr().err
-
-
-def test_after_drop_ignores_a_namesake_of_a_codeql_check_absent_here(world, capsys):
-    # The near miss of the absent case: another workflow's job named CodeQL
-    # that succeeded on the closed head is not waited for.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("CodeQL", workflow="Rust")])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-@pytest.mark.parametrize("check", [
-    _run("CodeQL", workflow="Rust"),            # a job named CodeQL in another workflow
-    _run("Analyze (rust)", workflow="Lint"),    # an Analyze job in another workflow
-], ids=["codeql-job-elsewhere", "analyze-job-elsewhere"])
-def test_after_drop_still_carries_a_namesake_of_a_codeql_check(world, capsys, check):
-    # The near miss: only CodeQL's own workflow and code scanning's result
-    # check are held back (a status context named CodeQL is carried, above).
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        {**check, "status": "IN_PROGRESS", "conclusion": None}],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), check])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    (comment,) = _comments_on(world, 901)
-    assert f"- {check['name']}: carried, success on #900's head" in comment
-
-
-def test_the_codeql_workflow_is_the_one_after_drop_never_carries():
-    # A renamed workflow would silently be carried again.
-    import yaml
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "codeql.yml")
-                              .read_text(encoding="utf-8"))
-    assert workflow["name"] == integrate.CODE_SCANNING_WORKFLOW
-    assert integrate._code_scanning(("check", workflow["name"], "Analyze (rust)"))
-    assert integrate._code_scanning(("check", "", "CodeQL"))
-    assert not integrate._code_scanning(("status", "CodeQL"))
-
-
-def test_after_drop_merge_reads_every_check_again_after_the_comment(world, capsys):
-    # Codex review of 5291a869 (P1): a carried job that fails while the
-    # comment is posted refuses the click.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest", None, status="QUEUED")])
-    original = world.gh.__class__.__call__
-
-    def red_on_comment(self, *args, input=None):
-        out = original(self, *args, input=input)
-        if list(args[:2]) == ["pr", "comment"]:
-            self.pr(901)["statusCheckRollup"][-1] = _run(
-                "Rust / windows-latest", "FAILURE", started="2026-10-21T11:00:00Z")
-        return out
-
-    world.gh.__class__ = type("RedOnComment", (world.gh.__class__,), {"__call__": red_on_comment})
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "Rust / windows-latest (FAILURE)" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("path", ["rust/shim/tests/common/mod.rs", "rust/shim/tests/common/cli.rs",
-                                  "rust/daemon/tests/support/fixtures.json"])
-def test_after_drop_refuses_a_dropped_member_changing_a_shared_rust_test_module(world, capsys,
-                                                                               path):
-    # Codex review of 1a47d8cb (P1): tests/common/ is compiled into many
-    # Rust test binaries.
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {path: "x\n"}, 12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err and path in err
-
-
-def test_after_drop_takes_a_dropped_member_changing_one_rust_test_binary(world, capsys):
-    # The near miss: a top-level tests/*.rs is one test binary of its own.
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"}, 11: {"rust/shim/tests/one_case.rs": "x\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-
-
-def test_after_drop_merge_does_not_take_a_skipped_rerun_for_a_success(world, capsys):
-    # Codex review of 1a47d8cb (P1): a failure followed by a skipped run of
-    # the same check passed nothing.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"),
-        _run("Rust / windows-latest", "FAILURE", started="2026-10-21T10:00:00Z"),
-        _run("Rust / windows-latest", "SKIPPED", started="2026-10-21T11:00:00Z")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "no finished rerun has replaced the failure" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("declaration", ["mod auth_fixture;\n", "#[path = \"x\"]\npub mod auth_fixture;\n"])
-def test_after_drop_refuses_a_rust_test_file_other_binaries_compile_in(world, capsys,
-                                                                      declaration):
-    # Codex review of 28d22ac2 (P1): tests/auth_fixture.rs, pulled into other
-    # test binaries with `mod auth_fixture;`.
-    world.advance_master({"rust/shim/tests/uses_it.rs": declaration + "fn t() {}\n"})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"rust/shim/tests/auth_fixture.rs": "pub fn f() {}\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 2
-
-    err = capsys.readouterr().err
-    assert "changes code every test or job shares" in err
-    assert "rust/shim/tests/auth_fixture.rs" in err
-
-
-def test_after_drop_takes_a_rust_test_file_no_binary_compiles_in(world, capsys):
-    # The near miss: a module name that merely starts the same.
-    world.advance_master({"rust/shim/tests/uses_it.rs": "mod auth_fixture_two;\nfn t() {}\n"})
-    _closed_red(world, capsys, {10: {"b.txt": "b\n"},
-                                11: {"rust/shim/tests/auth_fixture.rs": "pub fn f() {}\n"},
-                                12: {"d.txt": "d\n"}})
-
-    assert _build("--after-drop", "900") == 0, capsys.readouterr()
-
-
-@pytest.mark.parametrize("first", ["STALE", "ACTION_REQUIRED"])
-def test_after_drop_merge_holds_any_non_pass_until_a_success(world, capsys, first):
-    # Codex review of 28d22ac2 (P2): a stale run whose rerun is pending.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"),
-        _run("Rust / windows-latest", first, started="2026-10-21T10:00:00Z"),
-        _run("Rust / windows-latest", None, status="IN_PROGRESS",
-             started="2026-10-21T11:00:00Z")])
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "no finished rerun has replaced the failure" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
-def _skipped_lane_after_a_failure(world, capsys) -> str:
-    """#901's head skips `test-lite-windows`, which failed on #900's."""
-    return _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("test-lite-windows", "SKIPPED")],
-        rollup=[_run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("test-lite-windows", "FAILURE")])
-
-
-def test_after_drop_counts_a_skip_as_a_pass_as_merge_does(world, capsys):
-    # AFTER_DROP_SKIP_PASSES (True, pending the conductor): scope skips a
-    # lane once the dropped change that triggered it is gone.
-    _skipped_lane_after_a_failure(world, capsys)
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-def test_after_drop_demands_a_success_when_skips_do_not_pass(world, capsys, monkeypatch):
-    # Codex review of f68d07e7 (P1): with the flag off, a lane that failed
-    # on the closed head and was skipped here refuses.
-    monkeypatch.setattr(integrate, "AFTER_DROP_SKIP_PASSES", False)
-    _skipped_lane_after_a_failure(world, capsys)
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "test-lite-windows did not pass on #900's head and was skipped on #901's head" in err
-    assert "not a pass for a job that failed before" in err
-    assert _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("skips_pass", [True, False])
-def test_after_drop_carries_an_absent_job_skipped_on_the_closed_head_only_by_the_flag(
-        world, capsys, monkeypatch, skips_pass):
-    monkeypatch.setattr(integrate, "AFTER_DROP_SKIP_PASSES", skips_pass)
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("test-lite-macos", "SKIPPED")])
-
-    code = integrate.main(["merge"])
-
-    err = capsys.readouterr().err
-    if skips_pass:
-        assert code == 0, err
-    else:
-        assert code == 2 and "test-lite-macos did not pass on #900's head (skipped)" in err
-
-
-def _lane_after_a_failure(world, capsys, *new_checks: dict) -> str:
-    """#901's head with `new_checks` beside the required lanes; `test-lite-windows`
-    failed on #900's head."""
-    return _after_drop_opened(world, capsys, [
-        _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"), *new_checks],
-        rollup=[_run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("test-lite-windows", "FAILURE")])
-
-
-def test_after_drop_takes_a_lane_its_successful_scope_skipped_in_a_clean_run(world, capsys):
-    # The conductor's ruling: a skip stands for a pass only behind the
-    # workflow's own successful scope, in a run with nothing red.
-    _lane_after_a_failure(world, capsys, _run("scope"), _run("test-lite-windows", "SKIPPED"))
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-def test_after_drop_refuses_a_skip_while_its_scope_failed(world, capsys):
-    _lane_after_a_failure(world, capsys, _run("scope", "FAILURE"),
-                          _run("test-lite-windows", "SKIPPED"))
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "scope (FAILURE)" in capsys.readouterr().err and _merge_calls(world) == []
-
-
-def test_after_drop_refuses_a_skip_in_a_run_with_a_cancelled_job(world, capsys):
-    _lane_after_a_failure(world, capsys, _run("scope"), _run("test-lite-windows", "SKIPPED"),
-                          _run("test-lite-macos", "CANCELLED"))
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "test-lite-macos (CANCELLED)" in capsys.readouterr().err and _merge_calls(world) == []
-
-
-def test_after_drop_refuses_a_neutral_job_after_a_failure(world, capsys):
-    _lane_after_a_failure(world, capsys, _run("scope"), _run("test-lite-windows", "NEUTRAL"))
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "test-lite-windows did not pass on #900's head and was neutral" in err
-    assert "not a pass for a job that failed before" in err
-
-
-def test_after_drop_takes_a_job_neutral_on_both_heads(world, capsys):
-    # The near miss: neutral on the closed head too, so it did not fail before.
-    _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("CodeQL", "NEUTRAL")],
-        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run("CodeQL", "NEUTRAL")])
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-
-def _skip_plan() -> "integrate.Plan":
-    return integrate.Plan(branch=f"integrate/{DATE}-batch-2", base_sha="0" * 40, head="1" * 40,
-                          pr=901, after_drop={"batch": 900})
-
-
-def _keyed(*checks: dict) -> dict:
-    return {integrate._check_key(c): c for c in checks}
-
-
-@pytest.mark.parametrize("scope, cause", [
-    (_run("scope", "FAILURE"), "scope job did not succeed (failure)"),
-    (_run("scope", None, status="IN_PROGRESS"), "scope job did not succeed (unfinished)"),
-    (None, "scope job did not succeed (missing)")])
-def test_after_drop_names_the_scope_condition_a_skip_fails(scope, cause):
-    lane = _run("test-lite-windows", "SKIPPED")
-    new = _keyed(lane, *([scope] if scope else []))
-
-    assert cause in integrate._after_drop_skipped(lane, new, _skip_plan())
-
-
-def test_after_drop_names_the_red_job_that_voids_a_skip():
-    lane = _run("test-lite-windows", "SKIPPED")
-    new = _keyed(lane, _run("scope"), _run("test-lite-macos", "CANCELLED"))
-
-    why = integrate._after_drop_skipped(lane, new, _skip_plan())
-
-    assert "CI's run there has test-lite-macos red or cancelled" in why
-
-
-def test_after_drop_judges_a_rust_lane_skip_by_the_rust_workflows_scope():
-    lane = _run("Parity checks / ubuntu-latest", "SKIPPED", workflow="Rust shim")
-    plan = _skip_plan()
-
-    assert integrate._after_drop_skipped(lane, _keyed(lane, _run("Scope", workflow="Rust shim")),
-                                         plan) is None
-    # CI's `scope` is not the Rust workflow's.
-    assert "scope job did not succeed (missing)" in integrate._after_drop_skipped(
-        lane, _keyed(lane, _run("scope")), plan)
-
-
-# -- A Rust-only batch runs only its real-client tests locally (maintainer ruling,
-# 3 December 2026)
-# CI's own scope step decides, read from master and run on the batch's diff,
-# exactly as on the batch pull request; anything it cannot decide needs the suite.
-
-CI_YML = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-# A scope step a member could write to skip the Python lanes whatever it changes.
-HIJACKED_SCOPE = json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-    "id": "scope", "shell": "bash",
-    "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}})
-
-
-def _needs_scope_bash():
-    if integrate._scope_bash() is None:
-        pytest.skip("needs bash (Git Bash on Windows) to run CI's scope step")
-
-
-# Tests the real native client reaches through its variable: by naming it,
-# through a helper that does, a helper of a helper, a package, or a helper
-# loaded by its file name. The variable is never spelled out in this file, or
-# the real selection would take this file in.
-_READS = f'import os\n\ndef binary():\n    return os.environ.get("{integrate.REAL_CLIENT_CHANNEL}")\n'
-CLIENT_TESTS = {
-    "tests/fake_client_helper.py": _READS,
-    "tests/fake_reference.py": "from fake_client_helper import binary\n",
-    "tests/fake_pkg/__init__.py": _READS,
-    "tests/fake_loaded.py": _READS,
-    "tests/test_plain.py": "def test_x(): pass\n",
-    "tests/test_reads_it.py": "def test_x():\n    pass\n" + _READS,
-    "tests/test_through_a_helper.py": "from tests.fake_client_helper import binary\n",
-    "tests/test_through_two.py": "import fake_reference\n",
-    "tests/test_through_a_package.py": "import tests.fake_pkg\n",
-    "tests/test_through_runpy.py":
-        "import runpy\nfrom pathlib import Path\n\n"
-        "HELPER = runpy.run_path(str(Path(__file__).with_name('fake_loaded.py')))\n",
-}
-CLIENT_SELECTION = ["tests/test_reads_it.py", "tests/test_through_a_helper.py",
-                    "tests/test_through_a_package.py", "tests/test_through_runpy.py",
-                    "tests/test_through_two.py"]
-
-
-def _rust_only_batch(world, extra: dict[str, str] | None = None, *, ci: str | None = CI_YML,
-                     tests: dict[str, str] | None = None) -> None:
-    world.advance_master({**({".github/workflows/ci.yml": ci} if ci is not None else {}),
-                          **(CLIENT_TESTS if tests is None else tests)})
-    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n",
-                                  "changelog.d/2026-12-02-a.md": "### Fixed\n\n- a\n"}))
-    world.gh.add(21, world.pr(21, {"rust/shim/src/b.rs": "pub fn b() {}\n", **(extra or {})}))
-
-
-def _ran(results) -> list[list[str]]:
-    """The pytest arguments of each run the stand-in for the remote suite wrote."""
-    return [json.loads(p.read_text(encoding="utf-8"))["args"] for p in sorted(results.glob("*.json"))]
-
-
-def test_a_rust_only_batch_runs_only_its_real_client_tests(world, monkeypatch, tmp_path, capsys):
-    _needs_scope_bash()
-    _rust_only_batch(world)
-    assert _build("--dry-run") == 0, capsys.readouterr()
-    assert ("would need only the local real-client tests "
-            f"(`{integrate.SUITE_COMMAND}`, 5 test files): Rust-only batch") in capsys.readouterr().out
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert f"1. {integrate.SUITE_COMMAND}   (Rust-only batch: " in out
-    assert "so only the 5 test files the real native client reaches" in out
-    assert "open --suite <suite.json> --harness <harness.json>" in out
-    head = _git(world.work, "rev-parse", "HEAD")
-    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-
-    assert integrate.main(["suite"]) == 0
-    out = capsys.readouterr().out
-    assert len(seen) == 1 and _ran(results) == [CLIENT_SELECTION]
-    assert "Running only the 5 test files the real native client reaches" in out
-
-    assert integrate.main(["open", *_gate_args(world)]) == 2
-    assert "give the local full suite's result" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-    assert _open(world, args=CLIENT_SELECTION) == 0, capsys.readouterr()
-    (_, body), = world.gh.bodies("create")
-    line = body.split("- Local full suite:")[1].splitlines()[0]
-    assert line.startswith(f" {integrate.RUST_ONLY_SUITE}: CI's scope step")
-    assert f"its 5 real-client test files passed at `{head}`" in line
-
-
-@pytest.mark.parametrize("args", [
-    CLIENT_SELECTION[:-1],                                # one left out
-    [*CLIENT_SELECTION, "tests/test_docs.py"],            # one more
-    ["tests/test_docs.py"],
-    [*CLIENT_SELECTION, "-k", "nothing"],
-], ids=["fewer", "more", "other", "narrowed"])
-def test_a_rust_only_batch_refuses_a_run_that_selected_other_tests(world, capsys, args):
-    _needs_scope_bash()
-    _rust_only_batch(world)
-    assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
-    assert _open(world, args=args) == 2
-    assert "nor exactly this Rust-only batch's 5 real-client test files" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-def test_a_rust_only_batch_still_opens_with_a_full_suite_result(world, capsys):
-    _needs_scope_bash()
-    _rust_only_batch(world)
-    assert _build() == 0, capsys.readouterr()
-    assert _open(world) == 0, capsys.readouterr()
-    (_, body), = world.gh.bodies("create")
-    line = body.split("- Local full suite:")[1].splitlines()[0]
-    assert line.startswith(" passed at") and integrate.RUST_ONLY_SUITE not in line
-
-
-def test_a_selected_run_is_refused_for_a_batch_that_is_not_rust_only(world, capsys):
-    _needs_scope_bash()
-    _rust_only_batch(world, {"ops/tool.py": "x = 1\n"})
-    assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
-    assert _open(world, args=CLIENT_SELECTION) == 2
-    err = capsys.readouterr().err
-    assert "is a selected run" in err and "not the full suite;" in err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-@pytest.mark.parametrize("case", ["no-reader", "conftest", "unparseable", "outside-tests"])
-def test_a_rust_only_batch_runs_the_full_suite_when_its_client_tests_cannot_be_selected(
-        world, monkeypatch, tmp_path, capsys, case):
-    tests = {"no-reader": {"tests/test_plain.py": "def test_x(): pass\n"},
-             # A conftest fixture can hand the client to any test.
-             "conftest": {**CLIENT_TESTS, "tests/conftest.py": "import fake_client_helper\n"},
-             "unparseable": {**CLIENT_TESTS, "tests/test_broken.py": "def (:\n"},
-             # A module outside tests/ could hand the client to any test.
-             "outside-tests": {**CLIENT_TESTS, "ops/client_path.py": _READS}}[case]
-    _needs_scope_bash()
-    _rust_only_batch(world, tests=tests)
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert "Rust-only batch, but its real-client tests cannot be selected" in out
-    assert f"1. {integrate.SUITE_COMMAND}   (the full suite" in out
-    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    assert "so the full suite runs" in capsys.readouterr().out
-    assert _ran(results) == [[]]
-
-
-def test_the_remote_run_carries_the_selection_as_pytest_arguments(world, monkeypatch):
-    calls = []
-
-    class Done:
-        returncode = 0
-
-    monkeypatch.setattr(integrate, "_out", lambda *args: str(world.work))
-    monkeypatch.setattr(integrate.subprocess, "run", lambda argv, **kw: calls.append(argv) or Done())
-    integrate._run_remote_suite("0" * 40)
-    integrate._run_remote_suite("0" * 40, CLIENT_SELECTION)
-    full, selected = calls
-    assert len(full) == 4 and selected[4:] == CLIENT_SELECTION
-
-
-def test_the_real_client_reaches_tests_only_through_its_variable():
-    """The launcher hands the built client over in the one variable the
-    selection follows, the helpers that find it for the tests read it, and
-    the real tree's selection holds tests that drive the client and not
-    this file. It cannot catch a test finding the client another way."""
-    selection, why = integrate._real_client_selection("HEAD")
-    assert selection, why
-    launcher = (ROOT / "ops" / "wsl-suite.sh").read_text(encoding="utf-8")
-    assert f"export {integrate.REAL_CLIENT_CHANNEL}=" in launcher
-    helpers = sorted((ROOT / "tests").glob("native_*.py"))
-    assert len(helpers) >= 2
-    for helper in helpers:
-        assert f'os.environ.get("{integrate.REAL_CLIENT_CHANNEL}"' in helper.read_text(encoding="utf-8")
-    installers = [n for n in selection if n.startswith("tests/test_installer_") and n.endswith("_native.py")]
-    assert len(installers) >= 10 and "tests/test_integrate_script.py" not in selection
-
-
-@pytest.mark.parametrize("extra", [
-    {"ops/tool.py": "x = 1\n"},                       # one Python file
-    {"tests/test_tool.py": "def test_x(): pass\n"},
-    {"README.md": "readme, again\n"},
-    # A member that rewrites the classifier itself: master's copy decides.
-    {".github/workflows/ci.yml": HIJACKED_SCOPE},
-], ids=["python-file", "python-test", "docs", "hijacked-classifier"])
-def test_a_batch_that_is_not_rust_only_still_needs_the_suite(world, monkeypatch, tmp_path, capsys, extra):
-    _needs_scope_bash()
-    _rust_only_batch(world, extra)
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert integrate.SUITE_COMMAND in out and "Rust-only" not in out
-    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
-
-    assert integrate.main(["suite"]) == 0
-    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
-    assert integrate.main(["open", *_gate_args(world)]) == 2
-    assert "give the local full suite's result" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-@pytest.mark.parametrize("case", ["no-workflow", "no-scope-step", "no-bash", "unexpected-call", "no-verdict",
-                                  "two-verdicts", "one-line", "step-fails", "not-bash"])
-def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
-        world, monkeypatch, tmp_path, capsys, case):
-    ci = {"no-workflow": None,
-          "no-scope-step": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": []}}}),
-          # The step may call git only for the batch's diff; anything else
-          # is not the decision CI makes on the batch pull request.
-          "unexpected-call": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "bash",
-              "run": 'git fetch origin || true; echo "python=false" >> "$GITHUB_OUTPUT"; '
-                     'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
-          # Only rust_only=true with python=false skips; any other answer needs the suite.
-          "no-verdict": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "bash", "run": 'echo "python=false" >> "$GITHUB_OUTPUT"'}]}}}),
-          "two-verdicts": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "bash",
-              "run": 'echo "python=true" >> "$GITHUB_OUTPUT"; echo "python=false" >> "$GITHUB_OUTPUT"; '
-                     'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
-          # GitHub reads this line as one `python` output, not as two.
-          "one-line": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "bash",
-              "run": 'echo "python=false rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
-          "step-fails": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "bash",
-              "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"; '
-                     'exit 3'}]}}}),
-          # A step CI would not run under bash is not run here either.
-          "not-bash": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-              "id": "scope", "shell": "pwsh",
-              "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}})
-          }.get(case, CI_YML)
-    if case == "no-bash":
-        monkeypatch.setattr(integrate, "_scope_bash", lambda: None)
-    else:
-        _needs_scope_bash()
-    _rust_only_batch(world, ci=ci)
-    assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert "cannot tell whether this batch is Rust-only" in out and integrate.SUITE_COMMAND in out
-    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
-
-    assert integrate.main(["suite"]) == 0
-    out = capsys.readouterr().out
-    assert len(seen) == 1
-    assert "cannot tell whether this batch is Rust-only" in out and "so the full suite runs" in out
-    assert integrate.main(["open", *_gate_args(world)]) == 2
-    assert "give the local full suite's result" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-@pytest.mark.parametrize("given", ["failed", "other-commit", "note"])
-def test_a_rust_only_batch_still_checks_a_suite_result_it_is_given(world, capsys, given):
-    """A red or wrong result refuses a Rust-only batch too."""
-    _needs_scope_bash()
-    _rust_only_batch(world)
-    assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
-    if given == "note":
-        code = integrate.main(["open", "--suite-note", "box, no head named, passed", *_gate_args(world)])
-        expect = "must name the batch head"
-    else:
-        code = _open(world, **({"exit_code": 1} if given == "failed" else {"commit": "0" * 40}))
-        expect = "the suite failed" if given == "failed" else "not this batch head"
-    assert code == 2
-    assert expect in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-def test_the_rust_only_decision_is_the_ci_scope_steps_own():
-    """The step `_rust_only` runs is ci.yml's scope classifier, and it calls
-    git exactly as the stand-in expects; a drift fails here, not silently."""
-    import yaml
-    step = next(s for s in yaml.safe_load(CI_YML)["jobs"]["scope"]["steps"] if s.get("id") == "scope")
-    assert step["shell"] == "bash"
-    assert 'pull_request) base=HEAD^1 ;;' in step["run"]
-    assert 'git diff --no-renames --name-only "$base" HEAD' in step["run"]
-    assert 'echo "rust_only=true" >> "$GITHUB_OUTPUT"' in step["run"]
-
-
-def test_the_scope_bash_is_never_one_inside_the_batch_checkout(world, monkeypatch):
-    """A member could add a `bash` to the batch; the classifier never runs it."""
-    planted = world.work / "bin" / ("bash.exe" if os.name == "nt" else "bash")
-    planted.parent.mkdir()
-    planted.write_text("#!/bin/sh\necho python=false rust_only=true\n", encoding="utf-8")
-    planted.chmod(0o755)
-    if os.name == "nt":
-        # Git's exec path as if Git for Windows were installed inside the checkout.
-        real_out = integrate._out
-        monkeypatch.setattr(integrate, "_out", lambda *a: str(world.work / "mingw64" / "libexec" / "git-core")
-                            if a == ("--exec-path",) else real_out(*a))
-        monkeypatch.setattr(integrate, "Path", _PathWithoutProgramFiles)
-    else:
-        monkeypatch.setenv("PATH", f"{planted.parent}{os.pathsep}{os.environ['PATH']}")
-    found = integrate._scope_bash()
-    assert found is None or Path(found).resolve() != planted.resolve()
-    assert found is None or world.work.resolve() not in Path(found).resolve().parents
-
-
-class _PathWithoutProgramFiles(type(Path())):
-    """Path, with the fixed Git for Windows location missing."""
-    def is_file(self):
-        return False if str(self).startswith(r"C:\Program Files\Git") else super().is_file()
-
-
-def test_a_quoted_rust_path_is_not_rust_only_whatever_the_checkout_config(world, monkeypatch, tmp_path, capsys):
-    """The hosted runner quotes a non-ASCII path, so `"rust/...` falls outside
-    CI's allowlist; a checkout with core.quotePath=false must not skip the suite."""
-    _needs_scope_bash()
-    _git(world.work, "config", "core.quotePath", "false")
-    _rust_only_batch(world, {"rust/shim/src/été.rs": "pub fn e() {}\n"})
-    assert _build() == 0, capsys.readouterr()
-    assert integrate.SUITE_COMMAND in capsys.readouterr().out
-    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
-
-
-HIJACKED_GREP = 'grep() { [ "$1" = -qE ]; }\n'   # would make any diff look Rust-only
-
-
-@pytest.mark.parametrize("via", ["bash-env", "path"])
-def test_the_scope_step_runs_without_the_callers_shell_setup(world, monkeypatch, tmp_path, capsys, via):
-    """Nothing in the caller's environment reaches the step: a BASH_ENV, or a
-    PATH entry (here inside the batch checkout) holding another `grep`."""
-    _needs_scope_bash()
-    _rust_only_batch(world, {"ops/tool.py": "x = 1\n"})
-    if via == "bash-env":
-        hook = tmp_path / "hook.sh"
-        hook.write_text(HIJACKED_GREP, encoding="utf-8", newline="\n")
-        monkeypatch.setenv("BASH_ENV", hook.as_posix())
-    else:
-        planted = world.work / "tools" / "grep"
-        planted.parent.mkdir()
-        planted.write_text('#!/bin/sh\n[ "$1" = -qE ]\n', encoding="utf-8", newline="\n")
-        planted.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{planted.parent}{os.pathsep}{os.environ['PATH']}")
-    assert _build() == 0, capsys.readouterr()
-    assert integrate.SUITE_COMMAND in capsys.readouterr().out
-    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
-
-
-def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
-        world, monkeypatch, tmp_path, capsys):
-    """A stacked batch is classified on its own diff from the open parent, as
-    the integrate/* batch it is rebuilt into, by master's ci.yml, not the
-    parent's (whose unmerged member here rewrote it to run the lanes always)."""
-    _needs_scope_bash()
-    world.advance_master({".github/workflows/ci.yml": CI_YML, **CLIENT_TESTS})
-    always = json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
-        "id": "scope", "shell": "bash", "run": 'echo "python=true" >> "$GITHUB_OUTPUT"'}]}}})
-    world.gh.add(10, world.pr(10, {"parent.txt": "first batch\n", ".github/workflows/ci.yml": always}))
-    assert _publish(world) == 0, capsys.readouterr()
-    work = world.work.parent / "stack workspace"
-    _git(world.work, "worktree", "add", "-q", "--detach", str(work), "origin/master")
-    world.gh.add(11, world.pr(11, {"rust/daemon/src/lib.rs": "pub fn next() {}\n"}))
-    monkeypatch.chdir(work)
-    assert _build("--stacked") == 0, capsys.readouterr()
-    branch = _git(work, "branch", "--show-current")
-    assert branch.startswith(f"stacked/{DATE}-batch-")
-    assert ("Run `suite` (only its real-client tests: Rust-only batch) and `harness` here"
-            in capsys.readouterr().out)
-    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    out = capsys.readouterr().out
-    assert "Running only the 5 test files" in out and _ran(results) == [CLIENT_SELECTION]
-    assert f"keep the result for `build --from-stacked {branch}`" in out
-
-
-# -- A batch of only Rust and documentation keeps its full local suite --
-# Hosted CI skips the Python suite lanes for one (maintainer, 22 December
-# 2026); locally `suite` and `open` ask for exactly what they did before.
-
-GUIDE = "docs/guide/dreaming.md"
-DOCS_CLASSIFIER = {**{path: (ROOT / path).read_text(encoding="utf-8") for path in integrate.DOCS_SCOPE_FILES},
-                   # The census module `build` also runs: here it regenerates nothing.
-                   integrate.CENSUS: "EXTENSIONS = {'.md'}\nCURRENCY_INPUTS = set()\n"
-                                     "def fetch_frozen_sources(root=None):\n    return True\n"}
-
-
-def _rust_docs_batch(world) -> None:
-    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, **CLIENT_TESTS, GUIDE: "# Dreaming\n"})
-    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n"}))
-    world.gh.add(21, world.pr(21, {GUIDE: "# Dreaming, again\n"}))
-
-
-def test_a_rust_and_docs_batch_keeps_the_full_local_suite(world, monkeypatch, tmp_path, capsys):
-    _needs_scope_bash()
-    _rust_docs_batch(world)
-    assert _build() == 0, capsys.readouterr()
-    assert f"1. {integrate.SUITE_COMMAND}   (the full suite" in capsys.readouterr().out
-    # The premise: hosted CI does skip its lanes for this batch.
-    branch = _git(world.work, "branch", "--show-current")
-    assert integrate._rust_docs(integrate.Plan.load(branch)) is True
-    _, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    assert _ran(results) == [[]]
-    capsys.readouterr()
-
-    # Its real-client tests alone, which a Rust-only batch may give, do not open it.
-    assert _open(world, args=CLIENT_SELECTION) == 2
-    err = capsys.readouterr().err
-    assert "is a selected run" in err and "not the full suite;" in err
-    assert integrate.main(["open", *_gate_args(world)]) == 2
-    assert "give the local full suite's result" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-    assert _open(world) == 0, capsys.readouterr()
-    (_, body), = world.gh.bodies("create")
-    line = body.split("- Local full suite:")[1].splitlines()[0]
-    assert line.startswith(" passed at") and "not required" not in line
-
-
-def _classifier_answering(answer: str) -> str:
-    """Master's classifier with a later rust_docs_paths that returns `answer`."""
-    source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
-    edited = source.replace("def git(*args: str) -> str:", f"def rust_docs_paths(paths, regular):\n    return {answer}"
-                            "\n\n\ndef git(*args: str) -> str:", 1)
-    assert edited != source
-    return edited
-
-
-@pytest.mark.parametrize("case, verdict", [
-    ("masters", True), ("older-master", False), ("no-classifier", False),
-    ("broken-classifier", None), ("missing-import", None), ("odd-answer", None), ("batch-edits-it", False)])
-def test_the_rust_and_docs_verdict_is_master_s_classifier(world, capsys, case, verdict):
-    _needs_scope_bash()
-    source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
-    files = dict(DOCS_CLASSIFIER)
-    if case in ("no-classifier", "missing-import"):
-        del files[integrate.DOCS_SCOPE if case == "no-classifier" else integrate.CI_SCOPE_CODE]
-    files.update({"older-master": {integrate.DOCS_SCOPE: source.replace("rust_docs_paths", "another_name")},
-                  "broken-classifier": {integrate.DOCS_SCOPE: "raise SystemExit(3)\n"},
-                  "odd-answer": {integrate.DOCS_SCOPE: _classifier_answering("1")},
-                  }.get(case, {}))
-    world.advance_master({**files, GUIDE: "# Dreaming\n"})
-    changed = {"rust/daemon/src/a.rs": "pub fn a() {}\n", GUIDE: "# Dreaming, again\n"}
-    if case == "batch-edits-it":
-        # Its own copy would say yes; master's refuses a batch that edits it.
-        changed[integrate.DOCS_SCOPE] = _classifier_answering("paths")
-    head = world.pr(20, changed)
-    _git(world.work, "fetch", "-q", "origin")
-    _git(world.work, "fetch", "-q", "origin", head)
-    base = _git(world.work, "rev-parse", "origin/master")
-    plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1", base_sha=base, head=head)
-    assert integrate._rust_docs(plan) is verdict
-
-
-def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mixed", drop: str = "document") -> str:
-    """A batch that lost a member (by default a document), built again after
-    the drop. Its `test` was skipped by scope on both heads, and `guards`
-    passed on the closed one, which held the file that kept another's reader
-    green."""
-    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, GUIDE: "# Dreaming\n"})
-    mixed = {"mixed": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {GUIDE: "# Dreaming, again\n"}},
-             "rust-only": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {"rust/shim/b.rs": "// b\n"}},
-             "docs-only": {10: {"docs/a.md": "# a\n"}, 12: {GUIDE: "# Dreaming, again\n"}}}[changed]
-    lanes = [_run("scope"), _run("test", "SKIPPED"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")]
-    return _after_drop_opened(
-        world, capsys, [*lanes, _run("Rust / windows-latest"), *([guards] if guards else [])],
-        files={**mixed, 11: {"docs/generated.md": "for the dropped member\n"} if drop == "document" else
-               {"rust/shim/c.rs": "// c\n"}},
-        rollup=[*lanes, _run("guards"), _run("Rust / windows-latest", "FAILURE")])
-
-
-@pytest.mark.parametrize("guards, says", [
-    # The drop alone broke a document's reader: the new head's guards is red.
-    (_run("guards", "FAILURE"), "guards (FAILURE)"),
-    (_run("guards", None, status="IN_PROGRESS"), "cannot carry (guards"),
-    (_run("guards", "SKIPPED"), "so nothing ran the tests that stand in for the skipped suite"),
-    (_run("guards", "NEUTRAL"), "it must succeed on the new head"),
-    (None, "guards (not reported yet)"),
-])
-def test_after_drop_never_carries_the_document_tests_of_a_rust_and_docs_head(world, capsys, guards, says):
-    _needs_scope_bash()
-    _mixed_after_drop(world, capsys, guards)
-
-    assert integrate.main(["merge"]) == 2
-
-    assert says in capsys.readouterr().err and _merge_calls(world) == []
-
-
-def test_after_drop_merges_a_rust_and_docs_head_whose_guards_passed_on_it(world, capsys):
-    _needs_scope_bash()
-    head = _mixed_after_drop(world, capsys, _run("guards"))
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    (args,) = _merge_calls(world)
-    assert args[args.index("--match-head-commit") + 1] == head
-    (comment,) = _comments_on(world, 901)
-    assert "- test: skipped on this head" in comment and "- guards: success on this head" in comment
-
-
-@pytest.mark.parametrize("changed, drop", [("docs-only", "rust"), ("rust-only", "document")])
-def test_after_drop_never_carries_guards_from_a_closed_rust_and_docs_head(world, capsys, changed, drop):
-    """The drop took the last Rust or the last document, so the new head is
-    documentation or Rust alone. The closed head's `guards` stood in for the
-    suite, where a skipped one was never carried before."""
-    _needs_scope_bash()
-    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
-
-    assert integrate.main(["merge"]) == 2
-
-    assert "cannot carry (guards" in capsys.readouterr().err and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("changed, drop", [("rust-only", "rust"), ("docs-only", "document")])
-def test_after_drop_still_carries_guards_between_heads_of_one_kind(world, capsys, changed, drop):
-    _needs_scope_bash()
-    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    (comment,) = _comments_on(world, 901)
-    assert "- guards: carried, success on #900's head" in comment
-
-
-# ── `merge` and code scanning: alerts in test code (maintainer, 7 December 2026) ──
-# When code scanning's `CodeQL` result alone stands between a batch and its
-# merge, `merge` dismisses the open alerts on the batch's merge ref as "used
-# in tests" when every one sits in test code at the batch head, and none
-# otherwise. Every call to GitHub is FakeGh's.
+# ── `merge` and code scanning ──
+# A red `CodeQL` result refuses the merge, naming its open alerts; `merge`
+# changes none. The conductor may dismiss alerts in test code by hand, and
+# `merge` re-checks every such dismissal (below). Every call to GitHub is
+# FakeGh's.
 
 SCANNING_DEFINITION = json.dumps({"schema": 1, "globs": [
     {"glob": "**/*_tests.rs", "language": "rust", "why": "declared under #[cfg(test)]"},
@@ -10293,7 +6531,6 @@ def _scanned(world, capsys, files: dict[str, str] | None = None) -> tuple[str, d
     batch = world.gh.pr(900)
     batch["statusCheckRollup"] = _green(_run("Analyze (rust)", workflow="CodeQL"), _codeql())
     world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
-    world.gh.green_on_dismiss = 900
     return head, batch
 
 
@@ -10309,261 +6546,200 @@ def _dismissals(world) -> list[list[str]]:
     return [args for args, _ in world.gh.calls if args[:3] == ["api", "--method", "PATCH"]]
 
 
-def test_merge_dismisses_alerts_in_test_code_and_merges(world, capsys):
-    head, batch = _scanned(world, capsys)
-    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12),
-                       _alert(106, "rust/shim/src/cli/update/documents.rs", 9),
-                       _alert(107, "rust/shim/tests/board_policy.rs", 3,
-                              rule="rust/hard-coded-cryptographic-value")]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    out = capsys.readouterr().out
-    assert [a[3] for a in _dismissals(world)] == [
-        f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{n}" for n in (105, 106, 107)]
-    comments = {a["number"]: a["dismissed_comment"] for a in world.gh.alerts}
-    assert all(len(c) <= 280 for c in comments.values())
-    assert "rust/cleartext-logging" in comments[105] and "postgres_tests.rs" in comments[105]
-    assert "#[cfg(test)] item (lines 5-11)" in comments[106]
-    assert all("ops/integrate.py merge" in c and "standing permission" in c
-               for c in comments.values())
-    (listing,) = _comments_on(world, 900)
-    for line in ("#105 rust/cleartext-logging at rust/shim/src/cli/update/postgres_tests.rs:12",
-                 "#106 rust/cleartext-logging at rust/shim/src/cli/update/documents.rs:9",
-                 "#107 rust/hard-coded-cryptographic-value at rust/shim/tests/board_policy.rs:3"):
-        assert line in listing and line in out
-    (args,) = _merge_calls(world)
-    assert args[-1] == head and batch["state"] == "MERGED"
+MAY_DISMISS = "so the conductor may dismiss them on GitHub"
+DOCUMENTS = "rust/shim/src/cli/update/documents.rs"      # SCANNED_PRODUCTION: line 9 is test code, 13 is not
 
 
-@pytest.mark.parametrize("line, why", [
-    (12, "one line after the #[cfg(test)] module's closing brace"),
-    (13, "production code after the module"),
-    (18, "inside #[cfg(not(test))]"),
-    (23, 'inside #[cfg(any(test, feature = "x"))]'),
-])
-def test_merge_dismisses_nothing_for_an_alert_outside_a_test_item(world, capsys, line, why):
+def test_merge_names_red_codeql_alerts_that_are_all_test_code_and_changes_none(world, capsys):
     _scanned(world, capsys)
-    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12),
-                       _alert(106, "rust/shim/src/cli/update/documents.rs", line)]
+    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12), _alert(106, DOCUMENTS, 9)]
 
-    assert integrate.main(["merge"]) == 2, why
+    assert integrate.main(["merge"]) == 2
 
     err = capsys.readouterr().err
-    assert f"#106 rust/cleartext-logging at rust/shim/src/cli/update/documents.rs:{line}" in err
-    assert "#105" not in err                       # only the culprit is named
-    assert "Nothing was dismissed (all or none)" in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-    assert _comments_on(world, 900) == []
+    assert "#105 rust/cleartext-logging at rust/shim/src/cli/update/postgres_tests.rs:12" in err
+    assert f"#106 rust/cleartext-logging at {DOCUMENTS}:9" in err and MAY_DISMISS in err
+    assert "nothing was merged" in err and _dismissals(world) == [] and _merge_calls(world) == []
 
 
-def test_merge_dismisses_nothing_for_an_alert_spanning_out_of_a_test_item(world, capsys):
+@pytest.mark.parametrize("alert, why", [
+    (_alert(106, DOCUMENTS, 13), "which is not test code"),
+    (_alert(106, DOCUMENTS, 9, tool="Other"), "not raised by CodeQL"),
+    (_alert(106, DOCUMENTS, 900), "its line could not be read"),
+    (_alert(106, "rust/shim/src/gone.rs", 1), "could not be read"),
+], ids=["production", "another-tool", "past-the-end", "no-such-file"])
+def test_merge_advises_no_dismissal_unless_every_alert_is_test_code(world, capsys, alert, why):
+    # A dismissal holds for the whole repository, also when this batch is
+    # then abandoned, so the verdict comes before it and is all or none.
     _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9, 13)]
+    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12), alert]
 
     assert integrate.main(["merge"]) == 2
-    assert "not in a test-only file" in capsys.readouterr().err
+
+    err = capsys.readouterr().err
+    assert "#105 " in err and "#106 " in err and why in err and MAY_DISMISS not in err, err
+    assert "fix the code" in err and "only the maintainer dismisses" in err
     assert _dismissals(world) == [] and _merge_calls(world) == []
 
 
-@pytest.mark.parametrize("path", ["rust/shim/src/cli/test_login/scram.rs",
-                                  "ops/testing_tools.py", "rust/shim/src/attests.rs"])
-def test_merge_dismisses_nothing_in_a_test_looking_production_file(world, capsys, path):
-    _scanned(world, capsys, {"ops/testing_tools.py": "x = 1\n" * 20,
-                             "rust/shim/src/attests.rs": "fn a() {}\n" * 20})
-    world.gh.alerts = [_alert(105, path, 3)]
+def test_merge_advises_no_dismissal_when_a_copy_of_the_line_is_production_code(world, capsys):
+    _scanned(world, capsys, {HELPER: TWIN})
+    assert "println" in TWIN.splitlines()[8] and TWIN.splitlines()[5] == "#[cfg(test)]"
+    world.gh.alerts = [_alert(106, HELPER, 9)]
 
     assert integrate.main(["merge"]) == 2
-    assert f"#105 rust/cleartext-logging at {path}:3" in capsys.readouterr().err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
+    err = capsys.readouterr().err
+    assert "which is not test code" in err and MAY_DISMISS not in err, err
 
 
-@pytest.mark.parametrize("change, why", [
-    ({"tool": {"name": "Semgrep"}}, "raised by Semgrep, not CodeQL"),
-    ({"most_recent_instance": {"ref": "refs/heads/master", "commit_sha": MERGE_SHA,
-                               "location": {"path": "rust/shim/tests/board_policy.rs",
-                                            "start_line": 3, "end_line": 3}},
-      "listed_on": "refs/pull/900/merge"},
-     "its latest instance is on refs/heads/master"),
-    ({"most_recent_instance": {"ref": "refs/pull/900/merge", "commit_sha": "cd" * 20,
-                               "location": {"path": "rust/shim/tests/board_policy.rs",
-                                            "start_line": 3, "end_line": 3}}},
-     "whose tree is not the batch head"),
-], ids=["another-tool", "another-ref", "another-tree"])
-def test_merge_dismisses_nothing_it_cannot_tie_to_the_batch_head(world, capsys, change, why):
+def test_merge_advises_no_dismissal_it_cannot_judge(world, capsys):
     _scanned(world, capsys)
-    world.gh.alerts = [{**_alert(105, "rust/shim/tests/board_policy.rs", 3), **change}]
+    world.gh.alerts = [_alert(106, DOCUMENTS, 9)]
+    world.gh.analyses["refs/pull/900/merge"] = _analyses("cd" * 20)     # of another tree
 
     assert integrate.main(["merge"]) == 2
-    assert why in capsys.readouterr().err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
+    err = capsys.readouterr().err
+    assert "could not judge them" in err and "Dismiss none of them yet" in err and MAY_DISMISS not in err, err
 
 
-def test_alert_verdicts_refuse_a_listed_alert_that_is_not_open(world, capsys, monkeypatch):
-    head, _ = _scanned(world, capsys)
-    plan = integrate._merge_plan()
-    alert = dict(_alert(105, "rust/shim/tests/board_policy.rs", 3), state="dismissed")
-    test, other = integrate._test_alert_verdicts(plan, [alert])
-    assert test == [] and "its state is dismissed, not open" in other[0]
+@pytest.mark.parametrize("change", [
+    {"commit_sha": "cd" * 20}, {"commit_sha": None}, {"ref": "refs/pull/899/merge"},
+], ids=["another-tree", "no-commit", "another-ref"])
+def test_merge_asks_for_a_codeql_rerun_when_an_alert_is_of_another_commit(world, capsys, monkeypatch, change):
+    # The analyses are of the batch head, but the alert's row is not: fixing
+    # code or dropping a member would answer nothing yet.
+    _scanned(world, capsys)
+    stale = _alert(106, DOCUMENTS, 13)
+    stale["most_recent_instance"].update(change)
+    listed = [_alert(105, DOCUMENTS, 9), stale]
+    monkeypatch.setattr(integrate, "_open_alerts", lambda number: listed)     # whatever GitHub lists
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "entry for #106 is not from the batch head" in err and "Rerun the CodeQL workflow on #900 first" in err, err
+    assert "Dismiss none of them yet" in err and "fix the code" not in err and MAY_DISMISS not in err, err
+
+    listed[1] = _alert(106, DOCUMENTS, 9)      # the rerun's result
+    assert integrate.main(["merge"]) == 2
+    assert MAY_DISMISS in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("to", ["reopened", "gone", "moved"])
+def test_merge_advises_no_dismissal_when_the_open_alerts_change_while_it_judges(world, capsys, monkeypatch, to):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, DOCUMENTS, 9)]
+    ref = "refs/pull/900/merge"
+    world.gh.dismissed[ref] = [_dismissed(106, DOCUMENTS, 13, MERGE_SHA, ref=ref)]
+    read = integrate._open_alerts
+
+    def then_it_changes(number):
+        listed = read(number)
+        if world.gh.dismissed[ref]:         # after the first read, before the dismissed ones are read
+            world.gh.dismissed[ref] = []
+            world.gh.alerts = {"reopened": [*world.gh.alerts, _alert(106, DOCUMENTS, 13)], "gone": [],
+                               "moved": [_alert(105, DOCUMENTS, 13)]}[to]
+        return listed
+
+    monkeypatch.setattr(integrate, "_open_alerts", then_it_changes)
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "the open alerts changed while" in err and "Dismiss none of them yet" in err, err
+    assert MAY_DISMISS not in err and "rerun `merge`" in err, err
+
+
+@pytest.mark.parametrize("to, why", [
+    ("another-red", "frontend (FAILURE)"), ("a-rerun", "frontend"), ("master-moved", "moved since"),
+    ("green", "turned green"),
+])
+def test_merge_advises_no_dismissal_when_another_gate_changes_while_it_judges(world, capsys, monkeypatch, to, why):
+    # The first read of the gates is as old as the audit when it ends.
+    _, batch = _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, DOCUMENTS, 9)]
+    judge = integrate._outlived_test_dismissals
+
+    def then_it_changes(plan, proposed=None):
+        found = judge(plan, proposed)
+        if proposed is not None and to == "another-red":
+            batch["statusCheckRollup"].append(_run("frontend", "FAILURE"))
+        elif proposed is not None and to == "a-rerun":
+            batch["statusCheckRollup"].append(_run("frontend", None, status="IN_PROGRESS"))
+        elif proposed is not None and to == "master-moved":
+            world.advance_master({"moved.txt": "moved\n"})
+        elif proposed is not None:
+            batch["statusCheckRollup"] = _green()
+        return found
+
+    monkeypatch.setattr(integrate, "_outlived_test_dismissals", then_it_changes)
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert why in err and "Dismiss none of them yet" in err and MAY_DISMISS not in err, err
+
+
+def test_merge_advises_no_dismissal_while_an_earlier_one_would_still_refuse_the_batch(world, capsys):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, DOCUMENTS, 9)]
+    world.gh.dismissed["refs/pull/900/merge"] = [
+        _dismissed(106, DOCUMENTS, 13, MERGE_SHA, ref="refs/pull/900/merge")]
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "#105 " in err and "#106 " in err and "Dismiss none of them yet" in err and MAY_DISMISS not in err, err
+
+
+def test_merge_advises_no_dismissal_for_a_batch_of_another_shape(world, capsys, monkeypatch):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, DOCUMENTS, 9)]
+    monkeypatch.setattr(integrate, "_batch_shape_refusal", lambda plan: "it holds a commit nobody reviewed")
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "a commit nobody reviewed" in err and "Dismiss none of them yet" in err and MAY_DISMISS not in err, err
+
+
+def test_merge_judges_no_alert_before_every_other_check_has_finished(world, capsys):
+    _, batch = _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, DOCUMENTS, 9)]
+    batch["statusCheckRollup"].append(_run("frontend", None, status="IN_PROGRESS"))
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "frontend" in err and "CodeQL is red already" in err and MAY_DISMISS not in err, err
+    assert world.gh.scanning_calls() == []
 
 
 def test_merge_refuses_a_red_codeql_result_with_no_open_alert(world, capsys):
     _scanned(world, capsys)
 
     assert integrate.main(["merge"]) == 2
-    assert "lists no open alert" in capsys.readouterr().err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("alerts, refused", [(2, True), (1, False)],
-                         ids=["full-last-page", "short-last-page"])
-def test_merge_refuses_an_alert_listing_that_may_be_cut_off(world, capsys, monkeypatch,
-                                                            alerts, refused):
-    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
-    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGES", 1)
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(105 + i, "rust/shim/tests/board_policy.rs", 3 + i)
-                       for i in range(alerts)]
-
-    assert integrate.main(["merge"]) == (2 if refused else 0)
-
-    if refused:
-        assert "may be cut off" in capsys.readouterr().err
-        assert _dismissals(world) == [] and _merge_calls(world) == []
-    else:
-        assert len(_dismissals(world)) == 1 and len(_merge_calls(world)) == 1
-
-
-def test_merge_reads_every_page_of_alerts(world, capsys, monkeypatch):
-    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(105 + i, "rust/shim/tests/board_policy.rs", 3 + i)
-                       for i in range(4)] + [_alert(109, "rust/shim/src/cli/test_login/scram.rs", 1)]
-
-    assert integrate.main(["merge"]) == 2          # the production alert is on page 3
-    assert "#109" in capsys.readouterr().err
-    assert _dismissals(world) == []
-
-
-@pytest.mark.parametrize("pad", [0, 1])
-def test_the_dismissal_comment_fits_the_280_character_limit(pad):
-    rule, reason = "rust/cleartext-logging", "test-only file (**/*_tests.rs)"
-    base = integrate._dismissal_comment(rule, "a_tests.rs", 7, reason, 900)
-    path = "d" * (280 - len(base) + pad - 1) + "/a_tests.rs"
-    comment = integrate._dismissal_comment(rule, path, 7, reason, 900)
-    if pad == 0:                                   # exactly 280: kept whole
-        assert len(comment) == 280 and path in comment
-    else:                                          # 281: the path keeps its tail
-        assert len(comment) <= 280 and path not in comment
-        assert "...d" in comment and "/a_tests.rs:7" in comment
-    assert rule in comment and "standing permission" in comment
-
-
-def test_merge_sends_a_short_comment_for_a_very_long_path(world, capsys, monkeypatch):
-    deep = "rust/shim/tests/" + "/".join(["nested_directory_name"] * 12) + "/fixture.rs"
-    _scanned(world, capsys, {deep: "fn t() {}\n"})
-    world.gh.alerts = [_alert(105, deep, 1)]
-    if subprocess.run(["git", "cat-file", "-e", f"HEAD:{deep}"], cwd=world.work).returncode:
-        # A Windows checkout without core.longpaths leaves this path out of
-        # the batch head, and the re-check of dismissals (#2201) then refuses
-        # a line it cannot read; this test is about the comment alone.
-        monkeypatch.setattr(integrate, "_refuse_outlived_test_dismissals", lambda *a, **k: None)
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    comment = world.gh.alerts[0]["dismissed_comment"]
-    assert len(comment) <= 280 and "fixture.rs:1" in comment
-
-
-def test_merge_waits_for_the_codeql_result_and_refuses_when_it_stays_red(world, capsys):
-    _scanned(world, capsys)
-    world.gh.green_on_dismiss = None
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
-
-    assert integrate.main(["merge"]) == 2
-
     err = capsys.readouterr().err
-    assert "still failure after 300 s" in err and "gh run rerun" in err
-    assert len(_dismissals(world)) == 1 and _merge_calls(world) == []
-    (listing,) = _comments_on(world, 900)
-    assert "#105" in listing
-    reads = [a for a, _ in world.gh.calls if a[:2] == ["pr", "view"] and a[2] == "900"]
-    assert len(reads) > 10                         # it polled before giving up
-
-
-def test_merge_goes_on_once_the_codeql_result_turns_green_late(world, capsys, monkeypatch):
-    _, batch = _scanned(world, capsys)
-    world.gh.green_on_dismiss = None
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
-    polls = []
-
-    def sleep(seconds):
-        polls.append(seconds)
-        if len(polls) == 3:
-            batch["statusCheckRollup"][-1]["conclusion"] = "SUCCESS"
-    monkeypatch.setattr(integrate, "_sleep", sleep)
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(polls) == 3 and len(_merge_calls(world)) == 1
-
-
-def test_merge_reports_a_partial_dismissal_and_a_rerun_finishes(world, capsys):
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3),
-                       _alert(106, "rust/shim/tests/board_policy.rs", 4),
-                       _alert(107, "rust/shim/tests/board_policy.rs", 5)]
-    world.gh.fail_dismiss = {106}
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "Dismissing #106 failed after 1 other" in err and "Rerun `merge`" in err
-    (partial,) = _comments_on(world, 900)
-    assert "#105" in partial and "#107" not in partial and "It stopped there" in partial
+    assert "lists no open alert" in err and "rerun the CodeQL workflow" in err
     assert _merge_calls(world) == []
 
-    world.gh.fail_dismiss = set()
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert [a["state"] for a in world.gh.alerts] == ["dismissed"] * 3
-    assert len(_dismissals(world)) == 1 + 1 + 2     # 105; 106 failed; then 106, 107
-    assert len(_merge_calls(world)) == 1
 
-
-@pytest.mark.parametrize("extra", [
-    _run("test-lite-windows", "FAILURE"),
-    _run("Analyze (rust)", "FAILURE", workflow="CodeQL"),
-    {"__typename": "StatusContext", "context": "CodeQL", "state": "ERROR",
-     "startedAt": "2026-10-21T10:00:00Z"},
-], ids=["another-red-check", "a-red-analysis", "a-codeql-status-context"])
-def test_merge_never_dismisses_while_another_check_is_red(world, capsys, extra):
+def test_another_red_check_beside_codeql_is_refused_without_reading_alerts(world, capsys):
     _, batch = _scanned(world, capsys)
-    batch["statusCheckRollup"].append(extra)
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+    batch["statusCheckRollup"].append(_run("frontend", "FAILURE"))
 
     assert integrate.main(["merge"]) == 2
-
-    assert "bisect" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "frontend (FAILURE)" in err and "CodeQL (FAILURE)" in err
     assert world.gh.scanning_calls() == [] and _merge_calls(world) == []
 
 
-def test_merge_never_dismisses_while_a_check_is_still_running(world, capsys):
+@pytest.mark.parametrize("line, merges", [(9, True), (13, False)], ids=["test-code", "production"])
+def test_a_dismissal_by_hand_merges_only_when_its_line_is_test_code(world, capsys, line, merges):
+    # What the conductor does after the refusal above: dismiss on GitHub,
+    # and the result turns green.
     _, batch = _scanned(world, capsys)
-    batch["statusCheckRollup"].append(_run("test-lite-macos", None, status="IN_PROGRESS"))
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+    world.gh.dismissed["refs/pull/900/merge"] = [
+        _dismissed(106, "rust/shim/src/cli/update/documents.rs", line, MERGE_SHA, ref="refs/pull/900/merge")]
+    batch["statusCheckRollup"][-1]["conclusion"] = "SUCCESS"
 
-    assert integrate.main(["merge"]) == 2
-    assert "has not finished" in capsys.readouterr().err
-    assert world.gh.scanning_calls() == []
+    assert integrate.main(["merge"]) == (0 if merges else 2)
 
-
-def test_merge_never_dismisses_when_master_moved_past_the_batch(world, capsys):
-    _scanned(world, capsys)
-    world.advance_master({"z.txt": "z\n"})
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
-
-    assert integrate.main(["merge"]) == 2
-    assert "moved since" in capsys.readouterr().err
-    assert world.gh.scanning_calls() == []
+    err = capsys.readouterr().err
+    assert ("#106 rust/cleartext-logging" in err) is not merges, err
+    assert len(_merge_calls(world)) == merges
 
 
 def test_merge_takes_a_neutral_codeql_result_without_reading_alerts(world, capsys):
@@ -10589,270 +6765,6 @@ def test_read_only_commands_never_touch_code_scanning(world, capsys):
     world.gh.pr(10)["state"] = "MERGED"
     integrate.main(["merge"])
     assert world.gh.scanning_calls() == [] and _dismissals(world) == []
-
-
-def test_after_drop_merge_dismisses_alerts_in_test_code(world, capsys):
-    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION})
-    files = {10: {"rust/shim/tests/board_policy.rs": "fn t() {}\n" * 10},
-             11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
-    old_codeql = _codeql()
-    head = _after_drop_opened(world, capsys, [
-        _linked(_run("scope"), NEW_RUN + "1"), _linked(_run("test"), NEW_RUN + "2"),
-        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("Rust / windows-latest"), _run("Analyze (rust)", workflow="CodeQL"),
-        _codeql()], files=files, rollup=[
-        _run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest"),
-        _run("Analyze (rust)", workflow="CodeQL"), old_codeql])
-    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
-    world.gh.green_on_dismiss = 901
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3,
-                              ref="refs/pull/901/merge")]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-
-    assert len(_dismissals(world)) == 1 and len(_merge_calls(world)) == 1
-    listing = [c for c in _comments_on(world, 901) if "dismissed 1 code-scanning alert" in c]
-    assert listing and "#105" in listing[0]
-
-
-def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
-    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION})
-    files = {10: {"rust/shim/src/lib_code.rs": "fn p() {}\n" * 10},
-             11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
-    head = _after_drop_opened(world, capsys, [
-        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest"),
-        _run("Analyze (rust)", workflow="CodeQL"), _codeql()], files=files)
-    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
-    world.gh.alerts = [_alert(105, "rust/shim/src/lib_code.rs", 3, ref="refs/pull/901/merge")]
-
-    assert integrate.main(["merge"]) == 2
-    assert "not test code" in capsys.readouterr().err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("decider", [".github/codeql/test-only-paths.json",
-                                     ".github/codeql/codeql-config.yml",
-                                     "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
-                                     "ops/integrate.py",
-                                     # The dep-info check and its pins on the
-                                     # workflow steps that run it.
-                                     "ops/codeql_depinfo.py", "tests/test_codeql_depinfo.py"])
-def test_merge_dismisses_nothing_when_the_batch_changes_what_counts_as_test_code(
-        world, capsys, decider):
-    # A member could widen the definition (or its reader or guard) to cover
-    # production code: the batch's own alerts are then the maintainer's.
-    _scanned(world, capsys, {decider: '{"schema": 1, "globs": []}\n'})
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "changes what counts as test code" in err and decider in err
-    assert world.gh.scanning_calls() == [] and _merge_calls(world) == []
-
-
-def test_merge_judges_with_the_definition_on_master_not_the_batchs(world, capsys):
-    # Master's definition has no glob for the member's file, so its alert is
-    # production code whatever the member would have the definition say.
-    world.advance_master({".github/codeql/test-only-paths.json": json.dumps(
-        {"schema": 1, "globs": [{"glob": "**/test_*.py", "language": "python", "why": "t"}]})})
-    world.gh.add(10, world.pr(10, {"rust/shim/src/a_tests.rs": "fn t() {}\n" * 5}))
-    assert _publish(world) == 0, capsys.readouterr()
-    capsys.readouterr()
-    head = _git(world.work, "rev-parse", "HEAD")
-    world.gh.pr(900)["statusCheckRollup"] = _green(_codeql())
-    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
-    world.gh.alerts = [_alert(105, "rust/shim/src/a_tests.rs", 2)]
-
-    assert integrate.main(["merge"]) == 2
-    assert "#105" in capsys.readouterr().err and _dismissals(world) == []
-
-
-@pytest.mark.parametrize("odd", ["\r", "\x0c", " "], ids=["bare-cr", "form-feed", "u2028"])
-def test_merge_never_judges_a_file_whose_lines_code_scanning_may_number_otherwise(
-        world, capsys, odd):
-    text = SCANNED_PRODUCTION.replace("pub fn run(password: &str) {",
-                                      f"pub fn run(password: &str) {{ // a{odd}b")
-    _scanned(world, capsys, {"rust/shim/src/cli/update/documents.rs": text})
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
-
-    assert integrate.main(["merge"]) == 2
-    assert "#106" in capsys.readouterr().err and _dismissals(world) == []
-
-
-def test_merge_reads_crlf_files_by_their_lines(world, capsys):
-    # The near miss: CRLF line ends number lines as LF ones do.
-    _scanned(world, capsys, {"rust/shim/src/cli/update/documents.rs":
-                             SCANNED_PRODUCTION.replace("\n", "\r\n")})
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(_dismissals(world)) == 1
-
-
-
-DOCS = "rust/shim/src/cli/update/documents.rs"
-ELSEWHERE = "c" * 40
-
-
-def _elsewhere_instance(path: str = DOCS, line: int = 9, *, state: str = "open",
-                        ref: str = "refs/heads/master") -> dict:
-    return {"ref": ref, "state": state, "commit_sha": ELSEWHERE,
-            "location": {"path": path, "start_line": line, "end_line": line}}
-
-
-@pytest.mark.parametrize("instance, text, why", [
-    (_elsewhere_instance(line=13), SCANNED_PRODUCTION, "not test code there"),
-    (_elsewhere_instance(), "fn prod() {}\n" * 20, "not test code there"),
-    (_elsewhere_instance(), None, "could not be read there"),
-    (_elsewhere_instance("rust/shim/src/../src/cli/update/documents.rs"), SCANNED_PRODUCTION,
-     "no readable file and line"),
-    ({**_elsewhere_instance(), "location": {}}, SCANNED_PRODUCTION, "no readable file and line"),
-], ids=["production-line-there", "production-file-there", "unreadable-there", "dot-dot-path",
-        "no-location"])
-def test_merge_dismisses_nothing_open_elsewhere_in_other_code(world, capsys, instance, text, why):
-    # A dismissal applies on every branch: an instance on master in code that
-    # is not test code there must stay open.
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, DOCS, 9)]
-    world.gh.instances[106] = [instance]
-    if text is not None:
-        world.gh.remote[(instance["location"].get("path", DOCS), ELSEWHERE)] = text
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "#106" in err and why in err and "refs/heads/master" in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-
-
-@pytest.mark.parametrize("instance, text", [
-    (_elsewhere_instance(), SCANNED_PRODUCTION),
-    # Opus's case: the file moved on, so the alert sits three lines lower
-    # there, still inside the #[cfg(test)] module.
-    (_elsewhere_instance(line=12), "\n\n\n" + SCANNED_PRODUCTION),
-    (_elsewhere_instance(line=13, state="fixed"), None),
-    (_elsewhere_instance(ref="refs/pull/850/merge"), SCANNED_PRODUCTION.replace("\n", "\r\n")),
-], ids=["same-file", "test-code-at-other-lines", "fixed-elsewhere", "closed-batch-crlf"])
-def test_merge_dismisses_an_alert_whose_other_instances_are_test_code_there(
-        world, capsys, instance, text):
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, DOCS, 9)]
-    world.gh.instances[106] = [instance]
-    if text is not None:
-        world.gh.remote[(DOCS, ELSEWHERE)] = text
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(_dismissals(world)) == 1
-
-
-def test_merge_reads_another_refs_file_by_its_encoded_path(world, capsys):
-    # The near miss for the encoding: a legal file name holding `#` and a space.
-    odd = "rust/shim/src/cli/update/a b#c.rs"
-    _scanned(world, capsys, {odd: SCANNED_PRODUCTION})
-    world.gh.alerts = [_alert(106, odd, 9)]
-    world.gh.instances[106] = [_elsewhere_instance(odd)]
-    world.gh.remote[(odd, ELSEWHERE)] = SCANNED_PRODUCTION
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(_dismissals(world)) == 1
-
-
-def test_merge_never_reads_contents_for_a_test_only_file_elsewhere(world, capsys):
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
-    world.gh.instances[107] = [_elsewhere_instance("rust/shim/tests/board_policy.rs", 30)]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert len(_dismissals(world)) == 1
-    assert not [a for a, _ in world.gh.calls if a[-2:] == ["--jq", ".content"]]
-
-
-def test_merge_refuses_when_an_alerts_instances_may_be_cut_off(world, capsys, monkeypatch):
-    _scanned(world, capsys)
-    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
-    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGES", 2)
-    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
-    world.gh.instances[107] = [_elsewhere_instance(state="fixed") for _ in range(3)]
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "alert #107's instances" in err and "may be cut off" in err
-    assert _dismissals(world) == []
-
-
-def test_merge_checks_the_gates_again_just_before_the_first_dismissal(world, capsys):
-    # A check that turns red while the alerts are judged stops it, with nothing done.
-    _, batch = _scanned(world, capsys)
-    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
-    real = world.gh._code_scanning
-
-    def turn_red(args):
-        if args[1].endswith("/instances?per_page=100&page=1"):
-            batch["statusCheckRollup"].append(_run("test-lite-windows", "FAILURE"))
-        return real(args)
-
-    world.gh._code_scanning = turn_red
-
-    assert integrate.main(["merge"]) == 2
-    assert "test-lite-windows" in capsys.readouterr().err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-
-
-def test_merge_judges_the_alerts_again_just_before_the_first_dismissal(world, capsys):
-    # An instance found on another ref while the alerts were judged stops it.
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, DOCS, 9)]
-    world.gh.remote[(DOCS, ELSEWHERE)] = "fn prod() {}\n" * 20
-    real = world.gh._code_scanning
-
-    def found_elsewhere(args):
-        listed = real(args)
-        if args[1].endswith("/instances?per_page=100&page=1"):
-            # The first judgement saw only the batch's instance; master's
-            # analysis lands right after it.
-            world.gh.instances[106] = [_elsewhere_instance()]
-        return listed
-
-    world.gh._code_scanning = found_elsewhere
-
-    assert integrate.main(["merge"]) == 2
-    err = capsys.readouterr().err
-    assert "changed while `merge` judged them" in err and "#106" in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-
-
-def test_merge_dismisses_an_alert_whose_rule_is_unnamed(world, capsys):
-    _scanned(world, capsys)
-    alert = _alert(107, "rust/shim/tests/board_policy.rs", 3)
-    alert["rule"] = {}
-    world.gh.alerts = [alert]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert world.gh.alerts[0]["dismissed_comment"].startswith("an alert in ")
-
-
-
-@pytest.mark.parametrize("others", [
-    [],
-    # Test code itself, so only the missing instance can refuse.
-    [_elsewhere_instance("rust/shim/tests/board_policy.rs", 30, ref="refs/pull/900/merge")],
-], ids=["empty", "own-ref-elsewhere-only"])
-def test_merge_refuses_an_instance_listing_without_the_instance_it_judged(world, capsys, others):
-    # An empty or partial listing could hide an instance in production code.
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
-    world.gh.bare_instances.add(107)
-    world.gh.instances[107] = others
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "#107" in err and "may be incomplete" in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
 
 
 # ── `merge` re-checks dismissals as used in tests (#2201) ──
@@ -10959,6 +6871,70 @@ def test_merge_takes_a_dismissal_still_in_test_code(world, capsys, member):
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert len(_merge_calls(world)) == 1 and _dismissals(world) == []
+
+
+# A judge that takes every line for test code, as a batch might bring one.
+LENIENT_JUDGE = (ROOT / JUDGE).read_text(encoding="utf-8") + '''
+
+def test_code_reason(*args):
+    return "everything is test code"
+'''
+
+
+@pytest.fixture
+def merge_from_the_batch(world, monkeypatch):
+    """Run `merge` as the conductor does, on the batch checkout: the script
+    and the files beside it are then the batch's own."""
+    def run() -> int:
+        with monkeypatch.context() as there:
+            there.setattr(integrate, "__file__", str(world.work / "ops" / "integrate.py"))
+            integrate._test_code.cache_clear()
+            return integrate.main(["merge"])
+
+    yield run
+    integrate._test_code.cache_clear()
+
+
+@pytest.mark.parametrize("member, merges", [(HELPER_MOVED, False), (HELPER_SHIFTED, True)],
+                         ids=["line-left-test-code", "line-still-in-test-code"])
+def test_a_batch_that_changes_what_counts_as_test_code_is_judged_by_masters_copy(
+        world, capsys, merge_from_the_batch, member, merges):
+    base, _ = _rechecked(world, capsys, {HELPER: member, JUDGE: LENIENT_JUDGE})
+    assert "everything is test code" in (world.work / JUDGE).read_text(encoding="utf-8")
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert merge_from_the_batch() == (0 if merges else 2)
+
+    err = capsys.readouterr().err
+    if not merges:
+        assert "#98 rust/cleartext-logging" in err and "which is not test code" in err
+        _refused_untouched(world)
+
+
+@pytest.mark.parametrize("judge, why", [(None, "has no ops/codeql_test_code.py"),
+                                        ("raise RuntimeError('broken')\n", "does not load (RuntimeError: broken)")],
+                         ids=["missing", "broken"])
+def test_merge_refuses_when_the_base_cannot_say_what_is_test_code(world, capsys, merge_from_the_batch, judge, why):
+    # Also when the batch itself brings a good copy.
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "master", "origin/master")
+    if judge is None:
+        (seed / JUDGE).unlink()
+    else:
+        (seed / JUDGE).write_text(judge, encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "master loses its judge")
+    _git(seed, "push", "-q", "origin", "master")
+    _git(world.work, "fetch", "-q", "origin")
+    _git(world.work, "reset", "-q", "--hard", "origin/master")
+    _rechecked(world, capsys, {JUDGE: (ROOT / JUDGE).read_text(encoding="utf-8")})
+
+    assert merge_from_the_batch() == 2
+
+    err = capsys.readouterr().err
+    assert why in err and "nothing was merged" in err and "Fix it on master" in err, err
+    _refused_untouched(world)
 
 
 def test_merge_takes_a_dismissal_whose_line_is_gone(world, capsys):
@@ -11217,41 +7193,6 @@ def test_merge_refuses_a_master_analysis_of_an_unknown_commit(world, capsys):
     _refused_untouched(world)
 
 
-def test_merge_rechecks_before_dismissing_any_open_alert(world, capsys):
-    # A red CodeQL result whose open alert is test code: the outlived
-    # dismissal still refuses first, so nothing is dismissed.
-    world.advance_master({HELPER: HELPER_IN_TESTS})
-    base = _git(world.work, "rev-parse", "HEAD")
-    _scanned(world, capsys, {HELPER: HELPER_MOVED})
-    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
-    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
-    world.gh.analyses["refs/pull/900/merge"] = _analyses(MERGE_SHA)
-
-    assert integrate.main(["merge"]) == 2
-    err = capsys.readouterr().err
-    assert "#98" in err and "#105" not in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-    assert [a["state"] for a in world.gh.alerts] == ["open"]
-
-
-def test_after_drop_merge_rechecks_dismissals(world, capsys):
-    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
-                          HELPER: HELPER_IN_TESTS})
-    base = _git(world.work, "rev-parse", "HEAD")
-    files = {10: {HELPER: HELPER_MOVED}, 11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
-    _after_drop_opened(world, capsys, [
-        _linked(_run("scope"), NEW_RUN + "1"), _linked(_run("test"), NEW_RUN + "2"),
-        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
-        _run("Rust / windows-latest")], files=files, rollup=[
-        _run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-        _run("Parity / windows-latest"), _run("Rust / windows-latest")])
-    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
-
-    assert integrate.main(["merge"]) == 2
-    assert "#98 rust/cleartext-logging" in capsys.readouterr().err
-    assert _merge_calls(world) == []
-
-
 def test_merge_rechecks_nothing_once_merged(world, capsys):
     # A rerun after the merge went through only confirms its members.
     base, _ = _rechecked(world, capsys, {HELPER: HELPER_SHIFTED})
@@ -11272,35 +7213,6 @@ def test_recheck_categories_are_codeql_workflow_languages():
     languages = workflow["jobs"]["analyze"]["strategy"]["matrix"]["language"]
     assert integrate.CODE_SCANNING_CATEGORIES == tuple(f"/language:{lang}" for lang in languages)
     assert CATEGORIES == integrate.CODE_SCANNING_CATEGORIES
-
-
-def test_merge_dismisses_nothing_when_an_open_alerts_line_has_a_production_copy(world, capsys):
-    # The open alert sits in the test module, so #2200's judgement passes it,
-    # but a copy of its line (the same hashed text) sits in production code:
-    # its dismissal would hide that copy, so `merge` refuses before any.
-    twin = "rust/shim/src/cli/update/twin.rs"
-    _scanned(world, capsys, {twin: TWIN})
-    world.gh.alerts = [_alert(106, twin, 9)]
-
-    assert integrate.main(["merge"]) == 2
-
-    err = capsys.readouterr().err
-    assert "#106 rust/cleartext-logging" in err and "or about to be" in err
-    assert f"its line is at {twin}:2 " in err
-    assert _dismissals(world) == [] and _merge_calls(world) == []
-    assert [a["state"] for a in world.gh.alerts] == ["open"]
-
-
-def test_merge_judges_the_alerts_it_dismissed_again_before_the_click(world, capsys):
-    # What `merge` dismissed is listed as dismissed afterwards and judged once
-    # more with every other dismissal; still test code, it merges.
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    listings = [a for a in world.gh.recheck_calls() if "state=dismissed" in a[1]
-                and "refs/pull/900/merge" in a[1]]
-    assert len(listings) == 2 and world.gh.alerts[0]["dismissed_reason"] == "used in tests"
 
 
 def test_merge_judges_by_the_base_definition_only_once_master_has_one(world, capsys):
@@ -11463,7 +7375,7 @@ def test_merge_refuses_when_the_batch_files_cannot_be_listed(world, capsys, monk
     assert integrate.main(["merge"]) == 2
     err = capsys.readouterr().err
     assert "`git diff` could not list the files #900 adds or changes (fatal: bad object)" in err
-    assert "nothing was dismissed or merged" in err
+    assert "nothing was merged" in err
     _refused_untouched(world)
 
 
@@ -11522,7 +7434,7 @@ def test_merge_refuses_a_base_definition_that_does_not_read(world, capsys, defin
     assert integrate.main(["merge"]) == 2
     err = capsys.readouterr().err
     assert ".github/codeql/test-only-paths.json at " in err and "does not read (" + why in err
-    assert "cannot tell which files are test-only; nothing was dismissed or merged" in err
+    assert "cannot tell which files are test-only; nothing was merged" in err
     _refused_untouched(world)
 
 
@@ -11563,60 +7475,6 @@ def test_merge_refuses_a_master_analysis_off_the_base_line(world, capsys):
     _refused_untouched(world)
 
 
-@pytest.mark.parametrize("trigger, why", [
-    ("dismissal", "#98 rust/cleartext-logging (seen at"),
-    ("analysis", "no finished analysis of refs/heads/master"),
-    ("check", "test-lite-windows"),
-], ids=["outlived-dismissal", "failed-analysis", "red-check"])
-def test_merge_names_what_it_dismissed_when_it_refuses_afterwards(world, capsys, trigger, why):
-    # The re-check before the click refuses after `merge` dismissed #106:
-    # the refusal says so instead of "nothing was dismissed".
-    world.advance_master({HELPER: HELPER_IN_TESTS})
-    base = _git(world.work, "rev-parse", "HEAD")
-    _scanned(world, capsys, {HELPER: HELPER_MOVED})
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
-    real = world.gh._code_scanning
-
-    def after_the_dismissal(args):
-        answer = real(args)
-        if any(a["state"] == "dismissed" for a in world.gh.alerts) and not world.gh.dismissed:
-            # Once, as soon as #106 is dismissed:
-            world.gh.dismissed["refs/heads/master"] = []
-            if trigger == "dismissal":    # another dismissed by hand meanwhile
-                world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
-            elif trigger == "analysis":
-                world.gh.analyses["refs/heads/master"] = _analyses(base, error="upload failed")
-            else:                         # a check turned red
-                world.gh.pr(900)["statusCheckRollup"].append(_run("test-lite-windows", "FAILURE"))
-        return answer
-
-    world.gh._code_scanning = after_the_dismissal
-
-    assert integrate.main(["merge"]) == 2
-    err = capsys.readouterr().err
-    assert why in err
-    assert "nothing was dismissed" not in err.lower()
-    if trigger != "check":            # the re-check's own refusals
-        assert "othing was merged" in err
-    assert ("Before this refusal, this run dismissed #106 on refs/pull/900/merge as "
-            "\"used in tests\" (listed in its comment on #900); they stay dismissed") in err
-    assert len(_dismissals(world)) == 1 and _merge_calls(world) == []
-
-
-def test_merge_rechecks_before_the_last_gate_read(world, capsys):
-    # The re-check's calls come before the gates' last read and the first
-    # dismissal, so nothing comes between that read and the dismissal.
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
-
-    assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    calls = [args for args, _ in world.gh.calls]
-    first_patch = next(i for i, a in enumerate(calls) if a[:3] == ["api", "--method", "PATCH"])
-    last_view = max(i for i, a in enumerate(calls[:first_patch]) if a[:2] == ["pr", "view"])
-    rechecks = [i for i, a in enumerate(calls[:first_patch]) if a in world.gh.recheck_calls()]
-    assert rechecks and max(rechecks) < last_view
-
-
 def test_merge_refuses_a_dismissed_file_it_cannot_read_as_text(world, capsys):
     # The alert's own file at its commit must read as text: its window
     # could be hashed, but a source file that does not read is not
@@ -11637,79 +7495,6 @@ def test_hashed_windows_count_a_cr_or_crlf_as_one_line_feed():
     assert integrate._byte_windows(b"fn a() {}\r\n  let b = 1;\r\nc\r\n") == lf
     assert integrate._byte_windows(b"fn a() {}\r  let b = 1;\rc\r") == lf
     assert lf[1] == b"letb=1;\nc\n" + b"\0" * 90 and lf[3] is None
-
-
-# Every exit after `merge` dismissed alerts names them (#2203, class B1):
-# #2200's own tail after the first dismissal as much as the checks after it,
-# and an exception that is not a refusal as much as one that is.
-TWO_TEST_ALERTS = (("rust/shim/src/cli/update/documents.rs", 9), ("rust/shim/tests/board_policy.rs", 3))
-
-
-def _failing_after_dismissal(world, monkeypatch, fail) -> None:
-    """integrate.gh, but `fail(args, views)` may raise or answer instead
-    once an alert is dismissed; `views` counts `pr view` calls since."""
-    real, views = integrate.gh, [0]
-
-    def gh(*args, input=None):
-        if any(a["state"] == "dismissed" for a in world.gh.alerts):
-            if list(args[:2]) == ["pr", "view"]:
-                views[0] += 1
-            answer = fail(list(args), views[0])
-            if answer is not None:
-                return answer
-        return real(*args, input=input)
-
-    monkeypatch.setattr(integrate, "gh", gh)
-
-
-def _bad_view(args, views, at):
-    if args[:2] == ["pr", "view"] and views == at:
-        return "{not json"
-    return None
-
-
-def _failed_view(args, views):
-    if args[:2] == ["pr", "view"] and views == 1:
-        raise integrate.Refusal("`gh pr view` failed (1): HTTP 502")
-    return None
-
-
-@pytest.mark.parametrize("member, cause, dismissed, listed", [
-    ("comment", "`gh pr comment` failed (1): HTTP 502", "#106, #107", False),
-    ("wait-view", "`gh pr view` failed (1): HTTP 502", "#106, #107", True),
-    ("wait-json", "JSONDecodeError: ", "#106, #107", True),
-    ("timeout", "2 test-code alert(s) on refs/pull/900/merge were dismissed, but code scanning's CodeQL result on #900 is still", "#106, #107", True),
-    ("second-patch", "Dismissing #107 failed after 1 other dismissal(s)", "#106", True),
-    ("second-patch-and-comment", "`gh pr comment` failed (1): HTTP 502", "#106", False),
-    ("checked-json", "JSONDecodeError: ", "#106, #107", True),
-])
-def test_merge_names_what_it_dismissed_on_every_exit_after_a_dismissal(
-        world, capsys, monkeypatch, member, cause, dismissed, listed):
-    _scanned(world, capsys)
-    world.gh.alerts = [_alert(106 + i, path, line) for i, (path, line) in enumerate(TWO_TEST_ALERTS)]
-    if member == "comment":
-        world.gh.fail_comments = 1
-    elif member == "wait-view":
-        _failing_after_dismissal(world, monkeypatch, _failed_view)
-    elif member == "wait-json":
-        _failing_after_dismissal(world, monkeypatch, lambda a, v: _bad_view(a, v, 1))
-    elif member == "timeout":
-        world.gh.green_on_dismiss = None
-    elif member == "second-patch":
-        world.gh.fail_dismiss = {107}
-    elif member == "second-patch-and-comment":
-        world.gh.fail_dismiss, world.gh.fail_comments = {107}, 1
-    else:                                 # a re-read in the checks before the click
-        _failing_after_dismissal(world, monkeypatch, lambda a, v: _bad_view(a, v, 2))
-
-    assert integrate.main(["merge"]) == 2
-    err = capsys.readouterr().err
-    assert cause in err
-    assert f"Before this refusal, this run dismissed {dismissed} on refs/pull/900/merge as \"used in tests\"" in err
-    assert ("(listed in its comment on #900)" if listed else
-            "(no comment on #900 lists them; each alert's own dismissal comment says why)") in err
-    assert "they stay dismissed" in err and "nothing was dismissed" not in err.lower()
-    assert _merge_calls(world) == []
 
 
 @pytest.mark.parametrize("row", [
@@ -11769,7 +7554,7 @@ def test_merge_refuses_a_listing_it_cannot_read(world, capsys, monkeypatch, list
     assert integrate.main(["merge"]) == 2
     err = capsys.readouterr().err
     assert (cause if answer == "fail" else cause.split(" failed (")[0] + " failed (Expecting") in err
-    assert "nothing was dismissed or merged. Rerun `merge`" in err
+    assert "nothing was merged. Rerun `merge`" in err
     _refused_untouched(world)
 
 
@@ -11801,20 +7586,15 @@ def test_merge_refuses_a_dismissed_line_in_production_code_of_a_changed_file(wor
     _refused_untouched(world)
 
 
-def test_merge_reads_the_gates_no_more_often_on_the_ordinary_path(world, capsys, monkeypatch):
-    # Once before the re-check and once after it, as before the re-check
-    # moved the tail of `merge` into _merge_checked.
+def test_merge_reads_the_gates_once_before_and_once_after_the_recheck(world, capsys, monkeypatch):
     _rechecked(world, capsys, {"b.txt": "b\n"})
-    real, calls = integrate._refuse_unmergeable, []
-
-    def counted(plan, view, **kwargs):
-        calls.append(kwargs)
-        return real(plan, view, **kwargs)
-
-    monkeypatch.setattr(integrate, "_refuse_unmergeable", counted)
+    calls = []
+    for name in ("_refuse_unmergeable", "_refuse_outlived_test_dismissals"):
+        real = getattr(integrate, name)
+        monkeypatch.setattr(integrate, name, lambda *args, name=name, real=real: (calls.append(name), real(*args))[1])
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
-    assert calls == [{"defer_scanning": True}, {}]
+    assert calls == ["_refuse_unmergeable", "_refuse_outlived_test_dismissals", "_refuse_unmergeable"]
 
 
 # ── The pull request checks on every member (maintainer ruling, 11 December 2026) ──
@@ -12077,7 +7857,7 @@ def test_a_real_release_cut_passes_the_checks_through_the_cut_search(world, caps
     # T5: a version cut that folds the fragments into CHANGELOG.md and deletes
     # them, with no reason line, is `release_cut` and passes; the cut search
     # then batches it alone.
-    world.advance_master({"pyproject.toml": _cut("0.19.0"), "CHANGELOG.md": "# Changelog\n",
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0"), "CHANGELOG.md": "# Changelog\n",
                           FRAGMENT_A: "### Added (a)\n"})
     cut = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,), reason=False,
                     add={"CHANGELOG.md": "# Changelog\n\n## 0.19.1\n\n### Added (a)\n"})
@@ -12179,8 +7959,7 @@ def test_master_commits_merged_forward_into_a_member_are_not_counted(world, caps
     assert "checked #10 " in out and "2 commit(s): noreply addresses" in out
 
 
-def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
-    # A census drop merges the rest again from the base; the verdicts carry.
+def test_the_checks_run_once_per_member_and_the_plan_does_not_keep_them(world, capsys):
     world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
     plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1",
@@ -12188,9 +7967,8 @@ def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
     members = integrate.ready(LABEL, plan.base_sha)
     _git(world.work, "switch", "-q", "--detach", plan.base_sha)
     integrate._merge_members(plan, members)
-    integrate._remerge(plan, members, [], {10})
     compares = [args for args, _ in world.gh.calls if args[0] == "api" and "/compare/" in args[1]]
-    assert len(compares) == 2 and [m.number for m in plan.merged] == [11]
+    assert len(compares) == 2 and [m.number for m in plan.merged] == [10, 11]
     assert capsys.readouterr().out.count("pull request checks passed") == 2
     # A build-time record: the saved plan does not carry it.
     plan.save()
@@ -12212,7 +7990,7 @@ def test_no_merge_site_admits_a_member_the_checks_did_not_pass(world, monkeypatc
         integrate._merge_members(plan, members)
     source = Path(integrate.__file__).read_text(encoding="utf-8")
     body = source[source.index("def _merge_members("):source.index("def _undo_merge_if_harness_incomplete(")]
-    assert "plan.merged.append" not in body and body.count("_admit(plan, m)") == 4
+    assert "plan.merged.append" not in body and body.count("_admit(plan, m)") == 3
 
 
 def test_build_judges_members_with_pr_hygiene_evaluate(world, capsys, monkeypatch):
@@ -12250,26 +8028,6 @@ def test_a_stacked_build_checks_its_members(world, stack_parent, monkeypatch, ca
     assert "left out #12: fails the pull request checks" in out
     plan = integrate.Plan.load(_git(work, "branch", "--show-current"))
     assert [m.number for m in plan.merged] == [11]
-
-
-def test_a_build_after_a_drop_checks_its_members(world, capsys, monkeypatch):
-    _closed_red(world, capsys)
-    hygiene = integrate._hygiene()
-    real = hygiene.evaluate
-    calls = []
-
-    def evaluate(changes, commits, *, fork, bot):
-        calls.append(sorted(path for _, path in changes))
-        problems, warnings = real(changes, commits, fork=fork, bot=bot)
-        return (["Changelog: d.txt needs a fragment"] if ("A", "d.txt") in changes else problems), warnings
-
-    monkeypatch.setattr(hygiene, "evaluate", evaluate)
-
-    assert _build("--after-drop", "900") == 2
-    err = capsys.readouterr().err
-    assert calls == [["b.txt"], ["d.txt"]]
-    assert "#12 (fails the pull request checks" in err
-    assert _integrate_branches(world) == []
 
 
 def test_a_dry_run_reports_the_checks(world, capsys):
@@ -12318,11 +8076,11 @@ def test_a_shadowed_checker_module_is_refused(monkeypatch, tmp_path):
 def test_a_release_cut_failing_the_checks_does_not_hold_back_the_rest(world, capsys):
     # Both reviewers of 47301f1fa: the cut search chose a cut the checks then
     # left out, and every other member sat out behind it.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
     seed = world.gh.seed
     _git(seed, "fetch", "-q", "origin")
     _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
-    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    (seed / "rust/shim/Cargo.toml").write_text(_crate("0.19.1"), encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
     _git(seed, "commit", "-q", "-m", "cut 0.19.1")           # no fragment, no reason line
     _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
@@ -12344,11 +8102,11 @@ def test_a_check_that_cannot_run_on_a_member_the_cut_defers_does_not_stop_the_cu
     # Codex review of 3c7245fb6: judging every member before the cut search
     # let an unrelated member's unreadable comparison refuse a build that
     # would have batched the cut alone, deferring that member anyway.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    world.advance_master({"rust/shim/Cargo.toml": _crate("0.19.0")})
     seed = world.gh.seed
     _git(seed, "fetch", "-q", "origin")
     _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
-    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    (seed / "rust/shim/Cargo.toml").write_text(_crate("0.19.1"), encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
     _git(seed, "commit", "-q", "-m", "cut 0.19.1\n\nChangelog: none - a test fixture")
     _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")

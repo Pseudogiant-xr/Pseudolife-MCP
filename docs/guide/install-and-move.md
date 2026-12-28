@@ -1,6 +1,6 @@
 # Install and move
 
-Use the [installer](../../README.md#durable-tier--docker-recommended-for-a-long-lived-bank) for a Docker bank:
+Use the [installer](../../README.md#quickstart) for a Docker bank:
 `ops/install.sh` on Linux/macOS or `ops/install.ps1` on Windows. The lite
 tier (a pip install with an embedded PostgreSQL bank) is retired: a machine
 that still holds a lite bank moves it first with
@@ -9,6 +9,263 @@ because the installer refuses it until then. To relocate an
 existing Docker bank, use [`pseudolife-mcp move`](remote-bank.md#moving-a-bank)
 from its current host. Install the destination first and review `--dry-run`.
 Never hand-write or flatten a compose file to install or move a bank.
+
+## What an install consists of
+
+One **memory daemon** owns the bank and serves MCP over streamable HTTP at
+`http://127.0.0.1:8765/mcp`. **PostgreSQL 18 with pgvector** is the durable
+source of truth; the daemon keeps a copy in memory that it loads at startup
+and writes through. Both run in Docker and restart with Docker, so no logon
+task is needed. Each agent session attaches through the `pseudolife-mcp`
+client, a small program on the host that the agent starts over stdio (the
+"shim"). It gives each session an identity of its own, which concurrent
+sessions need.
+
+```text
+Claude Code session ─┐
+Codex session ───────┼─ pseudolife-mcp ──► memory daemon ──► PostgreSQL + pgvector
+another machine ─────┘  client (stdio),    (single writer,   (Docker volume)
+                        one per session     in Docker)
+```
+
+A single writer means that concurrent sessions cannot overwrite each other,
+and every write is a transaction, so a crash cannot leave half a bank.
+
+- **The single writer is enforced.** The daemon holds a PostgreSQL
+  advisory lock, the *writer lease*, on its bank. A second daemon cannot
+  open the bank: it serves no memory, its `/health` reports `degraded` and
+  names the holder, and it retries. A script or eval that opens the live
+  bank through the service is refused the same way. Stop the daemon before
+  any offline maintenance that opens the bank.
+- **A failed load serves nothing.** If the bank fails to load at startup,
+  the daemon serves nothing rather than a partly loaded bank, and `/health`
+  reports `degraded` with the reason in `not_ready` until a retry succeeds.
+
+On top of the stored notes sit the canonical layers (current facts, world
+facts, lessons and their time stamps:
+[the memory model](memory-model.md)), joined to a typed knowledge graph
+([retrieval and the graph](retrieval.md)). Where the data lives and how to
+back it up: [Configuration: data layout](configuration.md#data-layout).
+
+Other machines can use the same bank through a client-only install that
+runs just the client:
+[Sharing one bank across machines](remote-bank.md).
+
+## What the installer asks
+
+A first install at a terminal asks, in this order:
+
+1. **Where the memory bank lives:**
+   - on this machine (the default);
+   - on another machine that already runs it: a client-only install, which
+     asks for the daemon's URL and for a pairing code from
+     `pseudolife-mcp invite`, or a token;
+   - on this machine, with other machines connecting to it
+     ([Sharing one bank across machines](remote-bank.md)).
+2. **Which agents to connect.** You can choose several; Enter takes Claude
+   Code. The installer then prints what each chosen agent gets: a session
+   briefing, a note per turn, a standing file.
+3. **The preflight** runs next. It is not a question: it checks the
+   machine and prints one exact fix for each thing that is missing,
+   Docker's Compose v2 and buildx plugins included.
+4. **Which dream extractor** turns notes into facts. Enter takes `sidecar`
+   ([the modes](dreaming.md#extractor-modes-and-dreamer-models)). An
+   `endpoint` mode then asks for the server's URL and the model's name, and
+   a `claude-` or `openai-` mode asks which model.
+
+After the stack has started, it can ask a few more, each only where it
+applies:
+
+| Question | Asked when | Answer by flag |
+|---|---|---|
+| Remove the old hooks from `~/.claude/settings.json`? | The Claude Code plugin is installed and an earlier install's hooks are found | `--claude-legacy-hooks remove\|keep` |
+| Codex: automatic hooks, standing instructions only, or skip? | Codex is selected | `--codex-hooks skip`, `--codex-hook-trust yes\|no` |
+| Append the standing instructions to `~/.gemini/GEMINI.md`, or to which file for another agent? | Gemini CLI or a generic agent is selected, and the block is not there yet | `--instructions append\|skip`; `--agents-file <path>` for a generic agent |
+| Add this `ufw` rule now? | Linux, a CLI shim extractor, and the firewall keeps the daemon's container from the shim | `--firewall-rule yes\|no` |
+| Run `expose tailscale` now? | The bank is on this machine with others connecting | none |
+| Set up maintainer passkeys? | A bank on this machine, with no passkeys yet | none |
+| A daily job that updates the client? | A client-only install, not on macOS | `--client-update-schedule yes\|no\|HH:MM` |
+
+Each PowerShell flag has the same name in its own form (`-CodexHooks skip`,
+`-Instructions append`). A rerun of a local install asks nothing, also at a
+terminal: it reuses the choices that the first run recorded.
+
+**Choosing the agents by flag:**
+
+```bash
+ops/install.sh --client codex                  # Windows: ops\install.ps1 -Client codex
+ops/install.sh --client claude,codex,gemini    # several
+ops/install.sh --client generic                # another MCP agent (Cursor, Windsurf, Zed, ...)
+```
+
+For a bank on this computer, name every app you use: the list replaces the
+saved one.
+
+## What the installer sets up
+
+After the extractor choice, the installer:
+
+1. writes its settings to `ops/.env`, and creates a bearer token there when
+   none is set (owner-only, never printed);
+2. brings the stack up;
+3. installs the Claude Code plugin (or, without it, hooks in
+   `settings.json`) and the Codex hooks, for the agents you chose;
+4. registers the `pseudolife-mcp` client with each agent, with a writer id
+   per agent and an owner-only token file. `--transport http` cannot carry
+   the token: the installer refuses it, or reports that agent as not set
+   up;
+5. checks the daemon's health;
+6. prints, for each agent, what was set up and what that agent's platform
+   cannot support, then a line that says whether the agent board is on or
+   why it is off (`pseudolife-mcp doctor` says the same);
+7. on a first install at a terminal, opens the Console in your browser
+   (`pseudolife-mcp console`, which other runs name instead of running).
+
+You can run the installer again at any time, and `--extractor <mode>`
+switches the extractor.
+
+**The agent board and the token.** The token that step 1 creates also turns
+the [agent board](configuration.md#turning-the-board-on) on. A rerun on an
+existing install adds the token file to the Claude Code registration in
+place. `--no-token` / `-NoToken` is refused, because an install needs a
+bearer token; `--no-token=0` / `-NoToken:$false` clears a `--no-token` that
+an earlier run recorded. `pseudolife-mcp doctor --host codex` (or `--host
+claude-code`) prints a compact view of one agent's connection to the board
+([coordination diagnostic quickstart](configuration.md#coordination-diagnostic-quickstart)).
+
+**Codex, Gemini CLI and other agents.** What the Codex choice sets up, how
+its hooks are approved, and where the standing instructions go for agents
+without hooks: [Providers](providers.md#codex-specifics).
+
+## Unattended install
+
+For an agent or a script, select unattended mode explicitly:
+
+```bash
+ops/install.sh --yes
+# Windows (pwsh 7+):
+# ops/install.ps1 -Yes
+```
+
+**What selects it.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`, and no
+terminal on stdin all select the same behaviour without prompts. A
+pseudo-terminal does not identify an agent: set that environment variable
+or pass the flag when no person can answer. The header says "Unattended
+install", and each default choice is reported.
+
+**What it does not grant.** These options take documented defaults; they do
+not grant consent to an optional firewall rule, exposure, hook trust or
+scheduled jobs.
+
+**The defaults, and what overrides each:**
+
+| Choice | Unattended default | Override |
+|---|---|---|
+| Extractor | The CPU sidecar on a fresh local install, which is refused when Docker reports 4 GiB of memory or less. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when that folder exists and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
+| Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
+| Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
+| Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
+| An `ask` firewall rule | Skipped with the finishing command. | On Linux, `--firewall-rule yes` authorizes that rule |
+| An `ask` client-update schedule | Skipped with the finishing command. | Client-only `--client-update-schedule yes\|HH:MM` opts into its timer |
+
+The Console is not opened; the summary prints `pseudolife-mcp console`.
+The tunnel was retired: `--tunnel` / `-Tunnel` is refused before the host
+changes. See [Tunnels](tunnels.md) to remove one that an earlier release
+set up.
+
+**Reruns:**
+
+- A rerun asks nothing and reuses the installer choices recorded in
+  `ops/.env`; explicit flags override them. The hook trust, firewall and
+  schedule answers are not recorded: pass those flags again.
+- Reruns preserve unchanged managed files and client runtimes, and skip
+  Docker startup and build when the checkout, the configuration and the
+  running images match the last healthy install. Stopped containers use
+  existing images.
+- Older endpoint and CLI-shim configurations are recovered from their
+  managed settings and shim autostart records. If an older local endpoint
+  named `extractor` has no record identifying its family, repeat its
+  original extractor flags once; the installer preserves the configuration
+  instead of guessing a CLI family from the port.
+- Docker reruns also check stack ownership, recorded volumes, credentials
+  and ports before changing anything; `--yes` does not bypass these
+  refusals. Use [Installer refusals](#installer-refusals) when preflight
+  stops.
+
+**An existing remote bank.** Use `--client-only --daemon-url <url>` with
+`--token-file <existing-path>` or `--pairing-code <code>` (PowerShell:
+`-ClientOnly`, `-DaemonUrl`, `-TokenFile`, `-PairingCode`). To create a new
+private token file, use `--token-file <new-path> --read-token` and supply
+the token through stdin; PowerShell uses `-TokenFile <new-path> -ReadToken`
+with the same stdin requirement. An unattended run refuses terminal token
+input instead of waiting for it. Name one app with `--client` / `-Client`, and
+use [one run for each app](remote-bank.md#with-the-installer-client-only-path):
+a run gives its one token file to every app that it sets up.
+
+## Linux and Docker Engine notes
+
+**The `docker` group.** On Linux with Docker Engine, your user must be in
+the `docker` group: `sudo usermod -aG docker $USER`, then log out and in
+again. The preflight checks this. Membership of that group is equivalent to
+root on the machine; the README has the warning and the way round it,
+under [What it needs](../../README.md#what-it-needs).
+
+**buildx.** Docker Engine also needs the buildx plugin, which Docker
+Desktop bundles: the Dockerfiles' `RUN --mount` caches need BuildKit, and
+without buildx the build stops with "the --mount option requires BuildKit".
+The preflight fails without it and prints the install line for each distro:
+
+- Arch: `sudo pacman -S docker-buildx`
+- Debian or Ubuntu with Docker's repository, or Fedora:
+  `docker-buildx-plugin`
+
+**Host firewall.** In the Claude and Codex CLI shim extractor modes on
+Linux, `ops/install.sh` also checks that the daemon's container reaches the
+shim on the host. A host firewall such as ufw can drop that traffic, and
+dreams then pause (or fall back to the sidecar) while the shim itself looks
+healthy. The summary marks `[!] Extractor shim`, and a warning above it
+names the cause.
+
+When ufw is enabled with a dropping input policy, that warning names the
+narrowest rule:
+
+```text
+sudo ufw allow from <the daemon's network> to <docker0 address> port <shim port> proto tcp comment 'pseudolife dream shim'
+```
+
+`--firewall-rule ask|yes|no` (default `ask`) decides whether to add it:
+
+- `ask` offers it once at a terminal on a first install, defaulting to no,
+  and probes again once the rule is added. A rerun does not ask: pass
+  `--firewall-rule yes`;
+- an unattended run changes no firewall unless given `--firewall-rule yes`,
+  and prints the command instead.
+
+`ops/install.ps1` has no equivalent: the check and the flag are Linux-only.
+
+## What it takes on disk
+
+What each part keeps on disk once it is installed:
+
+| Part | Size |
+|---|---|
+| The daemon's image | about 0.3 GB (measured 2026-11-10) |
+| The daemon's pinned models, downloaded once into their own volume | about 2.5 GB |
+| The PostgreSQL image, built at install | about 0.6 GB (measured 2026-08-20) |
+| The extractor sidecar's image, built once, with its model inside | ~11.8 GB (measured 2026-08-20) |
+| The `pseudolife-mcp` client | about 18 MB as a download (release 0.33.0, Linux) |
+
+`claude-only`, `openai-only` and `endpoint` run no sidecar, so its image is
+never built or pulled: such an install is ~11.8 GB lighter. Your memory
+itself is in the two data volumes and grows with what the agents store.
+
+Building the sidecar needs far more free disk than its finished image,
+and the installer needs free disk before it starts: the measured figures
+for a whole install are in the README, under
+[What it costs](../../README.md#what-it-costs). What the installer asks
+for, part by part, is in the disk table under
+[Daemon engine](#daemon-engine).
 
 ## Daemon engine
 
@@ -46,12 +303,53 @@ applies), rounded to the nearest GiB:
   so does a daemon-only install below 4 GiB.
 - A host whose memory Docker does not report is not checked.
 
+**Disk.** Before anything is pulled or built, the installers compare what the
+chosen extractor mode needs at its peak with the free space where Docker keeps
+its data. A first install, or a switch to the local extractor, that does not
+fit is refused, with both numbers and the modes that need less.
+
+| What is still to be installed | Free disk asked for | Peak use |
+|---|---|---|
+| The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 18 GB | 17 GB |
+| The same on Docker's older image store | 7 GB | 6.2 GB |
+| A switch to the local extractor on an installed host | 27 GB (older store: 9 GB) | 17 GB (6.2 GB) |
+
+- Measured on 28 December 2026 on Ubuntu 24.04 with Docker 29.1.3. The 17 GB
+  are calculated from a build with a smaller model (2.6 GB instead of 5.3 GB);
+  the same calculation for the older store gave what a build with the real
+  model used there.
+- Docker 29 keeps new images in containerd's store, which holds the model
+  three times: packed, unpacked and in the build cache. A host upgraded from
+  Docker 28 keeps the older store, which holds it once.
+- A switch asks for 9 GB more on the newer store: the installer then also
+  replaces PostgreSQL's container, and backs the bank up first.
+- Of the 17 GB, 5.3 GB are build cache. The installer leaves it, because
+  without it the next build downloads the model again.
+- Whatever the mode, have 9 GB free: later steps refuse below 8 GiB on the disk
+  of your home folder, and a backup before an update needs the same.
+- What the host already has is not asked for again, so a rerun on an installed
+  host is not refused for space it does not use.
+- An extractor image from an older release stays as it is, and the installer
+  says so. That holds with a `build:` of your own in
+  `docker-compose.override.yml` too. To have it built again, from this
+  release's recipe or your own, check the free space first: once the image is
+  gone, the installer asks for 27 GB (older store: 9 GB). Then remove it
+  (`docker rm -f pseudolife-mcp-extractor`, then `docker image rm
+  pseudolife-extractor:gemma4-e4b`) and run the installer again.
+- The installer says what it can need, and goes on, where it cannot tell
+  exactly: after an install that broke off, with a
+  `docker-compose.override.yml` of your own that changes the extractor (it may
+  build a smaller model), with Docker Desktop (its data is on a virtual disk of
+  its own), a remote Docker, Docker's images and volumes on two disks, or a
+  containerd that was started with options of its own.
+
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:
 
 1. checks free disk space;
 2. pulls that image;
-3. downloads the pinned models (about 2.4 GB, once, into their own
+3. downloads the pinned models (about 2.5 GB, once, into their own
    `pseudolife_rust_models` volume, which stays out of every backup).
 
 It records the selection once the daemon reports ready at that release.
@@ -371,14 +669,14 @@ message, then rerun the original installer:
 
 | What preflight found | Recovery |
 |---|---|
-| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url>`). |
+| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | An existing volume not recorded by this install | Restore the original `ops/.env`, including `POSTGRES_PASSWORD`, `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME`; do not delete the volume. For pre-rename volumes, use the exact names printed by preflight. |
 | Postgres rejects `POSTGRES_PASSWORD` | Restore that setting from the original `ops/.env`. If a stopped container records a different initialization password, start the original stack with its own compose file so preflight can verify the current password. |
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
-| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
+| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
@@ -425,7 +723,7 @@ unchanged with Portainer, Dockge, Komodo, or a plain Docker Compose folder.
 It is self-contained: two GHCR images, no local builds, includes, or overlays.
 This is a Docker Compose deployment, not a Swarm stack. Its daemon is the
 Rust daemon, pinned by default to the release the file comes from; on
-first start it downloads its pinned models (about 2.4 GB, once) into the
+first start it downloads its pinned models (about 2.5 GB, once) into the
 `pseudolife_rust_models` volume, which stays out of every backup.
 
 A stack deployed from an earlier release's file may still run the retired
@@ -562,10 +860,10 @@ ops/install.sh --client-only --client codex \
 ```
 
 Choose `--client claude`, `--client gemini`, or a comma-separated list as
-needed. On a remote client, use its reachable daemon URL and redeem an
-invite, or supply its own private token file. To repoint clients that are
-already registered (connect does not create missing registrations, and does not
-change Google Antigravity's entry):
+needed: every app in the list uses this one token file. On another computer,
+use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
+each with its own pairing code or private token file. To repoint clients that are
+already registered (connect does not create missing registrations):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \
@@ -590,7 +888,8 @@ Choose one path, then redeploy with the same env file:
   `PSEUDOLIFE_DREAM_BASE_URL` to `http://host.docker.internal:8082/v1`
   (Claude) or `http://host.docker.internal:8086/v1` (Codex), and
   `PSEUDOLIFE_DREAM_MODEL` to the shim's model. The CLI must be signed in
-  on that host. [Shim setup](dreaming.md) includes platform and firewall details.
+  on that host. [Shim setup](dreaming.md) has the platform details, and
+  [Linux and Docker Engine notes](#linux-and-docker-engine-notes) the host firewall.
 - **CPU sidecar (explicit local build):** the extractor image is not
   published on GHCR. In a checkout, opt into
   [`ops/docker-compose.stack-extractor.yml`](../../ops/docker-compose.stack-extractor.yml)
@@ -639,7 +938,8 @@ exactly as `install-autostart` wrote it; otherwise use the command in
 update's output, not that line.
 
 If the Console owns the extractor settings (`extractor_source: config`),
-configure its Extractor panel there instead. Check `pseudolife-mcp doctor`
+configure its Extractor panel there instead; the panel says whether a daemon
+restart is needed. Check `pseudolife-mcp doctor`
 and the Console's dream status after enabling an extractor.
 
 ### Updates, backups and names to preserve
@@ -734,3 +1034,305 @@ and state volume names. Keep the loopback port bindings, log limits and
 daemon capabilities/security options. Never use `down -v`, delete a state
 volume, or let the manager replace an external volume with an empty one.
 Keep one daemon for one bank.
+
+## Remove Pseudolife
+
+There is no command that removes an install, so removal is by hand. Do the
+steps in this order. An agent that still has a hook or a registration for a
+program that is gone reports an error in every session, and Codex can fail
+to start.
+
+Nothing here deletes your memory until step 9, and step 9 is optional.
+
+The steps cover what the installer and the `pseudolife-mcp` client set up
+with their default names and folders, and the backup job and the Docker
+cache job of the scripts in `ops`. They are not a list of everything: a
+job, a folder or a copy that you set up yourself or under a name of your
+own is yours to remove (what the steps do not reach is listed in
+[#2641](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2641)).
+
+**What holds your memory:** the bank volume and the state volume in Docker,
+the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
+checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
+moved the bank between machines, a full copy of it in
+`~/.pseudolife-mcp/moves` on both machines. Backups that you sent
+elsewhere hold it too: the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and
+any other folder that you gave a backup or a restore as an option.
+**What holds a login:** `ops/.env` in the checkout, and every `*.token`
+file under `~/.pseudolife-mcp` (also in its `banks` folder) and
+`~/.codex/pseudolife`.
+**What opens the bank again:** `ops/.env` is the only place that holds the
+bank's password, so keep it for as long as you keep the volumes (step 8).
+Everything else is disk space or a setting.
+
+On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
+(`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
+you connected several Claude Code profiles, do the Claude Code part of
+step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
+
+On a machine that only connects to a bank elsewhere (a client-only
+install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
+of Pseudolife.
+
+### 1. Take a last backup and write down the volume names
+
+```bash
+pseudolife-mcp backup --keep-days 36500
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+```
+
+With `--keep-days 36500` the backup deletes no earlier one. Without it, a
+backup removes the backups that are older than seven days, apart from the
+newest three. Go on only when it has printed the paths of both files, the
+dump and the state archive. The backup needs 8 GiB of free disk, both where
+the backups go and in Docker's storage, and writes nothing when it refuses.
+Without a backup, do step 9 only if you want the memory gone for good.
+
+The second command prints one line for each volume or folder: its type, its
+name and its path in the container. The path says what it is:
+
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the search models, which can be downloaded again;
+- `/documents`: a line that starts with `bind`. It is the folder
+  `~/.pseudolife-mcp/documents`, not a volume.
+
+Write the three volume names down. Step 4 removes the containers that know
+them.
+
+### 2. Stop what the client started
+
+These commands need the `pseudolife-mcp` client, so run them before step 7.
+Run the ones that apply to your install.
+
+```bash
+pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or claude-fallback install
+pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
+pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
+pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
+tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
+```
+
+If you gave `maintainer setup` another port with `--https-port`, use that
+port in the last line.
+
+What the first three commands remove, in case the client is already gone:
+
+| | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
+|---|---|---|
+| Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
+| Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
+
+By hand on Linux: `systemctl --user disable --now <name>`, delete the
+files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
+in Task Scheduler.
+
+On macOS Pseudolife registers neither: it has no autostart for the
+extractor shim and no `update --schedule`. Stop the shim if you started
+one by hand, and remove any entry of your own scheduler that runs
+`pseudolife-mcp`.
+
+Jobs that you registered with the scripts in `ops` also stop here, while
+the checkout is still there:
+
+```powershell
+ops\install-backup-task.ps1 -Uninstall        # Windows: the daily backup task
+ops\install-cache-retention.ps1 -Unregister   # Windows: the weekly Docker cache task
+```
+
+On Linux and macOS, if you added a cron entry that runs `ops/backup.sh`,
+delete that line (`crontab -e`).
+
+### 3. Disconnect each agent
+
+Close the agent first.
+
+**Claude Code**
+
+```bash
+claude mcp remove pseudolife-memory
+claude plugin uninstall pseudolife-memory@pseudolife-mcp
+claude plugin marketplace remove pseudolife-mcp
+```
+
+Then open `~/.claude/settings.json` and delete `PSEUDOLIFE_MCP_TOKEN_FILE`
+and `PSEUDOLIFE_MCP_DAEMON_URL` from its `env` block. If the file still has
+`hooks` entries whose command contains `pseudolife-mcp briefing`,
+`pseudolife-mcp prompt-hook`, `pseudolife-mcp episode-start` or
+`pseudolife-mcp episode-end`, or an `echo` whose text contains
+`mid-session discipline` or `Pseudolife coordination:` (an install
+without the plugin wrote them), delete those entries too. Claude Code leaves the plugin's files behind:
+delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
+
+**Codex**
+
+```bash
+codex mcp remove pseudolife-memory
+```
+
+Then, in `~/.codex`:
+
+1. In `hooks.json`, find every entry whose `command` or
+   `commandWindows` names a file in the folder `pseudolife/hooks` (on
+   Windows the file writes it as `pseudolife\\hooks`). Older installs
+   have a folder with a long name of digits and letters after it. Do not
+   delete them yet.
+2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
+   entries. Each is named after `hooks.json`, the event and two positions
+   counted from 0 in the file as it is now: the entry's place under that
+   event, then the hook's place inside the entry. For example,
+   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]` is
+   the first hook of the first entry under `SessionStart`. If Pseudolife's entries are the
+   only ones in `hooks.json`, that is every table that names
+   `hooks.json`. Check that no `[mcp_servers.pseudolife-memory...]` table
+   is left.
+3. Now delete those entries from `hooks.json`, and leave other tools'
+   entries. Check that no entry names the folder `pseudolife/hooks` any
+   more.
+4. Delete the folder `~/.codex/pseudolife` and the file
+   `~/.codex/.pseudolife-setup.lock`.
+5. If you added the Pseudolife plugin to Codex yourself
+   (`pseudolife-memory@pseudolife-mcp`), remove it and its marketplace in
+   Codex's plugin manager.
+
+**Gemini CLI**
+
+```bash
+gemini mcp remove pseudolife-memory -s user
+```
+
+**Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
+`claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`,
+Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\`, or for the Store
+build `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`). Also
+remove `pseudolife-memory` there if its `env` sets `PSEUDOLIFE_WRITER_ID` to
+`claude-desktop`: older installers used that name. Then fully quit the app
+and start it again.
+
+**Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
+`~/.gemini/config/mcp_config.json`.
+
+**Any other agent:** remove the entry that you pasted into its
+configuration.
+
+**Standing instructions.** Where the installer added its block of memory
+instructions, delete that block from `~/.codex/AGENTS.md` (or
+`~/.codex/AGENTS.override.md`, which the installer uses when it has text),
+`~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
+the comment `<!-- The full standing memory-loop instructions.`, is a copy of
+`examples/CLAUDE.memory.md`, and ends with the line `the repo installer
+(...), which wires it.` Keep anything that you wrote after it.
+
+### 4. Remove the containers
+
+Run this outside the checkout's `ops` folder:
+
+```bash
+docker compose -p pseudolife-mcp down
+```
+
+It removes the containers and their network. It does not remove a volume.
+If you chose another project name, use it after `-p` (`docker compose ls -a`
+lists the names). If a stack manager deployed the bank, remove the stack
+there instead and keep its volumes.
+
+### 5. Remove the images
+
+List them first:
+
+```bash
+docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
+```
+
+In PowerShell:
+
+```powershell
+docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
+```
+
+Then `docker image rm <name>` for each line. The list includes the copies
+that an update or a rerun of the installer keeps for a rollback.
+
+The build also left a build cache, which Docker does not label by project.
+`docker builder prune` frees it, and with it the build cache of every other
+project on the machine.
+
+### 6. Remove the firewall rule (Linux, only if the installer added one)
+
+```bash
+sudo ufw status numbered      # the rule's comment is "pseudolife dream shim"
+sudo ufw delete <number>
+```
+
+### 7. Remove the client
+
+- **Linux and macOS:** delete the folders `bin`, `runtimes` and `compose` in
+  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
+  if it points there.
+- **Windows:** delete the same three folders in
+  `%LOCALAPPDATA%\pseudolife-mcp`, and remove
+  `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+
+Delete only those three folders, not the folder that holds them: on a
+machine that once ran the retired lite tier, the same folder holds that
+bank.
+
+### 8. Remove the working files and the logins
+
+In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
+`moves` and `update-engine`. That removes the login tokens, the downloads
+and the update files. `moves` holds a full copy of the bank from each
+move between machines (step 9).
+
+In the checkout, delete `ops/docker-compose.override.yml` if its first line
+starts with `# pseudolife-mcp install: managed override`. The installer and
+the client left a backup beside each configuration file that they changed
+(`*.bak-pseudolife-*`, `*.bak-<date>`, `.client-native-backup-*`); delete
+those when you no longer want them.
+
+**Keep `ops/.env` and the folder `~/.pseudolife-mcp/update-engine` for as
+long as you keep the volumes.** `ops/.env` holds the bank's password and
+token, and nothing else records the password. The folder records which
+daemon ran the bank. If you delete the checkout, move `ops/.env` to a
+private place first.
+
+**To come back later:** put `ops/.env` back into `ops` in a checkout of the
+same or a newer release and run the installer there. It finds the volumes
+and keeps your memory. Without `ops/.env` the installer stops before it
+changes anything, with `Existing volume ... was not recorded by this
+install`. This way back is for a bank that the installer or a release
+update (`pseudolife-mcp update`) set up.
+
+### 9. Only when you are sure: delete the memory
+
+```bash
+docker volume rm <bank volume from step 1> <state volume from step 1>
+docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
+```
+
+Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
+without the volumes they open nothing.
+
+Delete only volumes that step 1 named. Leave every volume in place if:
+
+- step 1 showed an error, or no line for the bank or for the state;
+- step 1 showed a line for both bank paths;
+- two lines showed the same volume;
+- you are not sure about a line.
+
+If the containers were already gone, step 1 cannot name the volumes. Leave
+them in place: they cost only disk space.
+
+Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
+in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any
+other folder that you gave a backup or a restore as an option.
+So does `~/.pseudolife-mcp/moves`, on this
+machine and on the other one, if you once moved the bank between
+machines. They stay until you delete them too. If
+`ops/migrate-pg18.ps1` once moved this bank to PostgreSQL 18, it kept the
+PostgreSQL 16 volume with the bank as it was then. These steps leave that
+volume in place, unless step 1 names it; `docker volume ls` lists it.
+
+What a retired lite install or the retired host-process daemon left on a
+machine: [An older install](older-installs.md#what-a-retired-install-left-behind).

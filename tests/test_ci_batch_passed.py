@@ -448,12 +448,14 @@ def test_both_scope_jobs_ask_on_a_master_push_only(name, scope_id):
 PASSED = "fromJSON(needs.scope.outputs.batch_passed || '[]')"
 # test-lite-linux left with the lite tier (the Python freeze, 14 November 2026),
 # lock-resolve with the Python daemon image (30 November 2026).
-CI_LANES = ("test", "test-lite-windows", "test-lite-macos", "frontend")
+# The halves of a suite ask for its gate, which passes only when both did.
+CI_LANES = {"test-half": "test", "test-lite-windows-half": "test-lite-windows",
+            "test-lite-macos": "test-lite-macos", "frontend": "frontend"}
 
 
-@pytest.mark.parametrize("lane", CI_LANES)
-def test_each_ci_lane_skips_only_on_its_own_batch_pass(lane):
-    job = load("ci.yml")["jobs"][lane]
+@pytest.mark.parametrize("job, lane", CI_LANES.items())
+def test_each_ci_lane_skips_only_on_its_own_batch_pass(job, lane):
+    job = load("ci.yml")["jobs"][job]
     assert job["needs"] == "scope"
     condition = job["if"]
     # Exact element match on the lane's own job name, so test never matches
@@ -467,7 +469,8 @@ def test_ci_jobs_outside_the_lanes_keep_their_conditions():
     jobs = load("ci.yml")["jobs"]
     assert jobs["guards"]["if"] == "needs.scope.outputs.python == 'false'"
     assert jobs["test-windows-nightly"]["if"] == ("github.event_name == 'schedule' || "
-                                                  "github.event_name == 'workflow_dispatch'")
+                                                  "(github.event_name == 'workflow_dispatch' && "
+                                                  "inputs.lane != 'test-lite-macos')")
     assert "needs" not in jobs["test-windows-nightly"]
 
 
@@ -714,3 +717,205 @@ def test_main_passes_the_required_steps_through(tmp_path, monkeypatch):
     output.unlink()
     assert batch.main([*arguments, "--require-step", "guards=Tree-wide guards"]) == 0
     assert "guards" not in json.loads(output.read_text(encoding="utf-8").removeprefix("passed="))
+
+
+# The macOS job asked for early (`python ops/integrate.py mac`): a manual run of
+# ci.yml on the batch's head stands in for the job the batch's own run skips.
+# `merge` lets a batch through on it, so only the exact case counts.
+
+MAC = "test-lite-macos"
+EARLY_RUN = 52200156391
+MAC_STEPS = [("Set up job", "success"), *((step, "success") for step in batch.EARLY_JOBS[CI][MAC])]
+FORK = {"full_name": "someone/Pseudolife-MCP"}
+
+
+def early_runs_path():
+    return (f"/repos/{REPO}/actions/workflows/ci.yml/runs"
+            f"?event=workflow_dispatch&head_sha={HEAD}&per_page=100")
+
+
+def early_run(run_id=EARLY_RUN, **changes):
+    created = changes.pop("created", "2026-10-23T11:30:00Z")
+    return {**run(run_id, created=created), "event": "workflow_dispatch", **changes}
+
+
+def mac_job(conclusion="success", **changes):
+    return {**job(MAC, conclusion, steps=MAC_STEPS), **changes}
+
+
+def early_routes(runs=None, jobs=None):
+    """GitHub's answers: the manual runs of the head, and each run's jobs. A
+    lane run lists the jobs it skipped beside the macOS job."""
+    runs = [early_run()] if runs is None else runs
+    jobs = {EARLY_RUN: [mac_job()]} if jobs is None else jobs
+    table = {early_runs_path(): {"total_count": len(runs), "workflow_runs": runs}}
+    for entry in runs:
+        listed = [job("scope", "skipped"), job("test", "skipped"), *jobs.get(entry["id"], [])]
+        table[jobs_path(entry["id"], entry["run_attempt"])] = {"total_count": len(listed), "jobs": listed}
+    return table
+
+
+def early(table):
+    return batch.early_job(FakeGitHub(table), repo=REPO, workflow=CI, branch=BRANCH, head_sha=HEAD, job=MAC)
+
+
+def test_a_macos_job_asked_for_early_and_passed_counts():
+    found = early(early_routes())
+    assert (found.state, found.run) == ("passed", EARLY_RUN)
+
+
+@pytest.mark.parametrize("change", [
+    {"head_sha": "0" * 40}, {"head_branch": "integrate/2026-10-23-batch-4"}, {"head_branch": "master"},
+    {"path": ".github/workflows/other.yml"}, {"path": "ci.yml"}, {"event": "pull_request"}, {"event": "push"},
+    {"head_repository": FORK}, {"head_repository": None},
+], ids=str)
+def test_a_run_of_another_commit_branch_workflow_event_or_repository_is_not_the_batchs(change):
+    # GitHub filters by commit and event; the answer is not taken on trust.
+    assert early(early_routes([early_run(**change)])).state == "none"
+
+
+@pytest.mark.parametrize("found, state", [
+    ([mac_job(conclusion)], "ended") for conclusion in
+    ("failure", "cancelled", "timed_out", "neutral", "action_required", "startup_failure", "stale", None)
+] + [
+    ([mac_job("skipped")], "none"), ([], "none"),
+    ([mac_job(None, status="queued")], "waiting"), ([mac_job(None, status="in_progress")], "waiting"),
+    # A conclusion on a job GitHub does not call completed is not its result.
+    ([mac_job(status="in_progress")], "waiting"),
+    ([mac_job(steps=[])], "ended"), ([{k: v for k, v in mac_job().items() if k != "steps"}], "ended"),
+    ([job(MAC, "success", steps=MAC_STEPS[:-1])], "ended"),
+    ([job(MAC, "success", steps=[*MAC_STEPS[:-1], (MAC_STEPS[-1][0], "skipped")])], "ended"),
+    ([job(MAC, "success", steps=[*MAC_STEPS, MAC_STEPS[-1]])], "ended"),
+], ids=str)
+def test_an_early_job_without_a_full_pass_never_counts(found, state):
+    assert early(early_routes(jobs={EARLY_RUN: found})).state == state
+
+
+@pytest.mark.parametrize("found", [[mac_job(), mac_job()], [mac_job(), mac_job("failure")],
+                                   [mac_job(head_sha="0" * 40)]], ids=["twice", "twice-one-red", "another-commit"])
+def test_an_early_run_that_cannot_be_read_is_no_result(found):
+    with pytest.raises(batch.NotABatchPass):
+        early(early_routes(jobs={EARLY_RUN: found}))
+
+
+@pytest.mark.parametrize("answer", [{"total_count": 2, "workflow_runs": [early_run()]}, {"workflow_runs": []},
+                                    {"total_count": 1}, [], "text", batch.ApiError("HTTP 502")], ids=str)
+def test_a_listing_that_cannot_be_read_is_no_result(answer):
+    with pytest.raises((batch.NotABatchPass, batch.ApiError)):
+        early({**early_routes(), early_runs_path(): answer})
+
+
+@pytest.mark.parametrize("newer, state", [
+    ([mac_job("failure")], "ended"), ([mac_job("cancelled")], "ended"), ([mac_job(None, status="queued")], "waiting"),
+    ([mac_job("skipped")], "passed"),       # a manual run that was not asked for the job
+])
+def test_the_newest_run_asked_for_the_job_decides_alone(newer, state):
+    runs = [early_run(), early_run(EARLY_RUN + 1, created="2026-10-23T11:50:00Z")]
+    assert early(early_routes(runs, {EARLY_RUN: [mac_job()], EARLY_RUN + 1: newer})).state == state
+
+
+def test_only_the_latest_attempt_of_a_run_counts():
+    table = early_routes([early_run(run_attempt=2)], {EARLY_RUN: [mac_job("cancelled")]})
+    table[jobs_path(EARLY_RUN, 1)] = {"total_count": 1, "jobs": [mac_job()]}
+    assert early(table).state == "ended"
+
+
+def test_a_run_that_lists_no_job_yet_is_waited_for():
+    assert early(early_routes([early_run(status="queued")], {})).state == "waiting"
+
+
+def test_the_named_test_steps_are_the_macos_jobs_own():
+    # A step that installs or prepares is not named; every step that runs the
+    # job's tests is, so a pass says that they ran.
+    steps = load("ci.yml")["jobs"][MAC]["steps"]
+    running = [step["name"] for step in steps
+               if "python -m pytest " in step.get("run", "") or "cargo test " in step.get("run", "")]
+    assert tuple(running) == batch.EARLY_JOBS[CI][MAC]
+
+
+ALL_LANES = [("frontend", "success"), ("scope", "success"), ("test", "success"), (MAC, "skipped")]
+
+
+def test_the_master_push_does_not_repeat_a_macos_job_that_passed_early():
+    table = {**routes(ALL_LANES), **early_routes()}
+    assert decide(FakeGitHub(table))[0] == ["frontend", "scope", "test", MAC]
+
+
+@pytest.mark.parametrize("own", ["failure", "cancelled", "neutral", None])
+def test_an_early_pass_stands_in_only_for_a_job_the_batch_skipped(own):
+    table = {**routes([*ALL_LANES[:-1], (MAC, own)]), **early_routes()}
+    assert decide(FakeGitHub(table))[0] == ["frontend", "scope", "test"]
+
+
+@pytest.mark.parametrize("answers", [
+    early_routes(jobs={EARLY_RUN: [mac_job("failure")]}), early_routes([]), {},
+    {early_runs_path(): batch.ApiError("HTTP 502")},
+], ids=["failed", "none", "unreadable", "error"])
+def test_without_an_early_pass_the_master_push_runs_the_macos_job(answers):
+    assert decide(FakeGitHub({**routes(ALL_LANES), **answers}))[0] == ["frontend", "scope", "test"]
+
+
+def test_no_job_of_another_workflow_is_taken_from_a_manual_run():
+    assert set(batch.EARLY_JOBS) == {CI} and set(batch.EARLY_JOBS[CI]) == {MAC}
+    github = FakeGitHub(routes([(MAC, "skipped"), ("Scope", "success")], workflow=RUST))
+    assert decide(github, RUST)[0] == ["Scope"]
+    assert not any("workflow_dispatch" in call for call in github.calls)
+
+
+def early_flag(tmp_path, monkeypatch, table, **changes):
+    output, env = environment(tmp_path, **{"GITHUB_EVENT_NAME": "pull_request", "HEAD_REF": BRANCH,
+                                           "HEAD_SHA": HEAD, **changes})
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(batch, "github_get", lambda token, api: FakeGitHub(table))
+    assert batch.main(["--workflow", CI, "--github-output", str(output), "--early-job", MAC]) == 0
+    return output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("found, flag", [
+    ([mac_job()], "true"), ([mac_job(None, status="queued")], "true"),
+    ([mac_job("failure")], "false"), ([mac_job("cancelled")], "false"), ([mac_job("skipped")], "false"),
+], ids=["passed", "waiting", "failed", "cancelled", "not-asked"])
+def test_scope_starts_no_second_mac_while_the_early_one_may_pass(tmp_path, monkeypatch, found, flag):
+    assert early_flag(tmp_path, monkeypatch, early_routes(jobs={EARLY_RUN: found})) == f"early={flag}\n"
+
+
+@pytest.mark.parametrize("changes, table", [
+    ({"HEAD_REF": "feature"}, None), ({"GITHUB_EVENT_NAME": "push"}, None), ({"GITHUB_TOKEN": ""}, None),
+    ({"HEAD_SHA": "0" * 40}, None), ({}, {}),
+], ids=["ordinary-branch", "push", "no-token", "another-head", "unreadable"])
+def test_scope_starts_the_macos_job_whenever_the_early_one_is_in_doubt(tmp_path, monkeypatch, changes, table):
+    assert early_flag(tmp_path, monkeypatch, early_routes() if table is None else table, **changes) == "early=false\n"
+
+
+def test_only_the_macos_job_runs_when_it_is_asked_for_alone():
+    workflow = load("ci.yml")
+    events = workflow.get("on", workflow.get(True))
+    lane = events["workflow_dispatch"]["inputs"]["lane"]
+    assert lane["type"] == "choice" and lane["options"] == ["all", MAC] and lane["default"] == "all"
+    jobs = workflow["jobs"]
+    for name, entry in jobs.items():
+        if name == MAC:
+            # It must not know why it runs: early or not, the tests are the same.
+            assert "inputs." not in json.dumps(entry)
+        elif name == "guards":
+            # Skipped with scope: an empty output is not 'false'.
+            assert entry["if"] == "needs.scope.outputs.python == 'false'" and entry["needs"] == "scope"
+        else:
+            assert f"inputs.lane != '{MAC}'" in entry["if"], name
+    assert "inputs." not in json.dumps({k: v for k, v in workflow.items() if k not in ("jobs", "on", True)})
+
+
+def test_scope_asks_about_the_early_job_on_a_batchs_pull_request_only():
+    workflow = load("ci.yml")
+    scope, mac = workflow["jobs"]["scope"], workflow["jobs"][MAC]
+    step = next(s for s in scope["steps"] if s.get("id") == "mac_early")
+    assert step["if"] == "github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')"
+    assert step["continue-on-error"] is True
+    assert step["env"] == {"GITHUB_TOKEN": "${{ github.token }}", "HEAD_REF": "${{ github.head_ref }}",
+                           "HEAD_SHA": "${{ github.event.pull_request.head.sha }}"}
+    assert shlex.split(step["run"]) == ["python3", "ops/ci_batch_passed.py", "--workflow", CI, "--github-output",
+                                        "$GITHUB_OUTPUT", "--early-job", MAC]
+    assert scope["outputs"]["mac_early"] == "${{ steps.mac_early.outputs.early }}"
+    # Only an exact 'true' skips the job: a failed scope or step starts it.
+    assert "needs.scope.outputs.mac_early != 'true'" in mac["if"]

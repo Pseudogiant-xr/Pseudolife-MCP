@@ -548,8 +548,6 @@ HAND: tuple[Hand, ...] = (
     Hand(GUIDE, "GPT menu summary", ("openai model",), PROSE),
     Hand(GUIDE, "Claude default", ("claude default",), PROSE),
     Hand(GUIDE, "Codex default", ("openai default",), PROSE),
-    Hand("README.md", "GPT versions", ("gpt version",), PROSE),
-    Hand("README.md", "Codex default", ("openai default",), PROSE),
     Hand("docs/atlas/atlas.json", "Codex default", ("openai default",), "JSON has no comments"),
     Hand("evals/claude_shim.py", "/models list", ("claude model",), PINNED, LAST),
     Hand("evals/claude_shim.py", "default effort", ("claude default",), PINNED),
@@ -577,7 +575,7 @@ def _hand_step() -> str:
                 if any(change.endswith(" default") for change in hand.changes)
                 and not any(change in MODEL_CHANGES for change in hand.changes)]
     return "\n".join(lines + ["   An addition leaves these alone; only promoting a default changes them: "
-                              + ", ".join(promoted) + ", and the prose that records the decision (README.md, "
+                              + ", ".join(promoted) + ", and the prose that records the decision ("
                               "the guide's -Model paragraph, the Claude autostart scripts' comments)"])
 
 

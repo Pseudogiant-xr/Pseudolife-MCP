@@ -235,7 +235,7 @@ fn shorten(map: &mut Map<String, Value>, field: &str) {
 
 /// `_entity_kind_map().get(_norm_key(entity))`: `entity_kinds` is read once
 /// and cached for the process (`service.py:3903-3914`).
-async fn entity_kind(
+pub(crate) async fn entity_kind(
     ws: &mut episodes::WriteState,
     db: &Client,
     entity: &str,
@@ -402,7 +402,7 @@ pub(crate) async fn cortex_write(
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: String,
-    a: CortexWriteArgs,
+    mut a: CortexWriteArgs,
 ) -> Result<Value, ToolError> {
     let authority = a
         .authority
@@ -412,6 +412,11 @@ pub(crate) async fn cortex_write(
         .distortion_tolerance
         .resolve(&a.value, crate::labels::resolve_distortion)
         .map_err(ToolError::Invalid)?;
+    let db = ready.storage.client();
+    let stance = a.stance.as_deref().unwrap_or("");
+    let others = [("value", a.value.as_str()), ("stance", stance)];
+    crate::storable::slot(db, &a.entity, &a.attribute, &others).await?;
+    a.confidence = crate::storable::confidence(a.confidence)?;
     // Both embeddings depend on the arguments alone, so they are computed
     // before the write lock: searches and other writes no longer wait out
     // two forward passes behind it.
@@ -428,7 +433,6 @@ pub(crate) async fn cortex_write(
     let embedding = embed(ready, claim).await?;
     let slot_text = py_strip(&format!("{entity_text} {attribute_text}")).to_string();
     let slot_embedding = embed(ready, slot_text).await?;
-    let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
     let source = match settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
@@ -589,30 +593,7 @@ pub(crate) async fn save_slots(
 /// `PersistenceError`); marks persisted before it are cleared, the rest kept.
 pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
     let db = ready.storage.client();
-    let fail = |e: anyhow::Error| {
-        svc.persist_errors
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
-        let message = e
-            .chain()
-            .find_map(|cause| {
-                cause
-                    .downcast_ref::<tokio_postgres::Error>()
-                    .and_then(tokio_postgres::Error::as_db_error)
-                    .map(|db| {
-                        let mut text = db.message().to_string();
-                        if let Some(detail) = db.detail() {
-                            text.push_str(&format!("\nDETAIL:  {detail}"));
-                        }
-                        if let Some(context) = db.where_() {
-                            text.push_str(&format!("\nCONTEXT:  {context}"));
-                        }
-                        text
-                    })
-            })
-            .unwrap_or_else(|| format!("{e:#}"));
-        internal_cause(PersistenceError(message))
-    };
+    let fail = |e| not_saved(svc, e);
     save_slots(ready, None).await.map_err(fail)?;
     let snap = ready.cortex.snapshot();
     let meta = crate::stores::cortex_sync::sync_meta(db, &snap).await;
@@ -621,6 +602,33 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
         ready.cortex.write(|s| s.meta_dirty = false);
     }
     Ok(())
+}
+
+/// A failed cortex save: counted, logged, and surfaced as Python's
+/// `PersistenceError` with the database's own words.
+pub(crate) fn not_saved(svc: &Service, e: anyhow::Error) -> ToolError {
+    svc.persist_errors
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
+    let message = e
+        .chain()
+        .find_map(|cause| {
+            cause
+                .downcast_ref::<tokio_postgres::Error>()
+                .and_then(tokio_postgres::Error::as_db_error)
+                .map(|db| {
+                    let mut text = db.message().to_string();
+                    if let Some(detail) = db.detail() {
+                        text.push_str(&format!("\nDETAIL:  {detail}"));
+                    }
+                    if let Some(context) = db.where_() {
+                        text.push_str(&format!("\nCONTEXT:  {context}"));
+                    }
+                    text
+                })
+        })
+        .unwrap_or_else(|| format!("{e:#}"));
+    internal_cause(PersistenceError(message))
 }
 
 /// `_emit_correction_signal` (`service.py:4961`): with lessons enabled, one

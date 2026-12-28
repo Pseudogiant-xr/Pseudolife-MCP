@@ -7,7 +7,7 @@ mod net;
 mod pair;
 pub(in crate::cli) mod prompt;
 use super::pyjson;
-mod sqlstate;
+use pseudolife_shared::sqlstate;
 mod token_file;
 // Also console's (`normalize_origin`).
 pub(super) mod url;
@@ -18,8 +18,9 @@ pub(in crate::cli) async fn redeem_for_connect(
     url: &str,
     code: &str,
     token_file: Option<&str>,
+    retry: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> Result<serde_json::Value, ()> {
-    pair::redeem_for_connect(url, code, token_file).await
+    pair::redeem_for_connect(url, code, token_file, retry).await
 }
 
 #[allow(dead_code)]
@@ -121,19 +122,10 @@ fn eprint(text: &str) {
     crate::stderrln!("{text}");
 }
 
-/// Python's `str.isprintable()` for one character (Unicode 14, as the
-/// dispatcher's pinned repr table).
-pub(super) fn printable(c: char) -> bool {
-    !(crate::board::claims::forbidden(c)
-        || matches!(
-            c,
-            '\u{a0}' | '\u{1680}' | '\u{2000}'
-                ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
-        ))
-}
+pub(super) use pseudolife_shared::py_repr::printable;
 
 /// `principals.valid_principal_name`: `[a-z0-9][a-z0-9._-]{0,63}`.
-fn valid_principal_name(name: &str) -> bool {
+pub(in crate::cli) fn valid_principal_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     (1..=64).contains(&bytes.len())
         && matches!(bytes[0], b'a'..=b'z' | b'0'..=b'9')
@@ -191,18 +183,6 @@ mod tests {
             &"a".repeat(65),
         ] {
             assert!(!valid_principal_name(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn printable_matches_python() {
-        for c in ['a', ' ', 'é', '\u{1f600}'] {
-            assert!(printable(c), "{c:?}");
-        }
-        for c in [
-            '\n', '\t', '\u{7f}', '\u{a0}', '\u{2028}', '\u{200b}', '\u{ffff}',
-        ] {
-            assert!(!printable(c), "{c:?}");
         }
     }
 

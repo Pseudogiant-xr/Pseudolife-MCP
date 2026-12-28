@@ -26,8 +26,9 @@
 //! client at `--command` cannot read a token file. `--json` prints one
 //! report on stdout (`state`, `exit`, `config`, `backup`, `notes`) and puts
 //! the human lines on stderr.
+use crate::bank_address::Address;
 use crate::credentials::CredentialProvider;
-use crate::runtime::registrations;
+use crate::runtime::registrations::{self, Left, Stopped};
 use serde_json::{Map, Value, json};
 use std::{
     io::{self, Read, Write},
@@ -36,7 +37,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [--writer-id ID] [--daemon-url URL] [--token-file PATH | --default-token-file PATH] [--token-from-env VAR] [--tokens-from-env VAR] [--config PATH] [--dry-run] [--skip-shim-check] [--json]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [--writer-id ID] [--daemon-url URL] [--token-file PATH | --default-token-file PATH | --own-bank] [--token-from-env VAR] [--tokens-from-env VAR] [--config PATH] [--dry-run] [--skip-shim-check] [--json]";
 
 pub(super) const SERVER: &str = "pseudolife-desktop";
 /// The entry's name before 2026-09-25, and Claude Code's per-session name.
@@ -75,6 +76,10 @@ pub(super) struct Options {
     pub default_token_file: Option<String>,
     pub token_from_env: Option<String>,
     pub tokens_from_env: Option<String>,
+    /// The daemon URL is this computer's own bank: its token for Claude
+    /// Desktop, from the installer's environment, goes into that bank's
+    /// folder.
+    pub own_bank: bool,
     pub config: Option<PathBuf>,
     pub dry_run: bool,
     pub skip_shim_check: bool,
@@ -134,6 +139,10 @@ pub(super) fn parse(arguments: &[String]) -> Result<Option<Options>, String> {
             "--config" => {
                 repeated(options.config.is_some())?;
                 options.config = Some(PathBuf::from(value("--config")?));
+            }
+            "--own-bank" => {
+                repeated(options.own_bank)?;
+                options.own_bank = true;
             }
             "--dry-run" => {
                 repeated(options.dry_run)?;
@@ -221,7 +230,8 @@ pub(super) fn config_candidates(
     vec![base.join("Claude").join(file)]
 }
 
-/// A refusal: nothing was written. The message names the cause and the fix.
+/// A refusal: the message names the cause and the fix. Nothing was written,
+/// unless it says what was kept.
 #[derive(Debug)]
 pub(super) struct Refusal(pub String);
 
@@ -438,11 +448,14 @@ fn desktop_token_from_map(raw: &str) -> Result<String, Refusal> {
         .collect();
     match matches.as_slice() {
         [token] => Ok(token.clone()),
-        _ => refuse(format!(
-            "the daemon token map must contain exactly one usable credential for principal '{DEFAULT_WRITER_ID}'; found {}",
-            matches.len()
-        )),
+        _ => refuse(no_desktop_token(matches.len())),
     }
+}
+
+fn no_desktop_token(found: usize) -> String {
+    format!(
+        "the daemon token map must contain exactly one usable credential for principal '{DEFAULT_WRITER_ID}'; found {found}"
+    )
 }
 
 /// `PSEUDOLIFE_MCP_TOKENS` (`token:principal,...`) as ordered pairs: the
@@ -711,6 +724,26 @@ pub(super) fn register(options: &Options, host: &Host) -> Outcome {
     outcome
 }
 
+/// The refusal for a configuration whose write did not go through. The token
+/// file made for it goes only when nothing had moved: an entry that was in
+/// place for a moment can name it.
+fn not_written(
+    path: &Path,
+    Stopped { why, left }: Stopped,
+    undo_token: impl FnOnce(String) -> Refusal,
+) -> Refusal {
+    let path = path.display();
+    match left {
+        Left::Untouched => undo_token(format!(
+            "{path} could not be written ({why}); the existing file was left as it was"
+        )),
+        Left::Theirs => Refusal(format!(
+            "{path} could not be written ({why}); what Claude Desktop saved is in place"
+        )),
+        Left::Uncertain => Refusal(format!("{path}: {why}")),
+    }
+}
+
 fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Result<(), Refusal> {
     for candidate in [&options.token_file, &options.default_token_file]
         .into_iter()
@@ -775,16 +808,84 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
             "mcpServers.{SERVER} is not a JSON object; refusing to rewrite it"
         ));
     }
-    let existing_file = existing_env
+    let mut existing_file = existing_env
         .get(FILE_KEY)
         .and_then(Value::as_str)
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
-    let requested = options
-        .token_file
-        .clone()
-        .or_else(|| existing_file.clone())
-        .or_else(|| options.default_token_file.clone());
+    // The login of the entry, a file or a token in the entry itself, belongs
+    // to the address beside it, the default one where none is written. It is
+    // used for no other: an address that cannot be read is another one.
+    let has_literal = existing_env
+        .get(LITERAL_KEY)
+        .and_then(Value::as_str)
+        .is_some_and(|token| !token.is_empty());
+    let written = existing_env
+        .get("PSEUDOLIFE_MCP_DAEMON_URL")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty());
+    let held = written.unwrap_or(crate::daemon_url::DEFAULT_URL).to_owned();
+    let here = matches!(
+        (Address::parse(&held), Address::parse(&options.daemon_url)),
+        (Ok(held), Ok(asked)) if held == asked
+    );
+    // Without a token file of its own the run did not name a bank for this
+    // app: an entry of another bank keeps its address and its login.
+    let has_login = existing_file.is_some() || has_literal;
+    // As a message shows it: a person can have put a secret into it.
+    let shown = Address::parse(&held).map_or_else(
+        |_| "an address that cannot be read".to_owned(),
+        |held| held.to_string(),
+    );
+    let elsewhere = (!here
+        && options.token_file.is_none()
+        && (has_login || (options.own_bank && written.is_some())))
+    .then(|| held.clone());
+    for typed in [&options.token_file, &options.default_token_file]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(why) = crate::bank_login::other_folder(Path::new(typed), &options.daemon_url) {
+            return refuse(format!("{why}; the existing config was preserved"));
+        }
+    }
+    // A file this client made and that is gone is no login: it is made again,
+    // in the bank's folder. A missing file of the user's own is named below.
+    let to_make = existing_file.as_deref().is_none_or(|file| {
+        !exists(file) && crate::bank_login::makes(Path::new(file), &options.daemon_url)
+    });
+    let own = if options.own_bank && !options.dry_run && elsewhere.is_none() && to_make {
+        super::credentials::own_login(DEFAULT_WRITER_ID, &options.daemon_url).map_err(Refusal)?
+    } else {
+        None
+    };
+    if options.own_bank
+        && elsewhere.is_none()
+        && existing_file.is_none()
+        && options.token_file.is_none()
+        && super::credentials::map_without(DEFAULT_WRITER_ID)
+    {
+        return refuse(no_desktop_token(0));
+    }
+    if own.is_some() {
+        existing_file = None;
+    }
+    let (own_file, own_token) = match own {
+        Some((file, token)) => match file.into_os_string().into_string() {
+            Ok(file) => (Some(file), Some(token)),
+            Err(_) => return refuse("the home folder's path is not Unicode"),
+        },
+        None => (None, None),
+    };
+    let requested = match &elsewhere {
+        Some(_) => None,
+        None => options
+            .token_file
+            .clone()
+            .or_else(|| existing_file.clone())
+            .or_else(|| options.default_token_file.clone())
+            .or(own_file),
+    };
     if let Some(file) = &requested
         && !is_absolute(file)
     {
@@ -847,7 +948,7 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
             true,
         )?
     } else {
-        let token = match (token, &options.tokens_from_env) {
+        let token = match (token.or(own_token), &options.tokens_from_env) {
             (Some(token), _) => Some(token),
             (None, Some(name)) => Some(desktop_token_from_map(
                 &(host.lookup)(name).unwrap_or_default(),
@@ -858,6 +959,16 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
             return refuse(
                 "a token source was supplied but there is no token-file path; pass --token-file or --default-token-file",
             );
+        }
+        if token.is_some() && !options.dry_run {
+            // An installer's own token, not one from the operator's file.
+            crate::cli::update::own_address(&options.daemon_url).map_err(Refusal)?;
+        }
+        if token.is_none() && has_literal && !here && elsewhere.is_none() {
+            return refuse(format!(
+                "the entry holds a login for {shown} itself, and this run connects it to {}; the existing config was preserved. Pass --token-file with a token file of that bank",
+                options.daemon_url
+            ));
         }
         plan_credential(
             &existing_env,
@@ -875,18 +986,33 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
         ));
     }
     if credential.token_file.is_none()
+        && elsewhere.is_none()
         && let Some(file) = &existing_file
     {
         return refuse(format!(
             "the configured token file {file} does not exist and no credential was available to restore it; existing config was preserved"
         ));
     }
-    let entry = build_entry(
-        &options.command,
-        &options.writer_id,
-        &options.daemon_url,
-        credential.token_file.as_deref(),
-    );
+    let entry = match &elsewhere {
+        Some(url) => {
+            notes.push(format!(
+                "Claude Desktop stays connected to {shown}; to connect it here instead: pseudolife-mcp connect {} --client claude-desktop --read-code",
+                options.daemon_url
+            ));
+            build_entry(
+                &options.command,
+                &options.writer_id,
+                url,
+                existing_file.as_deref(),
+            )
+        }
+        None => build_entry(
+            &options.command,
+            &options.writer_id,
+            &options.daemon_url,
+            credential.token_file.as_deref(),
+        ),
+    };
     let merged = merge_config(&config, &entry, credential.drop_literal)
         .map_err(|Refusal(message)| undo_token(message))?;
     notes.extend(credential.notes);
@@ -929,17 +1055,13 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(merged)).expect("JSON value");
     text.push('\n');
-    let backup = super::codex_config::write_retrying(
+    let backup = crate::cli::entries::json::exchange(
+        crate::bank_store::App::ClaudeDesktop,
         &path,
         raw.as_deref().unwrap_or_default(),
         text.as_bytes(),
     )
-    .map_err(|error| {
-        undo_token(format!(
-            "{} could not be written ({error}); the existing file was left as it was",
-            path.display()
-        ))
-    })?;
+    .map_err(|stopped| not_written(&path, stopped, undo_token))?;
     if raw.is_some() {
         let backup = ordinary(backup);
         outcome

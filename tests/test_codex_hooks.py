@@ -262,7 +262,7 @@ def test_native_hook_rereads_rotated_token_file_each_invocation(tmp_path):
         worker.join(timeout=2)
 
 
-def test_native_hook_uses_managed_connection_and_rejects_url_conflict(tmp_path):
+def test_native_hook_uses_managed_connection_before_an_inherited_url(tmp_path):
 
     requests = []
 
@@ -295,7 +295,12 @@ def test_native_hook_uses_managed_connection_and_rejects_url_conflict(tmp_path):
         env["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://127.0.0.1:1"
         result = pwsh_run("-Command", command, input='{"session_id":"fixture","source":"startup"}',
                           env=env)
-        assert len(requests) == 1 and requests[0]
+        assert requests == [True, True]
+        # Without the saved login the two addresses disagree.
+        token_file.unlink()
+        result = pwsh_run("-Command", command, input='{"session_id":"fixture","source":"startup"}',
+                          env=env)
+        assert len(requests) == 2
         assert "briefing unavailable" in json.loads(
             result.stdout)["hookSpecificOutput"]["additionalContext"]
     finally:
@@ -326,7 +331,7 @@ def test_native_hook_requires_matching_url_for_explicit_credential_override(tmp_
     home = tmp_path / "codex"
     managed = home / "pseudolife" / "managed-token"
     override = home / "pseudolife" / "override-token"
-    write_token_file(managed, "managed-fixture")
+    # The saved login cannot be read: it would count before the override.
     write_token_file(override, "override-fixture")
     url = f"http://127.0.0.1:{server.server_port}"
     write_connection(managed.with_name("connection.json"),

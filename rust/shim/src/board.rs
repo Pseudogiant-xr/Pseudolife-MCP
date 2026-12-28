@@ -1,6 +1,5 @@
 //! Session-scoped coordination. Mailbox credentials never enter diagnostics.
 pub mod adapter;
-pub mod claim_name;
 pub mod claims;
 #[cfg(feature = "codex-delivery")]
 pub mod delivery;
@@ -14,10 +13,11 @@ pub mod state;
 pub mod t3_claims;
 pub mod t3_exec;
 pub mod turns;
-mod unicode14;
 
 use crate::{lifecycle::Runtime, upstream::OperationContext};
 use adapter::{Adapter, Config};
+pub use pseudolife_shared::claim_name;
+use pseudolife_shared::unicode14;
 use rmcp::{ErrorData, model::CallToolResult};
 use serde_json::{Map, Value, json};
 use std::{

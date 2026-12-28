@@ -44,11 +44,9 @@ def register(harness):
 
         def calls(self):
             """The rollback calls in order: (label, arguments, SQL each bank
-            runs first, or None). The last names the reverted run: with no
-            committed run left both daemons answer ``no_committed_run``
-            before they read the id, and on a real bank's copy, where the
-            bank's own latest committed run comes back, ``stale_run_id``
-            instead of reverting it."""
+            runs first, or None). The last names the reverted run, which
+            answers ``already_undone`` before the latest committed run is
+            looked at, so it reverts nothing on a real bank's copy either."""
             first = self.first_run
             return [("newer failed run refuses", {}, None),
                     ("stale run id refuses", {"run_id": first + 98}, None),

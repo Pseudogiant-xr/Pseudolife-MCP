@@ -530,14 +530,11 @@ mod tests {
     }
 
     fn test_dsn() -> String {
-        std::env::var("PL_W1A_TEST_DSN")
-            .ok()
-            .filter(|d| !d.is_empty())
-            .expect("PL_W1A_TEST_DSN must name a disposable bank")
+        crate::bank_for_tests::CURRENT.dsn()
     }
 
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_shadow_refresher_connections_are_read_only() {
         let dsn = test_dsn();
         let recorder = Arc::new(Recorder::new());
@@ -581,7 +578,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_refresh_reads_rows_and_keeps_view_on_failure() {
         let dsn = test_dsn();
         let (c, t) = storage::connect(&storage::parse_dsn(&dsn).unwrap(), Duration::from_secs(10))
@@ -636,7 +633,7 @@ mod tests {
     /// v58: after a good refresh the refresher writes the recorder's batch
     /// on its own connection, and holds the next one for the minute.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_refresher_writes_activity_when_due() {
         let dsn = test_dsn();
         let (c, t) = storage::connect(&storage::parse_dsn(&dsn).unwrap(), Duration::from_secs(10))
@@ -682,15 +679,12 @@ mod tests {
         let _ = t.await;
     }
 
-    /// On a database with no schema at all (PL_W1A_EMPTY_DSN), a missing
+    /// On a database with no schema at all, a missing
     /// table reads as no rows and no bank, and the view becomes available.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_missing_tables_read_as_empty() {
-        let dsn = std::env::var("PL_W1A_EMPTY_DSN")
-            .ok()
-            .filter(|d| !d.is_empty())
-            .expect("PL_W1A_EMPTY_DSN must name a disposable database without tables");
+        let dsn = crate::bank_for_tests::EMPTY.dsn();
         let store = Arc::new(auth::PrincipalStore::new());
         let mut r = Refresher::new(dsn, store.clone(), vec![]);
         assert!(r.refresh_once().await);

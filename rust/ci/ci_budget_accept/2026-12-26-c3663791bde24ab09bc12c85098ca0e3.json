@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "2a209083b52d2888",
+  "fingerprint": "1672297d0f64efa8",
+  "reason": "Steps left it: lint, the harness check, the build without default features and the Python checks run in rust-lint, and Linux no longer frees its disk first (89 s). Its Python packages are installed in the shared setup, as the one job did. It took 13.5 and 17.3 minutes on Windows and 6.8 and 6.6 on Linux in probe runs 51883978352 and 51887894854, against 35.5 and 20.6 on batch run 51831220080, so its measured price is an upper bound until the job itself is measured."
+}

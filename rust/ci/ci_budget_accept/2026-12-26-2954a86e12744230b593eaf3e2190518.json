@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-windows",
+  "before": "f2a5a7104f953158",
+  "fingerprint": "0f04fb3cd7dc81e1",
+  "reason": "The gate reads one more job's result; same steps."
+}

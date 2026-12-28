@@ -38,7 +38,7 @@ If you just bumped the schema, this is the tripwire doing its job. Update
 CURRENT_SCHEMA above to {actual} and land the rest of the bump in the same
 change:
 
-  1. README capabilities table (schema version claim).
+  1. docs/guide/tools.md capabilities table (schema version claim).
   2. docs/guide/configuration.md — the DSN row AND a new row in the
      version-history table (both pinned by tests/test_release_ux.py; the
      history table is gap-detected, so the row is not optional).

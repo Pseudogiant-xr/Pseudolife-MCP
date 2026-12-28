@@ -982,60 +982,51 @@ fn bm25_score(
     b: f64,
     top_n: usize,
 ) -> Vec<(usize, f64)> {
-    let docs: Vec<(usize, Vec<String>)> = cand
-        .iter()
-        .map(|&i| (i, bm25_tokens(&bank.entries[i].text)))
-        .collect();
-    let n = docs.len() as f64;
-    if docs.is_empty() {
-        return Vec::new();
-    }
     let q = bm25_tokens(query);
-    if q.is_empty() {
+    if cand.is_empty() || q.is_empty() {
         return Vec::new();
     }
-    let total: usize = docs.iter().map(|(_, t)| t.len()).sum();
-    let avg = total as f64 / n;
-    let mut df: HashMap<&str, usize> = HashMap::new();
-    for (_, toks) in &docs {
-        let uniq: HashSet<&str> = toks.iter().map(String::as_str).collect();
-        for t in uniq {
-            *df.entry(t).or_default() += 1;
-        }
+    // Each word of the question once, and which of them stands at each place.
+    let mut asked: Vec<&str> = q.iter().map(String::as_str).collect();
+    asked.sort_unstable();
+    asked.dedup();
+    let place = |w: &String| asked.partition_point(|a| *a < w.as_str());
+    let places: Vec<usize> = q.iter().map(place).collect();
+
+    let n = cand.len() as f64;
+    let notes = || cand.iter().map(|&i| &bank.entries[i].text);
+    let avg = notes().map(|t| t.word_total()).sum::<usize>() as f64 / n;
+    let found: Vec<_> = notes().map(|t| t.count_words(&asked)).collect();
+    let mut df = vec![0.0; asked.len()];
+    for &(word, _) in found.iter().flatten() {
+        df[word] += 1.0;
     }
     let mut scored: Vec<(usize, f64)> = Vec::new();
-    for (idx, toks) in &docs {
-        if toks.is_empty() {
+    let mut tf = vec![0.0; asked.len()];
+    for ((&idx, note), found) in cand.iter().zip(notes()).zip(&found) {
+        if found.is_empty() {
             continue;
         }
-        let mut tf: HashMap<&str, usize> = HashMap::new();
-        for t in toks {
-            *tf.entry(t.as_str()).or_default() += 1;
+        for &(word, count) in found {
+            tf[word] = f64::from(count);
         }
-        let norm = 1.0 - b
-            + b * (if avg != 0.0 {
-                toks.len() as f64 / avg
-            } else {
-                0.0
-            });
+        let norm = 1.0 - b + b * (note.word_total() as f64 / avg);
+        // In the question's order, repeats included: the sum's rounding
+        // depends on it.
         let mut s = 0.0;
-        for qt in &q {
-            let f = *tf.get(qt.as_str()).unwrap_or(&0) as f64;
+        for &word in &places {
+            let (f, d): (f64, f64) = (tf[word], df[word]);
             if f == 0.0 {
                 continue;
             }
-            let d = *df.get(qt.as_str()).unwrap_or(&0) as f64;
-            if d == 0.0 {
-                continue;
-            }
             let idf = (1.0 + (n - d + 0.5) / (d + 0.5)).ln();
-            if idf <= 0.0 {
-                continue;
-            }
             s += idf * (f * (k1 + 1.0)) / (f + k1 * norm);
         }
         if s > 0.0 {
-            scored.push((*idx, s));
+            scored.push((idx, s));
+        }
+        for &(word, _) in found {
+            tf[word] = 0.0;
         }
     }
     scored.sort_by(|a, b| b.1.total_cmp(&a.1)); // stable
@@ -1057,15 +1048,24 @@ fn normalize_scores(scored: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
         .collect()
 }
 
-/// `memory/bm25.py:tokenize`: identifier-aware, lowercased, tiny stop list.
-pub fn bm25_tokens(text: &str) -> Vec<String> {
+/// The words of a text as BM25 counts them, in order: identifier-aware, a
+/// tiny stop list. Two that differ only in ASCII case are one word.
+pub fn bm25_words(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| {
         regex::Regex::new(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*|\d+(?:\.\d+)*").unwrap()
     });
-    re.find_iter(text)
+    re.find_iter(text).filter(|m| {
+        !["a", "an", "the", "is", "are"]
+            .iter()
+            .any(|stop| m.as_str().eq_ignore_ascii_case(stop))
+    })
+}
+
+/// [`bm25_words`] in lower case (`memory/bm25.py:tokenize`).
+pub fn bm25_tokens(text: &str) -> Vec<String> {
+    bm25_words(text)
         .map(|m| m.as_str().to_ascii_lowercase())
-        .filter(|t| !matches!(t.as_str(), "a" | "an" | "the" | "is" | "are"))
         .collect()
 }
 
@@ -1182,7 +1182,7 @@ pub fn annotate_supersession_in(bank: &Bank, served: &mut [(usize, Value)]) {
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(i, r)| &r.text == t && *i != *idx)
+                .filter(|(i, r)| r.text == t && *i != *idx)
                 .collect(),
             _ => Vec::new(),
         };
@@ -1335,6 +1335,9 @@ pub(crate) fn fixture_params(query: &str, k: usize) -> Params {
         filters_json: serde_json::json!({}),
     }
 }
+
+#[cfg(test)]
+mod word_count_tests;
 
 #[cfg(test)]
 mod tests {

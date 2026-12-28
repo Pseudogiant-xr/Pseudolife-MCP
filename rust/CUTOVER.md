@@ -82,7 +82,7 @@ The command exits at that point without starting the Python client.
 | `connect` | Re-points Claude Code, Codex through its app-server, Claude Desktop and Gemini CLI. Handles pairing codes, Windows user-scope settings, terminal prompts and the unattended-update schedule. Help and supported option spellings run natively. Unreadable client files and unsupported arguments receive named diagnostics. (#1677) | — |
 | `console` | Sign-in, session listing, revocation and help at any terminal width run natively. Invalid arguments, credential setup, daemon transport and response failures receive named diagnostics. An unsupported Windows `BROWSER` value prints the validated sign-in link with the cause. (#1736) | Real macOS browser launch is unverified. |
 | `doctor` | Help and diagnostics run natively. Malformed arguments receive a usage error. An unreadable file, failed probe or invalid saved Codex connection is a finding with a cause and a repair. Independent checks continue. (#1704) On Windows, a missing Git Bash is a failure only when the Pseudolife plugin is installed in Claude Code, or when Claude Code's plugin list cannot be read; the report's `git_bash_required` line says which (#1865). | — |
-| `serve` | A refusal that names the Docker install; the daemon is the separate `pseudolife-daemon` binary. The bounded HTTP candidate (`sent_serve.rs`) runs only for maintainer test harnesses. | Nothing. |
+| `serve` | A refusal that names the Docker install; the daemon is the separate `pseudolife-daemon` binary. | Nothing. |
 | `expose` | Status, consent, Tailscale serve changes and read-back run natively. Malformed arguments get an actionable usage error before host access. (#1636, #1725) | — |
 | `test-login` | Help, argument checks, admin-URL and container setup, and private credential staging run natively. Preflight refusals name the failed condition. (#1727) | — |
 | `maintainer` | Guided setup and administration (`enrol-code`, `confirm`, `revoke`, `reset`, `list`) run natively. Invalid arguments and database settings receive named refusals. (#1730) | — |
@@ -152,7 +152,10 @@ What remains after that is the Rust build and test, mostly on Windows.
    before a workflow references it.
 4. `pseudolife_memory/`, the tests that only test it, the oracle harness code
    under `rust/` and `evals/rust_port/`, the partial lite-tier code under
-   `rust/shared/`, and the Python lanes are deleted.
+   `rust/shared/`, and the Python lanes are deleted. The lite-tier code went
+   on 19 December 2026 (`embedded_pg.rs`, `pg_runtime.rs`).
+   `native_provision.rs` stays: the daemon installs PDFium and its models
+   with it, and the client takes the default data directory from it.
 5. `evals/` is decided separately: about half of its scripts import the
    package and would have to drive the Rust daemon over HTTP.
 6. Follow-ups that waited for this: #1357 (regenerate the Unicode tables).

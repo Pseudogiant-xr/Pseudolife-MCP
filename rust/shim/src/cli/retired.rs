@@ -5,7 +5,8 @@
 //! separate `pseudolife-daemon` binary in the Docker tier).
 //!
 //! Every command that finds a lite bank refuses with [`lite_bank_refusal`],
-//! so the wording comes from one place. The test for a lite bank is
+//! or with [`found_lite_refusal`] where it only came across the folder, so
+//! the wording comes from one place. The test for a lite bank is
 //! the exact signal the lite tier itself wrote, `embedded_pg/PG_VERSION` as a
 //! file: the lite default directory alone is not one, because the native
 //! client installs its own runtimes there too.
@@ -95,6 +96,54 @@ pub fn lite_bank_refusal(data_dir: &Path) -> String {
     )
 }
 
+/// The refusal an operator command (`command`, as typed after
+/// `pseudolife-mcp`) gives the lite bank [`find_lite_bank`] or its own search
+/// found. On a client of a daemon elsewhere a lite folder nobody named can be
+/// a leftover, so the first step is the daemon's host and not the move of a
+/// bank that may be stale (#2141); otherwise [`lite_bank_refusal`].
+pub fn found_lite_refusal(data_dir: &Path, command: &str) -> String {
+    lite_refusal(data_dir, command, leftover_of_remote_client().as_deref())
+}
+
+/// [`found_lite_refusal`] for a caller that has already read the address
+/// (`remote`, from [`leftover_of_remote_client`]) and acted on it.
+pub(crate) fn lite_refusal(data_dir: &Path, command: &str, remote: Option<&str>) -> String {
+    let Some(url) = remote else {
+        return lite_bank_refusal(data_dir);
+    };
+    // Which bank is the real one is not guessed at: the address can be this
+    // computer's own, and a folder looks the same before and after its move.
+    format!(
+        "the apps on this computer use the bank at {url}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). A lite-tier bank was found here too, in {}: move it to Docker (\"Move a lite bank to Docker\", {MOVE_GUIDE}) only if it is the bank you still use and it was never moved. Nothing was changed.",
+        data_dir.display()
+    )
+}
+
+/// The address of the daemon this client uses, when a lite folder found
+/// without being named (`PSEUDOLIFE_MCP_DATA_DIR`) need not be its bank.
+pub(crate) fn leftover_of_remote_client() -> Option<String> {
+    if std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
+        return None;
+    }
+    super::host_connection::remote_daemon()
+}
+
+/// What every operator command that found the bank's container says on stderr
+/// before it runs there, when the client's own address can name another bank:
+/// which one it works on (#2141). `None` when the address proves nothing.
+pub(crate) fn containers_bank(command: &str) -> Option<String> {
+    super::host_connection::remote_daemon().map(|url| containers_bank_line(command, &url))
+}
+
+/// [`containers_bank`] for a caller that has already read the address. The
+/// line claims neither two banks nor a place: the address can lead back to
+/// this computer, and Docker can be set to another one's engine.
+pub(crate) fn containers_bank_line(command: &str, url: &str) -> String {
+    format!(
+        "pseudolife-mcp {command}: this works on the bank in the containers that `docker ps` shows here. The apps on this computer use the one at {url}; if that is another bank, run the command on that daemon's host instead."
+    )
+}
+
 /// `pseudolife-mcp serve`, without its line ending.
 pub fn serve_message() -> String {
     format!(
@@ -107,15 +156,6 @@ pub fn embedded_message() -> String {
     format!(
         "pseudolife-mcp embedded: the in-process server (no daemon, no PostgreSQL) was retired with file mode. Use the Docker tier instead: {DOCKER_INSTALL}, which registers this machine's clients with its daemon."
     )
-}
-
-/// The environment variable that admits the bounded maintainer-testing HTTP
-/// candidate (`sent_serve`) behind `serve`; only its test harnesses set it.
-pub const SENT_CANDIDATE_ENV: &str = "PSEUDOLIFE_STDIO_SENT_CANDIDATE";
-
-/// Whether `serve` runs the maintainer-testing candidate instead of refusing.
-pub fn sent_candidate_requested() -> bool {
-    std::env::var_os(SENT_CANDIDATE_ENV).is_some_and(|value| value == "1")
 }
 
 #[cfg(test)]

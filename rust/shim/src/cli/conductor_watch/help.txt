@@ -14,8 +14,8 @@ decision.
 options:
   -h, --help            show this help message and exit
   --owner OWNER         the board agent id to send to (32 lowercase hex;
-                        default: this session's, from the .agent file beside
-                        its digest)
+                        default in Claude Code: this session's, from the
+                        .agent file beside its digest; required elsewhere)
   --detach              start the watcher as a detached process and print its
                         board id
   --stop                ask the watcher for --state to exit at its next poll

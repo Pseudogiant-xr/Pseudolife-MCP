@@ -81,7 +81,7 @@ def test_every_marketplace_add_uses_the_https_url():
             seen += 1
             assert source == MARKETPLACE_URL, (
                 f"{path.relative_to(ROOT)}: `marketplace add {source}` — use {MARKETPLACE_URL}")
-    assert seen >= 8, "regex sanity: the README, plugin README, guides and i18n doors carry it"
+    assert seen >= 4, "regex sanity: the plugin README and three guide pages carry it"
     assert f'CLAUDE_PLUGIN_MARKETPLACE_SOURCE="{MARKETPLACE_URL}"' in _read("ops/install-native.sh")
     assert f'$claudePluginMarketplaceSource = "{MARKETPLACE_URL}"' in _read("ops/install-native.ps1")
 
@@ -521,6 +521,18 @@ def test_dream_command_reads_the_review_queue_health_block():
     judge in shadow goes unnoticed by the very session meant to clear it."""
     text = _read("plugin/commands/dream.md")
     assert "`review_queue`" in text and "attention" in text
+
+
+def test_dream_command_names_no_undo_but_a_backup():
+    """Nothing in the daemon reads a graph snapshot back, so an agent that
+    takes it for an undo accepts merges and deletions too easily."""
+    text = " ".join(_read("plugin/commands/dream.md").split())
+    for claim in ("response is the undo file", "is the undo artifact",
+                  "step-1 snapshot is the only undo"):
+        assert claim not in text
+    # The warning stands before the first call that can merge or delete.
+    warning = text.index("a merge or a junk deletion cannot be undone")
+    assert "`pseudolife-mcp backup`" in text[warning:text.index("1. Call")]
 
 
 def test_dream_command_asks_for_no_lesson_fold_the_tools_cannot_do():

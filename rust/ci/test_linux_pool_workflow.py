@@ -119,6 +119,24 @@ def test_only_one_linux_shard_moves_and_empty_failed_planners_keep_hosted(system
     assert evaluate(jobs["parity-checks"]["runs-on"], values) == system
 
 
+@pytest.mark.parametrize("event,asked,listed,runs", [
+    ("workflow_dispatch", "", '["linux", "windows"]', True),
+    ("workflow_dispatch", '["windows"]', "", True),
+    ("workflow_dispatch", "[]", '["linux", "windows"]', False),
+    ("workflow_dispatch", "[]", "", False),
+    ("workflow_dispatch", "", "", False),
+    ("schedule", "", '["linux"]', True),
+])
+def test_a_manual_run_can_ask_for_no_selfhosted_machine(event, asked, listed, runs):
+    lane = yaml.safe_load(PATH.read_text())["jobs"]["parity-selfhosted"]
+    values = context(event=event)
+    values["inputs"] = {"mode": "ci", "selfhosted_runners": asked} if event == "workflow_dispatch" else {}
+    values["vars"] = {"PARITY_SELFHOSTED_RUNNERS": listed}
+    assert evaluate(lane["if"], values) is runs
+    # GitHub fails a job whose list of machines is empty.
+    assert not runs or evaluate(lane["strategy"]["matrix"]["runner"], values)
+
+
 def test_secret_is_confined_to_the_hosted_planner_step_and_gates_keep_their_meaning():
     workflow = yaml.safe_load(PATH.read_text())
     jobs = workflow["jobs"]
@@ -133,7 +151,7 @@ def test_secret_is_confined_to_the_hosted_planner_step_and_gates_keep_their_mean
     assert workflow[True]["push"]["branches"] == ["master"]
     assert jobs["parity"]["name"] == "Parity / ubuntu-latest"
     assert jobs["parity-windows"]["name"] == "Parity / windows-latest"
-    assert jobs["parity"]["needs"] == ["scope", "rust", "candidate", "parity-checks"]
+    assert jobs["parity"]["needs"] == ["scope", "rust", "rust-lint", "candidate", "parity-checks"]
     assert not jobs["parity-checks"].get("continue-on-error", False)
     assert "parity-pool" in jobs["parity-checks"]["needs"]
 

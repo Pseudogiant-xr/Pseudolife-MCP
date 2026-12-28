@@ -195,7 +195,7 @@ class StartupParts(unittest.TestCase):
         self.assertTrue(guarded)
 
     def test_part_two_runs_every_check_after_a_failed_one(self):
-        # One run shows every failure, the 42 database tests' (#2504) too.
+        # One run shows every failure.
         cells, retry = "startup_cases.py", "clock_retry_cases.py"
         for failing, guard_code in (((cells,), 0), ((retry,), 0), ((cells, retry), 0), ((), 1), ((cells, retry), 1)):
             with self.subTest(failing=failing, guard_code=guard_code):
@@ -736,7 +736,7 @@ class CandidateRecording(unittest.TestCase):
         self.assertEqual(candidate_record.dump_sorted(rewritten), real.read_text(encoding="utf-8"))
 
     def test_a_mutant_in_the_environment_refuses_every_recording(self):
-        with patch.dict(os.environ, {"PSEUDOLIFE_DAEMON_MUTANT": "startup-skip-world"}), patch("sys.stdout"):
+        with patch.dict(os.environ, {"PSEUDOLIFE_DAEMON_MUTANT": "startup-hlc-zero"}), patch("sys.stdout"):
             self.assertIn("PSEUDOLIFE_DAEMON_MUTANT", candidate_record.refuse_mutant_environment())
             for module, extra in ((startup_cases, ["--only", "empty"]), (clock_retry_cases, []),
                                   (schema_cases, ["--all-versions"])):

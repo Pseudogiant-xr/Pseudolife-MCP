@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from rust.ci import ci_budget
+
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 JOBS = ("Rust / ubuntu-latest", "Rust / windows-latest")
@@ -241,8 +243,7 @@ def test_skipped_replay_uses_job_verdict_for_tolerated_setup_failure(integrate, 
 
 # The files the base's CI scope verdict is read from (ops/integrate.py
 # DOCS_SCOPE_FILES), as the frozen base carries them.
-SCOPE_FILES = ("rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "ops/ci_batch_passed.py",
-               "rust/producer_census.py")
+SCOPE_FILES = ("rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "ops/ci_batch_passed.py")
 
 
 def _raw_diff(files, mode="100644"):
@@ -282,12 +283,9 @@ def _frozen_base(tmp_path, files, *, mode="100644", ci_scope=True):
     ([], False),
     (["docs/guide.md"], False), (["tests/test_feature.py"], False),
     (["docs/guide.md", "tests/test_feature.py", "changelog.d/note.md"], False),
-    (["docs/guide.md", "rust/producer-census.json"], False),
-    (["rust/CUTOVER.md", "rust/producer-census.json"], False),
-    (["rust/producer-census.json"], True),
-    (["docs/guide.md", "rust/producer-census.json.bak"], True),
-    (["docs/guide.md", "rust/producer-census.json", "pseudolife_memory/doctor_cli.py"], True),
-    (["pseudolife_memory/doctor_cli.py"], True), (["rust/shim/src/main.rs"], True),
+    (["rust/CUTOVER.md"], False),
+    (["docs/guide.md", "rust/contract-inventory.json"], True),
+    (["ops/doctor_probe.py"], True), (["rust/shim/src/main.rs"], True),
     (["tests/test_runtime_seed.py"], True),
     # Markdown under evals/ waits on the head's own scope verdict (below);
     # prompts and code beside it still need the replay.
@@ -575,9 +573,9 @@ def test_a_selector_verdict_of_the_wrong_shape_is_unread(integrate, monkeypatch,
 
 
 def test_an_always_skipped_diff_needs_no_actions_metadata(integrate, monkeypatch, tmp_path):
-    # Docs beside the generated census skip the Rust lanes whatever the docs
-    # lane does, so admission reads no run, as before.
-    out, _ = _frozen_base(tmp_path, ["docs/guide.md", "rust/producer-census.json"])
+    # Docs skip the Rust lanes whatever the docs lane does, so admission
+    # reads no run.
+    out, _ = _frozen_base(tmp_path, ["docs/guide.md"])
     monkeypatch.setattr(integrate, "_out", out)
     monkeypatch.setattr(integrate, "git", lambda *args, **kwargs:
                         SimpleNamespace(returncode=0, stdout="merged-tree\n"))
@@ -693,11 +691,10 @@ def test_ready_collects_checkpoint_before_admission(integrate, actions, monkeypa
 
 
 @pytest.mark.parametrize("old_plan,moved", [(False, True), (True, False), (True, True)])
-def test_open_refuses_moved_required_head_or_pre_guard_plan(integrate, monkeypatch, old_plan, moved):
+def test_open_refuses_a_moved_required_head_or_a_plan_without_admission(integrate, monkeypatch, old_plan, moved):
     value = member(integrate)
     value.snapshot_required = None if old_plan else True
     monkeypatch.setattr(integrate, "_has_snapshot_selector", lambda base: True)
-    monkeypatch.setattr(integrate, "_base_has_snapshot_admission", lambda base: True)
     monkeypatch.setattr(integrate, "gh", lambda *args: json.dumps({
         "headRefOid": "b" * 40 if moved else SHA, "statusCheckRollup": []}))
     plan = integrate.Plan("integrate/2026-11-06-batch-1", "base", merged=[value])
@@ -712,82 +709,6 @@ def test_open_admits_no_row_member_without_checks(integrate, monkeypatch):
         "headRefOid": SHA, "statusCheckRollup": []}))
     plan = integrate.Plan("integrate/2026-11-06-batch-1", "base", merged=[value])
     integrate._refuse_red_members(plan)
-
-
-@pytest.mark.parametrize("source,aware", [
-    ("# snapshot_required is not a field\nclass Member:\n    number: int\n", False),
-    ("class Other:\n    snapshot_required: bool\nclass Member:\n    number: int\n", False),
-    ("class Member:\n    snapshot_required: bool | None = None\n", True),
-])
-def test_base_builder_capability_uses_the_member_schema(integrate, monkeypatch, source, aware):
-    def out(*args):
-        assert args == ("show", "base:ops/integrate.py")
-        return source
-    monkeypatch.setattr(integrate, "_out", out)
-    assert integrate._base_has_snapshot_admission("base") is aware
-
-
-@pytest.mark.parametrize("phase,required,admitted", [
-    ("success", True, True), (None, True, False), ("failure", True, False),
-    ("wrong head", True, False), ("success", False, True), ("success", None, False),
-])
-def test_bootstrap_rechecks_admission_instead_of_bypassing_it(
-        integrate, actions, monkeypatch, phase, required, admitted):
-    rollup, jobs, _, calls = actions
-    if phase == "wrong head":
-        jobs["1"]["head_sha"] = "b" * 40
-    else:
-        jobs["1"]["steps"][1].update(conclusion=phase,
-                                      status="completed" if phase else "in_progress")
-    api = integrate.gh
-    monkeypatch.setattr(integrate, "gh", lambda *args: json.dumps({
-        "headRefOid": SHA, "statusCheckRollup": rollup}) if args[:2] == ("pr", "view") else api(*args))
-    monkeypatch.setattr(integrate, "_has_snapshot_selector", lambda base: True)
-    monkeypatch.setattr(integrate, "_base_has_snapshot_admission", lambda base: False)
-    computed = []
-    def requirement(value, base, rollup=None):
-        computed.append((value.number, base))
-        return required, "selector unavailable" if required is None else ""
-    monkeypatch.setattr(integrate, "_snapshot_requirement", requirement)
-    value = member(integrate)
-    value.snapshot_required = None
-    plan = integrate.Plan("integrate/2026-11-06-batch-1", "base", merged=[value])
-    if admitted:
-        integrate._refuse_red_members(plan)
-        assert value.snapshot_required is required
-        assert value.snapshot == ("satisfied" if required else "not required")
-    else:
-        with pytest.raises(integrate.Refusal):
-            integrate._refuse_red_members(plan)
-    assert computed == [(123, "base")]
-    if required is False:
-        assert not calls
-
-
-def test_bootstrap_computes_each_member(integrate, actions, monkeypatch):
-    rollup, _, _, _ = actions
-    values = [member(integrate), member(integrate)]
-    values[1].number, values[1].sha = 124, "c" * 40
-    for value in values:
-        value.snapshot_required = None
-    api = integrate.gh
-    def gh(*args):
-        if args[:2] == ("pr", "view"):
-            value = next(value for value in values if value.number == int(args[2]))
-            return json.dumps({"headRefOid": value.sha, "statusCheckRollup": rollup})
-        return api(*args)
-    monkeypatch.setattr(integrate, "gh", gh)
-    monkeypatch.setattr(integrate, "_has_snapshot_selector", lambda base: True)
-    monkeypatch.setattr(integrate, "_base_has_snapshot_admission", lambda base: False)
-    computed = []
-    def requirement(value, base, rollup=None):
-        computed.append(value.number)
-        return value.number == 123, ""
-    monkeypatch.setattr(integrate, "_snapshot_requirement", requirement)
-    plan = integrate.Plan("integrate/2026-11-06-batch-1", "base", merged=values)
-    integrate._refuse_red_members(plan)
-    assert computed == [123, 124]
-    assert [value.snapshot_required for value in values] == [True, False]
 
 
 @pytest.mark.parametrize("remainder,master_value,budget_conflict", [
@@ -815,10 +736,6 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     git("config", "commit.gpgsign", "false")
     for path in ("rust/ci/pr_precheck.py", "rust/ci/parity_scope.py"):
         write(path, (ROOT / path).read_text(encoding="utf-8"))
-    # A master that still holds the package carries the freeze guard, which
-    # `build` loads from it (its last copy, as the package's deletion left it).
-    write("rust/ci/python_freeze.py",
-          (ROOT / "tests/fixtures/python_freeze.py.txt").read_text(encoding="utf-8"))
     # The real member-merge path also validates the combined harness recipe.
     write("ops/integrate.py", 'RUST_HARNESS = ("rust/test_fixture.py",)\n')
     write(".github/workflows/rust.yml", json.dumps({"jobs": {
@@ -826,19 +743,26 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
         "parity-checks": {"steps": []}}}))
     write("rust/ci/harness-test-selections.json", '{"schema": 1, "files": {}}\n')
     write("rust/test_fixture.py", "def test_fixture(): pass\n")
-    write("pseudolife_memory/doctor_cli.py", "old\n")
+    write("ops/doctor_probe.py", "old\n")
     write(remainder, "old\n")
     def budget(version):
-        return json.dumps({"rust.yml": {"jobs": {"rust": {"minutes":
-                          version + 1 if budget_conflict == "semantic" else 1}},
-                          "fingerprints": {"rust": str(version)}}}) + "\n"
+        # One line, so any two edits conflict as text: each side's own new
+        # job merges, two prices for one job do not.
+        jobs = {"rust": {"minutes": version + 1 if budget_conflict == "semantic" else 1}}
+        if version:
+            jobs[f"job{version}"] = {"minutes": version}
+        return json.dumps({"rust.yml": {"jobs": jobs}}) + "\n"
     if budget_conflict:
         write(integrate.CI_BUDGET_CODE, (ROOT / integrate.CI_BUDGET_CODE).read_text(encoding="utf-8"))
+        write(integrate.CI_FINGERPRINTS, json.dumps({"schema": 1, "workflows": {
+            "rust.yml": ci_budget.definition_fingerprints(
+                "rust.yml", json.loads((tmp_path / ".github/workflows/rust.yml").read_text(encoding="utf-8")),
+                (ROOT / "rust/ci/parity_scope.py").read_text(encoding="utf-8"))}}) + "\n")
         write(integrate.CI_BUDGET, budget(0))
     git("add", ".")
     git("commit", "-qm", "base")
     git("checkout", "-qb", "feature")
-    write("pseudolife_memory/doctor_cli.py", "new\n")
+    write("ops/doctor_probe.py", "new\n")
     write(remainder, "new\n")
     if budget_conflict:
         write(integrate.CI_BUDGET, budget(1))
@@ -846,7 +770,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     git("commit", "-qm", "feature", "-m", "Changelog: none - a test fixture")
     sha = git("rev-parse", "HEAD")
     git("checkout", "-q", "master")
-    write("pseudolife_memory/doctor_cli.py", master_value)
+    write("ops/doctor_probe.py", master_value)
     write("docs/master-note.md", "independent master edit\n")
     if budget_conflict:
         write(integrate.CI_BUDGET, budget(2))
@@ -857,7 +781,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     monkeypatch.setattr(integrate, "_fetch_head", lambda number: sha)
     value = member(integrate)
     value.sha = sha
-    assert "pseudolife_memory/doctor_cli.py" in integrate._changed(sha, base)
+    assert "ops/doctor_probe.py" in integrate._changed(sha, base)
     required, why = integrate._snapshot_requirement(value, base)
     if budget_conflict:
         assert required is False
@@ -868,10 +792,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
         assert integrate._merge_tree(base, sha) == (False, [integrate.CI_BUDGET])
         # Member cost evidence has independent tests. Exercise admission
         # through the actual Git merge and frozen budget normalizer here.
-        monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
-        # Its runtime edit is under pseudolife_memory/: since the Python
-        # freeze only a member carrying the exception label is admitted.
-        value.labels = ("freeze-exception",)
+        monkeypatch.setattr(integrate, "_refuse_unreviewed_lanes", lambda *args: None)
         plan = integrate.Plan("integrate/2026-11-06-batch-1", base)
 
         def gh(*args, **kwargs):
@@ -888,7 +809,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
             if args[0] == "api" and args[1].startswith("repos/{owner}/{repo}/pulls/"):
                 return json.dumps({"user": {"type": "User"}, "head": {"repo": {"full_name": "o/r"}},
                                    "base": {"repo": {"full_name": "o/r"}}})
-            return "[]"   # the freeze pre-pass lists open pull requests: none here
+            raise AssertionError(f"unexpected gh call: {args}")
 
         monkeypatch.setattr(integrate, "gh", gh)
         integrate._merge_members(plan, [value])
@@ -898,8 +819,8 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
         else:
             assert plan.merged == [value] and not plan.dropped
             assert json.loads((tmp_path / integrate.CI_BUDGET).read_text()) == {
-                "rust.yml": {"jobs": {"rust": {"minutes": 1}}}}
-            assert (tmp_path / "pseudolife_memory/doctor_cli.py").read_text() == "new\n"
+                "rust.yml": {"jobs": {"rust": {"minutes": 1}, "job2": {"minutes": 2}, "job1": {"minutes": 1}}}}
+            assert (tmp_path / "ops/doctor_probe.py").read_text() == "new\n"
         return
     if master_value == "old\n":
         assert (required, why) == (True, "")
@@ -909,7 +830,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     if master_value != "new\n":
         assert required is False
         assert "conflict handling" in why
-        assert integrate._merge_tree(base, sha) == (False, ["pseudolife_memory/doctor_cli.py"])
+        assert integrate._merge_tree(base, sha) == (False, ["ops/doctor_probe.py"])
         return
     assert (required, why) == (False, "")
     value.snapshot_required = required

@@ -189,7 +189,7 @@ def test_w1a_named_golden_exceptions_match_scenario_support():
         if name in EXCEPTIONS['w1a']:
             continue
         scenario = run.SCENARIOS[name]()
-        if scenario.live_only or (type(scenario).timeline is not run.Scenario.timeline and not scenario.golden_replay):
+        if type(scenario).timeline is not run.Scenario.timeline and not scenario.golden_replay:
             live_only.add(name)
     assert set(EXCEPTIONS['w1a_golden']) == live_only
 
@@ -394,6 +394,22 @@ def test_inventory_rejects_a_retired_live_suite_coming_back(suite):
     workflow = resolve(workflow_copy())
     workflow['jobs']['parity-checks']['strategy']['matrix']['suite'].append(suite)
     with pytest.raises(AssertionError, match='retired live-comparison suite'):
+        check(workflow)
+
+
+@pytest.mark.parametrize('change', ['one-more', 'windows-too', 'none'])
+def test_inventory_admits_only_the_two_linux_updater_pairs_left_out(change):
+    from inventory import check
+    from parity_scope import resolve
+    workflow = resolve(workflow_copy())
+    exclude = workflow['jobs']['parity-checks']['strategy']['matrix']['exclude']
+    if change == 'one-more':
+        exclude.append({'os': 'ubuntu-latest', 'suite': 'cli'})
+    elif change == 'windows-too':
+        exclude[0]['os'] = 'windows-latest'
+    else:
+        exclude.clear()
+    with pytest.raises(AssertionError, match='leaves out a pair'):
         check(workflow)
 
 

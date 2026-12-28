@@ -437,7 +437,7 @@ def test_an_exception_covers_its_own_file_and_package_only(fl):
     assert len(report.data_problems) == 1 and "pseudolife-daemon lib" in report.data_problems[0]
 
 
-CLIENT, DAEMON = "pseudolife-stdio", "pseudolife-daemon"
+CLIENT, DAEMON, LIBRARY = "pseudolife-stdio", "pseudolife-daemon", "pseudolife-shared"
 
 
 def _included(w):
@@ -602,7 +602,7 @@ def test_every_exception_is_a_real_file_in_a_data_folder_that_a_ci_build_judges(
     # The all-targets build runs for every pull request and batch that changes
     # Rust, and ships each package it expects unless NEVER_SHIPS names it whole.
     judged = {p for p in CHECKED[ALL][0].split(",") if (p, None) not in dep.NEVER_SHIPS}
-    assert judged == {CLIENT, DAEMON} and "--features" not in ALL_CMD
+    assert judged == {CLIENT, DAEMON, LIBRARY} and "--features" not in ALL_CMD
     for (package, path), why in dep.SHIPPED_DATA.items():
         assert (ROOT / path).is_file() and _data_folder(path) and why.strip(), (package, path)
         assert package in judged, f"no CI build ships {package}, so nothing would judge its entry"
@@ -950,37 +950,38 @@ RELEASE_CMD = ("cargo build --manifest-path rust/Cargo.toml --locked --release -
 # A step run from the repository root, not rust/, names the script from there.
 ROOT_PREFIX = "python ops/codeql_depinfo.py --expect "
 CHECKED = {
-    ("rust.yml", "rust", "Check all targets"):
-        ("pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
-    ("rust.yml", "rust", "Check write-path harness targets"):
-        ("pseudolife-daemon", "check_harness", HARNESS_CMD),
-    ("rust.yml", "rust", "Check all targets without default features"):
-        ("pseudolife-stdio,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
+    ("rust.yml", "rust-lint", "Check all targets"):
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
+    ("rust.yml", "rust-lint", "Check write-path harness targets"):
+        ("pseudolife-daemon,pseudolife-shared", "check_harness", HARNESS_CMD),
+    ("rust.yml", "rust-lint", "Check all targets without default features"):
+        ("pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
     ("rust.yml", "candidate", "Build candidate"):
-        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared", None, CANDIDATE_CMD),
     ("rust.yml", "candidate-harness", "Build embedding candidate"):
-        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
+        ("pseudolife-daemon,pseudolife-shared", None, HARNESS_CANDIDATE_CMD),
     ("rust.yml", "stress-candidate", "Build candidate"):
-        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared", None, CANDIDATE_CMD),
     ("rust.yml", "stress-candidate-harness", "Build embedding candidate"):
-        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
-    MACOS_CLIENT: ("pseudolife-stdio,pseudolife-extractor-fixtures", None, MACOS_CLIENT_CMD),
+        ("pseudolife-daemon,pseudolife-shared", None, HARNESS_CANDIDATE_CMD),
+    MACOS_CLIENT: ("pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures", None, MACOS_CLIENT_CMD),
     # Every release target and OS, macOS and aarch64 included, before the
     # binary is packaged.
     ("release.yml", "rust-assets", "Build the native CLI"):
-        ("pseudolife-stdio", None, RELEASE_CMD),
+        ("pseudolife-stdio,pseudolife-shared", None, RELEASE_CMD),
 }
-ALL = ("rust.yml", "rust", "Check all targets")
-NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
+ALL = ("rust.yml", "rust-lint", "Check all targets")
+NO_DEFAULT = ("rust.yml", "rust-lint", "Check all targets without default features")
 CANDIDATE = ("rust.yml", "candidate", "Build candidate")
 # A compile with no check of its own, with the checked step that sees the same
 # configuration (features, profile, target, OS) and so the same file list.
 # Equivalence holds while no local crate is shared between workspace packages
-# with different features: today shim and daemon share none (the only local
-# path dependency is the featureless dev-dependency extractor fixtures), so
-# `-p pseudolife-stdio` compiles each local crate as the workspace check does.
+# with different features. The shim and the daemon share pseudolife-shared,
+# which has no features and adds none (rust/ci/test_shared_library.py); the
+# extractor fixtures have none either. So `-p pseudolife-stdio` compiles each
+# local crate as the workspace check does.
 COVERED = {
-    ("rust.yml", "rust", "Clippy"):
+    ("rust.yml", "rust-lint", "Clippy"):
         ("cargo clippy --locked --all-targets -j 4 -- -D warnings", ALL),
     ("rust.yml", "rust", "Provision the pinned PDFium library for the PDF tests"):
         ("cargo run --locked -p pseudolife-daemon -j 4 -- provision pdfium", ALL),
@@ -988,24 +989,25 @@ COVERED = {
         (CLIENT_CMD, ALL),
     ("rust.yml", "rust", "Nextest"):
         ("cargo nextest run --locked --all-targets --profile ci -j 4", ALL),
-    ("rust.yml", "rust", "Clippy without default features"):
+    ("rust.yml", "rust-lint", "Clippy without default features"):
         ("cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings",
          NO_DEFAULT),
-    ("rust.yml", "rust", "Nextest without default features"):
+    ("rust.yml", "rust-lint", "Nextest without default features"):
         ("cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' "
          "--test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' "
          "--no-tests fail", NO_DEFAULT),
     # --lib builds the shim as a test. Its only local non-test units are
-    # the featureless fixture library and its build script, both built by
-    # MACOS_CLIENT on the same runner (the test profile inherits dev).
+    # pseudolife-shared and the fixture library with its build script, none
+    # with features, all built by MACOS_CLIENT on the same runner (the test
+    # profile inherits dev).
     ("ci.yml", "test-lite-macos", "Exercise updater terminal resume and first-answer publication"):
         ("cargo test --locked -p pseudolife-stdio --lib -j 4 -- --include-ignored update_prompt_background_resume "
          "first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no "
          "interrupted_first_publication_needs_no_cleanup_to_be_readable "
          "first_upgrade_distinguishes_a_visible_choice_from_a_failed_save", MACOS_CLIENT),
     # The rust job's own OSes (ubuntu-latest, windows-latest) run "Check all targets".
-    ("ci.yml", "test", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
-    ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-lite-windows-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-windows-nightly", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     # The real-Codex hook nightly's client, on the Rust job's OSes.
     ("codex-hooks.yml", "hooks", "Build the native client the hook test runs"): (CLIENT_CMD, ALL),
@@ -1136,7 +1138,7 @@ def test_a_covered_compile_names_a_checked_step(key):
 
 def test_the_check_runs_on_every_os_the_rust_jobs_build():
     jobs = _jobs("rust.yml")
-    for name in ("rust", "candidate", "candidate-harness"):
+    for name in ("rust", "rust-lint", "candidate", "candidate-harness"):
         assert jobs[name]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"], name
     assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-latest"
     targets = {t["target"] for t in _jobs("release.yml")["rust-assets"]["strategy"]["matrix"]["include"]}

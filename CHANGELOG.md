@@ -6,6 +6,354 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-26 — Half the memory, faster answers, and backups that keep what they should
+
+### Upgrading Codex hooks
+
+This release changes the plugin's hook scripts, its `/dream` command and its
+version file. Codex 0.164 and later tie hook approvals to the whole bundle.
+With your consent, the updater can reapprove eligible hooks with unchanged
+commands after verifying the release. Once the new bundle is installed, hooks
+without a current approval stop running. Review them in `/hooks` or
+**Settings > Hooks** in the Codex app, then start a new session. If the
+refresh was deferred or failed, follow the updater's recovery instructions
+before checking the installed bundle.
+
+### What still needs a restart
+
+Apart from a few settings, a change made in the Console takes effect when the
+daemon starts again, although the Console still shows most of them as live.
+That includes another dreamer model: `docker restart pseudolife-mcp-daemon`.
+
+### Fixed (2026-12-26 — a note that cannot be saved removes no older note)
+
+- When a new note cannot be saved, no older note is removed to make room for
+  it.
+- A note with text that PostgreSQL cannot store is refused before it is saved,
+  with a message that says what to change. `memory_store`, `memory_supersede`,
+  `memory_consolidate`, `POST /api/supersede` and `POST /api/consolidate` name
+  the code `unstorable_text`.
+
+### Fixed (2026-12-26 — `/dream` says that a merge or a deletion cannot be undone)
+
+- The `/dream` command told the agent that the graph snapshot undoes a merge or
+  a junk deletion. Nothing reads a snapshot back; only a backup does it. The
+  command now says so before anything is applied or accepted, has the agent ask
+  the user about a backup first, and says where one is made.
+- It also names the merges that the deep dream makes by itself, and a judge that
+  keeps failing as a reason for attention.
+- A command file belongs to the plugin copy that Codex approves as a whole, so
+  Codex stops PseudoLife's hooks at the update until they are approved again.
+  This release changes the hook scripts too: it is one approval for both. A
+  release-mode `pseudolife-mcp update` gives it for users who said yes to Codex
+  hook trust; everybody else approves the hooks in Codex under `/hooks`, or
+  reruns the installer with `--codex-hook-trust yes` (`-CodexHookTrust yes`).
+
+### Added (2026-12-24 — a token file can name the address it belongs to)
+
+- A file `pseudolife-bank-address` beside a token file names, in one line, the address that the token is for. Whatever sends the token compares that address with the one in use first: the client, its commands, and the plugin's hooks. If the two differ, or the file is damaged, the token is not sent, and the client says why and how to go on. The line holds the address in one fixed spelling, with small letters and the port, such as `https://bank.example.com:443`; for the comparison, the spelling of the address in use makes no difference.
+- No command of this release writes such a file, and none moves a token file you have. A token file without `pseudolife-bank-address` beside it works exactly as before.
+- The plugin's hook scripts changed for this. Codex ties its approval to the whole plugin copy, so its PseudoLife hooks stop at the update until they are approved again. For users who said yes to Codex hook trust, a release-mode `pseudolife-mcp update` carries the approvals over where it can. Whoever still has to approve does it in Codex under `/hooks`, or reruns the installer with `--codex-hook-trust yes` (`-CodexHookTrust yes`).
+
+### Fixed (2026-12-24 — text PostgreSQL cannot store is refused with what to change)
+
+- A fact, list item, world fact or session title with text that PostgreSQL
+  cannot store is refused before it is saved, with a message that says what to
+  change. The tools and `POST /api/facts/set` name the code `unstorable_text`.
+- `POST /api/facts/set` answers `400` to `null` or an object in place of text,
+  and to a confidence its column cannot hold. `0`, `false`, `0.0` and `[]` are
+  taken as before.
+- The dream's result now counts claims it could not store, with the field, and
+  the note's id when it is known (`claims_not_stored`, `not_stored`).
+
+### Performance (2026-12-24 — The daemon needs less than half the memory on a filled bank, and starts faster)
+- When it starts, the daemon reads your facts, world facts and lessons once to check them. It then kept that copy, with every vector stored as text, until it stopped, although nothing used it. It now lets each row go once it is checked. On a synthetic bank with 16,000 facts, 6,500 lessons and 7,000 notes the daemon held 5.0 GB before and 2.4 GB now, and was ready after 18.0 seconds before and 11.8 seconds now. Searches, facts and lessons answer as before.
+
+### Performance (2026-12-24 — Searching a large memory is faster) [#2559]
+
+- `memory_search`, `memory_recall` and the Console's search no longer split every stored note into words again each time. The daemon works out a note's words once, when a search first needs them, and keeps them with the note while it runs. Results, their order and their scores are the same as before. The difference grows with the number of notes, and several searches at once wait less for each other.
+
+### Fixed (2026-12-24 — a search shows a disputed list as disputed) [#2278]
+
+- A fact that holds several values was always served by `memory_search` as
+  settled, even while another value waited for a decision; only
+  `memory_fact_get` showed the dispute. The search entry now says
+  `contested: true`, names the waiting value and its origin, and gives the
+  calls that add or discard it.
+
+### Added (2026-12-24 — doctor names a saved login that is for another address)
+
+- `pseudolife-mcp doctor` has the line `saved_login`. A login in a Claude Code or Codex registration is for the address of that registration. When `PSEUDOLIFE_MCP_DAEMON_URL` in the shell names another one, the line says whose login was left out and names both addresses, and `BearerMissing` gives the ways out. `pseudolife-mcp console` shows the same line when it finds no other login.
+
+### Fixed (2026-12-24 — A merge or junk decision that fails is no longer recorded as accepted) [#2289]
+
+- Accepting a merge or a junk entity in the Console or through `memory_graph_review` now happens completely or not at all. If it fails part way, or the daemon stops in the middle, nothing is recorded, the proposal stays in the queue and you can accept it again. Before, the history could say "accepted" for a merge that never happened, and a retry added a second record.
+- The deep dream's own removal of junk entities follows the same rule, so an entity is never removed without a record of why.
+
+### Fixed (2026-12-24 — A restored backup no longer wakes a T3 Code thread for a mailbox that is not back) [#2576]
+
+- After a database restore, a session could still start a turn in another mailbox's T3 Code thread because of an unread message in the backup, even if you had not rebound that mailbox. The notice now waits until the mailbox's own session has attached again. The mail stays. The sender's receipt says why it waits, and no longer names that thread for you to write to by hand. This holds once the [offline mailbox recovery](docs/guide/coordination-recovery.md) has been run on the restored bank: the daemon cannot recognise a plain restore, so run the recovery before you start it again.
+
+### Fixed (2026-12-24 — a shorter correction that swaps the parts of a date or a score is kept) [#2357]
+
+- A shorter new value that swapped the numbers of the current one, such as "Meeting due 2026-12-11" after "Meeting is due on 2026-11-12 please", or "Lost to Chelsea 1-2 at home" after "Lost to Chelsea 2-1 at home last season", was answered `confirmed` by `memory_fact_set`, and the old value stayed. The dream treated such a value the same way. The numbers, dates, units and frequencies of the two values must now be the same, in the same order and as often, or the new value is a correction. It supersedes or waits as a contender like any other new value.
+- A shorter wording that keeps them all in place still confirms the longer value. One that moves a whole date phrase ("Standup at 9 on Monday" after "Standup is on Monday at 9 in the big room") or leaves out a number the longer value says twice now replaces the longer value, which stays in the slot's history.
+
+### Fixed (2026-12-24 — a release cut that shares pull requests with the open batch is no longer refused) [#2544]
+
+- `python ops/integrate.py build` left out a release cut that had folded every changelog fragment, naming fragments it had folded, when the cut and the open batch had each merged the same pull requests. It now lists the fragments in the tree the merge writes, and still leaves out a cut whose merge keeps one. In a `--stacked` build the message names the open batch it merges onto.
+
+### Performance (2026-12-24 — recall no longer reads the same notes again for every stored name)
+
+- `memory_recall` and the Console's recall view answer sooner, most of all on a bank with many entities and for a question that names none of them. Recall then looks for every stored name in the notes it found, and it used to read those notes again from the start for each name. It now reads them once per recall. The names it finds are the same.
+- A recall that used to stop at its time limit (`memory.recall.time_budget_seconds`, 20 seconds by default) can now get further, so it may return more entities and notes than before.
+
+### Fixed (2026-12-24 — the clean-up tool keeps cargo targets when Linux hides other users' processes in any way) [#2238]
+
+- On a host whose `/proc` is mounted with `hidepid=ptraceable`, `ops/prune_worktrees.py` took the list of its own user's processes for the whole list, and could remove a cargo target that another user's process was using. Every `hidepid` value but `0` and `off` now keeps every target that is judged by its owners (`--target-root`), and so does a mount list that cannot be read; folders under a cache root are judged as before; the note says that `hidepid` may be the reason.
+
+### Fixed (2026-12-24 — the clean-up tool notices a file that is copied into a build folder while it checks it) [#2558]
+
+- `ops/prune_worktrees.py` looks at a cargo target once more just before it deletes it. That look compared times with the clock, so it missed a file that arrived in the same clock tick as the checks, on a drive whose clock differs, or by a copy that keeps the source's folder times (`cp -a`, `rsync -a`), and the file was deleted with the folder. It now compares what is in the folder with what the checks saw, keeps the target on any difference and names it. (A target that holds something else is deleted one profile at a time; there the profile with the difference stays.) An unchanged target is still removed, also with `--target-grace-hours 0`.
+
+### Fixed (2026-12-24 — the shipped GHCR overlay no longer tells you to start a retired daemon) [#2065]
+
+- The comment in `docker-compose.ghcr.yml` gave commands that start `pseudolife-daemon:latest`, the Python daemon last published as 0.25.1. It now says that only `pseudolife-mcp update` applies the file and that the old image's line starts nothing by itself. The settings in the file are unchanged.
+- The checkout's backup and restore scripts (`ops/backup.*`, `ops/restore.*`) said that the state volume holds "cortex snapshots". They now name what is there: the daemon's `config.yaml`, graph snapshots and any files from before schema v57. Only the words of one warning and one note change ([#2256]).
+
+### Fixed (2026-12-24 — Operator commands on a client no longer ask you to migrate an old bank you do not use) [#2141]
+
+- On a computer whose apps use a bank on another host, a folder left by a
+  retired lite bank made `pseudolife-mcp lease conductor`, `lease break`,
+  `maintainer`, `invite`, `board-audit` and `telemetry report` tell the user
+  to move that old bank. They now name the address in use and say to run the
+  command on that daemon's host, and to move the folder only if it is the bank
+  you still use and it was never moved. The two `lease` commands also use a
+  daemon container that runs here, as they do without the folder. A computer
+  whose apps use a loopback address gets the refusal it had, and so does a
+  folder named by `PSEUDOLIFE_MCP_DATA_DIR`.
+- When one of these commands runs in a container although the apps on this
+  computer use another address, one line on stderr now says which bank it
+  works on.
+
+### Fixed (2026-12-24 — a failed copy to the backup mirror no longer costs an older backup)
+
+- `ops/backup.sh` and `ops/backup.ps1` removed older files from the mirror
+  even when the new copy had broken off, for example on a full drive or a
+  share that dropped out. The broken copy counted as the newest backup there,
+  so a complete older one went. Both scripts now copy under a temporary name
+  (`.part`), check the files, rename them with the dump last, and remove older
+  backups only after that. A run that fails on the mirror removes no older
+  backup there and says so; as before, it still exits 0.
+- The mirror folder must allow renaming files. A share that only accepts new
+  files now gets a warning on every run and no copy.
+- A state archive that breaks off on its way out of the container is removed,
+  or keeps the ending `.part` until it can be. Before, both scripts took it
+  for an archive.
+- A broken copy that an earlier version left on a mirror keeps its name until
+  the rotation reaches it. When a run fails, the warning names the newest dump
+  on the mirror with its size.
+- A mirror that is the backup folder itself is skipped with a warning.
+  Before, `ops/backup.sh` applied `--mirror-keep` to that folder.
+- `ops/backup.ps1` never removed older backups from a mirror folder with `[`
+  and `]` in its path. It now applies `-MirrorKeep` and `-KeepDays` there too.
+
+### Fixed (2026-12-24 — Merging two entities keeps what their shared links rest on) [#2280]
+
+- When two entities that both link to the same thing are merged, the remaining link now keeps the sources of both, the stronger origin and the higher confidence. Before, the sources of one were dropped, so forgetting a single note could remove a link that another note still supported.
+- When a dream found both links and only one has a recorded source, forgetting a note does not remove the merged link, as was true of the other link before the merge. The merge history (`merge_decisions`) names the notes that were recorded.
+
+### Fixed (2026-12-24 — opening the Console no longer makes agents wait on a bank with many lessons) [#2549]
+
+- Opening the Console's Overview or Lessons page made every search and save wait until the page was built, and that took longer the more lessons the bank held (about 3 seconds with 5,400 of them). The daemon now looks up the names of one page in a single query, only for the lessons on that page, and no longer holds its write lock while it does. What the pages show is unchanged.
+- The Overview, and the dream's check whether a pass is due, also ran one query for every ended session that had logged an outcome, with the same lock held. They now read the outcomes once.
+
+### Fixed (2026-12-24 — the last state archive no longer ages out)
+
+- While `ops/backup.sh` or `ops/backup.ps1` could make no state archive, for
+  example because the daemon was stopped, the older ones aged out until none
+  was left. Such a run now removes none, in the backup folder and on the
+  mirror, so the last one stays until a run makes a new one. On a full disk
+  that needs you to free some space; the warning now names that too.
+- An old file in the backup folder that cannot be removed no longer stops the
+  run before the mirror and the `/health` record. It gets a warning.
+- The row-count check of `ops/backup.sh` leaves the new dump out also when the
+  mirror is the backup folder under another path.
+
+### Fixed (2026-12-24 — A note stored after an import no longer takes the number of an old one) [#2379]
+
+- After `pseudolife-mcp import`, a new note could get the number of an older,
+  deleted note that a lesson or fact still names as its source. Forgetting the
+  new note could then retire a lesson or fact it had nothing to do with. The
+  import now numbers new notes after every id the imported lessons, facts,
+  dated events and retired records still name. A bank imported
+  with an earlier client is not changed.
+
+### Fixed (2026-12-24 — a checkout made under a strict umask no longer deploys a Console that answers 500) [#2548]
+
+- A daemon image built from a checkout took over the file modes of that checkout. After an update under `umask 077` the daemon could not read its own Console and hook files: `/ui/` answered HTTP 500 while the update reported the daemon as healthy. The image now sets the modes itself, whatever the checkout's are.
+
+### Fixed (2026-12-24 — every memory tool takes the session handle) [#2437]
+
+- The session start tells an agent to pass `episode="<handle>"` to the memory
+  tools, but `memory_search`, `memory_lesson_search`, `memory_agents` and most
+  others refused it, and `memory_search` suggested `episodes`, a filter that
+  hides results. Every tool now takes the handle. The event a search, recall
+  or lesson search logs and the note a correction writes belong to the episode
+  it names. A set member or a world fact is stamped with that episode's
+  session, unless the client sends a session header, which still outranks it,
+  as for `memory_fact_set`. The other tools ignore the handle, with the
+  exception below. A misspelled handle such as `episode_id` is still refused,
+  and the refusal now names `episode`.
+- **Leave the handle out of `memory_forget` and
+  `memory_consolidation_candidates`:** there `episode` selects the notes to
+  act on, as before.
+- After a compaction inside a sub-task the session start handed out the
+  sub-task's id, which no tool could match to a session. It now always hands
+  out the session's.
+
+### Fixed (2026-12-24 — The dream status says when review queues wait and judges fail) [#1517]
+
+- `memory_dream(action="status")` and the line at session start now ask for attention when merge, link or junk proposals wait too long, including those a judge has seen without settling them. Before, only merges counted, and only those no judge had looked at, so queues could sit for months behind "nothing needs attention". The Console's overview shows the first reason and how many more there are.
+- A judge that fails three sweeps in a row is named. The status shows every failing judge under `judge_failures`, with what went wrong in the daemon's own words (an HTTP status, a time-out, a refused connection and the like) and, when the judge's reply was refused, what to change. The error's full text is only in the daemon log.
+- Expect a new line at session start while one of these holds: 100 or more proposals of one kind wait and the oldest is over 14 days old, 500 of one kind wait, or a judge keeps failing. The limits are the ones you already have, now applied to each queue. `review_queue_alert_age_days: 0` and `review_queue_alert_pending: 0` turn the two queue rules off.
+
+### Fixed (2026-12-24 — doctor names the step that repairs Codex's hooks on a host pinned to a release) [#2314]
+
+- `pseudolife-mcp update` pins Codex's PseudoLife marketplace to a release.
+  When Codex's copy of the hooks was then missing or different,
+  `pseudolife-mcp doctor` still sent the user to Codex's plugin manager, which
+  only fetches the same release again. Doctor now names the clients' update
+  with the daemon's release. For a copy that is missing, or that differs
+  although the marketplace is at the daemon's release already, it also names
+  the reinstall with Codex closed. A marketplace on the default branch, a
+  branch you chose or a fork keeps the advice it had.
+
+### Fixed (2026-12-24 — asking the daemon for help no longer starts a daemon)
+- `pseudolife-daemon --help` prints what the daemon's commands do. Until now
+  the daemon ignored every argument it did not know, so `--help`, a mistyped
+  command, or a client command such as `pseudolife-daemon board-audit --help`
+  started a daemon on the configured bank. An unknown argument is now refused
+  with exit code 2, and the message lists the commands and names the client
+  (`pseudolife-mcp`) for the rest. Starting the daemon with no argument, or
+  with `serve`, works as before.
+- `pseudolife-mcp shim --help` and `channel --help` print the client's
+  overview instead of a usage error.
+- **Asking for help no longer removes a service.** `pseudolife-mcp
+  extractor-shim uninstall-autostart claude --dry-run -h` took the `-h` for
+  the value of the word before it and removed the registered extractor
+  service, because only `--help` counted as a request for help. Now either
+  flag, wherever it stands, prints the help and changes nothing. This holds
+  for `install-autostart` and `uninstall-autostart`, and for the Claude and
+  the Codex service.
+
+### Fixed (2026-12-24 — conductor-watch tells a Codex session how to name its owner) [#2473]
+
+- Started in a Codex session, `pseudolife-mcp conductor-watch` named only a
+  Claude Code variable that Codex does not have. It now says that `--owner` is
+  needed there and where the session reads its own address. A shell that
+  carries the ids of both hosts gets the same answer; before, it took the
+  Claude Code session as the owner without a word. A bare `--stop` there
+  still stops the watcher of that session's own state file, and otherwise asks
+  whose watcher to stop.
+- The notices a watcher sends when it stops name the restart command with
+  `--owner` and the owner's address filled in, so it works in every session.
+
+### Fixed (2026-12-24 — conductor-watch sends its quiet line again once a `done` park has lapsed) [#2403]
+
+- A session that had parked `done` got no quiet line from
+  `pseudolife-mcp conductor-watch` any more, even after that park had lapsed
+  (12 hours by default) and the board counted the session as unparked. The
+  watcher now reads the park's end as the board does. A `done` park that still
+  stands keeps it silent, as before.
+
+### Fixed (2026-12-24 — the board list shows peers who write the project's name differently) [#1724]
+
+- `memory_agents(action="list", project=...)` showed only the peers that wrote
+  the project's name in exactly the same letter case, and did not count the
+  others as left out. A session that held a shared machine could stay
+  invisible that way. The name is now compared without regard to letter
+  case, and each peer's project is shown as that peer wrote it. Peers of a
+  really different project stay out, as before.
+
+### Fixed (2026-12-24 — `ops/backup.ps1 -KeepDays` takes a fraction of a day)
+
+- `ops/backup.ps1 -KeepDays` takes a fraction of a day, as
+  `pseudolife-mcp backup --keep-days` does, and refuses an empty value.
+  `-MirrorKeep` refuses an empty value or a fraction.
+  A number of days further back than dates go keeps every backup.
+- `ops/backup.sh --keep-days` refuses an empty value, or one that `find`
+  cannot read, before it writes anything.
+
+### Fixed (2026-12-24 — A refused client archive says what is wrong with it) [#1633]
+
+- When the client refused a release archive, one sentence listed four possible
+  causes and no next step. The refusal now names the one it found, such as a
+  link and its target, a file that does not belong there, or an entry over the
+  limit with its size and the limit in bytes. It also says where the archive
+  came from, what the archive of that release must hold, and what to do when
+  you built it yourself or when it is a published one. What is accepted has not
+  changed.
+
+### Performance (2026-12-23 — Starting a session no longer gets slower as the bank ages) [#2506]
+
+- Starting, naming or closing a session saves only the sessions that changed. It used to save every session the bank had ever stored, one at a time, while searches and saves waited.
+- A session whose save failed is still tried again the next time any session is saved, as before.
+
+### Removed (2026-12-23 — The Rust mirror rehearsal)
+
+- `ops/docker-compose.rust-mirror.yml` and its seeding script are gone. They ran a Rust daemon on a private copy of the bank to compare it with the Python daemon, which no longer exists. If you still have a `pseudolife-mirror` project, `docker compose -p pseudolife-mirror ps` shows it. Its database is only a copy, never your live bank.
+
+### Fixed (2026-12-23 — restoring an older backup no longer deletes it)
+
+- `ops/restore.sh --apply` and `ops/restore.ps1 -Apply` take a safety backup
+  first, and that backup removed everything in `data/backups` older than 7
+  days, the dump and state archive being restored included. With an old state
+  archive the restore then stopped half-way, with the database replaced and
+  the state folder empty. The safety backup now removes nothing, in the backup
+  folder or on the mirror. `pseudolife-mcp restore` was not affected.
+- Both scripts now read the state archive to its end before they change
+  anything, so a missing or damaged one stops the restore while the bank and
+  its state are still in place. A rehearsal uses the same check; before, it
+  could pass a damaged archive.
+- A file name with spaces or other special characters, such as
+  `pseudolife_state-copy 2.tgz`, now works. Before, a restore with such a
+  state archive emptied the state folder and then stopped, and `restore.ps1`
+  called a file with `[` and `]` in its name missing.
+- `ops/backup.sh --no-rotate` and `ops/backup.ps1 -NoRotate` take a backup
+  without removing older ones.
+
+### Fixed (2026-12-23 — A model server that needs a key is no longer taken for down) [#2180]
+
+- The dream's health check now sends the main model server its own key (`PSEUDOLIFE_DREAM_API_KEY`), as the dream itself does. A hosted server that asks for a key even for `/health` or `/models` used to read as down, so every dream went to the fallback.
+- For dreams and their health checks, the key goes to that server once a model is set for it, and not to the fallback. In the extractor mode `fallback`, where no dream goes to that server, the check carries no key. If the server redirects the check, the daemon makes it again without the key.
+- When the server refuses the key, the status says so and names the setting. When no key is set and the server wants one, it says to set it. When the server redirects the check, it says which address to set.
+- A main server configured without a model name no longer takes dreams from a working fallback. Those dreams marked memories as done without reading them.
+
+### Fixed (2026-12-23 — a backup never deletes the files it has just written)
+
+- `pseudolife-mcp backup --keep-days 0` on a bank without Docker deleted the
+  backup it had just made along with every older one, and still exited 0. It
+  now always keeps this run's files. 0 still removes every earlier backup; to
+  keep every backup, pass a large number such as `36500`. The default of 7
+  days is unchanged.
+- `ops/backup.ps1 -KeepDays 0` did the same, in the backup folder and on the
+  mirror. It now keeps this run's files.
+- A negative number, such as `--keep-days -7` typed for 7, removed every
+  backup on a bank without Docker and in both checkout scripts.
+  `pseudolife-mcp backup`, `ops/backup.ps1` and `ops/backup.sh` now refuse it
+  before they write or delete anything, also for a Docker bank.
+- With `-MirrorKeep N` / `--mirror-keep N`, a mirror already holding N dumps
+  whose names sort above a date (such as a migration's `pg18cut` dump) lost
+  each new copy right after it was reported as mirrored. The new copy now
+  stays, and the mirror then holds one more than N.
+
+### Fixed (2026-12-22 — mail to a T3 Code thread's earlier board address is no longer accepted and left unread) [#2478]
+- When T3 Code continues a thread in a new Claude Code session (for instance on a fork of the session), the thread comes back under a new board address. Mail sent to the earlier address used to be accepted with an ordinary receipt and never read. Now, once the earlier session's attachment has lapsed, a send to the earlier address is refused with `recipient_superseded`, and a sender of the same principal is told the address to use; if no session holds the thread any more, the send is still refused and the sender is told so. The daemon's own notices and lease grants, and the follow-up to a maintainer's withdrawal, still reach the earlier address. Unread mail already waiting there moves to the thread's current session at its next attach, heartbeat or receive. `receive` shows such mail with `addressed_to`, and the sender's `history` keeps the address it wrote. Mail from the maintainer stays on the earlier address, because its passkey signature names that address; while it waits there, the current session's attach, heartbeat and `receive` results carry `earlier_address_mail` with the address, the count and a note to ask the maintainer to resend it. A session sees it when it calls `receive`; its hooks do not show it yet (#2487). A maintainer send to the earlier address is refused with the address to use when the Console lists that session's principal.
+- A park whose `park_clear_by` names the earlier address can be cleared by the thread's current session, except a `done` park. No lease, conductor grant or urgent allowance moves with the address. `memory_agents` list shows the earlier row's owner `host_refused: superseded` with a detail line.
+- Not covered: a thread that changed from Codex to Claude Code. A Codex session holds no T3 route, so the board has no record linking its address to the thread, and mail to its earlier address is still accepted on that address.
+- Takes the daemon update. A native client update adds `recipient_superseded` to the codes the shim reports from its own board calls; agents' `memory_message` sends get the refusal and its detail from the daemon with or without it.
+
 ## [0.32.0] - 2026-12-23 — GPT dreamers keep working after OpenAI's change, and the newest dreamer models
 
 ### Upgrading Codex hooks

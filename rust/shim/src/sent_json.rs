@@ -1,6 +1,6 @@
-//! Own response bytes for the sent HTTP slice; no Python serialization bridge.
+//! JSON bytes for the `board-audit` reports, spelled as Python's `json.dumps`.
 //!
-//! Objects retain producer order, including database-observed JSONB order.
+//! Objects retain producer order.
 use crate::pytext::json_str;
 #[cfg(test)]
 use std::fmt::Write as _;
@@ -14,7 +14,7 @@ pub enum Json {
     String(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
-    // Supplemental default=str producers are not reachable from sent SQL.
+    // Supplemental default=str producers; only the unit tests build them.
     #[cfg(test)]
     FixtureUuid(uuid::Uuid),
     #[cfg(test)]
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn python_float_full_cpython_table() {
-        let table = include_str!("../tests/cli_audit_float_repr.tsv");
+        let table = include_str!("../../shared/testdata/cli_audit_float_repr.tsv");
         let mut count = 0;
         for line in table
             .lines()

@@ -48,7 +48,7 @@ pub struct Refusal {
     /// The token file, as the reader is shown it.
     pub file: PathBuf,
     /// The address its folder names, or `None` when [`ADDRESS_FILE`] is
-    /// damaged.
+    /// damaged, or missing where it has to be.
     pub stored: Option<Address>,
     /// The address in use: canonical, or as it was given.
     pub wanted: String,
@@ -69,7 +69,7 @@ impl Refusal {
 pub(crate) const STORED_FOR_ANOTHER: CredentialError =
     CredentialError("the token file is stored for another address");
 pub(crate) const ADDRESS_DAMAGED: CredentialError =
-    CredentialError("the file that names the token's address is damaged");
+    CredentialError("the file that names the token's address is missing or damaged");
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -81,7 +81,7 @@ impl fmt::Display for Refusal {
             )?,
             None => write!(
                 f,
-                "the file {ADDRESS_FILE} beside {file} is damaged: it must name the address that token is stored for. The address in use is {wanted}, and the token was not sent"
+                "the file {ADDRESS_FILE} beside {file} is missing or damaged: it must name the address that token is stored for. The address in use is {wanted}, and the token was not sent"
             )?,
         }
         if !self.comparable {
@@ -162,9 +162,38 @@ pub(crate) fn refused(error: CredentialError) -> bool {
     [STORED_FOR_ANOTHER, ADDRESS_DAMAGED].contains(&error)
 }
 
-/// The file [`ADDRESS_FILE`] beside `file`, opened; `None` without one, and
-/// an error for one that cannot be read or is no regular file.
+/// The file [`ADDRESS_FILE`] beside `file`, opened; `None` where there need
+/// not be one ([`without_address`]), and an error for one that cannot be read
+/// or is no regular file.
 pub(crate) fn address_file(file: &Path) -> io::Result<Option<fs::File>> {
+    match beside(file)? {
+        None => without_address(file).map(|()| None),
+        found => Ok(found),
+    }
+}
+
+/// Nothing names an address for the token in `file`. That is usual for any
+/// file but one in a folder of the store, `banks/<20 hexadecimal digits>`:
+/// there the name comes before the token, so one that is gone was lost, and
+/// nobody can say which bank the token is for.
+pub(crate) fn without_address(file: &Path) -> io::Result<()> {
+    // An empty parent is the working directory.
+    let folder = match file.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let name = |path: &Path| Some(path.file_name()?.to_str()?.to_owned());
+    let stored = name(&folder).is_some_and(|key| {
+        key.len() == 20 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }) && folder.parent().and_then(name).as_deref() == Some("banks");
+    if stored {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(())
+}
+
+fn beside(file: &Path) -> io::Result<Option<fs::File>> {
     let folder = file.parent().unwrap_or_else(|| Path::new(""));
     match open_regular(&folder.join(ADDRESS_FILE)) {
         Ok(file) => Ok(Some(file)),
@@ -177,8 +206,14 @@ pub(crate) fn address_file(file: &Path) -> io::Result<Option<fs::File>> {
             Ok(None)
         }
         // Nothing in the folder can be looked at, the token file included:
-        // opening that one says why.
-        Err(_) if fs::symlink_metadata(file).is_err() => Ok(None),
+        // opening that one says why. A token file that is only missing leaves
+        // the address file as what it is, one that cannot be read.
+        Err(_)
+            if fs::symlink_metadata(file)
+                .is_err_and(|error| error.kind() != io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
@@ -457,7 +492,10 @@ impl BankStore {
     }
 
     pub fn for_user() -> io::Result<Self> {
-        crate::credentials::expand_user(Path::new("~/.pseudolife-mcp/banks")).map(Self::at)
+        // Joined name by name: this path goes into the apps' settings, and on
+        // Windows it is written with one kind of separator.
+        crate::credentials::expand_user(Path::new("~/.pseudolife-mcp"))
+            .map(|folder| Self::at(folder.join("banks")))
     }
 
     /// The folder of an address, whether it is there or not.
@@ -516,6 +554,12 @@ impl BankStore {
             "the folder {} holds {MOST_NAMES} other tokens for this program; remove those no client uses and retry",
             folder.display()
         )))
+    }
+
+    /// Make and name the folder of `address` and hold it: for a file that
+    /// pairing creates in it, which never replaces another.
+    pub(crate) fn prepare(&self, address: &Address) -> Result<files::TransactionLock, StoreError> {
+        self.claim(address, &self.folder(address))
     }
 
     /// The file with a token `app` can use at `address`, if there is one:

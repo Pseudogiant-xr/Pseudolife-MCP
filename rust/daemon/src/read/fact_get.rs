@@ -46,7 +46,7 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
             .await
             .map_err(|e| ToolError::Internal(anyhow::anyhow!(e)))?;
         let cfg = &app.service.config;
-        let knobs = CortexKnobs::from_config(cfg);
+        let knobs = CortexKnobs::from_config(&cfg.memory);
         let relative_age = cfg.time.relative_age;
         // A snapshot: the read lock is never held across an await.
         let snapshot = ready.cortex.snapshot();

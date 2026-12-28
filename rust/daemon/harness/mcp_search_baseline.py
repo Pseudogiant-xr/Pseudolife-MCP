@@ -3,7 +3,8 @@
 Both daemons hydrate independent copies of the same offline fixture bank.
 The comparison retains the entire SSE body, including both MCP payload
 representations, and the HTTP status. Session header values are transport
-identifiers and do not appear in the body.
+identifiers and do not appear in the body. The bank holds no facts, so a
+change to the facts a search serves does not show here.
 """
 
 import argparse

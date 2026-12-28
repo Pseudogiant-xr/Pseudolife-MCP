@@ -7,7 +7,7 @@ Two kinds of test here:
   tooling imports in CI_TOOLING_IMPORTS), checked over the whole
   tracked tree, so a production file that later takes a test-looking name
   fails here before CodeQL stops reading it or `integrate.py merge`
-  dismisses an alert in it; and the CodeQL config ignores exactly the
+  takes an alert dismissed in it for test code; and the CodeQL config ignores exactly the
   globs of the languages whose analysis honours `paths-ignore`;
 * the reader: the lexer and the `#[cfg(test)]` span finder, with the near
   misses that must never count as test code.
@@ -217,6 +217,22 @@ def test_every_rust_file_a_glob_matches_is_compiled_only_for_tests():
         "these files match a test-only glob but are not compiled only for tests "
         "([] = no crate reaches them, False = a non-test build compiles them); "
         "declare each with #[cfg(test)] or rename it: " + repr(wrong))
+
+
+# rust/extractor_harness/fixtures/build.rs hands these two to rustc itself.
+BUILD_SCRIPT_SOURCES = {"rust/extractor_harness/launcher.rs", "rust/extractor_harness/stub.rs"}
+
+
+def test_every_rust_file_is_compiled_by_some_crate():
+    # The compiler says nothing of a file whose `mod` line was forgotten, and
+    # no list of the built programs' tests can name the tests in it.
+    unreached = {p for p in _tracked() if p.endswith(".rs")} - set(_rust_reach())
+    lost = sorted(unreached - BUILD_SCRIPT_SOURCES)
+    assert not lost, (f"no crate is seen to compile {lost}; the tests in such a file never run. Add its "
+                      "`mod` line to its parent module, or delete it. If it belongs to a target that is "
+                      "a folder with a main.rs, name that main.rs as the target's path in Cargo.toml")
+    stale = sorted(BUILD_SCRIPT_SOURCES - unreached)
+    assert not stale, f"gone, or compiled by a crate now: drop {stale} from BUILD_SCRIPT_SOURCES"
 
 
 def test_every_module_declaration_resolves_to_a_tracked_file():

@@ -13,7 +13,7 @@ this checkout:
 - the job's ``timeout-minutes`` (an expression is resolved from the run:
   its event, head branch and matrix values);
 - for a job that runs ``ops/ci_tests.sh``, the pytest bound of the
-  selection that run used. The ``test-diagnostics`` artifact records it:
+  selection that run used. The ``test-diagnostics-<half>`` artifact records it:
   ``process.txt`` is GNU time's record of the exact ``timeout ... pytest``
   command (``--include-frozen`` marks a frozen-inclusive run) and its
   elapsed time, and ``cpu.txt`` names the runner CPU. Since the frozen test
@@ -98,6 +98,8 @@ PLAIN = re.compile(r"[^A-Za-z0-9 ./(),:;'+-]")
 # The bound ops/ci_tests.sh hands to the timeout that runs pytest, for each
 # selection (tests/test_hang_diagnostics.py pins the same shape).
 LIVE_BOUND = re.compile(r"^bound=(\d+)m$", re.M)
+# CI runs the suite only in halves (`--half`), which have a bound of their own.
+HALF_BOUND = re.compile(r'^if \[\[ "\$\{1:-\}" == --half \]\]; then\n    bound=(\d+)m$', re.M)
 FROZEN_BOUND = re.compile(r'^if \[\[ "\$\{PSEUDOLIFE_CI_INCLUDE_FROZEN:-\}" == true \]\]; then\n'
                           r"    frozen=\(--include-frozen\)\n    bound=(\d+)m\nfi$", re.M)
 BOUNDED_PYTEST = re.compile(r'timeout --signal=ABRT --kill-after=\d+s "\$bound"\s*\\\s*\n\s*python -m pytest')
@@ -117,13 +119,16 @@ def minutes_between(start: str, end: str) -> float:
 def pytest_bounds(script: str) -> dict[str, int]:
     """Minutes ops/ci_tests.sh allows pytest, per selection. A script of the
     older one-bound shape (``timeout ... 50m``) bounds both selections alike;
-    one without the frozen switch (since 29 November 2026) has only ``live``."""
+    one without the frozen switch (since 29 November 2026) has only ``live``,
+    and one with halves bounds that by a half's minutes, the only runs CI has."""
     single = re.search(r"timeout --signal=ABRT --kill-after=\d+s (\d+)m\s*\\\s*\n\s*python -m pytest", script)
     if single:
         if "frozen=(--include-frozen)" not in script:
             return {"live": int(single.group(1))}
         return dict.fromkeys(SELECTIONS, int(single.group(1)))
-    live, frozen = LIVE_BOUND.search(script), FROZEN_BOUND.search(script)
+    live, half, frozen = (pattern.search(script) for pattern in (LIVE_BOUND, HALF_BOUND, FROZEN_BOUND))
+    if BOUNDED_PYTEST.search(script) and live and half and "--include-frozen" not in script:
+        return {"live": int(half.group(1))}
     if not (BOUNDED_PYTEST.search(script) and live and frozen):
         raise ValueError("ops/ci_tests.sh does not bound pytest the way this check reads it")
     return {"live": int(live.group(1)), "frozen-inclusive": int(frozen.group(1))}
@@ -268,9 +273,12 @@ def read_members(archive: bytes) -> dict[str, str]:
 def artifact_for(job: dict, artifacts: list[dict]) -> dict | None:
     """The diagnostics artifact this job attempt uploaded: every attempt
     uploads one under the same name, so it is the one created while the job
-    ran (it uploads in its last steps)."""
+    ran (it uploads in its last steps). A half of the suite (`test half 1`)
+    adds its number to the name, because both run at the same time."""
+    half = re.search(r" half (\d+)$", job.get("name", ""))
+    name = f"{DIAGNOSTICS}-{half.group(1)}" if half else DIAGNOSTICS
     start, end = parse_time(job["started_at"]), parse_time(job["completed_at"]) + timedelta(minutes=2)
-    found = [artifact for artifact in artifacts if artifact.get("name") == DIAGNOSTICS
+    found = [artifact for artifact in artifacts if artifact.get("name") == name
              and not artifact.get("expired") and artifact.get("created_at")
              and start <= parse_time(artifact["created_at"]) <= end]
     return found[0] if len(found) == 1 else None
@@ -349,6 +357,14 @@ class Bounds:
         return shape, bound, note
 
 
+def outlived(minutes: float, bound: float) -> bool:
+    """A job is stopped at its bound, so one that ran for twice today's bound
+    ran under an older, larger one and says nothing about this one: `test`
+    was the whole suite until its halves took it over and left that name to
+    a gate of a few seconds."""
+    return minutes > 2 * bound
+
+
 def ran(job: dict) -> bool:
     """A job that started on a runner: one cancelled while it waited for one
     has no steps, and its times are the queue's."""
@@ -395,7 +411,7 @@ def examine(bounds: Bounds, workflow: str, run: dict, jobs: list[dict],
         # bound nor the job timeout, which no longer allows for its workload.
         if pytest is not None and pytest.selection not in bounds.pytest:
             continue
-        if minutes >= THRESHOLD * bound:
+        if minutes >= THRESHOLD * bound and not outlived(minutes, bound):
             reading.findings.append(Finding(kind="job", minutes=round(minutes, 2), bound=bound, note=note, **common))
         if pytest is not None:
             limit = float(bounds.pytest[pytest.selection])
@@ -418,6 +434,8 @@ def still_holds(bounds: Bounds, finding: Finding) -> Finding | None:
         if placed is None or placed[1] is None:
             return None
         bound, note = placed[1], placed[2]
+        if outlived(finding.minutes, bound):
+            return None
     if finding.minutes < THRESHOLD * bound:
         return None
     return Finding(**{**asdict(finding), "bound": bound, "note": note})

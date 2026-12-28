@@ -53,6 +53,7 @@
 
 use crate::bank::{Bank, Entry, Hydrated};
 use crate::config::MemoryConfig;
+use crate::startup::Stamp;
 use crate::storage::{SHADOW_META_KEYS, SHADOW_TABLES};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -354,10 +355,10 @@ pub(crate) struct Refresh {
     pub state: ShadowState,
     /// A rebuilt bank (its rows changed beyond telemetry, or were deleted).
     pub bank: Option<Bank>,
-    /// The cortex store (not yet configured) and its startup rows.
-    pub cortex: Option<(crate::stores::cortex::CortexStore, Vec<Value>)>,
-    pub world: Option<(crate::stores::world::WorldStore, Vec<Value>)>,
-    pub lessons: Option<(crate::stores::lessons::LessonStore, Vec<Value>)>,
+    /// The cortex store (not yet configured) and its rows' newest stamp.
+    pub cortex: Option<(crate::stores::cortex::CortexStore, Stamp)>,
+    pub world: Option<(crate::stores::world::WorldStore, Stamp)>,
+    pub lessons: Option<(crate::stores::lessons::LessonStore, Stamp)>,
     /// The episode rows and the open episode.
     pub episodes: Option<(Vec<Value>, Option<String>)>,
     /// The identity metadata, re-derived because one of its keys changed.
@@ -527,17 +528,17 @@ pub(crate) async fn refresh(
                 "cortex vectors do not fit the embedder".into(),
             ));
         }
-        out.cortex = Some((store, rows));
+        out.cortex = Some((store, rows.newest));
         out.stats.reloaded.push(SHADOW_TABLES[FACTS]);
     }
     if changed(WORLD) {
         let store = crate::stores::world::hydrate(client).await?;
-        out.world = Some((store, crate::startup::world_rows(client).await?));
+        out.world = Some((store, crate::startup::world_rows(client).await?.newest));
         out.stats.reloaded.push(SHADOW_TABLES[WORLD]);
     }
     if changed(LESSONS) {
         let store = crate::stores::lessons::hydrate(client).await?;
-        out.lessons = Some((store, crate::startup::lesson_rows(client).await?));
+        out.lessons = Some((store, crate::startup::lesson_rows(client).await?.newest));
         out.stats.reloaded.push(SHADOW_TABLES[LESSONS]);
     }
     if changed(EPISODES) {

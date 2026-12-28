@@ -317,8 +317,8 @@ container, running or stopped, uses.
 On a default install those volumes are, per `ops/docker-compose.yml`:
 
 - `pseudolife-mcp-bank`: the Postgres data — the bank itself;
-- `pseudolife-mcp-state`: daemon state (cortex/graph snapshots and any
-  pre-v57 ChromaDB store).
+- `pseudolife-mcp-state`: daemon state (`config.yaml`, graph snapshots and
+  any files from before schema v57).
 
 Installs predating the rename override both names via
 `PSEUDOLIFE_BANK_VOLUME` / `PSEUDOLIFE_STATE_VOLUME` in the gitignored

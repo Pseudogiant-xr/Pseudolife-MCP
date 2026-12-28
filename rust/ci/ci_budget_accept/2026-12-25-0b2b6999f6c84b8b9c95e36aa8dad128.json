@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "04b829206005a845",
+  "fingerprint": "202008939d15a6a0",
+  "reason": "Adds one step at the end, on both systems: cargo nextest list over the test programs the job's two Nextest steps just built, so nothing compiles, and one pytest file that checks each ignored test is run by a script or listed with its reason (#2557). It starts each test program twice to print names, which Nextest itself does before a run. Expected well under a minute on either system; the pull request's own hosted run measures both."
+}

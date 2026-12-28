@@ -194,9 +194,11 @@ def compare(docker, image, root, evidence, oracle_only):
                     with log.open("w") as output:
                         result=subprocess.run(["cargo","test","--manifest-path",str(REPO/"rust/Cargo.toml"),
                             "-p","pseudolife-daemon","--bin","pseudolife-daemon","storage::tls_tests::disposable_postgres_tls_matrix",
-                            "--locked","--","--exact","--nocapture"],env=child,stdout=output,stderr=subprocess.STDOUT)
+                            "--locked","--","--ignored","--exact","--nocapture"],env=child,stdout=output,stderr=subprocess.STDOUT)
                     (evidence/f"{policy}.exit").write_text(str(result.returncode)+"\n")
                     print(json.dumps({"policy":policy,"cases":len(cases),"rust_exit":result.returncode}),flush=True)
+                    if not result.returncode and "test result: ok. 1 passed;" not in log.read_text():
+                        raise RuntimeError(f"the TLS cases did not run: see {log}")
                     if result.returncode:
                         print(log.read_text()[-3000:])
                         (evidence/"oracle.json").write_text(json.dumps(records,indent=2)+"\n")

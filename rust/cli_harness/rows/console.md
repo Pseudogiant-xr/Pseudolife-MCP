@@ -157,7 +157,7 @@ legitimate `&to=<page>` still splits the command line.
 | Help on stdout, exit 0. Usage errors on stderr, exit 2 | Native parser in `args.rs` |
 | `--list` and `--revoke` are mutually exclusive. `--to` requires a Console page id and the error omits the supplied value | Native checks in `mod.rs` |
 | `no_credentials` text and JSON for: a URL that is no origin, a missing token file, an empty token-file path, an invalid token, no token | `credentials` |
-| A token from `~/.claude.json`'s `pseudolife-memory` env block when the environment has none | `doctor_cli.registration_credentials` |
+| A token from `~/.claude.json`'s `pseudolife-memory` env block when the environment has none; for another address than the environment names it stays out, and `no_credentials` names both | `registration_credentials` in `cli/doctor` |
 | Connection refused: `[WinError 10061] ...` (Windows, trailing full stop dropped) / `[Errno 111] Connection refused` (Linux) | `request`, CPython `OSError.__str__` |
 | https against a CA trusted through `SSL_CERT_FILE` (system trust, certificate and hostname verification) | `request`, CPython's default context |
 | Request method, target, every header field's value, and the body bytes (`json.dumps`, ASCII) | `request`, urllib |
@@ -265,7 +265,7 @@ recorded the oracle after issue #1497's fixes: Windows from this checkout (CPyth
 
 The browser cases start a process (the stand-in) and wait on its exit and a
 release file, so before the row's new cases join a required lane they need
-20 clean hosted `windows-latest` runs: the Rust workflow's `mode=stress`
+10 clean hosted `windows-latest` runs: the Rust workflow's `mode=stress`
 dispatch with `selection: golden-row:console`.
 
 Local evidence (2026-11-13, after issue #1497's fixes): Windows

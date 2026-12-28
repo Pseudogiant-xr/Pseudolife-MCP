@@ -6,9 +6,8 @@ builds the native daemon test executable, and checks startup goldens and mutants
 It does not provision PostgreSQL; part 2 builds the small embedding fixture
 models the clock retry and the shadow tests load. CI splits the cells
 over two shards with --part (startup_cases.part_cases): part 1 runs only its
-cases; part 2 runs the rest with the mutants, the clock retry, the writer guard,
-the read-only shadow's incremental-refresh database tests and, on Linux, the
-database tests of database_tests.py.
+cases; part 2 runs the rest with the mutants, the clock retry, the writer guard
+and the read-only shadow's incremental-refresh database tests.
 """
 from __future__ import annotations
 
@@ -24,8 +23,7 @@ import sys
 import tempfile
 import time
 
-import database_tests
-from schema_ci import CLIENT, PACKAGE, build_command, test_artifact
+from schema_ci import build_command, test_artifact
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -33,16 +31,19 @@ REPO = HERE.parents[2]
 PLATFORM = sys.platform
 # The read-only shadow's incremental-refresh database tests: the store
 # level (rust/daemon/src/shadow_tests.rs) and through Service::init
-# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. With
-# PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
-# instead of skipping, and the run must still report this many passed.
-SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
-SHADOW_DB_TESTS = 21
+# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
+# inputs are missing panics, and the run must report this many passed.
+SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::storable::db_")
+SHADOW_DB_TESTS = 35
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
 # step (26 minutes, about 13 used by the cells) its margin.
 SHADOW_TIMEOUT_S = 600
+# The writer guard's own two tests.
+WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
+HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
 BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
@@ -50,6 +51,8 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
+    # Issue #1724: one project's peers, however its name is capitalised.
+    "board::roster_db_tests::a_list_by_project_shows_every_spelling_of_its_name",
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",
@@ -60,6 +63,19 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # A full band drops a note only with the commit that saves the next one.
+    "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
+    "store::save_tests::a_save_that_fails_keeps_the_older_note",
+    "store::save_tests::a_drop_that_was_committed_is_counted_once",
+    "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
+    # Issue #2559: a search after any change answers like a fresh bank.
+    "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
+    # Issue #2437: every memory tool takes the session handle.
+    "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
+    "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
+    "mcp::handle_tests::the_board_list_ignores_the_handle",
+    "mcp::handle_tests::the_handle_of_a_session_start_inside_a_sub_task_names_the_session",
     # w2e cortex-auto-promote*: what a store promotes to the cortex.
     "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
     "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",
@@ -74,6 +90,15 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
     "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
     "config_io::live_tests::signal_retention_follows_a_live_patch",
+    # Issue #2550: a save beside a dream, a judge and a sweep tick, and the
+    # dream and deep dream settings at work without a restart.
+    "config_io::live_dream_tests::a_running_dream_finishes_as_it_started_and_the_next_one_uses_the_save",
+    "config_io::live_dream_tests::a_model_saved_while_a_tick_judges_is_the_one_its_dream_uses",
+    "config_io::live_dream_tests::dreaming_switched_off_while_a_tick_judges_starts_no_dream",
+    "config_io::live_dream_tests::a_save_while_a_tick_asks_whether_a_dream_is_due_counts_for_that_dream",
+    "config_io::live_dream_tests::the_dream_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_digest_settings_reach_the_next_dream",
+    "config_io::live_dream_tests::the_deep_dream_settings_reach_the_next_run",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
@@ -115,7 +140,47 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
-    "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
+    # Issue #2721: an undo keeps what came after the dream.
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_corrected_after_the_dream_filled_the_slot",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_never_overrules_a_correction_of_the_dreams_value",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_correction_of_a_value_promoted_onto_an_empty_slot",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_correction_of_a_value_promoted_over_another",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_parked_what_somebody_else_parked",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_never_rejects_a_contender_parked_while_it_ran",
+    "dream::run::preimage_tests::rollback_recorded::later::an_unwind_whose_read_fails_leaves_the_list_whole",
+    "dream::run::preimage_tests::rollback_recorded::later::an_unwind_whose_write_fails_leaves_the_list_whole",
+    "dream::run::preimage_tests::rollback_recorded::later::a_second_undo_is_refused_while_one_runs",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_and_a_dream_never_run_together",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_marks_only_a_run_that_is_still_committed",
+    "dream::run::preimage_tests::rollback_recorded::later::a_write_lands_while_an_undo_is_under_way",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_said_again_after_the_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_tells_a_hand_mark_from_before_the_dream_from_one_after_it",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_whose_last_writer_cannot_be_told",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_whose_commit_fails_stops_and_the_next_one_does_the_rest",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_settles_a_contender_that_is_the_old_value",
+    "dream::run::preimage_tests::rollback_recorded::later::an_unfinished_undo_is_finished_after_a_newer_dream_is_undone",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_a_promoted_note_said_again",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_member_said_again_through_the_unwinding",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_the_old_value_as_it_was_said_again",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_names_a_later_write_only_where_there_is_one",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_does_not_bring_back_a_deleted_slot_a_newer_dream_filled",
+    "dream::run::preimage_tests::rollback_recorded::later::the_retention_prune_leaves_a_run_whose_undo_has_begun",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_saves_a_slots_audit_rows_with_the_slot",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_whose_commit_answer_is_lost_does_nothing_twice",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_whose_last_answer_is_lost_does_not_reach_the_dream_before",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_set_again_after_a_newer_dream_replaced_it",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_a_note_said_whose_history_is_compacted",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_a_nameless_note_said",
+    "dream::run::preimage_tests::rollback_recorded::later::an_unfinished_undo_does_not_need_a_pruned_dreams_journal",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_puts_no_corrected_source_on_the_old_value",
+    "dream::run::preimage_tests::rollback_recorded::later::a_value_put_back_and_then_made_a_list_entry_looks_no_newer",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_that_stays_open_advises_no_edit",
+    "dream::run::preimage_tests::rollback_recorded::later::an_unfinished_undo_keeps_its_history_behind_a_failed_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::undoing_two_runs_in_turn_undoes_both",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_contender_parked_after_the_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_members_and_values_written_after_the_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_does_not_bring_back_a_slot_deleted_after_the_dream",
     "routes::console::bank_tests::the_dream_route_accepts_each_recorded_body_shape",
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
@@ -162,11 +227,33 @@ BANK_IDENTITY_CHECKS = (
     "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
+    # Issue #1517: the dream status names what waits for a person.
+    "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2289: an accept is recorded, applied and settled together or not
+    # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_cut_off_in_the_middle_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_with_no_target_left_is_still_recorded",
+    "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
+    "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # What the deep dream merges on its own, what it queues instead, and what
+    # its junk delete leaves alone.
+    "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",
+    "dream::judge::merge_queue_tests::names::a_pair_told_apart_is_never_merged_by_itself",
+    "dream::judge::merge_queue_tests::names::two_spellings_of_one_name_merge_and_their_links_join",
+    "dream::judge::merge_queue_tests::names::an_entity_just_merged_into_is_not_deleted_as_junk",
+    "dream::judge::merge_queue_tests::names::a_name_a_third_entity_answers_to_is_queued",
+    "dream::judge::merge_queue_tests::names::a_junk_delete_counts_links_and_facts_again",
+    "dream::judge::merge_queue_tests::names::a_name_told_apart_holds_the_spellings_that_share_no_words",
+    "dream::judge::merge_queue_tests::names::many_names_with_the_same_words_are_queued_over_several_passes",
+    "dream::judge::merge_queue_tests::names::the_orphan_sweep_leaves_an_entity_whose_pairs_wait",
+    "dream::judge::merge_queue_tests::names::the_junk_judge_leaves_an_entity_with_an_alias",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
@@ -186,6 +273,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
     "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",
     "dream::judge::merge_queue_tests::votes::recorded_votes_apply_once_the_tiebreak_is_automatic",
+    "dream::judge::merge_queue_tests::votes::a_same_words_pair_is_never_accepted_by_the_judge",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
     # Issue #2506: a change to one episode writes the rows PostgreSQL is not
@@ -198,6 +286,15 @@ BANK_IDENTITY_CHECKS = (
     "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
     "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
     "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
+    # Text PostgreSQL cannot store: what the routes answer and a dream counts.
+    "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
+    "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",
+    "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
+    "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
+    "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
+    "dream::run::preimage_tests::storable_claims::a_restating_claim_is_checked_like_any_other",
+    "dream::run::preimage_tests::storable_claims::a_lesson_that_cannot_be_stored_leaves_the_others",
+    "dream::run::preimage_tests::storable_claims::a_refused_promotion_is_answered_as_no_promotion",
 )
 
 
@@ -219,11 +316,10 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     dsn = pg.create(name)
     try:
         with tempfile.TemporaryDirectory(prefix="pl-pgs-shadow-") as scratch:
-            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, PL_SHADOW_REFRESH_REQUIRED="1",
-                         **shadow_fixture(Path(scratch)))
+            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, **shadow_fixture(Path(scratch)))
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             try:
-                run = subprocess.run([str(binary), *SHADOW_DB_FILTERS, "--test-threads=1"],
+                run = subprocess.run([str(binary), "--ignored", *SHADOW_DB_FILTERS, "--test-threads=1"],
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
@@ -266,17 +362,14 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
     return result
 
 
-def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
+def writer_guard(binary: Path, env: dict, output: Path) -> int:
     """A canceled writer cannot absorb the next hydration stamp writes."""
     sys.path.insert(0, str(REPO))
     os.environ["PL_HARNESS_SLICE"] = "pgs"
     import pgdisposable as pg
     if pg.SLICE != "pgs":
         raise ValueError("writer guard requires the pgs fixture slice")
-    # First, because a check below that times out ends this function, while a
-    # group of these that fails or times out does not. Only the chmod before
-    # their first group can still raise.
-    result = database_tests.run_all(binary, client, env, pg) if PLATFORM == "linux" else {}
+    result = {}
     for variant in ("control", "mutant"):
         name = pg.name(pg.PREFIX + str(time.time_ns()))
         dsn = pg.create(name)
@@ -285,8 +378,7 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             if variant == "mutant":
                 child["PSEUDOLIFE_DAEMON_MUTANT"] = "startup-skip-writer-guard"
-            run = subprocess.run([str(binary), "--exact",
-                "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction", "--nocapture"],
+            run = subprocess.run([str(binary), "--ignored", "--exact", WRITER_GUARD_TEST, "--nocapture"],
                 cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
             accepted = (run.returncode == 0 and "1 passed" in run.stdout if variant == "control" else
                         run.returncode != 0 and "seating inherited the abandoned transaction" in run.stderr
@@ -299,8 +391,7 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
     try:
         child = dict(env, PL_PGS_MUTATION_DSN=dsn, PL_PGS_CASE="zero-timestamp-seating")
         child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-        run = subprocess.run([str(binary), "--exact",
-            "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps", "--nocapture"],
+        run = subprocess.run([str(binary), "--ignored", "--exact", HYDRATION_TEST, "--nocapture"],
             cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
         accepted = run.returncode == 0 and "1 passed" in run.stdout
         result["hydration_rows"] = {"exit_code": run.returncode, "accepted": accepted}
@@ -376,26 +467,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.no_build:
             binary = args.rust_test_bin.resolve()
-            client = binary.with_name(database_tests.CLIENT_TEST_BIN)
         else:
-            built = []
-            # The client's executable serves part 2's Linux database tests only.
-            runs_client = PLATFORM == "linux" and args.part != 1 and not args.record_candidate
-            for package in (PACKAGE, CLIENT) if runs_client else (PACKAGE,):
-                build = subprocess.run(build_command(package), cwd=REPO / "rust", env=env,
-                                       stdout=subprocess.PIPE, text=True, encoding="utf-8")
-                if build.returncode:
-                    for line in build.stdout.splitlines():
-                        try:
-                            message = json.loads(line)
-                        except ValueError:
-                            continue
-                        rendered = message.get("message", {}).get("rendered")
-                        if rendered:
-                            print(rendered, end="", file=sys.stderr)
-                    return build.returncode
-                built.append(test_artifact(build.stdout, package))
-            binary, client = built[0], built[-1]
+            build = subprocess.run(build_command(), cwd=REPO / "rust", env=env,
+                                   stdout=subprocess.PIPE, text=True, encoding="utf-8")
+            if build.returncode:
+                for line in build.stdout.splitlines():
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    rendered = message.get("message", {}).get("rendered")
+                    if rendered:
+                        print(rendered, end="", file=sys.stderr)
+                return build.returncode
+            binary = test_artifact(build.stdout)
         if not binary.is_file():
             raise ValueError("daemon test executable does not exist")
 
@@ -426,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
         retry_flags = ["--check-goldens", "--mutants"]
         clock_retry = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)],
                                      cwd=REPO, env=env).returncode
-        guard = writer_guard(binary, client, env,
+        guard = writer_guard(binary, env,
                              args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
         return startup or clock_retry or guard
     except ValueError as error:
