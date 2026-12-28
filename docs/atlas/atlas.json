@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "The atlas follows the native Rust implementation. The 0.33.0 check covered changes since v0.32.0, including the shared library of client and daemon, one transaction for a save on a full bank, words of a note kept for search, the board address a token file can name, and backups that keep the last state archive.",
-  "version": "0.33.0",
+  "note": "The atlas follows the native Rust implementation. The 0.34.0 check covered changes since v0.33.0, including one login per app in the folder of its bank, `connect` and `move` changing address and login in one write, an undo that keeps later writes, the deep dream's rule for one name, Console settings that count without a restart, and the callers the extractor shims answer.",
+  "version": "0.34.0",
   "schema": 62,
-  "verified": "2026-12-26"
+  "verified": "2026-12-29"
  },
  "groups": {
   "clients": {
