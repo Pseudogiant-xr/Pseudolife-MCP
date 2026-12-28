@@ -7,6 +7,7 @@ mod autostart_tests;
 mod codex;
 mod command;
 pub(crate) mod handoff;
+pub(in crate::cli) mod logins;
 mod plugin;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "9444c3d44b37f5b2",
+  "fingerprint": "46b64f3644c555e0",
+  "reason": "Adds one test (15 cases) to the pytest step the job already runs: test_a_token_in_a_banks_folder_goes_nowhere_without_its_address, 15 seconds in all on a Linux dev box. No new job, setup or build. Accepted again after master changed the same job (a batch asks for its Mac early)."
+}

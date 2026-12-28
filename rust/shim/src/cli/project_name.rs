@@ -62,7 +62,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// The repository's common git directory: the nearest `.git` above `dir`,
 /// a folder or a linked worktree's `gitdir:` file, followed by `commondir`.
-fn common_dir(dir: &Path) -> Option<PathBuf> {
+pub(super) fn common_dir(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir
         .ancestors()
         .map(|d| d.join(".git"))
