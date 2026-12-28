@@ -54,24 +54,33 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | About 27 GB or more (the test install did not finish, see below) | 8 GiB, of which it uses about 5 GB |
+| Free disk to have | 24 GB, of which it uses about 21 GB | 9 GB, of which it uses about 5 GB |
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
 | Time to install | More than 7 minutes | About 3 minutes |
 
-Disk and time come from one test install of each mode, release 0.33.0 on
-Ubuntu 24.04 on 28 December 2026, and the time depends on your connection.
-Neither install was complete. The `claude-only` one set up the database,
-the daemon and the agents, but could not start the helper that reaches the
+The times and the 5 GB of `claude-only` come from one test install of each
+mode, release 0.33.0 on Ubuntu 24.04 on 28 December 2026, and the time
+depends on your connection. Neither install was complete. The `claude-only`
+one set up the database, the daemon and the agents, but could not start the
+helper that reaches the
 `claude` CLI on the test machine, and the installer said so (exit 5); its
 numbers cover everything else. The `sidecar` one ran out of space on a
-disk with 24 GB free after about seven minutes, in its last step, when
-Docker counted about 27 GB of images, build cache and volumes
+disk with 24 GB free after about seven minutes, in its last step
 ([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)),
-so both `sidecar` numbers are the least it needs. In either mode a first
-install checks only that 8 GiB are free on the disk of your home folder,
-and refuses a machine with less. The memory sizes are the ones that were tested and held, in
-November 2026; with `sidecar`, 4 GiB was too little, and sizes in between
-were not tested. On Linux, Docker's memory is the machine's; Docker Desktop
+so its time is the least it needs. Since then the build needs 5.3 GB less.
+The 21 GB are calculated from an install with a smaller model, because no
+test machine had room for the real one.
+
+Before it pulls or builds an image, the installer compares what the mode
+needs with the free space where Docker keeps its data. If a first install
+does not fit, it stops with both numbers. Where it cannot measure that
+space, as with Docker Desktop, it says what it needs and goes on. The
+`sidecar` figures are for Docker 29; a host that was upgraded from an older
+Docker stores images in another way and needs less
+([what the installer asks for, part by part](docs/guide/install-and-move.md#daemon-engine)).
+
+The memory sizes are the ones that were tested and held, in November 2026;
+with `sidecar`, 4 GiB was too little, and sizes in between were not tested. On Linux, Docker's memory is the machine's; Docker Desktop
 has a limit of its own
 ([Windows](docs/guide/configuration.md#windows--wsl2-memory-docker-tier)).
 What each part keeps on disk after the build:

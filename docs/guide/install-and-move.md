@@ -263,7 +263,9 @@ itself is in the two data volumes and grows with what the agents store.
 Building the sidecar needs far more free disk than its finished image,
 and the installer needs free disk before it starts: the measured figures
 for a whole install are in the README, under
-[What it costs](../../README.md#what-it-costs).
+[What it costs](../../README.md#what-it-costs). What the installer asks
+for, part by part, is in the disk table under
+[Daemon engine](#daemon-engine).
 
 ## Daemon engine
 

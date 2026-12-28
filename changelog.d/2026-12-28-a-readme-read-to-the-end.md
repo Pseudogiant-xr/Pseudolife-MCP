@@ -18,8 +18,9 @@
 - Statements that no longer matched the program were corrected as they
   moved, among them: the search models take about 2.5 GB (not 2.4), a
   second daemon on the same bank is not refused at start but gets
-  "not ready" and retries, the installer needs 8 GiB of free disk, and an
-  Apple silicon Mac is not supported as the bank's host.
+  "not ready" and retries, the default install needs 24 GB of free disk
+  and uses about 21 GB (the light mode: 9 GB and about 5 GB), and an Apple
+  silicon Mac is not supported as the bank's host.
 - The five translated introductions (Chinese, Japanese, Korean, Brazilian
   Portuguese, Spanish) follow the new README: the example, what it costs,
   the install, the check and where the removal steps are. They no longer
