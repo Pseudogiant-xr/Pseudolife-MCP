@@ -54,14 +54,20 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | About 27 GB, which the build fills at its peak | 8 GiB, of which it uses about 5 GB |
+| Free disk to have | About 27 GB or more (the test install did not finish, see below) | 8 GiB, of which it uses about 5 GB |
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
-| Time to install | At least 7 minutes | About 3 minutes |
+| Time to install | More than 7 minutes | About 3 minutes |
 
-Disk and time were measured on 28 December 2026 with release 0.33.0 on
-Ubuntu 24.04, and the time depends on your connection. The installer
-refuses a machine with less than 8 GiB free on the disk of your home
-folder. The memory sizes are the ones that were tested and held, in
+Disk and time come from test installs of release 0.33.0 on Ubuntu 24.04 on
+28 December 2026, and the time depends on your connection. The
+`claude-only` install ran to the end. The `sidecar` install did not: on a
+disk with 24 GB free it ran out of space after about seven minutes, in its
+last step, when Docker counted about 27 GB of images, build cache and
+volumes
+([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)).
+So both `sidecar` numbers are the least it needs. In either mode a first
+install checks only that 8 GiB are free on the disk of your home folder,
+and refuses a machine with less. The memory sizes are the ones that were tested and held, in
 November 2026; with `sidecar`, 4 GiB was too little, and sizes in between
 were not tested. On Linux, Docker's memory is the machine's; Docker Desktop
 has a limit of its own
@@ -76,11 +82,17 @@ has a `-fallback` form that keeps the local model as a backup
 
 In every mode:
 
-- **Your memory stays on your machine**, in PostgreSQL in Docker. Search
-  runs on models that the daemon downloads once from Hugging Face (about
-  2.5 GB, counted above).
-- **Nothing listens on your network.** The daemon binds `127.0.0.1:8765`,
-  and its memory tools ask for a token that the installer creates.
+- **Your memory is stored on your machine**, in PostgreSQL in Docker.
+  Whether stored notes are also sent to a model provider for dreaming is
+  the choice in the table above. Search runs on models that the daemon
+  downloads once from Hugging Face (about 2.5 GB, counted above).
+- **The daemon and the database answer on this machine only**
+  (`127.0.0.1`) unless you
+  [open the bank to other machines](docs/guide/remote-bank.md), and the
+  memory tools ask for a token that the installer creates. On Linux with
+  Docker Engine, `claude-only` and `openai-only` add a helper that listens
+  on Docker's bridge address, where the daemon's container reaches your
+  CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
 - **The daemon asks GitHub whether a newer release exists.** The request
   carries no credentials and no memory content, and
   [one setting](docs/guide/configuration.md#being-told-and-the-unattended-client-half-updates)
@@ -171,12 +183,14 @@ agent that installs it for you:
    ```
 
    It prints a report that should contain `"ok": true`.
-2. **The agents.** `claude mcp list` should show `pseudolife-memory` as
-   connected. `codex mcp list` should list `pseudolife-memory` as `enabled`;
-   Codex does not test the connection there.
+2. **Each agent that you connected.** For Claude Code, `claude mcp list`
+   should show `pseudolife-memory` as connected. For Codex,
+   `codex mcp list` should list `pseudolife-memory` as `enabled`; Codex
+   does not test the connection there.
 3. **The memory itself.** Start a new session in one agent and tell it
-   *"remember that our staging server is haze-02"*. Start a session in
-   another agent and ask *"which server is staging?"*.
+   *"remember that our staging server is haze-02"*. Then start another
+   session, in a second agent if you connected two, and ask *"which server
+   is staging?"*.
 4. **The console.** `pseudolife-mcp console` opens the Cortex Console in
    your browser, signed in. The note from step 3 is in its Stream view.
 
@@ -189,7 +203,9 @@ What an install leaves on a machine:
 
 - **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
   `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and
-  the files you put in `~/.pseudolife-mcp/documents`.
+  the files you put in `~/.pseudolife-mcp/documents`. The file `ops/.env`
+  in the checkout holds the bank's password: keep it while you keep the
+  volumes.
 - **In Docker:** the containers, their images, and a volume with the search
   models.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
@@ -314,9 +330,12 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 One command updates the daemon, the client and the agents' plugin files.
 It backs the bank up before it replaces anything, and it needs 8 GiB of
-free disk. Codex runs changed hooks only once they are approved again: the
-update does that if you let the installer trust them, and otherwise prints
-the step. Every step, scheduled updates and updating from a checkout:
+free disk. After an update, Codex (0.164.0 or later) runs Pseudolife's
+hooks only once they are approved again. If you let the installer trust
+them, the update renews the approval of each hook that you had approved
+and that the release did not change; a new or changed hook waits for you
+in Codex's `/hooks`, and the update prints that step. Every step,
+scheduled updates and updating from a checkout:
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
 ## Wire into your coding agent

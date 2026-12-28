@@ -2804,7 +2804,9 @@ Use `done` only when no follow-up is expected; urgent mail from the
 maintainer, the maintainer's conductor for the project or your named clearer
 still rings it. Waiting on a merge click or a review that may still bring fixes? Park
 `needs_approval` with `park_clear_by` set to the reviewer's agent id or
-`maintainer`, or `waiting_peer`. A park records intent; automatic wake requires
+`maintainer`, or `waiting_peer`. Signed maintainer mail and mail from the
+project's conductor ring a `done` park without `urgent` too
+([Reopening a done park](#reopening-a-done-park)). A park records intent; automatic wake requires
 a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
 while the session stays open (under T3 Code, only until T3 releases the idle
@@ -2925,7 +2927,8 @@ longer takes it, and no notice was sent). See
 [Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
 Chatter never rings, and regular mail never wakes (maintainer decision
-2026-10-02): a parked recipient rings for mail that clears its need, and
+2026-10-02): a parked recipient rings for mail that clears its need (any
+mail, when it parked with `park_clear_by: anyone`), and
 a non-Codex recipient retains its established urgent ring contract. Unparked
 Codex urgency spends the sender's urgent allowance (the authority budget when
 the sender is the maintainer or the project's conductor) and passes the same
@@ -3539,8 +3542,9 @@ A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
 still cannot grant approval. That is why wake is policy-gated: a peer's message
 rings a parked session when it plausibly clears the need the session declared
-(the sender is the one it named, the message is tagged `clears=<need>`, or the
-sender set `urgent`), and never for chatter. What else rings a session, parked
+(the sender is the one it named, it named `anyone`, the message is tagged
+`clears=<need>`, or the sender set `urgent`), and never for chatter that
+clears nothing. What else rings a session, parked
 or not, is listed under
 [What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
 Every wake spends tokens, and two sessions can keep waking each other, so wakes are
@@ -3559,8 +3563,8 @@ also capped (below, and by the daemon's `wake` caps under
   marker is past the `.seen` marker, the digest's watermark is past it too
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
-  hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  hook fires only on a `rung` marker, so chatter to a session parked for a
+  named clearer, mail the daemon withheld, plain mail to a session that has not parked (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring
@@ -6085,9 +6089,11 @@ On a Docker host, an attended `pseudolife-mcp update`:
 6. waits for `/health` at the new version;
 7. installs the release as a new client runtime beside the running one, and
    restarts a registered extractor shim onto it;
-8. refreshes the plugin cache and handles the Codex hook step: it approves
-   your hooks again for the release if you said yes to Codex hook trust,
-   and otherwise prints the step.
+8. refreshes the plugin cache and handles the Codex hook step: if you said
+   yes to Codex hook trust, it approves again each hook that you had
+   approved and that the release did not change. For a new or changed
+   hook, and without your yes, it prints the step: approve them in Codex's
+   `/hooks` ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
 
 Update, backup and restore each need at least 8 GiB free on the filesystems
 their preflight checks; a refusal for low space leaves the bank unchanged.

@@ -1007,16 +1007,30 @@ the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
 checkout), and the files in `~/.pseudolife-mcp/documents`.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
+**What opens the bank again:** `ops/.env` is the only place that holds the
+bank's password, so keep it for as long as you keep the volumes (step 8).
 Everything else is disk space or a setting.
 
-On Windows, `~` is `%USERPROFILE%`.
+On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
+(`CODEX_HOME`), read `~/.codex` as that folder.
+
+On a machine that only connects to a bank elsewhere (a client-only
+install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
+of Pseudolife.
 
 ### 1. Take a last backup and write down the volume names
 
 ```bash
-pseudolife-mcp backup
+pseudolife-mcp backup --keep-days 36500
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
 ```
+
+With `--keep-days 36500` the backup deletes no earlier one. Without it, a
+backup removes the backups that are older than seven days, apart from the
+newest three. Go on only when it has printed the paths of both files, the
+dump and the state archive. The backup needs 8 GiB of free disk, both where
+the backups go and in Docker's storage, and writes nothing when it refuses.
+Without a backup, do not do step 9.
 
 The second command prints one line for each volume or folder: its type, its
 name and its path in the container. The path says what it is:
@@ -1040,6 +1054,7 @@ pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or cl
 pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
 pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
+tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
 ```
 
 On macOS there is no autostart to remove: stop the extractor shim if you
@@ -1062,7 +1077,8 @@ and `PSEUDOLIFE_MCP_DAEMON_URL` from its `env` block. If the file still has
 `hooks` entries whose command contains `pseudolife-mcp briefing`,
 `pseudolife-mcp prompt-hook`, `pseudolife-mcp episode-start` or
 `pseudolife-mcp episode-end` (an install without the plugin wrote them),
-delete those entries too.
+delete those entries too. Claude Code leaves the plugin's files behind:
+delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
 
 **Codex**
 
@@ -1072,11 +1088,17 @@ codex mcp remove pseudolife-memory
 
 Then, in `~/.codex`:
 
-1. In `hooks.json`, delete every entry whose command contains
-   `pseudolife/hooks/run.sh`. Leave other tools' entries.
-2. In `config.toml`, delete the `[hooks.state."..."]` tables that belong to
-   those hooks, and check that no `[mcp_servers.pseudolife-memory...]` table
-   is left.
+1. In `hooks.json`, delete every entry whose `command` or
+   `commandWindows` names a file in the folder `pseudolife/hooks` (on
+   Windows the file writes it as `pseudolife\\hooks`). Older installs
+   have a folder with a long name of digits and letters after it. Leave
+   other tools' entries, and check that no entry names that folder before
+   you delete it in step 3 of this list.
+2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
+   entries. Each is named after `hooks.json`, the event and the entry's
+   position, for example
+   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]`. Check
+   that no `[mcp_servers.pseudolife-memory...]` table is left.
 3. Delete the folder `~/.codex/pseudolife` and the file
    `~/.codex/.pseudolife-setup.lock`.
 4. If you added the Pseudolife plugin to Codex yourself
@@ -1104,7 +1126,8 @@ and start it again.
 configuration.
 
 **Standing instructions.** Where the installer added its block of memory
-instructions, delete that block from `~/.codex/AGENTS.md`,
+instructions, delete that block from `~/.codex/AGENTS.md` (or
+`~/.codex/AGENTS.override.md`, which the installer uses when it has text),
 `~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
 the comment `<!-- The full standing memory-loop instructions.`, is a copy of
 `examples/CLAUDE.memory.md`, and ends with the line `the repo installer
@@ -1129,6 +1152,12 @@ List them first:
 
 ```bash
 docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
+```
+
+In PowerShell:
+
+```powershell
+docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
 ```
 
 Then `docker image rm <name>` for each line. The list includes the copies
@@ -1160,15 +1189,27 @@ bank.
 
 ### 8. Remove the working files and the logins
 
-In `~/.pseudolife-mcp`, delete everything except `backups`, `documents` and
-`moves`. That removes the login tokens, the downloads and the update files.
+In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
+`moves` and `update-engine`. That removes the login tokens, the downloads
+and the update files.
 
-In the checkout, delete `ops/.env` (it holds the bank's password and token)
-and `ops/docker-compose.override.yml` if its first line starts with
-`# pseudolife-mcp install: managed override`. The installer and the client
-left a backup beside each configuration file that they changed
+In the checkout, delete `ops/docker-compose.override.yml` if its first line
+starts with `# pseudolife-mcp install: managed override`. The installer and
+the client left a backup beside each configuration file that they changed
 (`*.bak-pseudolife-*`, `*.bak-<date>`, `.client-native-backup-*`); delete
 those when you no longer want them.
+
+**Keep `ops/.env` and the folder `~/.pseudolife-mcp/update-engine` for as
+long as you keep the volumes.** `ops/.env` holds the bank's password and
+token, and nothing else records the password. The folder records which
+daemon ran the bank. If you delete the checkout, move `ops/.env` to a
+private place first.
+
+**To come back later:** put `ops/.env` back into `ops` in a checkout of the
+same or a newer release and run the installer there. It finds the volumes
+and keeps your memory. Without `ops/.env` the installer stops before it
+changes anything, with `Existing volume ... was not recorded by this
+install`.
 
 ### 9. Only when you are sure: delete the memory
 
@@ -1176,6 +1217,9 @@ those when you no longer want them.
 docker volume rm <bank volume from step 1> <state volume from step 1>
 docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
 ```
+
+Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
+without the volumes they open nothing.
 
 Delete only volumes that step 1 named. Leave every volume in place if:
 

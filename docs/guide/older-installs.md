@@ -84,6 +84,12 @@ every install from before the agent board, which arrived with 0.16.0.
   `ops\backup.ps1`) before you try anything.
 - **A lite install:** move its bank, as above.
 
+On a current install whose agents have no token yet (the installer's last
+lines and `pseudolife-mcp doctor` say that the agent board is off), rerun
+the installer: it creates the token and adds it to the Claude Code
+registration
+([the agent board and the token](install-and-move.md#what-the-installer-sets-up)).
+
 ## Two upgrades that are not automatic
 
 Neither can be done safely in place, and a new install needs neither. Each

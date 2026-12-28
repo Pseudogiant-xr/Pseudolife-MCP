@@ -8,19 +8,20 @@ Pseudolife's quality measurements on this page were made on the frozen Python en
 
 **The bench instrument changed on 2026-08-17.** Every accuracy on this page
 was graded by a local **Qwen3.6-27B** answerer/judge; the bench stack has
-since migrated to **Qwen3.8-27B**. Two measurements on this page were made
-on the new stack, and both say so: the right-hand column of
+since migrated to **Qwen3.8-27B**. Three measurements on this page were
+made on the new stack, and each says so: the right-hand column of
 [the knowledge-update slice](#the-knowledge-update-slice-78-of-the-500),
-where both stacks are published side by side, and
-[the budget-matched hybrid arm](#the-budget-matched-hybrid-arm-2026-09-04).
+where both stacks are published side by side,
+[the budget-matched hybrid arm](#the-budget-matched-hybrid-arm-2026-09-04),
+and the BEAM abstention figures under the per-type table, where the 0.950
+against 0.775 is identical under the local Qwen3.8 judge and an independent
+Opus-class judge.
 The instrument is a term in every number below: compare within a stack, and
 treat a claim that has not been reproduced across judge families as
 provisional. One number on this page has graduated out of that caveat:
 the budget-matched hybrid arm of 2026-09-04, re-judged 2026-09-05 by a
 second, independent judge family and still a win
 ([below](#the-budget-matched-hybrid-arm-2026-09-04)).
-The BEAM abstention figures quoted under the per-type table were also
-graded by two judge families, with the same result.
 
 Nearly every number on this page was measured on the **pre-v25 stack**: the
 384-d MiniLM backbone, with the BM25 hybrid pool off. Both defaults have
@@ -114,7 +115,7 @@ completely different corpus — see
 [BEAM](../../evals/README.md#beam-long-term-memory-benchmark-beam_adapterpy).
 Its abstention questions are where the spine looks best:
 the fact-spine arm scores 0.950 against naive RAG's 0.775, identical under
-the local judge and under an independent Opus-class judge. Read that as
+the local Qwen3.8 judge and under an independent Opus-class judge. Read that as
 calibration, not recall. The budget-matched five-arm run of 2026-09-02
 (rag 0.725 there; one replicate, local judge) bounds it:
 a no-memory arm scores 1.000 on the same questions, because refusing is the

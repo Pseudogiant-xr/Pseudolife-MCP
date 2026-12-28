@@ -191,7 +191,7 @@ differently, and what the entry carries because of it:
   A `pseudolife-memory` entry the registrar did not write is left untouched
   and reported on every run, and `pseudolife-desktop` is written beside it,
   so Desktop loads both. Every rewrite backs the config up first
-  (`claude_desktop_config.json.bak-<timestamp>`). Afterwards Chat and Cowork
+  (`claude_desktop_config.json.bak-pseudolife-<timestamp>`). Afterwards Chat and Cowork
   list the tools as `mcp__pseudolife-desktop__*`.
 - **Sanitized launch environment.** Desktop starts MCP servers with PATH
   plus a few system variables — none of your shell's exports. So `command`

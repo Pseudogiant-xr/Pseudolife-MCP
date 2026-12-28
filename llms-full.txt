@@ -1013,16 +1013,30 @@ the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
 checkout), and the files in `~/.pseudolife-mcp/documents`.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
+**What opens the bank again:** `ops/.env` is the only place that holds the
+bank's password, so keep it for as long as you keep the volumes (step 8).
 Everything else is disk space or a setting.
 
-On Windows, `~` is `%USERPROFILE%`.
+On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
+(`CODEX_HOME`), read `~/.codex` as that folder.
+
+On a machine that only connects to a bank elsewhere (a client-only
+install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
+of Pseudolife.
 
 ### 1. Take a last backup and write down the volume names
 
 ```bash
-pseudolife-mcp backup
+pseudolife-mcp backup --keep-days 36500
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
 ```
+
+With `--keep-days 36500` the backup deletes no earlier one. Without it, a
+backup removes the backups that are older than seven days, apart from the
+newest three. Go on only when it has printed the paths of both files, the
+dump and the state archive. The backup needs 8 GiB of free disk, both where
+the backups go and in Docker's storage, and writes nothing when it refuses.
+Without a backup, do not do step 9.
 
 The second command prints one line for each volume or folder: its type, its
 name and its path in the container. The path says what it is:
@@ -1046,6 +1060,7 @@ pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or cl
 pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
 pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
+tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
 ```
 
 On macOS there is no autostart to remove: stop the extractor shim if you
@@ -1068,7 +1083,8 @@ and `PSEUDOLIFE_MCP_DAEMON_URL` from its `env` block. If the file still has
 `hooks` entries whose command contains `pseudolife-mcp briefing`,
 `pseudolife-mcp prompt-hook`, `pseudolife-mcp episode-start` or
 `pseudolife-mcp episode-end` (an install without the plugin wrote them),
-delete those entries too.
+delete those entries too. Claude Code leaves the plugin's files behind:
+delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
 
 **Codex**
 
@@ -1078,11 +1094,17 @@ codex mcp remove pseudolife-memory
 
 Then, in `~/.codex`:
 
-1. In `hooks.json`, delete every entry whose command contains
-   `pseudolife/hooks/run.sh`. Leave other tools' entries.
-2. In `config.toml`, delete the `[hooks.state."..."]` tables that belong to
-   those hooks, and check that no `[mcp_servers.pseudolife-memory...]` table
-   is left.
+1. In `hooks.json`, delete every entry whose `command` or
+   `commandWindows` names a file in the folder `pseudolife/hooks` (on
+   Windows the file writes it as `pseudolife\\hooks`). Older installs
+   have a folder with a long name of digits and letters after it. Leave
+   other tools' entries, and check that no entry names that folder before
+   you delete it in step 3 of this list.
+2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
+   entries. Each is named after `hooks.json`, the event and the entry's
+   position, for example
+   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]`. Check
+   that no `[mcp_servers.pseudolife-memory...]` table is left.
 3. Delete the folder `~/.codex/pseudolife` and the file
    `~/.codex/.pseudolife-setup.lock`.
 4. If you added the Pseudolife plugin to Codex yourself
@@ -1110,7 +1132,8 @@ and start it again.
 configuration.
 
 **Standing instructions.** Where the installer added its block of memory
-instructions, delete that block from `~/.codex/AGENTS.md`,
+instructions, delete that block from `~/.codex/AGENTS.md` (or
+`~/.codex/AGENTS.override.md`, which the installer uses when it has text),
 `~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
 the comment `<!-- The full standing memory-loop instructions.`, is a copy of
 `examples/CLAUDE.memory.md`, and ends with the line `the repo installer
@@ -1135,6 +1158,12 @@ List them first:
 
 ```bash
 docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
+```
+
+In PowerShell:
+
+```powershell
+docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
 ```
 
 Then `docker image rm <name>` for each line. The list includes the copies
@@ -1166,15 +1195,27 @@ bank.
 
 ### 8. Remove the working files and the logins
 
-In `~/.pseudolife-mcp`, delete everything except `backups`, `documents` and
-`moves`. That removes the login tokens, the downloads and the update files.
+In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
+`moves` and `update-engine`. That removes the login tokens, the downloads
+and the update files.
 
-In the checkout, delete `ops/.env` (it holds the bank's password and token)
-and `ops/docker-compose.override.yml` if its first line starts with
-`# pseudolife-mcp install: managed override`. The installer and the client
-left a backup beside each configuration file that they changed
+In the checkout, delete `ops/docker-compose.override.yml` if its first line
+starts with `# pseudolife-mcp install: managed override`. The installer and
+the client left a backup beside each configuration file that they changed
 (`*.bak-pseudolife-*`, `*.bak-<date>`, `.client-native-backup-*`); delete
 those when you no longer want them.
+
+**Keep `ops/.env` and the folder `~/.pseudolife-mcp/update-engine` for as
+long as you keep the volumes.** `ops/.env` holds the bank's password and
+token, and nothing else records the password. The folder records which
+daemon ran the bank. If you delete the checkout, move `ops/.env` to a
+private place first.
+
+**To come back later:** put `ops/.env` back into `ops` in a checkout of the
+same or a newer release and run the installer there. It finds the volumes
+and keeps your memory. Without `ops/.env` the installer stops before it
+changes anything, with `Existing volume ... was not recorded by this
+install`.
 
 ### 9. Only when you are sure: delete the memory
 
@@ -1182,6 +1223,9 @@ those when you no longer want them.
 docker volume rm <bank volume from step 1> <state volume from step 1>
 docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
 ```
+
+Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
+without the volumes they open nothing.
 
 Delete only volumes that step 1 named. Leave every volume in place if:
 
@@ -1262,14 +1306,20 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | About 27 GB, which the build fills at its peak | 8 GiB, of which it uses about 5 GB |
+| Free disk to have | About 27 GB or more (the test install did not finish, see below) | 8 GiB, of which it uses about 5 GB |
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
-| Time to install | At least 7 minutes | About 3 minutes |
+| Time to install | More than 7 minutes | About 3 minutes |
 
-Disk and time were measured on 28 December 2026 with release 0.33.0 on
-Ubuntu 24.04, and the time depends on your connection. The installer
-refuses a machine with less than 8 GiB free on the disk of your home
-folder. The memory sizes are the ones that were tested and held, in
+Disk and time come from test installs of release 0.33.0 on Ubuntu 24.04 on
+28 December 2026, and the time depends on your connection. The
+`claude-only` install ran to the end. The `sidecar` install did not: on a
+disk with 24 GB free it ran out of space after about seven minutes, in its
+last step, when Docker counted about 27 GB of images, build cache and
+volumes
+([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)).
+So both `sidecar` numbers are the least it needs. In either mode a first
+install checks only that 8 GiB are free on the disk of your home folder,
+and refuses a machine with less. The memory sizes are the ones that were tested and held, in
 November 2026; with `sidecar`, 4 GiB was too little, and sizes in between
 were not tested. On Linux, Docker's memory is the machine's; Docker Desktop
 has a limit of its own
@@ -1284,11 +1334,17 @@ has a `-fallback` form that keeps the local model as a backup
 
 In every mode:
 
-- **Your memory stays on your machine**, in PostgreSQL in Docker. Search
-  runs on models that the daemon downloads once from Hugging Face (about
-  2.5 GB, counted above).
-- **Nothing listens on your network.** The daemon binds `127.0.0.1:8765`,
-  and its memory tools ask for a token that the installer creates.
+- **Your memory is stored on your machine**, in PostgreSQL in Docker.
+  Whether stored notes are also sent to a model provider for dreaming is
+  the choice in the table above. Search runs on models that the daemon
+  downloads once from Hugging Face (about 2.5 GB, counted above).
+- **The daemon and the database answer on this machine only**
+  (`127.0.0.1`) unless you
+  [open the bank to other machines](docs/guide/remote-bank.md), and the
+  memory tools ask for a token that the installer creates. On Linux with
+  Docker Engine, `claude-only` and `openai-only` add a helper that listens
+  on Docker's bridge address, where the daemon's container reaches your
+  CLI ([the Claude shim](docs/guide/dreaming.md#claude-primary-with-local-fallback)).
 - **The daemon asks GitHub whether a newer release exists.** The request
   carries no credentials and no memory content, and
   [one setting](docs/guide/configuration.md#being-told-and-the-unattended-client-half-updates)
@@ -1379,12 +1435,14 @@ agent that installs it for you:
    ```
 
    It prints a report that should contain `"ok": true`.
-2. **The agents.** `claude mcp list` should show `pseudolife-memory` as
-   connected. `codex mcp list` should list `pseudolife-memory` as `enabled`;
-   Codex does not test the connection there.
+2. **Each agent that you connected.** For Claude Code, `claude mcp list`
+   should show `pseudolife-memory` as connected. For Codex,
+   `codex mcp list` should list `pseudolife-memory` as `enabled`; Codex
+   does not test the connection there.
 3. **The memory itself.** Start a new session in one agent and tell it
-   *"remember that our staging server is haze-02"*. Start a session in
-   another agent and ask *"which server is staging?"*.
+   *"remember that our staging server is haze-02"*. Then start another
+   session, in a second agent if you connected two, and ask *"which server
+   is staging?"*.
 4. **The console.** `pseudolife-mcp console` opens the Cortex Console in
    your browser, signed in. The note from step 3 is in its Stream view.
 
@@ -1397,7 +1455,9 @@ What an install leaves on a machine:
 
 - **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
   `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and
-  the files you put in `~/.pseudolife-mcp/documents`.
+  the files you put in `~/.pseudolife-mcp/documents`. The file `ops/.env`
+  in the checkout holds the bank's password: keep it while you keep the
+  volumes.
 - **In Docker:** the containers, their images, and a volume with the search
   models.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
@@ -1522,9 +1582,12 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 One command updates the daemon, the client and the agents' plugin files.
 It backs the bank up before it replaces anything, and it needs 8 GiB of
-free disk. Codex runs changed hooks only once they are approved again: the
-update does that if you let the installer trust them, and otherwise prints
-the step. Every step, scheduled updates and updating from a checkout:
+free disk. After an update, Codex (0.164.0 or later) runs Pseudolife's
+hooks only once they are approved again. If you let the installer trust
+them, the update renews the approval of each hook that you had approved
+and that the release did not change; a new or changed hook waits for you
+in Codex's `/hooks`, and the update prints that step. Every step,
+scheduled updates and updating from a checkout:
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
 ## Wire into your coding agent
@@ -9037,7 +9100,9 @@ Use `done` only when no follow-up is expected; urgent mail from the
 maintainer, the maintainer's conductor for the project or your named clearer
 still rings it. Waiting on a merge click or a review that may still bring fixes? Park
 `needs_approval` with `park_clear_by` set to the reviewer's agent id or
-`maintainer`, or `waiting_peer`. A park records intent; automatic wake requires
+`maintainer`, or `waiting_peer`. Signed maintainer mail and mail from the
+project's conductor ring a `done` park without `urgent` too
+([Reopening a done park](#reopening-a-done-park)). A park records intent; automatic wake requires
 a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
 while the session stays open (under T3 Code, only until T3 releases the idle
@@ -9158,7 +9223,8 @@ longer takes it, and no notice was sent). See
 [Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
 Chatter never rings, and regular mail never wakes (maintainer decision
-2026-10-02): a parked recipient rings for mail that clears its need, and
+2026-10-02): a parked recipient rings for mail that clears its need (any
+mail, when it parked with `park_clear_by: anyone`), and
 a non-Codex recipient retains its established urgent ring contract. Unparked
 Codex urgency spends the sender's urgent allowance (the authority budget when
 the sender is the maintainer or the project's conductor) and passes the same
@@ -9772,8 +9838,9 @@ A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
 still cannot grant approval. That is why wake is policy-gated: a peer's message
 rings a parked session when it plausibly clears the need the session declared
-(the sender is the one it named, the message is tagged `clears=<need>`, or the
-sender set `urgent`), and never for chatter. What else rings a session, parked
+(the sender is the one it named, it named `anyone`, the message is tagged
+`clears=<need>`, or the sender set `urgent`), and never for chatter that
+clears nothing. What else rings a session, parked
 or not, is listed under
 [What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
 Every wake spends tokens, and two sessions can keep waking each other, so wakes are
@@ -9792,8 +9859,8 @@ also capped (below, and by the daemon's `wake` caps under
   marker is past the `.seen` marker, the digest's watermark is past it too
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
-  hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  hook fires only on a `rung` marker, so chatter to a session parked for a
+  named clearer, mail the daemon withheld, plain mail to a session that has not parked (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring
@@ -12318,9 +12385,11 @@ On a Docker host, an attended `pseudolife-mcp update`:
 6. waits for `/health` at the new version;
 7. installs the release as a new client runtime beside the running one, and
    restarts a registered extractor shim onto it;
-8. refreshes the plugin cache and handles the Codex hook step: it approves
-   your hooks again for the release if you said yes to Codex hook trust,
-   and otherwise prints the step.
+8. refreshes the plugin cache and handles the Codex hook step: if you said
+   yes to Codex hook trust, it approves again each hook that you had
+   approved and that the release did not change. For a new or changed
+   hook, and without your yes, it prints the step: approve them in Codex's
+   `/hooks` ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
 
 Update, backup and restore each need at least 8 GiB free on the filesystems
 their preflight checks; a refusal for low space leaves the bank unchanged.
@@ -13701,7 +13770,7 @@ differently, and what the entry carries because of it:
   A `pseudolife-memory` entry the registrar did not write is left untouched
   and reported on every run, and `pseudolife-desktop` is written beside it,
   so Desktop loads both. Every rewrite backs the config up first
-  (`claude_desktop_config.json.bak-<timestamp>`). Afterwards Chat and Cowork
+  (`claude_desktop_config.json.bak-pseudolife-<timestamp>`). Afterwards Chat and Cowork
   list the tools as `mcp__pseudolife-desktop__*`.
 - **Sanitized launch environment.** Desktop starts MCP servers with PATH
   plus a few system variables — none of your shell's exports. So `command`
@@ -15064,6 +15133,12 @@ every install from before the agent board, which arrived with 0.16.0.
   `ops\backup.ps1`) before you try anything.
 - **A lite install:** move its bank, as above.
 
+On a current install whose agents have no token yet (the installer's last
+lines and `pseudolife-mcp doctor` say that the agent board is off), rerun
+the installer: it creates the token and adds it to the Claude Code
+registration
+([the agent board and the token](install-and-move.md#what-the-installer-sets-up)).
+
 ## Two upgrades that are not automatic
 
 Neither can be done safely in place, and a new install needs neither. Each
@@ -15168,19 +15243,20 @@ Pseudolife's quality measurements on this page were made on the frozen Python en
 
 **The bench instrument changed on 2026-08-17.** Every accuracy on this page
 was graded by a local **Qwen3.6-27B** answerer/judge; the bench stack has
-since migrated to **Qwen3.8-27B**. Two measurements on this page were made
-on the new stack, and both say so: the right-hand column of
+since migrated to **Qwen3.8-27B**. Three measurements on this page were
+made on the new stack, and each says so: the right-hand column of
 [the knowledge-update slice](#the-knowledge-update-slice-78-of-the-500),
-where both stacks are published side by side, and
-[the budget-matched hybrid arm](#the-budget-matched-hybrid-arm-2026-09-04).
+where both stacks are published side by side,
+[the budget-matched hybrid arm](#the-budget-matched-hybrid-arm-2026-09-04),
+and the BEAM abstention figures under the per-type table, where the 0.950
+against 0.775 is identical under the local Qwen3.8 judge and an independent
+Opus-class judge.
 The instrument is a term in every number below: compare within a stack, and
 treat a claim that has not been reproduced across judge families as
 provisional. One number on this page has graduated out of that caveat:
 the budget-matched hybrid arm of 2026-09-04, re-judged 2026-09-05 by a
 second, independent judge family and still a win
 ([below](#the-budget-matched-hybrid-arm-2026-09-04)).
-The BEAM abstention figures quoted under the per-type table were also
-graded by two judge families, with the same result.
 
 Nearly every number on this page was measured on the **pre-v25 stack**: the
 384-d MiniLM backbone, with the BM25 hybrid pool off. Both defaults have
@@ -15274,7 +15350,7 @@ completely different corpus — see
 [BEAM](../../evals/README.md#beam-long-term-memory-benchmark-beam_adapterpy).
 Its abstention questions are where the spine looks best:
 the fact-spine arm scores 0.950 against naive RAG's 0.775, identical under
-the local judge and under an independent Opus-class judge. Read that as
+the local Qwen3.8 judge and under an independent Opus-class judge. Read that as
 calibration, not recall. The budget-matched five-arm run of 2026-09-02
 (rag 0.725 there; one replicate, local judge) bounds it:
 a no-memory arm scores 1.000 on the same questions, because refusing is the
