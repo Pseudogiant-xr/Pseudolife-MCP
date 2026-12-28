@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.34.0] - 2026-12-29 — Every app keeps its own login, changing banks takes one command, and a first install says what it needs
+## [0.34.0] - 2026-12-29 — App logins stay with their banks, changing banks takes one command, and a first install says what it needs
 
 ### Upgrading Codex hooks
 
@@ -19,11 +19,22 @@ installed, hooks without a current approval stop running. Review them in
 If the refresh was deferred or failed, follow the updater's recovery
 instructions before checking the installed bundle.
 
-### Scripts that run `connect` with `--yes`
+### Connecting to another bank or address
 
-A script that connects apps to a new address of the same bank needs
-`--leaving <old address>` beside `--yes`. Without it `connect` changes nothing
-and prints the command that finishes the job.
+A script that runs `connect <new address> --yes` for a bank that has moved
+needs `--leaving <old address>`, so that the logins of the old address may be
+used at the new one. `--only-leaving` beside it leaves apps at other addresses
+alone. Without `--leaving`, an app that would need such a login stays where it
+is, and the run says how to go on. A login that is saved for a bank is used
+again only while that bank still accepts it.
+
+### Updating a computer whose bank is elsewhere
+
+Give the bank's address: `pseudolife-mcp update --daemon-url <address>`. Docker
+does not have to run on such a computer when that address is not `127.0.0.1`
+or `localhost`. For a bank behind a tunnel at one of these two, set
+`PSEUDOLIFE_DOCKER` to `none` for that run and give the tunnel's address with
+its port.
 
 ### Fixed (2026-12-29 — `/memory-status` names the backup script for your system)
 
