@@ -667,8 +667,11 @@ fn unfinished(mut out: Map<String, Value>, id: i64, what: &str) -> Value {
              much later, run_not_on_record) if this undo did finish. Always pass run_id. On \
              stale_run_id a newer dream has finished meanwhile: this run can only be undone \
              after that one. On newer_unjournaled_runs a newer dream failed, and this undo \
-             cannot be finished while that failed run is on record: set what is partial in \
-             details back by hand with memory_fact_set (memory_history has the old values)."
+             cannot be finished while that failed run is on record: ask the user what the slots \
+             marked partial:error or partial:not_reached in details should hold, and change only \
+             those (none marked: nothing is left to do). Do not take a value from history for \
+             them, because its note may have been forgotten; one marked \
+             partial:source_forgotten was left out for that reason and stays out."
         )),
     );
     Value::Object(out)

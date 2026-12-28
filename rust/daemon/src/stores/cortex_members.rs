@@ -269,6 +269,9 @@ impl CortexStore {
         rec.support = cur.support.clone();
         rec.writer_id = cur.writer_id.clone();
         rec.session_id = cur.session_id.clone();
+        // Since when the value holds, which a dream's undo reads: on one an
+        // undo put back it is older than `asserted_at` (#2721).
+        rec.valid_time = cur.valid_time.or(rec.valid_time);
         self.push_member(rec);
     }
 
@@ -738,6 +741,7 @@ mod tests {
         old.authority = Some("directive".into());
         old.writer_id = Some("w0".into());
         old.asserted_at = 10.0;
+        old.valid_time = Some(5.0);
         let mut s = store(vec![old]);
         let r = s.add_member(&add("box", "owner", "bob", vec![0.0, 1.0], 20.0));
         assert_eq!(r.action, "member_added");
@@ -751,7 +755,7 @@ mod tests {
         );
         assert_eq!(
             (conv.asserted_at, conv.tx_time, conv.valid_time),
-            (10.0, Some(10.0), Some(10.0))
+            (10.0, Some(10.0), Some(5.0))
         );
         assert_eq!(conv.hlc_phys, Some(20_000));
         assert_eq!(conv.support, ["user", "agent"]);

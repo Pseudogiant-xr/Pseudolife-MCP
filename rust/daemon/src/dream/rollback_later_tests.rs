@@ -1343,6 +1343,118 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
     left(&ready, "Dana", "desk", &[("twelve", "current")], &rolled).await;
 }
 
+/// A parked value one dream made current, a second replaced (and was undone)
+/// and a third took out of the list it made of the slot. Undoing the third
+/// and the first puts the slot back as it was: nobody said the value again.
+/// The near miss is the slot where an agent did, before the third dream.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_value_put_back_and_then_made_a_list_entry_looks_no_newer() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for attribute in ["port", "host"] {
+        fact(&app, "Cache", attribute, "first", None).await;
+        let args = json!({"entity": "Cache", "attribute": attribute, "value": "second",
+                          "confidence": 0.3});
+        let out = tool(&app, "memory_fact_set", args).await;
+        assert_eq!(out["action"], "contested", "{out}");
+    }
+    for (value, sure) in [("second", 0.9), ("third", 0.95)] {
+        let claims = ["port", "host"].map(|a| said("Cache", a, value, sure, None));
+        pass_over(&svc, &ready, &[], &claims, &[]).await;
+    }
+    let second = rollback(&app, None).await;
+    for attribute in ["port", "host"] {
+        left(
+            &ready,
+            "Cache",
+            attribute,
+            &[("second", "current")],
+            &second,
+        )
+        .await;
+    }
+    fact(&app, "Cache", "host", "second", None).await;
+    let text = "The cache has a fourth address and lost the second.";
+    note(&svc, &ready, text, "agent").await;
+    let claims = [
+        op("Cache", "port", "fourth", "add", 0),
+        op("Cache", "port", "second", "remove", 0),
+        op("Cache", "host", "fourth", "add", 0),
+        op("Cache", "host", "second", "remove", 0),
+    ];
+    pass_over(&svc, &ready, &[text], &claims, &[]).await;
+    for attribute in ["port", "host"] {
+        left(
+            &ready,
+            "Cache",
+            attribute,
+            &[("fourth", "current")],
+            &second,
+        )
+        .await;
+    }
+    let third = rollback(&app, None).await;
+    for attribute in ["port", "host"] {
+        left(&ready, "Cache", attribute, &[("second", "current")], &third).await;
+    }
+    let first = rollback(&app, None).await;
+    left(&ready, "Cache", "host", &[("second", "current")], &first).await;
+    assert_eq!(outcome(&first, "host"), "skipped:also_written_elsewhere");
+    let want = [("first", "current"), ("second", "contested")];
+    left(&ready, "Cache", "port", &want, &first).await;
+}
+
+/// An undo leaves out a value whose note was forgotten and fails at another
+/// slot; a later dream then fails too, so the undo stays refused. What `next`
+/// says to do by hand covers the slot that failed and not the one left out,
+/// whose old value `memory_history` still shows.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_advice_for_an_undo_that_stays_open_brings_back_nothing_forgotten() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let text = "Dana's office is in Sydney.";
+    note(&svc, &ready, text, "agent").await;
+    let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
+    pass_over(&svc, &ready, &[text], &first, &[]).await;
+    fact(&app, "Dana", "desk", "twelve", None).await;
+    let claims = [
+        said("Dana", "office", "Perth", 0.9, None),
+        said("Dana", "desk", "thirteen", 0.9, None),
+    ];
+    let run_id = pass_over(&svc, &ready, &[], &claims, &[]).await;
+    let args = json!({"scope": "memory", "text": text});
+    let out = tool(&app, "memory_forget", args).await;
+    assert_eq!(out["error"], Value::Null, "{out}");
+    fail_slot(&ready, "desk").await;
+    let open = undo(&svc, &ready).await.unwrap();
+    mend_slot(&ready).await;
+    assert_eq!(open["finished"], false, "{open}");
+    assert_eq!(outcome(&open, "office"), "partial:source_forgotten");
+    let desk = outcome(&open, "desk");
+    assert!(desk.starts_with("partial:error:"), "{open}");
+
+    let broken = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
+        .await
+        .unwrap();
+    let refused = rollback(&app, Some(json!(run_id))).await;
+    assert_eq!(refused["error"], "newer_unjournaled_runs", "{refused}");
+    let slot = json!({"entity": "Dana", "attribute": "office"});
+    let history = tool(&app, "memory_history", slot).await;
+    assert!(history.to_string().contains("Sydney"), "{history}");
+    let next = open["next"].as_str().unwrap();
+    let by_hand = next.split("newer_unjournaled_runs").nth(1).unwrap();
+    assert!(by_hand.contains("partial:error"), "{next}");
+    assert!(by_hand.contains("partial:not_reached"), "{next}");
+    assert!(!by_hand.contains("memory_history"), "{next}");
+    assert!(
+        by_hand.contains("partial:source_forgotten was left out"),
+        "{next}"
+    );
+}
+
 /// The retention prune while an undo is under way, and between a failed one
 /// and the next: the run and its journal stay until it is undone, and go
 /// then.
