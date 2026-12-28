@@ -1217,6 +1217,7 @@ jobs:
           tests/test_register_claude_desktop.py
           tests/test_installer_native_client.py
           tests/test_installer_native_goldens.py
+          tests/test_installer_disk_check.py
           tests/test_installer_sandbox.py
           tests/test_installer_no_python.py
           tests/test_installer_existing_upgrade_native.py
