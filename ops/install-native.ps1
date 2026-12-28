@@ -349,6 +349,9 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    # Named here, because without a console (a remote session) .NET reads these
+    # pipes in the system's code page whatever [Console]::OutputEncoding says.
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
     $process = [System.Diagnostics.Process]::Start($info)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()
@@ -775,7 +778,33 @@ function Invoke-NativeHelper {
 # The rest of the run is inside try/finally, so the staging folder goes
 # whatever way it ends: an exit, an error or Ctrl-C, also when the script
 # returns to an open pwsh session (Remove-NativeStage; the download is kept).
+$savedOutputEncoding = $null
 try {
+# The programs whose output this run reads print UTF-8, but PowerShell decodes
+# it in the console's code page (850 or 437 in an ordinary window), so a path
+# under a home folder named José came back as another one (issue #2719). Set
+# once for the whole run; the finally below puts the former encoding back. A
+# host that refuses the setting installs as it did before.
+try {
+    $savedOutputEncoding = [Console]::OutputEncoding
+    if ($IsWindows) {
+        # .NET keeps the code page it read first, so one set since (chcp) does
+        # not show there: the console itself is asked.
+        try {
+            if (-not ("PseudolifeConsole.Native" -as [type])) {
+                Add-Type -Namespace PseudolifeConsole -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetConsoleOutputCP();
+'@
+            }
+            $codePage = [int][PseudolifeConsole.Native]::GetConsoleOutputCP()
+            if ($codePage -and $codePage -ne $savedOutputEncoding.CodePage) {
+                $savedOutputEncoding = [Text.Encoding]::GetEncoding($codePage)
+            }
+        } catch { }
+    }
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+} catch { }
 # >>> native client stage >>>
 # Fetched and verified before anything here changes: a refusal leaves the
 # host as it was. A rerun reads its recorded choices through it, so it is
@@ -4684,12 +4713,16 @@ $script:nativeRunDone = $true
 Write-Host "Done. First session: tell your coding agent to remember something."
 # <<< client setup result <<<
 } finally {
-    Remove-NativeStage
-    # An exit after the run's first change to the host (an exit, an error or
-    # Ctrl-C) says the run stopped part way; nothing is undone.
-    if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {
-        $part = "The install stopped part way: what the lines marked ==> above report stays as it is"
-        if ($script:nativeInstalledAt) { $part += ", the native client among it (installed at $($script:nativeInstalledAt))" }
-        [Console]::Error.WriteLine("$part. Rerun the installer to finish, once the cause this run reports is fixed.")
+    try {
+        Remove-NativeStage
+        # An exit after the run's first change to the host (an exit, an error or
+        # Ctrl-C) says the run stopped part way; nothing is undone.
+        if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {
+            $part = "The install stopped part way: what the lines marked ==> above report stays as it is"
+            if ($script:nativeInstalledAt) { $part += ", the native client among it (installed at $($script:nativeInstalledAt))" }
+            [Console]::Error.WriteLine("$part. Rerun the installer to finish, once the cause this run reports is fixed.")
+        }
+    } finally {
+        if ($savedOutputEncoding) { try { [Console]::OutputEncoding = $savedOutputEncoding } catch { } }
     }
 }
