@@ -6,6 +6,321 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-29 — App logins stay with their banks, changing banks takes one command, and a first install says what it needs
+
+### Upgrading Codex hooks
+
+This release changes the plugin's hook scripts, its `/memory-status` command
+and its version file. Codex 0.164 and later tie hook approvals to the whole
+bundle. With your consent, the updater can reapprove eligible hooks with
+unchanged commands after verifying the release. Once the new bundle is
+installed, hooks without a current approval stop running. Review them in
+`/hooks` or **Settings > Hooks** in the Codex app, then start a new session.
+If the refresh was deferred or failed, follow the updater's recovery
+instructions before checking the installed bundle.
+
+### Connecting to another bank or address
+
+A script that runs `connect <new address> --yes` for a bank that has moved
+needs `--leaving <old address>`, so that the logins of the old address may be
+used at the new one. `--only-leaving` beside it leaves apps at other addresses
+alone. Without `--leaving`, an app that would need such a login stays where it
+is, and the run says how to go on. A login that is saved for a bank is used
+again only while that bank still accepts it.
+
+### Updating a computer whose bank is elsewhere
+
+Give the bank's address: `pseudolife-mcp update --daemon-url <address>`. Docker
+does not have to run on such a computer when that address is not `127.0.0.1`
+or `localhost`. For a bank behind a tunnel at one of these two, set
+`PSEUDOLIFE_DOCKER` to `none` for that run and give the tunnel's address with
+its port.
+
+### Fixed (2026-12-29 — `/memory-status` names the backup script for your system)
+
+- **`/memory-status` now suggests the right backup on Linux, macOS and
+  Windows.** Before, it named only the Windows scripts and their
+  `-AcceptRowDrop`. Without a checkout it suggests `pseudolife-mcp backup` and
+  says that this one leaves no record in `/health`, so a missing `last_backup`
+  does not mean there that backups have stopped.
+- This changes the plugin. Codex ties its approval to the whole plugin copy, so
+  its PseudoLife hooks stop at the update until they are approved again, once
+  for everything in this release.
+
+### Fixed (2026-12-28 — `update` works on a computer that uses Docker for other things)
+
+- `pseudolife-mcp update` no longer stops with "docker is installed but did not answer: start Docker and retry" on a computer where Docker runs but the bank is on another machine. It updates that computer's apps, as it does where Docker is not installed. A Docker that really does not answer is still not taken for such a computer.
+- An older client that stops with this message gets this release in one run, once the bank has it: `pseudolife-mcp update --daemon-url https://memory.example.com`, with the bank's address. If the bank is reached through a tunnel, at `127.0.0.1` or `localhost`, set the environment variable `PSEUDOLIFE_DOCKER` to `none` for that run instead.
+- On such a computer, an app whose login the bank refuses is no longer told to start Docker.
+- When `update` moves a retired Python daemon to the Rust one by itself and the move is refused before the backup, it again tries to remove the image it had just downloaded for it.
+
+### Fixed (2026-12-28 — undoing a dream keeps what was written after it) [#2721]
+
+- Undoing a dream (`memory_dream(action="rollback")`) no longer takes away or
+  replaces a value, list member or parked alternative that you or an agent
+  wrote after the dream, also when it is the same value the dream had written.
+  The answer names each one it left alone and says why.
+- An undo that is interrupted or meets a database error leaves each fact either
+  as it was or fully undone. The answer then says `finished: false`, and undoing
+  that dream again does the rest, or says `already_undone` when only the last
+  answer was lost.
+- A dream and an undo, or two undos, no longer run at the same time. The one
+  refused says what is running (`dream_in_progress` or `undo_in_progress`) and
+  what to do. Ordinary writes and searches go on during an undo.
+
+### Changed (2026-12-28 — The Console's maintainer pages serve the bank owner's logins)
+
+- **Signed messages and their replies, passkeys, key changes and the giving or
+  taking of roles are for the owner's logins only:** a Console session, a
+  passkey or the token of any of your own clients that has Board access, as
+  before. Someone you invited with `--someone-else`, or listed in
+  `coordination.not_owner_principals`, keeps their own mail, and the Console
+  tells them that these pages belong to the bank owner. So does
+  `pseudolife-mcp doctor` for a login with Board access.
+
+### Fixed (2026-12-28 — the Windows installer works for an account name with a letter like "é") [#2719]
+
+- **On Windows, `ops\install.ps1` now finishes when your user folder's name has
+  a letter outside plain ASCII, such as `José`.** Before, it warned
+  that the native client could not be installed, although it was, and set up no
+  app; a rerun ended the same way. If that happened to you, run the new
+  release's installer once.
+- While it runs, the installer switches its window to UTF-8. It puts the
+  former code page back at the end, also after an error or Ctrl-C.
+
+### Fixed (2026-12-28 — a first install does not fill the disk)
+
+- The installers check Docker's free disk before they pull or build an image.
+  Where the chosen extractor mode needs more, they stop with both numbers and
+  name the modes that need less. Before, the default mode could fill the disk
+  and fail part way (#2732).
+- Building the local extractor (`sidecar`) takes 5.3 GB less disk: its model
+  is no longer stored a second time in the build cache. A machine that has
+  this extractor already keeps its image: neither the installer nor
+  `pseudolife-mcp update` builds it again (#2732).
+
+### Fixed (2026-12-28 — a first install does not stop where the user cannot see why)
+
+- A rerun that may not read `ops/.env` says who owns the file and which account
+  runs the installer here. Before, it asked you to restore the original file
+  (#2733).
+- The install works on a system that lets no program run from `/tmp`: the
+  downloaded client is unpacked and tried under the home folder then. The message
+  about glibc now appears only when glibc is the cause (#2734).
+- The first download of the local models says how large each file is and how
+  far it is (#2735).
+- The remote-bank guide says how to apply the compose override for a LAN
+  address: run the installer again (#2735).
+
+### Changed (2026-12-28 — The extractor shims answer programs, and keep their files to your account)
+
+- **The Claude and Codex extractor shims answer the daemon and command-line
+  tools, not browsers.** The daemon works as before under every address you
+  configured, and nothing needs to be set. To look at a shim's `/health`
+  yourself, use `curl`. A client of your own that sends browser-like headers
+  reaches the shim by the computer's IP address or `localhost`; under another
+  name the shim's answer says so. The retired
+  Python daemon sends such headers too; the current daemon does not.
+- **Each call's system prompt goes to the CLI in a temporary file only your
+  account can read**, removed when the call ends. The shim's log is your
+  account's only as well.
+- **`pseudolife-mcp extractor-shim config` and the autostart installers write
+  the settings file (`ops/.env`) for your account only.** The file is replaced
+  instead of rewritten, so your account must be able to write to its folder; if
+  it cannot, the command says so.
+- The Python runners in a checkout serve the same clients and keep the prompt
+  and the log the same way; on Linux and macOS, `ops/.env` too.
+
+### Changed (2026-12-28 — a README that a new user can read to the end)
+
+- The README is about 400 lines instead of about 2,100. It says what
+  Pseudolife is, shows one example, and states what an install costs in
+  disk, memory and privacy before the install steps. Then come the install,
+  four checks that it works, and what removal leaves behind.
+- The reference material moved to the guide, and the README's Documentation
+  table links every page. New pages: **Tools**, **The Cortex Console**,
+  **Troubleshooting** and **An older install**. **Install and move** gained
+  what the installer asks and sets up, unattended installs, the sizes on
+  disk and the removal steps; **Providers** gained "Registering an agent by
+  hand"; **Configuration** gained what an update does step by step.
+- The README sections `Quickstart`, `Documentation`, `Updating`,
+  `Wire into your coding agent`, `Troubleshooting`, `Uninstall` and
+  `What's not built yet` keep their names, so links to them still work. A
+  link to any other README section now lands on the README without its
+  section; the text is in the guide page that the Documentation table names.
+- Statements that no longer matched the program were corrected as they
+  moved, among them: the search models take about 2.5 GB (not 2.4), a
+  second daemon on the same bank is not refused at start but gets
+  "not ready" and retries, the default install needs 24 GB of free disk
+  and uses about 21 GB (the light mode: 9 GB and about 5 GB), and an Apple
+  silicon Mac is not supported as the bank's host.
+- The five translated introductions (Chinese, Japanese, Korean, Brazilian
+  Portuguese, Spanish) follow the new README: the example, what it costs,
+  the install, the check and where the removal steps are. They no longer
+  repeat the install's details, which they link in the English text.
+
+### Fixed (2026-12-28 — A cut-off or damaged backup is refused before the bank is replaced)
+
+- **`ops/restore.sh` and `ops\restore.ps1` read the whole dump before they
+  change anything**, in a rehearsal and in a real restore. A dump that is cut
+  off, has a damaged byte or lacks its last line is refused: the bank and the
+  daemon stay as they are, and the message names the file and what to do.
+  Before, a real restore from such a file could end with "Restore complete"
+  although rows were missing. `pseudolife-mcp restore` always checked the dump
+  first and is unchanged. The check unpacks the dump one extra time.
+- If the unpacking fails later, while the dump is replayed, the restore fails
+  too, and it says how to go back to the safety dump that it made.
+- `ops/backup.sh` no longer accepts a new dump that has a damaged byte but still
+  shows its last line.
+
+### Fixed (2026-12-27 — `memory_recall`'s `llm` driver asks the provider that dreams ask)
+
+- **`memory.recall.driver: llm`, which is off by default, now uses the address,
+  model and key that dreams use.** Before, it took each from a
+  `PSEUDOLIFE_DREAM_*` variable first, also when the Console's settings source
+  was `config`, and it did not follow the model picked on the Dreamer card. It
+  asks their primary extractor only: in extractor mode `fallback` it asks no
+  model, and `memory_recall` returns only what its first search finds, with
+  `low_confidence: true`. The default driver, `mechanical`, needs no model.
+
+### Fixed (2026-12-27 — Old client copies are removed on a busy Linux machine too)
+
+- **An update no longer keeps old runtimes because some other program was just
+  exiting.** On a busy Linux machine the client could report "a live process
+  image is unreadable; no runtime was removed" although nothing was wrong. It
+  now looks again for up to half a second. A process that still cannot be read
+  after that keeps every old runtime, as before.
+
+### Fixed (2026-12-27 — A provider key changed in the env file is the one the daemon gets)
+
+- **`pseudolife-mcp update` and the installer take a model provider's API key
+  from the stack's env file** when the file sets it, also if the shell they run
+  in exports another one. Before, the shell's silently won, so a key changed in
+  `ops/.env` did not arrive. An exported address (`PSEUDOLIFE_DREAM_BASE_URL`,
+  `PSEUDOLIFE_DREAM_FALLBACK_BASE_URL`) stays together with the key exported
+  beside it: if the file's key is used, that address is not, and `update` and
+  the installer say so when the file names no address. The rollback commands
+  that `update` prints do the same. A setting that is only in the shell keeps
+  working. **What you may notice:** if your shell hid such a line until now, the
+  next update or installer run that recreates the daemon's container gives it
+  the file's settings.
+- The Console and the guide now say that a daemon run by a stack manager is
+  redeployed there, not only that its key is changed there.
+
+### Fixed (2026-12-26 — The deep dream's `same-words` queue grows in steps)
+
+- **An apply files at most 20 new `same-words` pairs per set of words.** Many
+  names that share only a year or `API` no longer fill the review queue in one
+  pass. The dry run lists the pairs the next apply takes up, later applies take
+  up the rest, and the orphan sweep leaves the entities of a waiting pair alone.
+- **An apply merges no spelling of a name while two spellings of it are told
+  apart**, also when one is typed with a combined accent and the other with
+  a separate one, or when one of the two entities is gone since.
+- The junk judge leaves an entity with an alias alone.
+
+### Fixed (2026-12-26 — The deep dream merges only what is the same name)
+
+- **An apply merges two entities without a verdict only when their names are
+  one name in two spellings.** Letter case, quotation marks around the whole
+  name and which separator joins two words make no difference (single
+  quotation marks count when the name ends in a digit). Every other
+  sign (`+`, `#`, `&`), every letter of every script, the word order and a
+  separator between two digits now count, so `C` and `C++`, `Müller GmbH`
+  and `Möller GmbH`, or `東京 2024` and `大阪 2024` stay two entities.
+- **Pairs that share their words but not their name go to the review queue**,
+  once, with the reason `same-words`. `PR #2411` and `pr-2411` are such a
+  pair, because `#` is a sign. A pair a merge veto refuses, such as two
+  versions, just stays two entities. The merge judge does not accept a
+  `same-words` row on its own; a pair that was already queued for another
+  reason keeps that reason and its rules.
+- **The deep dream never merges a pair that was dismissed or rejected.**
+- **The junk delete counts links and facts again as it deletes**, and leaves
+  an entity with an alias alone, because an alias is what a merge leaves of
+  the entity it took in.
+- `memory.deep_dream.auto_apply_safe` keeps its meaning and its default.
+
+### Fixed (2026-12-26 — A dreamer model picked in the Console is used by the next dream, and the Console says which settings wait for a restart) [#2550]
+
+- **The Dreamer card and the Extractor, Dream and Deep dream settings now take
+  effect without a daemon restart, unless a provider key is set.** Before, the
+  Console called them live, but the daemon only read them at its next start: a
+  click on another model reported success, and the page came back with the old
+  one. The next dream, judge run or status read now uses the saved value. One
+  that is already running finishes with the settings it started with.
+- **With a provider key they wait for a restart, and the Console says so
+  before the save.** The daemon reads its keys only when it starts. While one
+  is set, for the extractor, its fallback or a judge, the Dreamer card and all
+  settings of the three groups wait for a restart, as in every earlier
+  release, and are now marked "restart required". If a new address has another
+  key, or none, change the key first: the Console names the one step for this
+  daemon, which recreates a container, because one that is only started again
+  keeps the key it was created with.
+- **Without a key, switching dreaming on or off and its check interval need no
+  restart either.** Switched on, dreaming starts with the next check, at most one
+  interval away. Switched off, the periodic check starts no further dream or
+  judge, and one that is running finishes. As before, a session that closes
+  and a dream you start yourself do not ask this setting.
+- **The Extractor group says when the environment wins.** While its settings
+  source is `env`, a `PSEUDOLIFE_DREAM_*` variable that is set, as the Docker
+  installs set most of them, overrides the endpoint settings saved there. The
+  Console now says so beside them, in the review and after the save. It also
+  warns when a save would leave dreams without an extractor under the source
+  `config`, because they then go through new memories without extracting facts:
+  no endpoint URL or model filled in, or the last model name cleared.
+- **Every other setting is marked "restart required"**, because the daemon
+  only reads it at its start (31 settings said "live" before; Retrieval,
+  Reranker, Cortex and Recall among them). The Console says so before the
+  save, afterwards shows the saved value beside the running one, and names how
+  to restart this daemon.
+- Setting such a value back to the one the daemon runs with no longer asks for
+  a restart.
+- The Settings page opens even when `config.yaml` was edited by hand to an
+  infinite number; before, one such value under a setting that needs a restart
+  made the whole page fail.
+
+### Changed (2026-12-24 — install and update keep each app's login in the folder of its bank)
+
+- `pseudolife-mcp update` and the installers now keep each app's login in the folder of its bank, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and move existing setups there by themselves: Claude Code (its registration, its hook settings and single projects), Claude Desktop, Codex, Gemini CLI, Google Antigravity and, on Linux, the scheduled update. Each app stays connected to the bank it has. You have nothing to do, and each app that changed gets one short line. An app's address and token file change together, in one write. The login in Claude Code's settings stays where it is while another server of Claude Code depends on it, and Codex's while a project you trust works with it at another address.
+- An app that lost its login gets a kept one back when its bank still accepts it under the app's own name, or has a single token for everybody. One that another app here uses now is not put back, and neither is one under another name, such as `laptop`, which another app may have by now: the line gives the reason and says how to get a new login. An app of this computer's own bank keeps a login it already has in that folder, and otherwise gets that bank's present token.
+- The earlier token files stay, so open sessions keep working and you can go back to an earlier release. An app that cannot be changed keeps what it has, and one line names it, its bank and what to do. A token file of your own is never moved. An entry without `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, without a line, because its address can come from your shell. Only Codex's is moved, with `http://127.0.0.1:8765` written beside it, unless it lists that variable in `env_vars`. Codex is asked first: when another configuration of Codex or a project you trust sets an address or passes one on, the entry stays, and one line says why. A scheduled update in systemd that you changed by hand stays too, and one line names it.
+- An existing scheduled task of Windows stays as it is. When the update can tell that its bank refuses its login, one line says so and gives the command that sets the task up again, for a new PowerShell window. The command makes the task new, so what you changed in the task is lost. `docs/guide/configuration.md` ("Token files stored for an address") lists when it cannot tell. What each run did is in `~/.pseudolife-mcp/unattended-update.log`.
+- `pseudolife-mcp update --schedule` puts the token file into the scheduled task itself on Windows too, so a task made with it no longer needs `PSEUDOLIFE_MCP_TOKEN_FILE` in the User-scope environment.
+- `pseudolife-mcp update --schedule` on the daemon's own computer takes address and token from one environment as a pair. Without `PSEUDOLIFE_MCP_DAEMON_URL` beside it, a token counts as one for `http://127.0.0.1:8765`. When `--daemon-url` names another address, it installs nothing and says how to go on. A token file in the folder of a bank's address goes by that address instead.
+- `pseudolife-mcp update --schedule` saves the full path of a token file that was given as a relative one, so the scheduled run finds it.
+- Codex's setup stops with the way out when its entry takes the address from the shell and the shell has none. It changes nothing then.
+- `pseudolife-mcp update --unschedule` removes the token file that an earlier release wrote for the schedule. A login in the folder of its bank stays, because an app may use it.
+- An installer that runs again keeps the login that the app's entry names in that folder, unless the bank refuses it.
+- `pseudolife-mcp pair` stores its new login in that folder as well, instead of `~/.pseudolife-mcp/<principal>.token`.
+- `pair`, `connect` and the installers refuse a path for a new token file that lies in the folder of another bank's address, before the file is written and before a pairing code is used.
+- A stopped change of Google Antigravity's settings is finished by the next run when nothing of the app's own was displaced. Before, it always asked you to compare the files by hand.
+- A token in a bank's folder is used only while the file `pseudolife-bank-address` beside it is there and names the address in use. When that file is gone, the client and the plugin's hooks send nothing, and the client names the command that pairs this computer again. Token files in other folders work as before.
+- The plugin's hook scripts changed for this. Codex ties its approval to the whole plugin copy, so its PseudoLife hooks stop at the update until they are approved again. For users who said yes to Codex hook trust, a release-mode `pseudolife-mcp update` carries the approvals over where it can. Whoever still has to approve does it in Codex under `/hooks`, or reruns the installer with `--codex-hook-trust yes` (`-CodexHookTrust yes`).
+
+### Changed (2026-12-24 — `connect` and `move` change each app's address and login together)
+
+- `pseudolife-mcp connect <address>` and `pseudolife-mcp move` now change each app's address and login together, in one write, Google Antigravity included, and ask once before they use a login at an address it was not stored for: "This looks like the same bank as `<old address>`. Use its logins here? [y/N]".
+- Going back to a bank you used before needs no login any more: the one stored for that address is used. A code given to `connect` is stored for every app that it connects.
+- Without a terminal, or with `--yes`, that question is not answered: nothing is sent or changed, and one command is printed that finishes the job, with the new option `--leaving <old address>`. Scripts that ran `connect <new address> --yes` for a bank that had moved need this option.
+- `move` gives that option by itself, and with it the new `--only-leaving`: apps that are connected to another bank stay there.
+- When the bank does not accept one app's login, that app keeps its whole entry, the others move, and one command is printed for exactly the apps that are left (exit 5). Before, nothing was written. When no app can go, nothing is written, as before (exit 4).
+- An entry that cannot be changed as planned no longer holds up the others: they are done, and the run says why and names the command that finishes it (exit 1). Before, the files that were already written were restored.
+- When a setting changes while `connect` tries an app's next login, it moves no app, says what changed and names the command that goes on.
+- Every entry that `connect` writes names its address and a token file. A token that was written into an entry is checked and goes into a token file.
+- `connect` leaves the Windows variables as they are, because the connected apps do not need them, and says so in one line when they name another address. Whoever set the bank's address there by hand changes it by hand after a move, together with its login.
+- Claude Code's own settings, which its hooks use, stay as they are while an entry or a project's settings name only a part of a connection and take the rest from them. So does Codex, while a trusted project's own settings do that with its entry. The run names the place and the one step. It looks at the folders that the two apps list or had sessions in, and at the other folders and worktrees of those repositories.
+- An app that is connected to a bank without logins names no token file any more. It stays where it is while a login is set outside its entry, for example in the Windows variables, and the run says where to take it out.
+- When every app is at the address already, `connect` checks their logins there, and names the command for a new one when the bank does not accept one (exit 4). Before, it said that there was nothing to write.
+- In Codex, the plugin's hooks use the connection that `connect`, `update` and the installers saved for them before any address or login that Codex inherited, while that connection names both and the login can be read. The hook scripts changed for this, so Codex asks for their approval once more, together with the change of the hooks in this release.
+- The scheduled update changes with its login too. It needs the agent board, so it keeps what it has unless the board of the bank lets the new login in, and also at a bank that asks for no login. The run says so. On Windows, one in a folder whose name has a letter such as `é` follows as well, and one with a start date that is still to come is left as it is and named.
+- An entry that takes its address or token file from a variable is left alone and named. So is one with a token file and no address, while no login for the new address is stored here. Codex's counts as one for `http://127.0.0.1:8765`, unless it or a trusted project lists `PSEUDOLIFE_MCP_DAEMON_URL` in `env_vars`. So is, on Windows, one that writes our variables in small letters. So is an entry or a scheduled update whose token file is not named by a full path, on every system, unless this run is given a login: that one takes its place.
+- `--json` has two new fields: `logins`, what happens with each app, and `command`, the command that finishes what is left.
+- `pseudolife-mcp doctor` says so when the apps on a computer are connected to more than one address.
+
+### Fixed (2026-12-24 — A bad message id on the agent board is refused by name, not as a daemon failure)
+
+- Recording a delivery attempt for a board message (`POST /api/coordination/attempt`) with a `message_id` that is not a string answered with an internal error (HTTP 500, `coordination_unavailable`), as if the daemon had failed. It now answers `invalid_message_id` (HTTP 400), as `ack` does for the same mistake. Text that cannot be a message id gets the same answer. Before, most of it was refused as `message_not_pending`. A good id with spaces around it was refused so too. It is now accepted, as `ack` accepts it.
+- Both calls, and `memory_message(action="ack")`, now also say what `message_id` takes. Before, `ack` gave only the code.
+
 ## [0.33.0] - 2026-12-26 — Half the memory, faster answers, and backups that keep what they should
 
 ### Upgrading Codex hooks
