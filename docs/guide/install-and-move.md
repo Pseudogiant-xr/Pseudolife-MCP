@@ -1002,10 +1002,12 @@ to start.
 
 Nothing here deletes your memory until step 9, and step 9 is optional.
 
-The steps cover what the installer and the `pseudolife-mcp` client set up,
-and the jobs and backup copies that the scripts in `ops` make, which steps
-2 and 9 name. Something you built around Pseudolife yourself, such as an
-entry in your own scheduler, is yours to remove.
+The steps cover what the installer and the `pseudolife-mcp` client set up
+with their default names and folders, and the backup job and the Docker
+cache job of the scripts in `ops`. They are not a list of everything: a
+job, a folder or a copy that you set up yourself or under a name of your
+own is yours to remove (what the steps do not reach is listed in
+[#2641](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2641)).
 
 **What holds your memory:** the bank volume and the state volume in Docker,
 the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
@@ -1013,8 +1015,7 @@ checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
 moved the bank between machines, a full copy of it in
 `~/.pseudolife-mcp/moves` on both machines. Backups that you sent
 elsewhere hold it too: the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and
-any folder that you gave a backup or a restore with `--out` or
-`--safety-dir`.
+any other folder that you gave a backup or a restore as an option.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
 **What opens the bank again:** `ops/.env` is the only place that holds the
@@ -1023,10 +1024,9 @@ Everything else is disk space or a setting.
 
 On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
 (`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
-another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder and
-`~/.claude.json` as the file `.claude.json` inside it; if you connected
-several Claude Code profiles, do the Claude Code part of step 3 once for
-each, with `CLAUDE_CONFIG_DIR` set to it.
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
+you connected several Claude Code profiles, do the Claude Code part of
+step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
 
 On a machine that only connects to a bank elsewhere (a client-only
 install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
@@ -1258,9 +1258,8 @@ private place first.
 same or a newer release and run the installer there. It finds the volumes
 and keeps your memory. Without `ops/.env` the installer stops before it
 changes anything, with `Existing volume ... was not recorded by this
-install`. If the daemon was last deployed with `pseudolife-mcp update
---checkout`, the installer refuses and names that command: run it in the
-checkout instead ([Daemon engine](#daemon-engine), "Reruns").
+install`. This way back is for a bank that the installer or a release
+update (`pseudolife-mcp update`) set up.
 
 ### 9. Only when you are sure: delete the memory
 
@@ -1284,7 +1283,7 @@ them in place: they cost only disk space.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
 in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any
-folder that you gave a backup or a restore with `--out` or `--safety-dir`.
+other folder that you gave a backup or a restore as an option.
 So does `~/.pseudolife-mcp/moves`, on this
 machine and on the other one, if you once moved the bank between
 machines. They stay until you delete them too. If

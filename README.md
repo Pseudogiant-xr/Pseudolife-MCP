@@ -161,9 +161,8 @@ Run it as yourself, not with `sudo`. The installer asks:
    something is missing, stops and names the fix;
 3. **which dream extractor to use** (Enter: `sidecar`; see
    [What it costs](#what-it-costs));
-4. a few follow-up questions that depend on those answers. Enter takes the
-   default, except where an `endpoint` mode asks for its server's address
-   and model.
+4. a few follow-up questions that depend on those answers. Where a
+   question has a default, Enter takes it.
 
 To take the light mode without being asked:
 
@@ -172,8 +171,9 @@ ops/install.sh --extractor claude-only      # Windows: ops\install.ps1 -Extracto
 ```
 
 On macOS, a mode that dreams through the `claude` or Codex CLI has no
-autostart for its helper: the installer prints the command that starts it,
-and dreaming waits until it runs.
+autostart for its helper: the installer prints the command that starts it.
+Until it runs, an `-only` mode does not dream, and a `-fallback` mode
+dreams with the local model.
 
 You can run the installer again at any time: it keeps your answers and your
 memory. Every question, flag and refusal:
