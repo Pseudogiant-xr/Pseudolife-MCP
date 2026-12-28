@@ -699,10 +699,10 @@ steps ended in success. Anything else counts as no result.
      is checked out from. `suite` itself pushes nothing.
    - **This PC only when he says so.** Local WSL is a candidate only while
      `~/.pseudolife-mcp/locks/pc-available` says the PC is available
-     (`docs/dev/dev-machines.md` "Sharing"). Then
-     `PSEUDOLIFE_SUITE_WHERE=local pwsh ops/remote-suite.ps1` runs the
-     unpushed batch in WSL; without it that command overrides the rule and
-     says so.
+     (`docs/dev/dev-machines.md` "Sharing"). The maintainer can then force
+     WSL with `PSEUDOLIFE_SUITE_WHERE=local pwsh ops/remote-suite.ps1`.
+     Codex follows [the host rules](testing.md#running-it) even when the
+     command output mentions this override.
    - **It runs the real native client.** The hosted `test` lane builds
      `pseudolife-stdio` and exports `PSEUDOLIFE_NATIVE_TEST_BINARY` with
      `PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1`
