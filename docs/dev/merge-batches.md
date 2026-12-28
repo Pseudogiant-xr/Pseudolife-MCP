@@ -648,7 +648,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
 
 GitHub often has no Mac free: of the 38 batches of 14 to 28 December 2026
 that needed one, 16 got it at once, 7 waited 5 to 13 minutes, and 15 got none
-before GitHub gave up. So a batch asks for its Mac as soon as it is built,
+at the first request. So a batch asks for its Mac as soon as it is built,
 while the local checks still run:
 
 ```bash
@@ -664,10 +664,11 @@ python ops/integrate.py mac
    all, and prints each request. A job that ran and failed is not started
    again: read it as any red check of the batch.
 4. `mac` stops its own run, by its number, when `suite` or `harness` is red,
-   when the batch is built again, or when its pull request is closed.
-   `python ops/integrate.py mac --stop` stops it by hand; use it when you drop
-   the batch for another reason. Delete the pushed branch of a batch that is
-   not opened.
+   when a new batch is built in any worktree, when master moves or another
+   batch opens before this one does, or when its pull request is closed.
+   `python ops/integrate.py mac --stop` stops it by hand; use it, in the
+   checkout that asked, when you drop the batch for another reason. Delete
+   the pushed branch of a batch that is not opened.
 
 A batch that needs no Mac (only Rust, only documentation, or both) asks for
 none and pushes nothing. `open` need not wait for `mac`. The batch's own CI
@@ -690,7 +691,7 @@ steps ended in success. Anything else counts as no result.
      suite` runs it there (maintainer ruling, 16 November 2026). It runs
      `ops/remote-suite.ps1` with `PSEUDOLIFE_SUITE_WHERE=remote` and the
      native client on, then names the result JSON for `open --suite`. The
-     batch head is not on origin yet, so `ops/remote-suite.ps1` carries it
+     batch head may not be on origin yet, so `ops/remote-suite.ps1` carries it
      inside the dispatch as a git bundle of what `origin/master` lacks. The
      box's clone fetches origin, then the bundle, into the ref its test copy
      is checked out from. `suite` itself pushes nothing.
