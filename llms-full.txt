@@ -1420,15 +1420,16 @@ git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 
 ops\install.ps1
 ```
 
-Run it as yourself, not with `sudo`. The installer first checks the machine
-and, where something is missing, stops and names the fix. Then it asks:
+Run it as yourself, not with `sudo`. The installer asks:
 
 1. **where the memory bank lives** (Enter: on this machine);
-2. **which agents to connect**;
+2. **which agents to connect**. Then it checks the machine and, where
+   something is missing, stops and names the fix;
 3. **which dream extractor to use** (Enter: `sidecar`; see
    [What it costs](#what-it-costs));
 4. a few follow-up questions that depend on those answers. Enter takes the
-   default each time.
+   default, except where an `endpoint` mode asks for its server's address
+   and model.
 
 To take the light mode without being asked:
 

@@ -1,6 +1,6 @@
 ### Changed (2026-12-28 — a README that a new user can read to the end)
 
-- The README is about 380 lines instead of about 2,100. It says what
+- The README is about 400 lines instead of about 2,100. It says what
   Pseudolife is, shows one example, and states what an install costs in
   disk, memory and privacy before the install steps. Then come the install,
   four checks that it works, and what removal leaves behind.
