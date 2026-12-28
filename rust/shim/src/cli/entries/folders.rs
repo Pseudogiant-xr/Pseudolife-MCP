@@ -19,6 +19,7 @@ use super::{Entry, Found, Kind, Pair, Place, Replaced, Setting, Whole, json};
 use crate::bank_address::Address;
 use crate::bank_store::{self, ADDRESS_FILE, App, BankStore, Reason, TokenFor};
 use crate::cli::update::schedules::{Task, task_again};
+use crate::credentials::full_path_named;
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -277,13 +278,10 @@ impl<B: Bank> Folders<'_, B> {
                 "its entry takes its bank or its token file from a variable, so it was not changed. Nothing to do if the app reaches your bank",
             );
         }
-        let path = match crate::credentials::expand_user(Path::new(file)) {
-            Ok(path) if path.is_absolute() => path,
-            _ => {
-                return left(
-                    "its token file is not named by a full path, so nothing was changed. Nothing to do if the app reaches your bank",
-                );
-            }
+        let Some(path) = full_path_named(file) else {
+            return left(
+                "its token file is not named by a full path, so nothing was changed. Nothing to do if the app reaches your bank",
+            );
         };
         let url = match &entry.url {
             Setting::Text(url) => url.clone(),
@@ -424,21 +422,22 @@ impl<B: Bank> Folders<'_, B> {
             return Outcome::Quiet;
         };
         let url = address.to_string();
-        let path = task
-            .file
-            .as_deref()
-            .and_then(|file| crate::credentials::expand_user(Path::new(file)).ok());
+        let path = task.file.as_deref().and_then(full_path_named);
         let held = match (&path, &task.token) {
             // Not opened for another address than its own.
             (Some(path), _) => self.login_in(&url, path),
             (None, Some(token)) => Some(bank_store::given(&url, token)),
-            // None was found, or only one that the user has for another bank.
+            // None was found, or only one that the user has for another bank,
+            // or a file that only the run itself can find.
             (None, None) => return Outcome::Quiet,
         };
-        let loopback = crate::daemon_url::is_loopback(&url);
-        if loopback {
-            self.local();
+        // On a computer without a bank the run updates the apps alone, which
+        // needs no login, and the command would make the task for that. Asked
+        // before the address: a container can still be finding its fingerprint.
+        if !matches!(self.local(), Local::Own(_)) {
+            return Outcome::Quiet;
         }
+        let loopback = crate::daemon_url::is_loopback(&url);
         let Some(health) = self.bank.health(&url).await.filter(|health| health.auth) else {
             return Outcome::Quiet;
         };
@@ -475,7 +474,7 @@ impl<B: Bank> Folders<'_, B> {
         }
         let file = file.as_deref().and_then(Path::to_str);
         Outcome::Left(format!(
-            "The scheduled update: it has no login that the bank at {address} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in PowerShell: {}",
+            "The scheduled update: it has no login that the bank at {address} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in a new PowerShell window: {}",
             task_again(
                 &url,
                 file.unwrap_or("<private token file>"),
@@ -648,8 +647,8 @@ impl<B: Bank> Folders<'_, B> {
                 && !shared(place)
                 && let Found::Entry(entry) = place.read().await
                 && let Some(named) = entry.file.text().filter(|named| !named.is_empty())
-                && crate::credentials::expand_user(Path::new(named))
-                    .is_ok_and(|named| crate::runtime::same_path(&named, file))
+                && full_path_named(named)
+                    .is_some_and(|named| crate::runtime::same_path(&named, file))
             {
                 return true;
             }
@@ -822,8 +821,7 @@ impl<B: Bank> Folders<'_, B> {
             .file
             .text()
             .filter(|file| !shared(place) && !file.contains('$'))
-            .and_then(|file| crate::credentials::expand_user(Path::new(file)).ok())
-            .filter(|path| path.is_absolute())
+            .and_then(full_path_named)
             .and_then(|path| crate::bank_login::token(&path))
             .is_some_and(same)
     }

@@ -1194,17 +1194,19 @@ fn windows_url(arguments: &str) -> Option<String> {
 /// The token file the wrapper's script sets for its run.
 fn script_token_file(script: &str) -> Option<String> {
     let (_, value) = script.split_once("$env:PSEUDOLIFE_MCP_TOKEN_FILE='")?;
-    // Two quotes stand for one inside the text.
+    // As PowerShell reads what `powershell_quoted` writes. Where the text ends
+    // before the statement does, the script names no file.
     let mut file = String::new();
-    let mut rest = value.chars().peekable();
-    while let Some(c) = rest.next() {
-        match c {
-            '\'' if rest.peek() == Some(&'\'') => {
-                rest.next();
-                file.push(c);
-            }
-            '\'' => return Some(file),
-            _ => file.push(c),
+    let mut rest = value.chars();
+    while let Some(letter) = rest.next() {
+        if !single_quote(letter) {
+            file.push(letter);
+            continue;
+        }
+        match rest.next()? {
+            second if single_quote(second) => file.push(second),
+            ';' => return Some(file),
+            _ => return None,
         }
     }
     None
@@ -1654,7 +1656,8 @@ pub(crate) struct Task {
     /// User-scope environment has for its address: a file, or a token.
     pub file: Option<String>,
     pub token: Option<String>,
-    /// It is disabled, or its end date has passed: it runs no more.
+    /// It is off, or each of its triggers is or has an end date that has
+    /// passed: it starts no more by itself.
     pub ended: bool,
 }
 
@@ -1666,19 +1669,42 @@ pub(crate) fn task(names: &Names) -> Option<Task> {
     (code == 0).then(|| task_in(&xml, &now.to_string(), user_environment))
 }
 
+/// What each trigger of a task holds. One that sets nothing stands without a
+/// closing tag, and is empty here.
+fn triggers(xml: &str) -> Vec<&str> {
+    let all = between(xml, "<Triggers>", "</Triggers>").unwrap_or_default();
+    let mut found = Vec::new();
+    // Every tag of a trigger ends its name so: `<CalendarTrigger>`,
+    // `<LogonTrigger id="x">`, `<LogonTrigger />`, `</CalendarTrigger>`.
+    for part in all.split("Trigger>") {
+        found.extend(part.matches("Trigger />").map(|_| ""));
+        found.extend(part.rsplit_once("</").map(|(held, _)| held));
+    }
+    found
+}
+
 fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
     let arguments = between(xml, "<Arguments>", "</Arguments>").map(xml_unescape);
     let arguments = arguments.unwrap_or_default();
     // Local time, as Task Scheduler writes it.
     let past = |end: &str| end.get(..now.len()).unwrap_or(end) < now;
+    let off = |part: &str| part.contains("<Enabled>false</Enabled>");
+    let ended = |part: &str| between(part, "<EndBoundary>", "</EndBoundary>").is_some_and(past);
+    let time = |part: &str| {
+        between(part, "<StartBoundary>", "</StartBoundary>")
+            .and_then(|start| clock(start.split_once('T')?.1))
+    };
+    let mut live = triggers(xml);
+    live.retain(|part| !off(part) && !ended(part));
     let mut found = Task {
-        time: between(xml, "<StartBoundary>", "</StartBoundary>")
-            .and_then(|start| clock(start.split_once('T')?.1)),
+        time: live
+            .iter()
+            .find_map(|part| time(part))
+            .or_else(|| time(xml)),
         url: windows_url(&arguments),
         file: windows_script(&arguments).and_then(|script| script_token_file(&script)),
         token: None,
-        ended: xml.contains("<Enabled>false</Enabled>")
-            || between(xml, "<EndBoundary>", "</EndBoundary>").is_some_and(past),
+        ended: live.is_empty() || between(xml, "<Settings>", "</Settings>").is_some_and(off),
     };
     if let (Some(url), None) = (&found.url, &found.file) {
         let user = user();
@@ -1694,18 +1720,7 @@ fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
 /// What a person runs in PowerShell to set the daemon's task up again, for
 /// `url` and with this token file.
 pub(crate) fn task_again(url: &str, file: &str, time: Option<&str>) -> String {
-    let quote = |text: &str| {
-        let mut out = String::from("'");
-        for letter in text.chars() {
-            // PowerShell ends such a text at each of these.
-            if matches!(letter, '\'' | '\u{2018}'..='\u{201b}') {
-                out.push(letter);
-            }
-            out.push(letter);
-        }
-        out + "'"
-    };
-    let (url, file) = (quote(url), quote(file));
+    let (url, file) = (powershell_quoted(url), powershell_quoted(file));
     let time = time.unwrap_or("HH:MM");
     format!(
         "$env:PSEUDOLIFE_MCP_DAEMON_URL={url}; $env:PSEUDOLIFE_MCP_TOKEN_FILE={file}; pseudolife-mcp update --schedule {time} --daemon-url {url}"
@@ -2190,6 +2205,34 @@ mod tests {
         let off = |xml: String| xml.replace("</Settings>", "<Enabled>false</Enabled></Settings>");
         let on = |xml: String| xml.replace("</Settings>", "<Enabled>true</Enabled></Settings>");
         let later = |xml: String| xml.replace("2026-11-14T03", "2027-06-01T03");
+        // Beside the daily one another trigger, before it or after it.
+        let trigger = |held: &str| format!("<TimeTrigger>{held}</TimeTrigger>");
+        let first = |other: String| {
+            move |xml: String| xml.replace("<Triggers>", &format!("<Triggers>{other}"))
+        };
+        let last = |other: String| {
+            move |xml: String| xml.replace("</Triggers>", &format!("{other}</Triggers>"))
+        };
+        const OFF: &str =
+            "<StartBoundary>2026-11-14T09:00:00</StartBoundary><Enabled>false</Enabled>";
+        const OVER: &str = "<StartBoundary>2026-11-14T09:00:00</StartBoundary><EndBoundary>2026-12-01T00:00:00</EndBoundary>";
+        // The daily one is off, and this is what stands beside it.
+        let alone = |other: &'static str| {
+            move |xml: String| {
+                xml.replace(
+                    "</CalendarTrigger>",
+                    "<Enabled>false</Enabled></CalendarTrigger>",
+                )
+                .replace("</Triggers>", &format!("{other}</Triggers>"))
+            }
+        };
+        let none = |xml: String| {
+            let (start, rest) = xml.split_once("<Triggers>").unwrap();
+            format!(
+                "{start}<Triggers />{}",
+                rest.split_once("</Triggers>").unwrap().1
+            )
+        };
         for (what, edit, ended) in [
             ("off", &off as &dyn Fn(String) -> String, true),
             ("on", &on, false),
@@ -2197,9 +2240,27 @@ mod tests {
             ("it ends later", &end("2027-01-01T00:00:00+11:00"), false),
             ("it ends, by date", &end("2026-12-01"), true),
             ("it starts later", &later, false),
+            ("one before is off", &first(trigger(OFF)), false),
+            ("one after is off", &last(trigger(OFF)), false),
+            ("one before is over", &first(trigger(OVER)), false),
+            ("one after is over", &last(trigger(OVER)), false),
+            ("the only one is off", &alone(""), true),
+            (
+                "both are off",
+                &alone("<BootTrigger><Enabled>false</Enabled></BootTrigger>"),
+                true,
+            ),
+            ("one at logon is left", &alone("<LogonTrigger />"), false),
+            (
+                "one with a name is left",
+                &alone("<BootTrigger id=\"b\"><Delay>PT1M</Delay></BootTrigger>"),
+                false,
+            ),
+            ("nothing starts it", &none, true),
         ] {
             let found = read(&plain, edit, Source::default());
-            assert_eq!((found.ended, found.time), (ended, text("03:07")), "{what}");
+            let time = text("03:07").filter(|_| what != "nothing starts it");
+            assert_eq!((found.ended, found.time), (ended, time), "{what}");
         }
     }
 
@@ -2213,6 +2274,17 @@ mod tests {
             )
         );
         assert!(task_again(URL, "f", None).contains(" --schedule HH:MM "));
+        // Every mark that PowerShell takes for a single quote, and no other.
+        for mark in ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {
+            assert_eq!(
+                powershell_quoted(&format!("a{mark}")),
+                format!("'a{mark}{mark}'")
+            );
+        }
+        assert_eq!(
+            powershell_quoted("\u{2017}\"`\u{201c}"),
+            "'\u{2017}\"`\u{201c}'"
+        );
     }
 
     #[test]
@@ -3029,6 +3101,8 @@ mod tests {
         for file in [
             "/home/user/.pseudolife-mcp/banks/0a/unattended-update.token",
             "/home/a b/100%/o'brien/\"quoted\"/back\\slash$x.token",
+            "/home/\u{2018}a\u{2019}\u{201a}b\u{201b}'/x.token",
+            "/home/ends with one\u{2019}",
         ] {
             let lines = environment_lines(false, Some(file)).unwrap();
             let unit = service_body(NAME, &argv, &lines).unwrap();
@@ -3036,6 +3110,12 @@ mod tests {
             let script = windows_wrapper(&[(FILE, file.to_owned())], &argv).unwrap();
             assert_eq!(script_token_file(&script).as_deref(), Some(file));
             assert_eq!(flag_value(&script, '\'').as_deref(), Some(URL));
+            assert!(script.contains(&powershell_quoted(file)));
+        }
+        // Text that PowerShell ends before the statement does names no file.
+        for text in ["'/a\u{2019}b.token'", "'/a.token' + 'b'", "'/a.token"] {
+            let script = format!("$env:{FILE}={text};& 'x'");
+            assert_eq!(script_token_file(&script), None, "{text}");
         }
         let lines = environment_lines(false, None).unwrap();
         assert_eq!(

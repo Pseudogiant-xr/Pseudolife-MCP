@@ -1242,6 +1242,17 @@ fn task(url: &str, file: Option<&Path>) -> Task {
     }
 }
 
+/// A file of its own in `folder`, removed at the end.
+struct Near(PathBuf);
+impl Drop for Near {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+fn tempfile_in(folder: &Path) -> Near {
+    Near(folder.join(format!("near-{}.token", uuid::Uuid::new_v4())))
+}
+
 /// What the look at the task says, and the command in it.
 fn looked(folders: &Folders<'_, Banks>, task: &Task) -> Option<String> {
     match block(folders.task(task)) {
@@ -1266,7 +1277,7 @@ fn the_scheduled_task_gets_a_line_only_when_its_bank_refuses_its_login() {
     assert_eq!(
         line,
         format!(
-            "The scheduled update: it has no login that the bank at {FAR} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in PowerShell: {}",
+            "The scheduled update: it has no login that the bank at {FAR} accepts, so it installs nothing. Its task was not changed. This makes the task new, and what you changed in it is lost; run it in a new PowerShell window: {}",
             task_again(FAR, "<private token file>", Some("03:07"))
         )
     );
@@ -1298,8 +1309,38 @@ fn the_scheduled_task_gets_a_line_only_when_its_bank_refuses_its_login() {
     ] {
         assert_eq!(said(&banks, &task), None);
     }
+    // Nor on a computer without a bank, or where Docker does not say: the run
+    // needs no login there.
+    for local in [Local::None, Local::Unknown] {
+        assert_eq!(looked(&home.folders(&banks, local), &scheduled()), None);
+    }
     assert!(banks.seen.borrow().is_empty() && banks.looked.borrow().is_empty());
     assert!(!home.store().folder(&Address::parse(FAR).unwrap()).exists());
+}
+
+/// A path that is not full starts in another folder for the run than for this
+/// look, so no file is opened for it. The file is there in both.
+#[test]
+fn a_token_file_without_its_full_path_names_no_file() {
+    let home = Home::new();
+    let here = std::env::current_dir().unwrap();
+    let near = tempfile_in(&here);
+    home.token(&near.0, "t-another");
+    let name = near.0.file_name().unwrap();
+    let banks = Banks::default().with(FAR, None, &[("t-new", None)]);
+    let folders = home.folders(&banks, own());
+    for (file, opened) in [
+        (near.0.clone(), true),
+        (name.into(), false),
+        (Path::new(".").join(name), false),
+    ] {
+        banks.seen.borrow_mut().clear();
+        folders.asked.borrow_mut().clear();
+        let line = looked(&folders, &task(FAR, Some(&file)));
+        assert_eq!(line.is_some(), opened, "{}", file.display());
+        let sent: &[&str] = if opened { &["t-another"] } else { &[] };
+        assert_eq!(banks.saw(FAR), sent, "{}", file.display());
+    }
 }
 
 /// No bank sees a token that is known to be another one's.

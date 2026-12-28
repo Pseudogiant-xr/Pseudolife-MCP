@@ -304,6 +304,15 @@ pub(crate) fn expand_user(path: &Path) -> io::Result<PathBuf> {
     )
 }
 
+/// The token file that an app's entry or a schedule names, when it is a full
+/// path. Any other one starts in the folder of whoever reads it, so for this
+/// run it names no file.
+pub(crate) fn full_path_named(file: &str) -> Option<PathBuf> {
+    expand_user(Path::new(file))
+        .ok()
+        .filter(|path| path.is_absolute())
+}
+
 fn expand_user_with(
     path: &Path,
     home: Option<&Path>,
@@ -627,6 +636,26 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    /// Only a full path names the same file for everybody who reads it.
+    #[test]
+    fn a_path_that_is_not_full_names_no_file() {
+        let home = expand_user(Path::new("~")).unwrap();
+        assert_eq!(full_path_named("~/a.token"), Some(home.join("a.token")));
+        let full = home.join("a.token");
+        assert_eq!(full_path_named(full.to_str().unwrap()), Some(full));
+        let partial: &[&str] = if cfg!(windows) {
+            &["C:a.token", "\\a.token"]
+        } else {
+            &["C:\\a.token"]
+        };
+        for file in ["", "a.token", "./a.token", "../a.token"]
+            .iter()
+            .chain(partial)
+        {
+            assert_eq!(full_path_named(file), None, "{file}");
+        }
+    }
+
     #[test]
     fn test_named_user_expansion_matches_python_without_reading_live_homes() {
         let home = Path::new("/fixture/profiles/current");

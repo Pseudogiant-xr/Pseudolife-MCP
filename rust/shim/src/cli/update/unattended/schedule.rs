@@ -484,8 +484,25 @@ fn install_systemd(
     result
 }
 
+/// What PowerShell reads as a single quote: each ends a text in such quotes,
+/// and two in a row stand for one inside it.
+fn single_quote(letter: char) -> bool {
+    matches!(letter, '\'' | '\u{2018}'..='\u{201b}')
+}
+
+fn powershell_quoted(text: &str) -> String {
+    let mut out = String::from("'");
+    for letter in text.chars() {
+        if single_quote(letter) {
+            out.push(letter);
+        }
+        out.push(letter);
+    }
+    out + "'"
+}
+
 fn powershell_literal(text: &str) -> Result<String> {
-    Ok(format!("'{}'", checked(text)?.replace('\'', "''")))
+    checked(text).map(powershell_quoted)
 }
 
 fn windows_powershell() -> Result<String> {

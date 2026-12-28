@@ -18,9 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// The longest that the step may take, for a folder on a drive that does not
-/// answer: reading it has no limit of its own. Not measured. The step's own
-/// waits are about two minutes for Docker, at most five for Codex and its
-/// projects, and ten seconds for each entry whose bank is silent.
+/// answer: reading it has no limit of its own. Not measured, and not a sum of
+/// the waits inside: an ordinary run ends within seconds.
 const LONGEST: Duration = Duration::from_secs(600);
 
 /// What `work` gives, unless it takes longer than `limit`. Then it is left

@@ -12097,9 +12097,9 @@ There is nothing to do, and each app that changed gets one line.
   others, and the address is written beside the token file, unless another
   configuration of Codex or a project you trust sets an address or passes one
   on. Then it stays as it is and one line says why.
-- Codex is asked before its login moves. When it does not answer, or when
-  another configuration of Codex sets the address or the login, the entry stays
-  as it is and one line says why.
+- Codex is asked before the login in its `config.toml` moves. When it does not
+  answer, or when another configuration of Codex sets the address or the login,
+  the entry stays as it is and one line says why.
 - Codex's login stays where it is while a project you trust names another
   address and no token file, because that project works with the same login.
   To let it move, give the project's `.codex/config.toml` a
@@ -12109,8 +12109,8 @@ There is nothing to do, and each app that changed gets one line.
   drop-in for example, stays as it is, and one line names it.
 - The scheduled task of Windows is never changed by an update. When its bank
   refuses its login, one line says so and gives the command that sets the task
-  up again. The command makes the task new, so what you changed in the task is
-  lost.
+  up again, for a new PowerShell window. The command makes the task new, so
+  what you changed in the task is lost.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 

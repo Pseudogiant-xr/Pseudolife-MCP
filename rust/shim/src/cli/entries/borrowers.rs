@@ -13,7 +13,6 @@ use crate::bank_store::App;
 use crate::cli::connect::files::{self, Read};
 use crate::cli::connect::pyjson::J;
 use crate::daemon_url::DEFAULT_URL;
-use std::path::Path;
 
 /// Who stands in the way when Claude Code's settings go from `before` to
 /// `after`.
@@ -89,8 +88,8 @@ fn borrows(entry: &Entry, file: Option<&str>, settings: Option<&Address>) -> Opt
     }
     let address = Address::parse(url).ok()?;
     let refused = |file: &str| {
-        crate::credentials::expand_user(Path::new(file))
-            .is_ok_and(|file| crate::bank_store::check(&file, url).is_err())
+        crate::credentials::full_path_named(file)
+            .is_some_and(|file| crate::bank_store::check(&file, url).is_err())
     };
     // One that is refused today already loses nothing.
     let stays = settings == Some(&address) || file.is_some_and(refused);

@@ -10,9 +10,11 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The longest look at all trusted projects together. Not measured; the
-/// largest known repositories take a second each on a local disk.
-const LONGEST: Duration = Duration::from_secs(120);
+/// How long an update looks at all trusted projects together. It is compared
+/// between two projects, so a drive that hangs in one is not cut short here.
+/// Not measured; the largest known repositories take a second each on a local
+/// disk.
+pub(super) const LONGEST: Duration = Duration::from_secs(120);
 
 const KEYS: [&str; 3] = [URL_KEY, FILE_KEY, TOKEN_KEY];
 
@@ -87,14 +89,17 @@ fn folders(config: &Value, starts: &Starts, late: &dyn Fn() -> bool) -> Option<V
 
 /// Asks Codex about every folder that a trusted project has settings in.
 /// `config` is Codex's answer to `config/read` where no project counts. In a
-/// folder that Codex refuses to read, it does not start either.
+/// folder that Codex refuses to read, it does not start either. After `longest`
+/// no further project is looked at, and `unread` says so.
 pub(in crate::cli) async fn projects(
     starts: &Starts,
     client: &mut impl Rpc,
     config: &Value,
+    longest: Option<Duration>,
 ) -> Projects {
     let started = Instant::now();
-    projects_until(starts, client, config, &|| started.elapsed() > LONGEST).await
+    let late = || longest.is_some_and(|longest| started.elapsed() > longest);
+    projects_until(starts, client, config, &late).await
 }
 
 async fn projects_until(
@@ -245,7 +250,7 @@ mod tests {
             (&plain, "trusted"),
             (&home.0.join("gone"), "trusted"),
         ]);
-        let told = projects(&Starts::default(), &mut client, &config).await;
+        let told = projects(&Starts::default(), &mut client, &config, None).await;
         assert_eq!(client.1, [app.clone(), part.clone()]);
         let text = |text: &str| Some(text.to_owned());
         let expected = [
@@ -277,7 +282,7 @@ mod tests {
         ];
         let mut client = Answers(answers.into(), vec![]);
         let config = trusting(&[(&late, "trusted"), (&refused, "trusted")]);
-        let told = projects(&Starts::default(), &mut client, &config).await;
+        let told = projects(&Starts::default(), &mut client, &config, None).await;
         assert_eq!(client.1.len(), 2);
         assert!(told.found.is_empty());
         let why = format!(
@@ -314,6 +319,21 @@ mod tests {
         }
     }
 
+    /// The limit is the caller's: `connect` can look for as long as it takes.
+    #[tokio::test]
+    async fn the_caller_sets_how_long_the_look_may_take() {
+        let home = Home::new();
+        let folder = home.with_settings("a");
+        let config = trusting(&[(&folder, "trusted")]);
+        for (longest, asked) in [(None, 1), (Some(LONGEST), 1), (Some(Duration::ZERO), 0)] {
+            let nothing = json!({"config": {}, "layers": []});
+            let mut client = Answers([(folder.clone(), Ok(nothing))].into(), vec![]);
+            let told = projects(&Starts::default(), &mut client, &config, longest).await;
+            assert_eq!(client.1.len(), asked, "{longest:?}");
+            assert_eq!(told.unread.len(), 1 - asked, "{longest:?}");
+        }
+    }
+
     /// Where the user marks the top of a project in another way, a session in
     /// any folder below has settings of its own.
     #[tokio::test]
@@ -329,7 +349,7 @@ mod tests {
             let mut client = Answers(answers.into(), vec![]);
             let mut config = trusting(&[(&work, "trusted")]);
             config["config"]["project_root_markers"] = marks;
-            projects(&Starts::default(), &mut client, &config).await;
+            projects(&Starts::default(), &mut client, &config, None).await;
             assert_eq!(client.1, asked);
         }
     }
