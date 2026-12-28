@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "The atlas follows the native Rust implementation. The 0.33.0 check covered changes since v0.32.0, including the shared library of client and daemon, one transaction for a save on a full bank, words of a note kept for search, the board address a token file can name, and backups that keep the last state archive.",
-  "version": "0.33.0",
+  "note": "The atlas follows the native Rust implementation. The 0.34.0 check covered changes since v0.33.0, including one login per app in the folder of its bank, `connect` and `move` changing address and login in one write, an undo that keeps later writes, the deep dream's rule for one name, Console settings that count without a restart, and the callers the extractor shims answer.",
+  "version": "0.34.0",
   "schema": 62,
-  "verified": "2026-12-26"
+  "verified": "2026-12-29"
  },
  "groups": {
   "clients": {
@@ -499,8 +499,8 @@
    "p": "rust/daemon/src/config_io.rs",
    "d": [
     "88 scalar knobs only — never structural fields",
-    "Atomic merge into config.yaml (.bak first) + live in-process mutate",
-    "Only 7 knobs apply live (apply_live); the rest persist and answer restart_required",
+    "Atomic merge into config.yaml (.bak first) + a new live config snapshot",
+    "54 knobs apply live; while a provider key is set, the Extractor, Dream and Deep dream groups wait too, which leaves 7; the rest persist and answer restart_required",
     "v54: coordination.maintainer.* (rp_id, origin, the ring cap) is file-only: a patch naming it is refused config_protected before any knob lookup"
    ]
   },
@@ -864,7 +864,7 @@
     "Review-queue judges (2026-09-02): judge_links · judge_junk · judge_candidates · judge_slot_pairs share the merge judge's transport; run_sweep_once runs each as a bounded, mode-gated batch; v56: the link judge takes a second opinion from the merge judge's second model (link_judge_two_vote) and the merge judge a third on split rows (judge_tiebreak_mode), both shadow by default; the two modes are not part of the judging policy, so promoting one applies its gates to the votes already recorded; review_queue_health carries judge_agreement (2026-10-18): every recorded vote scored against the human or agent decision that followed (merge and junk from the merge_decisions.votes snapshot, links from their rows), the number a mode is promoted on",
     "Retire-not-delete (2026-09-03): the curation judge's auto forget retires the losing slot through lesson_forget/world_forget (store_decisions audit, lesson_restore/world_restore undo); merge and junk rejects write text-keyed tombstones to dismissed_pairs; the merge judge builds evidence at judge_snippet_max_chars (default 240 — the 2026-09-03 full-length ladder measured 3000 as no better) and stamps it on each proposal",
     "Dream stall (2026-09-28): a due backlog no dream served for three sweeps surfaces in status, /health and the briefing and posts a board notice; the stall records its cause, endpoint and model when known, and every line names that cause (or says it is unknown) and one fix without quoting the upstream (dream/stall_text.rs; 0.28.1); with no pass in flight and a stall the overdue rule did not open, a healthy answer from the primary's health check closes it always while the fallback serves, and a stall that stops dreams only when no pass is due, it names that endpoint and the check disproves its cause (last_stall.recovered_by probe); otherwise only a dream that extracts closes it (recovered_by dream); the merge judge's relate verdict rejects the merge and files the named relation as a link proposal",
-    "Single flight (dream/flight.rs; 0.29.0): one process-local record under one lock is both the guard and the progress. run_auto answers settings no extractor can be built from (extractor_mode fallback with no fallback endpoint, extractor::unbuildable) with their error before the flight, then takes the flight (phase pull) before it builds the extractor, so a run refused the flight returns at once, never probes and never rewrites last_dream_extractor: its reply is exactly skipped dream_in_progress, pulled 0, claims 0, running and a detail sentence naming who started the running dream and its phase and saying the request was not queued, with no extractor; a build that still fails withdraws the flight and leaves last_run alone. The dream status (memory_dream status, GET /api/dream/status, the overview's dream block) carries running (trigger sweep / session_end / rest / mcp, started_at, phase pull / extract / extract_each / write / events / commit / follow_up, pulled, extracted, done, claims, claims_done) or null, and last_run (outcome finished / held / failed / abandoned, with finished_at, pulled, claims, quarantined, member_added_with_contained, literal_exempt_confirmed, hold_phase, error and detail) or null before the first dream since start; the guard's Drop clears running however the pass ends, a panic or a dropped sweep pass recorded as abandoned",
+    "Single flight (dream/flight.rs; 0.29.0): one process-local record under one lock is both the guard and the progress. run_auto answers settings no extractor can be built from (extractor_mode fallback with no fallback endpoint, extractor::unbuildable) with their error before the flight, then takes the flight (phase pull) before it builds the extractor, so a refused run returns at once, never probes and never rewrites last_dream_extractor: its reply is skipped dream_in_progress with running and a detail sentence naming who started the running dream and its phase and saying the request was not queued, or, while an undo holds the flight, skipped undo_in_progress; both with pulled 0, claims 0 and no extractor; a build that still fails withdraws the flight and leaves last_run alone. The dream status (memory_dream status, GET /api/dream/status, the overview's dream block) carries running (trigger sweep / session_end / rest / mcp, started_at, phase pull / extract / extract_each / write / events / commit / follow_up, pulled, extracted, done, claims, claims_done) or null, and last_run (outcome finished / held / failed / abandoned, with finished_at, pulled, claims, quarantined, member_added_with_contained, literal_exempt_confirmed, hold_phase, error and detail) or null before the first dream since start; the guard's Drop clears running however the pass ends, a panic or a dropped sweep pass recorded as abandoned",
     "memory.dream.known_members_window sets a line budget for showing current set members to the extractor. The default of zero leaves the prompt unchanged (dream/members_hint.rs)."
    ]
   },
@@ -1384,7 +1384,7 @@
    "s": "GitHub Actions test suite",
    "p": ".github/workflows/ci.yml",
    "d": [
-    "The test job uses pgvector on PostgreSQL 18 and installs the test tooling only (rust/ci/requirements-tests.txt and requirements-evals.txt). Scope selects the applicable lanes.",
+    "The two test halves (the test job only requires both) use pgvector on PostgreSQL 18 and install the test tooling only (rust/ci/requirements-tests.txt and requirements-evals.txt). Scope selects the applicable lanes.",
     "Separate from evals/: no benchmark runs in CI (tests import eval modules)",
     "Also test-lite-windows / test-lite-macos (Windows and macOS lanes over the live test files) and frontend (type check, vitest, committed-build diff)"
    ]
@@ -1471,9 +1471,9 @@
    "s": "re-point client registrations at a daemon",
    "p": "rust/shim/src/cli/connect/mod.rs",
    "d": [
-    "Plan → confirm → verify → apply, all or nothing, across claude-code / codex / claude-desktop / gemini registrations and the hooks' URL + token-file copies; every file backed up and read back; never creates a registration",
+    "Plan → confirm → verify → apply, app by app (one that is refused keeps its whole entry), across claude-code / codex / claude-desktop / gemini / antigravity registrations and the hooks' URL + token-file copies; every file backed up and read back; never creates a registration",
     "Verify = the shim's token-file check, an authenticated no-redirect request and an MCP handshake with the board check-in off (a child of this client run from the temp dir, given only the target's URL and credential), before anything is written; a remote target gets PSEUDOLIFE_MCP_NO_SPAWN=1; Codex is written through its app-server (setup/codex.rs)",
-    "--code / --read-code joins a bank: runs pair only after confirmation (--dry-run never spends a code), then connects with the new token file"
+    "--code / --read-code joins a bank: runs pair only after confirmation (--dry-run never spends a code), then stores the new login as a token file of each app"
    ]
   },
   {
@@ -1587,7 +1587,7 @@
     "One JSON report: installed versions, credential source, /health (2 s cap), an MCP stdio handshake (instructions, tool count, annotations), wake state, Codex hooks, coordination snapshot, a leftover retired tunnel store; exit 0 only when ok",
     "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>; a dream stall prints /health's identifier-free stall line (an older daemon's by its reason, pointing at memory_dream(action=\"status\"))",
     "--agent-state adds a read_only POST /api/coordination/context; --disposable-proof is the one writing mode and needs an explicit PSEUDOLIFE_TEST_DATABASE_URL",
-    "maintainer_passkeys, only when the board is on for this token: GET /api/maintainer with the bearer → on (rp_id, origin, active keys, and a note that the database password or a host shell can also reset them) / off (unset) / invalid (the config_problem rule: fails the report, MaintainerPasskeysInvalid, recovery names maintainer setup) / unsupported / not_checked"
+    "maintainer_passkeys, only when the board is on for this token: GET /api/maintainer with the bearer → on (rp_id, origin, active keys, and a note that the database password or a host shell can also reset them) / off (unset) / invalid (the config_problem rule: fails the report, MaintainerPasskeysInvalid, recovery names maintainer setup) / unsupported / not_owner / not_checked"
    ]
   },
   {
@@ -1645,7 +1645,7 @@
    "p": "rust/daemon/src/maintainer_ops.rs",
    "d": [
     "The ten /api/maintainer* routes (status, challenge, enrol, send, role, cancel, revoke, repudiate, sent, inbox): 7 POST in maintainer_ops.rs, 3 GET in read/maintainer.rs",
-    "Gate: a configured bearer (tokenless refuses), a request principal the board admits (never maintainer), Postgres, and coordination.maintainer rp_id/origin that pass config_problem() (https://<rp_id>[:port], or http://localhost[:port] with rp_id localhost; never the scheme's default :443 / :80, which a browser leaves out of the origin), else 409 maintainer_https_required; the origin is never read from a request header",
+    "Gate: a configured bearer (tokenless refuses), a request principal that is the bank owner's and that the board admits (never maintainer), Postgres, and coordination.maintainer rp_id/origin that pass config_problem() (https://<rp_id>[:port], or http://localhost[:port] with rp_id localhost; never the scheme's default :443 / :80, which a browser leaves out of the origin), else 409 maintainer_https_required; the origin is never read from a request header",
     "Stateless challenges (maintainer_ops.rs): canonical JSON payload with purpose, nonce, expiry (120 s) and every deciding input, HMAC-SHA256 under the meta row maintainer_secret_v1; the WebAuthn challenge is sha256(payload); completion checks MAC, purpose, expiry, assertion, then spends the nonce in the action's transaction",
     "maintainer_webauthn.rs: strict CBOR/COSE and clientDataJSON parsing with aws-lc-rs signatures (ES256 DER, EdDSA, RS256 PKCS#1 v1.5 n>=2048 e=65537; no PSS); UP+UV required; exact origin and rpIdHash; crossOrigin/topOrigin refused; sign-count compare-and-set, a regression flags the key; every failure is assertion_invalid with the check in the log only",
     "Enrolment: first key by host code (pseudolife-mcp maintainer enrol-code) stays pending until maintainer confirm; later keys need an enrol-approve signature and sit 24 h in quarantine, cancellable by any older key; a key revokes only itself; host revoke and reset (rotates the secret) via the shim's maintainer CLI (cli/maintainer/)",
