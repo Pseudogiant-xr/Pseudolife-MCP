@@ -1957,7 +1957,10 @@ refusal above, file claims, park clearing, and awareness over three open
 sessions against a cap of two, with and without the caller's own session)
 and the board tables after each write with the Python oracle. It went with
 the other board scenarios; its definition stands at `d473cac44`
-(`harness/board/scenarios.py`). The tools resolve their principal as
+(`harness/board/scenarios.py`). It had to catch the
+`mcp-agents-no-file-claim`, `mcp-agents-no-awareness`,
+`mcp-agents-awareness-self` and `mcp-agents-awareness-order` mutants, which
+no test runs now. The tools resolve their principal as
 `authenticated_principal` does (a configured bearer only).
 
 ### Tool argument binding (2026-10-16)
