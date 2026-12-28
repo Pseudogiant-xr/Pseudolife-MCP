@@ -96,7 +96,8 @@ Each change waits for hosted CI once, on its batch:
 - **A batch pull request** (from `integrate/*`) runs everything its diff
   needs, exactly as every pull request did before 2026-10-21 (the
   Rust-only, documentation-only and Rust and documentation scope skips
-  still apply). The full Python suite (`test`) and the Windows product paths
+  still apply), except a macOS job that was [asked for
+  early](#asking-for-the-mac-early) on the same commit. The full Python suite (`test`) and the Windows product paths
   (`test-lite-windows`) each run as two halves side by side, and each of the
   two names is a gate that passes only when both of its halves passed.
 - **A batch that changes only Rust and documentation** (maintainer ruling,
@@ -125,7 +126,8 @@ Each change waits for hosted CI once, on its batch:
   whose own conclusion there was `success` is skipped; a skipped, failed or
   cancelled one runs. The macOS job also counts as passed when the batch
   skipped it for an early run that passed on the same commit ([Asking for
-  the Mac early](#asking-for-the-mac-early)). A Rust-only batch skipped the Python suite lanes, and
+  the Mac early](#asking-for-the-mac-early)).
+  A Rust-only batch skipped the Python suite lanes, and
   since the Python freeze its master push skips them too (`ci.yml`'s scope
   classifies the push by its merge); the next nightly (on master's tip,
   which contains it) then runs them, because `ops/ci_push_passed.py
