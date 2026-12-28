@@ -376,57 +376,6 @@ pub(in crate::cli) fn loads_noting_duplicates(
     Ok((reader.at == text.len()).then_some((value, reader.duplicate)))
 }
 
-fn numeric(value: &J) -> Option<Number<'_>> {
-    match value {
-        J::Bool(value) => Some(Number::Int(if *value { "1" } else { "0" })),
-        J::Int(digits) => Some(Number::Int(digits)),
-        J::Float(value) => Some(Number::Float(*value)),
-        _ => None,
-    }
-}
-
-enum Number<'a> {
-    Int(&'a str),
-    Float(f64),
-}
-
-/// Python's exact int/float comparison.
-fn int_equals_float(digits: &str, value: f64) -> bool {
-    if !value.is_finite() || value.fract() != 0.0 {
-        return false;
-    }
-    format!("{value:.0}") == digits || (value == 0.0 && digits == "0")
-}
-
-/// Python `==` between two values `json.loads` produced: dicts compare
-/// unordered, bool/int/float numerically and exactly, and NaN equals NaN
-/// because json returns one shared NaN object (identity wins in a dict).
-pub(in crate::cli) fn py_eq(a: &J, b: &J) -> bool {
-    if let (Some(x), Some(y)) = (numeric(a), numeric(b)) {
-        return match (x, y) {
-            (Number::Int(x), Number::Int(y)) => x == y,
-            (Number::Float(x), Number::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
-            (Number::Int(x), Number::Float(y)) | (Number::Float(y), Number::Int(x)) => {
-                int_equals_float(x, y)
-            }
-        };
-    }
-    match (a, b) {
-        (J::Null, J::Null) => true,
-        (J::Str(x), J::Str(y)) => x == y,
-        (J::List(x), J::List(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| py_eq(x, y)),
-        (J::Dict(x), J::Dict(y)) => {
-            x.len() == y.len()
-                && x.iter().all(|(key, value)| {
-                    y.iter()
-                        .find(|(other, _)| other == key)
-                        .is_some_and(|(_, other)| py_eq(value, other))
-                })
-        }
-        _ => false,
-    }
-}
-
 /// Python `repr()` of a value `json.loads` produced.
 pub(in crate::cli) fn py_value_repr(value: &J) -> String {
     match value {
@@ -580,32 +529,6 @@ mod tests {
         );
         assert_eq!(J::Float(f64::NAN).py_str().unwrap(), "nan");
         assert_eq!(J::Float(f64::NEG_INFINITY).py_str().unwrap(), "-inf");
-    }
-
-    #[test]
-    fn equality_is_python_dict_equality() {
-        let a = loads("{\"x\": 1, \"y\": [1.0, true]}").unwrap().unwrap();
-        let b = loads("{\"y\": [1, 1], \"x\": 1.0}").unwrap().unwrap();
-        assert!(py_eq(&a, &b));
-        // json's NaN is one module constant, so dict equality holds by identity.
-        let nan = loads("{\"x\": NaN}").unwrap().unwrap();
-        assert!(py_eq(&nan, &nan.clone()));
-        assert!(!py_eq(
-            &loads("[1]").unwrap().unwrap(),
-            &loads("[\"1\"]").unwrap().unwrap()
-        ));
-        assert!(!py_eq(
-            &loads("{\"x\": 1}").unwrap().unwrap(),
-            &loads("{\"x\": 1, \"y\": 2}").unwrap().unwrap()
-        ));
-        assert!(py_eq(
-            &J::Int("9007199254740993".into()),
-            &J::Int("9007199254740993".into())
-        ));
-        assert!(!py_eq(
-            &J::Int("9007199254740993".into()),
-            &J::Float(9007199254740992.0)
-        ));
     }
 
     #[test]

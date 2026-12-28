@@ -7,7 +7,6 @@ use crate::bank_store::{App, BankStore, TokenFor};
 use crate::cli::connect::starts::Starts;
 use crate::cli::entries;
 use crate::cli::entries::asking::Http;
-use crate::cli::entries::borrowers;
 use crate::cli::entries::folders::{Asked, Bank, Folders, HeldUp, Named, Report, Standing};
 use crate::cli::entries::own_bank::{Docker, Local};
 use serde_json::{Value, json};
@@ -123,7 +122,7 @@ fn folders<'a>(
 /// Who stands in the way when Claude Code's settings go from `before` to
 /// `after`: address, token file and token, as their `env` names them.
 pub(in crate::cli) fn settings_held_up(before: &Named, after: &Named) -> Option<HeldUp> {
-    borrowers::held_up(before, after)
+    crate::cli::connect::pair::settings_held_up(before, after)
 }
 
 /// The Docker command line.

@@ -565,8 +565,7 @@ Choose `--client claude`, `--client gemini`, or a comma-separated list as
 needed: every app in the list uses this one token file. On another computer,
 use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
 each with its own pairing code or private token file. To repoint clients that are
-already registered (connect does not create missing registrations, and does not
-change Google Antigravity's entry):
+already registered (connect does not create missing registrations):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \

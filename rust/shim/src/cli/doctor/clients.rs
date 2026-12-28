@@ -177,6 +177,53 @@ fn saved_credentials(
     Ok((Vec::new(), None))
 }
 
+/// Where the apps of this computer are connected, when that is more than one
+/// address: the rest of the report is about one of them only.
+pub(super) async fn app_addresses(checked: Option<&str>) -> Option<String> {
+    use crate::bank_address::Address;
+    use crate::cli::entries::{Found, Place, folders::app_name, json::Part, places};
+    let mut found: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+    for place in places(false).0 {
+        // What a project's repository names is not this user's choice.
+        if matches!(&place, Place::Json(json) if matches!(json.part, Part::Shared(_))) {
+            continue;
+        }
+        let Found::Entry(entry) = place.read().await else {
+            continue;
+        };
+        // An HTTP entry's address goes on with the path of its service.
+        let address = entry
+            .url
+            .text()
+            .and_then(|url| reqwest::Url::parse(url).ok())
+            .and_then(|url| Address::parse(&url.origin().ascii_serialization()).ok());
+        if let Some(address) = address {
+            let apps = found.entry(address.to_string()).or_default();
+            let app = app_name(place.app());
+            if !apps.contains(&app) {
+                apps.push(app);
+            }
+        }
+    }
+    if found.len() < 2 {
+        return None;
+    }
+    let list: Vec<String> = found
+        .iter()
+        .map(|(address, apps)| format!("{address}: {}", apps.join(", ")))
+        .collect();
+    let about = checked
+        .and_then(|url| Address::parse(url).ok())
+        .map_or(String::new(), |url| {
+            format!(" This report is about {url} only.")
+        });
+    Some(format!(
+        "the apps on this computer are connected to {} addresses ({}).{about} To bring an app to another one: pseudolife-mcp connect <address> --client <app>",
+        found.len(),
+        list.join("; ")
+    ))
+}
+
 /// The login of `app`'s entry, if it has one for the address in use. An entry
 /// that names no address is for `unnamed`, or for the shell's without that.
 fn credential_overrides(

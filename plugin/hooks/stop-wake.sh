@@ -532,6 +532,32 @@ claude_connection() {
     gate_auth "${PSEUDOLIFE_MCP_TOKEN:-}" "${PSEUDOLIFE_MCP_TOKEN_FILE:-}"
 }
 
+# Whether the saved connection holds an address and a login for it that can both
+# be read. It was saved as a whole, so it then counts before every variable that
+# Codex inherited. Anything else is for the checks below.
+saved_pair() {
+    local token
+    [ -n "$1" ] && [ -n "$2" ] && private_regular "$2" 4096 || return 1
+    token=$(token_for_address "$2" "${1%/}" 2>/dev/null) || return 1
+    case "${token%$'\r'}" in ''|*[[:space:]]*) return 1 ;; esac
+}
+
+# Reads the address and the token file of the saved connection from the file in
+# one read. False when it is not as `connect`, `update` and the installers write
+# it.
+read_connection() {
+    local first version url file last more=""
+    {
+        IFS= read -r first && IFS= read -r version && IFS= read -r url &&
+            IFS= read -r file && IFS= read -r last &&
+            ! IFS= read -r more && [ -z "$more" ]
+    } < "$1" || return 1
+    [ "$first$version$last" = '{  "version": 1,}' ] || return 1
+    URL_B64=$(printf '%s\n' "$url" |
+        sed -n 's/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p')
+    TOKEN_FILE_B64=$(printf '%s\n' "$file" |
+        sed -n 's/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p')
+}
 decode_connection_value() {
     local value
     if value=$(printf '%s' "$1" | base64 --decode 2>/dev/null); then
@@ -544,28 +570,28 @@ decode_connection_value() {
 # Codex's daemon: the managed connection file setup writes under the Codex
 # home (a canonical five-line record naming the daemon URL and a rotatable
 # bearer file, base64), else the explicit settings, with the same checks
-# coordination-start.sh and session-end.sh make: an explicit URL may not
-# disagree with the managed one, an explicit credential file needs the
-# matching managed URL, and a tokenless managed connection ignores both.
+# coordination-start.sh and session-end.sh make: a managed connection whose
+# address and login can both be read, and a tokenless one, ignore the explicit
+# settings. Else an explicit URL may not disagree with the managed one, and an
+# explicit credential file needs the matching managed URL.
 codex_connection() {
     local home="${CODEX_HOME:-${HOME}/.codex}" connection managed="" managed_url=""
-    local managed_token_file="" url_b64 token_b64 tokenless="" explicit_url="" token_file=""
+    local managed_token_file="" tokenless="" explicit_url="" token_file="" saved=""
     connection="$home/pseudolife/connection.json"
     if [ -e "$connection" ]; then
-        private_regular "$connection" 16384 || return 1
-        [ "$(wc -l < "$connection")" -eq 5 ] &&
-            [ "$(sed -n '1p' "$connection")" = '{' ] &&
-            [ "$(sed -n '2p' "$connection")" = '  "version": 1,' ] &&
-            [ "$(sed -n '5p' "$connection")" = '}' ] || return 1
-        url_b64=$(sed -n '3s/^  "daemon_url": "\([A-Za-z0-9+\/=]*\)",$/\1/p' "$connection")
-        token_b64=$(sed -n '4s/^  "token_file": "\([A-Za-z0-9+\/=]*\)"$/\1/p' "$connection")
-        managed_url=$(decode_connection_value "$url_b64")
-        managed_token_file=$(decode_connection_value "$token_b64")
+        private_regular "$connection" 16384 && read_connection "$connection" || return 1
+        managed_url=$(decode_connection_value "$URL_B64")
+        managed_token_file=$(decode_connection_value "$TOKEN_FILE_B64")
         [ -n "$managed_url" ] || return 1
         managed=1
     fi
     if [ -n "$managed" ] && [ -z "$managed_token_file" ]; then
         tokenless=1
+    elif [ -n "$managed" ] &&
+            [ -n "${PSEUDOLIFE_MCP_DAEMON_URL:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
+            saved_pair "$managed_url" "$managed_token_file"; then
+        saved=1
+        token_file=$managed_token_file
     else
         explicit_url="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
         token_file="${PSEUDOLIFE_MCP_TOKEN_FILE:-$managed_token_file}"
@@ -574,7 +600,7 @@ codex_connection() {
             [ "${explicit_url%/}" != "${managed_url%/}" ]; then
         return 1
     fi
-    if [ -z "$tokenless" ] && [ -n "$managed_url" ] &&
+    if [ -z "$tokenless$saved" ] && [ -n "$managed_url" ] &&
             [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ] &&
             { [ -z "$explicit_url" ] ||
               [ "${explicit_url%/}" != "${managed_url%/}" ]; }; then

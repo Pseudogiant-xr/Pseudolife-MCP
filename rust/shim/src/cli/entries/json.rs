@@ -77,20 +77,19 @@ pub(in crate::cli) fn claude_settings_in(path: PathBuf) -> Place {
 
 /// The registrations of single projects in Claude Code's own file, `data`.
 pub(in crate::cli) fn claude_projects(path: &Path, data: &Dict) -> Vec<Place> {
-    projects_in(path, data)
+    let Some(projects) = pyjson::get(data, "projects").and_then(J::as_dict) else {
+        return Vec::new();
+    };
+    projects
+        .iter()
+        .map(|(folder, _)| Place {
+            app: App::ClaudeCode,
+            part: Part::Project(folder.clone()),
+            path: path.to_path_buf(),
+            way: way(&["projects", folder, "mcpServers", SERVER]),
+        })
         .filter(|place| place.names(data))
         .collect()
-}
-
-/// The place of our entry in every project of `data`, there or not.
-fn projects_in<'a>(path: &'a Path, data: &'a Dict) -> impl Iterator<Item = Place> + 'a {
-    let projects = pyjson::get(data, "projects").and_then(J::as_dict);
-    projects.into_iter().flatten().map(|(folder, _)| Place {
-        app: App::ClaudeCode,
-        part: Part::Project(folder.clone()),
-        path: path.to_path_buf(),
-        way: way(&["projects", folder, "mcpServers", SERVER]),
-    })
 }
 
 /// Claude Desktop's registration in each of its files, under its own name
@@ -121,13 +120,16 @@ pub(in crate::cli) fn antigravity() -> Result<Place, Refusal> {
     Ok(Place {
         app: App::Antigravity,
         part: Part::Registration,
-        path: paths::home()?.join(".gemini/config/mcp_config.json"),
+        path: paths::home()?
+            .join(".gemini")
+            .join("config")
+            .join("mcp_config.json"),
         way: way(&["mcpServers", SERVER]),
     })
 }
 
 /// The value at `way`, null included; `None` where the way ends early.
-pub(super) fn at<'a>(data: &'a Dict, way: &[String]) -> Option<&'a J> {
+fn at<'a>(data: &'a Dict, way: &[String]) -> Option<&'a J> {
     let (last, parents) = way.split_last()?;
     let node = parents
         .iter()
@@ -163,17 +165,10 @@ impl Place {
     /// The registrations of single projects in the same file, and those the
     /// projects share; none when it cannot be read, which [`Self::read`] says.
     pub(in crate::cli) fn projects(&self) -> Vec<Place> {
-        self.projects_where(|place, data| place.names(data))
-    }
-
-    /// [`Self::projects`], those of this file as `there` says.
-    pub(super) fn projects_where(&self, there: impl Fn(&Place, &Dict) -> bool) -> Vec<Place> {
         let Ok(Read::Ok(data)) = files::read_json(&self.path) else {
             return Vec::new();
         };
-        let mut found: Vec<_> = projects_in(&self.path, &data)
-            .filter(|place| there(place, &data))
-            .collect();
+        let mut found = claude_projects(&self.path, &data);
         let folders = pyjson::get(&data, "projects").and_then(J::as_dict);
         for (folder, _) in folders.into_iter().flatten() {
             let path = Path::new(folder).join(".mcp.json");
@@ -300,7 +295,6 @@ impl Place {
     /// it gives no value, in one write of the whole file: [`Self::replace`]
     /// for a change of more than the pair. Whoever calls it has decided about
     /// a token that the entry holds itself.
-    #[allow(dead_code, reason = "connect changes its entries with it next")]
     pub(in crate::cli) fn edit(
         &self,
         expected: &Entry,
@@ -515,20 +509,6 @@ fn at_mut<'a>(data: &'a mut Dict, way: &[String]) -> Option<&'a mut J> {
     pyjson::get_mut(node, last)
 }
 
-/// The block of variables at `way`, empty where it is missing or null. The
-/// failures carry the names `connect` reports.
-pub(in crate::cli) fn env_at(data: &mut Dict, way: &[String]) -> Result<Dict, Fail> {
-    let (node, last) = parent_of(data, way)?;
-    match node.iter().find(|(name, _)| name == last).map(|(_, v)| v) {
-        None | Some(J::Null) => Ok(Vec::new()),
-        Some(J::Dict(env)) => Ok(env.clone()),
-        Some(_) => Err(Fail::Helper(format!(
-            "{} is not a JSON object",
-            way.join(".")
-        ))),
-    }
-}
-
 fn parent_of<'a, 'b>(
     data: &'a mut Dict,
     way: &'b [String],
@@ -538,15 +518,15 @@ fn parent_of<'a, 'b>(
     for name in parents {
         node = match pyjson::get_mut(node, name) {
             Some(J::Dict(child)) => child,
-            Some(_) => return Err(Fail::Name("TypeError")),
-            None => return Err(Fail::Name("KeyError")),
+            Some(_) => return Err(Fail("TypeError")),
+            None => return Err(Fail("KeyError")),
         };
     }
     Ok((node, last))
 }
 
 /// Put `env` at `way` in `data`, which was read from `path`, and save the
-/// file the way `connect` and the installers' Claude Code steps do: a private
+/// file the way the installers' Claude Code steps do: a private
 /// copy of an existing file beside it, named in `backup` as soon as it is
 /// there, then the whole file in one step. What the file holds by then is
 /// not compared: [`Place::replace`] does that.

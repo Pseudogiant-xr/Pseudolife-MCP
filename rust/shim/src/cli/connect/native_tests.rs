@@ -1,4 +1,4 @@
-//! The User-scope daemon URL and the Codex rows, through their seams: a fake
+//! The Windows variables and the Codex rows, through their seams: a fake
 //! registry backend and a fake Codex app-server. No test reads or writes
 //! the real registry, the real Codex home or a real Codex.
 use super::discover::{self, Ctx};
@@ -6,6 +6,7 @@ use super::user_env::{self, Backend, Value};
 use super::*;
 use serde_json::{Value as Json, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -13,17 +14,17 @@ const NEW: &str = "http://10.0.0.7:8765";
 const OLD: &str = "http://10.0.0.5:8765";
 
 #[test]
-fn an_unsupported_user_scope_url_is_redacted_and_planned() {
+fn an_unsupported_user_scope_url_is_redacted() {
     let rows = env_rows(FakeEnv {
         user: Some(value(
             "REG_SZ",
             "http://fixture-user:fixture-secret@[v1.x]:9",
-        ))
-        .into(),
+        )),
         ..FakeEnv::default()
     });
-    assert_eq!(rows[0].state, "change");
-    assert_eq!(rows[0].changes[0].1.as_deref(), Some("<unreadable URL>"));
+    assert_eq!(rows[0].state, "manual");
+    assert!(rows[0].detail.contains("<unreadable URL>"));
+    assert!(!rows[0].detail.contains("fixture-secret"));
 }
 
 #[test]
@@ -72,41 +73,32 @@ fn ctx(clients: Vec<&'static str>, url: &str) -> Ctx {
     Ctx {
         url: url.to_owned(),
         remote: true,
-        token_file: None,
+        logins: Logins::new(url, None, Vec::new()),
+        antigravity_named: false,
         clients,
         layout: None,
+        seen: RefCell::default(),
+        around: RefCell::default(),
+        codex_takes_a_login: RefCell::default(),
+        starts: starts::Starts::default(),
     }
 }
 
 #[derive(Default)]
 struct FakeEnv {
-    user: RefCell<Option<Value>>,
+    user: Option<Value>,
     machine: Option<Value>,
     user_error: Option<String>,
-    set_error: Option<String>,
-    sets: RefCell<Vec<Value>>,
-    broadcasts: Cell<u32>,
 }
 impl Backend for FakeEnv {
-    fn user(&self, _name: &str) -> Result<Option<Value>, String> {
+    fn user(&self, name: &str) -> Result<Option<Value>, String> {
         match &self.user_error {
             Some(cause) => Err(cause.clone()),
-            None => Ok(self.user.borrow().clone()),
+            None => Ok(self.user.clone().filter(|_| name == URL_KEY)),
         }
     }
-    fn machine(&self, _name: &str) -> Result<Option<Value>, String> {
-        Ok(self.machine.clone())
-    }
-    fn set_user(&self, _name: &str, value: &Value) -> Result<(), String> {
-        if let Some(cause) = &self.set_error {
-            return Err(cause.clone());
-        }
-        self.sets.borrow_mut().push(value.clone());
-        *self.user.borrow_mut() = Some(value.clone());
-        Ok(())
-    }
-    fn broadcast(&self) {
-        self.broadcasts.set(self.broadcasts.get() + 1);
+    fn machine(&self, name: &str) -> Result<Option<Value>, String> {
+        Ok(self.machine.clone().filter(|_| name == URL_KEY))
     }
 }
 
@@ -119,41 +111,42 @@ fn value(kind: &str, data: &str) -> Value {
 
 fn env_rows(fake: FakeEnv) -> Vec<discover::Row> {
     user_env::with_backend(Rc::new(fake), || {
-        discover::windows_environment_rows(&ctx(vec![], NEW))
+        discover::windows_environment_rows(&ctx(vec![], NEW), true)
             .ok()
             .unwrap()
     })
 }
 
+/// One sentence, with the address, that nothing depends on it, and the one step
+/// for hooks that still do.
 #[test]
-fn a_user_scope_url_naming_another_daemon_is_a_change_row() {
+fn a_user_scope_url_naming_another_daemon_is_named_and_stays() {
     let rows = env_rows(FakeEnv {
-        user: RefCell::new(Some(value("REG_EXPAND_SZ", OLD))),
+        user: Some(value("REG_EXPAND_SZ", OLD)),
         ..FakeEnv::default()
     });
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
     assert_eq!(
         (row.client, row.place, row.state),
-        ("environment", "user", "change")
+        ("environment", "user", "manual")
     );
-    assert_eq!(
-        row.changes,
-        vec![(
-            URL_KEY.to_owned(),
-            Some(OLD.to_owned()),
-            Some(NEW.to_owned())
-        )]
-    );
-    assert!(row.notes[0].contains("programs already running keep the old value"));
-    assert_eq!(row.user_env, Some(value("REG_EXPAND_SZ", OLD)));
+    assert!(row.changes.is_empty());
+    for part in [
+        &format!("{URL_KEY}={OLD}"),
+        "do not need them",
+        "change the address and its login together",
+        "`pseudolife-mcp update --clients-only` and approve its hooks once",
+    ] {
+        assert!(row.detail.contains(part), "{part}: {}", row.detail);
+    }
 }
 
 #[test]
 fn a_user_scope_url_that_matches_or_is_absent_adds_no_row_and_none_is_created() {
     assert!(
         env_rows(FakeEnv {
-            user: RefCell::new(Some(value("REG_SZ", NEW))),
+            user: Some(value("REG_SZ", NEW)),
             ..FakeEnv::default()
         })
         .is_empty()
@@ -161,7 +154,7 @@ fn a_user_scope_url_that_matches_or_is_absent_adds_no_row_and_none_is_created() 
     // Same daemon, spelled with a trailing slash: still current.
     assert!(
         env_rows(FakeEnv {
-            user: RefCell::new(Some(value("REG_SZ", &format!("{NEW}/")))),
+            user: Some(value("REG_SZ", &format!("{NEW}/"))),
             ..FakeEnv::default()
         })
         .is_empty()
@@ -170,7 +163,7 @@ fn a_user_scope_url_that_matches_or_is_absent_adds_no_row_and_none_is_created() 
     // An empty value is unset on Windows: never re-pointed into existence.
     assert!(
         env_rows(FakeEnv {
-            user: RefCell::new(Some(value("REG_SZ", ""))),
+            user: Some(value("REG_SZ", "")),
             ..FakeEnv::default()
         })
         .is_empty()
@@ -185,19 +178,15 @@ fn a_machine_scope_url_with_no_user_value_over_it_is_a_manual_row() {
     });
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].place, rows[0].state), ("machine", "manual"));
+    assert!(rows[0].detail.contains("connect leaves them as they are"));
     assert!(
         rows[0]
             .detail
-            .contains("connect never changes Machine scope")
+            .contains("change the address and its login together")
     );
-    assert!(
-        rows[0]
-            .detail
-            .contains(&user_env::powershell_set(URL_KEY, NEW, "User"))
-    );
-    // A User-scope value overrides Machine scope: only it is re-pointed.
+    // A User-scope value counts before it: only that one is named.
     let rows = env_rows(FakeEnv {
-        user: RefCell::new(Some(value("REG_SZ", OLD))),
+        user: Some(value("REG_SZ", OLD)),
         machine: Some(value("REG_SZ", OLD)),
         ..FakeEnv::default()
     });
@@ -227,79 +216,19 @@ fn an_unreadable_user_scope_is_a_manual_row_naming_the_cause() {
     );
 }
 
-fn claude_change_row() -> discover::Row {
-    let mut row = discover::row("claude-code", "registration", None, Some(SERVER), "change")
-        .ok()
-        .unwrap();
-    row.changes = vec![(
-        URL_KEY.to_owned(),
-        Some(OLD.to_owned()),
-        Some(NEW.to_owned()),
-    )];
-    // A registration this run rewrites, as discovery plans one.
-    row.json = Some(discover::JsonSpec {
-        path: PathBuf::from("fixture/.claude.json"),
-        pointer: vec!["mcpServers".into(), SERVER.into()],
-        edits: vec![(URL_KEY.to_owned(), Some(NEW.to_owned()))],
-    });
-    row
+/// The variables of one user.
+#[derive(Default)]
+struct FakeVariables {
+    now: RefCell<BTreeMap<String, Value>>,
 }
-
-fn user_row() -> discover::Row {
-    env_rows(FakeEnv {
-        user: RefCell::new(Some(value("REG_EXPAND_SZ", OLD))),
-        ..FakeEnv::default()
-    })
-    .remove(0)
+impl Backend for FakeVariables {
+    fn user(&self, name: &str) -> Result<Option<Value>, String> {
+        Ok(self.now.borrow().get(name).cloned())
+    }
+    fn machine(&self, _name: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
 }
-
-#[test]
-fn applying_re_points_the_user_scope_keeping_its_type_and_broadcasts() {
-    // The User-scope row is found after another change row.
-    let rows = vec![claude_change_row(), user_row()];
-    let fake = FakeEnv::default();
-    let note = apply_user_env(&rows, NEW, &fake).unwrap().unwrap();
-    assert_eq!(*fake.sets.borrow(), vec![value("REG_EXPAND_SZ", NEW)]);
-    assert_eq!(fake.broadcasts.get(), 1);
-    assert!(note.contains(&format!("now names {NEW} (it named {OLD})")));
-    assert!(note.contains("programs already running keep the old value"));
-}
-
-#[test]
-fn without_a_user_scope_row_nothing_is_written() {
-    let fake = FakeEnv::default();
-    assert_eq!(apply_user_env(&[claude_change_row()], NEW, &fake), Ok(None));
-    assert!(fake.sets.borrow().is_empty());
-    assert_eq!(fake.broadcasts.get(), 0);
-}
-
-#[test]
-fn a_failed_user_scope_write_says_what_changed_and_the_command_that_finishes_it() {
-    let fake = FakeEnv {
-        set_error: Some("Access is denied.".into()),
-        ..FakeEnv::default()
-    };
-    let error = apply_user_env(&[claude_change_row(), user_row()], NEW, &fake).unwrap_err();
-    assert!(
-        error.contains(&format!("the client registrations now name {NEW}")),
-        "{error}"
-    );
-    // With only the User-scope value to change, it never claims they moved.
-    let alone = apply_user_env(&[user_row()], NEW, &fake).unwrap_err();
-    assert!(alone.starts_with("the Windows User-scope"), "{alone}");
-    assert!(
-        error.contains("was not changed (Access is denied.)"),
-        "{error}"
-    );
-    assert!(error.contains(&format!("still names {OLD}")), "{error}");
-    assert!(
-        error.ends_with(&user_env::powershell_set(URL_KEY, NEW, "User")),
-        "{error}"
-    );
-    assert_eq!(fake.broadcasts.get(), 0);
-}
-
-// ---- Codex, through a fake app-server ----
 
 struct Home(PathBuf);
 impl Home {
@@ -364,7 +293,24 @@ impl crate::setup::codex::Rpc for FakeCodex {
             // Codex answers a write with the user layer's new version.
             return Ok(json!({"version": "version-b"}));
         }
-        Ok(config.clone())
+        let mut config = config.clone();
+        // A project's settings lie over the user's.
+        let folder = Path::new(params["cwd"].as_str().unwrap_or_default());
+        if let Ok(text) = std::fs::read_to_string(folder.join(".codex/config.toml")) {
+            let own: toml::Value = toml::from_str(&text).unwrap();
+            let own = serde_json::to_value(own).unwrap();
+            let above = &own["mcp_servers"]["pseudolife-memory"];
+            let server = &mut config["config"]["mcp_servers"]["pseudolife-memory"];
+            for (key, value) in above["env"].as_object().into_iter().flatten() {
+                server["env"][key] = value.clone();
+            }
+            if above["env_vars"].is_array() {
+                server["env_vars"] = above["env_vars"].clone();
+            }
+            let layers = config["layers"].as_array_mut().unwrap();
+            layers.insert(0, json!({"name": {"type": "project"}, "config": own}));
+        }
+        Ok(config)
     }
 }
 impl codex::Opener for FakeCodex {
@@ -450,6 +396,255 @@ fn a_codex_registration_naming_another_daemon_plans_both_codex_rows() {
     );
 }
 
+/// Codex gives its server what the entry holds and what `env_vars` forwards. So
+/// an entry that names only a login is for the default address, and its login
+/// goes along on the same word as from an entry that names it.
+#[test]
+fn a_codex_entry_without_an_address_is_one_for_the_default_address() {
+    let forwards = |item: Json| json!(["HOME", item]);
+    for (forwarded, leaving, only, goes) in [
+        (Json::Null, true, true, true),
+        (Json::Null, true, false, true),
+        (Json::Null, false, false, false),
+        (forwards(json!("PATH")), true, true, true),
+        (forwards(json!(URL_KEY)), true, false, false),
+        (forwards(json!({"name": URL_KEY})), true, false, false),
+        (forwards(json!({"name": URL_KEY})), true, true, false),
+    ] {
+        let case = format!("{forwarded} leaving {leaving} only {only}");
+        let inherits = forwarded.to_string().contains(URL_KEY);
+        let home = Home::new();
+        let file = home.0.join("codex.token");
+        crate::board::state::atomic_create(&file, b"t-codex").unwrap();
+        let file = file.to_str().unwrap();
+        let fake = FakeCodex::new(&home.0, json!({FILE_KEY: file}));
+        if !forwarded.is_null() {
+            let mut config = fake.config.borrow_mut();
+            for at in ["/config", "/layers/0/config"] {
+                config.pointer_mut(at).unwrap()["mcp_servers"]["pseudolife-memory"]["env_vars"] =
+                    forwarded.clone();
+            }
+        }
+        let mut context = ctx(vec!["codex"], NEW);
+        let word = leaving.then(|| Address::parse(LOCAL_OLD).unwrap());
+        context.logins = Logins::new(NEW, None, word.into_iter().collect())
+            .limited(only)
+            .with_store(crate::bank_store::BankStore::at(home.0.join("banks")));
+        let rows = |context: &Ctx| {
+            let command = Some("pseudolife-mcp".into());
+            block(codex::rows_for(context, &home.config(), command, &fake))
+                .ok()
+                .unwrap()
+        };
+        let first = rows(&context);
+        let held = first[0].held.clone();
+        let named = held.as_ref().and_then(|held| held.url.clone());
+        assert_eq!(named.as_deref(), (!inherits).then_some(LOCAL_OLD), "{case}");
+        let entries = first
+            .into_iter()
+            .filter_map(|row| Some((row.client, row.held?)))
+            .collect();
+        let bank = login::Bank {
+            auth: true,
+            id: None,
+            read_only: false,
+        };
+        let look = context
+            .logins
+            .look(bank, entries, BTreeMap::new(), BTreeMap::new());
+        block(look);
+        let planned = rows(&context);
+        let detail = &planned[0].detail;
+        if goes {
+            assert_eq!(planned[0].state, "change", "{case}: {detail}");
+            let keys: Vec<&str> = planned[0]
+                .changes
+                .iter()
+                .map(|(k, ..)| k.as_str())
+                .collect();
+            for key in [URL_KEY, FILE_KEY] {
+                assert!(keys.contains(&key), "{case}: {keys:?}");
+            }
+            continue;
+        }
+        assert_eq!((planned.len(), planned[0].state), (1, "manual"), "{case}");
+        let why = if inherits {
+            format!("it takes {URL_KEY} from what Codex itself inherits")
+        } else {
+            format!("stays at {LOCAL_OLD}")
+        };
+        assert!(detail.contains(&why), "{case}: {detail}");
+    }
+}
+
+/// Windows does not look at the case of a variable, so an entry that names one of
+/// ours in another spelling does not say which bank it is for. It stays.
+#[test]
+fn an_entry_with_another_spelling_stays_on_windows() {
+    for key in [URL_KEY, FILE_KEY, TOKEN_KEY] {
+        let home = Home::new();
+        let env = json!({key.to_lowercase(): "x", FILE_KEY: home.0.join("codex.token")});
+        let fake = FakeCodex::new(&home.0, env);
+        let command = Some("pseudolife-mcp".into());
+        let context = ctx(vec!["codex"], NEW);
+        let rows = block(codex::rows_for(&context, &home.config(), command, &fake))
+            .ok()
+            .unwrap();
+        assert_eq!(rows[0].held.is_none(), cfg!(windows), "{key}");
+        let named = rows[0].detail.contains("in another spelling");
+        assert_eq!(named, cfg!(windows), "{key}: {}", rows[0].detail);
+        // The other apps' entries, and Claude Code's settings.
+        let env = vec![(key.to_lowercase(), pyjson::J::Str("x".into()))];
+        let why = discover::customised(&env, &context, "gemini");
+        assert_eq!(why.is_some(), cfg!(windows), "{key}: {why:?}");
+    }
+}
+
+/// In a trusted project that has Codex pass an address on, an entry that names
+/// none is not for the default address. It stays as it is and the project is
+/// named, also when the project does so only after the plan was made.
+#[test]
+fn a_codex_entry_that_gets_an_address_in_a_project_stays() {
+    use super::kill_tests::config_toml;
+    let (name, table) = (json!([URL_KEY]), json!(["HOME", {"name": URL_KEY}]));
+    let (none, whole) = (json!({}), json!({URL_KEY: OLD, FILE_KEY: "/own"}));
+    for (forwards, project, named, late, goes) in [
+        (&name, &none, false, false, false),
+        (&table, &none, false, false, false),
+        (&name, &none, false, true, false),
+        (&table, &none, false, true, false),
+        // An address that is named wins over the one that is passed on.
+        (&name, &none, true, false, true),
+        (&name, &none, true, true, true),
+        (&name, &whole, false, false, true),
+        (&json!(["HOME"]), &none, false, false, true),
+    ] {
+        let case = format!("{forwards} {project} named {named} late {late}");
+        let home = Home::new();
+        let file = home.0.join("codex.token");
+        crate::board::state::atomic_create(&file, b"t-codex").unwrap();
+        let mut env = json!({FILE_KEY: file});
+        if named {
+            env[URL_KEY] = json!(LOCAL_OLD);
+        }
+        let fake = FakeCodex::new(&home.0, env.clone());
+        let work = home.0.join("work");
+        let listed = json!({work.to_str().unwrap(): {"trust_level": "trusted"}});
+        fake.config.borrow_mut()["config"]["projects"] = listed;
+        let settings = work.join(".codex/config.toml");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let appears = || std::fs::write(&settings, config_toml(project, forwards)).unwrap();
+        if !late {
+            appears();
+        }
+        let mut context = ctx(vec!["codex"], NEW);
+        let word = vec![Address::parse(LOCAL_OLD).unwrap()];
+        context.logins = Logins::new(NEW, None, word)
+            .with_store(crate::bank_store::BankStore::at(home.0.join("banks")));
+        let rows = |context: &Ctx| {
+            let command = Some("pseudolife-mcp".into());
+            block(codex::rows_for(context, &home.config(), command, &fake))
+                .ok()
+                .unwrap()
+        };
+        let first = rows(&context);
+        assert_eq!(first[0].held.is_some(), goes || late, "{case}");
+        let entries = first
+            .into_iter()
+            .filter_map(|row| Some((row.client, row.held?)))
+            .collect();
+        let bank = login::Bank {
+            auth: true,
+            id: None,
+            read_only: false,
+        };
+        let look = context
+            .logins
+            .look(bank, entries, BTreeMap::new(), BTreeMap::new());
+        block(look);
+        let mut planned = rows(&context);
+        let names_it = |why: &str| {
+            let step = "an address and a token file of its own, then run connect again";
+            for part in [URL_KEY, work.to_str().unwrap(), step] {
+                assert!(why.contains(part), "{case}: {why}");
+            }
+        };
+        if !goes && !late {
+            assert_eq!((planned.len(), planned[0].state), (1, "manual"), "{case}");
+            names_it(&planned[0].detail);
+            continue;
+        }
+        assert_eq!(planned[0].state, "change", "{case}: {}", planned[0].detail);
+        if late {
+            appears();
+        }
+        // The run stores the login there before it writes an entry.
+        let stored = planned[0].codex_after.as_ref().unwrap()[FILE_KEY].clone();
+        let stored = Path::new(stored.as_str().unwrap());
+        for folder in [home.0.join("banks"), stored.parent().unwrap().to_owned()] {
+            crate::board::state::private_dir(&folder).unwrap();
+        }
+        if !stored.exists() {
+            crate::board::state::atomic_create(stored, b"t-codex").unwrap();
+        }
+        let mut refs: Vec<&mut discover::Row> = planned.iter_mut().collect();
+        let written = block(codex::apply(&context, &mut refs, &fake));
+        let now = fake.config.borrow()["config"]["mcp_servers"]["pseudolife-memory"]["env"].clone();
+        if goes {
+            if let Err(Written::Failed { reason, .. }) = &written {
+                panic!("{case}: {reason}");
+            }
+            assert!(written.is_ok(), "{case}: it changed");
+            assert_eq!(now[URL_KEY], NEW, "{case}");
+            continue;
+        }
+        let Err(Written::Failed { reason, .. }) = written else {
+            panic!("{case}: it was not refused");
+        };
+        names_it(&reason);
+        assert_eq!(now, env, "{case}");
+    }
+}
+
+/// A broken connection file is named as the reason, before and after there is a
+/// choice for the other apps: to run `connect` again would not help.
+#[test]
+fn a_broken_codex_connection_is_named_as_the_reason() {
+    let home = Home::new();
+    let saved = crate::setup::codex::connection_path(&home.0);
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    crate::board::state::atomic_create(&saved, b"{}").unwrap();
+    let env = json!({URL_KEY: OLD, FILE_KEY: home.0.join("codex.token")});
+    let fake = FakeCodex::new(&home.0, env);
+    let mut context = ctx(vec!["codex"], NEW);
+    let bank = login::Bank {
+        auth: true,
+        id: None,
+        read_only: false,
+    };
+    for looked in [false, true] {
+        if looked {
+            let none = Vec::new();
+            block(
+                context
+                    .logins
+                    .look(bank.clone(), none, BTreeMap::new(), BTreeMap::new()),
+            );
+        }
+        let command = Some("pseudolife-mcp".into());
+        let rows = block(codex::rows_for(&context, &home.config(), command, &fake))
+            .ok()
+            .unwrap();
+        assert_eq!((rows.len(), rows[0].state), (1, "manual"));
+        let detail = &rows[0].detail;
+        assert!(
+            detail.contains("connection file is unsafe or malformed"),
+            "{looked}: {detail}"
+        );
+        assert!(detail.contains("repair or remove it"), "{looked}: {detail}");
+    }
+}
+
 #[test]
 fn a_codex_that_does_not_start_is_a_manual_row_naming_why() {
     let home = Home::new();
@@ -507,7 +702,7 @@ fn without_a_codex_registration_a_url_server_or_unreadable_file_is_manual_and_ot
 }
 
 #[test]
-fn applying_the_codex_rows_writes_through_the_app_server_and_records_every_file() {
+fn applying_the_codex_rows_writes_through_the_app_server() {
     let home = Home::new();
     let token = home.0.join("t.token");
     crate::board::state::atomic_create(&token, b"fixture-token").unwrap();
@@ -524,15 +719,14 @@ fn applying_the_codex_rows_writes_through_the_app_server_and_records_every_file(
     ))
     .ok()
     .unwrap();
-    let mut steps = Vec::new();
     let mut refs: Vec<&mut discover::Row> = rows.iter_mut().collect();
-    if let Err(failure) = block(codex::apply(&context, &mut refs, &mut steps, &fake)) {
-        panic!("{}: {}", failure.path.display(), failure.reason);
+    match block(codex::apply(&context, &mut refs, &fake)) {
+        Ok(()) => {}
+        Err(Written::Changed) => panic!("it changed"),
+        Err(Written::Failed { reason, .. }) => panic!("{reason}"),
     }
     let env = fake.config.borrow()["config"]["mcp_servers"]["pseudolife-memory"]["env"].clone();
     assert_eq!(env[URL_KEY], NEW);
-    // config.toml, the connection file and the token copy are recorded.
-    assert_eq!(steps.len(), 3);
     let connection = crate::setup::codex::connection_path(&home.0);
     assert_eq!(
         crate::setup::codex::read_connection(&connection)
@@ -540,14 +734,11 @@ fn applying_the_codex_rows_writes_through_the_app_server_and_records_every_file(
             .map(|(url, _)| url),
         Some(NEW.to_owned())
     );
-    assert!(steps[1].original.is_none() && steps[1].written.is_some());
     assert!(rows[1].created, "the connection file was created");
 }
 
 #[test]
-fn a_failed_codex_write_leaves_its_files_to_its_own_compensation() {
-    // The app-server transaction undoes or keeps its own files; the run's
-    // snapshot rollback must not restore them over another writer's.
+fn a_failed_codex_write_leaves_the_entry_as_it_was() {
     let home = Home::new();
     let token = home.0.join("t.token");
     crate::board::state::atomic_create(&token, b"fixture-token").unwrap();
@@ -565,24 +756,22 @@ fn a_failed_codex_write_leaves_its_files_to_its_own_compensation() {
     .ok()
     .unwrap();
     fake.reject_write = true;
-    let mut steps = Vec::new();
     let mut refs: Vec<&mut discover::Row> = rows.iter_mut().collect();
-    let failure = block(codex::apply(&context, &mut refs, &mut steps, &fake)).expect_err("refused");
-    assert!(failure.reason.contains("fixture refusal") || !failure.reason.is_empty());
-    assert!(
-        steps.is_empty(),
-        "Codex's files left the run's rollback list"
-    );
+    let Err(Written::Failed { reason, .. }) = block(codex::apply(&context, &mut refs, &fake))
+    else {
+        panic!("it was not refused");
+    };
+    assert!(!reason.is_empty());
     let env = fake.config.borrow()["config"]["mcp_servers"]["pseudolife-memory"]["env"].clone();
     assert_eq!(env[URL_KEY], OLD, "the refused write changed nothing");
 }
 
 #[test]
-fn before_pairing_the_codex_plan_shows_the_token_placeholder_as_written() {
+fn before_pairing_the_codex_plan_names_the_file_the_login_will_have() {
     let home = Home::new();
     let fake = FakeCodex::new(&home.0, json!({URL_KEY: OLD}));
     let mut context = ctx(vec!["codex"], NEW);
-    context.token_file = Some(PAIRED_TOKEN_FILE.to_owned());
+    context.logins = Logins::new(NEW, Some(Given::Pairing), Vec::new());
     let rows = block(codex::rows_for(
         &context,
         &home.config(),
@@ -596,7 +785,12 @@ fn before_pairing_the_codex_plan_shows_the_token_placeholder_as_written() {
         .iter()
         .find(|(k, _, _)| k == FILE_KEY)
         .unwrap();
-    assert_eq!(file.2.as_deref(), Some(PAIRED_TOKEN_FILE));
+    let file = PathBuf::from(file.2.as_deref().unwrap());
+    let key = Address::parse(NEW).unwrap().key();
+    assert!(
+        file.ends_with(Path::new("banks").join(key).join("codex.token")),
+        "{file:?}"
+    );
 }
 
 #[test]
@@ -622,17 +816,9 @@ fn a_codex_configuration_changed_after_the_plan_is_refused_untouched() {
         fake.config.borrow_mut().pointer_mut(root).unwrap()["mcp_servers"]["pseudolife-memory"]["env"]
             ["EXTRA"] = json!("added later");
     }
-    let mut steps = Vec::new();
     let mut refs: Vec<&mut discover::Row> = rows.iter_mut().collect();
-    let failure = block(codex::apply(&context, &mut refs, &mut steps, &fake)).expect_err("refused");
-    assert!(
-        failure
-            .reason
-            .starts_with("Codex's configuration changed after the plan was shown"),
-        "{}",
-        failure.reason
-    );
-    assert!(steps.is_empty());
+    let done = block(codex::apply(&context, &mut refs, &fake));
+    assert!(matches!(done, Err(Written::Changed)));
     let env = fake.config.borrow()["config"]["mcp_servers"]["pseudolife-memory"]["env"].clone();
     assert_eq!(env[URL_KEY], OLD);
 }
@@ -667,6 +853,10 @@ struct FakeScheduler {
     /// Why the re-read before writing fails, when it does.
     reread_error: Option<String>,
     made: RefCell<Vec<(bool, String, String)>>,
+    /// What the daemon's run is given, as its definition names it.
+    token_file: RefCell<Option<String>>,
+    /// Its files are written and not loaded yet.
+    unloaded: Cell<bool>,
 }
 fn blocker(
     pair: Option<(&'static str, &'static str)>,
@@ -688,9 +878,16 @@ impl FakeScheduler {
                     place: format!("the scheduled task '{task}'"),
                     time: time.map(str::to_owned),
                     url: url.map(str::to_owned),
-                    shaped: *shaped,
+                    token_file: self.token_file.borrow().clone().filter(|_| !client),
+                    unloaded: self.unloaded.get(),
+                    shaped: *shaped && !self.unloaded.get(),
                     why: why.map(str::to_owned),
-                    overridden: blocker(overridden),
+                    overridden: blocker(
+                        overridden.or(self
+                            .unloaded
+                            .get()
+                            .then_some(("systemd has not loaded it", "load it"))),
+                    ),
                     differs: self.differs.map(str::to_owned),
                     encoded: self.encoded,
                     mismatch: self.mismatch.map(str::to_owned),
@@ -704,6 +901,9 @@ impl FakeScheduler {
 impl schedule::Scheduler for FakeScheduler {
     fn found(&self) -> Vec<schedule::Found> {
         self.listed(&self.installed, self.overridden)
+    }
+    fn load(&self) -> bool {
+        self.unloaded.replace(false)
     }
     fn preflight(&self, _client: bool, _url: &str) -> Result<(), schedule::Refusal> {
         match &self.refuse_here {
@@ -756,6 +956,7 @@ impl schedule::Scheduler for FakeScheduler {
         client: bool,
         when: &str,
         url: &str,
+        token_file: Option<&str>,
         check: &dyn Fn() -> Result<(), String>,
     ) -> Result<(), schedule::Stop> {
         if let Some(cause) = &self.refuse_write {
@@ -763,6 +964,9 @@ impl schedule::Scheduler for FakeScheduler {
         }
         // As `--schedule` does: its own checks, then `check`, then the write.
         check().map_err(schedule::Stop::Changed)?;
+        if !client {
+            *self.token_file.borrow_mut() = token_file.map(str::to_owned);
+        }
         self.made
             .borrow_mut()
             .push((client, when.to_owned(), url.to_owned()));
@@ -803,13 +1007,182 @@ fn a_local_daemon_schedule_naming_another_daemon_is_re_created_keeping_its_time(
             Some(LOCAL_NEW.to_owned())
         )]
     );
-    let (notes, failures) = schedule::apply(&rows, LOCAL_NEW, true, fake.as_ref());
+    let (notes, failures) = schedule::apply(&rows, LOCAL_NEW, true, "", fake.as_ref());
     assert!(failures.is_empty());
     assert_eq!(
         *fake.made.borrow(),
         vec![(false, "03:07".to_owned(), LOCAL_NEW.to_owned())]
     );
     assert!(notes[0].contains("daily at 03:07"), "{notes:?}");
+}
+
+/// Without a login of its own the real scheduler writes nothing for a daemon's
+/// schedule: the one in this process's environment can be for another address.
+/// The check refuses, so that a write is never reached here.
+#[test]
+fn a_daemon_schedule_never_takes_its_login_from_the_environment() {
+    let refuse = || Err("reached".to_owned());
+    let stopped = schedule::backend().recreate(false, "03:07", LOCAL_NEW, None, &refuse);
+    let Err(schedule::Stop::Failed(why)) = stopped else {
+        panic!("it went on to the write");
+    };
+    assert_eq!(why, "it has no login for that daemon");
+}
+
+/// The scheduled update is given its address and its login in one definition,
+/// and its login goes to another address on the same word as every app's.
+#[test]
+fn a_daemon_schedule_goes_to_a_new_address_with_its_login_or_stays() {
+    for leaving in [true, false] {
+        let root = Home::new();
+        let file = root.0.join("update.token");
+        crate::board::state::atomic_create(&file, b"t-update").unwrap();
+        let file = file.to_str().unwrap().to_owned();
+        let fake = Rc::new(FakeScheduler {
+            installed: vec![(false, Some(LOCAL_OLD), Some("03:07"), true, None)],
+            token_file: RefCell::new(Some(file.clone())),
+            ..FakeScheduler::default()
+        });
+        let mut context = ctx(CLIENTS.to_vec(), LOCAL_NEW);
+        context.remote = false;
+        let word = leaving.then(|| Address::parse(LOCAL_OLD).unwrap());
+        context.logins = Logins::new(LOCAL_NEW, None, word.into_iter().collect())
+            .with_store(crate::bank_store::BankStore::at(root.0.join("banks")));
+        let rows = |context: &Ctx| {
+            schedule::with_backend(fake.clone(), || schedule::rows(context).ok().unwrap())
+        };
+        let entries = rows(&context)
+            .into_iter()
+            .map(|row| (row.client, row.held.unwrap()))
+            .collect();
+        let bank = login::Bank {
+            auth: true,
+            id: None,
+            read_only: false,
+        };
+        block(
+            context
+                .logins
+                .look(bank, entries, BTreeMap::new(), BTreeMap::new()),
+        );
+        let mut planned = rows(&context);
+        if !leaving {
+            assert_eq!(planned[0].state, "manual");
+            assert!(
+                planned[0].detail.contains(&format!("stays at {LOCAL_OLD}"))
+                    && planned[0].detail.contains(&format!(
+                        "from a shell with {URL_KEY}={LOCAL_NEW} and {FILE_KEY}="
+                    )),
+                "{}",
+                planned[0].detail
+            );
+            assert!(
+                schedule::apply(&planned, LOCAL_NEW, false, "", fake.as_ref())
+                    .0
+                    .is_empty()
+            );
+            assert_eq!(*fake.token_file.borrow(), Some(file));
+            continue;
+        }
+        let keys: Vec<&str> = planned[0]
+            .changes
+            .iter()
+            .map(|(k, ..)| k.as_str())
+            .collect();
+        assert_eq!(
+            (planned[0].state, keys),
+            ("change", vec!["--daemon-url", FILE_KEY])
+        );
+        context.logins.read_logins();
+        context.logins.store();
+        planned[0].settle(&context.logins);
+        let (notes, failures) = schedule::apply(&planned, LOCAL_NEW, false, "", fake.as_ref());
+        assert_eq!((notes.len(), failures), (1, Vec::new()));
+        let stored = fake.token_file.borrow().clone().unwrap();
+        assert!(stored.ends_with("unattended-update.token"), "{stored}");
+        assert_eq!(
+            check_token_file(LOCAL_NEW, &stored).unwrap().token(),
+            "t-update"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "t-update");
+    }
+}
+
+/// A run that ended between the two steps of a schedule's write: the plan says
+/// that the last one is left, looking changes nothing, and the run makes it.
+#[test]
+fn a_schedule_that_was_not_loaded_is_loaded_by_the_run_not_by_the_plan() {
+    for named in [OLD, NEW] {
+        let fake = Rc::new(FakeScheduler {
+            installed: vec![(true, Some(named), Some("04:30"), true, None)],
+            unloaded: Cell::new(true),
+            ..FakeScheduler::default()
+        });
+        let rows = schedule_rows(&fake, NEW, true);
+        assert!(fake.unloaded.get(), "looking loads nothing");
+        assert_eq!(rows[0].state, "change", "{}", rows[0].detail);
+        assert!(
+            rows[0].notes[0].contains("connect has it load them"),
+            "{:?}",
+            rows[0].notes
+        );
+        let (notes, failures) = schedule::apply(&rows, NEW, false, "", fake.as_ref());
+        assert!(!fake.unloaded.get());
+        assert_eq!((notes.len(), failures), (1, Vec::new()));
+        assert_eq!(fake.made.borrow().len(), 1);
+    }
+}
+
+/// A schedule that names no token file uses the one in the variables. It counts
+/// as the schedule's login when both name the same address.
+#[test]
+fn a_login_in_the_variables_counts_for_a_schedule_at_the_same_address() {
+    for (named, goes) in [
+        ("http://10.0.0.7:8765", false),
+        (LOCAL_OLD, true),
+        ("", false),
+    ] {
+        let root = Home::new();
+        let file = root.0.join("shared.token");
+        crate::board::state::atomic_create(&file, b"t-shared").unwrap();
+        let file = file.to_str().unwrap().to_owned();
+        let variables = Rc::new(FakeVariables::default());
+        variables.now.borrow_mut().extend(
+            [(URL_KEY, named), (FILE_KEY, file.as_str())]
+                .map(|(name, text)| (name.to_owned(), value("REG_SZ", text))),
+        );
+        let fake = Rc::new(FakeScheduler {
+            installed: vec![(false, Some(LOCAL_OLD), Some("03:07"), true, None)],
+            token_file: RefCell::new(Some(file)),
+            ..FakeScheduler::default()
+        });
+        let mut context = ctx(CLIENTS.to_vec(), LOCAL_NEW);
+        context.remote = false;
+        context.logins = Logins::new(LOCAL_NEW, None, vec![Address::parse(LOCAL_OLD).unwrap()])
+            .with_store(crate::bank_store::BankStore::at(root.0.join("banks")));
+        let rows = |context: &Ctx| {
+            user_env::with_backend(variables.clone(), || {
+                schedule::with_backend(fake.clone(), || schedule::rows(context).ok().unwrap())
+            })
+        };
+        let entries = rows(&context)
+            .into_iter()
+            .map(|row| (row.client, row.held.unwrap()))
+            .collect();
+        let bank = login::Bank {
+            auth: true,
+            id: None,
+            read_only: false,
+        };
+        block(
+            context
+                .logins
+                .look(bank, entries, BTreeMap::new(), BTreeMap::new()),
+        );
+        let planned = rows(&context);
+        let state = if goes { "change" } else { "manual" };
+        assert_eq!(planned[0].state, state, "{named}: {}", planned[0].detail);
+    }
 }
 
 #[test]
@@ -838,7 +1211,7 @@ fn a_client_schedule_follows_a_remote_daemon_but_a_daemon_schedule_does_not() {
         (rows[1].place, rows[1].state),
         ("client-schedule", "change")
     );
-    schedule::apply(&rows, NEW, true, fake.as_ref());
+    schedule::apply(&rows, NEW, true, "", fake.as_ref());
     assert_eq!(
         *fake.made.borrow(),
         vec![(true, "04:30".to_owned(), NEW.to_owned())]
@@ -860,12 +1233,12 @@ fn a_schedule_already_naming_the_daemon_is_current_and_none_is_ever_created() {
     let rows = schedule_rows(&current, NEW, true);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].state, "current");
-    schedule::apply(&rows, NEW, true, current.as_ref());
+    schedule::apply(&rows, NEW, true, "", current.as_ref());
     // With no schedule installed there is no row, and nothing is written.
     let none = Rc::new(FakeScheduler::default());
     let rows = schedule_rows(&none, NEW, true);
     assert!(rows.is_empty());
-    schedule::apply(&rows, NEW, true, none.as_ref());
+    schedule::apply(&rows, NEW, true, "", none.as_ref());
     assert!(current.made.borrow().is_empty() && none.made.borrow().is_empty());
 }
 
@@ -923,7 +1296,7 @@ fn a_schedule_connect_cannot_re_create_as_written_is_left_with_the_command() {
             "{}",
             rows[0].detail
         );
-        schedule::apply(&rows, NEW, true, fake.as_ref());
+        schedule::apply(&rows, NEW, true, "", fake.as_ref());
         assert!(fake.made.borrow().is_empty());
     }
     let fake = Rc::new(FakeScheduler {
@@ -987,7 +1360,7 @@ fn a_schedule_that_cannot_be_re_created_says_what_changed_and_the_command_that_f
         ..FakeScheduler::default()
     });
     let rows = schedule_rows(&fake, NEW, true);
-    let (notes, failures) = schedule::apply(&rows, NEW, true, fake.as_ref());
+    let (notes, failures) = schedule::apply(&rows, NEW, true, "", fake.as_ref());
     assert!(notes.is_empty());
     assert_eq!(
         failures,
@@ -996,7 +1369,7 @@ fn a_schedule_that_cannot_be_re_created_says_what_changed_and_the_command_that_f
         )]
     );
     // With no client file re-pointed, it never claims the registrations moved.
-    let (_, failures) = schedule::apply(&rows, NEW, false, fake.as_ref());
+    let (_, failures) = schedule::apply(&rows, NEW, false, "", fake.as_ref());
     assert!(
         failures[0].starts_with("the scheduled task 'client' was not re-created"),
         "{}",
@@ -1018,10 +1391,11 @@ fn a_schedule_removed_or_changed_after_the_plan_is_left_as_it_now_is() {
         installed: vec![read],
         ..FakeScheduler::default()
     };
-    let (_, failures) = schedule::apply(&rows, NEW, true, &same);
+    let (_, failures) = schedule::apply(&rows, NEW, true, "", &same);
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(same.made.borrow().len(), 1);
-    let changed = "it changed after connect read it (its daemon URL, time, state or shape)";
+    let changed =
+        "it changed after connect read it (its daemon URL, token file, time, state or shape)";
     for (later, cause) in [
         (
             FakeScheduler::default(),
@@ -1093,7 +1467,7 @@ fn a_schedule_removed_or_changed_after_the_plan_is_left_as_it_now_is() {
             "connect could not read it again immediately before writing (interrupted)",
         ),
     ] {
-        let (notes, failures) = schedule::apply(&rows, NEW, true, &later);
+        let (notes, failures) = schedule::apply(&rows, NEW, true, "", &later);
         assert!(later.made.borrow().is_empty(), "{cause}");
         assert!(notes.is_empty(), "{cause}");
         assert_eq!(
@@ -1125,7 +1499,7 @@ fn a_drop_in_override_is_a_manual_row_naming_it_even_when_the_base_names_the_dae
         let detail = &rows[0].detail;
         assert_eq!(detail, &format!("the scheduled task 'client': {clause}"));
         assert!(!detail.contains("update --schedule 04:30"), "{detail}");
-        schedule::apply(&rows, NEW, true, fake.as_ref());
+        schedule::apply(&rows, NEW, true, "", fake.as_ref());
         assert!(fake.made.borrow().is_empty());
     }
     // Near miss: the same schedule with no override, naming the daemon, is
@@ -1206,7 +1580,7 @@ fn a_schedule_naming_the_daemon_is_current_only_as_schedule_writes_it() {
         "{}",
         rows[0].detail
     );
-    schedule::apply(&rows, NEW, true, fake.as_ref());
+    schedule::apply(&rows, NEW, true, "", fake.as_ref());
     assert!(fake.made.borrow().is_empty());
     // A task naming the daemon with a setting `--schedule` does not write:
     // nothing to change for the move, said so, never called current.
@@ -1278,7 +1652,7 @@ fn a_write_is_reported_only_when_it_reads_back_as_written() {
         installed: vec![read],
         ..FakeScheduler::default()
     });
-    let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, fake.as_ref());
+    let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, "", fake.as_ref());
     assert!(failures.is_empty(), "{failures:?}");
     assert!(
         notes[0].contains(&format!("now runs against {NEW}")),
@@ -1294,7 +1668,7 @@ fn a_write_is_reported_only_when_it_reads_back_as_written() {
         )),
         ..FakeScheduler::default()
     });
-    let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, fake.as_ref());
+    let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, "", fake.as_ref());
     assert_eq!(fake.made.borrow().len(), 1);
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(
@@ -1314,7 +1688,7 @@ fn a_write_is_reported_only_when_it_reads_back_as_written() {
             after_write: Some(vec![after]),
             ..FakeScheduler::default()
         });
-        let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, fake.as_ref());
+        let (notes, failures) = schedule::apply(&plan(&fake), NEW, true, "", fake.as_ref());
         assert!(notes.is_empty(), "{after:?}");
         assert!(
             failures[0].contains("does not read back as what `update --schedule` writes"),
@@ -1366,7 +1740,7 @@ fn a_task_setting_schedule_would_drop_is_named_with_both_ways_on() {
         "{}",
         rows[0].detail
     );
-    schedule::apply(&rows, NEW, true, fake.as_ref());
+    schedule::apply(&rows, NEW, true, "", fake.as_ref());
     assert!(fake.made.borrow().is_empty());
     // A task registered through the `-EncodedCommand` layout wrapper has no
     // `--daemon-url` argument to edit, so the row says how it can be kept.

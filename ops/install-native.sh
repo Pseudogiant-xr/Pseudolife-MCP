@@ -2968,7 +2968,7 @@ connect_existing_registration() {
         if [ "$connect_rc" -ne 0 ]; then
             [ -z "$grouped" ] || return 1
             case "$connect_rc" in
-                1) connect_meaning="a write failed, and every file it wrote was rolled back" ;;
+                1) connect_meaning="an entry could not be changed as planned (see its reason above), and the others are done" ;;
                 4) connect_meaning="verification failed, and nothing was written (see its reason above)" ;;
                 5) connect_meaning="the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect" ;;
                 *) connect_meaning="see its message above" ;;

@@ -131,6 +131,65 @@ def test_migrate_flat_backup_paths_accept_short_aliases(tmp_path, monkeypatch, s
         field: "{HOME}/bank/backups/fixture/" + field for field in ("dump", "state")}
 
 
+def _reports(path) -> dict:
+    """What ``connect`` prints of ``path``: a line of text, or ``--json``."""
+    import json
+    return {"text": f"wrote it\n  backup: {path}\r\n".encode(),
+            "row file": json.dumps({"rows": [{"file": str(path), "backup": None}]}).encode(),
+            "row backup": json.dumps({"rows": [{"file": None, "backup": str(path)}]}).encode(),
+            "rollback": json.dumps({"rollback": [{"file": None, "backup": str(path)}]}).encode()}
+
+
+REPORTED_AS = ("text", "row file", "row backup", "rollback")
+
+
+@pytest.mark.parametrize("form", REPORTED_AS)
+def test_a_reported_path_outside_the_home_is_refused(tmp_path, form):
+    from types import SimpleNamespace
+    from cli_harness.rows import connect
+
+    home = tmp_path / "h"
+    (home / "kept").mkdir(parents=True)
+    (tmp_path / "h-other").mkdir()
+    arm = SimpleNamespace(name="rust", home=home)
+    for inside in (home / "kept" / "previous", home / ".claude.json"):
+        connect._check_reported_paths(arm, obs(stdout=_reports(inside)[form]))
+    for outside in (tmp_path / "elsewhere" / "previous", tmp_path / "h-other" / "previous",
+                    home / ".." / "elsewhere"):
+        with pytest.raises(AssertionError, match="outside its home"):
+            connect._check_reported_paths(arm, obs(stdout=_reports(outside)[form]))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows 8.3 path aliases")
+@pytest.mark.parametrize("form", REPORTED_AS)
+@pytest.mark.parametrize("short_side", ["home", "reported"])
+def test_a_reported_path_may_name_the_home_by_its_other_name(tmp_path, short_side, form):
+    import ctypes
+    from types import SimpleNamespace
+    from cli_harness.rows import connect
+
+    temp = tmp_path / "long temporary directory"
+    (temp / "h" / "kept").mkdir(parents=True)
+    (temp / "h" / "kept" / "previous").write_bytes(b"fixture")
+    (temp / "other").mkdir()
+    short_path = ctypes.windll.kernel32.GetShortPathNameW
+    short_path.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    short_path.restype = ctypes.c_uint32
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = short_path(str(temp), buffer, len(buffer))
+    assert 0 < length < len(buffer)
+    alias = Path(buffer.value)
+    if str(alias).casefold() == str(temp).casefold():
+        pytest.skip("temporary volume does not create 8.3 aliases")
+    home, reported = (alias, temp) if short_side == "home" else (temp, alias)
+    arm = SimpleNamespace(name="rust", home=home / "h")
+    for name in ("previous", "not written yet"):
+        said = _reports(reported / "h" / "kept" / name)[form]
+        connect._check_reported_paths(arm, obs(stdout=said))
+    with pytest.raises(AssertionError, match="outside its home"):
+        connect._check_reported_paths(arm, obs(stdout=_reports(reported / "other" / "previous")[form]))
+
+
 # The committed migrate_flat Linux golden replays on hosted CI (#2115), whose
 # PostgreSQL and account are not the recording host's: the row's own rule
 # tokenizes the dump header's two version strings and a single archive owner.

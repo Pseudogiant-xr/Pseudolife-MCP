@@ -2849,7 +2849,7 @@ function Connect-ExistingRegistration([string[]]$Provider, [string]$Name, [switc
         if ($applyExit -ne 0) {
             if ($Grouped) { return $false }
             $meaning = switch ($applyExit) {
-                1 { "a write failed, and every file it wrote was rolled back" }
+                1 { "an entry could not be changed as planned (see its reason above), and the others are done" }
                 4 { "verification failed, and nothing was written (see its reason above)" }
                 5 { "the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect" }
                 default { "see its message above" }

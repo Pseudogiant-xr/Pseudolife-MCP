@@ -1,14 +1,16 @@
 //! The terminal `connect` asks through, as the oracle does: whether stdin
-//! is one (`sys.stdin.isatty()`), a prompt without echo for the pairing code
+//! is one, a prompt without echo for the pairing code
 //! and the token (`getpass`), and the y/N question read from stdin. The
 //! pseudo-terminal cases in `rust/cli_harness/test_pair_terminal.py` drive
 //! them for real, beside the oracle.
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use tokio::io::AsyncBufReadExt;
 
-/// `connect_cli.interactive()`.
+/// Whether somebody can answer: stdin is a terminal. On Windows `isatty()` is
+/// also true for `NUL`, which is what an agent's run gets, so the console is
+/// asked as well.
 pub(super) fn interactive() -> bool {
-    super::procs::stdin_is_tty()
+    super::procs::stdin_is_tty() && io::stdin().is_terminal()
 }
 
 /// `getpass.getpass(prompt)`: the prompt, then one line read without echo.

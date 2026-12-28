@@ -307,8 +307,14 @@ fn display(path: &Path) -> Result<String, Refusal> {
 
 const KEPT: &str = "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Re-run `pseudolife-mcp connect <url> --token-file {path}` once the daemon answers; delete the file only if the operator re-invites this machine";
 
-fn kept(path: &str) -> String {
-    KEPT.replace("{path}", path)
+fn kept(path: &str, retry: Option<&Retry>) -> String {
+    match retry {
+        Some(retry) => format!(
+            "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Once the daemon answers, run: {}",
+            retry(path)
+        ),
+        None => KEPT.replace("{path}", path),
+    }
 }
 
 /// `_text`: a printable string of 1..=128 characters from the daemon.
@@ -325,7 +331,13 @@ struct Target {
     renamed: bool,
     /// The folder is that of the bank's address, still to be made.
     stored: Option<(BankStore, Address)>,
+    /// The command that goes on when nobody knows whether the bank took the
+    /// code; `None` for `pair` itself.
+    retry: Option<Retry>,
 }
+
+/// The command that goes on with the login in this file.
+type Retry = Box<dyn Fn(&str) -> String + Send + Sync>;
 
 impl Target {
     /// The file `--token-file` names, if it does.
@@ -336,6 +348,7 @@ impl Target {
                     file: crate::credentials::absolute_expanded(Path::new(value)).map_err(|_| Refusal::new("the --token-file path could not be expanded to an absolute destination; supply an absolute path"))?,
                     renamed: false,
                     stored: None,
+                    retry: None,
                 })
             })
             .transpose()
@@ -352,6 +365,7 @@ impl Target {
             file: folder.join(format!("pairing-{suffix}.token")),
             renamed: true,
             stored: None,
+            retry: None,
         })
     }
 
@@ -375,17 +389,24 @@ impl Target {
 }
 
 /// Redeem a normalized code without printing, for the native connect workflow.
+/// Without `token_file` the new login lies in the folder of the bank, under
+/// the pairing's own name: `connect` stores it under each app's name next.
+/// `retry` gives the command that goes on with that file when the bank's
+/// answer is lost.
 pub(super) async fn redeem_for_connect(
     url: &str,
     code: &str,
     token_file: Option<&str>,
+    retry: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> Result<serde_json::Value, ()> {
-    let target = match Target::given(token_file).map_err(|_| ())? {
+    let mut target = match Target::given(token_file).map_err(|_| ())? {
         Some(target) => target,
-        None => home()
-            .and_then(|home| Target::new_in(&home.join(".pseudolife-mcp")))
-            .map_err(|_| ())?,
+        None => Target {
+            renamed: false,
+            ..Target::stored_for(url).map_err(|_| ())?
+        },
     };
+    target.retry = Some(Box::new(retry));
     let report = redeem(url, code, target).await.map_err(|_| ())?;
     serde_json::from_str(&pyjson::dumps_line(&report.json())).map_err(|_| ())
 }
@@ -601,7 +622,7 @@ async fn redeem(url: &str, code: &str, place: Target) -> Result<Report, Refusal>
         if uncertain && (300..500).contains(&status) {
             let error = format!(
                 "the daemon then answered HTTP {status}, after an attempt whose answer was lost. {}",
-                kept(&shown)
+                kept(&shown, place.retry.as_ref())
             );
             return Ok(report.done("unknown", EXIT_UNKNOWN, Some(error)));
         }
@@ -633,7 +654,7 @@ async fn redeem(url: &str, code: &str, place: Target) -> Result<Report, Refusal>
         let error = format!(
             "no answer from the daemon at {url} after {} attempts. {}",
             1 + RETRIES,
-            kept(&shown)
+            kept(&shown, place.retry.as_ref())
         );
         return Ok(report.done("unknown", EXIT_UNKNOWN, Some(error)));
     };
@@ -671,7 +692,7 @@ async fn redeem(url: &str, code: &str, place: Target) -> Result<Report, Refusal>
                 )),
             }
         }
-    } else {
+    } else if place.renamed || place.stored.is_none() {
         let name = target
             .file_name()
             .and_then(|name| name.to_str())
@@ -684,7 +705,7 @@ async fn redeem(url: &str, code: &str, place: Target) -> Result<Report, Refusal>
     if !net::credential_valid(&crate::bank_store::given(url, &token)).await {
         let error = format!(
             "the daemon at {url} accepted the code but refused the new token on an authenticated request. {}",
-            kept(&path)
+            kept(&path, place.retry.as_ref())
         );
         return Ok(report.done("unverified", EXIT_UNKNOWN, Some(error)));
     }

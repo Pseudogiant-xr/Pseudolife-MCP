@@ -15,13 +15,12 @@
 //! writes one, and never opens one.
 //!
 //! What the commands write today keeps its form, so `json` also holds their
-//! two ways to save a file: [`json::save_env`] (`connect` and the installers'
-//! Claude Code steps, a copy beside the file) and [`json::exchange`] (Claude
+//! two ways to save a file: [`json::save_env`] (the installers' Claude Code
+//! steps, a copy beside the file) and [`json::exchange`] (`connect`, Claude
 //! Desktop and Google Antigravity, compared with what was read). Codex's two
 //! places are written by `setup::codex` through Codex's own versioned
 //! interface; `codex` gives them the same two operations.
 pub(in crate::cli) mod asking;
-pub(in crate::cli) mod borrowers;
 pub(in crate::cli) mod codex;
 pub(in crate::cli) mod codex_projects;
 pub(in crate::cli) mod folders;
@@ -67,7 +66,10 @@ pub(in crate::cli) enum Setting {
 /// Whether an environment names one of our variables in another spelling. On
 /// Windows it is the same variable, so what the entry then uses cannot be told
 /// from our own spelling.
-fn other_spelling<'a>(names: impl IntoIterator<Item = &'a str>, windows: bool) -> bool {
+pub(in crate::cli) fn other_spelling<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    windows: bool,
+) -> bool {
     windows
         && names.into_iter().any(|name| {
             [URL_KEY, FILE_KEY, TOKEN_KEY]
