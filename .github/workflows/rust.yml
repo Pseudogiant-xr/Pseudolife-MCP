@@ -620,11 +620,8 @@ jobs:
         # The slice-isolation probe imports every slice-binding harness in
         # subprocesses: 50 tests in 1.45s on a Windows desktop, 2026-10-29.
         # test_profile_bank_copy.py's database cases start a throwaway
-        # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py (40
-        # cases, 3.4 s on a Windows desktop, 2026-12-10, 2 s of it one
-        # timeout case's child) reads the daemon
-        # source, so an #[ignore] board database test no CI selection runs
-        # fails the pull request that adds it.
+        # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py
+        # takes 2 s, for one timeout case's child (2026-12-27).
         timeout-minutes: 3
         run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
       - *rust_toolchain
@@ -1600,10 +1597,11 @@ jobs:
             ${{ runner.temp }}/graph-read-golden.json
           if-no-files-found: error
       # The board's #[ignore] Cargo tests that need a real PostgreSQL
-      # (#2251): every board.boundary selection CI names (boundary.CI, which
-      # board/test_boundary.py keeps complete), each on a fresh bank of the
-      # shard's disposable server, from the daemon storage test executable
-      # the Fixtures job built, so nothing compiles here. Among them is the
+      # (#2251): every board.boundary selection CI names (boundary.CI; "Check
+      # no database test can go quiet" finds an ignored test no script runs),
+      # each on a fresh bank of the shard's disposable server, from the daemon
+      # storage test executable the Fixtures job built, so nothing compiles
+      # here. Among them is the
       # only test of the board's host-route guards through dispatch and SQL
       # (host-identity). Like the part 2 step after it, it runs whatever the
       # shard's other steps did, once its setup succeeded. Linux only: the tests'
