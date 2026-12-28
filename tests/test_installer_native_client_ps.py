@@ -20,6 +20,7 @@ from pathlib import Path
 import shutil
 import re
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -866,6 +867,132 @@ def test_the_staging_folder_is_gone_when_the_installer_returns_to_an_open_sessio
     assert "THREW" in output and re.search(r"FIRST=[0-9]+ LEFT=0", output), output
     assert re.search(r"SECOND=[1-9][0-9]* LEFT=0", output), output
     assert "SUBSCRIBERS=0" in output, output
+
+
+class _Bank(BaseHTTPRequestHandler):
+    """The daemon a client-only run asks: health, the token check and the
+    handshake of the client it registers."""
+
+    def _reply(self, payload, status=200):
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):  # noqa: N802 - http.server API
+        if self.path == "/health":
+            return self._reply({"status": "ok", "version": VERSION, "auth": True})
+        if self.headers.get("Authorization") != f"Bearer {BANK_TOKEN}":
+            return self._reply({}, 401)
+        self._reply([] if self.path.startswith("/api/episodes") else BANK_CONTEXT)
+
+    def do_POST(self):  # noqa: N802 - http.server API
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.headers.get("Authorization") != f"Bearer {BANK_TOKEN}":
+            return self._reply({}, 401)
+        if self.path.endswith("/register"):
+            return self._reply({"agent_id": "fixture-agent", "credential": "k" * 40})
+        if self.path != "/mcp":
+            return self._reply(BANK_CONTEXT)
+        if body.get("method") == "initialize":
+            answer = {"protocolVersion": body["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "fixture", "version": VERSION}}
+        elif body.get("method") == "tools/list":
+            answer = {"tools": [{"name": "memory_search", "inputSchema": {"type": "object"}}]}
+        else:
+            return self._reply({}, 202)
+        self._reply({"jsonrpc": "2.0", "id": body["id"], "result": answer})
+
+    def log_message(self, *args):  # keep the test log quiet
+        pass
+
+
+BANK_TOKEN = "fixture-bank-token-0123456789abcdef"
+BANK_CONTEXT = {"bank_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "principal": "fixture"}
+
+
+@pytest.mark.skipif(not REAL, reason="the whole installer needs a built native client (PSEUDOLIFE_NATIVE_TEST_BINARY)")
+@pytest.mark.parametrize("code_page, account", [(850, "Jos\u00e9"), (437, "Pawe\u0142")])
+def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_page, account):
+    # Issue #2719: the client names its launcher in UTF-8 and the window reads
+    # it in its own code page; U+0142 is in neither page. The window has its
+    # code page back after a run that ends well, one that exits with a refusal
+    # and one that stops on an error.
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+    from tests.user_path_guard import user_path_unchanged
+
+    repo = _whole_repo(tmp_path)
+    _release(tmp_path / "release", client="real")
+    env = _fixture_env(tmp_path)
+    home = tmp_path / account
+    config = home / ".gemini" / "config" / "mcp_config.json"
+    config.parent.mkdir(parents=True)
+    token = home / ".pseudolife-mcp" / "bank.token"
+    token.parent.mkdir()
+    write_token_file(token, BANK_TOKEN)
+    launcher = home / "bin" / Path(REAL).with_stem("pseudolife-mcp").name
+    env.update({
+        "HOME": str(home), "USERPROFILE": str(home), "CODEX_HOME": str(home / "codex"),
+        "LOCALAPPDATA": str(home / "Local"), "APPDATA": str(home / "Roaming"),
+        "XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data"),
+        "PSEUDOLIFE_NATIVE_ARCHIVE_URL": str(tmp_path / "release"),
+        "PSEUDOLIFE_SHIM_RUNTIMES": str(home / "runtimes"), "PSEUDOLIFE_SHIM_LAUNCHER": str(launcher),
+        "PATH": str(Path(os.environ["SystemRoot"]) / "System32") if WINDOWS else "/usr/bin:/bin",
+        "NO_COLOR": "1", "TERM": "dumb",
+    })
+    if WINDOWS:
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Bank)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    seen = tmp_path / "seen.txt"
+    install = (f"& '{repo / 'ops' / 'install.ps1'}' -ClientOnly -Client antigravity -Yes -NoArt "
+               "-ClientUpdateSchedule no")
+    bank = f"-DaemonUrl http://127.0.0.1:{server.server_port}"
+    note = f"[IO.File]::AppendAllText('{seen}', \"$LASTEXITCODE $([Console]::OutputEncoding.CodePage)`n\")"
+    command = "; ".join([
+        f"[Console]::OutputEncoding = [Text.Encoding]::GetEncoding({code_page})",
+        f"{install} {bank} -TokenFile '{token}'", note,
+        f"{install} {bank} -TokenFile '{token}'", note,
+        # No daemon answers here: the run exits 1.
+        f"{install} -DaemonUrl http://127.0.0.1:9 -TokenFile '{token}'", note,
+        # No such token file: the run throws.
+        f"try {{ {install} {bank} -TokenFile '{home / 'absent.token'}' }} catch {{ }}", note,
+    ])
+    try:
+        with user_path_unchanged(home):
+            result = installer_sandbox.run(
+                [PWSH, "-NoProfile", "-NonInteractive", "-Command", command], env=env, root=tmp_path,
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=300,
+                # A window of its own: the test sets its code page.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    finally:
+        server.shutdown()
+        server.server_close()
+    output = (result.stdout + result.stderr).decode("utf-8", "replace")
+    assert "could not be installed" not in output, output
+    first, rerun, refused, stopped = seen.read_text(encoding="utf-8").splitlines()
+    assert (first, rerun) == (f"0 {code_page}", f"0 {code_page}"), output
+    assert refused == f"1 {code_page}" and stopped.endswith(f" {code_page}"), output
+    [entry] = json.loads(config.read_text(encoding="utf-8"))["mcpServers"].values()
+    assert Path(entry["command"]) == launcher and launcher.is_file(), entry
+    assert "Google Antigravity: registered" in output and "Google Antigravity: unchanged" in output, output
+
+
+def test_a_bounded_answer_is_read_as_utf8_in_any_code_page(tmp_path):
+    # The probes before the install read their pipes without PowerShell, so
+    # the run's console encoding does not reach them where there is no console.
+    said = tmp_path / "said.txt"
+    code = "import sys; [s.buffer.write('Jos\\u00e9 Pawe\\u0142'.encode()) for s in (sys.stdout, sys.stderr)]"
+    result = _run("stub", tmp_path, "\n".join([
+        "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)",
+        f"$answer = Invoke-NativeBounded '{sys.executable}' @('-c', \"{code}\")",
+        f"[IO.File]::WriteAllText('{said}', \"$($answer.Out)|$($answer.Err)\")",
+    ]), release=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert said.read_text(encoding="utf-8") == "Jos\u00e9 Pawe\u0142|Jos\u00e9 Pawe\u0142"
 
 
 # What the published 0.27.0 client's runtime install --check prints (its
