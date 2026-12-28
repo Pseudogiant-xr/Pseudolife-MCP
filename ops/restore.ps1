@@ -137,7 +137,37 @@ function Get-Counts([string]$database) {
     return $counts
 }
 
+# Unpacks the copied dump into a command in the container and leaves that
+# command's status in $LASTEXITCODE, or 90 when gunzip could not read the file
+# to its end and 91 when it was stopped or could not run, or the copy is gone.
+# The container's sh has no pipefail: a plain pipeline returns the last
+# command's status alone, so psql would take a cut dump for a whole one
+# (#2720). gunzip's 2 is a warning about bytes after a whole archive. No
+# double quotes in it: PowerShell before 7.3 drops them inside a native
+# command's argument.
+function Invoke-Unpacked([string]$command) { # it reads the SQL on its stdin
+    docker exec $Container sh -c ('code=$({ { gunzip -c ' + $tmp + '; echo $? >&3; } | ' + $command +
+        ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) test -r ' + $tmp + ' && exit 90; exit 91 ;; *) exit 91 ;; esac')
+}
+
 try {
+    # The whole copy is read once before anything changes: it must unpack to
+    # its end and hold pg_dump's last line outside the tables' data, where a
+    # stored memory may quote it (as ops\backup.ps1 checks a new dump). A
+    # line may end in CR LF, which psql accepts too.
+    $dumpAwk = 'copy { if (/^\\\.\r?$/) copy = 0; next } /^COPY [^ ]+ .*FROM stdin;\r?$/ { copy = 1 } /^-- PostgreSQL database dump complete\r?$/ { whole = 1 } END { exit whole ? 0 : 3 }'
+    Write-Host "==> Checking that the backup is whole..."
+    Invoke-Unpacked "LC_ALL=C awk '$dumpAwk'"
+    $checked = $LASTEXITCODE
+    $unchanged = "Nothing was restored and nothing was changed."
+    $another = "Pass another copy of this backup, or an older one, with -BackupFile <path>."
+    switch ($checked) {
+        0 { Write-Host "==> Backup OK: complete and readable." }
+        90 { throw "the backup $BackupFile is damaged, cut off or could not be read: it does not unpack to its end (see gzip's message above). $unchanged If gzip names an input/output error, run this again first. $another" }
+        3 { throw "the backup $BackupFile is not a whole database dump: it unpacks, but the last line that pg_dump writes is missing. $unchanged $another" }
+        default { throw "could not check the backup $BackupFile inside $Container (exit $checked, see the message above); this says nothing about the file. $unchanged Check that the container is running, then run this again." }
+    }
+
     if (-not $Apply) {
         # ── REHEARSAL: restore into a scratch db, compare, drop ──────────
         $scratch = "pseudolife_restore_rehearsal"
@@ -153,7 +183,7 @@ try {
             docker exec $Container psql -q -U $User -d postgres -c "DROP DATABASE IF EXISTS $scratch" *> $null
             throw "could not revoke CONNECT on the scratch db from PUBLIC; not restoring the bank into a database any login could open"
         }
-        docker exec $Container sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $User -d $scratch > /dev/null"
+        Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $scratch"
         if ($LASTEXITCODE -ne 0) { throw "restore into scratch db FAILED - the backup may be unusable" }
 
         $live = Get-Counts $Db
@@ -246,8 +276,8 @@ try {
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "could not revoke CONNECT on $Db from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again."
         }
-        docker exec $Container sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $User -d $Db > /dev/null"
-        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way; daemon left stopped. The pre-restore safety dump is in data\backups." }
+        Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
+        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with -Apply -BackupFile <the safety dump>, with the same container, database and user options, and with -NoStart if you used it. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." }
 
         if ($StateArchive) {
             # Replace /data (the state volume) while the daemon is stopped.
