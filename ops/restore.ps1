@@ -41,6 +41,10 @@ if ($NoStart -and -not $Apply) {
     throw "-NoStart applies to a real restore (-Apply); a rehearsal never starts or stops the daemon"
 }
 $repo = Split-Path -Parent $PSScriptRoot
+# The options a way back needs again.
+$same = -join ("Container", "DaemonContainer", "Db", "User" | Where-Object { $PSBoundParameters.ContainsKey($_) } |
+    ForEach-Object { " -$_ '$($PSBoundParameters[$_])'" })
+if ($NoStart) { $same += " -NoStart" }
 
 # 1. Resolve + validate the backup artifact. With no file named, take the
 # newest dump the row-count gate did not hold: ops\backup.ps1 marks a dump
@@ -137,7 +141,36 @@ function Get-Counts([string]$database) {
     return $counts
 }
 
+# Unpacks the copied dump into a command in the container and leaves that
+# command's status in $LASTEXITCODE, or 90 when gunzip could not read the file
+# to its end and 91 when it was stopped or could not run. The container's sh
+# has no pipefail: a plain pipeline returns the last command's status alone,
+# so psql would take a cut dump for a whole one (#2720). gunzip's 2 is a
+# warning about bytes after a whole archive. No double quotes in it:
+# PowerShell before 7.3 drops them inside a native command's argument.
+function Invoke-Unpacked([string]$command) { # it reads the SQL on its stdin
+    docker exec $Container sh -c ('code=$({ { gunzip -c ' + $tmp + '; echo $? >&3; } | ' + $command +
+        ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) exit 90 ;; *) exit 91 ;; esac')
+}
+
 try {
+    # The whole copy is read once before anything changes: it must unpack to
+    # its end and hold pg_dump's last line outside the tables' data, where a
+    # stored memory may quote it (as ops\backup.ps1 checks a new dump). A
+    # line may end in CR LF, which psql accepts too.
+    $dumpAwk = 'copy { if (/^\\\.\r?$/) copy = 0; next } /^COPY [^ ]+ .*FROM stdin;\r?$/ { copy = 1 } /^-- PostgreSQL database dump complete\r?$/ { whole = 1 } END { exit whole ? 0 : 3 }'
+    Write-Host "==> Checking that the backup is whole..."
+    Invoke-Unpacked "LC_ALL=C awk '$dumpAwk'"
+    $checked = $LASTEXITCODE
+    $unchanged = "Nothing was restored and nothing was changed."
+    $another = "Pass another copy of this backup, or an older one, with -BackupFile <path>."
+    switch ($checked) {
+        0 { Write-Host "==> Backup OK: complete and readable." }
+        90 { throw "the backup $BackupFile is damaged or cut off: it does not unpack to its end (see gzip's message above). $unchanged $another" }
+        3 { throw "the backup $BackupFile is not a whole database dump: it unpacks, but the last line that pg_dump writes is missing. $unchanged $another" }
+        default { throw "could not check the backup $BackupFile inside $Container (exit $checked, see the message above); this says nothing about the file. $unchanged Check that the container is running, then run this again." }
+    }
+
     if (-not $Apply) {
         # ── REHEARSAL: restore into a scratch db, compare, drop ──────────
         $scratch = "pseudolife_restore_rehearsal"
@@ -153,7 +186,7 @@ try {
             docker exec $Container psql -q -U $User -d postgres -c "DROP DATABASE IF EXISTS $scratch" *> $null
             throw "could not revoke CONNECT on the scratch db from PUBLIC; not restoring the bank into a database any login could open"
         }
-        docker exec $Container sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $User -d $scratch > /dev/null"
+        Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $scratch"
         if ($LASTEXITCODE -ne 0) { throw "restore into scratch db FAILED - the backup may be unusable" }
 
         $live = Get-Counts $Db
@@ -215,6 +248,12 @@ try {
         Write-Host "==> Safety-dumping the current bank first..."
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
             -DaemonContainer $DaemonContainer -NoRotate
+        # Its dump is the first one stamped no earlier than this run.
+        $safety = "<the newest dump in $(Join-Path $repo "data" "backups")>"
+        $own = Get-ChildItem (Join-Path $repo "data" "backups") -Filter "pseudolife_memory-*.sql.gz" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^pseudolife_memory-(\d{8}-\d{6})\.sql\.gz$' -and $Matches[1] -ge $stamp } |
+            Sort-Object Name | Select-Object -First 1
+        if ($own) { $safety = $own.FullName }
 
         Write-Host "==> Stopping the daemon..."
         docker stop $DaemonContainer | Out-Null
@@ -246,8 +285,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "could not revoke CONNECT on $Db from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again."
         }
-        docker exec $Container sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $User -d $Db > /dev/null"
-        if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way; daemon left stopped. The pre-restore safety dump is in data\backups." }
+        Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
+        if ($LASTEXITCODE -ne 0) {
+            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run: & '$PSCommandPath' -Apply -BackupFile '$safety'$same"
+        }
 
         if ($StateArchive) {
             # Replace /data (the state volume) while the daemon is stopped.

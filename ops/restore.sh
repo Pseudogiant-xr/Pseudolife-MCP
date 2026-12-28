@@ -35,17 +35,18 @@ DB="pseudolife_memory"
 DB_USER="pseudolife"
 APPLY=0
 NO_START=0
+same="" # the options a way back needs again
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --backup-file)      BACKUP_FILE="$2"; shift 2 ;;
         --state-archive)    STATE_ARCHIVE="$2"; shift 2 ;;
-        --container)        CONTAINER="$2"; shift 2 ;;
-        --daemon-container) DAEMON_CONTAINER="$2"; shift 2 ;;
-        --db)               DB="$2"; shift 2 ;;
-        --user)             DB_USER="$2"; shift 2 ;;
+        --container)        CONTAINER="$2"; same="$same $1 '$2'"; shift 2 ;;
+        --daemon-container) DAEMON_CONTAINER="$2"; same="$same $1 '$2'"; shift 2 ;;
+        --db)               DB="$2"; same="$same $1 '$2'"; shift 2 ;;
+        --user)             DB_USER="$2"; same="$same $1 '$2'"; shift 2 ;;
         --apply)            APPLY=1; shift ;;
-        --no-start)         NO_START=1; shift ;;
+        --no-start)         NO_START=1; same="$same $1"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -121,6 +122,33 @@ if ! docker exec -i "$CONTAINER" sh -c 'umask 077 && cat > "$1" && [ "$(wc -c < 
     exit 1
 fi
 
+# Unpacks the copied dump into a command in the container and returns that
+# command's status, or 90 when gunzip could not read the file to its end and
+# 91 when it was stopped or could not run. The container's sh has no
+# pipefail: a plain pipeline returns the last command's status alone, so psql
+# would take a cut dump for a whole one (#2720). gunzip's 2 is a warning
+# about bytes after a whole archive.
+unpack_into() { # $1 = the command, which reads the SQL on its stdin
+    docker exec "$CONTAINER" sh -c "code=\$({ { gunzip -c $tmp; echo \$? >&3; } | $1 > /dev/null; } 3>&1); status=\$?; case \$code in 0|2) exit \$status ;; 1) exit 90 ;; *) exit 91 ;; esac"
+}
+
+# The whole copy is read once before anything changes: it must unpack to its
+# end and hold pg_dump's last line outside the tables' data, where a stored
+# memory may quote it (as ops/backup.sh checks a new dump). A line may end in
+# CR LF, which psql accepts too.
+dump_awk='copy { if (/^\\\.\r?$/) copy = 0; next } /^COPY [^ ]+ .*FROM stdin;\r?$/ { copy = 1 } /^-- PostgreSQL database dump complete\r?$/ { whole = 1 } END { exit whole ? 0 : 3 }'
+echo "==> Checking that the backup is whole..."
+checked=0
+unpack_into "LC_ALL=C awk '$dump_awk'" || checked=$?
+unchanged="Nothing was restored and nothing was changed."
+another="Pass another copy of this backup, or an older one, with --backup-file <path>."
+case "$checked" in
+    0) echo "==> Backup OK: complete and readable." ;;
+    90) echo "the backup $BACKUP_FILE is damaged or cut off: it does not unpack to its end (see gzip's message above). $unchanged $another" >&2; exit 1 ;;
+    3) echo "the backup $BACKUP_FILE is not a whole database dump: it unpacks, but the last line that pg_dump writes is missing. $unchanged $another" >&2; exit 1 ;;
+    *) echo "could not check the backup $BACKUP_FILE inside $CONTAINER (exit $checked, see the message above); this says nothing about the file. $unchanged Check that the container is running, then run this again." >&2; exit 1 ;;
+esac
+
 tables="entries facts world_facts lessons entities edges episodes"
 
 count_rows() { # $1 = database, $2 = table; prints -1 when the query fails
@@ -143,7 +171,7 @@ if [ "$APPLY" -eq 0 ]; then
         docker exec "$CONTAINER" psql -q -U "$DB_USER" -d postgres -c "DROP DATABASE IF EXISTS $scratch" >/dev/null 2>&1 || true
         exit 1
     fi
-    if ! docker exec "$CONTAINER" sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $scratch > /dev/null"; then
+    if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $scratch"; then
         echo "restore into scratch db FAILED - the backup may be unusable" >&2
         exit 1
     fi
@@ -200,6 +228,11 @@ else
     echo "==> Safety-dumping the current bank first..."
     "$(dirname "$0")/backup.sh" --container "$CONTAINER" --db "$DB" --user "$DB_USER" \
         --daemon-container "$DAEMON_CONTAINER" --no-rotate
+    # Its dump is the first one stamped no earlier than this run.
+    safety="<the newest dump in $repo/data/backups>"
+    for f in "$repo/data/backups"/pseudolife_memory-[0-9]*.sql.gz; do
+        if [ -f "$f" ] && ! [[ "${f##*/}" < "pseudolife_memory-$stamp.sql.gz" ]]; then safety="$f"; break; fi
+    done
 
     echo "==> Stopping the daemon..."
     docker stop "$DAEMON_CONTAINER" >/dev/null
@@ -229,8 +262,8 @@ else
     if ! docker exec "$CONTAINER" psql -q -U "$DB_USER" -d postgres -c "REVOKE CONNECT ON DATABASE $DB FROM PUBLIC"; then
         echo "WARNING: could not revoke CONNECT on $DB from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again." >&2
     fi
-    if ! docker exec "$CONTAINER" sh -c "gunzip -c $tmp | psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB > /dev/null"; then
-        echo "RESTORE FAILED mid-way; daemon left stopped. The pre-restore safety dump is in data/backups." >&2
+    if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB"; then
+        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run: '$0' --apply --backup-file '$safety'$same" >&2
         exit 1
     fi
 
