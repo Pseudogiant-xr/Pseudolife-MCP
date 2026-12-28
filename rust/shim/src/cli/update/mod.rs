@@ -824,10 +824,7 @@ impl Update {
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
-            || out.to_ascii_lowercase().contains("no such object")
-            || out.to_ascii_lowercase().contains("no such container")
-        {
+        if out.contains("missing executable") || seams::says_no_container(&out) {
             return Ok(false);
         }
         if reqwest::Url::parse(&self.o.daemon_url)

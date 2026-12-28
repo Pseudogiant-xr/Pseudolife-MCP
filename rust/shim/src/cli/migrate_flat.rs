@@ -870,11 +870,8 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
         None,
     );
     if code != 0 {
-        // docker prints `[]` on stdout for a missing container AND when it
-        // cannot reach its daemon, so the runner never returns the stderr
-        // line that tells them apart; ask the daemon directly. A failed
-        // `version` prints a bare newline on stdout, so its stderr (the
-        // reason) never arrives either: `docker info` shows it.
+        // A missing container and a daemon docker cannot reach fail alike;
+        // the server's version tells them apart whatever docker words them.
         let (code, _) = (host.run)(
             &command(&["version", "--format", "{{.Server.Version}}"]),
             None,
@@ -1111,8 +1108,8 @@ mod docker_tests {
     const DSN: &str = "postgresql://pseudolife:fixture-secret@pseudolife-pg:5432/pseudolife_memory";
     const ID: &str = "4f1c0ffee0ddba11";
     /// What the runner returns for `docker container inspect` of a name
-    /// Docker does not know: docker prints `[]` on stdout and exits 1.
-    const ABSENT: (i32, &str) = (1, "[]\n");
+    /// Docker does not know: docker's stderr, as its stdout is only `[]`.
+    const ABSENT: (i32, &str) = (1, "Error response from daemon: No such container: x\n");
 
     fn inspect(state: Value, env: &[&str], network: &str) -> String {
         json!([{
@@ -1464,9 +1461,7 @@ mod docker_tests {
 
     #[test]
     fn a_missing_container_and_an_unreachable_docker_are_told_apart() {
-        // Real docker 29 replies through the runner (second Linux dev box):
-        // both inspects print `[]`, and a failed `version` a bare newline;
-        // only the server version's exit tells them apart.
+        // Both inspects fail; the server version's exit tells them apart.
         let unreachable = "Docker is not answering here (`docker info` shows why); start Docker, or run this as a user allowed to use it";
         for (version, expected) in [
             (

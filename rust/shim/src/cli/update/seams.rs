@@ -71,6 +71,8 @@ pub(crate) fn block_on<T: Send>(future: impl Future<Output = T> + Send) -> T {
             .expect("update worker")
     })
 }
+/// The exit code and stdout; after a failure that left no answer on stdout,
+/// its stderr.
 pub(crate) fn run_cli(
     argv: &[String],
     env: Option<&Environment>,
@@ -127,6 +129,21 @@ pub(crate) fn run_cli_stderr_tail(
 /// Preserve interactive stdout while keeping only a bounded stderr diagnostic.
 pub(super) fn run_cli_stderr(argv: &[String], timeout: u64, stream_stdout: bool) -> (i32, String) {
     run_cli_output(argv, None, timeout, stream_stdout, true, None)
+}
+
+/// Whether a failed command's stdout holds no answer. `docker inspect` prints
+/// `[]`, and with `-f` an empty line, both for an object that does not exist
+/// and when the engine does not answer; only stderr tells the two apart.
+fn no_answer(stdout: &[u8]) -> bool {
+    matches!(stdout.trim_ascii(), b"" | b"[]")
+}
+
+/// Whether Docker's own words, from [`run_cli`], say that its engine has no
+/// such container. Not any "no such": an engine that is not there says "no
+/// such file or directory" of its socket.
+pub(crate) fn says_no_container(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    said.contains("no such object") || said.contains("no such container")
 }
 
 fn run_cli_output(
@@ -292,7 +309,8 @@ fn run_cli_output(
                     return (1, "cannot release completed command helpers".into());
                 }
                 let code = status.code().unwrap_or(1);
-                let bytes = if stderr_tail || (code != 0 && out.is_empty()) {
+                let reason_only = code != 0 && no_answer(&out) && !err.trim_ascii().is_empty();
+                let bytes = if stderr_tail || reason_only {
                     &err
                 } else {
                     &out
