@@ -37,8 +37,16 @@ Both shims read the existing shared production prompt artifact,
 `evals/prompts/assistant_facts_provenance.txt`; Rust embeds it at compile time.
 `test_prompt.py` pins its bytes to the daemon's production prompt. A supplied
 `--system-prompt-file` replaces only that prefix and preserves appended hints.
-Windows Claude batch launchers use the provider's file flag to preserve
-multiline system prompts; the Python oracle includes the same truncation fix.
+Each call hands its system prompt to the CLI in a file only this user can read
+(Claude's `--system-prompt-file`, Codex's `model_instructions_file`), removed
+when the call ends. A Windows batch launcher needs the file too: it truncates a
+multiline argument.
+
+Both shims serve programs. A request with `Origin`, `Sec-Fetch-Site` or a
+browser's `User-Agent` gets 403. One that names this computer by anything but
+an IP address, `localhost` or the shim's `--host` gets 421, unless it sends no
+`Accept-Language` and no `Accept-Encoding` other than `gzip`, as the daemon does
+under any configured name (`extractor_shim/caller.rs`, `caller_refusal`).
 
 ## Configuration and autostart
 

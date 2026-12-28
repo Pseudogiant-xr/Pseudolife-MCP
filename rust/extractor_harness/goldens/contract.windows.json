@@ -2297,8 +2297,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2307,7 +2307,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2324,8 +2326,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2334,7 +2336,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2351,8 +2355,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2361,7 +2365,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2378,8 +2384,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2388,7 +2394,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2405,8 +2413,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2415,7 +2423,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2434,8 +2444,8 @@
       "--no-session-persistence",
       "--effort",
       "high",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2444,7 +2454,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2461,8 +2473,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2471,7 +2483,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2488,8 +2502,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2498,7 +2512,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2515,8 +2531,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2525,7 +2541,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2542,8 +2560,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system \u00e9 \ud83d\ude00"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2552,7 +2570,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system \u00e9 \ud83d\ude00"
+     },
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
     },
     {
@@ -2618,7 +2638,9 @@
       "--tools",
       "",
       "--safe-mode",
-      "--no-session-persistence"
+      "--no-session-persistence",
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2627,8 +2649,10 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
-     "stdin": "<64008 chars sha256:dab26cf9dbe37a84e82038ca2c85284a8e7c842bdf384101d703b1bf687e83c4>"
+     "instructions": {
+      "text": "<24001 chars sha256:434c3762252463038ab4039ccf46d0babf1ab1e7c83298a44123b3a3a186c884>"
+     },
+     "stdin": ""
     },
     {
      "argv": [
@@ -2644,8 +2668,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "Replacement prompt\nVocabulary"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2654,7 +2678,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "Replacement prompt\nVocabulary"
+     },
      "stdin": ""
     },
     {
@@ -4941,8 +4967,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -4951,7 +4977,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     },
     {
@@ -4968,8 +4996,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -4978,7 +5006,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     },
     {
@@ -4995,8 +5025,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -5005,7 +5035,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     },
     {
@@ -5022,8 +5054,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -5032,7 +5064,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     },
     {
@@ -5049,8 +5083,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -5059,7 +5093,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     },
     {
@@ -5076,8 +5112,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -5086,7 +5122,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0KCllvdXIgcHJldmlvdXMgcmVwbHkgbG9va2VkIGxpa2UgYSB0b29sIGNhbGwgYnV0IHdhcyBub3QgdmFsaWQgSlNPTi4gUmVwbHkgd2l0aCBPTkxZIHRoZSBKU09OIG9iamVjdCB7InRvb2xfY2FsbCI6IHsibmFtZSI6IC4uLiwgImFyZ3VtZW50cyI6IHsuLi59fX0gYW5kIG5vdGhpbmcgZWxzZSwgb3Igd2l0aCBhIHBsYWluLXRleHQgYW5zd2VyIGNvbnRhaW5pbmcgbm8gSlNPTiBhdCBhbGwu"
     },
     {
@@ -5103,8 +5141,8 @@
       "",
       "--safe-mode",
       "--no-session-persistence",
-      "--system-prompt",
-      "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+      "--system-prompt-file",
+      "<instructions>"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -5113,7 +5151,9 @@
       "CLAUDE_EFFORT": "low",
       "DISABLE_PROMPT_CACHING": "1"
      },
-     "instructions": null,
+     "instructions": {
+      "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
+     },
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
     }
    ],
@@ -5151,10 +5191,10 @@
   "models": "a /models body's run of the provider's listed models, exactly in the native order after the launch model, as one token",
   "prompt": "the production prompt's text as <production prompt>"
  },
- "oracle_head": "2e5eda700eccb6591c713640aaabbb84208ec958",
+ "oracle_head": "d1345faf21b7a3cf6fb0a20c34b3285fcba8296a",
  "python_sources": {
-  "evals/claude_shim.py": "17d2cf5ed3e75a0994f537fc8b9259a4fc2aa0d73fa39b6cad98f5c30ba2feeb",
-  "evals/codex_shim.py": "d73ad19bcd2d2b44c1eb7ef837a7f58a19b65d42dc2ac1383b48719dee091708",
-  "ops/shim_autostart.py": "c62a0101385fd964b314e4fcbf5f79a8b756a5e1fa0b36b9865e66d394cfd6e1"
+  "evals/claude_shim.py": "9a17319bb1fbe909ab31251584fe119186b3f8e61134e6f214e14094519a3757",
+  "evals/codex_shim.py": "5e4b2da7141df0858cdbc1a9ec463125052cd4fa5e865e19df5bb5ab116a9314",
+  "ops/shim_autostart.py": "e64afee64671a5f77d5ea689c614d6cf2101e3b44667cd2c7a86c3068402f3b9"
  }
 }

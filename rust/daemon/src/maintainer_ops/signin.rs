@@ -37,7 +37,7 @@ use super::{
 };
 use crate::auth::PrincipalStore;
 use crate::board::Board;
-use crate::board::store::{MAINTAINER_PRINCIPAL, now};
+use crate::board::store::now;
 use crate::console_sessions::{
     self as sessions, ConsoleSession, METHOD_PASSKEY, SOURCE_ENVIRONMENT, SOURCE_STORE,
     SessionSnapshot,
@@ -335,15 +335,12 @@ pub(crate) async fn bind_route(
     app: &App,
     h: &HeaderMap,
     session: Option<&str>,
-    principal: &str,
     body: Map<String, Value>,
 ) -> Response {
-    let owners =
-        crate::board::console::owner_principals(&app.board.config, &app.env_tokens, &app.store);
-    if principal == MAINTAINER_PRINCIPAL || !owners.iter().any(|p| p == principal) {
-        eprintln!("maintainer route refused: principal_not_allowed (bind_not_owner)");
-        return refusal("principal_not_allowed", Some(("reason", "not_owner")));
-    }
+    let principal = match gate(app, h, session) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
     let completing = !body.is_empty();
     if completing {
         let keys: HashSet<&str> = body.keys().map(String::as_str).collect();
@@ -352,10 +349,6 @@ pub(crate) async fn bind_route(
             return refusal("invalid_request", None);
         }
     }
-    let principal = match gate(app, h, session) {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
     // A task of its own, as Python's executor thread is: a browser that goes
     // away after the COMMIT was sent must not stop the key's other sessions
     // leaving the view, nor the notice.

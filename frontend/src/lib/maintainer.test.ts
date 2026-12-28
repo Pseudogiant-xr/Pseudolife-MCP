@@ -29,6 +29,7 @@ import {
   roleOf,
   rolesFor,
   signAndComplete,
+  ownerOnly,
   signReadiness,
   threadFor,
   timeLeft,
@@ -184,6 +185,26 @@ const ready = (status: MaintainerStatus | null, extra: Partial<Parameters<typeof
     nowMs: NOW_MS,
     ...extra,
   });
+
+describe("a login that is not the owner's", () => {
+  const refused = (reason?: string) =>
+    new ApiError(403, "principal_not_allowed", { error: "principal_not_allowed", reason } as never);
+
+  it("is told so, without a fault to repair", () => {
+    const error = refused("not_owner");
+    expect(ownerOnly(error)).toBe(true);
+    const blocked = ready(null, { statusError: error });
+    expect(blocked).toMatchObject({ ok: false, title: "Only the bank owner can use this" });
+    expect((blocked as { body: string }).body).not.toMatch(/HTTP|Refresh/);
+  });
+
+  it("differs from a refusal the owner can act on", () => {
+    for (const error of [refused(), new ApiError(503, "principals_unavailable", null), null]) {
+      expect(ownerOnly(error)).toBe(false);
+    }
+    expect(ready(null, { statusError: refused() })).toMatchObject({ title: "Passkey status could not be read" });
+  });
+});
 
 describe("roles", () => {
   const status: MaintainerStatus = {

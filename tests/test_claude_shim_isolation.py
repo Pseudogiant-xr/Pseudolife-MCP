@@ -43,8 +43,8 @@ def test_each_call_passes_the_isolation_flags():
     cli._run, argvs = fake_cli()
     assert cli.chat("", "hi") == "OK"
     assert cli.chat("sys", "hi", effort="low") == "OK"
-    assert argvs == [BASE + ISOLATION,
-                     BASE + ISOLATION + ["--effort", "low", "--system-prompt", "sys"]]
+    assert argvs[0] == BASE + ISOLATION
+    assert argvs[1][:-1] == BASE + ISOLATION + ["--effort", "low", "--system-prompt-file"]
 
 
 def test_the_batch_launcher_path_passes_them_too(monkeypatch):

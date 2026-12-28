@@ -228,7 +228,8 @@ fn list_limit(q: &HashMap<String, String>) -> i64 {
     crate::read::console::i_param(q, "limit", LIST_DEFAULT).clamp(1, LIST_MAX)
 }
 
-/// `_gate`: the caller's principal, or the refusal to answer. A Console
+/// `_gate`: the caller's principal, one of the bank owner's, or the refusal
+/// to answer. A Console
 /// session's principal (`session`, resolved by the gate) is the request's
 /// principal as it is (Python's `request_principal`); every other caller is
 /// resolved by `authenticated_principal`.
@@ -249,10 +250,24 @@ pub(crate) fn gate(
         },
     };
     let cfg = &app.board.config;
+    // These routes are the maintainer's own mail, passkeys and roles, so
+    // they serve the bank owner's principals and no other. A paired machine
+    // whose ownership cannot be read now is asked to try again.
+    let owners = crate::board::console::owner_principals(cfg, &app.env_tokens, &app.store);
+    let owner = owners.contains(&principal);
+    let known = app.store.available() || cfg.not_owner_principals.contains(&principal);
+    let not_owner = (!owner && known).then_some(("reason", "not_owner"));
     if principal == MAINTAINER_PRINCIPAL
         || (!app.board.admitted(&principal) && !crate::mutants::active("maintainer-gate-open"))
     {
-        return Err(Box::new(refusal("principal_not_allowed", None)));
+        return Err(Box::new(refusal("principal_not_allowed", not_owner)));
+    }
+    if !owner {
+        return Err(Box::new(if known {
+            refusal("principal_not_allowed", not_owner)
+        } else {
+            refusal("principals_unavailable", None)
+        }));
     }
     if !cfg.enabled {
         return Err(Box::new(refusal("coordination_unavailable", None)));

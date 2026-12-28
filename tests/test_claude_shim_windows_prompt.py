@@ -1,4 +1,4 @@
-"""Batch launchers must preserve the system role, newlines and prompt bytes."""
+"""Every launcher, a batch one first, must preserve the system role, newlines and prompt bytes."""
 import importlib.util
 import os
 import shutil
@@ -87,17 +87,19 @@ class BatchPrompt(unittest.TestCase):
                     if paths:
                         shutil.rmtree(paths[0].parent, ignore_errors=True)
 
-    def test_native_executable_keeps_existing_argv(self):
-        cli = shim.ClaudeCli(Path("fixture.exe"), "fixture-model", 5)
-        calls = []
-        def run(argv, stdin):
-            calls.append((argv, stdin))
-            return 0, b'{"result":"OK"}', b""
-        with patch.object(shim.sys, "platform", "win32"), patch.object(cli, "_run", run):
-            cli.chat("first\nsecond", "user")
-        argv, stdin = calls[0]
-        self.assertEqual(argv[-2:], ["--system-prompt", "first\nsecond"])
-        self.assertEqual(stdin, b"user")
+    def test_every_other_launcher_uses_the_same_file(self):
+        for name, platform in (("fixture.exe", "win32"), ("fixture", "linux")):
+            for system in ("first\nsecond", "x" * 24001):
+                cli = shim.ClaudeCli(Path(name), "fixture-model", 5)
+                calls = []
+                def run(argv, stdin):
+                    calls.append((argv, stdin, Path(argv[-1]).read_text(encoding="utf-8")))
+                    return 0, b'{"result":"OK"}', b""
+                with self.subTest(name=name, length=len(system)):
+                    with patch.object(shim.sys, "platform", platform), patch.object(cli, "_run", run):
+                        cli.chat(system, "user")
+                    argv, stdin, text = calls[0]
+                    self.assertEqual((argv[-2], stdin, text), ("--system-prompt-file", b"user", system))
 
 
 if __name__ == "__main__":

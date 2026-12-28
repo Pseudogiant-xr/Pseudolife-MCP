@@ -1,5 +1,6 @@
 //! Opt-in OpenAI-compatible completion endpoints backed by isolated CLI calls.
 mod autostart;
+mod caller;
 mod cli;
 mod config;
 mod json;
@@ -311,9 +312,11 @@ impl Shim {
         connection_closed: CancellationToken,
     ) -> Result<Response<Full<Bytes>>, Infallible> {
         let (parts, body) = req.into_parts();
+        let refused = caller::refusal(&parts, &self.config.host);
         let req = Request::from_parts(parts, ());
         let mut completion_body = Some(body);
-        if req.method() != hyper::Method::POST
+        if refused.is_some()
+            || req.method() != hyper::Method::POST
             || !matches!(
                 req.uri().path_and_query().map(|path| path.as_str()),
                 Some("/chat/completions" | "/v1/chat/completions")
@@ -340,6 +343,9 @@ impl Shim {
                     },
                 }
             });
+        }
+        if let Some((status, text)) = refused {
+            return Ok(answer(status, &json!({"error": text})));
         }
         if !matches!(req.method().as_str(), "GET" | "POST") {
             let method = req
@@ -431,15 +437,18 @@ impl Shim {
             }
             _ => (404, json!({"error":"not found"})),
         };
-        let body = json::dumps(&body, true);
-        let response = Response::builder()
-            .status(status)
-            .header("content-type", "application/json")
-            .header("content-length", body.len());
-        Ok(response
-            .body(Full::new(Bytes::from(body)))
-            .expect("HTTP response"))
+        Ok(answer(status, &body))
     }
+}
+
+fn answer(status: u16, body: &Value) -> Response<Full<Bytes>> {
+    let body = json::dumps(body, true);
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header("content-length", body.len())
+        .body(Full::new(Bytes::from(body)))
+        .expect("HTTP response")
 }
 
 /// The largest chat completion body the shim reads. A dream batch is tens of
@@ -655,6 +664,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         unlisted_models: Mutex::new(std::collections::HashSet::new()),
         retired_requests: Mutex::new(std::collections::BTreeSet::new()),
     });
+    cli::keep_log_private(&shim.config);
     let (ok, body) = shim.refresh().await;
     cli::log(
         &shim.config,
@@ -985,6 +995,114 @@ mod tests {
             drop(writer);
             connection.await.unwrap().unwrap();
         }
+    }
+
+    /// A program's completion runs the CLI once; a browser's request to any
+    /// route is answered without running it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_a_programs_request_runs_the_cli() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("shim-caller-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let (cli, runs) = (dir.join("claude"), dir.join("runs"));
+        std::fs::write(
+            &cli,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nprintf '{{\"result\":\"OK\"}}'\n",
+                runs.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = config::parse(vec!["claude".into(), "--cli".into(), cli.into_os_string()])
+            .unwrap()
+            .unwrap();
+        let shim = Arc::new(Shim {
+            config,
+            calls: Default::default(),
+            // No answer kept yet: a served /health read would run the CLI.
+            health: Default::default(),
+            override_misses: Default::default(),
+            unlisted_models: Default::default(),
+            retired_requests: Default::default(),
+        });
+        let body = r#"{"messages":[{"role":"user","content":"hi"}]}"#;
+        let ran = || {
+            std::fs::read_to_string(&runs)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        for (method, path, headers, status, runs_after) in [
+            (
+                "POST",
+                "/v1/chat/completions",
+                "Host: 127.0.0.1\r\nOrigin: https://example.com\r\nContent-Type: text/plain\r\n",
+                403,
+                0,
+            ),
+            (
+                "GET",
+                "/health",
+                "Host: pages.example.net\r\nAccept-Encoding: gzip, deflate\r\n",
+                421,
+                0,
+            ),
+            (
+                "GET",
+                "/v1/models",
+                "Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\n",
+                403,
+                0,
+            ),
+            (
+                "OPTIONS",
+                "/health",
+                "Host: 127.0.0.1\r\nOrigin: null\r\n",
+                403,
+                0,
+            ),
+            (
+                "POST",
+                "/v1/chat/completions",
+                "Host: host.docker.internal:8082\r\nContent-Type: application/json\r\n",
+                200,
+                1,
+            ),
+            (
+                "GET",
+                "/health",
+                "Host: 172.17.0.1:8082\r\nUser-Agent: curl/8.14.1\r\n",
+                200,
+                2,
+            ),
+        ] {
+            let (client, server) = tokio::io::duplex(4096);
+            let connection = tokio::spawn(serve_connection(shim.clone(), server));
+            let (reader, mut writer) = tokio::io::split(client);
+            let mut reader = BufReader::new(reader);
+            let sent = if method == "POST" { body } else { "" };
+            let head = format!(
+                "{method} {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{sent}",
+                sent.len()
+            );
+            writer.write_all(head.as_bytes()).await.unwrap();
+            let answer = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                response(&mut reader, status),
+            )
+            .await
+            .unwrap();
+            if status > 400 {
+                let answer: Value = serde_json::from_slice(&answer).unwrap();
+                assert!(answer["error"].is_string(), "{answer}");
+            }
+            assert_eq!(ran(), runs_after, "{method} {path}");
+            drop((reader, writer));
+            connection.await.unwrap().unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test(start_paused = true)]

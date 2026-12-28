@@ -545,7 +545,7 @@ pub(crate) async fn route(
     };
     if path == "/api/console/passkey-bind" {
         let session = (caller.source == Some(PrincipalSource::Session)).then_some(principal);
-        return passkey::bind_route(app, h, session, principal, body).await;
+        return passkey::bind_route(app, h, session, body).await;
     }
     if path == "/api/console/sessions/revoke" {
         let session_id = body
