@@ -174,8 +174,8 @@ pub(super) struct Listed {
     pub paired_at: Option<f64>,
     pub revoked_at: Option<f64>,
     pub last_seen_at: Option<f64>,
-    /// v59: the bank owner's (`owner`); an environment row is unless
-    /// `coordination.not_owner_principals` names it. `None` when that is
+    /// v59: the bank owner's (`owner`): never one that
+    /// `coordination.not_owner_principals` names. `None` when that is
     /// unknown (an environment row listed with the daemon stopped).
     pub owner: Option<bool>,
 }
@@ -278,6 +278,7 @@ pub(super) async fn list(
         } else {
             "unpaired"
         };
+        let listed = not_owner.contains(&principal);
         out.push(Listed {
             principal,
             state,
@@ -293,7 +294,8 @@ pub(super) async fn list(
             owner: Some(
                 row.try_get::<_, Option<bool>>(12)
                     .map_err(|_| ROW_ERROR)?
-                    .unwrap_or(true),
+                    .unwrap_or(true)
+                    && !listed,
             ),
         });
     }
@@ -753,6 +755,29 @@ mod tests {
             .iter()
             .map(|row| (row.get(0), row.get(1)))
             .collect()
+    }
+
+    /// A machine the config lists as someone else's is shown as such.
+    #[tokio::test]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
+    async fn db_the_list_shows_a_listed_machine_as_someone_elses() {
+        let mut session = bank().await;
+        let client = session.client_mut();
+        clean(client, "rsshim-l").await;
+        add_principal(client, "rsshim-l", None).await;
+        add_principal(client, "rsshim-l-other", None).await;
+        let rows = list(client, &[], &["rsshim-l".into()]).await.unwrap();
+        let owners: Vec<_> = rows
+            .iter()
+            .filter(|row| row.principal.starts_with("rsshim-l"))
+            .map(|row| (row.principal.as_str(), row.owner))
+            .collect();
+        assert_eq!(
+            owners,
+            [("rsshim-l", Some(false)), ("rsshim-l-other", Some(true))]
+        );
+        clean(client, "rsshim-l").await;
+        session.close().await.unwrap();
     }
 
     /// `invite --revoke` ends the name's live Console sessions with it; one

@@ -279,6 +279,47 @@ mod native_refusal_tests {
         assert!(when(Some(1.0)).is_ok());
         assert!(when(Some(253_402_300_799.0)).is_ok());
     }
+
+    #[test]
+    fn an_invite_names_the_owner_the_daemon_serves() {
+        // An ownership-only answer, then one with a new code.
+        for code in [None, Some("abcdefghijkl".to_owned())] {
+            for (owned, listed, says, noted) in [
+                (true, false, "true", false),
+                (true, true, "false", true),
+                (false, false, "false", false),
+                (false, true, "false", false),
+            ] {
+                let created = invite_db::Created {
+                    expires_at: code.as_ref().map(|_| 1.0),
+                    code: code.clone(),
+                    state: "paired",
+                    tier: None,
+                    board: true,
+                    owned,
+                };
+                let not_owner = if listed {
+                    vec!["laptop".into()]
+                } else {
+                    vec!["other".into()]
+                };
+                let mut report = Report::new(true);
+                invite_report(&mut report, "laptop", &created, None, 900, true, &not_owner);
+                let text = pyjson::dumps(&J::Dict(report.data), false);
+                assert!(text.contains(&format!("\"owned\": {says}")), "{text}");
+                assert_eq!(
+                    text.contains("coordination.not_owner_principals"),
+                    noted,
+                    "{text}"
+                );
+                assert_eq!(
+                    text.contains("add --someone-else"),
+                    code.is_some() && says == "true",
+                    "{text}"
+                );
+            }
+        }
+    }
 }
 
 /// `_when(epoch, missing)`.
@@ -1051,6 +1092,7 @@ async fn local(
             // The note is offered only where the flag can work: a bank with
             // the column, and neither flag given.
             ownership && args.owned.is_none(),
+            &not_owner_in_config(),
         )),
         Ok(Err(refusal)) => Ok(report.fail_units(EXIT_REFUSED, refusal)),
         Err(error) => Ok(database_failure(report, error)),
@@ -1075,7 +1117,8 @@ fn minutes(seconds: u32) -> u32 {
 }
 
 /// `_invite`'s report, after the row was written. `ownership_note`:
-/// whether to print `OWNERSHIP_NOTE` when the row is the owner's.
+/// whether to print `OWNERSHIP_NOTE` when the row is the owner's;
+/// `not_owner`: the config's `coordination.not_owner_principals`.
 fn invite_report(
     report: &mut Report,
     name: &str,
@@ -1083,22 +1126,32 @@ fn invite_report(
     url: Option<String>,
     seconds: u32,
     ownership_note: bool,
+    not_owner: &[String],
 ) -> u8 {
+    // The daemon's rule: a name its config lists is someone else's, whatever
+    // the invite says.
+    let listed = created.owned && not_owner.iter().any(|other| other == name);
+    let owned = created.owned && !listed;
     let (Some(raw), Some(expires_at)) = (created.code.as_deref(), created.expires_at) else {
         // A paired machine's ownership alone: no code, nothing to re-pair.
         report.set("principal", J::Str(name.to_owned()));
         report.set("state", J::Str(created.state.into()));
         report.set("tier", created.tier.clone().map_or(J::Null, J::Str));
         report.set("board", python_bool(created.board));
-        report.set("owned", python_bool(created.owned));
-        let whose = if created.owned {
-            "the owner's"
+        report.set("owned", python_bool(owned));
+        let whose = if listed {
+            "still someone else's"
+        } else if owned {
+            "now the owner's"
         } else {
-            "someone else's"
+            "now someone else's"
         };
         report.say(&format!(
-            "{name}: paired; now {whose} machine. Its token and pairing are unchanged: no new code, nothing to re-pair"
+            "{name}: paired; {whose} machine. Its token and pairing are unchanged: no new code, nothing to re-pair"
         ));
+        if listed {
+            report.note(&listed_note(name));
+        }
         return report.finish(EXIT_OK);
     };
     let code = format!("{}-{}-{}", &raw[..4], &raw[4..8], &raw[8..]);
@@ -1110,7 +1163,7 @@ fn invite_report(
     report.set("expires_at", J::Float(expires_at));
     report.set("tier", created.tier.clone().map_or(J::Null, J::Str));
     report.set("board", python_bool(created.board));
-    report.set("owned", python_bool(created.owned));
+    report.set("owned", python_bool(owned));
     report.set("url", J::Str(url.clone()));
     report.set("pair_command", J::Str(command.clone()));
     let what = match created.state {
@@ -1127,7 +1180,7 @@ fn invite_report(
     report.say(&format!(
         "{name}: {what}; tier {tier}, agent board {}{}",
         if created.board { "on" } else { "off" },
-        if created.owned {
+        if owned {
             ""
         } else {
             "; someone else's machine"
@@ -1149,11 +1202,20 @@ fn invite_report(
     if listed_in_config(name) {
         report.note(&format!("note: {name} is already listed in coordination.allowed_principals; the invite gives it a token"));
     }
-    if ownership_note && created.owned {
+    if listed {
+        report.note(&listed_note(name));
+    }
+    if ownership_note && owned {
         report.note(OWNERSHIP_NOTE);
     }
     report.note("an invited machine can read and write the whole bank and use the agent board, but not change the daemon's configuration");
     report.finish(EXIT_OK)
+}
+
+fn listed_note(name: &str) -> String {
+    format!(
+        "note: coordination.not_owner_principals in the daemon's config.yaml lists {name} as someone else's. If the machine is yours, take the name out there and restart the daemon"
+    )
 }
 
 fn float(value: Option<f64>) -> J {
@@ -1271,7 +1333,7 @@ fn list_report(
     if !rows.is_empty() {
         report.say("  (environment: a token in the daemon's PSEUDOLIFE_MCP_TOKENS or PSEUDOLIFE_MCP_TOKEN; last seen: its last accepted request, written once a minute;");
         report.say("   owner: the bank owner's machine, whose board mail the owner's Console shows; `invite --someone-else` and coordination.not_owner_principals say otherwise;");
-        report.say("   owner -: unknown, an environment token listed with the daemon stopped)");
+        report.say("   owner -: unknown while the daemon is stopped, because its config may list the name as someone else's)");
     }
     report.say("");
     if rejected.is_empty() {

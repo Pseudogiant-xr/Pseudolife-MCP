@@ -440,7 +440,7 @@
     "Singular PSEUDOLIFE_MCP_TOKEN → reserved principal 'default' (legacy writer path kept)",
     "Stored principals (v53, principal_store): resolved after the environment from an in-memory snapshot keyed by token SHA-256, refreshed every 10 s off the event loop; 503 principals_unavailable when never loaded or older than 60 s",
     "principal_admitted(allowed, principal, store): the one board admission check (allowed_principals, or a stored row with board on); stored principals are refused POST /api/config and /api/daemon-notice",
-    "v59 owner_principals (board/console.rs): environment principals not in coordination.not_owner_principals, owned non-revoked stored rows and maintainer, never daemon; it scopes the Console board snapshot and passkey sign-in"
+    "v59 owner_principals (board/console.rs): environment principals, owned non-revoked stored rows and maintainer, never daemon nor a name in coordination.not_owner_principals; it scopes the Console board snapshot, passkey sign-in and the /api/maintainer routes"
    ]
   },
   {

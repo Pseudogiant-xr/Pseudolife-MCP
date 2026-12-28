@@ -190,6 +190,8 @@ The resolver works as follows:
 - **Environment principals listed in `coordination.not_owner_principals`**
   keep the operator rights they have today, and so do sessions they issue.
   This is not a regression. The list changes board visibility only.
+  (The current rule for the list and for the maintainer's pages is in
+  `docs/guide/configuration.md`, "Whose mail the Console's Board shows".)
 
 **Revoking sessions.** The Console's Settings view lists signed-in browsers
 (label, method, principal, created, last used) and revokes them.

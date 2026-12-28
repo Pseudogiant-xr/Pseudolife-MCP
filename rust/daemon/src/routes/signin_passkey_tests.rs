@@ -29,6 +29,10 @@ use crate::http::{App, handle};
 const ENV_TOKEN: &str = "fixture-token";
 const ALICE_TOKEN: &str = "fixture-alice-token";
 const FRIEND_TOKEN: &str = "fixture-friend-token";
+const LAPTOP_TOKEN: &str = "fixture-stored-token";
+const VISITOR_TOKEN: &str = "fixture-visitor-token";
+const CALLER_TOKEN: &str = "fixture-caller-token";
+const TABLET_TOKEN: &str = "fixture-tablet-token";
 const RP_ID: &str = "console.example.com";
 const ORIGIN: &str = "https://console.example.com:8443";
 const SECRET_HEX: &str = "4242424242424242424242424242424242424242424242424242424242424242";
@@ -42,9 +46,22 @@ fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
+fn stored(principal: &str, token: &str, owned: bool) -> StoredPrincipal {
+    StoredPrincipal {
+        principal: principal.into(),
+        token_hash: Some(sha(token)),
+        tier: None,
+        board: true,
+        revoked: false,
+        owned,
+    }
+}
+
 /// A daemon with the singular token (`default`), `alice` (an owner) and
 /// `friend` (someone else's, `coordination.not_owner_principals`) in the
-/// token map, all admitted to the board; passkeys set up at
+/// token map, and the paired machines `laptop` (the owner's) and `visitor`
+/// (someone else's), all admitted to the board; `tablet` (the owner's) and
+/// `caller` (someone else's) are not admitted to it; passkeys set up at
 /// [`ORIGIN`] when `passkeys`; a loaded session view holding `rows` when
 /// `view`; the bank at `dsn`.
 fn app(dsn: &str, passkeys: bool, rows: Vec<ConsoleSession>, view: bool) -> Arc<App> {
@@ -67,14 +84,18 @@ fn app(dsn: &str, passkeys: bool, rows: Vec<ConsoleSession>, view: bool) -> Arc<
     ));
     let store = Arc::new(PrincipalStore::new());
     store.refresh(
-        vec![StoredPrincipal {
-            principal: "laptop".into(),
-            token_hash: Some(sha("fixture-stored-token")),
-            tier: None,
-            board: true,
-            revoked: false,
-            owned: true,
-        }],
+        vec![
+            stored("laptop", LAPTOP_TOKEN, true),
+            stored("visitor", VISITOR_TOKEN, false),
+            StoredPrincipal {
+                board: false,
+                ..stored("caller", CALLER_TOKEN, false)
+            },
+            StoredPrincipal {
+                board: false,
+                ..stored("tablet", TABLET_TOKEN, true)
+            },
+        ],
         None,
         &[],
         Instant::now(),
@@ -469,15 +490,17 @@ async fn a_code_body_keeps_its_one_kib_limit_and_a_passkey_body_gets_eight() {
 #[tokio::test]
 async fn binding_is_for_owner_principals_through_the_bearer_gate() {
     let app = app(UNREACHABLE, true, vec![], true);
-    let (status, _, out) = call(&app, bearer("POST", BIND, FRIEND_TOKEN, Some("{}"))).await;
-    assert_eq!(
-        (status, out),
-        (
-            403,
-            json!({"reason": "not_owner", "error": "principal_not_allowed"})
-        ),
-        "someone else's principal"
-    );
+    for token in [FRIEND_TOKEN, VISITOR_TOKEN, CALLER_TOKEN] {
+        let (status, _, out) = call(&app, bearer("POST", BIND, token, Some("{}"))).await;
+        assert_eq!(
+            (status, out),
+            (
+                403,
+                json!({"reason": "not_owner", "error": "principal_not_allowed"})
+            ),
+            "someone else's principal {token}"
+        );
+    }
     let (status, _, out) = call(&app, bearer("POST", BIND, ENV_TOKEN, Some("{\"x\": 1}"))).await;
     assert_eq!((status, out), (400, json!({"error": "invalid_request"})));
     let (status, _, out) = call(
@@ -506,6 +529,100 @@ async fn binding_is_for_owner_principals_through_the_bearer_gate() {
         (status, out["error"].clone()),
         (409, json!("signin_unavailable"))
     );
+}
+
+// -- /api/maintainer*, before the bank -------------------------------------------------
+
+/// A browser signed in with a one-time link as `principal`.
+fn link_row(token: &str, principal: &str, source: &str, issuer: &str) -> ConsoleSession {
+    ConsoleSession {
+        source: source.into(),
+        method: crate::console_sessions::METHOD_LINK.into(),
+        ..passkey_row(token, principal, issuer, token)
+    }
+}
+
+/// Every maintainer route serves the owner's logins on the board, and answers any
+/// other principal `not_owner` before it reads the bank. The bank here is
+/// unreachable, so a call that was let in answers 503.
+#[tokio::test]
+async fn maintainer_routes_serve_the_owners_logins() {
+    let rows = vec![
+        link_row("owner-tab", "default", "environment", &sha(ENV_TOKEN)),
+        link_row("alice-tab", "alice", "environment", &sha(ALICE_TOKEN)),
+        link_row("laptop-tab", "laptop", "store", &sha(LAPTOP_TOKEN)),
+        link_row("friend-tab", "friend", "environment", &sha(FRIEND_TOKEN)),
+        link_row("visitor-tab", "visitor", "store", &sha(VISITOR_TOKEN)),
+        link_row("caller-tab", "caller", "store", &sha(CALLER_TOKEN)),
+    ];
+    let app = app(UNREACHABLE, true, rows, true);
+    let reads = crate::read::maintainer::PATHS.iter().map(|p| ("GET", *p));
+    let actions = crate::maintainer_ops::PATHS.iter().map(|p| ("POST", *p));
+    for (method, path) in reads.chain(actions) {
+        let body = (method == "POST").then_some("{}");
+        for token in [
+            ENV_TOKEN,
+            ALICE_TOKEN,
+            LAPTOP_TOKEN,
+            "owner-tab",
+            "alice-tab",
+            "laptop-tab",
+        ] {
+            let (status, _, out) = call(&app, bearer(method, path, token, body)).await;
+            assert_eq!(
+                (status, out),
+                (503, json!({"error": "coordination_unavailable"})),
+                "{method} {path} as {token}"
+            );
+        }
+        // Whose bank it is does not depend on admission to the board.
+        for token in [
+            FRIEND_TOKEN,
+            VISITOR_TOKEN,
+            CALLER_TOKEN,
+            "friend-tab",
+            "visitor-tab",
+            "caller-tab",
+        ] {
+            let (status, _, out) = call(&app, bearer(method, path, token, body)).await;
+            assert_eq!(
+                (status, out),
+                (
+                    403,
+                    json!({"reason": "not_owner", "error": "principal_not_allowed"})
+                ),
+                "{method} {path} as {token}"
+            );
+        }
+        // The owner's own login without the board is refused for that alone.
+        let (status, _, out) = call(&app, bearer(method, path, TABLET_TOKEN, body)).await;
+        assert_eq!(
+            (status, out),
+            (403, json!({"error": "principal_not_allowed"})),
+            "{method} {path} as the owner's login without the board"
+        );
+    }
+}
+
+/// While the stored principals cannot be read, a paired machine's ownership
+/// is unknown: it is asked to try again, and the environment's own login
+/// goes on working.
+#[tokio::test]
+async fn a_stale_principal_view_asks_a_paired_machine_to_retry() {
+    let app = app(UNREACHABLE, true, vec![], true);
+    app.store.refresh(
+        vec![stored("laptop", LAPTOP_TOKEN, true)],
+        None,
+        &[],
+        Instant::now() - Duration::from_secs(120),
+    );
+    let answer = |principal: &'static str| {
+        crate::read::maintainer::gate(&app, &HeaderMap::new(), Some(principal))
+            .map_err(|refused| refused.status().as_u16())
+    };
+    assert_eq!(answer("laptop"), Err(503));
+    assert_eq!(answer("friend"), Err(403));
+    assert_eq!(answer("default"), Ok("default".to_string()));
 }
 
 // -- the session view ------------------------------------------------------------------
