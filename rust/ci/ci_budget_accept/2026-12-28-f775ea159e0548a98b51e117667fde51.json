@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a28ca8788265c37e",
+  "fingerprint": "9444c3d44b37f5b2",
+  "reason": "Condition only: skipped when the same job was already asked for early on this commit. One Mac per batch as before."
+}

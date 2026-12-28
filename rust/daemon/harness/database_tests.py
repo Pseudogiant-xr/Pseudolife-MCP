@@ -165,7 +165,9 @@ def without_a_database(program: str, binary: Path, env: dict) -> dict:
     tests = [test for test in ignored if ignored_tests.run_in_ci(program, test)]
     left = ignored_tests.unexplained(program, ignored)
     # Nor may a test reach one through the login its script creates banks with.
-    child = {key: value for key, value in env.items() if not key.startswith(("PL_", "PSEUDOLIFE_"))}
+    # A RUST_TEST_ setting of the caller's shell can print a test's last words
+    # elsewhere than read below (RUST_TEST_NOCAPTURE).
+    child = {key: value for key, value in env.items() if not key.startswith(("PL_", "PSEUDOLIFE_", "RUST_TEST_"))}
     run = subprocess.run([str(binary), "--ignored", "--exact", *tests], cwd=REPO, env=child, capture_output=True,
                          text=True, encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
     failed = re.search(r"^test result: FAILED\. 0 passed; (\d+) failed;", run.stdout, re.M)

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "scope",
+  "before": "1838726fac699c97",
+  "fingerprint": "3396015a1845fcda",
+  "reason": "Skipped when the macOS job is asked for alone; on a batch pull request one more API step of about a second asks whether that was done. No new job, matrix leg or time bound."
+}
