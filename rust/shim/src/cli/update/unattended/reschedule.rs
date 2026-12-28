@@ -1193,23 +1193,89 @@ fn windows_url(arguments: &str) -> Option<String> {
 
 /// The token file the wrapper's script sets for its run.
 fn script_token_file(script: &str) -> Option<String> {
-    let (_, value) = script.split_once("$env:PSEUDOLIFE_MCP_TOKEN_FILE='")?;
-    // As PowerShell reads what `powershell_quoted` writes. Where the text ends
-    // before the statement does, the script names no file.
-    let mut file = String::new();
-    let mut rest = value.chars();
+    let (_, value) = script.split_once("$env:PSEUDOLIFE_MCP_TOKEN_FILE=")?;
+    // Where the text ends before the statement does, the script names no file.
+    let (file, rest) = powershell_text(value)?;
+    rest.starts_with(';').then_some(file)
+}
+
+/// The quoted text that `script` starts with, as PowerShell reads what
+/// `powershell_quoted` writes, and what stands behind it.
+fn powershell_text(script: &str) -> Option<(String, &str)> {
+    let mut text = String::new();
+    let mut rest = script.strip_prefix('\'')?.chars();
     while let Some(letter) = rest.next() {
         if !single_quote(letter) {
-            file.push(letter);
+            text.push(letter);
             continue;
         }
-        match rest.next()? {
-            second if single_quote(second) => file.push(second),
-            ';' => return Some(file),
-            _ => return None,
+        let behind = rest.as_str();
+        match rest.next() {
+            Some(second) if single_quote(second) => text.push(second),
+            _ => return Some((text, behind)),
         }
     }
     None
+}
+
+/// The address and the token file in a task's action, when `--schedule` writes
+/// exactly this action. Its parts are read, and what the same functions make of
+/// them must be the action again: anything a person changed in it could mean
+/// something else to the run than to this look. The launcher and the folders
+/// are the ones of the shell that wrote it, so they are not compared with this
+/// one's.
+fn own_action(xml: &str) -> Option<(String, Option<String>)> {
+    if actions(xml) != (1, 0) || xml.contains("<WorkingDirectory>") {
+        return None;
+    }
+    let program = xml_unescape(between(xml, "<Command>", "</Command>")?);
+    let arguments = xml_unescape(between(xml, "<Arguments>", "</Arguments>")?);
+    let url = windows_url(&arguments)?;
+    // By its name: Task Scheduler's text does not have every letter of a path.
+    let ours = |launcher: &str| launcher.ends_with("\\pseudolife-mcp.exe");
+    let Some(script) = windows_script(&arguments) else {
+        let same = windows_arguments(&scheduled(&program, &url)).ok()? == arguments;
+        return (ours(&program) && same).then_some((url, None));
+    };
+    let mut rest = script.as_str();
+    let mut set = Vec::new();
+    for key in LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]) {
+        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
+        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
+            let (value, behind) = powershell_text(value)?;
+            rest = behind.strip_prefix(';')?;
+            set.push((*key, value));
+        }
+    }
+    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    let chosen =
+        |(key, value): &(&str, String)| *key == "PSEUDOLIFE_SHIM_LAUNCHER" && *value == launcher;
+    let same = !set.is_empty()
+        && program.ends_with(crate::windows_powershell::PROGRAM)
+        && (ours(&launcher) || set.iter().any(chosen))
+        && windows_wrapper(&set, &scheduled(&launcher, &url)).ok()? == script
+        && wrapper_arguments(&script) == arguments;
+    let file = set.pop().filter(|(key, _)| !LAYOUT.contains(key));
+    same.then_some((url, file.map(|(_, file)| file)))
+}
+
+/// How many programs a task starts, and how many other actions it has. Every
+/// one counts, whatever its attributes (`<Exec id="x">`).
+fn actions(xml: &str) -> (usize, usize) {
+    let actions = between(xml, "<Actions", "</Actions>").unwrap_or_default();
+    let opens = |element: &str| {
+        actions
+            .match_indices(&format!("<{element}"))
+            .filter(|(at, _)| {
+                matches!(
+                    actions.as_bytes().get(at + element.len() + 1),
+                    Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')
+                )
+            })
+            .count()
+    };
+    let others = ["ComHandler", "SendEmail", "ShowMessage"].map(opens);
+    (opens("Exec"), others.iter().sum())
 }
 
 /// The token file a unit sets for its run, as [`unit_quote`] wrote it.
@@ -1342,26 +1408,9 @@ fn windows_parse(
         [one] => Some(one.clone()),
         [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
     };
-    // Every action counts, whatever its attributes (`<Exec id="x">`) or kind
-    // (`ComHandler`, `SendEmail`, `ShowMessage`): the one `--schedule`
-    // registers is a single `Exec`.
-    let actions = between(xml, "<Actions", "</Actions>").unwrap_or_default();
-    let opens = |element: &str| {
-        actions
-            .match_indices(&format!("<{element}"))
-            .filter(|(at, _)| {
-                matches!(
-                    actions.as_bytes().get(at + element.len() + 1),
-                    Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')
-                )
-            })
-            .count()
-    };
-    let other_actions: usize = ["ComHandler", "SendEmail", "ShowMessage"]
-        .iter()
-        .map(|element| opens(element))
-        .sum();
-    let one_action = opens("Exec") == 1 && other_actions == 0;
+    // The one action `--schedule` registers is a single `Exec`.
+    let (programs, other_actions) = actions(xml);
+    let one_action = programs == 1 && other_actions == 0;
     let one_trigger = triggers.matches("Trigger>").count() == 2
         && triggers.contains("<CalendarTrigger>")
         && triggers.contains("<DaysInterval>1</DaysInterval>");
@@ -1416,7 +1465,7 @@ fn windows_parse(
     } else if !one_action {
         Some(format!(
             "it has {} actions where `update --schedule` registers one",
-            opens("Exec") + other_actions
+            programs + other_actions
         ))
     } else if !one_trigger {
         Some(
@@ -1650,7 +1699,9 @@ pub(crate) fn preflight(client: bool, url: &str) -> std::result::Result<(), Refu
 /// nothing: whatever else somebody set in it does not matter here.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Task {
+    /// The time of a trigger that still starts it.
     pub time: Option<String>,
+    /// `None` when its action is not one that `--schedule` writes.
     pub url: Option<String>,
     /// The token file that the task names itself. Without one, what the
     /// User-scope environment has for its address: a file, or a token.
@@ -1684,8 +1735,7 @@ fn triggers(xml: &str) -> Vec<&str> {
 }
 
 fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
-    let arguments = between(xml, "<Arguments>", "</Arguments>").map(xml_unescape);
-    let arguments = arguments.unwrap_or_default();
+    let (url, file) = own_action(xml).unzip();
     // Local time, as Task Scheduler writes it.
     let past = |end: &str| end.get(..now.len()).unwrap_or(end) < now;
     let off = |part: &str| part.contains("<Enabled>false</Enabled>");
@@ -1697,12 +1747,9 @@ fn task_in(xml: &str, now: &str, user: impl FnOnce() -> Source) -> Task {
     let mut live = triggers(xml);
     live.retain(|part| !off(part) && !ended(part));
     let mut found = Task {
-        time: live
-            .iter()
-            .find_map(|part| time(part))
-            .or_else(|| time(xml)),
-        url: windows_url(&arguments),
-        file: windows_script(&arguments).and_then(|script| script_token_file(&script)),
+        time: live.iter().find_map(|part| time(part)),
+        url,
+        file: file.flatten(),
         token: None,
         ended: live.is_empty() || between(xml, "<Settings>", "</Settings>").is_some_and(off),
     };
@@ -2189,9 +2236,9 @@ mod tests {
         }
         // A task with a file of its own does not take the environment's.
         let script = format!(
-            "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\x.token';& 'C:\\b.exe' 'update' '--unattended' '--daemon-url' '{URL}';exit $LASTEXITCODE"
+            "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\it''s\\x.token';& 'C:\\b\\pseudolife-mcp.exe' 'update' '--unattended' '--daemon-url' '{URL}';exit $LASTEXITCODE"
         );
-        let xml = task_xml("powershell.exe", &encoded(&script), same);
+        let xml = task_xml(POWERSHELL, &encoded(&script), same);
         let found = task_in(&xml, NOW, || panic!("the environment was read"));
         assert_eq!(
             (found.url, found.file),
@@ -2259,8 +2306,134 @@ mod tests {
             ("nothing starts it", &none, true),
         ] {
             let found = read(&plain, edit, Source::default());
-            let time = text("03:07").filter(|_| what != "nothing starts it");
+            // The time is one of a trigger that still starts it.
+            let time =
+                text("03:07").filter(|_| what == "off" || !(ended || what.ends_with("left")));
             assert_eq!((found.ended, found.time), (ended, time), "{what}");
+        }
+    }
+
+    const POWERSHELL: &str = r"C:\Windows\System32/WindowsPowerShell/v1.0/powershell.exe";
+
+    /// A task is read when `--schedule` of this version or of an earlier one
+    /// writes its action, whatever launcher and folders it names.
+    #[test]
+    fn an_action_that_schedule_writes_is_read() {
+        let read =
+            |program: &str, arguments: &str| own_action(&task_xml(program, arguments, |xml| xml));
+        let (command, plain) = windows_expected(URL).unwrap();
+        let read_plain = Some((URL.to_owned(), None));
+        assert_eq!(read(&command, &plain), read_plain);
+        // As Task Scheduler gives back a name that its code page cannot write.
+        let lossy = "D:\\Jos\u{fffd}\\pseudolife-mcp\\bin\\pseudolife-mcp.exe";
+        assert_eq!(read(lossy, &plain), read_plain);
+        let file = "C:\\it's Jos\u{e9}\u{2019}s\\x.token";
+        let folders = [
+            ("PSEUDOLIFE_SHIM_RUNTIMES", "D:\\r"),
+            ("PSEUDOLIFE_SHIM_LAUNCHER", "D:\\own.exe"),
+            ("XDG_DATA_HOME", ""),
+            ("PSEUDOLIFE_MCP_DATA_DIR", "D:\\it's"),
+        ];
+        let token = ("PSEUDOLIFE_MCP_TOKEN_FILE", file);
+        for (set, launcher, found) in [
+            (vec![token], command.as_str(), Some(file)),
+            (folders.to_vec(), "D:\\own.exe", None),
+            (folders[2..3].to_vec(), &command, None),
+            ([&folders[..], &[token]].concat(), "D:\\own.exe", Some(file)),
+        ] {
+            let set: Vec<_> = set.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
+            let script = windows_wrapper(&set, &scheduled(launcher, URL)).unwrap();
+            assert_eq!(
+                read(POWERSHELL, &wrapper_arguments(&script)),
+                Some((URL.to_owned(), found.map(str::to_owned))),
+                "{script}"
+            );
+        }
+    }
+
+    /// Any other action could run with another address or login than this look
+    /// finds, so nobody is asked about it.
+    #[test]
+    fn an_action_that_somebody_changed_is_not_read() {
+        const FAR: &str = "https://bank.example.com:8765";
+        let none = |program: &str, arguments: &str, edit: &dyn Fn(String) -> String| {
+            let xml = task_xml(program, arguments, edit);
+            let found = task_in(&xml, "2026-12-28T04:00:00", || {
+                panic!("the environment was read")
+            });
+            assert!(found.url.is_none() && found.file.is_none(), "{xml}");
+        };
+        let same = |xml: String| xml;
+        let (command, plain) = windows_expected(URL).unwrap();
+        for changed in [
+            // The run takes the last address.
+            format!("{plain} \"--daemon-url\" \"{FAR}\""),
+            format!("{plain} --daemon-url {FAR}"),
+            format!("{plain} \"--daemon-url={FAR}\""),
+            format!("\"--daemon-url\" \"{FAR}\" {plain}"),
+            format!("{plain} \"--json\""),
+            format!("{plain} "),
+            format!(" {plain}"),
+            plain.replace("\"update\"", "update"),
+            plain.replace("\" \"", "\"  \""),
+            plain.replace("\"--unattended\" ", ""),
+            plain.replace(URL, "a\\\\\"b"),
+            String::new(),
+        ] {
+            none(&command, &changed, &same);
+        }
+        none(r"C:\fixture\bin\mine.exe", &plain, &same);
+        none(r"C:\fixture\bin\mine-pseudolife-mcp.exe", &plain, &same);
+        none(POWERSHELL, &plain, &same);
+
+        let set = [("PSEUDOLIFE_MCP_TOKEN_FILE", "C:\\x.token".to_owned())];
+        let argv = scheduled(&command, URL);
+        let script = windows_wrapper(&set, &argv).unwrap();
+        let token = "$env:PSEUDOLIFE_MCP_TOKEN_FILE='C:\\x.token';";
+        assert!(script.starts_with(token));
+        let far = format!("$env:PSEUDOLIFE_MCP_DAEMON_URL='{FAR}';");
+        for changed in [
+            script.replace(";exit", &format!(" '--daemon-url' '{FAR}';exit")),
+            script.replace(";exit", &format!(" --daemon-url {FAR};exit")),
+            script.replace(token, &token.replace("';", "' ;")),
+            script.replace(token, &token.replace("='", " = '")),
+            script.replace(token, &token.replace("';", "'+'b';")),
+            script.replace(token, &token.replace(".token", ".token\u{2019}b")),
+            script.replace(token, &format!("{token}{token}")),
+            script.replace(token, &format!("{token}{far}")),
+            script.replace(token, &format!("{token}$env:XDG_DATA_HOME='C:\\d';")),
+            script.replace(token, &format!("{token}$env:PSEUDOLIFE_MCP_TOKEN='t';")),
+            script.replace(token, &format!("{token}\n")),
+            script.replace(token, ""),
+            script.replace(";exit", ";& 'C:\\b.exe';exit"),
+            script.replace(";exit $LASTEXITCODE", ""),
+            script.replace("pseudolife-mcp.exe", "mine.exe"),
+            format!("{script} "),
+            format!(" {script}"),
+            format!("# {script}"),
+        ] {
+            assert_ne!(changed, script);
+            none(POWERSHELL, &wrapper_arguments(&changed), &same);
+        }
+        let encoded = wrapper_arguments(&script);
+        none(&command, &encoded, &same);
+        none(r"C:\tools\powershell.exe", &encoded, &same);
+        none(POWERSHELL, &format!("-NoExit {encoded}"), &same);
+        none(POWERSHELL, &encoded.replace("-NoProfile ", ""), &same);
+        // More than one action, in either place, or a folder to start in.
+        for (at, more) in [
+            ("<Exec>", "<Exec><Command>a.exe</Command></Exec><Exec>"),
+            (
+                "</Exec>",
+                "</Exec><Exec id=\"b\"><Command>a.exe</Command></Exec>",
+            ),
+            ("</Exec>", "</Exec><ComHandler></ComHandler>"),
+            (
+                "</Arguments>",
+                "</Arguments><WorkingDirectory>C:\\d</WorkingDirectory>",
+            ),
+        ] {
+            none(&command, &plain, &|xml| xml.replace(at, more));
         }
     }
 

@@ -4958,7 +4958,10 @@ There is nothing to do, and each app that changed gets one line.
 - The scheduled task of Windows is never changed by an update. When its bank
   refuses its login, one line says so and gives the command that sets the task
   up again, for a new PowerShell window. The command makes the task new, so
-  what you changed in the task is lost.
+  what you changed in the task is lost. There is no line when the task runs
+  anything else than `update --schedule` wrote, names its token file without
+  the full path or no longer starts by itself, nor while Docker does not show
+  a bank of this computer's own.
 - A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
   folder, is never moved or changed.
 

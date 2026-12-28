@@ -1242,15 +1242,17 @@ fn task(url: &str, file: Option<&Path>) -> Task {
     }
 }
 
-/// A file of its own in `folder`, removed at the end.
+/// A file in a folder of its own below `folder`, both removed at the end:
+/// every account of a hosted Windows machine can write in the checkout itself.
 struct Near(PathBuf);
 impl Drop for Near {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
     }
 }
 fn tempfile_in(folder: &Path) -> Near {
-    Near(folder.join(format!("near-{}.token", uuid::Uuid::new_v4())))
+    let own = format!("near-{}", uuid::Uuid::new_v4());
+    Near(folder.join(own).join("a.token"))
 }
 
 /// What the look at the task says, and the command in it.
@@ -1326,7 +1328,7 @@ fn a_token_file_without_its_full_path_names_no_file() {
     let here = std::env::current_dir().unwrap();
     let near = tempfile_in(&here);
     home.token(&near.0, "t-another");
-    let name = near.0.file_name().unwrap();
+    let name = near.0.strip_prefix(&here).unwrap();
     let banks = Banks::default().with(FAR, None, &[("t-new", None)]);
     let folders = home.folders(&banks, own());
     for (file, opened) in [

@@ -109,13 +109,14 @@ fn command(url: &str) -> Result<Vec<String>> {
         UpdateError::usage("the native launcher path must be UTF-8; nothing was installed")
     })?;
     let url = crate::daemon_url::validate(url).map_err(UpdateError::usage)?;
-    Ok(vec![
-        checked(binary)?.into(),
-        "update".into(),
-        "--unattended".into(),
-        "--daemon-url".into(),
-        url,
-    ])
+    Ok(scheduled(checked(binary)?, &url))
+}
+
+/// What a schedule runs: this launcher, for the daemon at `url`.
+fn scheduled(launcher: &str, url: &str) -> Vec<String> {
+    [launcher, "update", "--unattended", "--daemon-url", url]
+        .map(str::to_owned)
+        .into()
 }
 
 fn systemd_dir() -> PathBuf {
@@ -542,21 +543,25 @@ fn schedule_windows(argv: &[String], token_file: Option<&str>) -> Result<(String
             .first()
             .ok_or_else(|| UpdateError::usage("scheduled command is empty"))?;
         checked(executable)?;
-        return argv[1..]
-            .iter()
-            .map(|s| windows_quote(s))
-            .collect::<Result<Vec<_>>>()
-            .map(|v| (executable.clone(), v.join(" ")));
+        return Ok((executable.clone(), windows_arguments(argv)?));
     }
     let script = windows_wrapper(&layout, argv)?;
+    Ok((windows_powershell()?, wrapper_arguments(&script)))
+}
+
+/// The arguments of a task that runs `argv` itself.
+fn windows_arguments(argv: &[String]) -> Result<String> {
+    let quoted: Result<Vec<_>> = argv[1..].iter().map(|s| windows_quote(s)).collect();
+    Ok(quoted?.join(" "))
+}
+
+/// PowerShell's arguments for a wrapper's script.
+fn wrapper_arguments(script: &str) -> String {
     let bytes: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     // The repository already uses a small base64 encoder for process surfaces;
     // keeping this local avoids adding a dependency for one task argument.
     let encoded = base64(&bytes);
-    Ok((
-        windows_powershell()?,
-        format!("-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}"),
-    ))
+    format!("-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
 }
 
 /// The extractor-shim autostart script, which holds the one copy in this
