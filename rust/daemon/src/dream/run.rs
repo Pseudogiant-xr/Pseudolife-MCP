@@ -2352,7 +2352,7 @@ where
     // fallback can take a few seconds of probing.
     let flight = match state.flight.begin(trigger, now()) {
         Ok(flight) => flight,
-        Err(running) => return Start::Refused(super::flight::skipped_reply(&running)),
+        Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
     let built = match build().await {
         Ok(built) => built,

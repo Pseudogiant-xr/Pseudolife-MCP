@@ -906,7 +906,10 @@ once, probes no endpoint, carries no `extractor` key and leaves the status's
 `last_dream_extractor` alone. For the few
 seconds a run spends choosing its extractor (in `auto` mode with a fallback
 it probes the primary first), the status already shows it as running, in
-the phase "pulling the backlog".
+the phase "pulling the backlog". A rollback
+([below](#dream-runs--audit-and-rollback-schema-v27)) holds the same guard:
+a dream that lands on one returns `{"skipped": "undo_in_progress"}` with a
+`detail`, and the status shows no running dream for it.
 
 ### Is a dream running?
 
@@ -1308,9 +1311,24 @@ leave no row.
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
 - `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse through the normal write paths — a
-  superseded value is superseded back (history preserved, nothing deleted),
-  a dream-inserted slot is retired, member adds/removes are mirrored.
+  replaying its journal in reverse: the value a dream replaced is current
+  again (history preserved, nothing deleted), a dream-inserted slot is
+  retired, member adds/removes are mirrored.
+  **What came after the dream stays.** A slot the user or an agent has
+  written since is left alone, and the answer's `details` name it with a
+  `why`: `skipped:superseded_by_later` (another value is there now),
+  `skipped:also_written_elsewhere` (the same value was said again, or parked
+  before the dream) or `skipped:deleted_later`. Where the bank cannot tell a
+  later write of the same value from a newer pass that has since been undone,
+  the value stays too.
+  **A slot is undone whole or not at all.** If the database fails part way,
+  the answer has `finished: false`, a `next` sentence and
+  `outcome: "partial:..."` for what is still to do; the pass stays
+  `committed`, and running the rollback again does the rest.
+  **One at a time.** A rollback is refused with
+  `{"error": "dream_in_progress"}` while a dream runs and with
+  `{"error": "undo_in_progress"}` while another rollback does; ordinary
+  writes and searches go on meanwhile.
   Since 0.30.0 a value, list member or contender whose every source note
   has since been forgotten (`memory_forget`), with no direct write backing it
   since, is not brought back: that row
