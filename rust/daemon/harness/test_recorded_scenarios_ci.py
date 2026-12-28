@@ -53,7 +53,8 @@ def daemon():
 def run_scenario(daemon, tmp_path, name, mutant=None):
     """run.py's exit code, output and the scenario's cases."""
     result = tmp_path / "result.json"
-    env = {**os.environ, "PL_HARNESS_SLICE": "w1a", "PL_HARNESS_SCRATCH": str(tmp_path / "homes")}
+    env = {**os.environ, "PL_HARNESS_SLICE": "w1a", "PL_HARNESS_SCRATCH": str(tmp_path / "homes"),
+           "TZ": "UTC"}  # the recordings hold dates
     env.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
     arguments = ["run.py", SCENARIOS[name][0], "--only", name, "--rust-bin", str(daemon), "--out", str(result)]
     if mutant:
