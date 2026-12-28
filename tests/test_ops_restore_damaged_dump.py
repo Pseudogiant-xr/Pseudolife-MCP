@@ -248,7 +248,7 @@ def test_an_unpacking_that_fails_during_the_replay_names_the_way_back(restore):
     assert res.returncode != 0 and "Restore complete" not in said, res.detail()
     assert "RESTORE FAILED mid-way" in said, res.detail()
     assert not any(c.startswith("docker start") for c in res.lines("calls.log")), res.detail()
-    way_back = re.search(r"run: (?:& )?'[^']*restore\.(?:sh|ps1)' -?-[aA]pply -?-[\w-]+ '([^']*)'(.*)", said)
+    way_back = re.search(r"run:\n(?:& )?'[^']*restore\.(?:sh|ps1)' -?-[aA]pply -?-[\w-]+ '([^']*)'(.*)", said)
     assert way_back, res.detail()
     safety, options = Path(way_back[1]), way_back[2]
     assert safety.read_text(encoding="utf-8").strip() == "safety", res.detail()

@@ -263,7 +263,8 @@ else
         echo "WARNING: could not revoke CONNECT on $DB from PUBLIC; after the restore, run 'pseudolife-mcp test-login create' to close it again." >&2
     fi
     if ! unpack_into "psql -q -v ON_ERROR_STOP=1 -U $DB_USER -d $DB"; then
-        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run: '$0' --apply --backup-file '$safety'$same" >&2
+        echo "RESTORE FAILED mid-way: $DB now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run:" >&2
+        echo "'$0' --apply --backup-file '$safety'$same" >&2
         exit 1
     fi
 

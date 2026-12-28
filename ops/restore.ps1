@@ -287,7 +287,10 @@ try {
         }
         Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
         if ($LASTEXITCODE -ne 0) {
-            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To go back to the bank as it was before this restore, run: & '$PSCommandPath' -Apply -BackupFile '$safety'$same"
+            # Not in the error: PowerShell wraps that, which breaks a copied command.
+            Write-Host "To go back to the bank as it was before this restore, run:"
+            Write-Host "& '$PSCommandPath' -Apply -BackupFile '$safety'$same"
+            throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. The command that goes back to the bank as it was is above."
         }
 
         if ($StateArchive) {
