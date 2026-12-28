@@ -134,6 +134,10 @@ function global:docker {
         return
     }
     if ($a[0] -ne "exec") { return }
+    if ($a[2] -eq "mkdir") { # Git Bash cannot set a folder's mode
+        New-Item -ItemType Directory "$global:Sandbox/container/$($a[-1] -replace '^/tmp/', '')" | Out-Null
+        return
+    }
     $command = @($a | Select-Object -Skip 2 | ForEach-Object { $_.Replace("/tmp/pl_restore", "./pl_restore") })
     Push-Location -LiteralPath "$global:Sandbox/container"
     try { & $global:Bash -c 'PATH="$PWD/bin:$PATH"; exec "$@"' _ @command } finally { Pop-Location }
