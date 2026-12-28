@@ -500,22 +500,24 @@ fn another_service_is_left_alone() {
 
 #[test]
 fn no_container_is_an_external_database() {
-    // Real Docker prints `[]` on stdout (which the command runner returns
-    // when it is not empty) and the error on stderr.
-    for out in [
-        "[]
-",
-        "Error: No such object: pseudolife-mcp-postgres",
+    // Only Docker's word that there is none: an engine that is gone fails the
+    // same `inspect`, and its reason says "no such" as well.
+    for (out, expected) in [
+        (
+            "error: no such object: pseudolife-mcp-postgres\n",
+            "external database",
+        ),
+        (
+            "failed to connect to the docker API at unix:///var/run/docker.sock: connect: no such file or directory\n",
+            "docker could not inspect",
+        ),
+        ("[]\n", "docker could not inspect"),
     ] {
         let (layout, host) = standard();
         let mut u = update(&host, &layout);
         u.command_script = Some(Box::new(move |_| (1, out.into())));
         assert!(plan(&mut u, &layout).unwrap().is_none());
-        assert!(
-            left(&u).contains("external database"),
-            "{out:?}: {}",
-            left(&u)
-        );
+        assert!(left(&u).contains(expected), "{out:?}: {}", left(&u));
     }
 }
 

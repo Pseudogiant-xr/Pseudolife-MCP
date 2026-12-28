@@ -78,8 +78,7 @@ impl Local {
         }
         let (code, told) = docker.call(&["--host", &endpoint, "inspect", container]);
         if code != 0 {
-            let told = told.to_ascii_lowercase();
-            let absent = told.contains("no such object") || told.contains("no such container");
+            let absent = crate::cli::update::seams::says_no_container(&told);
             return if absent { Self::None } else { Self::Unknown };
         }
         let Some(told) = serde_json::from_str::<Value>(&told)
