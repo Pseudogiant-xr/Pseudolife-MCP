@@ -92,9 +92,9 @@ def test_codex_hook_install_explains_required_trust_review() -> None:
     """Codex skips new or changed hooks until the user reviews and trusts
     their exact definition. A successful file write must not imply that the
     briefing is already active (Codex hooks security model, 2026-08-28)."""
-    readme = " ".join(_read("README.md").lower().split())
-    assert "review and trust" in readme
-    assert "open `/hooks`" in readme
+    guide = " ".join(_read("docs/guide/providers.md").lower().split())
+    assert "review and trust" in guide
+    assert "open `/hooks`" in guide
     for rel in ("ops/install-hook.ps1", "ops/install-hook.sh"):
         text = " ".join(_read(rel).lower().split())
         assert "review and trust" in text, rel
@@ -102,8 +102,8 @@ def test_codex_hook_install_explains_required_trust_review() -> None:
 
 
 def test_codex_http_auth_uses_supported_token_configuration() -> None:
-    readme = _read("README.md")
-    assert 'bearer_token_env_var = "PSEUDOLIFE_MCP_TOKEN"' in readme
+    guide = _read("docs/guide/providers.md")
+    assert 'bearer_token_env_var = "PSEUDOLIFE_MCP_TOKEN"' in guide
 
 
 def test_hook_installers_wire_user_prompt_submit_for_both_clients() -> None:
@@ -348,7 +348,7 @@ def test_installers_support_codex_hook_on_windows() -> None:
 
 def test_hook_installer_explains_codex_runtime_and_policy() -> None:
     """Document intentional disablement and retain the separate trust step."""
-    for rel in ("ops/install-hook.sh", "ops/install-hook.ps1", "README.md"):
+    for rel in ("ops/install-hook.sh", "ops/install-hook.ps1", "docs/guide/providers.md"):
         text = _read(rel)
         assert "hooks = false" in text, rel
         assert "[features]" in text, rel

@@ -1,0 +1,138 @@
+# Troubleshooting
+
+What to check when an install does not work, by symptom. Part of the
+[user guide](../../README.md#documentation).
+
+## Start here
+
+Two commands say most of what is wrong:
+
+```bash
+pseudolife-mcp doctor
+curl http://127.0.0.1:8765/health
+```
+
+`doctor` checks the client, the daemon it reaches and each agent's
+registration, and prints a report that contains `"ok": true` when all is
+well. `/health` needs no login. It reports the daemon's `version`, the
+schema version, the storage backend, whether a token is required, and
+`persist_errors`: the number of saves that failed to reach PostgreSQL. If
+that is not zero, read `docker logs pseudolife-mcp-daemon`.
+
+An installer that stops names what it found and the fix:
+[Installer refusals](install-and-move.md#installer-refusals).
+
+## The daemon
+
+- **A port is already in use.** The stack needs `127.0.0.1:8765` (the
+  daemon) and `127.0.0.1:5433` (PostgreSQL), and neither number can be
+  changed. If the installer says that a port belongs to another service,
+  stop or reconfigure that service and rerun. If it says that no service
+  answers on the port, a service that stopped a moment ago most likely
+  held it: rerun in about a minute.
+- **The first install is slow or large.** The daemon downloads about
+  2.5 GB of models once, before its first start, into a Docker volume of
+  their own. The `sidecar` extractor adds a model of about 5.3 GB, which
+  is built into its image. Later starts download nothing. If a rebuild
+  downloads the sidecar's model again, Docker's build cache was pruned;
+  the daemon's models are in their volume and are not affected.
+- **The daemon is unreachable after `wsl --shutdown`** (Windows). The
+  forward of the host port is gone: `docker restart pseudolife-mcp-daemon`
+  sets it up again.
+- **Docker takes too much memory** (Windows). The WSL2 virtual machine
+  (`Vmmem`) claims up to about half of the host's memory by default. Copy
+  `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
+  then run `wsl --shutdown`
+  ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
+- **The installer or the client refuses a lite bank.** The lite tier is
+  retired. Move the bank with
+  [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
+
+## No facts appear
+
+Agents store notes, but no current facts appear on their own. `/health`
+has an `extractor` field that says why:
+
+- `"none"`: no extractor is configured, so the dream writes no facts and
+  `memory_fact_set` is the only way to write one. Rerun the installer
+  with `--extractor sidecar` (Windows: `-Extractor sidecar`) or another
+  mode ([Dreaming](dreaming.md#extractor-modes-and-dreamer-models)).
+- `"disabled"`: dreaming is switched off in the configuration.
+- `"stalled"`: an extractor is configured, but live dreams have stopped
+  reaching it. The `stall` object gives the reason, the times, the
+  `cause`, and a `line` that says what failed and the one fix.
+  `memory_dream(action="status")` adds the URL and the user names in its
+  `stall_line`. For the reason `login_expired`, the extractor's CLI is
+  signed out, or a hosted endpoint rejected its key: sign in again on the
+  machine that runs the CLI shim with `claude auth login` (or `claude`,
+  then `/login`), or `codex login` for Codex. More:
+  [When dreaming stalls](dreaming.md#when-dreaming-stalls).
+
+## The Console
+
+- **The sidebar says "Daemon unreachable".** The browser got no answer
+  from `/health`: see [The daemon](#the-daemon).
+- **The Console asks you to sign in.** The daemon requires a token, as
+  every install by the installer does. Run `pseudolife-mcp console` on the
+  daemon's machine. It opens the Console with a one-time link and asks you
+  to confirm the sign-in; where there is no browser, it prints a link and
+  a short code. The command also works on any other machine that uses this
+  bank, once `pseudolife-mcp maintainer setup` has given the Console an
+  HTTPS address. Pasting the daemon's token under "Advanced" still works
+  ([Signing in to the Console](configuration.md#signing-in-to-the-console)).
+
+## An agent does not see the tools
+
+- **Check the registration.** `claude mcp list` should show
+  `pseudolife-memory` as connected. `codex mcp list` should list it as
+  `enabled`; Codex does not test the connection there. In a folder that
+  you have not trusted, Claude Code shows `Not checked` instead. If the
+  server is missing or failing, run `pseudolife-mcp doctor`. Only a
+  registration that speaks HTTP directly needs the full address
+  (`http://127.0.0.1:8765/mcp`, with the `/mcp` path) and a bearer header
+  of its own; the installer's registrations run the `pseudolife-mcp`
+  client, which reads a token file.
+- **The first call after a start is slow.** The daemon loads its search
+  model in the background when it starts, so a very early first call can
+  take longer.
+- **A session starts with "the memory daemon refused this machine's
+  token".** The token was rotated or revoked on the daemon's host, or was
+  never issued there. Pair again: on the daemon's host run
+  `pseudolife-mcp invite <name>`, then on this machine
+  `pseudolife-mcp connect <daemon-url> --read-code`
+  ([more](remote-bank.md#troubleshooting)).
+- **The tools vanish after an upgrade, or the client's log says
+  "Connection closed"**, with a registration that still runs the retired
+  Python client: rerun the installer, which moves the registration to the
+  native client.
+- **A "removed tools" notice in a resumed session is not an outage.** The
+  transcript of a resumed session can hold a longer list of tools than the
+  current [toolset tier](configuration.md#toolset-tiers) serves. That is
+  a filter on what is listed, not a lost connection. Make one
+  `memory_search` call before you conclude that the server is down.
+
+## Claude Desktop
+
+Claude Desktop starts the client with almost none of your environment, so
+its entry in `claude_desktop_config.json` has to carry everything the
+client needs ([Claude Desktop](providers.md#claude-desktop)).
+
+- **The server does not start.** The reason is at the bottom of
+  `mcp-server-pseudolife-desktop.log` (`mcp-server-pseudolife-memory.log`
+  for an entry that was not renamed yet) in the app's log folder:
+  `%APPDATA%\Claude\logs` on Windows, `~/Library/Logs/Claude` on macOS.
+- **The log says that the daemon "requires bearer authentication … and
+  this shim has no credential configured".** The entry has no token file.
+  Rerun the installer:
+  - for a bank on this computer, name `claude-desktop` and every other app
+    you use in its `--client` list;
+  - for a bank on another computer, name `claude-desktop` alone,
+    [with its own token file or pairing code](remote-bank.md#with-the-installer-client-only-path).
+
+  Then quit the app fully and start it again.
+- **The log says "unhandled errors in a TaskGroup".** That message comes
+  from the retired Python client. Rerun the installer, which registers the
+  native client.
+- **The config file is not where you expect.** On the Windows Store build,
+  `claude_desktop_config.json` is under
+  `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`.

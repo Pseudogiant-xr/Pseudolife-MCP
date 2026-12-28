@@ -35,15 +35,17 @@ def _arg(text, name):
 def assert_extractor_pinned(text):
     lines = _logical_lines(text)
     froms = [line for line in lines if line.startswith("FROM ")]
-    assert froms, "no FROM"
+    # One stage: a download stage keeps the model in the build cache a second
+    # time, which filled the disk of a first install (issue #2732).
+    assert len(froms) == 1, "FROM"
     for line in froms:
         assert DIGEST_FROM.match(line), f"base image not pinned by digest: {line}"
     assert HF_REVISION_URL.match(_arg(text, "MODEL_URL")), "MODEL_URL must name a revision, not a branch"
     assert SHA256.match(_arg(text, "MODEL_SHA256")), "MODEL_SHA256"
     fetch = next(line for line in lines if line.startswith("RUN ") and "$MODEL_URL" in line)
     download, _, check = fetch.partition(" && ")
-    assert "-o /tmp/extractor.gguf" in download, "download target"
-    assert check.startswith('{ echo "${MODEL_SHA256} /tmp/extractor.gguf" | sha256sum -c - || {'), "sha256sum check"
+    assert "-o /models/extractor.gguf" in download, "download target"
+    assert check.startswith('{ echo "${MODEL_SHA256} /models/extractor.gguf" | sha256sum -c - || {'), "sha256sum check"
     # A MODEL_URL override without its hash is refused with the fix named.
     assert "MODEL_SHA256=<its sha256>" in check and check.endswith("exit 1; }; }"), "mismatch message"
     # The documented smaller model is pinned the same way, with its own hash.
@@ -349,7 +351,7 @@ def test_daemon_rust_drops_python_era_variables():
 
 
 EXTRACTOR_MUTATIONS = {
-    "floating-curl": (r"curlimages/curl:\S+", "curlimages/curl:latest AS fetch"),
+    "download-stage": (r"(FROM ghcr[^\n]*)", r"\1 AS fetch\nFROM ghcr.io/x/y@sha256:" + "0" * 64),
     "floating-server": (r"ghcr\.io/ggml-org/llama\.cpp:\S+", "ghcr.io/ggml-org/llama.cpp:server"),
     "branch-model": (r"/resolve/[0-9a-f]{40}/pseudolife", "/resolve/main/pseudolife"),
     "no-check": (r" \\\n    && \{ echo \"\$\{MODEL_SHA256\}[^\n]*\n[^\n]*", ""),

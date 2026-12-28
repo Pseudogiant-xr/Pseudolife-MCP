@@ -2826,7 +2826,9 @@ Use `done` only when no follow-up is expected; urgent mail from the
 maintainer, the maintainer's conductor for the project or your named clearer
 still rings it. Waiting on a merge click or a review that may still bring fixes? Park
 `needs_approval` with `park_clear_by` set to the reviewer's agent id or
-`maintainer`, or `waiting_peer`. A park records intent; automatic wake requires
+`maintainer`, or `waiting_peer`. Signed maintainer mail and mail from the
+project's conductor ring a `done` park without `urgent` too
+([Reopening a done park](#reopening-a-done-park)). A park records intent; automatic wake requires
 a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
 while the session stays open (under T3 Code, only until T3 releases the idle
@@ -2947,7 +2949,8 @@ longer takes it, and no notice was sent). See
 [Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
 Chatter never rings, and regular mail never wakes (maintainer decision
-2026-10-02): a parked recipient rings for mail that clears its need, and
+2026-10-02): a parked recipient rings for mail that clears its need (any
+mail, when it parked with `park_clear_by: anyone`), and
 a non-Codex recipient retains its established urgent ring contract. Unparked
 Codex urgency spends the sender's urgent allowance (the authority budget when
 the sender is the maintainer or the project's conductor) and passes the same
@@ -3561,8 +3564,9 @@ A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
 still cannot grant approval. That is why wake is policy-gated: a peer's message
 rings a parked session when it plausibly clears the need the session declared
-(the sender is the one it named, the message is tagged `clears=<need>`, or the
-sender set `urgent`), and never for chatter. What else rings a session, parked
+(the sender is the one it named, it named `anyone`, the message is tagged
+`clears=<need>`, or the sender set `urgent`), and never for chatter that
+clears nothing. What else rings a session, parked
 or not, is listed under
 [What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
 Every wake spends tokens, and two sessions can keep waking each other, so wakes are
@@ -3581,8 +3585,8 @@ also capped (below, and by the daemon's `wake` caps under
   marker is past the `.seen` marker, the digest's watermark is past it too
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
-  hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  hook fires only on a `rung` marker, so chatter to a session parked for a
+  named clearer, mail the daemon withheld, plain mail to a session that has not parked (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring
@@ -4804,10 +4808,11 @@ tool serves normally, and `status` stays `"ok"`.
   data, so it stays reported until it is repaired.
 
 The daemon owns its bank alone. It holds a Postgres advisory-lock *writer
-lease* for as long as it runs. A second daemon, or a maintenance script or
-eval that opens the same bank through the service, refuses to start and
-names the process that holds it. Stop the daemon for any offline
-maintenance that opens the bank. If the daemon loses its database session
+lease* for as long as it runs. A second daemon cannot open the same bank:
+it serves no memory, its `/health` reports `degraded` and names the process
+that holds the lease, and it retries. A maintenance script or eval that
+opens the bank through the service is refused as well. Stop the daemon for
+any offline maintenance that opens the bank. If the daemon loses its database session
 and another lease-holding writer used the bank meanwhile, the daemon
 re-reads the bank before it serves or saves anything.
 
@@ -5087,7 +5092,8 @@ its own and an update never replaces a folder a session is using:
   directory or a pinned ref is left as it is. Both files are read under
   `CLAUDE_CONFIG_DIR` when it is set. For any other github-source
   marketplace, add github.com's key after checking its fingerprint against
-  GitHub's published ones, or follow the README's Updating section. Do not
+  GitHub's published ones, or follow
+  [the two steps by hand](older-installs.md#a-plugin-marketplace-added-as-pseudogiant-xrpseudolife-mcp). Do not
   use `claude plugin marketplace remove`, which uninstalls the plugin.
 - Sessions already running keep the copy they loaded. A session started
   afterwards runs the new one. `/plugin marketplace update pseudolife-mcp`
@@ -6004,21 +6010,12 @@ always run the installed native client's
 Releases are published on GitHub only, where the native updater finds
 them; PyPI and the MCP Registry stay at 0.27.0, the last wheel.
 
-**The first update from 0.15.0 or earlier** has no such command (that
-shim answers "unknown mode", and that daemon never checks for a release,
-so nothing announces it):
+**An install from 0.15.0 or earlier** has no such command (that shim
+answers "unknown mode", and that daemon never checks for a release, so
+nothing announces it). What such a machine does instead depends on what it
+runs: [An install from 0.15.0 or earlier](older-installs.md#an-install-from-0150-or-earlier).
 
-- **From a checkout:** `git pull`, then rerun the installer as you
-  installed it, which installs the native client (`ops/update.sh` /
-  `ops/update.ps1` refuse until it is there).
-- **For a pipx or pip install:** run the installer, which installs the
-  native client and moves the registrations to its launcher (PyPI has no
-  package newer than 0.27.0).
-- **A lite install** moves its bank instead
-  ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)), because the
-  lite tier is retired.
-
-After that, `pseudolife-mcp update` exists. The installers make
+The installers make
 `pseudolife-mcp` typed in a terminal reach the shim launcher
 ([Where the shim lives](#where-the-shim-lives-side-by-side-runtimes-behind-one-launcher));
 in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
@@ -6154,6 +6151,130 @@ one pulled fails the update with that rollback and moves no client.
   Checkout mode never moves the ref. It prints approval steps only when
   Codex would ask again, and the check compares Codex's installed copy with
   the daemon just deployed, never with a checkout at some other commit.
+
+### What a release update does
+
+On a Docker host, an attended `pseudolife-mcp update`:
+
+1. pulls the release's daemon image and, once per release, its PostgreSQL
+   image (each release names its own `pseudolife-pg:18-<version>`). If that
+   image's OS release, C or ICU library or PostgreSQL major version differs
+   from the running server's, PostgreSQL keeps its container, with one line
+   that says why, and the daemon update goes on;
+2. checks that the new daemon supports this bank's configuration, and
+   downloads its models;
+3. backs the bank up: with the checkout's backup script into
+   `<checkout>/data/backups` when the Compose project still has a checkout,
+   else with its own `pg_dump` and a tar of the state volume into
+   `~/.pseudolife-mcp/backups`;
+4. tags the running images for rollback;
+5. recreates PostgreSQL on the release's image, when step 1 pulled one, and
+   waits until it is healthy on the same cluster (a failure restores the
+   previous container and stops), then recreates the daemon container,
+   each with `--no-deps`, from the Compose files they were created with (or
+   the release's Compose bundle when the checkout is gone);
+6. waits for `/health` at the new version;
+7. installs the release as a new client runtime beside the running one, and
+   restarts a registered extractor shim onto it;
+8. refreshes the plugin cache and handles the Codex hook step. The hooks
+   that the installer wrote into the Codex home keep their approval
+   ([the launcher, and its three exceptions](providers.md#manual-copy-the-launcher)).
+   Where Codex runs the hooks from its PseudoLife plugin instead: if you
+   said yes to Codex hook trust, the update approves again each hook that
+   you had approved and that the release did not change; for a new or
+   changed hook, and without your yes, it prints the step: approve them
+   in Codex's `/hooks`
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+
+Update, backup and restore each need at least 8 GiB free on the filesystems
+their preflight checks; a refusal for low space leaves the bank unchanged.
+
+A host whose daemon was last deployed from a checkout keeps updating from
+that checkout: plain `pseudolife-mcp update` redeploys the checkout, and
+`--tag`, `--reinstall`, `--allow-downgrade` and `--env-file` are refused
+there.
+
+### Update from a checkout
+
+After a `git pull` on a branch, or a local code change, redeploy the
+**daemon only**, without touching PostgreSQL or the extractor. (A checkout
+of a release tag updates with `pseudolife-mcp update`.)
+
+```powershell
+.\ops\update.ps1        # Windows
+```
+```bash
+./ops/update.sh         # Linux / macOS
+```
+
+The deploy:
+
+1. tags the running image for rollback;
+2. builds the new daemon while the old one keeps serving, and downloads
+   its models if they are missing;
+3. backs the bank up (`pg_dump` and a tar of the state volume, into
+   `<checkout>/data/backups`);
+4. recreates **only** the daemon;
+5. waits for `/health`.
+
+It never runs `down -v`. The build cache is pruned after every healthy
+deploy; [Docker disk retention](../runbooks/docker-disk-retention.md) has
+the weekly scheduled task and the manual `.vhdx` compact.
+
+> [!CAUTION]
+> Never run `docker system prune --volumes`, which deletes volumes.
+
+**A committed tree.** The image records the commit it was built from, and
+`/health` reports it as `build` (`git_sha`, `dirty`, `built_at`, and
+`source`: `checkout` or `release`). So the script refuses a tree with
+uncommitted or untracked files, and lists them. It also refuses a tree that
+git cannot describe (no git, not a clone, or git's `safe.directory`
+refusal, which it quotes). Commit or clean up first, or pass `-AllowDirty`
+/ `--allow-dirty` to deploy the tree as it is: stamped `dirty: true`, or
+`unknown` when git cannot describe it. Each deploy builds a new image, so
+the daemon container is recreated even when the commit has not changed.
+
+**Everything at once.** The daemon is one of three installs. The client
+that your agents start and the Claude Code plugin are separate and do not
+move with it. `-All` / `--all` moves them in the same run, after the daemon
+is healthy:
+
+```powershell
+.\ops\update.ps1 -All   # Windows
+```
+```bash
+./ops/update.sh --all   # Linux / macOS
+```
+
+No session has to be closed for the client step
+([runtimes and the launcher](#where-the-shim-lives-side-by-side-runtimes-behind-one-launcher)).
+The step:
+
+1. builds the checkout's client with `cargo` and installs it as a new
+   runtime beside the old one;
+2. moves any registration that still names a runtime, pipx or virtualenv
+   path to the launcher in place (Claude Code, Codex, Claude Desktop and
+   Gemini CLI). The previous file is kept beside it, in
+   `.client-native-backup-<id>/previous`;
+3. removes older runtimes once no process runs from them and no
+   registration names them;
+4. refreshes the plugin cache when its bytes differ from the marketplace
+   clone (`claude plugin update` installs the new copy beside the one that
+   running sessions use; nothing is uninstalled);
+5. refreshes Codex's manual hook copy from the checkout and says when an
+   approval is due (changed handlers need your approval in Codex's
+   `/hooks`);
+6. ends with a list of what moved and which agents need a restart. A
+   client-side step that fails is reported and the run exits 5; the
+   deployed daemon stays.
+
+Sessions already running keep the runtime they started with; the next
+session start uses the new one. Custom registrations are preserved and
+named.
+
+`pseudolife-mcp update --clients-only` moves the clients alone to the
+newest release (on a client-only machine, to the daemon's release). An
+unreleased change to the plugin or the client takes `-All` / `--all`.
 
 ### Checkout deploys on a Python daemon host
 
@@ -6411,6 +6532,21 @@ with bearer declarations in that exact file. Checkout handover
 requires the restored target's daemon to be stopped;
 its refusal names `docker stop <daemon-container>` before retrying.
 An invalid bearer map is still refused.
+
+### Version mismatch notices
+
+The daemon, the client and the Claude Code plugin are three installs, and
+each says when another is behind:
+
+- `/health` reports the daemon's `version` and a digest of the hook scripts
+  it shipped with.
+- The session briefing opens with a one-line notice when the plugin's
+  version differs from the daemon's, or when the versions match but the
+  hooks do not. The notice names the command to run: `pseudolife-mcp
+  update`, or its `--clients-only` half
+  ([which command each notice names](#being-told-and-the-unattended-client-half-updates)).
+- The client reports the mismatch on stderr and ahead of its instructions.
+- `pseudolife-mcp doctor` reports `version_mismatch`.
 
 ### Being told, and the unattended client half (`updates`)
 
