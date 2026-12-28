@@ -119,7 +119,8 @@ def test_the_mcp_tool_list_is_compared_with_the_shipped_file():
     assert diffs(shipped) == []
     first, rest = shipped[0], shipped[1:]
     # Python calls this one equal to the shipped tool; a client does not.
-    as_number = {**first, "annotations": {**first["annotations"], "readOnlyHint": 0}}
+    hints = first["annotations"]
+    as_number = {**first, "annotations": {**hints, "readOnlyHint": int(hints["readOnlyHint"])}}
     assert as_number == first
     for wrong in (rest, shipped[::-1], [{**first, "description": "other"}, *rest], [],
                   [as_number, *rest]):
