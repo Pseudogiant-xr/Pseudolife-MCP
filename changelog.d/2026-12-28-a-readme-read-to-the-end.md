@@ -20,3 +20,7 @@
   second daemon on the same bank is not refused at start but gets
   "not ready" and retries, the installer needs 8 GiB of free disk, and an
   Apple silicon Mac is not supported as the bank's host.
+- The five translated introductions (Chinese, Japanese, Korean, Brazilian
+  Portuguese, Spanish) follow the new README: the example, what it costs,
+  the install, the check and where the removal steps are. They no longer
+  repeat the install's details, which they link in the English text.

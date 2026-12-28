@@ -1,162 +1,126 @@
-<!-- i18n-sync: v20 -->
+<!-- i18n-sync: v21 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v20 (2026-12-26)
+[README original em inglês](../../README.md) — sincronizado: v21 (2026-12-28)
 
-**Memória de longo prazo persistente para Claude Code, Codex e outros clientes MCP.**
+**Uma única memória de longo prazo que todos os seus agentes de programação compartilham, no seu próprio computador.**
 
-Um servidor MCP que dá a agentes de codificação uma memória de longo prazo
-que persiste entre sessões — sobrevivendo a compactações de contexto e a
-novas tarefas. Seu agente de codificação é a inteligência; este servidor é
-a memória dele em disco.
+O Pseudolife-MCP dá ao Claude Code, ao Codex e a outros clientes MCP uma
+única memória que cada um deles lê e escreve. O que um agente aprende,
+outro sabe mais tarde: em uma sessão nova, depois de uma compactação do
+contexto, depois de uma reinicialização. Ele roda no Docker na sua própria
+máquina, e é para quem trabalha todos os dias com agentes de programação e
+está cansado de explicar o mesmo projeto a cada um deles de novo.
 
-O que você ganha:
+## Um exemplo
 
-- **Memória associativa com esquecimento honesto** — um armazenamento
-  plano por similaridade, ranqueado por recuperação híbrida densa e
-  lexical, com detecção de conflitos que admite possíveis atualizações
-  preservando as notas de origem anteriores; a substituição de uma nota
-  inteira é explícita.
-- **Fatos canônicos, não achismos** — um valor *atual* por slot
-  `entity.attribute` (ou um conjunto de membros, para slots que armazenam
-  muitos valores simultâneos); correções fazem supersessão em vez de
-  sobrescrever silenciosamente, e o histórico completo de versões é
-  preservado.
-- **Sonhos** — enquanto você está fora, um extrator consolida o fluxo de
-  memória em fatos canônicos e em um grafo de conhecimento.
-- **Lições do próprio trabalho** — sucessos, becos sem saída e suas
-  correções viram orientações do tipo "faça"/"evite" exibidas no início
-  de cada sessão.
-- **Um console web para observar o raciocínio** — o Cortex Console: fluxo
-  de memória, histórico de fatos, atlas do grafo de conhecimento
-  e episódios de sessão.
+No Claude Code:
+
+> lembre que o nosso servidor de staging é o haze-02 e que os deploys saem às terças-feiras
+
+O Claude Code salva essa nota com a ferramenta `memory_store`. Mais tarde,
+no Codex:
+
+> qual é o servidor de staging?
+
+O Codex chama `memory_search`, encontra a nota que o Claude Code escreveu e
+responde `haze-02`.
+
+Um agente salva e busca porque é instruído a fazer isso: o instalador dá
+essa orientação a cada agente por meio de hooks, instruções permanentes ou
+das instruções curtas do próprio servidor, conforme o que o agente
+suporta. Um modelo ainda pode pular um passo, por isso o console web mostra
+o que foi realmente salvo.
+
+## Quanto custa
+
+O Pseudolife-MCP é gratuito e de código aberto (Apache-2.0). Ele custa
+disco e memória, e pede a você uma decisão sobre privacidade.
+
+Em segundo plano, o Pseudolife transforma as notas que os agentes salvam em
+fatos atuais. Ele chama isso de sonhar (dreaming). O modelo que sonha é a
+maior parte do custo, e o instalador pergunta qual você quer:
+
+- **Um modelo local no Docker** (o padrão). Nada sai do seu computador, e
+  ele precisa de muito mais disco e memória.
+- **Um modelo de um provedor**, por meio de uma CLI na qual você já está
+  conectado. A instalação é muito mais leve, e as suas notas salvas vão
+  para esse provedor, que as transforma em fatos.
+
+Em todos os casos a sua memória fica guardada na sua própria máquina, no
+PostgreSQL dentro do Docker. Leia os números de disco, memória e tempo
+antes de instalar: [What it costs](../../README.md#what-it-costs).
 
 ## Início rápido
 
-O caminho recomendado é o instalador. Ele configura um banco de memória em
-Docker com o extrator de sonhos que você escolher e conecta seus agentes de
-codificação pelo cliente nativo `pseudolife-mcp`, que por si só não precisa de
-Python no host:
+Você precisa de Docker, git e pelo menos um agente de programação
+compatível com MCP. A máquina que executa o banco de memória precisa ter um
+processador Intel ou AMD de 64 bits:
+[o que é necessário](../../README.md#what-it-needs). No Linux ou no macOS:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
 # Check out the newest release (master can be ahead of it):
-git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
-git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
-ops/install.sh          # Linux / macOS
-ops\install.ps1         # Windows (pwsh 7+)
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
+ops/install.sh
 ```
 
-O que ele pergunta e o que configura está na seção Camada durável, abaixo.
+No Windows, no PowerShell 7:
 
-Em seguida, no seu agente de codificação: *"lembre que minha
-máquina de staging é haze-02"* — e, em uma sessão nova dias depois,
-*"qual é a máquina de staging?"* recebe a resposta de volta, vinda da
-memória. Navegue por tudo no Cortex Console em `http://127.0.0.1:8765/ui/`.
-
-A camada lite (o pacote pip com um banco PostgreSQL embutido e sem
-Docker) foi aposentada, e o instalador recusa uma máquina que ainda tenha
-um banco lite. Migre esse banco antes, com
-[Mover um banco lite para o Docker](../guide/configuration.md#move-a-lite-bank-to-docker):
-ele faz backup do banco parado e o restaura no novo banco Docker.
-
-### Camada durável — Docker
-
-Para um banco de memória duradouro: o
-extrator incluído, volumes externos, serviços com health-check e
-ferramentas de backup/rollback. Requer Docker e pelo menos um agente de
-codificação compatível com MCP. O instalador registra o Claude Code, o
-Claude Desktop, o Codex, o Gemini CLI e o Google Antigravity; qualquer
-outro recebe configuração pronta para colar. Um único comando do clone até a
-primeira memória:
-
-```bash
+```powershell
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
 # Check out the newest release (master can be ahead of it):
-git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
-git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
-ops/install.sh          # Linux / macOS
-ops\install.ps1         # Windows (pwsh 7+)
-# Codex: add --client codex / -Client codex
-# Both:  add --client both  / -Client both
-# Gemini: add --client gemini — or several: --client claude,codex,gemini
-# Other MCP agents (Cursor, Windsurf, Zed, ...): --client generic
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)
+ops\install.ps1
 ```
 
-O instalador verifica os pré-requisitos (imprimindo uma linha exata de
-correção para qualquer item ausente) e pergunta qual extrator de sonhos
-usar — um modelo Claude via seu plano Max (a instalação mais leve), o
-shim do Claude com o modelo local incluído como fallback automático, as
-mesmas duas formas com um modelo OpenAI em um plano ChatGPT (via Codex
-CLI), as mesmas duas formas com qualquer servidor compatível com OpenAI que
-você indicar, ou apenas o modelo local incluído, que não precisa de nenhum
-plano.
-Em seguida, ele sobe a stack, conecta os clientes selecionados (hooks de
-sessão nos clientes que têm um sistema de hooks, e o registro do
-transporte MCP), e faz o health-check do daemon. Ele é idempotente: pode
-ser executado novamente a qualquer momento; `--extractor <mode>` alterna
-entre as configurações de extrator.
+Execute com o seu próprio usuário, não com `sudo`. O instalador pergunta
+onde fica o banco de memória e quais agentes conectar, verifica a máquina
+e depois pergunta qual modelo sonha. Quando falta alguma coisa, ele para e
+indica a correção. Você pode executá-lo de novo a qualquer momento: ele
+mantém as suas respostas e a sua memória.
 
-Quando o Claude Code é um dos clientes selecionados, o instalador também
-adiciona o **plugin** do Claude Code (`--claude-plugin skip` /
-`-ClaudePlugin skip` pula essa etapa). O hook de memória de início de sessão
-do plugin — o mesmo que os hooks verificados do Codex executam — entrega
-um núcleo compacto da orientação do loop de memória e um briefing ao vivo
-de tamanho limitado; o plugin também adiciona lembretes a cada prompt e os
-comandos `/dream` e `/memory-status`. Sem o plugin, os hooks do
-`settings.json` do Claude Code gravados pelo instalador entregam um
-briefing compacto no início da sessão e uma nota a cada turno quando a
-memória mudou. Por padrão, nenhum dos dois entrega a orientação completa do
-loop de memória: para isso, acrescente `examples/CLAUDE.memory.md` ao seu
-`CLAUDE.md` ou `AGENTS.md`. O próprio servidor MCP é registrado pelo
-instalador, então o plugin nunca duplica as ferramentas dele. Para
-adicionar o plugin manualmente, dentro do Claude Code:
+## Verificar se funciona
 
-```
-/plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
-/plugin install pseudolife-memory@pseudolife-mcp
+Abra um terminal novo e execute:
+
+```bash
+pseudolife-mcp doctor
 ```
 
-Codex — o padrão do instalador (modo shim) conecta o mesmo shim stdio
-usado para o Claude, mantendo `PSEUDOLIFE_MCP_NO_SPAWN=1` definido na
-camada Docker para que uma sessão do Codex tenha sua própria identidade
-em vez de herdar o episódio de uma sessão concorrente do Claude. Comandos
-exatos, a alternativa via HTTP direto, e portas/tokens não padrão:
-[README — Conectar ao seu agente de codificação](../../README.md#wire-into-your-coding-agent).
+Ele imprime um relatório que deve conter `"ok": true`. Depois inicie uma
+sessão nova em um agente e diga *"lembre que o nosso servidor de staging é
+o haze-02"*. Inicie outra sessão, em um segundo agente se você conectou
+dois, e pergunte *"qual é o servidor de staging?"*.
+`pseudolife-mcp console` abre o Cortex Console no seu navegador, onde você
+vê a nota.
 
-## Como funciona
+Se um passo falhar: [Troubleshooting](../guide/troubleshooting.md).
 
-O agente armazena uma afirmação de cada vez enquanto trabalha
-(`memory_store`, `memory_fact_set`). Entre sessões, o **sonho** destila o
-fluxo em fatos canônicos, relações de grafo e lições procedurais. Onde há
-hooks de sessão instalados — o plugin do Claude Code, o hook do
-`settings.json` do Claude Code gravado pelo instalador ou os hooks
-verificados do Codex —, no início de uma nova sessão um briefing injeta
-lições de trabalhos anteriores e
-onde você parou (o hook do plugin dá, em vez disso, a uma sessão retomada ou compactada
-um ponteiro mais curto para ele). O instalador não configura esses hooks
-para o Gemini CLI nem para outros agentes MCP, então essas configurações
-não recebem briefing;
-ainda assim, as
-instruções curtas do próprio servidor MCP pedem ao agente que busque na
-memória ao começar uma tarefa. A recuperação combina busca
-semântica sobre o armazenamento associativo com o repositório de fatos
-canônicos, de modo que respostas corrigidas prevalecem sobre as
-desatualizadas.
+## Como remover
+
+A remoção é manual, e nada nela apaga a sua memória a menos que você
+mande. A ordem dos passos importa:
+[Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife).
 
 ## Documentação (inglês)
 
 A documentação canônica e sempre atualizada está em inglês:
 
-- [README](../../README.md) — instalação completa, integração,
-  ferramentas, solução de problemas
-- [Atualização](../../README.md#updating) — abrange a migração do instalador, a atualização dos clientes e a reinicialização das sessões
-- [Configuração](../guide/configuration.md) · [Recuperação](../guide/retrieval.md)
-  · [Sonhos](../guide/dreaming.md) · [Episódios](../guide/episodes.md)
-  · [Modelo de memória](../guide/memory-model.md) · [Benchmarks](../guide/benchmarks.md)
+- [README](../../README.md): custos, instalação, verificações, o que mais
+  ele faz, resultados medidos
+- [Install and move](../guide/install-and-move.md) ·
+  [Tools](../guide/tools.md) · [The Cortex Console](../guide/console.md) ·
+  [Troubleshooting](../guide/troubleshooting.md)
+- [Providers](../guide/providers.md) ·
+  [Configuration](../guide/configuration.md) ·
+  [Dreaming](../guide/dreaming.md) · [Retrieval](../guide/retrieval.md) ·
+  [Episodes](../guide/episodes.md) ·
+  [Memory model](../guide/memory-model.md) ·
+  [Benchmarks](../guide/benchmarks.md)
 
 Esta página é uma introdução traduzida, sincronizada com o README em
 inglês na versão indicada acima; em caso de divergência, a documentação
