@@ -29,7 +29,7 @@ conflicts, aborting that merge. Before it merges a member it runs the pull
 request checks of ci.yml's guards step (`rust/ci/pr_hygiene.py`: a changelog
 fragment or a stated reason for none, and noreply commit addresses) on that
 head, and leaves out a member that fails, keeping its label. It pushes
-nothing, so the local full suite runs on the batch head before any CI, with the Python tests under rust/ the
+nothing, so the local full suite runs on the batch head before its own CI, with the Python tests under rust/ the
 suite does not collect (`RUST_HARNESS`). `open` then checks the suite passed
 on that exact head with the real native client built from it (the launcher
 builds it on an integrate/* branch; #1634), records both results, pushes the

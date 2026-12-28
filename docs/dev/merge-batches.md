@@ -686,7 +686,7 @@ steps ended in success. Anything else counts as no result.
 ## Validating it
 
 1. The full suite runs on the batch head between `build` and `open`,
-   before any CI. With #846's four-worker launcher it takes about 10
+   before the batch's own CI. With #846's four-worker launcher it takes about 10
    minutes, a fraction of one CI run.
    - **It runs on the Linux box by default.** A full suite in WSL overloads
      the maintainer's PC while he uses it, so `python ops/integrate.py
@@ -961,8 +961,9 @@ hold:
 - a Mac passed the macOS job on that head, in the batch's own CI or in an
   early run ([Asking for the Mac early](#asking-for-the-mac-early)), unless
   the batch needs none (its CI ran `guards` in place of the Python lanes). A
-  job still waiting refuses with "wait"; a result that is missing, not a
-  success or not readable refuses and names `mac`;
+  job still waiting refuses with "wait"; a result that is missing or not a
+  success refuses and names `mac`, and one that cannot be read refuses and
+  says to try again;
 - master has not moved since `build`, or the head contains current master.
 
 It then runs `gh pr merge <N> --merge --admin --match-head-commit <head>`,
