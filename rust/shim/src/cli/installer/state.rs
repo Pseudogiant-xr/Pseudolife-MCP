@@ -315,12 +315,69 @@ fn fields(lines: &[String]) -> BTreeMap<String, String> {
     values
 }
 
+/// Why this account may not read `path`, whose it is, and how to go on.
+#[cfg(unix)]
+fn unreadable(path: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    not_readable(
+        path,
+        std::fs::metadata(path).ok().map(|found| found.uid()),
+        rustix::process::geteuid().as_raw(),
+        account_name,
+    )
+}
+/// The name `/etc/passwd` gives `uid`; a message shows the number without one.
+#[cfg(unix)]
+fn account_name(uid: u32) -> Option<String> {
+    let accounts = std::fs::read_to_string("/etc/passwd").ok()?;
+    accounts.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        let name = fields.next()?;
+        (fields.nth(1)? == uid.to_string()).then(|| name.to_owned())
+    })
+}
+#[cfg(not(unix))]
+fn unreadable(path: &Path) -> String {
+    format!(
+        "This account may not read {}, and the installer gives that file only to the account that runs it. Run the installer from the account that installed Pseudolife here, or have an administrator give this account full control of that file, then rerun.",
+        path.display()
+    )
+}
+
+#[cfg(unix)]
+fn not_readable(
+    path: &Path,
+    owner: Option<u32>,
+    me: u32,
+    name: impl Fn(u32) -> Option<String>,
+) -> String {
+    let shown = path.display();
+    match owner {
+        Some(uid) if uid != me => {
+            let owner = name(uid).unwrap_or_else(|| format!("uid {uid}"));
+            format!(
+                "{shown} belongs to {owner}, and this account may not read it: {owner} installed Pseudolife from this checkout. Run the installer as {owner}."
+            )
+        }
+        None => format!("This account may not read {shown}. Fix its permissions, then rerun."),
+        Some(_) => format!(
+            "This account may not read {shown}, although it owns that file. Make it readable for you alone (chmod 600), then rerun."
+        ),
+    }
+}
+
 /// Python `Path.read_text(encoding="utf-8-sig")`: universal newlines, BOM dropped.
 fn read_text(path: &Path) -> Result<Option<String>, Refusal> {
     if !path.is_file() {
         return Ok(None);
     }
-    let bytes = std::fs::read(path).map_err(|_| Refusal(READ_FAILED.into()))?;
+    let bytes = std::fs::read(path).map_err(|error| {
+        Refusal(if error.kind() == io::ErrorKind::PermissionDenied {
+            unreadable(path)
+        } else {
+            READ_FAILED.into()
+        })
+    })?;
     let text = String::from_utf8(bytes).map_err(|_| Refusal(UTF8.into()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(Some(text.replace("\r\n", "\n").replace('\r', "\n")))
@@ -1367,6 +1424,60 @@ mod tests {
             py_json_string("C:\\x \u{1f600}\t"),
             r#""C:\\x \ud83d\ude00\t""#
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_names_its_owner_and_the_way_on() {
+        let env = Path::new("/home/ana's/bank/ops/.env");
+        let name = |uid| match uid {
+            0 => Some("root".to_owned()),
+            1001 => Some("bo".to_owned()),
+            _ => None,
+        };
+        let said = |owner| not_readable(env, owner, 1000, name);
+        for (owner, whose) in [(0, "root"), (1001, "bo"), (1002, "uid 1002")] {
+            assert_eq!(
+                said(Some(owner)),
+                format!(
+                    "/home/ana's/bank/ops/.env belongs to {whose}, and this account may not read it: {whose} installed Pseudolife from this checkout. Run the installer as {whose}."
+                )
+            );
+        }
+        assert!(said(Some(1000)).contains("chmod 600"));
+        assert!(said(None).contains("Fix its permissions"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_or_missing_env_file_keeps_its_own_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("pl-env-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let env = folder.join(".env");
+        assert!(matches!(read_text(&env), Ok(None)));
+        std::fs::write(&env, b"POSTGRES_PASSWORD=canary\xff\n").unwrap();
+        let Err(Refusal(text)) = read_text(&env) else {
+            panic!("read")
+        };
+        assert_eq!(text, UTF8);
+        // Root reads any file, so the rest needs an ordinary account.
+        if rustix::process::geteuid().as_raw() != 0 {
+            std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o0)).unwrap();
+            let Err(Refusal(text)) = read_text(&env) else {
+                panic!("read")
+            };
+            assert!(
+                text.contains(&env.display().to_string()),
+                "the refusal does not name the file"
+            );
+            assert!(!text.contains("canary"), "the refusal shows the content");
+            assert!(
+                !text.contains("installer records"),
+                "the refusal gives the answer for a damaged file"
+            );
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -233,6 +233,12 @@ Plain HTTP is acceptable only inside a private network you trust.
         - "192.168.1.20:8765:8765"
   ```
 
+  Then run the installer again, which applies the file and keeps your
+  settings: `ops/install.sh --yes`, or `ops\install.ps1 -Yes` on Windows. A
+  plain `docker compose up -d` is not enough on a normal install: it looks for
+  an image that only the installer's own compose files name, and fails with
+  `pull access denied for pseudolife-daemon`.
+
 - **Reverse proxy:** terminate TLS at the proxy and forward to
   `127.0.0.1:8765`. The token relaxes the `Host` check, so the proxy's
   hostname needs no further configuration. Pass the daemon's error

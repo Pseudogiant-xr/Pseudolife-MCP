@@ -73,11 +73,19 @@ const STAGING_PREFIX: &str = ".staging-";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A download that stalls this long between chunks fails rather than hangs.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const MB: u64 = 1_000_000;
+/// From this size a download reports its progress: 20 s at 5 MB/s.
+const LARGE: u64 = 100 * MB;
 
 /// One downloadable artifact and its sha256 (lowercase hex).
 pub trait Pinned {
     fn url(&self) -> &str;
     fn sha256(&self) -> &str;
+    /// The size, where the pin names one: a large download then says how far
+    /// it is.
+    fn bytes(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// What to install: the pins and how the install is named and described.
@@ -403,8 +411,29 @@ fn install<A: Pinned, T>(
     for (index, artifact) in manifest.artifacts.iter().enumerate() {
         let url = artifact.url();
         let name = url.rsplit('/').next().unwrap_or(url);
-        log(&format!("downloading {name} ({} of {total})", index + 1));
-        fetch_verified(manifest.label, artifact, &download, fetch)?;
+        // What takes long enough to look stuck says its size, then each
+        // twentieth of it.
+        let large = artifact.bytes().filter(|bytes| *bytes >= LARGE);
+        let size = large.map_or(String::new(), |bytes| format!(", {} MB", bytes / MB));
+        log(&format!(
+            "downloading {name} ({} of {total}{size})",
+            index + 1
+        ));
+        let mut said = 0;
+        let mut progress = |written: u64| {
+            let Some(bytes) = large else { return };
+            let twentieth = written.saturating_mul(20) / bytes;
+            if twentieth > said {
+                said = twentieth;
+                log(&format!(
+                    "  {name}: {}% ({} of {} MB)",
+                    twentieth * 5,
+                    written / MB,
+                    bytes / MB
+                ));
+            }
+        };
+        fetch_verified(manifest.label, artifact, &download, fetch, &mut progress)?;
         unpack(artifact, &download, &tree).map_err(|detail| Error::Archive {
             url: url.to_owned(),
             detail,
@@ -477,12 +506,15 @@ fn fetch_verified(
     artifact: &dyn Pinned,
     path: &Path,
     fetch: &dyn Fetch,
+    progress: &mut dyn FnMut(u64),
 ) -> Result<(), Error> {
     let file = fs::File::create(path).map_err(io_error("create", path))?;
     let mut sink = Hashing {
         inner: BufWriter::new(file),
         hash: Sha256::new(),
         failed: None,
+        written: 0,
+        progress,
     };
     let fetched = fetch.fetch(artifact.url(), &mut sink);
     if let Some(source) = sink.failed.take() {
@@ -506,16 +538,20 @@ fn fetch_verified(
     Ok(())
 }
 
-struct Hashing<W: Write> {
+struct Hashing<'a, W: Write> {
     inner: W,
     hash: Sha256,
     failed: Option<io::Error>,
+    written: u64,
+    progress: &'a mut dyn FnMut(u64),
 }
-impl<W: Write> Write for Hashing<W> {
+impl<W: Write> Write for Hashing<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self.inner.write(buf) {
             Ok(n) => {
                 self.hash.update(&buf[..n]);
+                self.written += n as u64;
+                (self.progress)(self.written);
                 Ok(n)
             }
             Err(e) => {

@@ -32,6 +32,9 @@ impl Pinned for Artifact {
     fn sha256(&self) -> &str {
         self.sha256
     }
+    fn bytes(&self) -> Option<u64> {
+        Some(self.bytes)
+    }
 }
 
 macro_rules! artifact {
@@ -479,6 +482,51 @@ mod tests {
                 .1
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Zeros in megabyte pieces: a large download without its bytes on hand.
+    struct Zeros(u64);
+    impl Fetch for Zeros {
+        fn fetch(&self, _: &str, sink: &mut dyn Write) -> std::result::Result<(), String> {
+            let piece = vec![0u8; 1_000_000];
+            for _ in 0..self.0 {
+                sink.write_all(&piece).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_large_download_says_how_far_it_is_and_a_small_one_is_one_line() {
+        let zeros = |megabytes: usize| {
+            let mut hash = Sha256::new();
+            for _ in 0..megabytes {
+                hash.update(vec![0u8; 1_000_000]);
+            }
+            hex::encode(hash.finalize())
+        };
+        let lines = |megabytes: u64| {
+            let artifact = [Artifact {
+                path: "embedding/onnx/model.onnx",
+                url: "https://example.com/model.onnx",
+                sha256: String::leak(zeros(megabytes as usize)),
+                bytes: megabytes * 1_000_000,
+            }];
+            let root = temp();
+            let mut lines = Vec::new();
+            let mut log = |line: &str| lines.push(line.to_owned());
+            install(&root, &artifact, &Zeros(megabytes), &mut log).unwrap();
+            fs::remove_dir_all(root).unwrap();
+            lines
+        };
+        let large = lines(100);
+        assert_eq!(large[0], "downloading model.onnx (1 of 1, 100 MB)");
+        assert_eq!(large[1], "  model.onnx: 5% (5 of 100 MB)");
+        assert_eq!(large[20], "  model.onnx: 100% (100 of 100 MB)");
+        assert_eq!(large.len(), 22, "{large:?}");
+        let small = lines(99);
+        assert_eq!(small[0], "downloading model.onnx (1 of 1)");
+        assert_eq!(small.len(), 2, "{small:?}");
     }
 
     #[test]
