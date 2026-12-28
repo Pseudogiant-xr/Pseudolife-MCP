@@ -10,8 +10,9 @@ import json
 from pathlib import Path
 import platform
 import re
-import shutil
+import shlex
 import subprocess
+import sys
 
 import pytest
 
@@ -59,7 +60,7 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
     if script.endswith(".ps1"):
         ps = _PowerShell(tmp_path)
         if under:
-            _stub(tmp_path / "pwsh-under", f"exec {' '.join(under)} '{ps.pwsh}' \"$@\"\n")
+            _stub(tmp_path / "pwsh-under", f'exec {shlex.join([*under, ps.pwsh])} "$@"\n')
             ps.pwsh = str(tmp_path / "pwsh-under")
         if free == FULL:
             check = check.replace("$DiskDaemonGb = 6", "$DiskDaemonGb = 600000").replace(
@@ -255,18 +256,22 @@ def test_the_disk_of_the_image_store_in_use_is_measured(tmp_path, script, where)
 
 
 DOTTED = "bank.example.com"
+# Runs a command on a host of that name, in a Linux namespace of its own.
+UNDER_DOTTED = ["unshare", "--user", "--map-root-user", "--uts", sys.executable, "-c",
+                f"import os, socket, sys; socket.sethostname('{DOTTED}'); os.execvp(sys.argv[1], sys.argv[1:])"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a Linux namespace for a host name of its own")
 @pytest.mark.parametrize("docker_says, code", [(DOTTED, 2), ("bank", 0), ("bank.example.org", 0)],
                          ids=["this-host", "its-first-part", "another-domain"])
 def test_powershell_knows_its_own_host_by_the_whole_name(tmp_path, docker_says, code):
     """.NET's MachineName ends at the first dot, Docker's name does not. The
     installer runs under such a name in a namespace of its own."""
-    under = ["unshare", "--user", "--map-root-user", "--uts", "sh", "-c", f"'hostname {DOTTED} && exec \"$@\"'", "sh"]
-    if not shutil.which("unshare") or subprocess.run(
-            ["sh", "-c", " ".join([*under, "true"])], capture_output=True, check=False).returncode:
-        pytest.skip("needs a host name of its own (Linux with user namespaces)")
-    proc, output, _ = _run(tmp_path, "install-native.ps1", free=FULL, name=docker_says, under=under)
+    probe = subprocess.run([*UNDER_DOTTED, "uname", "-n"], capture_output=True, text=True, check=False)
+    if probe.returncode and re.search("not permitted|denied|unshare failed", probe.stderr):
+        pytest.skip(f"this system refuses a namespace: {probe.stderr.strip().splitlines()[-1]}")
+    assert probe.stdout.strip() == DOTTED, probe.stderr
+    proc, output, _ = _run(tmp_path, "install-native.ps1", free=FULL, name=docker_says, under=UNDER_DOTTED)
     assert proc.returncode == code, output
     assert ("cannot be measured from here" in output) == (code == 0), output
 
