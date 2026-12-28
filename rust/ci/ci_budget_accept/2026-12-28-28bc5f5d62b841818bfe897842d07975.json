@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "bfab31f2e38423c8",
+  "fingerprint": "302ab7dcb440cd7b",
+  "reason": "Condition only: skipped in a manual run that asks for the macOS job alone. Every other run is unchanged."
+}
