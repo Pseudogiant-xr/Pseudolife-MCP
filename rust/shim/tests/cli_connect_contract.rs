@@ -71,6 +71,8 @@ fn native_trailing_path_separator_selects_the_same_registration() {
             &health.url,
             "--client",
             "claude-code",
+            "--token-file",
+            "given.token",
             "--dry-run",
             "--json",
         ],
@@ -83,6 +85,8 @@ fn native_trailing_path_separator_selects_the_same_registration() {
             &health.url,
             "--client",
             "claude-code",
+            "--token-file",
+            "given.token",
             "--dry-run",
             "--json",
         ])
@@ -108,6 +112,8 @@ fn native_unsupported_saved_url_is_redacted_in_the_plan() {
             &health.url,
             "--client",
             "claude-code",
+            "--token-file",
+            "given.token",
             "--dry-run",
             "--json",
         ],
@@ -632,11 +638,9 @@ fn native_non_unicode_token_path_has_a_remedy() {
 #[cfg(unix)]
 #[test]
 fn native_del_in_token_file_names_the_setting() {
-    use std::os::unix::fs::PermissionsExt;
     let home = Home::new();
-    claude_registration(&home, DEAD);
-    let path = home.write("cwd/t.token", "fixture-secret\u{7f}");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let path = claude_with_a_token(&home, DEAD, "fixture-secret");
+    std::fs::write(&path, "fixture-secret\u{7f}").unwrap();
     let before = home.tree();
     let output = home.run(DEAD, &[DEAD, "--client", "claude-code", "--yes"]);
     assert_eq!(output.status.code(), Some(2));
@@ -965,7 +969,7 @@ fn usage_refusals_match_the_oracle() {
     refused(
         &home.run(DEAD, &[DEAD, "--client", "claude-code,cursor"]),
         2,
-        "connect: --client takes claude-code, codex, claude-desktop, gemini or all (got 'claude-code,cursor')\n",
+        "connect: --client takes claude-code, codex, claude-desktop, gemini, antigravity or all (got 'claude-code,cursor')\n",
     );
     refused(
         &home.run(DEAD, &[DEAD, "--read-token", "--yes"]),
@@ -1088,14 +1092,46 @@ fn claude_registration(home: &Home, url: &str) -> String {
     text
 }
 
+const MOVED: &str = "http://100.64.0.1:8765";
+
+/// [`claude_registration`] with a token file of its own.
+fn claude_with_a_token(home: &Home, url: &str, token: &str) -> PathBuf {
+    let file = home.0.join(".pseudolife-mcp").join("claude-code.token");
+    let saved = home
+        .command(url)
+        .args(["installer", "credentials", "write-token-file", "--path"])
+        .arg(&file)
+        .spawn()
+        .and_then(|mut child| {
+            child.stdin.take().unwrap().write_all(token.as_bytes())?;
+            child.wait()
+        })
+        .unwrap();
+    assert!(saved.success());
+    let shown = serde_json::to_string(file.to_str().unwrap()).unwrap();
+    let text = claude_registration(home, url).replace("\"t.token\"", &shown);
+    home.write(".claude.json", &text);
+    file
+}
+
 #[test]
 fn a_dry_run_plans_without_writing_or_sending_a_token() {
     let home = Home::new();
     let health = Health::start();
     let url = health.url.clone();
-    claude_registration(&home, "http://100.64.0.1:8765");
+    let token = claude_with_a_token(&home, MOVED, "fixture-token");
     let before = home.tree();
-    let output = home.run(&url, &[&url, "--client", "claude-code", "--dry-run"]);
+    let output = home.run(
+        &url,
+        &[
+            &url,
+            "--client",
+            "claude-code",
+            "--dry-run",
+            "--leaving",
+            MOVED,
+        ],
+    );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let config = home.show(".claude.json");
     let settings = Path::new(&home.0)
@@ -1105,13 +1141,24 @@ fn a_dry_run_plans_without_writing_or_sending_a_token() {
         .unwrap()
         .to_owned();
     let command = home.show("shim-bin");
+    let stored = home
+        .0
+        .join(".pseudolife-mcp")
+        .join("banks")
+        .join(
+            pseudolife_stdio::bank_address::Address::parse(&url)
+                .unwrap()
+                .key(),
+        )
+        .join("claude-code.token");
+    let (token, stored) = (token.display(), stored.display());
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&native_text(&format!(
-            "connect: {url} (this machine; daemon 0.0.0-fixture, auth on)\n  change   claude-code registration: {config} [pseudolife-memory]\n             PSEUDOLIFE_MCP_DAEMON_URL: http://100.64.0.1:8765 -> {url}\n             note: runs {command}, not the shim launcher; connect leaves the command alone (`pseudolife-mcp update --clients-only` moves it)\n  change   claude-code settings: {settings} [env]\n             PSEUDOLIFE_MCP_DAEMON_URL: (unset) -> {url}\n             PSEUDOLIFE_MCP_TOKEN_FILE: (unset) -> t.token\ndry run: nothing was written and no token was sent; the credentials are verified only on a real run\n"
+            "connect: {url} (this machine; daemon 0.0.0-fixture, auth on)\n  change   claude-code registration: {config} [pseudolife-memory]\n             PSEUDOLIFE_MCP_DAEMON_URL: {MOVED} -> {url}\n             PSEUDOLIFE_MCP_TOKEN_FILE: {token} -> {stored}\n             note: runs {command}, not the shim launcher; connect leaves the command alone (`pseudolife-mcp update --clients-only` moves it)\n  change   claude-code settings: {settings} [env]\n             PSEUDOLIFE_MCP_DAEMON_URL: (unset) -> {url}\n             PSEUDOLIFE_MCP_TOKEN_FILE: (unset) -> {stored}\n  claude-code goes to {url} with its login from {MOVED}\ndry run: nothing was written and no token was sent; the credentials are verified only on a real run\n"
         )))
     );
-    assert!(output.stderr.is_empty());
+    assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(health.requests(), ["/health"]);
     assert_eq!(home.tree(), before);
 }
@@ -1121,11 +1168,12 @@ fn a_current_registration_has_nothing_to_write() {
     let home = Home::new();
     let health = Health::start();
     let url = health.url.clone();
-    claude_registration(&home, &url);
+    let token = claude_with_a_token(&home, &url, "fixture-token");
+    let token = serde_json::to_string(token.to_str().unwrap()).unwrap();
     home.write(
         ".claude/settings.json",
         &format!(
-            "{{\"env\": {{\"PSEUDOLIFE_MCP_TOKEN_FILE\": \"t.token\", \"PSEUDOLIFE_MCP_DAEMON_URL\": \"{url}\"}}}}"
+            "{{\"env\": {{\"PSEUDOLIFE_MCP_TOKEN_FILE\": {token}, \"PSEUDOLIFE_MCP_DAEMON_URL\": \"{url}\"}}}}"
         ),
     );
     let before = home.tree();
@@ -1142,7 +1190,8 @@ fn a_current_registration_has_nothing_to_write() {
         "{text}"
     );
     assert!(text.contains("  current  claude-code registration: "));
-    assert_eq!(health.requests(), ["/health"]);
+    // The login that both places name is checked once.
+    assert_eq!(health.requests(), ["/health", "/api/episodes?limit=1"]);
     assert_eq!(home.tree(), before);
 }
 
@@ -1199,16 +1248,19 @@ fn a_header_urllib_cannot_send_is_refused_without_a_request() {
     let home = Home::new();
     home.write(
         ".gemini/settings.json",
-        "{\"mcpServers\": {\"pseudolife-memory\": {\"command\": \"x\", \"env\": {\"PSEUDOLIFE_MCP_TOKEN\": \"abc\\n\"}}}}",
+        &format!("{{\"mcpServers\": {{\"pseudolife-memory\": {{\"command\": \"x\", \"env\": {{\"PSEUDOLIFE_MCP_DAEMON_URL\": \"{MOVED}\", \"PSEUDOLIFE_MCP_TOKEN\": \"abc\\n\"}}}}}}}}"),
     );
     let settings = home.0.join(".gemini").join("settings.json");
     let before = home.tree();
-    let output = home.run(&url, &[&url, "--client", "gemini", "--yes"]);
+    let output = home.run(
+        &url,
+        &[&url, "--client", "gemini", "--yes", "--leaving", MOVED],
+    );
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&native_text(&format!(
-            "connect: the daemon at {url} refused the literal PSEUDOLIFE_MCP_TOKEN of gemini registration ({}) (an authenticated request that follows no redirects did not succeed). Nothing was written.\n",
+            "connect: the daemon at {url} refused the literal PSEUDOLIFE_MCP_TOKEN of gemini registration ({}) (an authenticated request that follows no redirects did not succeed). Nothing was written. On the bank's computer run `pseudolife-mcp invite <name>`, then here: pseudolife-mcp connect {url} --read-code --client gemini --yes\n",
             settings.display()
         )))
     );
@@ -1218,51 +1270,55 @@ fn a_header_urllib_cannot_send_is_refused_without_a_request() {
 
 #[test]
 fn a_dry_run_never_reads_a_token_or_stdin() {
-    // A token file starting with a BOM fails only the real run's check.
+    // A given token file starting with a BOM fails only the real run's check.
     let health = Health::start();
     let url = health.url.clone();
     let home = Home::new();
-    home.write(".pseudolife-mcp/bom.token", "\u{feff}token-value");
-    home.write(
-        ".claude.json",
-        "{\"mcpServers\": {\"pseudolife-memory\": {\"command\": \"x\", \"env\": {\"PSEUDOLIFE_MCP_TOKEN_FILE\": \"bom.token\"}}}}",
-    );
-    let output = home.run(&url, &[&url, "--client", "claude-code", "--dry-run"]);
+    let token = claude_with_a_token(&home, MOVED, "fixture-token");
+    std::fs::write(&token, "\u{feff}token-value").unwrap();
+    let token = token.to_str().unwrap();
+    let before = home.tree();
+    let run = |how| {
+        home.run(
+            &url,
+            &[&url, "--client", "claude-code", "--token-file", token, how],
+        )
+    };
+    let output = run("--dry-run");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(health.requests(), ["/health"]);
+    let output = run("--yes");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("byte-order mark"), "{text}");
+    assert_eq!(health.requests(), ["/health", "/health"]);
+    assert_eq!(home.tree(), before);
 }
 
 #[test]
-fn a_question_on_a_character_device_reads_no_and_changes_nothing() {
-    // Python's isatty is true for any Windows character device, NUL included,
-    // so `connect <url>` there asks, reads end of file and so no; elsewhere
-    // /dev/null is no terminal.
+fn a_run_without_a_terminal_asks_nothing_and_changes_nothing() {
+    // An agent's stdin is the null device. Windows calls it a terminal to
+    // `isatty()`, and nobody can answer there either.
     let home = Home::new();
     let health = Health::start();
     let url = health.url.clone();
-    claude_registration(&home, "http://100.64.0.1:8765");
+    claude_with_a_token(&home, MOVED, "fixture-token");
     let before = home.tree();
     let output = home
         .command(&url)
-        .args(["connect", &url])
+        .args(["connect", &url, "--leaving", MOVED])
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    if cfg!(windows) {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
-        assert!(stderr.contains("Apply these changes? [y/N] "), "{stderr}");
-        assert!(
-            stderr.ends_with("connect: not confirmed; nothing was changed\n"),
-            "{stderr}"
-        );
-        assert_eq!(health.requests(), ["/health"]);
-    } else {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).ends_with(
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
+    assert!(!stderr.contains("[y/N]"), "{stderr}");
+    assert!(
+        stderr.ends_with(
             "connect: this run is not interactive: re-run with --yes to apply the plan above (nothing was changed)\n"
-        ));
-    }
+        ),
+        "{stderr}"
+    );
+    assert_eq!(health.requests(), ["/health"]);
     assert_eq!(home.tree(), before);
 }
 

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::engine::{self, Artifact, Dump, Hosts, Marker, Plan};
+use super::engine::{self, Artifact, Dump, Hosts, Marker, Plan, Unfinished};
 use super::protocol::{Answer, Op, Request, State};
 use super::record::{Ending, Phase, Record};
 
@@ -176,6 +176,8 @@ struct Model {
     source_crashes: bool,
     /// `--target-url` answers with the moved bank whatever the target does.
     health_lies: bool,
+    /// The command `connect` names when re-pointing the clients fails.
+    connect_names: Option<String>,
     /// The target daemon exits right after it is started.
     target_crashes: bool,
     /// A Docker restart on both hosts after every call.
@@ -223,6 +225,7 @@ impl Model {
             target_writes_in_place: false,
             source_crashes: false,
             health_lies: false,
+            connect_names: None,
             target_crashes: false,
             docker_restarts: false,
             busy: Vec::new(),
@@ -797,11 +800,16 @@ impl Hosts for Model {
         }
         Some(json!({"status": "ok", "ready": true, "auth": true, "bank": BANK}))
     }
-    fn repoint(&mut self, url: &str) -> Result<(), String> {
+    fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished> {
         let url = url.to_owned();
         self.local("repoint", move |m| {
             m.hosts.clients = url;
             Ok(())
+        })
+        .map(|()| Vec::new())
+        .map_err(|why| Unfinished {
+            command: self.connect_names.clone(),
+            why,
         })
     }
     fn save(&mut self, record: &Record) -> Result<(), String> {
@@ -2377,6 +2385,31 @@ fn a_move_killed_right_after_its_commit_names_what_it_left() {
             "{needle}: {}",
             outcome.message
         );
+    }
+}
+
+/// What is left for this machine's clients is one command that works as it
+/// stands: the one `connect` named, else one that says where the bank was.
+#[test]
+fn a_move_names_the_one_command_that_finishes_the_clients() {
+    const OLD: &str = "http://127.0.0.1:8765";
+    let named = "pseudolife-mcp connect http://target:8765 --read-code --client codex --yes";
+    for connect_names in [Some(named.to_owned()), None] {
+        let mut model = Model::new();
+        model.fault = Some((call_of("repoint"), Fault::Refused));
+        model.connect_names = connect_names.clone();
+        let mut plan = plan();
+        plan.source.health_url = OLD.into();
+        let outcome = engine::execute(&mut model, &plan, ID);
+        assert_eq!(outcome.code, 5, "{outcome:?}");
+        let left = &model.record.unwrap().follow_ups;
+        let wanted = connect_names.unwrap_or_else(|| {
+            format!(
+                "pseudolife-mcp connect {} --leaving {OLD} --only-leaving --yes",
+                plan.target_url
+            )
+        });
+        assert_eq!(left, &[format!("{wanted}   # repoint failed")]);
     }
 }
 

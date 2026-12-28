@@ -25,6 +25,7 @@
 //! `mailbox_approval` ("set", "already", "kept-explicit" or "unavailable"),
 //! `mailbox_approval_detail` and `mailbox_backup`, with one line on stderr.
 //! That never changes `status`.
+use crate::bank_store::App;
 use crate::cli::entries::json::retry_sharing;
 use crate::setup::codex::{self, Client, Edit, Rpc, SERVER, SetupError, WritePlan};
 use serde_json::{Map, Value, json};
@@ -172,6 +173,9 @@ pub(super) fn run_credentials(arguments: &[String]) -> u8 {
             let token = read_token(io::stdin().lock())?;
             if let (Some(file), Some(url)) = (&options.token_from, &options.daemon_url) {
                 same_as_stored(&token, std::path::Path::new(file), url)?;
+            } else if let Some(url) = &options.daemon_url {
+                // Without a file it is the token of this computer's own bank.
+                crate::cli::update::own_address(url).map_err(SetupError::detail)?;
             }
             Some(token)
         } else {
@@ -187,9 +191,20 @@ pub(super) fn run_credentials(arguments: &[String]) -> u8 {
                 .daemon_url
                 .as_deref()
                 .map(|url| (url, token.as_deref()));
-            let result =
-                codex::configure_credential_file(&mut client, &home, &neutral.0, None, connection)
-                    .await;
+            let result = codex::configure_credential_file_kept(
+                &mut client,
+                &home,
+                &neutral.0,
+                connection,
+                &|url, token| match options.token_from {
+                    Some(_) => crate::bank_login::keep(App::Codex, url, token),
+                    // This computer's own token, which nobody chose for Codex.
+                    None => {
+                        super::credentials::keep_own(App::Codex, url, token).map(|(file, _)| file)
+                    }
+                },
+            )
+            .await;
             client.close().await;
             result
         })

@@ -571,8 +571,7 @@ Choose `--client claude`, `--client gemini`, or a comma-separated list as
 needed: every app in the list uses this one token file. On another computer,
 use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
 each with its own pairing code or private token file. To repoint clients that are
-already registered (connect does not create missing registrations, and does not
-change Google Antigravity's entry):
+already registered (connect does not create missing registrations):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \
@@ -1968,8 +1967,9 @@ session carries its own tier-1 identity. The same wiring by hand, where
 `pseudolife-mcp` is the native client the installer set up (it needs no
 host Python, and there is no package to pip install) and `<token-file>` is
 an owner-only file holding only the daemon's bearer token (the installer
-writes `~/.pseudolife-mcp/claude-code.token`; a manual stack has its
-`client.token`):
+keeps it in the
+[folder of its bank](docs/guide/configuration.md#token-files-stored-for-an-address);
+a manual stack has its `client.token`):
 
 ```bash
 claude mcp add --scope user pseudolife-memory \
@@ -5464,7 +5464,10 @@ once, probes no endpoint, carries no `extractor` key and leaves the status's
 `last_dream_extractor` alone. For the few
 seconds a run spends choosing its extractor (in `auto` mode with a fallback
 it probes the primary first), the status already shows it as running, in
-the phase "pulling the backlog".
+the phase "pulling the backlog". A rollback
+([below](#dream-runs--audit-and-rollback-schema-v27)) holds the same guard:
+a dream that lands on one returns `{"skipped": "undo_in_progress"}` with a
+`detail`, and the status shows no running dream for it.
 
 ### Is a dream running?
 
@@ -5866,9 +5869,31 @@ leave no row.
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
 - `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse through the normal write paths — a
-  superseded value is superseded back (history preserved, nothing deleted),
-  a dream-inserted slot is retired, member adds/removes are mirrored.
+  replaying its journal in reverse: the value a dream replaced is current
+  again (history preserved, nothing deleted), a dream-inserted slot is
+  retired, member adds/removes are mirrored.
+  **What came after the dream stays.** A slot the user or an agent has
+  written since is left alone, and the answer's `details` name it with a
+  `why`: `skipped:superseded_by_later` (another value is there now),
+  `skipped:also_written_elsewhere` (the same value was said again, or parked
+  before the dream), `skipped:deleted_later`, or `skipped:already_gone` (what
+  the dream wrote is not there any more). If you have set the old value
+  again yourself, your write stays as it is and gets the sources and tiers
+  the value had before the dream. Where the bank cannot tell a later write of
+  the same value from a dream's confirm of it, the value stays too.
+  **A slot is undone whole or not at all.** If the database fails part way,
+  the answer has `finished: false`, a `next` sentence and
+  `outcome: "partial:..."` for what is still to do; the pass stays
+  `committed`, is kept from the retention prune, and running the rollback
+  again with its `run_id` does the rest. If only the answer to its last step
+  was lost, that call says `already_undone`, or `run_not_on_record` once the
+  retention prune has taken the run. If a later dream fails first, the
+  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
+  that failed run is on record; no command clears it.
+  **One at a time.** A rollback is refused with
+  `{"error": "dream_in_progress"}` while a dream runs and with
+  `{"error": "undo_in_progress"}` while another rollback does; ordinary
+  writes and searches go on meanwhile.
   Since 0.30.0 a value, list member or contender whose every source note
   has since been forgotten (`memory_forget`), with no direct write backing it
   since, is not brought back: that row
@@ -5888,8 +5913,8 @@ leave no row.
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, or committed after the last failed run), because only
-  that version records which notes supplied it.
+  that is running, committed after the last failed run, or whose rollback
+  is unfinished), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 older rows and their journals are pruned on the sweep tick beside
@@ -7708,9 +7733,10 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `PSEUDOLIFE_MCP_TOKEN` to `ops/.env`, makes that file owner-only, and never
    prints the value. The daemon's `default` principal is on the default
    `allowed_principals` list.
-2. It writes an owner-only token file per shim client it wires,
-   `~/.pseudolife-mcp/claude-code.token` and `~/.pseudolife-mcp/gemini.token`.
-   A `PSEUDOLIFE_MCP_TOKENS` map entry for that client's principal
+2. It writes an owner-only token file per client it wires, in the
+   [folder of this bank](#token-files-stored-for-an-address)
+   (`~/.pseudolife-mcp/banks/<key>/claude-code.token`, `gemini.token` and so
+   on). A `PSEUDOLIFE_MCP_TOKENS` map entry for that client's principal
    (`claude-code`, `gemini`) wins over the singular token. List a map's
    principals in `allowed_principals`.
 3. It registers Claude Code with `PSEUDOLIFE_MCP_TOKEN_FILE` (re-read on every
@@ -7725,8 +7751,8 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    registration, so without it they are refused; beside a Codex connection
    file they also refuse a token file without the matching URL. It leaves that
    block alone when it, or the installer's own environment, already sets
-   `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
-   URL already there.
+   `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, or names another
+   bank, and never replaces a URL already there.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
@@ -8915,7 +8941,9 @@ bank. For an existing installation, rerunning the installer with Codex among
 its clients performs that setup from the configured bearer. A non-secret
 `pseudolife/connection.json` beneath the selected Codex home records the
 daemon URL and token-file path for hooks, which do not inherit the MCP
-server's environment. The setup refuses conflicting endpoints and follows no
+server's environment. While that file names both and the token can be read, the
+hooks use it before any `PSEUDOLIFE_MCP_*` address or login that Codex itself
+inherited. The setup refuses conflicting endpoints and follows no
 redirects. Upgrading an already running shim requires one reconnect to load
 the new code and file setting. Subsequent token-file replacements are read
 automatically; the replacement token must resolve to the same bank and
@@ -8966,15 +8994,17 @@ the `recipient_agent_id` it resolved to. `to: "project:<name>"` sends to
 every attached, non-idle agent in that project except the sender, and
 `to: "all"` to every attached, non-idle agent on the board except the
 sender: the peers the list shows with `adapter_available`. One request id
-covers the burst, so a retry with it returns the same result: `recipients`
-and one receipt per recipient with its `message_id`, `recipient_agent_id`
-and a `wake` decision (`live` for an attached peer that opted into wake,
-which the daemon rings; `pull` for one that reads at its next receive or
-digest). The burst is atomic and refused whole, writing nothing, above 50
-recipients (`fanout_too_large`), when nobody is reachable
-(`no_recipients`) or when one mailbox is full (`queue_full`, naming that
-mailbox's prefix); it counts once against the sender's rate, and a reply
-cannot ride it. Each recipient gets its own message and its own audit event.
+covers the burst, so a retry with it sends nothing again. The answer holds
+`recipients` and one receipt per recipient with its `message_id`, its
+`recipient_agent_id`, a `path` (`live` for an attached peer that opted into
+wake, `pull` for any other) and the
+[`wake` decision](#park-records-and-the-wake-decision). A retry names the same
+messages, with `path` and `wake` as they are by then. The burst is atomic
+and refused whole, writing nothing, above 50 recipients
+(`fanout_too_large`), when nobody is reachable (`no_recipients`) or when one
+mailbox is full (`queue_full`, naming that mailbox's prefix); it counts once
+against the sender's rate, and a reply cannot ride it. Each recipient gets
+its own message and its own audit event.
 A refusal that carries such a detail surfaces it after the code in the MCP
 tool's error (`ambiguous_recipient: 518a3e67aa, 518a3e67ab`) and as a
 separate `detail` field beside `error` on REST.
@@ -9567,16 +9597,17 @@ object can be kept beside a PR or a report where an export never could.
 #### Secret-shaped text
 
 The board refuses text shaped like a credential wherever it would keep it: a
-message body and its request id (`send`); a status, label, project, task,
-episode or capability name (`register` and `update`, including
-`memory_agents update`; project and task are copied into every later audit
-row by that agent); a lease name
-or purpose (`lease`, `release` and `leases`, including `memory_agents claim`,
-whose status is the purpose); and a redaction reason. The call fails with
-`secret_like_body` (HTTP 400 on the REST API) before the text is stored
-anywhere, and the error never repeats the text. (The daemon's own
-once-a-minute prune pass may run first on `register` and `send`; it involves
-no caller text.)
+message body, its request id and its `clears` (`send`); a status, project or
+task (`register` and `update`, including `memory_agents update`; project and
+task are copied into every later audit row by that agent); a session's name
+(the same two and `heartbeat`); a label, episode or capability name
+(`register`); the text of a park or a subagent's label (`update`); a lease
+name or purpose (`lease`, `release` and `leases`, including
+`memory_agents claim`, whose status is the purpose); and a redaction reason.
+The call fails with `secret_like_body` (HTTP 400 on the REST API) before the
+text is stored anywhere, and the error never repeats the text. (The daemon's
+own once-a-minute prune pass may run first on `register` and `send`; it
+involves no caller text.)
 
 The shapes are:
 
@@ -12004,7 +12035,7 @@ and the fix for each:
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
 | `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
-| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
+| `the file that names the token's address is missing or damaged` | The file `pseudolife-bank-address` beside it is gone or does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -12046,18 +12077,82 @@ Pseudolife writes: token files and client configs.
 
 A token file that Pseudolife stores for a bank lies in a folder of that
 bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
-`pseudolife-bank-address` beside it holds the address in one line. (No
-command writes such files yet.) Whatever sends the token compares that
+`pseudolife-bank-address` beside it holds the address in one line. Whatever
+sends the token compares that
 address with the one it is about to use: the shim, the commands and the
-plugin's hooks. If they differ, or the file is damaged, the token is not
-sent. The shim then exits at startup, and the message names both addresses
+plugin's hooks. If they differ, or the file is damaged or gone, the token is
+not sent. The shim then exits at startup, and the message names both addresses
 and the command that pairs this machine with the one in use.
 
 Spelling makes no difference: capitals, a slash at the end, a port left out
 when it is 80 or 443, a long form of an IPv6 address and an international
 host name all count as the address they mean. `localhost`, `127.0.0.1` and
-`[::1]` are three addresses. A token file without `pseudolife-bank-address`
-beside it, such as one you made yourself, is used as it is.
+`[::1]` are three addresses. A token file in any other folder, such as one you made
+yourself, is used as it is when it has no `pseudolife-bank-address` beside it.
+
+`pseudolife-mcp update` and the installers keep every app's login there, for
+each bank an app is connected to, and move an existing setup by themselves.
+There is nothing to do, and each app that changed gets one line.
+
+- A token moves only after the app's own bank accepted it at the address in
+  the app's own settings. Then address and token file change together in one
+  write.
+- An app that lost its login gets an earlier one back when a copy was kept
+  beside its token file, its bank still accepts it, and the bank knows it
+  under the app's own name (`claude-code`, `gemini` and so on) or has a single
+  token for everybody. Two apps with one login would share one mailbox, so two
+  kinds stay away: a login that another app here uses now, and one under
+  another name, such as `laptop`, which another app may have by now. The line
+  gives the reason and says how to get a new login.
+- An app of this computer's own bank first gets a login that the bank's folder
+  holds for it already, by the same rules, and else that bank's present token.
+  For that its settings have to name the address itself
+  (`http://127.0.0.1:8765` by default) and not `localhost`.
+- The earlier token files stay where they are, so a session that is still
+  open, and an earlier release, keep working.
+- An app that cannot be changed keeps what it has, and one line names it, its
+  bank and what to do: for example one whose token is written in its settings,
+  or one whose address comes from a variable. When a bank does not answer,
+  the next update tries again.
+- The login in Claude Code's settings stays where it is while another of its
+  servers, or the settings of a project, depend on it, and all of them keep
+  working. To let it move, give them a `PSEUDOLIFE_MCP_TOKEN_FILE` of their
+  own, or the same address as the settings. `update` and the installers look in
+  the same folders as [`connect`](remote-bank.md#moving-a-client-to-a-new-daemon).
+- An entry without a `PSEUDOLIFE_MCP_DAEMON_URL` stays as it is, without a
+  line, because its address can come from outside, for example from your shell.
+  Codex is different: its server gets this variable from your shell only when
+  `env_vars` in the entry lists it. So a Codex entry that has no address and
+  does not list it there is one for `http://127.0.0.1:8765`. It moves like the
+  others, and the address is written beside the token file, unless another
+  configuration of Codex or a project you trust sets an address or passes one
+  on. Then it stays as it is and one line says why.
+- Codex is asked before the login in its `config.toml` moves. When it does not
+  answer, or when another configuration of Codex sets the address or the login,
+  the entry stays as it is and one line says why.
+- Codex's login stays where it is while a project you trust names another
+  address and no token file, because that project works with the same login.
+  To let it move, give the project's `.codex/config.toml` a
+  `PSEUDOLIFE_MCP_TOKEN_FILE` of its own, or remove the address there when both
+  are the same bank.
+- A scheduled update in systemd moves too. One that you changed by hand, with a
+  drop-in for example, stays as it is, and one line names it.
+- The scheduled task of Windows is never changed by an update. When the update
+  can tell that the bank refuses the task's login, one line says so and gives
+  the command that sets the task up again, for a new PowerShell window. The
+  command makes the task new, so what you changed in the task is lost. The
+  update cannot tell, and prints no line, when the login is neither in the task
+  nor, for the task's address, in your Windows user environment, when the task
+  names its token file without the full path or runs anything else than
+  `update --schedule` writes, or while Docker does not show a bank of this
+  computer's own. A task that no longer starts by itself gets no line either.
+  What each run did is in `~/.pseudolife-mcp/unattended-update.log`.
+- A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
+  folder, is never moved or changed.
+
+To use a bank at another address, run `pseudolife-mcp connect <address>`. A
+stored login goes there only when you say that it is the same bank ([Moving a
+client to a new daemon](remote-bank.md#moving-a-client-to-a-new-daemon)).
 
 ## Claude Code plugin
 
@@ -13667,27 +13762,24 @@ What the run needs: a Docker-tier daemon on this host and the bearer
 environment) whose principal is admitted to the board, since the idle
 check registers a throwaway board address; for its notice, that principal
 must also be in `coordination.daemon_notice_principals` (`--schedule`
-prints one line saying so). On Linux the unit carries its own token file,
-so running `--schedule` with `PSEUDOLIFE_MCP_TOKEN_FILE` naming the
-dedicated principal's token (in that shell only) gives the timer its own
-bearer. The Windows task runs with the user's User-scope environment
-variables, not the shell's, so its bearer is whatever
-`PSEUDOLIFE_MCP_TOKEN_FILE` (or `PSEUDOLIFE_MCP_TOKEN`) holds at User
-scope. No installer sets that: the installers give each client its own
-token file in that client's registration. There the run can post notices
-only if that principal is listed, which lets every other process reading
-the same User-scope bearer post them too; leaving the list empty keeps the
-log as the record.
+prints one line saying so). The unit or task carries its own token file, so
+running `--schedule` with `PSEUDOLIFE_MCP_TOKEN_FILE` naming the dedicated
+principal's token (in that shell only) gives the run its own bearer. For a
+daemon at another address than `http://127.0.0.1:8765`, set
+`PSEUDOLIFE_MCP_DAEMON_URL` in that shell too: a token without an address
+beside it counts as one for the default address. On
+Windows the User-scope environment's `PSEUDOLIFE_MCP_TOKEN_FILE` (or
+`PSEUDOLIFE_MCP_TOKEN`) is taken when the shell sets neither, and a task that
+an earlier release registered keeps using it until you run `--schedule` again.
 
-`--schedule` resolves the bearer the scheduled run will see (Linux: the
-token file it writes into the unit; Windows: the User-scope environment)
-and refuses with exit 2 when none resolves, naming the command that sets
-it. Without a bearer the run cannot read the board, so it would hold off
-every day with exit 4, which the scheduler counts as success. On Windows
-that command is, in PowerShell, once:
+`--schedule` resolves the bearer the scheduled run will see and refuses with
+exit 2 when none resolves, naming the setting to give it. Without a bearer
+the run cannot read the board, so it would hold off every day with exit 4,
+which the scheduler counts as success. In PowerShell:
 
 ```powershell
-[Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN_FILE", "<path to the token file>", "User")
+$env:PSEUDOLIFE_MCP_TOKEN_FILE = "<path to the token file>"
+pseudolife-mcp update --schedule 04:30
 ```
 
 `--allow-no-bearer` installs the schedule anyway, with a warning. Its
@@ -13701,8 +13793,8 @@ runtime (it has nothing to update; a client-only machine gets
 URL and the token file as `Environment=` lines, and enables the timer.
 
 - A token given only as `PSEUDOLIFE_MCP_TOKEN` is written to a private
-  `~/.pseudolife-mcp/unattended-update.token` first; the token itself
-  never lands in the unit.
+  file in the [folder of its bank](#token-files-stored-for-an-address) first;
+  the token itself never lands in the unit. The same holds on Windows.
 - `SuccessExitStatus=3 4` keeps "current" and "held off" from counting as
   unit failures.
 - A `--user` timer runs only while that user has a session unless
@@ -13719,9 +13811,8 @@ with a limited token, which needs no elevation.
   the one command to run once in a PowerShell opened with Run as
   administrator.
 - The task runs while the user is signed in, with the user's User-scope
-  environment variables, so `PSEUDOLIFE_MCP_TOKEN_FILE` and any
-  `PSEUDOLIFE_MCP_DAEMON_URL` must be set at User scope (the command
-  above), not only in a shell.
+  environment variables. The daemon URL and the token file's path are in the
+  task itself, the path in an encoded command that sets it for the run.
 
 **On both:**
 
@@ -13729,8 +13820,10 @@ with a limited token, which needs no elevation.
   unit.
 - The task or timer runs the shim launcher (`pseudolife-mcp update
   --unattended`), so it follows the side-by-side runtimes.
-- `--unschedule` removes the task or the unit, the timer and the private
-  token file, and the client job below when that is the one installed.
+- `--unschedule` removes the task or the unit, the timer and the token file
+  that an earlier release wrote for it, and the client job below when that is
+  the one installed. A login in the
+  [folder of its bank](#token-files-stored-for-an-address) stays.
 - A tokenless install cannot read the board and therefore never updates
   unattended. Nor does macOS get a scheduler here (run `--unattended` from
   your own).
@@ -14443,9 +14536,9 @@ To register it by hand for one project, copy
 native launcher (on Windows, the full path of
 `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe`, with each backslash
 doubled in JSON) against the daemon URL, reading the bearer from an
-owner-only token file (the installer writes
-`~/.pseudolife-mcp/claude-code.token`; a paired machine uses the file
-pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
+owner-only token file (the installer writes one in the
+[folder of its bank](configuration.md#token-files-stored-for-an-address); a
+paired machine uses the file pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
 with no bearer.
 
 Upgrading from the fallback to the plugin leaves its hooks in
@@ -15137,7 +15230,7 @@ MCP wiring is first-class and scriptable (flags verified against Gemini CLI
 
 ```bash
 gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
-  -e "PSEUDOLIFE_MCP_TOKEN_FILE=$HOME/.pseudolife-mcp/gemini.token" \
+  -e "PSEUDOLIFE_MCP_TOKEN_FILE=<token-file>" \
   -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 \
   pseudolife-memory "$HOME/.local/share/pseudolife-mcp/bin/pseudolife-mcp"
 # HTTP sends no token, so only for a daemon with no bearer:
@@ -15145,9 +15238,9 @@ gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
 ```
 
 `-s user` matters — Gemini defaults to *project* scope. The token file is
-the owner-only file holding the daemon's bearer (the installer writes
-`~/.pseudolife-mcp/gemini.token`; a paired machine uses the file pairing
-created); the token itself never goes on the command line.
+the owner-only file holding the daemon's bearer (the installer writes one in
+the [folder of its bank](configuration.md#token-files-stored-for-an-address);
+a paired machine uses the file pairing created); the token itself never goes on the command line.
 
 > **Auth caveat:** since 2026-06-18 Google no longer serves individual-tier
 > accounts (free, Google AI Pro, AI Ultra) through Gemini CLI — OAuth
@@ -15177,13 +15270,22 @@ The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
 `PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
-point a token file at a different bank. `update`, `connect` and `move` do not
-change the entry.
+point a token file at a different bank. `update` and the installers keep its
+login in [the folder of its bank](configuration.md#token-files-stored-for-an-address).
+
+To use a bank at another address, run `pseudolife-mcp connect <address>`, as
+for every other client ([Moving a client to a new
+daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
+itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
+bank's computer, then here:
+
+```bash
+pseudolife-mcp connect <address> --read-code --client antigravity
+```
 
 If Antigravity already works with your bank, you have nothing to do, even when
 an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet, or stops after the bank's token or
-address changed:
+Antigravity). If it does not work yet and `connect` leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
@@ -16818,13 +16920,14 @@ pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
 pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
 
-`connect` needs a registered client that it can re-point. For Google
-Antigravity, use [its own steps](providers.md#gemini-cli) instead.
+`connect` needs a registered client that it can re-point; the installer
+registers them.
 
 `pair` mints the bearer token on the new machine, writes it to an
-owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
-existing file), and sends the daemon only the token's SHA-256. The token
-never appears in a terminal, a chat, shell history or a network response.
+owner-only `<principal>.token` in the bank's own folder under
+`~/.pseudolife-mcp/banks` (never replacing an existing file), prints that
+path, and sends the daemon only the token's SHA-256. The token never appears
+in a terminal, a chat, shell history or a network response.
 `--read-code` reads the code from stdin instead of the command line. When
 an answer is lost on the way back, `pair` retries; if the outcome stays
 unknown, it keeps the token file and says so (exit 5), because the code may
@@ -16988,21 +17091,23 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered, except [Google
-Antigravity](providers.md#gemini-cli) ([Adding a
+--read-code` to also re-point the clients already registered ([Adding a
 machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
 file for you. A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
 pair if another machine uses the same token. Those lines do not cover Google
-Antigravity: to give it a token of its own, follow steps 1 to 3 in [its
-section](providers.md#gemini-cli).
+Antigravity: to give it a token of its own, run `pseudolife-mcp connect <url>
+--read-code --client antigravity` with a code of its own.
 
 ### The token file
 
-One file per client, `~/.pseudolife-mcp/<client>.token`, owner-only (mode
-`600` on Linux and macOS, an owner-only ACL on Windows). The shim refuses to
-start when the daemon requires auth and the file is missing or readable by
-anyone else.
+One file per client, owner-only (mode `600` on Linux and macOS, an
+owner-only ACL on Windows). The shim refuses to start when the daemon
+requires auth and the file is missing or readable by anyone else. You name
+the file you write, for example `~/.pseudolife-mcp/<client>.token`; the
+installer and `pseudolife-mcp update` then keep a copy in the folder of its
+bank, `~/.pseudolife-mcp/banks/<key>/`, and point the client at that one. A
+file you keep outside `~/.pseudolife-mcp` stays where it is.
 
 A paired machine has it already. For a token from the daemon's
 environment, the simplest way to write it is the installer's `--read-token`
@@ -17083,7 +17188,8 @@ not rewrite (a project-scoped Claude Code entry, for example) are named, for
 you to change by hand. A shim too old to have `connect` (one a running
 session kept in place) only gets a warning: that run leaves existing
 registrations as they are, as before. A Google Antigravity entry that names
-another address stays as it is too: [set it up again](providers.md#gemini-cli).
+another address stays as it is too: run `pseudolife-mcp connect <url> --client
+antigravity`.
 
 The installer takes one token file per run, so run it once per client, each
 with that client's own pairing code (one `pseudolife-mcp invite <name>` per
@@ -17214,35 +17320,62 @@ list it there, or invite this machine with ...` (the daemon's
 
 ## Moving a client to a new daemon
 
-When the daemon moves (a new host, a new tailnet address, a restore onto
-another machine), point this machine's clients at it with one command:
+One command points all the clients of this machine at another address: Claude
+Code, Codex, Claude Desktop, Gemini CLI and Google Antigravity.
 
 ```bash
-pseudolife-mcp connect http://100.64.0.2:8765 --dry-run   # the plan; writes nothing, sends no token
-pseudolife-mcp connect http://100.64.0.2:8765             # asks once, then applies
+pseudolife-mcp connect http://100.64.0.2:8765
 ```
 
-It finds every registration of the shim in Claude Code, Codex, Claude
-Desktop and Gemini CLI, and the copies the plugin hooks read (the `env` block
-of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
-and reports each as `current`, `change`, `manual` (found but not written; the
-line says what to do) or `absent` (with the command that registers it;
-`connect` never creates a registration). Only the daemon URL, the token-file
-path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
-change; the command, writer id and anything else in an entry stay as they
-are. It neither changes nor mentions Google Antigravity's entry: [set that up
-again](providers.md#gemini-cli) after the move.
+It shows the plan, asks at most one question, and changes each client's
+address and login together.
 
-Before writing anything it proves the target accepts every credential it
-would point there: the shim's owner-only check of each token file, an
-authenticated request, and an MCP handshake. A refusal exits 4 with nothing
-written. The writes are all or nothing: each file is backed up beside itself
-first, and if one write fails the files already written are restored.
+| What you do | What happens |
+|---|---|
+| **Your bank has a new address** | It asks once: "This looks like the same bank as http://127.0.0.1:8765. Use its logins here? [y/N]". Answer `y`, and every client moves. |
+| **You connect to another bank** | Run `pseudolife-mcp invite <name>` on that bank's computer, then here `pseudolife-mcp connect <address> --read-code`. Add `--client codex` to connect one client only. |
+| **You go back to a bank you used before** | Nothing to answer about logins: the one stored for that address is used. |
+| **You ran `pseudolife-mcp move`** | Nothing: it points this machine's clients at the new address itself. |
 
-- **Token files.** Without `--token-file`, each registration keeps the token
-  file it names, which is right when the bank was restored with its tokens.
-  `--token-file` applies one file to every selected client, so to keep one
-  principal per client run it once per client:
+A login is used only at the address it was stored for. It goes to another one
+only when you say that the bank is there now: with `y`, or with `--leaving
+<old address>`. When the two addresses show different banks, `connect` asks
+again even with `--leaving`.
+
+**In a script or by an agent** nobody answers the question, so `connect`
+changes nothing and prints the one command that finishes the job, such as:
+
+```bash
+pseudolife-mcp connect http://100.64.0.2:8765 --leaving http://127.0.0.1:8765 --yes
+```
+
+`--yes` applies the plan without asking. It does not say that it is the same
+bank; `--leaving` does. `--dry-run` shows what a run would do, writes nothing
+and sends no token.
+
+The plan lists each place as `current`, `change`, `manual` (left alone; the
+line says why and what to do) or `absent` (with the command that registers
+it; `connect` never creates a registration). It includes the copies the
+plugin hooks read: the `env` block of `~/.claude/settings.json`, and Codex's
+`~/.codex/pseudolife/connection.json`. Only the daemon URL, the login and, for
+a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1` change; the command,
+writer id and anything else in an entry stay as they are.
+
+Before writing anything it checks each login at the new address: an
+authenticated request and an MCP handshake. Then it stores the logins and
+changes the entries one by one, keeping each earlier file. Each entry then names
+the address and a token file; a token that was written into an entry goes into
+such a file. When every client is there already, it checks their logins and
+writes nothing. A client whose login is not accepted stays as it is, the others
+move, and one command is printed for exactly those that are left. When a setting
+changes while it tries a client's next login, it moves no client, says what
+changed and names the command that goes on. A run that is stopped anywhere leaves every client
+working; run it again. If its pairing code was used by then, run the command it
+printed instead: that goes on with the login of the code. A run that was killed
+before it could print one may need a new code.
+
+- **Token files.** `--token-file` applies one file to every selected client,
+  so to keep one principal per client run it once per client:
 
   ```bash
   pseudolife-mcp connect <url> --client claude-code --token-file ~/.pseudolife-mcp/claude-code.token
@@ -17254,77 +17387,84 @@ first, and if one write fails the files already written are restored.
 - **Not written:** project-scoped Claude Code entries (`projects[...]` in
   `~/.claude.json`, a `.mcp.json`), a project's `.claude/settings*.json`,
   non-stdio registrations, Claude Desktop's old `pseudolife-memory` entry
-  name (the installer's Desktop step migrates it), Codex settings that come
-  from another Codex config layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your
+  name (the installer's Desktop step migrates it), an entry that takes its
+  address or token file from a variable, Codex settings that come from
+  another Codex config layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your
   shell environment. Edit those by hand.
-- **Also re-pointed by the native client:**
-  - **The Windows User-scope environment:** on Windows, a User-scope
-    `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon is a `change` row
-    under the same confirmation (programs already running keep the old value
-    until they restart). The native client never creates one and never
-    writes Machine scope, so a Machine-scope value that no User-scope value
-    overrides is a `manual` row with the command to run. The Python client
-    writes neither scope.
-  - **The unattended-update schedules:** with every client selected, a
-    schedule that `update --schedule` installed here, the daemon's or this
-    client machine's, is re-created for the new URL, keeping its daily
-    time.
-  - **What `connect` vouches for:** one thing only, the schedule exactly
-    as `update --schedule` writes it from this shell, with nothing added in
-    any place `connect` knows systemd or Task Scheduler looks. If you have
-    customised your schedule, `connect` leaves it to you: whenever it can see
-    that something was added, it changes nothing and shows a `manual` row
-    naming what it found and the step that would let it manage the schedule
-    again.
-  - **What stays manual:** a schedule `connect` cannot re-create exactly as
-    written, or the daemon's schedule after the daemon moved to another
-    machine, is a `manual` row naming the command to run. So is:
-    - a scheduled task with a setting `--schedule` would drop (an end
-      date, a repetition, a delay, highest privileges), or with a second
-      action;
-    - a systemd schedule with a drop-in that sets anything not known to be
-      harmless (its command, environment, timer, a `[Unit]` dependency);
-    - a systemd schedule with dependency links (`.wants/`, `.requires/`,
-      `.upholds/`), a unit file of the same name in another directory
-      systemd searches, or a unit file that is a symbolic link.
+- **Left as they are, and named:**
+  - **The Windows variables** of the user and of the whole computer. The clients
+    do not need them, because each client's own entry names its address and its
+    token file. When `PSEUDOLIFE_MCP_DAEMON_URL` is set there and names another
+    address, one line says so. If you change it, change the address and its login
+    together. If Codex then starts without its briefing, run
+    `pseudolife-mcp update --clients-only` and approve its hooks once.
+  - **Claude Code's own settings**, while something in a project names only a part
+    of its connection (an address, or a login) and takes the rest from them: an
+    entry in `~/.claude.json` or `.mcp.json`, or a project's
+    `.claude/settings*.json`. The tools of Claude Code move, and its hooks stay at
+    the old address with the login they have. The line names the place: give it an
+    address and a token file of its own, then run `connect` again.
+  - **Codex's entry**, in the same way, while the `.codex/config.toml` of a trusted
+    project names only a part. Codex then stays at the old address as a whole.
 
-    Each row names what it found. A schedule is reported current only when
-    it is exactly what `--schedule` writes, and a re-created one is read back
-    before the move is reported. `connect` also asks systemd's user manager
-    which unit file and drop-ins it applies, and leaves the schedule alone
-    when that differs from what it read. `connect` never creates or removes a
-    schedule. The Python client re-creates none: it reports only the
-    daemon's schedule, and names the `--schedule` command to re-run
-    (`--unschedule` once the daemon is on another machine).
-  - **What `connect` cannot see:**
-    - What systemd has loaded can differ from the files on disk, for
-      example after a drop-in is replaced without a reload, keeping an older
-      timestamp. `connect` reads the files.
-    - Another timer that also starts the update service runs it at other
-      times; those runs use the new daemon too.
-    - A scheduled task's settings (power and idle conditions, wake) and its
-      other fields are not compared; re-creating a task resets them.
+    For both, `connect` looks at the folders that the app lists as projects, at
+    those Claude Code keeps session records of, and at the subfolders and
+    worktrees of these repositories. It says so when a repository is too large
+    to be looked at as a whole. It cannot know of every folder. If a folder has
+    settings of its own for Pseudolife, name both the address and the token file
+    there, or neither.
+  - **An entry with a token file and no address**, while no login for the new
+    address is stored here, because its address can come from your shell. Codex
+    is different: its entry is one for `http://127.0.0.1:8765`, unless it or a
+    project that you trust lists `PSEUDOLIFE_MCP_DAEMON_URL` in `env_vars`. The
+    line then names the project.
+  - **An entry or a schedule whose token file is not named by a full path**,
+    because only the client knows the folder that such a path starts in. Name the
+    token file by its full path, then run `connect` again. A login that you give
+    to the run, by `--token-file` or a code, takes its place.
+  - **On Windows, an entry that names one of these variables in another
+    spelling**, such as small letters, because Windows takes both for the same
+    one. Write the names in capitals, then run `connect` again.
+  - **A client that would send a login to a bank that asks for none**, because its
+    login is set outside its entry, for example in the Windows variables. The line
+    says where to take it out.
+- **Also re-pointed:**
+  - **The unattended-update schedule**, with every client selected: one that is
+    exactly what `update --schedule` writes is re-created for the new URL, with
+    its login there and its daily time. The update needs the agent board, so it
+    keeps what it has unless the board there lets the new login in, and also
+    when the bank there asks for no login; the run says so. `connect` never
+    creates or removes one.
+  - **A schedule you customised stays as it is**, and so does the daemon's
+    after the daemon moved to another machine: a `manual` row names what was
+    found and the command to run. Customised means a scheduled task with a
+    second action, a start date that is still to come, an end date, a
+    repetition, a delay, highest privileges, a description, a folder to start
+    in, or a changed setting such as running on battery; a systemd drop-in that
+    sets anything not known to be harmless, a dependency link, a unit file that
+    is a symbolic link, or a second one of the same name.
+  - **What `connect` cannot see:** a systemd drop-in that was replaced under its
+    old date and not reloaded, and another timer that starts the update service
+    (its runs use the new daemon too).
 - **Afterwards:** restart the sessions the report lists (and fully quit and
   relaunch Claude Desktop when its entry changed). Each session gets a new
   board address on the new URL.
-- **Rolling back:** run `connect` with the old URL, or restore the backups
-  the report names.
+- **Going back:** run `connect` with the old URL, or restore the backups the
+  report names.
 - **With the installer:** a client-only installer run (answer 2, or
   `--daemon-url`) runs `connect` for the clients it installs, so re-running
-  the installer against the new URL re-points them too, except Google
-  Antigravity.
+  the installer against the new URL re-points them too.
 
-`--yes` applies without asking (a run that is not interactive needs it),
-and `--json` prints one machine-readable report. Exit codes: 0 done or
-already current, 1 a write failed and was rolled back, 2 usage or not
-confirmed, 3 no registration it can write (none found, or only `manual`
-ones), 4 verification refused, 5 applied but the post-apply check failed
-(or, with the native client, a planned schedule or User-scope change
-failed, whether or not a registration moved), 130 interrupted.
+`--json` prints one machine-readable report; its `command` is the command that
+finishes what is left. Exit codes: 0 done or already current, 1 an entry could
+not be changed as planned (its line says why), 2 usage or not confirmed, 3 no
+registration it can write (none found, or only `manual` ones), 4 nothing was
+changed (no answer, a login is missing or refused, or the question is open), 5
+applied but something is left (a client without a login there, the check
+afterwards, a schedule or Claude Code's own settings), 130 interrupted.
 
-**With the native client**, `connect` asks once at a terminal, as above,
-and reads `--read-token` and `--read-code` there without echo; a run with
-no terminal and no `--yes` refuses, having changed nothing.
+`connect` reads `--read-token` and `--read-code` at a terminal without echo; a
+run with no terminal and no `--yes` changes nothing.
 
 ## Moving a bank
 
@@ -17377,8 +17517,7 @@ The move, in order:
 5. Starts the target once and waits until `--target-url` serves the moved
    bank.
 6. Writes `/data/moved.json` into the stopped source: the commit point.
-7. Points this machine's clients at the target, except Google Antigravity:
-   [set that up again](providers.md#gemini-cli) after the move.
+7. Points this machine's clients of the moved bank at the target.
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
@@ -17643,8 +17782,8 @@ Alternatively, `--no-keep-tokens` restores the bank and starts the target's
 existing container with its current image and environment, without a compose
 redeploy. This also supports custom-built images and targets whose original
 compose files are unavailable. Environment principals then need target
-credentials again; if this machine's client reconnect fails, use
-`pseudolife-mcp connect <target-url> --token-file <target-token-file> --yes`.
+credentials again: the move ends with the one command that connects this
+machine's clients.
 
 Move resolves the daemon's actual libpq database/user defaults, including
 `PGDATABASE` and `PGUSER`; opaque service-only configuration must be made
@@ -17778,8 +17917,11 @@ The order:
    the target is restored and the resume marker is removed last; if one of
    those fails (a dropped ssh connection, say), the move exits 5 and lists
    each follow-up with its exact command.
-10. **Re-point this machine's clients**, except Google Antigravity, with
-    `pseudolife-mcp connect <target-url> --yes`.
+10. **Re-point this machine's clients** that used the bank at the address its
+    container published, with their logins and without a question
+    (`pseudolife-mcp connect <target-url> --leaving <old address>
+    --only-leaving --yes`). A client of another bank stays there, and so does
+    one that names this bank in another way (`localhost`); each is named.
 11. **Report**: the manual rollback, the `connect <target-url>` line for
     every other machine's principal, board leases still held (each with its
     `lease break` line), undelivered mail per old board address, the source
@@ -17840,8 +17982,8 @@ what that means for pending mail.
 
 Exit codes: 0 moved; 1 failed and rolled back (the source runs again);
 2 usage, declined, or no TTY without `--yes`; 4 preflight refused, nothing
-changed; 5 the bank moved but re-pointing this machine's clients failed
-(rerun the `connect` line it prints), or a follow-up on the target after
+changed; 5 the bank moved but some of this machine's clients did not (run the
+`connect` line it prints), or a follow-up on the target after
 the commit point failed (run the commands it lists); 6 failed and the rollback could not
 finish (finish it with the commands the report and the move record list).
 `--json` prints one report object.
@@ -17863,8 +18005,7 @@ revoked token from an unknown one, so the line says only "refused". Fix it by
 pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
 this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
 and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up. Google Antigravity needs [its own
-steps](providers.md#gemini-cli).
+token). New sessions pick it up; in Google Antigravity, refresh its MCP servers.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another

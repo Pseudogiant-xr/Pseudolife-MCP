@@ -28,3 +28,4 @@ pub mod stages;
 pub mod stall_text;
 pub mod ticks;
 pub mod token;
+mod undo_slot;

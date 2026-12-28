@@ -358,12 +358,21 @@ function Assert-PseudolifeAncestors([IO.FileInfo]$Item, [string]$Refusal) {
 # the daemon address: the same rule as token_for_address in the .sh hooks. A
 # token file that Pseudolife stores for a bank lies beside
 # pseudolife-bank-address, which holds that bank's address in one line.
-# Without that file, or when all of it is the address in use in the spelling
+# Without that file (but not in a folder `banks/<20 hexadecimal digits>`, where
+# it has to be), or when all of it is the address in use in the spelling
 # Pseudolife stores, this decides alone; anything else the native client
 # answers (rust/shim/src/bank_store.rs), and only its exact line counts.
 function Assert-PseudolifeTokenAddress([string]$File, [string]$TokenFile, [string]$DaemonUrl) {
-    $beside = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $File) 'pseudolife-bank-address') -Force -ErrorAction SilentlyContinue
-    if (-not $beside) { return }
+    $folder = Split-Path -Parent $File
+    try {
+        $beside = Get-Item -LiteralPath (Join-Path $folder 'pseudolife-bank-address') -Force -ErrorAction Stop
+    } catch [Management.Automation.ItemNotFoundException] {
+        # In a folder that Pseudolife made for a bank, that file was lost.
+        if ($folder -notmatch '[\\/]banks[\\/][0-9a-f]{20}\z') { return }
+        throw 'The file that names the address of the configured credential file is missing.'
+    } catch {
+        throw 'The file that names the address of the configured credential file cannot be read.'
+    }
     $stored = ''
     if (-not $beside.PSIsContainer -and $beside.Length -le 1024 -and
         -not ($beside.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -698,7 +707,18 @@ $headers = @{}
 try {
     $connection = Get-PseudolifeConnection
     $managedTokenless = $connection -and -not $connection.token_file
-    $explicitUrl = if ($managedTokenless) {
+    # A saved connection that holds an address and a login for it, which can both
+    # be read, was saved as a whole: it counts before every variable that Codex
+    # inherited. Anything else is for the checks below.
+    $savedToken = $null
+    if ($connection -and $connection.token_file -and
+        ($env:PSEUDOLIFE_MCP_DAEMON_URL -or $env:PSEUDOLIFE_MCP_TOKEN_FILE)) {
+        try {
+            $savedToken = Get-PseudolifeToken ([string]$connection.token_file) `
+                ([string]$connection.daemon_url.TrimEnd('/'))
+        } catch { $savedToken = $null }
+    }
+    $explicitUrl = if ($managedTokenless -or $savedToken) {
         $null
     } elseif ($env:PSEUDOLIFE_MCP_DAEMON_URL) {
         $env:PSEUDOLIFE_MCP_DAEMON_URL.TrimEnd('/')
@@ -707,7 +727,7 @@ try {
     if ($explicitUrl -and $managedUrl -and $explicitUrl -ne $managedUrl) {
         throw 'The explicit daemon URL conflicts with the managed Codex connection.'
     }
-    $explicitTokenFile = if ($managedTokenless) {
+    $explicitTokenFile = if ($managedTokenless -or $savedToken) {
         $null
     } elseif ($env:PSEUDOLIFE_MCP_TOKEN_FILE) {
         [string]$env:PSEUDOLIFE_MCP_TOKEN_FILE
@@ -735,7 +755,11 @@ try {
     } elseif ($connection) {
         [string]$connection.token_file
     } else { $null }
-    $token = if ($managedTokenless) { '' } else { Get-PseudolifeToken $tokenFile $daemonUrl }
+    $token = if ($managedTokenless) {
+        ''
+    } elseif ($savedToken) {
+        $savedToken
+    } else { Get-PseudolifeToken $tokenFile $daemonUrl }
     if ($token) { $headers.Authorization = "Bearer $token" }
     if ($Event -in 'Stop', 'SubagentStop') {
         # The park gate's one request; no answer, or anything but "block"

@@ -1,10 +1,7 @@
-//! The Windows User-scope environment (`HKCU\Environment`), and the
-//! Machine-scope value it overrides, for the daemon URL. `connect` re-points
-//! a User-scope `PSEUDOLIFE_MCP_DAEMON_URL` that exists and names another
-//! daemon, under the run's one confirmation; it never creates one (the
-//! registrations, the Claude Code settings copy and the Codex connection
-//! file carry the URL for every client), and it never writes Machine scope.
-//! Elsewhere every read is `None`.
+//! The Windows variables of this user (`HKCU\Environment`) and of the whole
+//! computer (Machine scope), which every new process inherits. `connect` reads
+//! them and never changes them: each app's own entry names its address and its
+//! login. Elsewhere every read is `None`.
 use std::{cell::RefCell, rc::Rc};
 
 /// A registry string value: its type (`REG_SZ` or `REG_EXPAND_SZ`) and data.
@@ -14,12 +11,38 @@ pub(super) struct Value {
     pub data: String,
 }
 
+impl Value {
+    /// The value as a new process gets it: Windows fills `%NAME%` in where
+    /// the type says so.
+    pub(super) fn filled(&self) -> String {
+        if self.kind != "REG_EXPAND_SZ" {
+            return self.data.clone();
+        }
+        let mut parts = self.data.split('%');
+        let mut text = parts.next().unwrap_or_default().to_owned();
+        while let Some(name) = parts.next() {
+            match (parts.next(), std::env::var(name)) {
+                (Some(rest), Ok(value)) => {
+                    text.push_str(&value);
+                    text.push_str(rest);
+                }
+                (rest, _) => {
+                    text.push('%');
+                    text.push_str(name);
+                    if let Some(rest) = rest {
+                        text.push('%');
+                        text.push_str(rest);
+                    }
+                }
+            }
+        }
+        text
+    }
+}
+
 pub(super) trait Backend {
     fn user(&self, name: &str) -> Result<Option<Value>, String>;
     fn machine(&self, name: &str) -> Result<Option<Value>, String>;
-    fn set_user(&self, name: &str, value: &Value) -> Result<(), String>;
-    /// Tell running programs the environment changed (`WM_SETTINGCHANGE`).
-    fn broadcast(&self);
 }
 
 thread_local! {
@@ -41,194 +64,139 @@ pub(super) fn with_backend<T>(backend: Rc<dyn Backend>, run: impl FnOnce() -> T)
     result
 }
 
-/// The PowerShell line that sets `name` in `scope` to `value`, as a fix.
-pub(super) fn powershell_set(name: &str, value: &str, scope: &str) -> String {
-    format!("[Environment]::SetEnvironmentVariable(\"{name}\", \"{value}\", \"{scope}\")")
-}
-
-const USER_KEY: &str = r"HKCU\Environment";
-const MACHINE_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
-
 struct Registry;
-
-impl Registry {
-    fn reg() -> Result<std::path::PathBuf, String> {
-        let root = std::env::var_os("SystemRoot")
-            .filter(|value| !value.is_empty())
-            .ok_or("SystemRoot is not set")?;
-        Ok(std::path::PathBuf::from(root)
-            .join("System32")
-            .join("reg.exe"))
-    }
-
-    fn query(key: &str, name: &str) -> Result<Option<Value>, String> {
-        if !cfg!(windows) {
-            return Ok(None);
-        }
-        let output = std::process::Command::new(Self::reg()?)
-            .args(["query", key, "/v", name])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .map_err(|error| format!("reg.exe could not be started: {error}"))?;
-        if !output.status.success() {
-            // reg.exe exits 1 for a missing value as for a missing key.
-            return Ok(None);
-        }
-        Ok(parse_query(&String::from_utf8_lossy(&output.stdout), name))
-    }
-}
-
-/// `reg query` prints `    <name>    <type>    <data>` for the value.
-fn parse_query(text: &str, name: &str) -> Option<Value> {
-    text.lines().find_map(|line| {
-        let mut parts = line.trim_start().splitn(3, "    ");
-        let found = parts.next()?;
-        if !found.eq_ignore_ascii_case(name) {
-            return None;
-        }
-        let kind = parts.next()?.trim().to_owned();
-        let data = parts
-            .next()
-            .unwrap_or("")
-            .trim_end_matches(['\r', '\n'])
-            .to_owned();
-        kind.starts_with("REG_").then_some(Value { kind, data })
-    })
-}
 
 impl Backend for Registry {
     fn user(&self, name: &str) -> Result<Option<Value>, String> {
-        Self::query(USER_KEY, name)
+        #[cfg(windows)]
+        {
+            registry::query(false, name)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = name;
+            Ok(None)
+        }
     }
 
     fn machine(&self, name: &str) -> Result<Option<Value>, String> {
-        Self::query(MACHINE_KEY, name)
-    }
-
-    fn set_user(&self, name: &str, value: &Value) -> Result<(), String> {
-        if !cfg!(windows) {
-            return Err("there is no Windows User-scope environment on this platform".into());
-        }
-        let kind = if value.kind == "REG_EXPAND_SZ" {
-            "REG_EXPAND_SZ"
-        } else {
-            "REG_SZ"
-        };
-        let output = std::process::Command::new(Self::reg()?)
-            .args([
-                "add",
-                USER_KEY,
-                "/v",
-                name,
-                "/t",
-                kind,
-                "/d",
-                &value.data,
-                "/f",
-            ])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|error| format!("reg.exe could not be started: {error}"))?;
-        if !output.status.success() {
-            let text = String::from_utf8_lossy(&output.stderr);
-            let line = text.trim().lines().last().unwrap_or("").trim();
-            return Err(if line.is_empty() {
-                format!("reg.exe exited with {}", output.status.code().unwrap_or(1))
-            } else {
-                line.to_owned()
-            });
-        }
-        // Read it back: the registry, not reg.exe's exit, says what is set.
-        match Self::query(USER_KEY, name)? {
-            Some(found) if found.data == value.data => Ok(()),
-            _ => Err("the new value did not read back".into()),
-        }
-    }
-
-    #[allow(unsafe_code)]
-    fn broadcast(&self) {
         #[cfg(windows)]
         {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+            registry::query(true, name)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = name;
+            Ok(None)
+        }
+    }
+}
+
+/// The two environment keys, read only.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod registry {
+    use super::Value;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, REG_EXPAND_SZ, REG_SZ,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    const USER: &str = "Environment";
+    const MACHINE: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    fn why(step: &str, code: u32) -> String {
+        format!(
+            "{step} failed: {}",
+            std::io::Error::from_raw_os_error(code.cast_signed())
+        )
+    }
+
+    struct Key(HKEY);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            // SAFETY: the key was opened here and is closed once.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    fn read(key: &Key, name: &str) -> Result<Option<Value>, String> {
+        let name = wide(name);
+        let mut data = vec![0_u16; 1024];
+        loop {
+            let mut kind = 0;
+            let mut size = u32::try_from(data.len() * 2).map_err(|error| error.to_string())?;
+            // SAFETY: `name` ends in NUL, `data` has `size` bytes, and every
+            // pointer outlives the call.
+            let code = unsafe {
+                RegQueryValueExW(
+                    key.0,
+                    name.as_ptr(),
+                    null(),
+                    &mut kind,
+                    data.as_mut_ptr().cast(),
+                    &mut size,
+                )
             };
-            let area: Vec<u16> = "Environment".encode_utf16().chain([0]).collect();
-            let mut result = 0;
-            // SAFETY: the NUL-terminated "Environment" buffer outlives the
-            // call, and the result pointer is a live local; a hung window
-            // makes the call return after the timeout, never block.
-            unsafe {
-                SendMessageTimeoutW(
-                    HWND_BROADCAST,
-                    WM_SETTINGCHANGE,
-                    0,
-                    area.as_ptr() as isize,
-                    SMTO_ABORTIFHUNG,
-                    // Per window: a slow one cannot stall the run for long.
-                    1000,
-                    &mut result,
-                );
+            let units = (size as usize).div_ceil(2);
+            match code {
+                ERROR_SUCCESS => {
+                    let kind = match kind {
+                        REG_SZ => "REG_SZ",
+                        REG_EXPAND_SZ => "REG_EXPAND_SZ",
+                        // Windows gives a process only text.
+                        _ => return Ok(None),
+                    };
+                    let text = data.get(..units).unwrap_or(&data);
+                    let text = text.split(|unit| *unit == 0).next().unwrap_or_default();
+                    return Ok(Some(Value {
+                        kind: kind.to_owned(),
+                        data: String::from_utf16(text)
+                            .map_err(|_| "a value is not Unicode text".to_owned())?,
+                    }));
+                }
+                ERROR_FILE_NOT_FOUND => return Ok(None),
+                ERROR_MORE_DATA if units > data.len() => data.resize(units, 0),
+                code => return Err(why("reading a value", code)),
             }
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reg_query_output_is_read_with_its_type() {
-        let text = "\r\nHKEY_CURRENT_USER\\Environment\r\n    PSEUDOLIFE_MCP_DAEMON_URL    REG_EXPAND_SZ    http://10.0.0.5:8765\r\n\r\n";
-        assert_eq!(
-            parse_query(text, "PSEUDOLIFE_MCP_DAEMON_URL"),
-            Some(Value {
-                kind: "REG_EXPAND_SZ".into(),
-                data: "http://10.0.0.5:8765".into()
-            })
-        );
-        // An empty value still has its type; another name is not this one.
-        let empty = "    PSEUDOLIFE_MCP_DAEMON_URL    REG_SZ    \r\n";
-        assert_eq!(
-            parse_query(empty, "PSEUDOLIFE_MCP_DAEMON_URL")
-                .unwrap()
-                .data,
-            ""
-        );
-        assert_eq!(
-            parse_query("    OTHER    REG_SZ    x\r\n", "PSEUDOLIFE_MCP_DAEMON_URL"),
-            None
-        );
+    pub(super) fn query(machine: bool, name: &str) -> Result<Option<Value>, String> {
+        let (root, path) = if machine {
+            (HKEY_LOCAL_MACHINE, MACHINE)
+        } else {
+            (HKEY_CURRENT_USER, USER)
+        };
+        let path = wide(path);
+        let mut key = null_mut();
+        // SAFETY: `path` ends in NUL, and both pointers outlive the call.
+        match unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) } {
+            ERROR_SUCCESS => read(&Key(key), name),
+            ERROR_FILE_NOT_FOUND => Ok(None),
+            code => Err(why("opening the environment key", code)),
+        }
     }
 }
 
-/// The real registry, under a variable name unique to the run, removed
-/// afterwards; run on the Windows dev VM only (`--ignored`).
+/// The real registry, only read.
 #[cfg(all(test, windows))]
 mod registry_tests {
     use super::*;
 
     #[test]
-    #[ignore = "writes the real User-scope environment under a unique name; run on the Windows dev VM only"]
-    fn the_registry_backend_writes_reads_back_and_broadcasts_a_user_value() {
-        let name = format!(
-            "PSEUDOLIFE_CONNECT_TEST_{}",
-            uuid::Uuid::new_v4().simple().to_string().to_uppercase()
-        );
-        let wanted = Value {
-            kind: "REG_EXPAND_SZ".into(),
-            data: "http://10.0.0.9:8765".into(),
-        };
-        assert_eq!(Registry.user(&name), Ok(None));
-        Registry.set_user(&name, &wanted).unwrap();
-        assert_eq!(Registry.user(&name), Ok(Some(wanted.clone())));
-        Registry.broadcast();
-        let removed = std::process::Command::new(Registry::reg().unwrap())
-            .args(["delete", USER_KEY, "/v", &name, "/f"])
-            .output()
-            .unwrap();
-        assert!(removed.status.success());
-        assert_eq!(Registry.user(&name), Ok(None), "the test value is gone");
+    fn the_registry_is_read_with_the_kind_of_each_value() {
+        let path = Registry.machine("Path").unwrap().unwrap();
+        assert!(!path.data.is_empty());
+        assert!(!path.filled().is_empty());
+        let none = format!("PSEUDOLIFE_CONNECT_TEST_{}", uuid::Uuid::new_v4().simple());
+        assert_eq!(Registry.user(&none), Ok(None));
+        assert_eq!(Registry.machine(&none), Ok(None));
     }
 }

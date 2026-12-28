@@ -523,6 +523,58 @@ async fn only_waiting_mail_of_the_session_itself_is_attempted() {
         .await;
 }
 
+/// What is not a message id is refused by a delivery attempt under the same
+/// name as by an acknowledgement. Each says what it takes itself: an attempt
+/// one id only.
+#[tokio::test]
+#[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
+async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
+    let r = Room::new(|_| {}).await;
+    let message = r.note(&r.a, &r.b, "a note").await;
+    let attempt = |message_id: Value| {
+        let mut params = json!({"attachment_id": ADAPTER, "generation": r.b_at});
+        params["message_id"] = message_id;
+        params
+    };
+    let one = "message_id must be a string with one message id (letters, digits, - and _)";
+    let more = " or up to 50 of them, separated by commas";
+    for bad in [
+        json!(5),
+        json!(true),
+        Value::Null,
+        json!([message]),
+        json!("a\0b"),
+        json!("a b"),
+        json!(""),
+    ] {
+        let code = "invalid_message_id";
+        let params = attempt(bad.clone());
+        let refused = r.f.declined(&r.b, "attempt", params, code, &[]).await;
+        assert_eq!(refused["detail"], one);
+        let params = json!({"message_id": bad});
+        let refused = r.f.declined(&r.b, "ack", params, code, &[]).await;
+        assert_eq!(refused["detail"], json!(format!("{one}{more}")));
+    }
+    for several in [format!("{message},{UNKNOWN}"), json!([message]).to_string()] {
+        let params = attempt(json!(several));
+        r.f.declined(&r.b, "attempt", params, "invalid_message_id", &[one])
+            .await;
+    }
+    // The MCP tool passes the parameter's name on; REST has only the detail.
+    let params = object(attempt(json!(5)));
+    let board = &r.f.app.board;
+    let refused = board.dispatch("attempt", params, &r.b.headers, r.b.principal);
+    let refused = refused.await.unwrap_err().public();
+    assert_eq!(refused.param.as_deref(), Some("message_id"));
+
+    // Spaces around a good id are ignored, as in an acknowledgement.
+    let params = attempt(json!(format!(" {message} ")));
+    let (status, marked) = r.f.post(&r.b, "attempt", &params).await;
+    assert_eq!(status, 200, "{marked}");
+    assert_eq!(id(&marked), message);
+    assert_eq!(marked["state"], "attempted");
+}
+
 /// The first acknowledgement stands. Several ids, comma-separated or as a
 /// JSON list, answer in the order given, beside the ids this mailbox lacks;
 /// a single one that is not there is refused.

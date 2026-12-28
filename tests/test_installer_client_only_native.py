@@ -1852,7 +1852,7 @@ CONNECT_MESSAGE_PARTS = [
     "Codex's registration already names its own copy of the token in ",
     "Existing registrations: pseudolife-mcp connect points them at ",
     "pseudolife-mcp connect exited ",
-    "a write failed, and every file it wrote was rolled back",
+    "an entry could not be changed as planned (see its reason above), and the others are done",
     "verification failed, and nothing was written (see its reason above)",
     "the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect",
     "Checking existing registrations individually after the grouped connection failed.",

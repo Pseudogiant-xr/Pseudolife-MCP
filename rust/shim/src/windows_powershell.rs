@@ -1,11 +1,14 @@
 //! Windows PowerShell invocation shared by the scheduler registration paths.
 
+/// Where Windows keeps its PowerShell, below its own folder.
+pub(crate) const PROGRAM: &str = "System32/WindowsPowerShell/v1.0/powershell.exe";
+
 pub(crate) fn executable() -> Result<String, String> {
     #[cfg(windows)]
     {
         let root = crate::credentials::windows_security::system_windows_directory()
             .map_err(|e| format!("cannot locate Windows PowerShell using GetSystemWindowsDirectoryW: {e}; retry registration"))?;
-        root.join("System32/WindowsPowerShell/v1.0/powershell.exe")
+        root.join(PROGRAM)
             .to_str()
             .map(str::to_owned)
             .ok_or_else(|| "the scheduler executable path must be UTF-8".into())
