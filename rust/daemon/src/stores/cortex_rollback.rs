@@ -1,20 +1,94 @@
 //! The cortex store's dream-rollback helpers (`memory/cortex.py`
-//! `records_for` 1526, `retire_current` 1137-1160,
-//! `restore_settled_contender` 1363-1415): the slot's full history, the
-//! reverse of an `inserted` scalar write, and the re-parking of a contender
-//! a reverted write had settled.
+//! `retire_current` 1137-1160, `restore_settled_contender` 1363-1415): the
+//! reverse of an `inserted` scalar write, the re-parking of a contender a
+//! reverted write had settled, and one slot's copy and its publication.
 
-use super::cortex::{CortexStore, norm_key, slot_key};
-use super::cortex_write::{LogAnchor, LogRow, norm_value};
+use serde_json::Value;
+
+use super::cortex::{CortexStore, SlotKey, norm_key};
+use super::cortex_write::{LogAnchor, LogRow, SUPERSESSION_LOG_CAP, norm_value};
+
+/// One slot's records in a store of their own, and where each came from.
+pub(crate) struct SlotCopy {
+    pub store: CortexStore,
+    /// The resident index of each record copied, in order.
+    at: Vec<usize>,
+}
 
 impl CortexStore {
-    /// `records_for(entity, attribute)`: every record at the slot, any
-    /// status, in record order.
-    pub fn records_for(&self, entity: &str, attribute: &str) -> Vec<usize> {
-        let key = slot_key(entity, attribute);
-        (0..self.records.len())
-            .filter(|&i| self.records[i].key == key)
-            .collect()
+    /// This slot alone, to be changed, saved and then published
+    /// ([`CortexStore::publish_slot`]) under one hold of the write lock.
+    pub(crate) fn slot_copy(&self, key: &SlotKey) -> SlotCopy {
+        let at: Vec<usize> = (0..self.records.len())
+            .filter(|&i| self.records[i].key == *key)
+            .collect();
+        let local = |i: &usize| at.iter().position(|a| a == i);
+        let mut store = CortexStore {
+            records: at.iter().map(|&i| self.records[i].clone()).collect(),
+            protect_provenance: self.protect_provenance,
+            supersede_confidence_margin: self.supersede_confidence_margin,
+            reinforce_rate: self.reinforce_rate,
+            ..CortexStore::default()
+        };
+        if let Some(i) = self.current.get(key).and_then(local) {
+            store.current.insert(key.clone(), i);
+        }
+        for (from, to) in [
+            (&self.members, &mut store.members),
+            (&self.contested, &mut store.contested),
+        ] {
+            if let Some(list) = from.get(key) {
+                to.insert(key.clone(), list.iter().filter_map(local).collect());
+            }
+        }
+        SlotCopy { store, at }
+    }
+
+    /// The newest rows of the audit log with those of `copy` after them, as
+    /// they are saved.
+    pub(crate) fn log_with(&self, copy: &CortexStore) -> Value {
+        let rows = self.supersession_log.iter().chain(&copy.supersession_log);
+        let all = self.supersession_log.len() + copy.supersession_log.len();
+        let newest = rows.skip(all.saturating_sub(SUPERSESSION_LOG_CAP));
+        Value::Array(newest.cloned().collect())
+    }
+
+    /// Puts a changed [`SlotCopy`] back, once it is saved: the slot's
+    /// records, indexes and audit rows ([`Self::log_with`]). No other slot
+    /// is touched, nor the dream cursor, which moves without the write lock.
+    pub(crate) fn publish_slot(&mut self, key: &SlotKey, copy: SlotCopy) {
+        let SlotCopy { store, mut at } = copy;
+        for (pos, rec) in store.records.into_iter().enumerate() {
+            match at.get(pos) {
+                Some(&i) => self.records[i] = rec,
+                None => {
+                    at.push(self.records.len());
+                    self.records.push(rec);
+                }
+            }
+        }
+        match store.current.get(key) {
+            Some(&pos) => self.current.insert(key.clone(), at[pos]),
+            None => self.current.remove(key),
+        };
+        for (from, to) in [
+            (&store.members, &mut self.members),
+            (&store.contested, &mut self.contested),
+        ] {
+            match from.get(key).filter(|list| !list.is_empty()) {
+                Some(list) => to.insert(key.clone(), list.iter().map(|&pos| at[pos]).collect()),
+                None => to.remove(key),
+            };
+        }
+        self.dirty_slots.remove(key);
+        if !store.supersession_log.is_empty() {
+            self.supersession_log.extend(store.supersession_log);
+            let excess = self
+                .supersession_log
+                .len()
+                .saturating_sub(SUPERSESSION_LOG_CAP);
+            self.supersession_log.drain(..excess);
+        }
     }
 
     /// `retire_current(entity, attribute, now=now)`: the slot's current
