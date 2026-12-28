@@ -937,6 +937,26 @@ Settings → Customizations → Installed MCP Servers, and asks per-tool
 approval on first use. Verified live 2026-08-31: tools discovered, search
 and fact writes round-tripped, writes attributed as writer `antigravity`.
 
+**If a run says `Interrupted Antigravity recovery`:** an earlier run was
+stopped while it changed `mcp_config.json`, and Antigravity may have saved its
+own settings at that moment. Where no such save can be lost, the next run of
+`update`, `connect` or the installer finishes the change by itself. Otherwise it
+leaves the file alone and names a folder,
+`~/.gemini/config/.client-native-backup-<id>`. Then:
+
+1. Quit Antigravity. If `~/.gemini/config/mcp_config.json` is there, copy it to
+   a place outside `~/.gemini/config`.
+2. Compare it with the files in that folder, which are earlier or later versions
+   of it. Not all of them are always there: `observed` is what the stopped run
+   had read, `previous` is the version that it replaced, `pending` is its new
+   version or the replaced one, and `contested` is one that it took out again. On Windows the new
+   version can also lie beside the folder, as `.client-native-pending-<id>`.
+3. Make `mcp_config.json` the version that you want, with every server you use.
+   If it is missing, copy that version to this name.
+4. Move the whole folder out of `~/.gemini/config`, and keep it until
+   Antigravity works again.
+5. Run the same command again, then refresh the MCP servers as above.
+
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
 (every provider): it makes the shim wait for the compose container, and
 keeps it from starting a daemon of its own even where
