@@ -11,6 +11,7 @@ test_integrate_script.py.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -258,6 +259,26 @@ def test_mac_survives_a_short_failure_of_github_and_reports_a_long_one(batch, ca
     batch.gh.actions = github
     assert mac() == 2
     assert "HTTP 502" in capsys.readouterr().err
+
+
+def test_mac_survives_many_short_failures_of_github(batch, capsys):
+    github = macs(batch, "success")
+    real, bursts, good = github.__call__, [6, 6], [0]
+    assert max(bursts) < integrate.MAC_READ_FAILURES < sum(bursts)
+
+    def flaky(args):
+        if github.runs and bursts and good[0] >= 4 and "--method" not in args:
+            bursts[0] -= 1
+            if not bursts[0]:
+                bursts.pop(0)
+                good[0] = 0
+            raise integrate.Refusal("`gh api` failed (1): HTTP 502")
+        good[0] += 1
+        return real(args)
+
+    batch.gh.actions = flaky
+    assert mac() == 0, capsys.readouterr()
+    assert bursts == []
 
 
 @pytest.mark.parametrize("files", [{"docs/guide.md": "guide\n"}, {"rust/daemon/src/x.rs": "// x\n"},
@@ -648,6 +669,73 @@ def test_a_mac_asked_for_while_the_batch_opens_is_the_open_batchs(batch, asked, 
     monkeypatch.setattr(integrate, "_hand_over_mac", asked_meanwhile)
     assert _open(batch) == 0, capsys.readouterr()
     assert order_file(batch, "open").is_file() and not order_file(batch).exists()
+
+
+def test_open_takes_the_mac_before_the_pull_request_exists(batch, asked, monkeypatch, capsys):
+    # Another worktree's build sweeps while GitHub creates the pull request.
+    create = integrate.gh
+
+    def swept(*args, **kwargs):
+        if args[:2] == ("pr", "create"):
+            integrate._stop_macs(integrate._worktree_plan_dirs(), "a new batch was built")
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(integrate, "gh", swept)
+    assert _open(batch) == 0, capsys.readouterr()
+    assert asked.verbs() == ["start"] and order_file(batch, "open").is_file()
+
+
+@pytest.mark.parametrize("held, opens", [(2, True), (10 ** 6, False)])
+def test_open_takes_a_note_another_process_reads_on_windows(batch, asked, monkeypatch, capsys, held, opens):
+    replace, tries = os.replace, []
+
+    def shared(source, target):
+        if str(source).endswith(integrate.MAC_FILES["asked"]) and len(tries) < held:
+            tries.append(source)
+            raise PermissionError(13, "The process cannot access the file")
+        return replace(source, target)
+
+    monkeypatch.setattr(integrate.os, "replace", shared)
+    monkeypatch.setattr(integrate.time, "sleep", lambda seconds: None)
+    assert _open(batch) == (0 if opens else 2)
+    assert ("is in use" in capsys.readouterr().err) is not opens
+    assert order_file(batch, "open").is_file() is opens
+    assert bool([args for args, _ in batch.gh.calls if args[:2] == ["pr", "create"]]) is opens
+
+
+@pytest.mark.parametrize("head, state", [(None, "open"), ("0" * 40, "asked")])
+def test_a_second_mac_keeps_whose_request_it_is(batch, asked, monkeypatch, capsys, head, state):
+    # `open` took the request and lost GitHub's answer, so the plan has no
+    # number. A note of an earlier head says nothing about this one.
+    order = integrate.MacOrder.load(order_file(batch))
+    integrate.MacOrder.forget(BATCH)
+    integrate.MacOrder(BATCH, head or order.head, order.run).save("open")
+    monkeypatch.setattr(integrate, "_wait_for_mac", lambda *a: 0)
+    assert mac() == 0, capsys.readouterr()
+    assert order_file(batch, state).is_file()
+
+
+def test_a_waiting_mac_finds_the_pull_request_whose_number_was_lost(batch, asked, capsys):
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    assert _open(batch) == 0, capsys.readouterr()
+    lost = integrate.Plan.load(BATCH)
+    lost.pr = 0
+    lost.save()
+    batch.gh.pr(900)["statusCheckRollup"] = [*lanes(None), _run(MAC, None, status="QUEUED")]
+    assert integrate._wait_for_mac(plan, order) == 4
+    assert asked.verbs() == ["start", "cancel"]
+
+
+def test_a_pull_request_of_another_head_does_not_keep_the_mac(batch, asked, capsys):
+    plan, order = integrate.Plan.load(BATCH), integrate.MacOrder.load(order_file(batch))
+    other = integrate.Plan.load(BATCH)
+    other.head, other.pr = "0" * 40, 900
+    other.save()
+    _git(batch.seed, "switch", "-q", "-C", "master", "origin/master")
+    _git(batch.seed, "commit", "-q", "--allow-empty", "-m", "master moves")
+    _git(batch.seed, "push", "-q", "origin", "master")
+    assert integrate._wait_for_mac(plan, order) == 4
+    assert asked.verbs() == ["start", "cancel"]
 
 
 def test_a_push_that_fails_leaves_the_mac_to_be_stopped(batch, asked, monkeypatch, capsys):
