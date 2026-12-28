@@ -1874,6 +1874,10 @@ function Invoke-EndpointPreflight {
     }
     if (($code -ge 200) -and ($code -lt 300)) {
         Step "Extractor endpoint answered at $ExtractorUrl/models."
+    } elseif (($code -eq 421) -and ("$($answer.Content)" -like "*extractor shim*")) {
+        # A Pseudolife extractor shim on another computer, asked by its name:
+        # it serves the daemon there, not PowerShell's own request headers.
+        Step "An extractor shim answered at $ExtractorUrl/models; it serves the daemon at this address."
     } elseif ($code -in 401, 403) {
         Write-Warning "$ExtractorUrl/models answered HTTP $($code): the server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env (outside the installer's managed block) before the first dream."
     } elseif ($code -ge 100) {
