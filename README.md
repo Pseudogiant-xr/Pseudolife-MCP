@@ -171,6 +171,10 @@ To take the light mode without being asked:
 ops/install.sh --extractor claude-only      # Windows: ops\install.ps1 -Extractor claude-only
 ```
 
+On macOS, a mode that dreams through the `claude` or Codex CLI has no
+autostart for its helper: the installer prints the command that starts it,
+and dreaming waits until it runs.
+
 You can run the installer again at any time: it keeps your answers and your
 memory. Every question, flag and refusal:
 [Install and move](docs/guide/install-and-move.md). For a script, or an

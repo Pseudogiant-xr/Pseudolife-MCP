@@ -1002,11 +1002,19 @@ to start.
 
 Nothing here deletes your memory until step 9, and step 9 is optional.
 
+The steps cover what the installer and the `pseudolife-mcp` client set up,
+and the jobs and backup copies that the scripts in `ops` make, which steps
+2 and 9 name. Something you built around Pseudolife yourself, such as an
+entry in your own scheduler, is yours to remove.
+
 **What holds your memory:** the bank volume and the state volume in Docker,
 the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
 checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
 moved the bank between machines, a full copy of it in
-`~/.pseudolife-mcp/moves` on both machines.
+`~/.pseudolife-mcp/moves` on both machines. Backups that you sent
+elsewhere hold it too: the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and
+any folder that you gave a backup or a restore with `--out` or
+`--safety-dir`.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
 file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
 **What opens the bank again:** `ops/.env` is the only place that holds the
@@ -1014,7 +1022,11 @@ bank's password, so keep it for as long as you keep the volumes (step 8).
 Everything else is disk space or a setting.
 
 On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
-(`CODEX_HOME`), read `~/.codex` as that folder.
+(`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder and
+`~/.claude.json` as the file `.claude.json` inside it; if you connected
+several Claude Code profiles, do the Claude Code part of step 3 once for
+each, with `CLAUDE_CONFIG_DIR` set to it.
 
 On a machine that only connects to a bank elsewhere (a client-only
 install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
@@ -1062,8 +1074,32 @@ tailscale serve --https=8443 off                           # the Console's tailn
 If you gave `maintainer setup` another port with `--https-port`, use that
 port in the last line.
 
-On macOS there is no autostart to remove: stop the extractor shim if you
-started one by hand.
+What the first three commands remove, in case the client is already gone:
+
+| | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
+|---|---|---|
+| Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
+| Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
+
+By hand on Linux: `systemctl --user disable --now <name>`, delete the
+files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
+in Task Scheduler.
+
+On macOS Pseudolife registers neither: it has no autostart for the
+extractor shim and no `update --schedule`. Stop the shim if you started
+one by hand, and remove any entry of your own scheduler that runs
+`pseudolife-mcp`.
+
+Jobs that you registered with the scripts in `ops` also stop here, while
+the checkout is still there:
+
+```powershell
+ops\install-backup-task.ps1 -Uninstall        # Windows: the daily backup task
+ops\install-cache-retention.ps1 -Unregister   # Windows: the weekly Docker cache task
+```
+
+On Linux and macOS, if you added a cron entry that runs `ops/backup.sh`,
+delete that line (`crontab -e`).
 
 ### 3. Disconnect each agent
 
@@ -1081,8 +1117,9 @@ Then open `~/.claude/settings.json` and delete `PSEUDOLIFE_MCP_TOKEN_FILE`
 and `PSEUDOLIFE_MCP_DAEMON_URL` from its `env` block. If the file still has
 `hooks` entries whose command contains `pseudolife-mcp briefing`,
 `pseudolife-mcp prompt-hook`, `pseudolife-mcp episode-start` or
-`pseudolife-mcp episode-end` (an install without the plugin wrote them),
-delete those entries too. Claude Code leaves the plugin's files behind:
+`pseudolife-mcp episode-end`, or an `echo` whose text contains
+`mid-session discipline` or `Pseudolife coordination:` (an install
+without the plugin wrote them), delete those entries too. Claude Code leaves the plugin's files behind:
 delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
 
 **Codex**
@@ -1221,7 +1258,9 @@ private place first.
 same or a newer release and run the installer there. It finds the volumes
 and keeps your memory. Without `ops/.env` the installer stops before it
 changes anything, with `Existing volume ... was not recorded by this
-install`.
+install`. If the daemon was last deployed with `pseudolife-mcp update
+--checkout`, the installer refuses and names that command: run it in the
+checkout instead ([Daemon engine](#daemon-engine), "Reruns").
 
 ### 9. Only when you are sure: delete the memory
 
@@ -1243,8 +1282,10 @@ Delete only volumes that step 1 named. Leave every volume in place if:
 If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
 
-Backups also hold the memory: `~/.pseudolife-mcp/backups`, and
-`data/backups` in a checkout. So does `~/.pseudolife-mcp/moves`, on this
+Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
+in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any
+folder that you gave a backup or a restore with `--out` or `--safety-dir`.
+So does `~/.pseudolife-mcp/moves`, on this
 machine and on the other one, if you once moved the bank between
 machines. They stay until you delete them too. If
 `ops/migrate-pg18.ps1` once moved this bank to PostgreSQL 18, it kept the
