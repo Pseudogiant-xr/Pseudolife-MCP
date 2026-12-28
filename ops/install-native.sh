@@ -629,6 +629,33 @@ native_windows_version() {
         } finally { $child.Dispose() }
     '
 }
+native_stage_folder() {  # a new private folder in $native_stage_parent
+    native_new_folder="$(mktemp -d "$native_stage_parent/pseudolife-native.XXXXXX" 2>/dev/null)" &&
+        chmod 700 "$native_new_folder" && printf '%s\n' "$native_new_folder"
+}
+native_runs_from() {  # $1 = folder; status 1 when a program in it may not run
+    printf '#!/bin/sh\nexit 0\n' >"$1/runs" 2>/dev/null || return 0
+    native_probe_status=0
+    { chmod 700 "$1/runs" && "$1/runs"; } >/dev/null 2>&1 || native_probe_status=1
+    rm -f "$1/runs"
+    return "$native_probe_status"
+}
+native_linux_run_fix() {  # the fix for a staged client that did not start, by its cause
+    case "$native_says_status:$native_says" in
+        # The loader names a missing symbol version; status 127 is a file that
+        # is there and whose loader is not (a system without glibc).
+        *GLIBC_*|127:*)
+            echo "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system."
+            return 0 ;;
+        126:*)
+            # Refused to run: the folder's doing when nothing runs from it.
+            if ! native_runs_from "$native_stage_dir"; then
+                echo "No program may run from $native_stage_parent (its file system is mounted noexec, or a security policy forbids it). Allow programs to run there (for a mount: sudo mount -o remount,exec <mount point>), then rerun."
+                return 0
+            fi ;;
+    esac
+    echo "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
+}
 native_unstage() {  # removes this run's staging directory
     if [ -n "${native_stage_dir:-}" ] && [ -d "$native_stage_dir" ]; then rm -rf "$native_stage_dir"; fi
     native_stage_dir=""
@@ -754,8 +781,22 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
         rm -f "$NATIVE_ARCHIVE"
         native_refuse "$native_name does not match the release's SHA256SUMS (the downloaded archive was removed)" "Rerun to download it again."
     fi
-    native_stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/pseudolife-native.XXXXXX")" &&
-        chmod 700 "$native_stage_dir" || native_refuse "no private staging directory could be made" "Free space in ${TMPDIR:-/tmp} and rerun."
+    # The staged client is run, and a hardened system lets no program run from
+    # its temporary folder (noexec). It is unpacked beside the download then,
+    # under the home folder. Windows has no such mount.
+    native_stage_parent="${TMPDIR:-/tmp}"
+    native_stage_dir="$(native_stage_folder)" || native_stage_dir=""
+    case "$native_name" in
+        *.zip) ;;
+        *)
+            if [ -z "$native_stage_dir" ] || ! native_runs_from "$native_stage_dir"; then
+                native_unstage
+                native_stage_parent="$native_dir"
+                native_stage_dir="$(native_stage_folder)" || native_stage_dir=""
+            fi ;;
+    esac
+    [ -n "$native_stage_dir" ] ||
+        native_refuse "no private staging directory could be made" "Free space in $native_stage_parent and rerun."
     # The staged copy is only for this run; the verified download is kept.
     trap native_exit EXIT
     # Git for Windows stopped shipping unzip in 2.56.1(2); Windows PowerShell
@@ -787,7 +828,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
             tar -xzf "$NATIVE_ARCHIVE" -C "$native_stage_dir" "$native_binary" || native_unpack_status=$? ;;
     esac
     [ "$native_unpack_status" = 0 ] ||
-        native_refuse "$native_name could not be unpacked into a staging folder in ${TMPDIR:-/tmp} ($native_unpacker exited $native_unpack_status; its message is above)" "Fix what that message names (often free space there, or an antivirus blocking the folder) and rerun."
+        native_refuse "$native_name could not be unpacked into a staging folder in $native_stage_parent ($native_unpacker exited $native_unpack_status; its message is above)" "Fix what that message names (often free space there, or an antivirus blocking the folder) and rerun."
     NATIVE_STAGED="$native_stage_dir/$native_binary"
     [ -f "$NATIVE_STAGED" ] ||
         native_refuse "$native_name unpacked without $native_binary ($native_unpacker reported success but left no such file)" "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
@@ -822,7 +863,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
             native_refuse "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
         fi
         case "$NATIVE_TARGET" in
-            *linux*) native_run_fix="The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system." ;;
+            *linux*) native_run_fix="$(native_linux_run_fix)" ;;
             *apple*) native_run_fix="The macOS client needs macOS 11 or newer." ;;
             *) native_run_fix="Check that nothing (an antivirus or an execution policy) blocks it, and rerun." ;;
         esac
