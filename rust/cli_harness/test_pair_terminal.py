@@ -328,3 +328,139 @@ def test_connect_stops_on_ctrl_c_at_the_question_after_a_code_prompt(tmp_path):
         assert registration.read_bytes() == before
     finally:
         daemon.close()
+
+
+def _moved_home(tmp_path: Path, old: str) -> tuple[dict, Path, str]:
+    """:func:`_connect_home` whose registration has a login for ``old``."""
+    from . import credential_files
+    env, registration = _connect_home(tmp_path, old)
+    token = tmp_path / ".pseudolife-mcp" / "claude-code.token"
+    secret = "fixture-login-0123456789"
+    credential_files.write_token_file(token, secret)
+    data = json.loads(registration.read_text(encoding="utf-8"))
+    data["mcpServers"]["pseudolife-memory"]["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"] = str(token)
+    registration.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return env, registration, secret
+
+
+def _bank(bank: str, secret: str):
+    from .rows import connect as row
+    port, url = row._target()
+    return row.Daemon(port, url=url, accept=(secret,), health={
+        "status": "ok", "auth": True, "version": "0.0.0-fixture", "bank": bank})
+
+
+def _sent(daemon) -> set[str]:
+    return {value for _owner, _parent, entry in daemon._seen
+            for name, value in entry["headers"] if name.lower() == "authorization"}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX controlling-terminal regression")
+@pytest.mark.parametrize("answer", [b"n\n", b"\n", b"y\n"])
+def test_connect_asks_once_before_it_uses_a_login_at_a_new_address(tmp_path, answer):
+    alike = "00112233445566aa"
+    old, new = _bank(alike, "fixture-login-0123456789"), _bank(alike, "fixture-login-0123456789")
+    try:
+        env, registration, secret = _moved_home(tmp_path, old.url)
+        before = registration.read_bytes()
+        output, echoes, code = _converse(_connect_command() + [new.url], env, tmp_path / "cwd", [
+            (f"This looks like the same bank as {old.url}. Use its logins here? [y/N] ".encode(),
+             answer),
+        ])
+        assert echoes == [True], output
+        # One question answers for the plan as well.
+        assert output.count(b"[y/N]") == 1, output
+        assert f"{old.url} still answers too: if {new.url} is only a copy".encode() in output
+        if answer == b"y\n":
+            assert code == 0, output
+            named = json.loads(registration.read_text(encoding="utf-8"))
+            env_now = named["mcpServers"]["pseudolife-memory"]["env"]
+            assert env_now["PSEUDOLIFE_MCP_DAEMON_URL"] == new.url
+            stored = Path(env_now["PSEUDOLIFE_MCP_TOKEN_FILE"])
+            assert stored.parent.parent == tmp_path / ".pseudolife-mcp" / "banks"
+            assert stored.read_text(encoding="utf-8") == secret
+            assert _sent(new) == {f"Bearer {secret}"}
+        else:
+            assert code == 2, output
+            assert b"nothing was sent and nothing was changed" in output, output
+            assert registration.read_bytes() == before
+            assert _sent(new) == set()
+        assert _sent(old) == set()
+    finally:
+        old.close()
+        new.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX controlling-terminal regression")
+def test_connect_says_what_speaks_against_a_yes_before_it_asks_also_for_a_report(tmp_path):
+    secret = "fixture-login-0123456789"
+    old, new = _bank("00112233445566aa", secret), _bank("00112233445566aa", secret)
+    try:
+        env, _, _ = _moved_home(tmp_path, old.url)
+        output, _, code = _converse(_connect_command() + [new.url, "--json"], env, tmp_path / "cwd", [
+            (f"{old.url} still answers too: if {new.url} is only a copy of that bank, say no.".encode(), b""),
+            (b"Use its logins here? [y/N] ", b"n\n"),
+        ])
+        assert code == 2, output
+        assert _sent(new) == set()
+    finally:
+        old.close()
+        new.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX controlling-terminal regression")
+@pytest.mark.parametrize("answer", [b"n\n", b"y\n"])
+def test_connect_asks_again_when_the_named_old_address_had_another_bank(tmp_path, answer):
+    secret = "fixture-login-0123456789"
+    old, new = _bank("00112233445566aa", secret), _bank("ffeeddccbbaa9988", secret)
+    try:
+        env, registration, _ = _moved_home(tmp_path, old.url)
+        before = registration.read_bytes()
+        output, _, code = _converse(
+            _connect_command() + [new.url, "--leaving", old.url], env, tmp_path / "cwd", [
+                (f"Use the logins from {old.url} there anyway? [y/N] ".encode(), answer),
+            ])
+        assert output.count(b"[y/N]") == 1, output
+        assert f"{new.url} shows another bank than {old.url}".encode() in output, output
+        if answer == b"y\n":
+            assert code == 0, output
+            assert _sent(new) == {f"Bearer {secret}"}
+        else:
+            assert code == 2, output
+            assert registration.read_bytes() == before
+            assert _sent(new) == set()
+    finally:
+        old.close()
+        new.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX controlling-terminal regression")
+def test_connect_back_to_a_known_bank_asks_nothing_about_the_login(tmp_path):
+    secret = "fixture-login-0123456789"
+    old, new = _bank("00112233445566aa", secret), _bank("ffeeddccbbaa9988", "another-login-0123456789")
+    try:
+        env, registration, _ = _moved_home(tmp_path, old.url)
+        # The containers of the host that runs this test are not asked.
+        env["PSEUDOLIFE_DOCKER"] = str(tmp_path / "no-docker")
+        settled = subprocess.run([_candidate(), "installer", "app-logins"], env=env,
+                                 cwd=tmp_path / "cwd", capture_output=True, check=False)
+        assert settled.returncode == 0, settled
+        other = tmp_path / "other.token"
+        from . import credential_files
+        credential_files.write_token_file(other, "another-login-0123456789")
+        there = subprocess.run(
+            _connect_command() + [new.url, "--token-file", str(other), "--yes"], env=env,
+            cwd=tmp_path / "cwd", stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        assert there.returncode == 0, there
+        output, _, code = _converse(_connect_command() + [old.url], env, tmp_path / "cwd", [
+            (b"Apply these changes? [y/N] ", b"y\n"),
+        ])
+        assert code == 0, output
+        assert output.count(b"[y/N]") == 1, output
+        assert b"with the login stored for it" in output, output
+        assert _sent(new) == {"Bearer another-login-0123456789"}
+        assert json.loads(registration.read_text(encoding="utf-8"))["mcpServers"][
+            "pseudolife-memory"]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == old.url
+    finally:
+        old.close()
+        new.close()

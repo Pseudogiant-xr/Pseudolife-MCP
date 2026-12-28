@@ -820,8 +820,7 @@ Choose `--client claude`, `--client gemini`, or a comma-separated list as
 needed: every app in the list uses this one token file. On another computer,
 use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
 each with its own pairing code or private token file. To repoint clients that are
-already registered (connect does not create missing registrations, and does not
-change Google Antigravity's entry):
+already registered (connect does not create missing registrations):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \
@@ -1017,7 +1016,8 @@ moved the bank between machines, a full copy of it in
 elsewhere hold it too: the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and
 any other folder that you gave a backup or a restore as an option.
 **What holds a login:** `ops/.env` in the checkout, and every `*.token`
-file under `~/.pseudolife-mcp` and `~/.codex/pseudolife`.
+file under `~/.pseudolife-mcp` (also in its `banks` folder) and
+`~/.codex/pseudolife`.
 **What opens the bank again:** `ops/.env` is the only place that holds the
 bank's password, so keep it for as long as you keep the volumes (step 8).
 Everything else is disk space or a setting.

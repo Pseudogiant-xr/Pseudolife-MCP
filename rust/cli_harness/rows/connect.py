@@ -5,7 +5,7 @@ client-only connect block, ``docs/guide/remote-bank.md``, ``move_cli``):
 ``connect <url> [--token-file P] [--read-token] [--client NAMES] [--dry-run]
 [--yes] [--json]``, the URL first, each option at most once with its value
 as the next argument. Pairing (``--code`` / ``--read-code``), a Codex
-``config.toml``, a Windows User-scope daemon URL, the unattended-update
+``config.toml``, the Windows variables, the unattended-update
 schedules and the terminal prompts are native, covered by the Rust tests
 (``rust/shim/tests/cli_connect_contract.rs``, ``cli_connect_pairing.rs``,
 ``src/cli/connect/native_tests.rs``, ``src/cli/update/unattended/reschedule.rs``)
@@ -67,7 +67,7 @@ from pathlib import Path
 import psutil  # attributes each request to connect or to its handshake child
 
 from .. import credential_files, normalize
-from ..core import WINDOWS, Case
+from ..core import WINDOWS, Case, _inside
 from . import _handshake_cache  # noqa: F401 (registers shim-handshake-cache-name)
 
 # Fixture credentials, generated per harness process so that neither the
@@ -84,6 +84,10 @@ FILE_KEY = "PSEUDOLIFE_MCP_TOKEN_FILE"
 TOKEN_KEY = "PSEUDOLIFE_MCP_TOKEN"
 NO_SPAWN = "PSEUDOLIFE_MCP_NO_SPAWN"
 OLD_URL = "http://100.64.0.1:8765"
+# The person's word that the bank of OLD_URL is at the new address now.
+MOVED = ["--leaving", OLD_URL]
+# An old address that connect may ask: nothing listens there.
+GONE_URL = "http://127.0.0.1:9"
 SEP = os.sep
 
 TOOLS = [
@@ -179,9 +183,9 @@ class Daemon:
                     if daemon.health_after_board is not None and daemon.board_seen:
                         health = daemon.health_after_board
                     self._json(daemon.health_status, health)
-                elif self.path.startswith("/api/episodes"):
+                elif self.path.startswith(("/api/episodes", "/api/facts")):
                     if self._allowed():
-                        self._json(200, {"episodes": []})
+                        self._json(200, {"episodes": [], "entries": []})
                     else:
                         self._json(401, {"error": "unauthorized"})
                 elif self.path.startswith("/api/hook/coordination-start"):
@@ -505,6 +509,83 @@ def backup_stamp(obs: dict) -> None:
             record.update(renamed)
 
 
+def _rename_files(obs: dict, swap) -> None:
+    """Every file name of an observation, and the records keyed by them,
+    through ``swap``; two names that become alike stay distinct."""
+    names: dict[str, str] = {}
+    files = {}
+    for rel, value in obs["files"].items():
+        new_rel = swap(rel)
+        while new_rel in files:
+            new_rel += " <normalized-collision>"
+        names[rel] = new_rel
+        files[new_rel] = value
+    obs["files"] = files
+    for record in (obs.get("modes"), (obs.get("db") or {}).get("windows_acl")):
+        if isinstance(record, dict):
+            renamed = {names.get(rel, rel): value for rel, value in record.items()}
+            record.clear()
+            record.update(renamed)
+
+
+_KEPT = re.compile(r"\.client-native-backup-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+_KEPT_RECORD = re.compile(_KEPT.pattern + r"/complete\.json$")
+
+
+@normalize.rule("connect-kept-file")
+def kept_file(obs: dict) -> None:
+    """The folder beside a client's file that keeps the earlier one,
+    ``.client-native-backup-<uuid>``: only where this arm's snapshot holds that
+    very folder, so a reported backup must exist. Its record names the time
+    and the checksum of a file that holds this arm's paths; ``_check_kept``
+    has compared both with the file before they are masked here."""
+    on_disk = {match.group(1) for rel in obs["files"] for match in _KEPT.finditer(rel)}
+
+    def swap(text: str) -> str:
+        return _KEPT.sub(lambda match: ".client-native-backup-<uuid>"
+                         if match.group(1) in on_disk else match.group(0), text)
+
+    for field in ("stdout", "stderr"):
+        raw = normalize._get(obs, field).decode("utf-8", "surrogateescape")
+        normalize._put(obs, field, swap(raw).encode("utf-8", "surrogateescape"))
+    for rel in list(obs["files"]):
+        record = normalize._file(obs, rel) if _KEPT_RECORD.search(rel) else None
+        if record is not None:
+            record = re.sub(rb'("backup_sha256":")[0-9a-f]{64}"', rb'\1<sha256>"', record)
+            record = re.sub(rb'("completed_at":")[0-9T:.-]+Z"', rb'\1<time>"', record)
+            normalize._set_file(obs, rel, record)
+    _rename_files(obs, swap)
+
+
+def _canonical(url: str) -> str:
+    """The one spelling of the fixture's address that a bank's folder is named
+    after (``rust/shim/src/bank_address.rs``)."""
+    return url.replace("//127.1:", "//127.0.0.1:")
+
+
+@normalize.rule("connect-bank-folder")
+def bank_folder(obs: dict) -> None:
+    """The folder with the logins for the fixture's own address, named after
+    the port the harness picked, as ``<bank>``, and the address its name file
+    holds as ``{DAEMON}``. A folder for any other address keeps its name."""
+    url = obs.get("fixture_url")
+    if not url:
+        return
+    canonical = _canonical(url)
+    key = hashlib.sha256(canonical.encode()).hexdigest()[:20]
+
+    def swap(raw: bytes) -> bytes:
+        raw = raw.replace(key.encode(), b"<bank>")
+        return raw.replace(canonical.encode(), b"{DAEMON}") if canonical != url else raw
+
+    for field in ("stdout", "stderr"):
+        normalize._put(obs, field, swap(normalize._get(obs, field)))
+    _rename_files(obs, lambda rel: rel.replace(key, "<bank>"))
+    for rel, value in list(obs["files"].items()):
+        if value.startswith("file:"):
+            normalize._set_file(obs, rel, swap(base64.b64decode(value[5:])))
+
+
 @normalize.rule("connect-target-url")
 def target_url(obs: dict) -> None:
     """The case's own target URL (``fixture_url``, a loopback port the
@@ -761,7 +842,9 @@ def _check_real_configuration(arm, url: str) -> None:
 
 
 def _check_reported_paths(arm, obs: dict) -> None:
-    home = str(arm.home)
+    """Every file and backup the run names is under the arm's home, compared
+    as folders and not as text: hosted Windows gives TEMP in its short form
+    (``RUNNER~1``), and a reported backup carries the long one."""
     reported = []
     stdout = base64.b64decode(obs["stdout"]).decode("utf-8", "replace")
     reported += re.findall(r"backup: (.+?)\r?$", stdout, re.M)
@@ -775,7 +858,7 @@ def _check_reported_paths(arm, obs: dict) -> None:
         for item in report.get("rollback") or []:
             reported += [item.get("file"), item.get("backup")]
     for path in filter(None, reported):
-        if not path.startswith(home):
+        if not _inside(path, arm.home):
             raise AssertionError(f"connect row: {arm.name} reported a path outside its home: {path}")
 
 
@@ -794,6 +877,21 @@ def _windows_acl(home: Path) -> dict:
     return found
 
 
+def _check_kept(arm, obs) -> None:
+    """The record beside each kept file names that very file and a time inside
+    this run; ``connect-kept-file`` masks both."""
+    started, ended = obs["window"]
+    for record in arm.home.rglob("complete.json"):
+        if not _KEPT_RECORD.search(record.as_posix()):
+            continue
+        told = json.loads(record.read_bytes())
+        kept = record.with_name(told["backup"]).read_bytes()
+        at = datetime.datetime.fromisoformat(told["completed_at"][:26] + "+00:00").timestamp()
+        if (told["backup_sha256"] != hashlib.sha256(kept).hexdigest()
+                or not started - 1 <= at <= ended + 1):
+            obs["vacuous"] = f"{record.parent.name}: its record does not describe the kept file"
+
+
 def _after(url: str, extra=None):
     def after(arm, obs):
         try:
@@ -804,6 +902,7 @@ def _after(url: str, extra=None):
             if WINDOWS:
                 obs["db"] = {"windows_acl": _windows_acl(arm.home)}
             _check_reported_paths(arm, obs)
+            _check_kept(arm, obs)
             _check_real_configuration(arm, url)
             redact_credentials(arm, obs)
     return after
@@ -832,8 +931,8 @@ def _env(**extra) -> dict:
     return env
 
 
-RULES = ("connect-backup-stamp", "connect-restart-pid", "shim-handshake-cache-name",
-         "connect-target-url")
+RULES = ("connect-backup-stamp", "connect-kept-file", "connect-bank-folder",
+         "connect-restart-pid", "shim-handshake-cache-name", "connect-target-url")
 
 
 def _arm_pid(arm, proc) -> None:
@@ -976,7 +1075,7 @@ def cases() -> list[Case]:
               "claude-code,claude-desktop,gemini", "--dry-run", "--json"],
              url=url, port=port, setup=installer_home))
     port, url = _target(remote=True)
-    add(case("dry-run-remote", [url, "--dry-run"], url=url, port=port,
+    add(case("dry-run-remote", [url, "--dry-run", *MOVED], url=url, port=port,
              setup=both(claude_registered(settings=lambda home, tf: None),
                         desktop_and_gemini(msix=False, legacy=False, gemini_env={
                             "PSEUDOLIFE_WRITER_ID": "gemini", URL_KEY: OLD_URL,
@@ -993,10 +1092,10 @@ def cases() -> list[Case]:
         write_json(base / ".claude.json", {"mcpServers": {SERVER: entry(
             arm.home / "tools" / "shim.exe", claude_env(arm.home, token=tf))}})
         settings_json(arm.home, {URL_KEY: OLD_URL}, base=base)
-    add(case("dry-run-claude-config-dir", [url, "--client", "claude-code", "--dry-run"], url=url,
+    add(case("dry-run-claude-config-dir", [url, "--client", "claude-code", "--dry-run", *MOVED], url=url,
              port=port, env={"CLAUDE_CONFIG_DIR": f"{{HOME}}{SEP}claude-dir"}, setup=config_dir))
     port, url = _target()
-    add(case("dry-run-notes", [url, "--dry-run", "--client", "claude-code"], url=url, port=port,
+    add(case("dry-run-notes", [url, "--dry-run", *MOVED, "--client", "claude-code"], url=url, port=port,
              setup=claude_registered(token=False, **{TOKEN_KEY: GOOD,
                                                      "PSEUDOLIFE_AGENT_STATE": "x.json",
                                                      NO_SPAWN: 0}),
@@ -1013,7 +1112,7 @@ def cases() -> list[Case]:
     add(case("dry-run-relative-token", [url, "--client", "claude-code", "--dry-run"], url=url,
              port=port, setup=relative_token))
     port, url = _target()
-    add(case("dry-run-settings-literal", [url, "--dry-run", "--client", "claude-code"], url=url,
+    add(case("dry-run-settings-literal", [url, "--dry-run", *MOVED, "--client", "claude-code"], url=url,
              port=port, setup=claude_registered(settings=lambda home, tf: {TOKEN_KEY: GOOD})))
 
     # Nothing to write, or nothing connect can write.
@@ -1048,15 +1147,38 @@ def cases() -> list[Case]:
 
     # Confirmation.
     port, url = _target()
-    add(case("not-interactive", [url], url=url, port=port, setup=claude_registered()))
+    add(case("not-interactive", [url, *MOVED], url=url, port=port, setup=claude_registered()))
     port, url = _target()
     add(case("docs-token-file-not-interactive",
              [url, "--client", "claude-code", "--token-file", "~/.pseudolife-mcp/claude-code.token"],
              url=url, port=port, setup=claude_registered()))
 
+    # A bank that looks like the one the apps use, and nobody to ask.
+    alike = {"status": "ok", "auth": True, "version": "0.0.0-fixture", "bank": "00112233445566aa"}
+
+    def noted(arm, bank="00112233445566aa"):
+        # What the client noted beside the logins for the old address.
+        folder = (arm.home / ".pseudolife-mcp" / "banks"
+                  / hashlib.sha256(GONE_URL.encode()).hexdigest()[:20])
+        token = token_file(arm.home, f"banks/{folder.name}/claude-code.token")
+        for name, text in (("pseudolife-bank-address", GONE_URL), ("pseudolife-bank-id", bank)):
+            credential_files.write_owner_only(folder / name, f"{text}\n".encode())
+        claude_json(arm.home, entry("shim", claude_env(arm.home, url=GONE_URL, token=token)))
+    port, url = _target()
+    add(case("looks-the-same", [url, "--yes"], url=url, port=port, health=alike, setup=noted))
+    port, url = _target()
+    add(case("looks-the-same-dry-run-json", [url, "--dry-run", "--json"], url=url, port=port,
+             health=alike, setup=noted))
+    port, url = _target()
+    add(case("another-bank", [url, "--yes"], url=url, port=port, health=alike,
+             setup=lambda arm: noted(arm, "ffeeddccbbaa9988")))
+    port, url = _target()
+    add(case("another-bank-leaving", [url, "--yes", "--leaving", GONE_URL], url=url, port=port, health=alike,
+             setup=lambda arm: noted(arm, "ffeeddccbbaa9988")))
+
     # Apply.
     port, url = _target()
-    add(case("apply-move-yes", [url, "--yes"], url=url, port=port, setup=claude_registered()))
+    add(case("apply-move-yes", [url, "--yes", *MOVED], url=url, port=port, setup=claude_registered()))
     port, url = _target()
 
     def float_ties(arm):
@@ -1069,19 +1191,19 @@ def cases() -> list[Case]:
         data["costHistory"] = list(FLOAT_TIES)
         write_json(path, data)
 
-    add(case("apply-float-ties", [url, "--yes"], url=url, port=port, setup=float_ties))
+    add(case("apply-float-ties", [url, "--yes", *MOVED], url=url, port=port, setup=float_ties))
     port, url = _target()
-    add(case("apply-move-json", [url, "--yes", "--json"], url=url, port=port,
+    add(case("apply-move-json", [url, "--yes", "--json", *MOVED], url=url, port=port,
              setup=desktop_and_gemini()))
     # A stdout that refuses the report (review of #678 at 6447829f): the
     # oracle's block-buffered prints succeed, every request and write runs,
     # and CPython's shutdown flush then exits 120. Text and JSON apply, beside
     # their healthy controls apply-move-yes and apply-move-json (exit 0).
     port, url = _target()
-    add(case("apply-move-yes-stdout-closed", [url, "--yes"], url=url, port=port,
+    add(case("apply-move-yes-stdout-closed", [url, "--yes", *MOVED], url=url, port=port,
              setup=claude_registered(), stdout_closed=True))
     port, url = _target()
-    add(case("apply-move-json-stdout-closed", [url, "--yes", "--json"], url=url, port=port,
+    add(case("apply-move-json-stdout-closed", [url, "--yes", "--json", *MOVED], url=url, port=port,
              setup=desktop_and_gemini(), stdout_closed=True))
     port, url = _target()
 
@@ -1095,17 +1217,17 @@ def cases() -> list[Case]:
               "claude-code,claude-desktop,gemini", "--yes"], url=url, port=port,
              setup=installer_apply))
     port, url = _target(remote=True)
-    add(case("apply-remote", [url, "--yes"], url=url, port=port,
+    add(case("apply-remote", [url, "--yes", *MOVED], url=url, port=port,
              setup=both(claude_registered(), desktop_and_gemini(msix=False, legacy=False))))
     # A stderr that refuses a warning (review of #678, 2026-10-10): the
     # oracle's line-buffered stderr raises there, before anything is written,
     # and CPython exits 120. The plain-HTTP warning comes before the plan; the
     # board warning after the plan and the verification, before the writes.
     port, url = _target(remote=True)
-    add(case("apply-remote-stderr-closed", [url, "--yes"], url=url, port=port,
+    add(case("apply-remote-stderr-closed", [url, "--yes", *MOVED], url=url, port=port,
              setup=claude_registered(), stderr_closed=True))
     port, url = _target()
-    add(case("apply-board-off-stderr-closed", [url, "--yes", "--client", "claude-code"],
+    add(case("apply-board-off-stderr-closed", [url, "--yes", *MOVED, "--client", "claude-code"],
              url=url, port=port, board="off; reason=principal_not_allowed",
              setup=claude_registered(), stderr_closed=True))
     port, url = _target()
@@ -1119,13 +1241,13 @@ def cases() -> list[Case]:
               "--read-token", "--yes"], url=url, port=port, stdin=b"",
              setup=claude_registered()))
     port, url = _target()
-    add(case("apply-literal-token", [url, "--yes", "--client", "gemini,claude-desktop"], url=url,
+    add(case("apply-literal-token", [url, "--yes", *MOVED, "--client", "gemini,claude-desktop"], url=url,
              port=port, setup=desktop_and_gemini(msix=False, legacy=False)))
     port, url = _target()
     add(case("apply-open-loopback", [url, "--yes", "--client", "claude-code"], url=url, port=port,
              auth=False, setup=claude_registered(token=False)))
     port, url = _target()
-    add(case("apply-board-off", [url, "--yes", "--client", "claude-code"], url=url, port=port,
+    add(case("apply-board-off", [url, "--yes", *MOVED, "--client", "claude-code"], url=url, port=port,
              board="off; reason=principal_not_allowed", setup=claude_registered()))
     port, url = _target()
 
@@ -1158,32 +1280,32 @@ def cases() -> list[Case]:
     # Live-only off Windows: the stand-in process is a copy of the host's `sleep`,
     # retained as the established corpus split. The seeded image is projected
     # only after validation; host OS executable versions are not CLI output.
-    add(case("apply-restart-pids", [url, "--yes", "--client", "claude-code"], url=url, port=port,
+    add(case("apply-restart-pids", [url, "--yes", *MOVED, "--client", "claude-code"], url=url, port=port,
              setup=runtime_process, after=stop_runtime_process, golden=WINDOWS,
              rules=(*RULES, "connect-runtime-image")))
 
     # Verification refusals.
     port, url = _target()
-    add(case("verify-refused", [url, "--yes"], url=url, port=port, accept=(OTHER,),
+    add(case("verify-refused", [url, "--yes", *MOVED], url=url, port=port, accept=(OTHER,),
              setup=claude_registered()))
     port, url = _target()
-    add(case("verify-refused-json", [url, "--yes", "--json"], url=url, port=port,
+    add(case("verify-refused-json", [url, "--yes", "--json", *MOVED], url=url, port=port,
              accept=(OTHER,), setup=claude_registered()))
     port, url = _target()
 
     def missing_token(arm):
         claude_json(arm.home, entry("shim", claude_env(
             arm.home, token=arm.home / ".pseudolife-mcp" / "gone.token")))
-    add(case("verify-missing-token-file", [url, "--yes"], url=url, port=port,
+    add(case("verify-missing-token-file", [url, "--yes", *MOVED], url=url, port=port,
              setup=missing_token))
     port, url = _target()
     add(case("verify-no-credential", [url, "--yes", "--client", "claude-code"], url=url,
              port=port, setup=claude_registered(token=False)))
     port, url = _target()
-    add(case("verify-no-tools", [url, "--yes", "--client", "claude-code"], url=url, port=port,
+    add(case("verify-no-tools", [url, "--yes", *MOVED, "--client", "claude-code"], url=url, port=port,
              tools=[], setup=claude_registered()))
     port, url = _target()
-    add(case("verify-bad-literal", [url, "--yes", "--client", "gemini"], url=url, port=port,
+    add(case("verify-bad-literal", [url, "--yes", *MOVED, "--client", "gemini"], url=url, port=port,
              setup=desktop_and_gemini(msix=False, legacy=False, gemini_env={
                  URL_KEY: OLD_URL, TOKEN_KEY: "two words"})))
     port, url = _target()
@@ -1206,7 +1328,7 @@ def cases() -> list[Case]:
     add(case("bom-token-dry-run", [url, "--client", "claude-code", "--dry-run"], url=url,
              port=port, setup=bom_token))
     port, url = _target()
-    add(case("bom-token-refused", [url, "--client", "claude-code", "--yes"], url=url,
+    add(case("bom-token-refused", [url, "--client", "claude-code", "--yes", *MOVED], url=url,
              port=port, setup=bom_token))
     port, url = _target()
     add(case("health-status-container", [url, "--dry-run"], url=url, port=port,
@@ -1225,10 +1347,10 @@ def cases() -> list[Case]:
     for reason in ("disabled", "authentication_required", "coordination_requires_postgres",
                    "something-new"):
         port, url = _target()
-        add(case(f"board-{reason}", [url, "--client", "claude-code", "--yes"], url=url,
+        add(case(f"board-{reason}", [url, "--client", "claude-code", "--yes", *MOVED], url=url,
                  port=port, board=f"off; reason={reason}", setup=claude_registered()))
     port, url = _target()
-    add(case("board-no-header-empty-body", [url, "--client", "claude-code", "--yes"], url=url,
+    add(case("board-no-header-empty-body", [url, "--client", "claude-code", "--yes", *MOVED], url=url,
              port=port, board=None, board_body=b" \x0b\n", setup=claude_registered()))
     port, url = _target()
 
@@ -1237,13 +1359,13 @@ def cases() -> list[Case]:
             write_json(arm.home / ".gemini" / "settings.json", {"mcpServers": {SERVER: entry(
                 "shim", {URL_KEY: OLD_URL, TOKEN_KEY: token})}})
         return setup
-    add(case("literal-trailing-newline", [url, "--client", "gemini", "--yes"], url=url,
+    add(case("literal-trailing-newline", [url, "--client", "gemini", "--yes", *MOVED], url=url,
              port=port, setup=literal(GOOD + "\n")))
     port, url = _target()
-    add(case("literal-beyond-latin-1", [url, "--client", "gemini", "--yes"], url=url, port=port,
+    add(case("literal-beyond-latin-1", [url, "--client", "gemini", "--yes", *MOVED], url=url, port=port,
              setup=literal(GOOD + "€")))
     port, url = _target()
-    add(case("literal-latin-1", [url, "--client", "gemini", "--yes"], url=url, port=port,
+    add(case("literal-latin-1", [url, "--client", "gemini", "--yes", *MOVED], url=url, port=port,
              setup=literal(GOOD + "é")))
     port, url = _target()
 
@@ -1251,7 +1373,7 @@ def cases() -> list[Case]:
         claude_registered()(arm)
         write_json(arm.home / ".gemini" / "settings.json", {"mcpServers": {SERVER: entry(
             "shim", {URL_KEY: OLD_URL, TOKEN_KEY: OTHER})}})
-    add(case("verify-second-credential-refused", [url, "--yes"], url=url, port=port,
+    add(case("verify-second-credential-refused", [url, "--yes", *MOVED], url=url, port=port,
              setup=second_refused))
     port, url = _target()
 
@@ -1264,7 +1386,7 @@ def cases() -> list[Case]:
                 f'"{URL_KEY}": "{OLD_URL}", "{FILE_KEY}": ' + json.dumps(str(tf)) + "}}},\r\n"
                 '"escaped": "\\u00e9\\ud83d\\ude00\\/\\t"}\r\n')
         (arm.home / ".claude.json").write_bytes(text.encode("utf-8"))
-    add(case("apply-json-respelling", [url, "--client", "claude-code", "--yes"], url=url,
+    add(case("apply-json-respelling", [url, "--client", "claude-code", "--yes", *MOVED], url=url,
              port=port, setup=respelled))
     port, url = _target()
 
@@ -1273,12 +1395,12 @@ def cases() -> list[Case]:
         for package in ("Claude_bbb", "claude_AAA"):
             write_json(desktop_config(arm.home, package), {"mcpServers": {DESKTOP: entry(
                 "shim", {URL_KEY: OLD_URL, FILE_KEY: str(tf)})}})
-    add(case("two-msix-packages", [url, "--client", "claude-desktop", "--yes"], url=url,
+    add(case("two-msix-packages", [url, "--client", "claude-desktop", "--yes", *MOVED], url=url,
              port=port, setup=two_packages, platforms=("windows",)))
 
     # After the writes.
     port, url = _target()
-    add(case("post-apply-health", [url, "--yes", "--client", "claude-code"], url=url, port=port,
+    add(case("post-apply-health", [url, "--yes", *MOVED, "--client", "claude-code"], url=url, port=port,
              health_after_board={"status": "stopping"}, setup=claude_registered()))
     port, url = _target()
 
@@ -1291,10 +1413,10 @@ def cases() -> list[Case]:
         held = arm.state.pop("held", None)
         if held is not None:
             held.close()
-    add(case("rollback-held-file", [url, "--yes"], url=url, port=port, setup=hold_gemini,
+    add(case("held-file", [url, "--yes", *MOVED], url=url, port=port, setup=hold_gemini,
              after=release_gemini, platforms=("windows",)))
     port, url = _target()
-    add(case("rollback-held-file-json", [url, "--yes", "--json"], url=url, port=port,
+    add(case("held-file-json", [url, "--yes", "--json", *MOVED], url=url, port=port,
              setup=hold_gemini, after=release_gemini, platforms=("windows",)))
     port, url = _target()
 
@@ -1305,6 +1427,6 @@ def cases() -> list[Case]:
 
     def writable_gemini(arm, obs):
         os.chmod(arm.home / ".gemini", 0o755)
-    add(case("rollback-read-only-dir", [url, "--yes"], url=url, port=port,
+    add(case("read-only-dir", [url, "--yes", *MOVED], url=url, port=port,
              setup=read_only_gemini, after=writable_gemini, platforms=("linux",)))
     return out

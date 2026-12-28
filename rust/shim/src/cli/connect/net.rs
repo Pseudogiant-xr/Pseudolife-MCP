@@ -71,11 +71,21 @@ fn credential_refused(url: &str, shown: &str) -> String {
     )
 }
 
+/// Why a login was not verified.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unverified {
+    /// The bank does not know it.
+    Refused(String),
+    /// The bank did not say.
+    Unclear(String),
+}
+
 /// The authenticated read uses the installer's startup budget. Preserve
 /// connect's request headers and the one-byte read on a successful response.
-pub(super) async fn verify_credential(pair: &TokenFor, shown: &str) -> Result<(), String> {
+pub(super) async fn verify_credential(pair: &TokenFor, shown: &str) -> Result<(), Unverified> {
     let url = pair.url();
-    let header = bearer(pair.token()).ok_or_else(|| credential_refused(url, shown))?;
+    let header =
+        bearer(pair.token()).ok_or_else(|| Unverified::Refused(credential_refused(url, shown)))?;
     verify_credential_with(url, shown, async |timeout| {
         let reply = hook_http::get_bounded_no_redirect(
             url,
@@ -107,10 +117,12 @@ async fn verify_credential_with(
     url: &str,
     shown: &str,
     probe: impl AsyncFnMut(Duration) -> Result<StatusCode, ProbeFailure>,
-) -> Result<(), String> {
+) -> Result<(), Unverified> {
     let reason = match wait_for_credential(probe).await {
         CredentialCheck::Accepted => return Ok(()),
-        CredentialCheck::Refused => credential_refused(url, shown),
+        CredentialCheck::Refused => {
+            return Err(Unverified::Refused(credential_refused(url, shown)));
+        }
         CredentialCheck::NotReady(failure) => format!(
             "{} Check that the daemon is reachable, then retry",
             CredentialCheck::not_ready_reason(url, failure)
@@ -120,7 +132,7 @@ async fn verify_credential_with(
             status.as_u16()
         ),
     };
-    Err(reason)
+    Err(Unverified::Unclear(reason))
 }
 
 const REASONS: [(&str, &str); 6] = [
@@ -149,6 +161,12 @@ const REASONS: [(&str, &str); 6] = [
         "the daemon cannot check invited machines' tokens right now (its database is not answering); try again shortly",
     ),
 ];
+
+/// Whether a program that needs the board can use this login: only where
+/// [`board_line`] says so.
+pub(super) fn board_lets_in(line: &str) -> bool {
+    line.starts_with("on ")
+}
 
 fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|b| char::from(*b)).collect()
@@ -204,7 +222,8 @@ pub(in crate::cli) async fn board_line(pair: Option<&TokenFor>) -> String {
     let reason = header.split_once("reason=").map_or("", |(_, r)| r);
     let reason = pyjson::py_strip(reason);
     if let Some((_, line)) = REASONS.iter().find(|(name, _)| *name == reason) {
-        return format!("off - {line}");
+        let url = super::argument(pair.url());
+        return format!("off - {}", line.replace("<url>", &url));
     }
     if !reason.is_empty() {
         return "off - the daemon refused the board (unrecognized reason)".to_owned();
@@ -213,6 +232,7 @@ pub(in crate::cli) async fn board_line(pair: Option<&TokenFor>) -> String {
         .to_owned()
 }
 
+#[cfg(not(test))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `connect_cli.subprocess_handshake`: initialize + tools/list through this
@@ -220,6 +240,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// child whose environment names only the target. The child is handed a
 /// credential only with the pair that was made for it, and then connects to
 /// that pair's address.
+#[cfg(not(test))]
 pub(super) async fn handshake(
     url: &str,
     credential: &Cred,
@@ -297,6 +318,22 @@ pub(super) async fn handshake(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Runs once at the handshake, which every bank gets before the writes.
+    pub(super) static AT_HANDSHAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A unit test's own program is no shim, so there is none to start.
+#[cfg(test)]
+pub(super) async fn handshake(_: &str, _: &Cred, _: Option<&TokenFor>) -> Result<usize, String> {
+    if let Some(run) = AT_HANDSHAKE.take() {
+        run();
+    }
+    Ok(1)
+}
+
+#[cfg(test)]
 mod credential_tests {
     use super::*;
     use tokio::time::Instant;
@@ -314,7 +351,7 @@ mod credential_tests {
         assert_eq!(started.elapsed(), Duration::from_secs(180));
         assert_eq!(
             error,
-            "The authenticated check at https://daemon.example.com did not succeed within 180 seconds. The last attempt returned HTTP 503. Check that the daemon is reachable, then retry"
+            Unverified::Unclear("The authenticated check at https://daemon.example.com did not succeed within 180 seconds. The last attempt returned HTTP 503. Check that the daemon is reachable, then retry".into())
         );
     }
 
@@ -329,6 +366,9 @@ mod credential_tests {
             })
             .await
             .unwrap_err();
+            let Unverified::Unclear(error) = error else {
+                panic!("{error:?}");
+            };
             assert_eq!(attempts, 1);
             assert_eq!(started.elapsed(), Duration::ZERO);
             assert!(error.contains(&format!("returned HTTP {}", status.as_u16())));
@@ -363,6 +403,9 @@ mod credential_tests {
             })
             .await
             .unwrap_err();
+            let Unverified::Unclear(error) = error else {
+                panic!("{error:?}");
+            };
             assert!(error.contains(message), "{error}");
             assert!(!error.contains("could not establish a connection"));
         }

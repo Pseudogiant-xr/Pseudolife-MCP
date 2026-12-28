@@ -232,7 +232,8 @@ private_regular() {
 # Prints the token in the file "$1" when it may go to the daemon address "$2",
 # and fails otherwise. A token file that Pseudolife stores for a bank lies
 # beside `pseudolife-bank-address`, which holds that bank's address in one
-# line. Without that file the token is printed as it is. This says yes alone
+# line. Without that file the token is printed as it is, except in a folder
+# `banks/<20 hexadecimal digits>`, where it has to be. This says yes alone
 # only when every byte of that file is the address in use, in the spelling
 # Pseudolife stores, and one line end. Everything else (another address or
 # spelling, a damaged file) the native client answers
@@ -242,24 +243,32 @@ private_regular() {
 # there, it is compared whole, in one reading, and the token is printed from
 # the file that was open before, so the two are one folder's.
 token_for_address() (
-    file=$1 url=$2 inside=$1 beside=pseudolife-bank-address
+    file=$1 url=$2 beside=pseudolife-bank-address
     launcher="" answer=""
     case "$OSTYPE" in
         msys*|mingw*|cygwin*) name=${file##*[/\\]} ;;
         *) name=${file##*/} ;;
     esac
     folder=${file%"$name"}
-    if [ -n "$folder" ]; then
-        # -P: a `..` after a link means here what it means to cat.
-        CDPATH='' cd -P -- "$folder" >/dev/null 2>&1 || exit 1
-        inside=./$name
-    fi
+    # -P: a `..` after a link means here what it means to cat.
+    CDPATH='' cd -P -- "${folder:-.}" >/dev/null 2>&1 || exit 1
+    inside=./$name
     # On Windows a shell stands in a folder's name, not in the folder; the open
     # file keeps Windows from renaming it.
     exec 3<&-
-    [ ! -f "$inside" ] || { exec 3< "$inside"; } 2>/dev/null
+    plain=""
+    [ ! -f "$inside" ] || { plain=1; exec 3< "$inside"; } 2>/dev/null
     if [ ! -e "$beside" ] && [ ! -L "$beside" ]; then
-        cat "$inside"
+        # In a folder that Pseudolife made for a bank, that file was lost. The
+        # path keeps the capitals it was given in, which some systems ignore.
+        hex='[0123456789abcdefABCDEF]' hex=$hex$hex$hex$hex$hex
+        case "$PWD" in
+            */[Bb][Aa][Nn][Kk][Ss]/$hex$hex$hex$hex)
+                printf '%s\n' "pseudolife-mcp: not sending the token in $file: $beside beside it, which names the address it is for, is missing; fix: on the bank's computer run \`pseudolife-mcp invite <name>\`, then here \`pseudolife-mcp connect <address> --read-code\`." >&2
+                exit 1 ;;
+        esac
+        # The file that was open during the look, not one by its name now.
+        if [ -n "$plain" ]; then { cat <&3; } 2>/dev/null; else cat "$inside"; fi
         exit
     fi
     # The stored spelling of the address in use, or nothing where that takes
@@ -310,6 +319,8 @@ token_for_address() (
                 exit 1 ;;
         esac
     fi
+    # Only an address is shown: anything more could hold a password.
+    case "${url#*://}" in *[@/?#]*) url="the address in use" ;; esac
     printf '%s\n' "pseudolife-mcp: not sending the token in $file to $url: $beside beside it does not hold that address, and no native client answered whether it means the same one; fix: update the native client (rerun the installer)." >&2
     exit 1
 )

@@ -352,6 +352,73 @@ fn credentials_compare_the_address_beside_the_piped_tokens_file() {
     }
 }
 
+/// The installer brings this computer's own token. A login that Codex has in
+/// the bank's folder is kept while the bank accepts it. A token file that the
+/// user named for this run takes its place.
+#[test]
+fn credentials_keep_a_login_that_works() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let accepted = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .any(|line| line.ends_with("fixture-own") || line.ends_with("fixture-laptop"));
+            let status = if accepted {
+                "200 OK"
+            } else {
+                "401 Unauthorized"
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: 14\r\nconnection: close\r\n\r\n{{\"entries\":[]}}"
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    let protected = |file: &std::path::Path, token: &str| {
+        fs::write(file, token).unwrap();
+        auth_fixture::protect(file).unwrap();
+    };
+    for (present, named, then) in [
+        ("fixture-laptop", false, "fixture-laptop"),
+        ("fixture-former", false, "fixture-own"),
+        ("fixture-laptop", true, "fixture-own"),
+    ] {
+        let home = Home::new();
+        home.seed(json!({}));
+        let given = home.0.join("given.token");
+        protected(&given, "fixture-own");
+        let mut args = vec![
+            "codex-credentials",
+            "--installer-token-stdin",
+            "--installer-daemon-url",
+            &url,
+        ];
+        if named {
+            args.extend(["--installer-token-from", given.to_str().unwrap()]);
+        }
+        // The first run makes the bank's folder.
+        let body = report(&home.run(&args, Some(b"fixture-own\n")));
+        let file = PathBuf::from(body["credential_file_path"].as_str().unwrap());
+        protected(&file, present);
+        // Codex names no token any more, as after `codex mcp remove`.
+        home.seed(json!({}));
+        let output = home.run(&args, Some(b"fixture-own\n"));
+        let body = report(&output);
+        assert_eq!(output.status.code(), Some(0), "{body}");
+        assert_eq!(body["credential_file_path"], json!(file), "{body}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            then,
+            "{present} {named}"
+        );
+    }
+}
+
 /// Seed the fake with a registration whose literal token setup moves into a
 /// private file below `codex`, a Codex home that does not exist yet.
 fn seed_uncreated(home: &Home, codex: &std::path::Path) {
