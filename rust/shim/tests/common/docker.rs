@@ -45,14 +45,14 @@ pub fn stand_in(home: &Path, port: u16, bank: Option<&str>) {
     #[cfg(windows)]
     fs::write(
         &script,
-        "@echo off\r\nset WHAT=%~1\r\nset NEXT=%~2\r\nif \"%WHAT%\"==\"--host\" set NEXT=%~4\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif exist \"%FAKE_DOCKER%\\%WHAT%.reason\" goto reason\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n:reason\r\nif \"%NEXT%\"==\"-f\" (echo.) else (echo [])\r\ntype \"%FAKE_DOCKER%\\%WHAT%.reason\" 1>&2\r\nexit /b 1\r\n",
+        "@echo off\r\nset WHAT=%~1\r\nset NEXT=%~2\r\nif \"%WHAT%\"==\"--host\" set NEXT=%~4\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif \"%~3\"==\"{{json .Config.Labels}}\" set WHAT=labels\r\nif \"%~3\"==\"{{json .Config.Env}}\" set WHAT=env\r\nif exist \"%FAKE_DOCKER%\\%WHAT%.reason\" goto reason\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n:reason\r\nif \"%NEXT%\"==\"-f\" (echo.) else (echo [])\r\ntype \"%FAKE_DOCKER%\\%WHAT%.reason\" 1>&2\r\nexit /b 1\r\n",
     )
     .unwrap();
     // A shell writes it, so no descriptor of this process names the file
     // when it runs (ETXTBSY).
     #[cfg(unix)]
     {
-        let text = "#!/bin/sh\n[ \"$1\" != --host ] || shift 2\nwhat=$1\nif [ -f \"$FAKE_DOCKER/$what.reason\" ]; then\n    if [ \"$2\" = -f ]; then echo; else echo '[]'; fi\n    IFS= read -r line < \"$FAKE_DOCKER/$what.reason\"\n    printf '%s\\n' \"$line\" >&2\n    exit 1\nfi\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
+        let text = "#!/bin/sh\n[ \"$1\" != --host ] || shift 2\nwhat=$1\ncase \"$3\" in *.Labels*) what=labels ;; *Config.Env*) what=env ;; esac\nif [ -f \"$FAKE_DOCKER/$what.reason\" ]; then\n    if [ \"$2\" = -f ]; then echo; else echo '[]'; fi\n    IFS= read -r line < \"$FAKE_DOCKER/$what.reason\"\n    printf '%s\\n' \"$line\" >&2\n    exit 1\nfi\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
         assert!(
             std::process::Command::new("/bin/sh")
                 .args([

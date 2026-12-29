@@ -351,6 +351,43 @@ def test_the_install_accepts_rust_and_records_no_python_choice(tmp_path, script,
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
+@pytest.mark.parametrize("published,origin", [
+    ("http://127.0.0.1:8766", "http://127.0.0.1:8766"),
+    ("http://[::1]:8765", "http://[::1]:8765"),
+    # Docker does not say, or the client has no such step.
+    ("", "http://127.0.0.1:8765"),
+])
+def test_the_install_waits_where_docker_publishes_the_daemon(tmp_path, script, published, origin):
+    # An override file can publish the daemon on another port. The wait asked
+    # 127.0.0.1:8765 all the same and ended with exit 1 on a healthy daemon.
+    end = "    # >>> engine record >>>"
+    stage = _stage(script, "# A client-only install checked the remote daemon", end)
+    said = f"Healthy: {origin}/health (Console: {origin}/ui/)"
+    if script.endswith(".ps1"):
+        proc = _PowerShell(tmp_path).run(
+            "function Invoke-NativeHelper {\n"
+            f"    if (\"$args\" -ne 'published-address') {{ throw 'step' }}\n    $global:LASTEXITCODE = {0 if published else 2}\n"
+            f"    '{published}'\n}}\n"
+            f"function Invoke-RestMethod($Uri, $TimeoutSec) {{ if ($Uri -ne '{origin}/health') {{ throw 'nothing answers' }}\n"
+            "    [pscustomobject]@{ status = 'ok'; ready = $true }\n}\n"
+            "function Start-Sleep { if (++$script:tries -gt 4) { exit 3 } }\n"
+            "$tries = 0\n$ClientOnly = $false\n$composePlan = ''\n$composeEngine = 'rust'\n" + stage + "}\n")
+        assert proc.returncode == 0, _output(proc)
+        assert said in _output(proc)
+        return
+    variants = _bash_variants()
+    if not variants:
+        pytest.skip("Bash unavailable")
+    proc = _Shell(variants[0], tmp_path).run(
+        f"native_helper() {{ [ \"$*\" = published-address ] || return 9; echo '{published}'; return {0 if published else 2}; }}\n"
+        f"curl() {{ case \"$*\" in *' {origin}/health') echo '{{\"status\": \"ok\", \"ready\": true}}' ;; *) return 7 ;; esac; }}\n"
+        "tries=0\nsleep() { tries=$((tries + 1)); [ $tries -lt 5 ] || exit 3; }\n"
+        "CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\n" + stage + "fi\n", strict="set -euo pipefail")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert said in proc.stdout
+
+
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 def test_a_refused_engine_record_stops_the_install(tmp_path, script):
     proc, calls, output = _record_stage(tmp_path, script, "", "rust", helper_exit=1)
     assert proc.returncode == 1, output

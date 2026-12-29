@@ -190,6 +190,11 @@ pub(in crate::cli) fn leads(
     Ok(())
 }
 
+/// Where this computer's Docker publishes the container.
+pub(in crate::cli) fn published(docker: &impl Docker, name: &str) -> Option<String> {
+    Container::inspect(docker, name).ok()?.own.address()
+}
+
 /// The addresses that `url` means, and its port. A name other than
 /// `localhost` can mean another computer tomorrow, and the container speaks
 /// plain HTTP: `None` for both.

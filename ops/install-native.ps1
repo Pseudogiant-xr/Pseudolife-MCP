@@ -4335,17 +4335,6 @@ if ($shimAutostartFamily) {
     }
 }
 # <<< shim autostart <<<
-# >>> published address >>>
-# Where Docker publishes the daemon on this computer: an address that reaches
-# 127.0.0.1 first, then any other one. Nothing from Docker means the default.
-function Get-DaemonOrigin {
-    $published = @()
-    try { $published = @(docker port pseudolife-mcp-daemon 8765/tcp 2>$null | ForEach-Object { "$_".Trim() }) } catch { }
-    $published = @($published -match ':\d+$' -replace '^0\.0\.0\.0:', '127.0.0.1:' -replace '^\[::\]:', '[::1]:')
-    $own = @($published -match '^127\.0\.0\.1:') + $published + '127.0.0.1:8765'
-    return "http://$($own[0])"
-}
-# <<< published address <<<
 # A client-only install checked the remote daemon at preflight, and nothing
 # starts locally, so there is nothing to wait for.
 if (-not $ClientOnly) {
@@ -4353,8 +4342,10 @@ if (-not $ClientOnly) {
     $h = $null
     # Rust verifies its provisioned models before it serves: allow it longer.
     $healthTries = if ($composeEngine -and $composeEngine -ne 'python') { 120 } else { 40 }
+    # Where Docker publishes it. A client without this step looks at the default.
+    $healthAt = "$(Invoke-NativeHelper published-address 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
     for ($i = 0; $i -lt $healthTries; $i++) {
-        $healthAt = Get-DaemonOrigin
         try {
             $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
             # Rust answers "ok" while it still initializes: wait for ready.

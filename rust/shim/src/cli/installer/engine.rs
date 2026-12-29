@@ -800,7 +800,7 @@ fn shown(value: &Value) -> String {
     }
 }
 
-fn accept(url: &str) -> Result<&'static str> {
+fn accept() -> Result<&'static str> {
     let found = labels()?.unwrap_or_default();
     if !overlay_path().is_file()
         || *label(&found, ENGINE_LABEL) != "rust"
@@ -818,6 +818,9 @@ fn accept(url: &str) -> Result<&'static str> {
         ));
     }
     let unrecorded = " The Rust selection was not recorded.";
+    // The daemon that this install started, on whatever port it is.
+    let url = crate::cli::update::published_address();
+    let url = url.as_deref().unwrap_or(DEFAULT_DAEMON_URL);
     let state = crate::cli::update::seams::fetch_health_json(
         &format!("{}/health", url.trim_end_matches('/')),
         3,
@@ -959,7 +962,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
                 "unrecorded".to_owned()
             }
         }]),
-        _ => accept(DEFAULT_DAEMON_URL).map(|state| vec![state.to_owned()]),
+        _ => accept().map(|state| vec![state.to_owned()]),
     };
     match result {
         Ok(lines) => answer(&lines),

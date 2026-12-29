@@ -86,7 +86,8 @@ fn bank(tokens: &'static [(&'static str, &'static str)]) -> Bank {
             let (status, body) = match (path.as_str(), name) {
                 ("/health", _) => (
                     200,
-                    json!({"status": "ok", "auth": true, "bank": PRINT, "ready": true, "pending": []}),
+                    json!({"status": "ok", "auth": true, "bank": PRINT, "ready": true, "pending": [],
+                           "version": "1.0.0", "schema": 57}),
                 ),
                 // As the bank does it: a name has one token, the last one.
                 ("/api/pair", _) => {
@@ -831,6 +832,48 @@ fn an_installer_does_not_share_a_login_between_apps() {
         assert_eq!(first == second, held == then);
         assert_eq!(step("l-all"), second, "a third run changes nothing");
     }
+}
+
+/// The installer's last look at the daemon it started goes to the port that
+/// the container publishes, and so does the token of its authenticated read.
+#[test]
+fn an_installed_daemon_is_accepted_at_the_port_docker_publishes() {
+    let own = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    home.docker(own.port);
+    let labels = json!({"org.pseudolife.engine": "rust", "org.pseudolife.activation": "a1",
+                        "org.pseudolife.release": "1.0.0"});
+    for (call, answer) in [
+        ("labels", labels.to_string()),
+        ("env", json!(["PSEUDOLIFE_MCP_TOKEN=l-all"]).to_string()),
+        ("run", "57".into()),
+    ] {
+        fs::write(home.at("docker").join(call), format!("{answer}\n")).unwrap();
+    }
+    let selection = home.at(".pseudolife-mcp/update-engine");
+    fs::create_dir_all(&selection).unwrap();
+    let mut overlay =
+        String::from("services:\n  pseudolife-mcp:\n    image: \"i:1\"\n    labels:\n");
+    for (key, value) in labels.as_object().unwrap() {
+        overlay += &format!("      \"{key}\": {value}\n");
+    }
+    fs::write(
+        selection.join("docker-compose.engine-installer.yml"),
+        overlay,
+    )
+    .unwrap();
+    // The installers wait for its health there first.
+    let output = home.client(&["installer", "published-address"], "");
+    assert_eq!(output.stdout, format!("{}\n", own.url).as_bytes());
+    let output = home.client(&["installer", "engine", "accept"], "");
+    assert_eq!(output.stdout, b"accepted\n", "{output:?}");
+    assert_eq!(own.saw(), BTreeSet::from(["l-all".to_owned()]));
+    home.docker_without_answer("Cannot connect to the Docker daemon");
+    let output = home.client(&["installer", "published-address"], "");
+    assert_eq!(
+        (output.status.code(), &output.stdout[..]),
+        (Some(1), &b""[..])
+    );
 }
 
 /// Another bank on this computer shows the same fingerprint, as a restored

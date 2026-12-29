@@ -159,6 +159,12 @@ pub(in crate::cli) fn own_address(url: &str) -> Result<(), String> {
         .map_err(|why| refusal(url, &why))
 }
 
+/// The address of this computer's own daemon as Docker publishes it, if it is
+/// this computer's Docker and says one.
+pub(in crate::cli) fn published_address() -> Option<String> {
+    own_bank::published(&docker(), DAEMON_CONTAINER)
+}
+
 /// This computer's network.
 struct Here(tokio::runtime::Runtime);
 
@@ -188,15 +194,10 @@ impl Network for Here {
 
 fn refusal(url: &str, why: &Why) -> String {
     // The script goes with its options: Windows has both, one for each shell.
-    let (address, client, code) = if cfg!(windows) {
-        (
-            r"ops\install.ps1 -DaemonUrl",
-            r"ops\install.ps1 -ClientOnly -DaemonUrl",
-            "-PairingCode",
-        )
+    let (client, code) = if cfg!(windows) {
+        (r"ops\install.ps1 -ClientOnly -DaemonUrl", "-PairingCode")
     } else {
         (
-            "ops/install.sh --daemon-url",
             "ops/install.sh --client-only --daemon-url",
             "--pairing-code",
         )
@@ -204,16 +205,14 @@ fn refusal(url: &str, why: &Why) -> String {
     let rerun = "then run the installer again";
     // A login of the app's own, which works wherever the bank is.
     let from = "Its code comes from pseudolife-mcp invite <name>, run on that bank's computer";
-    let pair = format!("run {client} {url} {code} <code>. {from}");
+    let pair = format!("run {client} {url} {code} <code> in the checkout's folder. {from}");
+    // Not --daemon-url: with it the installer leaves its recorded choices aside.
+    // The variable of the shell, which our own setup gives to Claude Code's
+    // sessions, comes before the file.
     let named = |own: &str| {
-        // The option with an address that is not loopback asks for a client
-        // without a bank of its own.
-        let option = if crate::daemon_url::is_loopback(own) {
-            format!("{address}, or ")
-        } else {
-            String::new()
-        };
-        format!("name {own} ({option}PSEUDOLIFE_MCP_DAEMON_URL in ops/.env)")
+        format!(
+            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address"
+        )
     };
     let (why, way) = match why {
         Why::NoDocker => (
@@ -228,7 +227,7 @@ fn refusal(url: &str, why: &Why) -> String {
             "Docker works on another computer here".into(),
             // `url` can be this computer's own, where that bank is not.
             format!(
-                "To use the bank there, run {client} <address> {code} <code>, with the address at which this computer reaches that bank. {from}"
+                "To use the bank there, run {client} <address> {code} <code> in the checkout's folder, with the address at which this computer reaches that bank. {from}"
             ),
         ),
         Why::Unplaced => (
@@ -249,14 +248,11 @@ fn refusal(url: &str, why: &Why) -> String {
         ),
         Why::At(own) => (
             format!("this computer's bank is at {own}"),
-            format!(
-                "To use this computer's bank, {}. To use the bank at {url}, {pair}",
-                named(own)
-            ),
+            format!("{}. To use the bank at {url}, {pair}", named(own)),
         ),
         Why::Shared(other, own) => (
             format!("localhost also means {other}, where something else answers"),
-            format!("To use this computer's bank, {}", named(own)),
+            named(own),
         ),
         Why::AnotherBank => (
             "another bank answers there".into(),
@@ -356,31 +352,24 @@ mod tests {
     /// loopback for a client without a bank of its own.
     #[test]
     fn a_refusal_names_the_setting_that_leads_to_the_own_bank() {
-        let said = |own: &str| refusal("http://127.0.0.1:9000", &Why::At(own.into()));
-        let setting = "PSEUDOLIFE_MCP_DAEMON_URL in ops/.env). To use the bank at";
-        let option = if cfg!(windows) {
-            r"ops\install.ps1 -DaemonUrl"
-        } else {
-            "ops/install.sh --daemon-url"
+        let set = |own: &str| {
+            format!("To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env")
         };
-        let near = format!("name http://127.0.0.1:8766 ({option}, or {setting}");
-        assert!(said("http://127.0.0.1:8766").contains(&near));
-        let far = format!("name http://10.0.0.5:8765 ({setting}");
-        assert!(said("http://10.0.0.5:8765").contains(&far));
+        for own in ["http://127.0.0.1:8766", "http://10.0.0.5:8765"] {
+            let said = refusal("http://127.0.0.1:9000", &Why::At(own.into()));
+            assert!(said.contains(&set(own)), "{said}");
+        }
         // Only the address that leads there, not the one just refused.
-        let ip = Ipv6Addr::LOCALHOST.into();
-        let shared = refusal(
-            "http://localhost:8765",
-            &Why::Shared(ip, "http://127.0.0.1:8765".into()),
-        );
-        let one = "To use this computer's bank, name http://127.0.0.1:8765 (";
+        let own = "http://127.0.0.1:8766";
+        let shared = Why::Shared(Ipv6Addr::LOCALHOST.into(), own.into());
+        let said = refusal("http://localhost:8766", &shared);
         assert!(
-            shared.contains(one) && !shared.contains("[::1]"),
-            "{shared}"
+            said.contains(&set(own)) && !said.contains("[::1]"),
+            "{said}"
         );
         // Docker's computer is another one, so this address is not its bank's.
-        let there = refusal("http://127.0.0.1:8765", &Why::Elsewhere);
-        let way = there.split_once("another computer here. ").unwrap().1;
+        let said = refusal("http://127.0.0.1:8765", &Why::Elsewhere);
+        let way = said.split_once("another computer here. ").unwrap().1;
         assert!(way.contains(" <address> "), "{way}");
         assert!(!way.contains("127.0.0.1"), "{way}");
     }
