@@ -876,10 +876,9 @@ fn an_installed_daemon_is_accepted_at_the_port_docker_publishes() {
     );
 }
 
-/// Another bank on this computer shows the same fingerprint, as a restored
-/// copy does. The address that the container publishes gets the token, also
-/// while nothing answers there; the other one gets nothing, and an entry that
-/// is there stays as it is.
+/// The address that the container publishes gets the token, also while nothing
+/// answers there. Another one gets nothing, whatever fingerprint it shows, and
+/// an entry that is there stays as it is.
 #[test]
 fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
     let own = bank(&[("l-all", "default")]);
@@ -934,8 +933,12 @@ fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
         assert!(!done, "{what}: {said}");
         let reason = format!("this computer's bank is at {}.", own.url);
         assert!(said.contains(&reason), "{what}: {said}");
+        // For the apps that are set up already, which this step leaves.
+        let moves = format!("connect {} --leaving {} --yes", own.url, copy.url);
+        assert!(said.contains(&moves), "{what}: {said}");
+        // Every shell on Windows starts it so, Git Bash too.
         let way = if cfg!(windows) {
-            "-Client <app> -DaemonUrl <address> -PairingCode <code>"
+            "pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
         } else {
             "--client <app> --daemon-url <address> --pairing-code <code>"
         };

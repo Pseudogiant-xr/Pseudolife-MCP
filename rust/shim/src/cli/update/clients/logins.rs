@@ -195,15 +195,15 @@ impl Network for Here {
 fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
     let rerun = "then run the installer again";
     // A login of the app's own, which works wherever the bank is. The app is
-    // named, as the installer moves every app it finds otherwise. The script
-    // goes with its options: Windows has both, one for each shell.
+    // named, as the installer connects every app it finds otherwise. The
+    // Windows form starts in PowerShell, cmd and Git Bash.
     let pair = if app == Some(App::Antigravity) {
         // That command leaves its entry of another bank as it is.
         "follow the steps for Antigravity and a bank on another computer in docs/guide/providers.md"
             .to_owned()
     } else {
         let command = if cfg!(windows) {
-            r"ops\install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
+            "pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
         } else {
             "ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code>"
         };
@@ -213,10 +213,11 @@ fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
     };
     // Not --daemon-url: with it the installer leaves its recorded choices aside.
     // The variable of the shell, which our own setup gives to Claude Code's
-    // sessions, comes before the file.
+    // sessions, comes before the file. The installer leaves most entries
+    // that are there, so after a change of port they need the second command.
     let named = |own: &str| {
         format!(
-            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address"
+            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address. If {url} was this bank's address before, also run pseudolife-mcp connect {own} --leaving {url} --yes, which moves the apps that are already set up"
         )
     };
     let (why, way) = match why {
@@ -362,6 +363,11 @@ mod tests {
         for own in ["http://127.0.0.1:8766", "http://10.0.0.5:8765"] {
             let said = refusal("http://127.0.0.1:9000", None, &Why::At(own.into()));
             assert!(said.contains(&set(own)), "{said}");
+            // The installer leaves an entry of another address as it is, so
+            // the apps that are set up already have a step of their own.
+            let moves =
+                format!("pseudolife-mcp connect {own} --leaving http://127.0.0.1:9000 --yes");
+            assert!(said.contains(&moves), "{said}");
         }
         // Only the address that leads there, not the one just refused.
         let own = "http://127.0.0.1:8766";
@@ -374,7 +380,7 @@ mod tests {
         // Another bank is on another computer, so no text gives the address
         // that was just refused for it.
         let words = if cfg!(windows) {
-            r"run ops\install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code> in the checkout's folder"
+            "run pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code> in the checkout's folder"
         } else {
             "run ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code> in the checkout's folder"
         };
@@ -390,7 +396,8 @@ mod tests {
                 said.contains("claude, claude-desktop, codex or gemini"),
                 "{said}"
             );
-            assert_eq!(said.matches(refused).count(), 1, "{said}");
+            let (_, there) = said.split_once(lead).unwrap();
+            assert!(!there.contains(refused), "{said}");
         }
         // The container can run without a port.
         let said = refusal(refused, None, &Why::NoPort);
