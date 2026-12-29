@@ -98,9 +98,12 @@ const CASES: &[Case] = &[
     case("a total", "facts",
         &[(Python, "=", "27 species", 100, 100), (Today, "+", "b", 200, 200)],
         &["+b", "=27 species"], &["+b", "=27 species"]),
+    case("a total and its equal", "facts",
+        &[(Python, "=", "27 species", 100, 100), (Today, "+", "27 species", 200, 200)],
+        &["+27 species", "=27 species"], &["+27 species", "=27 species"]),
     // A value set after the list was forgotten or left behind.
     case("was a list", "facts",
-        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["=a"]),
+        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["+a", "=a"]),
     case("was a longer list", "facts",
         &[(Python, "+", "a", 100, 100), (Today, "=", "b", 200, 200)], &["+a", "=b"], &["+a", "=b"]),
     // Two lines: a world fact shows the row read last until the first save.
@@ -399,6 +402,14 @@ impl Bank {
         }
     }
 
+    /// The facts a note names.
+    async fn facts_of(&self, note: i64) -> BTreeSet<String> {
+        let out = self.call("memory_get", json!({"entry_id": note})).await;
+        let facts = out["consolidated_into"].as_array().unwrap();
+        let entity = |f: &Value| f["entity"].as_str().unwrap().to_string();
+        facts.iter().map(entity).collect()
+    }
+
     /// A note, and the answer to forgetting it.
     async fn note(&self, text: &str, k: usize) -> i64 {
         self.shadow.insert(text, k).await
@@ -587,7 +598,7 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
 /// nothing that somebody else also said.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_fact_keeps_its_notes_and_no_others() {
+async fn db_a_fact_keeps_its_notes() {
     let _guard = DB.lock().await;
     let bank = Bank::empty().await;
     let first = bank.note("the first note", 1).await;
@@ -632,12 +643,10 @@ async fn db_a_fact_keeps_its_notes_and_no_others() {
     )
     .await;
     // Python wrote both ligatures as "st": two names of today, one of then.
+    // Nor does a row say which note a dream took it from: only the link does.
     let ligatures = "ligature-st";
-    for (text, value, note) in [
-        ("ligature \u{fb05}", "a", first),
-        ("ligature \u{fb06}", "b", second),
-    ] {
-        bank.row("facts", text, (Python, "+", value, 100, 100), &[note])
+    for (text, value) in [("ligature \u{fb05}", "a"), ("ligature \u{fb06}", "b")] {
+        bank.row("facts", text, (Python, "+", value, 100, 100), &[])
             .await;
         let sql = "UPDATE facts SET entity_norm = $1 WHERE entity = $2";
         bank.shadow
@@ -659,24 +668,45 @@ async fn db_a_fact_keeps_its_notes_and_no_others() {
             .await;
     }
 
+    let named = [bank.facts_of(first).await, bank.facts_of(second).await];
+    let all = [
+        "traced \u{b5}s",
+        "shared \u{b5}s",
+        "shared \u{3bc}s",
+        "ligature \u{fb05} \u{b5}s",
+        "ligature \u{fb06} \u{b5}s",
+    ];
+    assert!(
+        named
+            .iter()
+            .all(|n| *n == BTreeSet::from(all.map(String::from))),
+        "{named:?}"
+    );
+
     let bank = bank.restart().await;
-    // Where the old name is another fact's too, only the note this fact names.
-    for (text, old, notes) in [
-        ("traced", old[0], vec![first, second]),
-        ("shared", old[1], vec![first]),
-        ("ligature \u{fb05}", ligatures, vec![first]),
-        ("ligature \u{fb06}", ligatures, vec![second]),
+    // A note names the facts it named before. Whose it was among those that
+    // had one old name, the bank does not say.
+    assert_eq!(
+        [bank.facts_of(first).await, bank.facts_of(second).await],
+        named
+    );
+    let notes = vec![first, second];
+    for (text, old) in [
+        ("traced", old[0]),
+        ("shared", old[1]),
+        ("ligature \u{fb05}", ligatures),
+        ("ligature \u{fb06}", ligatures),
     ] {
         for (table, note) in [
             ("memory_traces", "entry_id"),
             ("memory_trace_invalidations", "source_entry_id"),
         ] {
             let today = norm_key(&micro(text));
-            for (name, notes) in [(today.as_str(), &notes), (old, &vec![first, second])] {
+            for name in [today.as_str(), old] {
                 let sql = format!("SELECT {note} FROM {table} WHERE entity_norm = $1 ORDER BY 1");
                 let rows = bank.shadow.side.query(&sql, &[&name]).await.unwrap();
                 let found: Vec<i64> = rows.iter().map(|r| r.get(0)).collect();
-                assert_eq!(found, *notes, "{table}: {name}");
+                assert_eq!(found, notes, "{table}: {name}");
             }
         }
     }
@@ -696,6 +726,8 @@ async fn db_a_fact_keeps_its_notes_and_no_others() {
         ("both", vec!["+fast"]),
         ("traced", vec![]),
         ("shared", vec![]),
+        ("ligature \u{fb05}", vec!["+a"]),
+        ("ligature \u{fb06}", vec!["+b"]),
     ];
     for (text, expected) in &shown {
         assert_eq!(bank.shows("facts", text).await, *expected, "{text}");

@@ -102,7 +102,7 @@ async fn correct(c: &Client) -> Result<()> {
             .map_err(|_| anyhow!("the decision panicked"))?;
         write(c, table, &rows).await?;
         match table {
-            "facts" => copy_traces(c, &rows, &today).await?,
+            "facts" => copy_traces(c, &rows).await?,
             "lessons" => copy_lineage(c, &rows).await?,
             _ => {}
         }
@@ -154,20 +154,14 @@ fn settle(rows: &mut [Row]) {
             // its `asserted_at`. So beside a later entry, or beside itself, it
             // is an entry. One set after the list was forgotten stays single,
             // and so does a total, which the daemon never turns into an entry.
+            // An equal entry beside it stays too.
             let single = rows[s].clone();
-            let entries = live(rows, "current", true);
-            let list = entries.iter().map(|&i| &rows[i]).any(|e| {
-                e.asserted_at > single.asserted_at
-                    || (e.asserted_at == single.asserted_at && e.value == single.value)
+            let list = live(rows, "current", true).into_iter().any(|i| {
+                rows[i].asserted_at > single.asserted_at
+                    || (rows[i].asserted_at == single.asserted_at && rows[i].value == single.value)
             });
             rows[s].entry = list && !is_aggregate_value(&single.value);
             rows[s].member = rows[s].entry;
-            for i in entries {
-                let same = norm_value(&rows[i].value) == norm_value(&single.value);
-                if same && !rows[s].entry {
-                    give_way(rows, i, s);
-                }
-            }
         }
         let mut equal: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for i in live(rows, "current", true) {
@@ -253,36 +247,36 @@ async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
     Ok(())
 }
 
-/// A fact's notes, and which were corrected since, are read by its name. The
-/// old lines stay. Where another fact has or had the old name too, only the
-/// lines of notes this fact itself names are its.
-async fn copy_traces(c: &Client, rows: &[Row], today: &[SlotKey]) -> Result<()> {
+/// A fact's notes, and which were corrected since, are read by its name. Both
+/// are copied from the old name to each fact that had it, since the bank does
+/// not say whose a line was; the old lines stay.
+async fn copy_traces(c: &Client, rows: &[Row]) -> Result<()> {
     let old = rows.iter().filter(|r| r.stored != r.key);
     let moved: BTreeSet<_> = old.map(|r| (&r.key, &r.stored)).collect();
-    let mut bearers: BTreeMap<&SlotKey, usize> = BTreeMap::new();
-    for name in today.iter().chain(moved.iter().map(|(_, old)| *old)) {
-        *bearers.entry(name).or_default() += 1;
-    }
-    for (key, old) in moved {
-        let own = rows.iter().filter(|r| r.key == *key);
-        let notes: Vec<i64> = own.flat_map(|r| named_entries(&r.provenance)).collect();
-        let alone = bearers[old] == 1;
-        for (table, note, rest) in [
-            ("memory_traces", "entry_id", "created_at"),
-            (
-                "memory_trace_invalidations",
-                "source_entry_id",
-                "invalidated_at, cause",
-            ),
-        ] {
-            let sql = format!(
-                "INSERT INTO {table} (entity_norm, attribute_norm, {note}, {rest}) \
-                 SELECT $1, $2, {note}, {rest} FROM {table} WHERE entity_norm = $3 \
-                 AND attribute_norm = $4 AND ($5 OR {note} = ANY($6)) ON CONFLICT DO NOTHING"
-            );
-            c.execute(&sql, &[&key.0, &key.1, &old.0, &old.1, &alone, &notes])
-                .await?;
-        }
+    let of = |name: fn(&(&SlotKey, &SlotKey)) -> String| moved.iter().map(name).collect();
+    let names: [Vec<String>; 4] = [
+        of(|(key, _)| key.0.clone()),
+        of(|(key, _)| key.1.clone()),
+        of(|(_, old)| old.0.clone()),
+        of(|(_, old)| old.1.clone()),
+    ];
+    for (table, line) in [
+        ("memory_traces", "entry_id, created_at"),
+        (
+            "memory_trace_invalidations",
+            "source_entry_id, invalidated_at, cause",
+        ),
+    ] {
+        let sql = format!(
+            "INSERT INTO {table} (entity_norm, attribute_norm, {line}) \
+             SELECT m.entity, m.attribute, {line} FROM {table} t \
+             JOIN unnest($1::text[], $2::text[], $3::text[], $4::text[]) \
+             AS m(entity, attribute, old_entity, old_attribute) \
+             ON t.entity_norm = m.old_entity AND t.attribute_norm = m.old_attribute \
+             ON CONFLICT DO NOTHING"
+        );
+        c.execute(&sql, &[&names[0], &names[1], &names[2], &names[3]])
+            .await?;
     }
     Ok(())
 }
