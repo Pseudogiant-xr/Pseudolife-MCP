@@ -215,10 +215,38 @@ impl CortexStore {
         i
     }
 
+    /// The current member at `key` whose normalised value is `nv`.
+    fn member_equal(&self, key: &SlotKey, nv: &str) -> Option<usize> {
+        self.members.get(key)?.iter().copied().find(|&i| {
+            self.records[i].status == "current" && norm_value(&self.records[i].value) == nv
+        })
+    }
+
+    /// The single value `cur` is history now, and the member at `i` says the
+    /// same: it takes over who said it, since when it holds and when it was
+    /// last confirmed. It keeps its own spelling.
+    fn join_member(&mut self, i: usize, cur: &CortexRecord) {
+        let since = |r: &CortexRecord| r.valid_time.unwrap_or(r.asserted_at);
+        let m = &mut self.records[i];
+        m.valid_time = Some(py_min(since(m), since(cur)));
+        m.last_confirmed = py_max(m.last_confirmed, cur.last_confirmed);
+        m.confidence = py_max(m.confidence, cur.confidence);
+        for tier in &cur.support {
+            mark_tier(m, tier, cur.provenance.contains(&format!("dream:{tier}")));
+            add_unique(&mut m.support, tier);
+        }
+        union_prov(m, &cur.provenance);
+        let source = super::sources::Source::Carry(cur.provenance.clone());
+        super::sources::merge(&mut m.provenance, &source);
+    }
+
     /// The one-way scalar-to-set conversion (`cortex.py:936-970`): the
     /// scalar is superseded and logged, the drops of a non-default class
     /// and of its labels are stamped on that log row, and the old value
-    /// rides on as a member with its own support, provenance and clocks.
+    /// rides on as a member with its own support, provenance and clocks. A
+    /// member equal to it takes it over instead: a bank the Python daemon wrote
+    /// can hold both, and the unique index refuses a second one, and with it
+    /// every later save.
     fn convert_to_set(&mut self, idx: usize, key: &SlotKey, w: &MemberWrite<'_>) {
         self.dirty_slots.insert(key.clone());
         {
@@ -254,6 +282,9 @@ impl CortexStore {
                     row.insert(field.into(), json!(v));
                 }
             }
+        }
+        if let Some(i) = self.member_equal(key, &norm_value(&cur.value)) {
+            return self.join_member(i, &cur);
         }
         let mut rec = member_record(
             &cur.entity,
@@ -329,12 +360,7 @@ impl CortexStore {
             // Only the exact current member confirms; anything else (a
             // member retired since the caller looked, a scalar, a new
             // value) writes nothing, not even an audit row.
-            let hit = self.members.get(&key).and_then(|idxs| {
-                idxs.iter().copied().find(|&i| {
-                    self.records[i].status == "current" && norm_value(&self.records[i].value) == nv
-                })
-            });
-            return match hit {
+            return match self.member_equal(&key, &nv) {
                 Some(i) => self.confirm_member(&key, i, w),
                 None => outcome(CONFIRM_MISSED, None),
             };
@@ -766,6 +792,51 @@ mod tests {
         assert_eq!(log["dropped_authority"], json!("directive"));
         assert!(log.get("dropped_freshness_class").is_none());
         assert_eq!(s.members("Box", "Owner").len(), 2);
+    }
+
+    /// The single value stands as an entry already, so the entry takes it over
+    /// instead of getting an equal one beside it, which the save refuses.
+    #[test]
+    fn a_conversion_joins_an_equal_entry() {
+        let entry = |value: &str| {
+            let mut m = rec("Box", "Owner", value);
+            m.kind = "member".into();
+            m.support = vec!["action".into()];
+            m.provenance = vec!["dream:action".into(), "entry:1".into()];
+            (m.asserted_at, m.last_confirmed, m.valid_time) = (10.0, 12.0, Some(10.0));
+            m.confidence = 0.6;
+            m
+        };
+        let mut single = rec("Box", "Owner", "Alice");
+        single.support = vec!["action".into(), "user".into()];
+        single.provenance = vec!["dream:user".into(), "ep1".into(), "hand".into()];
+        (single.asserted_at, single.last_confirmed) = (20.0, 30.0);
+        single.valid_time = Some(5.0);
+        single.confidence = 0.9;
+        for (added, action, entries) in [
+            ("carol", "member_added", 3),
+            ("ALICE", "member_confirmed", 2),
+        ] {
+            let mut s = store(vec![entry("alice"), entry("bob"), single.clone()]);
+            let r = s.add_member(&add("box", "owner", added, vec![0.0, 1.0], 40.0));
+            assert_eq!(r.action, action);
+            assert_eq!(s.members("box", "owner").len(), entries);
+            assert!(s.lookup("box", "owner").is_none());
+            assert_eq!(s.records[2].status, "superseded");
+            let kept = &s.records[0];
+            assert_eq!(kept.value, "alice");
+            assert_eq!(kept.support, ["action", "user"]);
+            // A tier somebody gave directly outranks the same through a dream.
+            let provenance = ["entry:1", "dream:user", "ep1", "hand"];
+            assert_eq!(kept.provenance, provenance);
+            let confirmed = if added == "carol" { 30.0 } else { 40.0 };
+            assert_eq!(
+                (kept.asserted_at, kept.last_confirmed, kept.valid_time),
+                (10.0, confirmed, Some(5.0))
+            );
+            assert_eq!(kept.confidence, 0.9);
+            assert_eq!(s.records[1].support, ["action"]);
+        }
     }
 
     /// Two embeddings at cosine 0.95, above the 0.9 at which Python merged
