@@ -16,7 +16,6 @@
 
 pub mod graph;
 pub mod merge_queue;
-mod old_names;
 pub mod proposal_votes;
 pub mod schema;
 mod tls;
@@ -558,7 +557,7 @@ async fn ensure_schema(client: &Client) -> Result<Option<&'static str>, OpenErro
     client.batch_execute("BEGIN").await?;
     match schema::ensure_schema_in_transaction(client).await {
         Ok(()) => {
-            let notice = old_names::correct_or_warn(client).await?;
+            let notice = crate::old_names::correct_or_warn(client).await?;
             client.batch_execute("COMMIT").await?;
             Ok(notice)
         }

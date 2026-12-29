@@ -1,4 +1,4 @@
-//! The correction of old stored names at a start (`storage/old_names.rs`,
+//! The correction of old stored names at a start (`old_names.rs`,
 //! #2485), through the daemon's own start and tools: what is shown stays,
 //! what is changed afterwards stays changed, and nothing else moves. Also
 //! when it fails or is killed at any row it writes.
@@ -93,6 +93,11 @@ const CASES: &[Case] = &[
         &[(Python, "=", "a", 100, 100), (Today, "+", "a", 100, 200)], &["+a", "=a"], &["+a"]),
     case("became a list without it", "facts",
         &[(Python, "=", "a", 100, 100), (Today, "+", "b", 200, 200)], &["+b", "=a"], &["+a", "+b"]),
+    // A total is never turned into an entry. Forgotten, it came back beside
+    // the list.
+    case("a total", "facts",
+        &[(Python, "=", "27 species", 100, 100), (Today, "+", "b", 200, 200)],
+        &["+b", "=27 species"], &["+b", "=27 species"]),
     // A value set after the list was forgotten or left behind.
     case("was a list", "facts",
         &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["=a"]),
@@ -626,14 +631,25 @@ async fn db_a_fact_keeps_its_notes_and_no_others() {
         "shared",
     )
     .await;
-    let attribute = norm_key(&greek("attribute"));
-    for (text, note) in [
-        ("traced", first),
-        ("traced", second),
-        ("shared", first),
-        ("shared", second),
+    // Python wrote both ligatures as "st": two names of today, one of then.
+    let ligatures = "ligature-st";
+    for (text, value, note) in [
+        ("ligature \u{fb05}", "a", first),
+        ("ligature \u{fb06}", "b", second),
     ] {
-        let name = norm_key(&greek(text));
+        bank.row("facts", text, (Python, "+", value, 100, 100), &[note])
+            .await;
+        let sql = "UPDATE facts SET entity_norm = $1 WHERE entity = $2";
+        bank.shadow
+            .side
+            .execute(sql, &[&ligatures, &micro(text)])
+            .await
+            .unwrap();
+    }
+    let attribute = norm_key(&greek("attribute"));
+    let (traced, shared) = (norm_key(&greek("traced")), norm_key(&greek("shared")));
+    let old = [traced.as_str(), shared.as_str(), ligatures];
+    for (name, note) in old.iter().flat_map(|name| [(name, first), (name, second)]) {
         bank.shadow
             .exec(&format!(
                 "INSERT INTO memory_traces VALUES ('{name}', '{attribute}', {note}, 7); \
@@ -644,20 +660,21 @@ async fn db_a_fact_keeps_its_notes_and_no_others() {
     }
 
     let bank = bank.restart().await;
-    // Where the old name is another fact's own, only the note this fact names.
-    for (text, notes) in [("traced", vec![first, second]), ("shared", vec![first])] {
+    // Where the old name is another fact's too, only the note this fact names.
+    for (text, old, notes) in [
+        ("traced", old[0], vec![first, second]),
+        ("shared", old[1], vec![first]),
+        ("ligature \u{fb05}", ligatures, vec![first]),
+        ("ligature \u{fb06}", ligatures, vec![second]),
+    ] {
         for (table, note) in [
             ("memory_traces", "entry_id"),
             ("memory_trace_invalidations", "source_entry_id"),
         ] {
-            for (name, notes) in [(micro(text), &notes), (greek(text), &vec![first, second])] {
+            let today = norm_key(&micro(text));
+            for (name, notes) in [(today.as_str(), &notes), (old, &vec![first, second])] {
                 let sql = format!("SELECT {note} FROM {table} WHERE entity_norm = $1 ORDER BY 1");
-                let rows = bank
-                    .shadow
-                    .side
-                    .query(&sql, &[&norm_key(&name)])
-                    .await
-                    .unwrap();
+                let rows = bank.shadow.side.query(&sql, &[&name]).await.unwrap();
                 let found: Vec<i64> = rows.iter().map(|r| r.get(0)).collect();
                 assert_eq!(found, *notes, "{table}: {name}");
             }

@@ -23,6 +23,7 @@ use serde_json::json;
 use tokio_postgres::Client;
 
 use crate::stores::cortex::{SUPPORT_PRECEDENCE, SlotKey, json_strings, slot_key};
+use crate::stores::cortex_members::is_aggregate_value;
 use crate::stores::cortex_write::{clean_prov, norm_value};
 use crate::stores::lessons::SOURCE_FORGOTTEN;
 use crate::stores::sources::{Source, merge, named_entries};
@@ -59,7 +60,7 @@ struct Row {
 
 /// Correct the names in the caller's transaction. If that fails, only it is
 /// undone, and the user's warning returned.
-pub(super) async fn correct_or_warn(
+pub(crate) async fn correct_or_warn(
     c: &Client,
 ) -> Result<Option<&'static str>, tokio_postgres::Error> {
     c.batch_execute("SAVEPOINT old_names").await?;
@@ -151,13 +152,15 @@ fn settle(rows: &mut [Row]) {
         if let Some(s) = keep_last(rows, &live(rows, "current", false)) {
             // A value that became a list left its old row, and its entry kept
             // its `asserted_at`. So beside a later entry, or beside itself, it
-            // is an entry. One set after the list was forgotten stays single.
+            // is an entry. One set after the list was forgotten stays single,
+            // and so does a total, which the daemon never turns into an entry.
             let single = rows[s].clone();
             let entries = live(rows, "current", true);
-            rows[s].entry = entries.iter().map(|&i| &rows[i]).any(|e| {
+            let list = entries.iter().map(|&i| &rows[i]).any(|e| {
                 e.asserted_at > single.asserted_at
                     || (e.asserted_at == single.asserted_at && e.value == single.value)
             });
+            rows[s].entry = list && !is_aggregate_value(&single.value);
             rows[s].member = rows[s].entry;
             for i in entries {
                 let same = norm_value(&rows[i].value) == norm_value(&single.value);
@@ -251,14 +254,19 @@ async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
 }
 
 /// A fact's notes, and which were corrected since, are read by its name. The
-/// old lines stay. Where the old name is another fact's own, only the lines of
-/// notes this fact itself names are its.
+/// old lines stay. Where another fact has or had the old name too, only the
+/// lines of notes this fact itself names are its.
 async fn copy_traces(c: &Client, rows: &[Row], today: &[SlotKey]) -> Result<()> {
     let old = rows.iter().filter(|r| r.stored != r.key);
-    for (key, old) in old.map(|r| (&r.key, &r.stored)).collect::<BTreeSet<_>>() {
+    let moved: BTreeSet<_> = old.map(|r| (&r.key, &r.stored)).collect();
+    let mut bearers: BTreeMap<&SlotKey, usize> = BTreeMap::new();
+    for name in today.iter().chain(moved.iter().map(|(_, old)| *old)) {
+        *bearers.entry(name).or_default() += 1;
+    }
+    for (key, old) in moved {
         let own = rows.iter().filter(|r| r.key == *key);
         let notes: Vec<i64> = own.flat_map(|r| named_entries(&r.provenance)).collect();
-        let alone = !today.contains(old);
+        let alone = bearers[old] == 1;
         for (table, note, rest) in [
             ("memory_traces", "entry_id", "created_at"),
             (
