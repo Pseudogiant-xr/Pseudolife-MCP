@@ -979,6 +979,59 @@ fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
     }
 }
 
+/// Of the addresses that Docker gives, it is one of this computer's.
+#[test]
+fn an_installer_uses_an_address_that_this_computer_has() {
+    let own = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    let banks = home.at(".pseudolife-mcp/banks");
+    let step = |url: &str| {
+        let words = [
+            "installer",
+            "credentials",
+            "bank-login",
+            "--principal",
+            "gemini",
+        ];
+        let token = [("PSEUDOLIFE_INSTALLER_TOKEN", "l-all")];
+        let output = home.client_with(&[&words[..], &["--daemon-url", url]].concat(), "", &token);
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (output.status.success(), said)
+    };
+    let published = || {
+        let output = home.client(&["installer", "published-address"], "");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // An address for documentation (RFC 5737), which no computer has.
+    let gone = format!("http://192.0.2.7:{}", own.port);
+    let bound = |ip: &str| json!({"HostIp": ip, "HostPort": own.port.to_string()});
+    let publish = |bound: Value| {
+        home.docker(own.port);
+        let file = home.at("docker/inspect");
+        let mut told: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        told[0]["NetworkSettings"]["Ports"]["8765/tcp"] = bound;
+        fs::write(file, format!("{told}\n")).unwrap();
+    };
+
+    publish(json!([bound("192.0.2.7"), bound("127.0.0.1")]));
+    let (done, said) = step(&gone);
+    assert!(!done && !banks.exists(), "{said}");
+    let reason = format!("this computer's bank is at {}.", own.url);
+    assert!(said.contains(&reason), "{said}");
+    assert_eq!(published(), format!("{}\n", own.url));
+    let (done, said) = step(&own.url);
+    assert!(done && banks.exists(), "{said}");
+    fs::remove_dir_all(&banks).unwrap();
+
+    // Docker gives no other address.
+    publish(json!([bound("192.0.2.7")]));
+    let (done, said) = step(&gone);
+    assert!(!done && !banks.exists(), "{said}");
+    let reason = "publishes no port at an address of this computer";
+    assert!(said.contains(reason), "{said}");
+    assert_eq!(published(), "");
+}
+
 fn desktop_step(home: &Home, url: &str, more: &[&str]) -> Output {
     let program = env!("CARGO_BIN_EXE_pseudolife-stdio");
     let mut arguments = vec![

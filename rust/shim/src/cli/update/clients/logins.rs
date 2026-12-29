@@ -162,27 +162,37 @@ pub(in crate::cli) fn own_address(url: &str, app: Option<App>) -> Result<(), Str
 /// The address of this computer's own daemon as Docker publishes it, if it is
 /// this computer's Docker and says one.
 pub(in crate::cli) fn published_address() -> Option<String> {
-    own_bank::published(&docker(), DAEMON_CONTAINER)
+    own_bank::published(&docker(), &Here(runtime().ok()?), DAEMON_CONTAINER)
 }
 
 /// This computer's network.
 struct Here(tokio::runtime::Runtime);
 
 impl Network for Here {
-    /// A connection to an own address comes from that address. This one is a
-    /// UDP socket's, which sends nothing.
+    /// A connection to an own address comes from that address. Linux takes
+    /// the first one of a network instead: a further one is own when a socket
+    /// can have it, unless this computer lets a socket have any address
+    /// (`ip_nonlocal_bind`), as one for documentation shows. These are UDP
+    /// sockets, which send nothing.
     fn holds(&self, ip: IpAddr) -> bool {
-        let any: IpAddr = if ip.is_ipv4() {
-            Ipv4Addr::UNSPECIFIED.into()
+        let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
+            (
+                Ipv4Addr::UNSPECIFIED.into(),
+                Ipv4Addr::new(192, 0, 2, 1).into(),
+            )
         } else {
-            Ipv6Addr::UNSPECIFIED.into()
+            let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+            (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
         };
-        UdpSocket::bind((any, 0))
-            .and_then(|socket| {
-                socket.connect((ip, 9))?;
-                socket.local_addr()
-            })
-            .is_ok_and(|from| from.ip() == ip)
+        if ip.is_unspecified() || ip.is_multicast() {
+            return false;
+        }
+        let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
+        let from = has(any).and_then(|socket| {
+            socket.connect((ip, 9))?;
+            socket.local_addr()
+        });
+        from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
     }
     fn closed(&self, ip: IpAddr, port: u16) -> bool {
         TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
@@ -247,9 +257,11 @@ fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
             "Run the installer again".into(),
         ),
         Why::NoPort => (
-            format!("the container {DAEMON_CONTAINER} is not running, or publishes no port"),
             format!(
-                "Start it (docker start {DAEMON_CONTAINER}), or if it runs, give it its port back in the compose override, {rerun}"
+                "the container {DAEMON_CONTAINER} is not running, or publishes no port at an address of this computer"
+            ),
+            format!(
+                "Start it (docker start {DAEMON_CONTAINER}), or if it runs, give it its port back at 127.0.0.1 in the compose override, {rerun}"
             ),
         ),
         Why::At(own) => (
@@ -344,7 +356,18 @@ mod tests {
             assert!(here.holds(own), "{own}");
         }
         assert!(here.holds(Ipv4Addr::LOCALHOST.into()));
-        for other in ["192.0.2.1", "2001:db8::1", "0.0.0.0"] {
+        // A further address of a network that has a first one. macOS has only
+        // the first one of this network.
+        if !cfg!(target_os = "macos") {
+            assert!(here.holds(Ipv4Addr::new(127, 0, 0, 2).into()));
+        }
+        for other in [
+            "192.0.2.1",
+            "192.0.2.7",
+            "2001:db8::1",
+            "0.0.0.0",
+            "224.0.0.1",
+        ] {
             assert!(!here.holds(other.parse().unwrap()), "{other}");
         }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

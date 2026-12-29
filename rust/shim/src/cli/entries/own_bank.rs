@@ -71,7 +71,8 @@ pub(in crate::cli) enum Why {
     /// Docker says nothing about its container.
     Silent,
     NoContainer,
-    /// The container publishes no port, as one that is stopped or restarts.
+    /// The container publishes no port at an address that this computer has;
+    /// one that is stopped or restarts publishes none.
     NoPort,
     /// The container publishes another address: this one.
     At(String),
@@ -168,7 +169,7 @@ pub(in crate::cli) fn leads(
 ) -> Result<(), Why> {
     let container = Container::inspect(docker, name)?;
     let own = &container.own;
-    let at = Why::At(own.address().ok_or(Why::NoPort)?);
+    let at = Why::At(own.address(network).ok_or(Why::NoPort)?);
     let (hosts, port) = meant(url).ok_or(at.clone())?;
     let (ours, others): (Vec<IpAddr>, Vec<IpAddr>) = hosts.into_iter().partition(|ip| {
         own.publishes(*ip, port, |ip| network.holds(ip))
@@ -191,8 +192,12 @@ pub(in crate::cli) fn leads(
 }
 
 /// Where this computer's Docker publishes the container.
-pub(in crate::cli) fn published(docker: &impl Docker, name: &str) -> Option<String> {
-    Container::inspect(docker, name).ok()?.own.address()
+pub(in crate::cli) fn published(
+    docker: &impl Docker,
+    network: &impl Network,
+    name: &str,
+) -> Option<String> {
+    Container::inspect(docker, name).ok()?.own.address(network)
 }
 
 /// The addresses that `url` means, and its port. A name other than
@@ -334,23 +339,22 @@ impl OwnBank {
             })
     }
 
-    /// Whether Docker publishes the daemon at this address and port. One
-    /// published at all addresses is at those that `held` knows as this
-    /// computer's.
+    /// Whether Docker publishes the daemon at this address and port, and
+    /// `held` knows the address as this computer's.
     fn publishes(&self, ip: IpAddr, port: u16, held: impl Fn(IpAddr) -> bool) -> bool {
         self.ports.iter().any(|(host, on)| {
             *on == port
                 && match host.parse::<IpAddr>() {
                     Ok(all) if all.is_unspecified() => all.is_ipv4() == ip.is_ipv4() && held(ip),
-                    Ok(host) => host.to_canonical() == ip,
+                    Ok(host) => host.to_canonical() == ip && (ip.is_loopback() || held(ip)),
                     Err(_) => host.is_empty() && ip.is_ipv4() && held(ip),
                 }
         })
     }
 
-    /// An address at which Docker publishes the daemon, a loopback one if
-    /// there is one.
-    fn address(&self) -> Option<String> {
+    /// An address of this computer at which Docker publishes the daemon, a
+    /// loopback one if there is one.
+    fn address(&self, network: &impl Network) -> Option<String> {
         let mut found: Vec<(IpAddr, u16)> = self
             .ports
             .iter()
@@ -362,6 +366,7 @@ impl OwnBank {
                 };
                 (ip, *port)
             })
+            .filter(|(ip, _)| ip.is_loopback() || network.holds(*ip))
             .collect();
         found.sort_by_key(|(ip, _)| (!ip.is_loopback(), ip.is_ipv6()));
         found.first().map(|(ip, port)| origin(*ip, *port))
@@ -590,7 +595,9 @@ mod tests {
         let at = || Err(Why::At(AT.into()));
         let one: &[(&str, &str)] = &[("127.0.0.1", "8765")];
         let all: &[(&str, &str)] = &[("0.0.0.0", "8765"), ("::", "8765")];
-        let lan: &[(&str, &str)] = &[("10.0.0.6", "8765"), ("127.0.0.1", "8765")];
+        let lan: &[(&str, &str)] = &[("10.0.0.5", "8765"), ("127.0.0.1", "8765")];
+        let gone: &[(&str, &str)] = &[("10.0.0.6", "8765"), ("127.0.0.1", "8765")];
+        let no_port = Err(Why::NoPort);
         let (own, other, none) = (Some("aa"), Some("bb"), None);
         let shared = Err(Why::Shared(Ipv6Addr::LOCALHOST.into(), AT.into()));
         for (ports, url, shown, open, expected) in [
@@ -638,8 +645,13 @@ mod tests {
                     "http://127.0.0.1:8766".into(),
                 )),
             ),
-            (lan, "http://10.0.0.6:8765", own, true, Ok(())),
-            (lan, "http://10.0.0.5:8765", own, true, at()),
+            // Published at an address that this computer has, or has not.
+            (lan, "http://10.0.0.5:8765", own, true, Ok(())),
+            (gone, "http://10.0.0.6:8765", own, true, at()),
+            (gone, "http://10.0.0.6:8765", none, true, at()),
+            (gone, "http://10.0.0.5:8765", own, true, at()),
+            (gone, AT, own, true, Ok(())),
+            (&gone[..1], "http://10.0.0.6:8765", own, true, no_port),
             (all, "http://localhost:8765", own, true, Ok(())),
             (all, "http://[::1]:8765", own, true, Ok(())),
             (all, "http://10.0.0.5:8765", own, true, Ok(())),
