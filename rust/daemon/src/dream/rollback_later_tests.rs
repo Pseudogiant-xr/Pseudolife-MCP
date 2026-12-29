@@ -1468,7 +1468,9 @@ async fn an_add_beside_a_value_and_its_equal_entry_keeps_every_save() {
 }
 
 /// The same pair and no other entry. A dream adds one, and the undo makes the
-/// slot a single value again, which keeps who said it as an entry.
+/// slot a single value again, with the tier somebody gave the entry directly.
+/// A tier the entry had only from a dream goes: the undo reads those from the
+/// single value it puts back.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn undoing_an_add_beside_such_a_pair_keeps_the_value_and_who_said_it() {
