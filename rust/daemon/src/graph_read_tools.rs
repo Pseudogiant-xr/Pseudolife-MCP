@@ -7,15 +7,16 @@
 //! Read-only. Python holds the service lock across the call, so it never
 //! sees half of a relate; the tool holds the writer lock for the same reason.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::Ready;
-use crate::storage::graph::{self, norm_name};
+use crate::storage::graph::{self, EntityRow, norm_name};
 use crate::store::round4;
+use crate::stores::cortex::CortexStore;
 
 fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
@@ -156,17 +157,26 @@ fn alias_map(entities: &[Value], aliases: &Map<String, Value>) -> BTreeMap<Strin
 }
 
 /// The resident cortex's current facts, keyed by the canonical their entity
-/// resolves to through the alias table, in record order. `labels` adds the
-/// v35 `authority` / `distortion_tolerance` keys when set (the rooted path
-/// only).
-fn facts_by_canonical(
-    ready: &Ready,
+/// resolves to through the alias table, in record order; with `wanted`, only
+/// those of these canonicals. `labels` adds the v35 `authority` /
+/// `distortion_tolerance` keys when set (the rooted path only).
+pub(crate) fn facts_by_canonical(
+    cortex: &CortexStore,
     amap: &BTreeMap<String, String>,
     labels: bool,
+    wanted: Option<&BTreeSet<&str>>,
 ) -> BTreeMap<String, Vec<Value>> {
-    let cortex = ready.cortex.snapshot();
     let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for rec in cortex.retrievable_records() {
+        let n = norm_name(&rec.entity);
+        let key = if crate::mutants::active("mcp-graph-facts-no-alias") {
+            n
+        } else {
+            amap.get(&n).cloned().unwrap_or(n)
+        };
+        if wanted.is_some_and(|w| !w.contains(key.as_str())) {
+            continue;
+        }
         let mut fd = Map::new();
         fd.insert("attribute".into(), json!(rec.attribute));
         fd.insert("value".into(), json!(rec.value));
@@ -184,12 +194,6 @@ fn facts_by_canonical(
                 fd.insert("distortion_tolerance".into(), json!(d));
             }
         }
-        let n = norm_name(&rec.entity);
-        let key = if crate::mutants::active("mcp-graph-facts-no-alias") {
-            n
-        } else {
-            amap.get(&n).cloned().unwrap_or(n)
-        };
         out.entry(key).or_default().push(Value::Object(fd));
     }
     out
@@ -231,49 +235,40 @@ pub(crate) async fn graph_neighborhood(
     let sub = graph::subgraph(client, root_id, depth, to_id)
         .await
         .map_err(internal)?;
-    let empty = Map::new();
-    let by_id = sub["entities"].as_object().unwrap_or(&empty);
-    let aliases = sub["aliases"].as_object().unwrap_or(&empty);
+    let by_id: HashMap<i64, &EntityRow> = sub.entities.iter().map(|e| (e.id, e)).collect();
+    let aliases: HashMap<i64, &Vec<String>> = sub.aliases.iter().map(|(id, a)| (*id, a)).collect();
     let facts = if include_facts {
-        let entities: Vec<Value> = by_id.values().cloned().collect();
-        facts_by_canonical(ready, &alias_map(&entities, aliases), true)
+        let found = sub.found.nodes.iter().filter_map(|id| by_id.get(id));
+        let wanted = found.map(|e| e.canonical.as_str()).collect();
+        let amap = graph::canonical_by_alias(&sub.entities, &sub.aliases);
+        facts_by_canonical(&ready.cortex.snapshot(), &amap, true, Some(&wanted))
     } else {
         BTreeMap::new()
     };
     let disp = |nid: i64| -> String {
         by_id
-            .get(&nid.to_string())
-            .and_then(|e| e["display"].as_str())
-            .map_or_else(|| nid.to_string(), str::to_string)
+            .get(&nid)
+            .map_or_else(|| nid.to_string(), |e| e.display.clone())
     };
 
     let mut nodes = Vec::new();
     // `sorted(sub["nodes"])`: the subgraph's node set is ordered by id.
-    for nid in sub["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_i64)
-    {
-        let Some(e) = by_id.get(&nid.to_string()) else {
+    for &nid in &sub.found.nodes {
+        let Some(e) = by_id.get(&nid) else {
             continue;
         };
         let mut node = Map::new();
-        node.insert("entity".into(), e["display"].clone());
-        node.insert("canonical".into(), e["canonical"].clone());
-        node.insert("etype".into(), e["etype"].clone());
+        node.insert("entity".into(), json!(e.display));
+        node.insert("canonical".into(), json!(e.canonical));
+        node.insert("etype".into(), json!(e.etype));
         node.insert(
             "aliases".into(),
-            aliases
-                .get(&nid.to_string())
-                .cloned()
-                .unwrap_or_else(|| json!([])),
+            aliases.get(&nid).map_or_else(|| json!([]), |a| json!(a)),
         );
         if include_facts {
-            let canonical = e["canonical"].as_str().unwrap_or("");
             node.insert(
                 "facts".into(),
-                json!(facts.get(canonical).cloned().unwrap_or_default()),
+                json!(facts.get(&e.canonical).cloned().unwrap_or_default()),
             );
         }
         node.insert("community".into(), json!(comm.get(&nid)));
@@ -281,22 +276,25 @@ pub(crate) async fn graph_neighborhood(
     }
 
     let mut edges = Vec::new();
-    for e in sub["edges"].as_array().into_iter().flatten() {
-        let derived = e["derived"].as_bool().unwrap_or(false);
+    for e in &sub.found.edges {
+        let field = |k: &str| e.extra.get(k);
+        let derived = field("derived").and_then(Value::as_bool).unwrap_or(false);
         let mut row = Map::new();
-        row.insert("src".into(), json!(disp(e["src"].as_i64().unwrap_or(0))));
-        row.insert("relation".into(), e["relation"].clone());
-        row.insert("dst".into(), json!(disp(e["dst"].as_i64().unwrap_or(0))));
+        row.insert("src".into(), json!(disp(e.src)));
+        row.insert("relation".into(), json!(e.relation));
+        row.insert("dst".into(), json!(disp(e.dst)));
         row.insert("derived".into(), json!(derived));
         if derived {
-            row.insert("via".into(), e["via"].clone());
+            row.insert("via".into(), field("via").cloned().unwrap_or(Value::Null));
         } else {
-            let confidence = e["confidence"].as_f64();
+            let confidence = field("confidence").and_then(Value::as_f64);
             row.insert(
                 "confidence".into(),
                 json!(round4(confidence.unwrap_or(0.0))),
             );
-            let origin = e["origin"].as_str().filter(|o| !o.is_empty());
+            let origin = field("origin")
+                .and_then(Value::as_str)
+                .filter(|o| !o.is_empty());
             if let Some(o) = origin {
                 row.insert("origin".into(), json!(o));
             }
@@ -304,18 +302,11 @@ pub(crate) async fn graph_neighborhood(
         }
         edges.push(Value::Object(row));
     }
-    let paths: Vec<Vec<String>> = sub["paths"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| {
-            p.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_i64)
-                .map(disp)
-                .collect()
-        })
+    let paths: Vec<Vec<String>> = sub
+        .found
+        .paths
+        .iter()
+        .map(|p| p.iter().copied().map(disp).collect())
         .collect();
     let mut result = Map::new();
     result.insert("found".into(), json!(true));
@@ -343,7 +334,8 @@ async fn whole_graph(ready: &Ready, include_facts: bool) -> Result<Value, ToolEr
     let entities = g["entities"].as_array().unwrap_or(&empty_list);
     let aliases = g["aliases"].as_object().unwrap_or(&empty);
     let facts = if include_facts {
-        facts_by_canonical(ready, &alias_map(entities, aliases), false)
+        let amap = alias_map(entities, aliases);
+        facts_by_canonical(&ready.cortex.snapshot(), &amap, false, None)
     } else {
         BTreeMap::new()
     };
