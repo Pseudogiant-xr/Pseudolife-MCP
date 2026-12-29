@@ -1405,6 +1405,26 @@ async fn a_value_put_back_and_then_made_a_list_entry_looks_no_newer() {
     left(&ready, "Cache", "port", &want, &first).await;
 }
 
+/// Entries under `Violin` that an action supports, written as the Python daemon
+/// left them, and the store read again as the next start reads it.
+async fn entries_beside(ready: &Ready, attribute: &str, entries: &[&str]) {
+    for entry in entries {
+        let row = format!(
+            "INSERT INTO facts (entity, attribute, entity_norm, attribute_norm, value, \
+             value_norm, kind, status, confidence, support, provenance, asserted_at, \
+             last_confirmed) VALUES ('Violin', '{attribute}', 'violin', '{attribute}', \
+             '{entry}', '{entry}', 'member', 'current', 0.7, '[\"action\"]', '[]', 5, 5)"
+        );
+        sql(ready, &row).await;
+    }
+    let dim = ready.embedder.embedding_dim();
+    let read = crate::stores::cortex::hydrate(ready.storage.client(), dim).await;
+    ready.cortex.write(|c| {
+        c.records = read.unwrap().records;
+        c.reindex();
+    });
+}
+
 /// A single value beside a list entry equal to it, as a bank the Python
 /// daemon wrote can hold: put back there by an undo, or left so. The next add
 /// makes one entry of the two, and the save of every later fact goes on.
@@ -1419,23 +1439,8 @@ async fn an_add_beside_a_value_and_its_equal_entry_keeps_every_save() {
     let claims = [said("Violin", "undone", "harbor", 0.95, None)];
     pass_over(&svc, &ready, &[], &claims, &[]).await;
     for attribute in ["undone", "left"] {
-        for entry in ["granite", "maple"] {
-            let row = format!(
-                "INSERT INTO facts (entity, attribute, entity_norm, attribute_norm, value, \
-                 value_norm, kind, status, confidence, support, provenance, asserted_at, \
-                 last_confirmed) VALUES ('Violin', '{attribute}', 'violin', '{attribute}', \
-                 '{entry}', '{entry}', 'member', 'current', 0.7, '[\"action\"]', '[]', 5, 5)"
-            );
-            sql(&ready, &row).await;
-        }
+        entries_beside(&ready, attribute, &["granite", "maple"]).await;
     }
-    // What the next start reads.
-    let dim = ready.embedder.embedding_dim();
-    let read = crate::stores::cortex::hydrate(ready.storage.client(), dim).await;
-    ready.cortex.write(|c| {
-        c.records = read.unwrap().records;
-        c.reindex();
-    });
     let rolled = rollback(&app, None).await;
     assert_eq!(outcome(&rolled, "undone"), "reverted");
     for attribute in ["undone", "left"] {
@@ -1460,6 +1465,27 @@ async fn an_add_beside_a_value_and_its_equal_entry_keeps_every_save() {
             "{entries:?}"
         );
     }
+}
+
+/// The same pair and no other entry. A dream adds one, and the undo makes the
+/// slot a single value again, which keeps who said it as an entry.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn undoing_an_add_beside_such_a_pair_keeps_the_value_and_who_said_it() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Violin", "wood", "Granite", None).await;
+    entries_beside(&ready, "wood", &["granite"]).await;
+    let text = "The violin is made of spruce too.";
+    note(&svc, &ready, text, "agent").await;
+    let claims = [op("Violin", "wood", "spruce", "add", 0)];
+    pass_over(&svc, &ready, &[text], &claims, &[]).await;
+    let list = ["granite", "spruce"].map(|v| (v, "current"));
+    left(&ready, "Violin", "wood", &list, &json!("the dream")).await;
+    let rolled = rollback(&app, None).await;
+    assert_eq!(outcome(&rolled, "wood"), "reverted");
+    let one = vec![scalar("Granite", &["action", "agent"], &[])];
+    holds(&ready, "Violin", "wood", one, &rolled).await;
 }
 
 /// An undo leaves out a value whose note was forgotten and fails at another

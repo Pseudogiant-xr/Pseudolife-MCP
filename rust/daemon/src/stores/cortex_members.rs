@@ -231,7 +231,8 @@ impl CortexStore {
         m.valid_time = Some(py_min(since(m), since(cur)));
         m.last_confirmed = py_max(m.last_confirmed, cur.last_confirmed);
         m.confidence = py_max(m.confidence, cur.confidence);
-        for tier in &cur.support {
+        // An assistant corroboration never adds its tier, as in `confirm_member`.
+        for tier in cur.support.iter().filter(|t| *t != "assistant") {
             mark_tier(m, tier, cur.provenance.contains(&format!("dream:{tier}")));
             add_unique(&mut m.support, tier);
         }
@@ -808,7 +809,7 @@ mod tests {
             m
         };
         let mut single = rec("Box", "Owner", "Alice");
-        single.support = vec!["action".into(), "user".into()];
+        single.support = vec!["action".into(), "assistant".into(), "user".into()];
         single.provenance = vec!["dream:user".into(), "ep1".into(), "hand".into()];
         (single.asserted_at, single.last_confirmed) = (20.0, 30.0);
         single.valid_time = Some(5.0);
