@@ -235,109 +235,176 @@ fn a_self_spawning_registration_is_left_alone() {
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
-/// Another bank is no reason to touch an entry; a `pseudolife-mcp` that is no
-/// longer on disk is, whatever bank the entry names.
+/// Another bank is no reason to touch an entry, and neither is a
+/// `pseudolife-mcp` that is no longer on disk: the report gives the commands
+/// that make a new entry at the same bank, for the installer that asks.
 #[test]
-fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_settings() {
+fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it() {
+    const HERE: &str = "http://127.0.0.1:8765";
+    const FAR: &str = "https://bank.example.com:443";
     let home = Home::new();
     home.install_native();
-    let layout = home.layout();
-    let folder = home.0.join(".gemini");
-    fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("settings.json");
-    let entry = |command: &Path| {
-        json!({"theme": "x", "mcpServers": {"pseudolife-memory": {
-            "command": command, "timeout": 1234, "trust": true,
-            "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "OWN": "kept",
-                "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com",
-                "PSEUDOLIFE_MCP_TOKEN_FILE": "/fixture/token"},
-        }}})
-    };
-    let run = |command: &Path| {
-        let before = serde_json::to_vec_pretty(&entry(command)).unwrap();
-        fs::write(&file, &before).unwrap();
-        let output = home.run(&["migrate-registrations", "--client", "gemini", "--json"]);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        (report(&output), before, fs::read(&file).unwrap())
-    };
-
-    let (kept, before, after) = run(&layout.launcher);
-    assert_eq!(kept["registrations"][0]["state"], "current", "{kept}");
-    assert_eq!(after, before);
-    // Windows starts the `.exe` for a path without one.
-    #[cfg(windows)]
-    {
-        let (kept, before, after) = run(&layout.launcher.with_extension(""));
-        assert_eq!(kept["registrations"][0]["state"], "current", "{kept}");
-        assert_eq!(after, before);
-    }
-
     let gone = home.0.join("old-place").join(BINARY);
-    let (moved, _, after) = run(&gone);
-    assert_eq!(moved["registrations"][0]["state"], "migrated", "{moved}");
-    assert_eq!(moved["old_unregistered"], json!([]), "{moved}");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&after).unwrap(),
-        entry(&layout.launcher),
-        "{moved}"
+    let own_file = home.0.join("far bank").join("own.token");
+    let run_file = home.0.join("run.token");
+    let run_file = run_file.to_str().unwrap();
+    let run = |client: &str, env: Value, more: &[&str]| {
+        let (file, text) = match client {
+            "codex" => {
+                // A JSON string is a TOML one.
+                let command = json!(gone);
+                let mut text = format!(
+                    "[mcp_servers.pseudolife-memory]\ncommand = {command}\ncwd = \"own\"\n\n[mcp_servers.pseudolife-memory.env]\n"
+                );
+                for (key, value) in env.as_object().unwrap() {
+                    text.push_str(&format!("{key} = {value}\n"));
+                }
+                (home.0.join("codex/config.toml"), text)
+            }
+            _ => {
+                let file = if client == "gemini" {
+                    ".gemini/settings.json"
+                } else {
+                    "claude/.claude.json"
+                };
+                let entry = json!({"command": gone, "timeout": 7, "cwd": "own", "env": env});
+                let text = json!({"mcpServers": {"pseudolife-memory": entry}}).to_string();
+                (home.0.join(file), text)
+            }
+        };
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &text).unwrap();
+        let mut arguments = vec!["migrate-registrations", "--client", client, "--json"];
+        arguments.extend(more);
+        let output = home.run(&arguments);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        let report = report(&output);
+        assert_eq!(report["registrations"], json!([]), "{report}");
+        assert_eq!(report["old_unregistered"], json!([]), "{report}");
+        assert_eq!(report["left"][0]["state"], "gone", "{report}");
+        let detail = report["left"][0]["detail"].as_str().unwrap().to_owned();
+        assert!(
+            detail.contains(&format!("{} is no longer on disk", gone.display()))
+                && detail.contains("removes your own settings"),
+            "{detail}"
+        );
+        detail
+    };
+    let sh = ["--installer", "sh", "--daemon-url", HERE];
+    let quoted = format!("'{}'", own_file.display());
+    let far = json!({"PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com",
+        "PSEUDOLIFE_MCP_TOKEN_FILE": own_file});
+    for (client, name, remove) in [
+        (
+            "claude-code",
+            "claude",
+            "claude mcp remove --scope user pseudolife-memory",
+        ),
+        ("codex", "codex", "codex mcp remove pseudolife-memory"),
+        (
+            "gemini",
+            "gemini",
+            "gemini mcp remove -s user pseudolife-memory",
+        ),
+    ] {
+        let detail = run(client, far.clone(), &sh);
+        let commands = format!(
+            "run `{remove}`, then `ops/install.sh --client {name} --client-only --daemon-url {FAR} --token-file {quoted}`"
+        );
+        assert!(detail.contains(&commands), "{detail}");
+        assert!(
+            detail.contains(&format!("names the bank at {FAR}")),
+            "{detail}"
+        );
+    }
+    let detail = run(
+        "gemini",
+        far.clone(),
+        &["--installer", "ps1", "--daemon-url", HERE],
     );
-    let backup = moved["registrations"][0]["backup"].as_str().unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(backup).unwrap()).unwrap(),
-        entry(&gone)
+    let commands = format!(
+        r"`ops\install.ps1 -Client gemini -ClientOnly -DaemonUrl {FAR} -TokenFile {quoted}`"
     );
+    assert!(detail.contains(&commands), "{detail}");
 
-    // Near misses: another program that is gone, and a pseudolife-mcp that
-    // is there but that nothing here installed, on Windows also written
-    // without the `.exe` that Windows adds.
+    // This computer's own bank, named or not, needs nothing but the app.
+    for env in [json!({}), json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE})] {
+        let detail = run("gemini", env, &sh);
+        assert!(
+            detail.contains("`ops/install.sh --client gemini`"),
+            "{detail}"
+        );
+    }
+    // A run for a bank on another computer gives its own token file.
+    for env in [
+        json!({}),
+        json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR, "PSEUDOLIFE_MCP_TOKEN_FILE": own_file}),
+    ] {
+        let run_of = ["--installer", "ps1", "--daemon-url", FAR, "--token-file"];
+        let detail = run("gemini", env, &[&run_of[..], &[run_file]].concat());
+        assert!(
+            detail.contains(&format!("-ClientOnly -DaemonUrl {FAR} -TokenFile ")),
+            "{detail}"
+        );
+        assert!(detail.contains("run.token"), "{detail}");
+    }
+    // A login in the entry itself goes with the entry, and is never shown.
+    let detail = run(
+        "gemini",
+        json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR, "PSEUDOLIFE_MCP_TOKEN": "synthetic"}),
+        &sh,
+    );
+    assert!(
+        detail.contains(&format!("--daemon-url {FAR} --pairing-code <code>`"))
+            && detail.contains("pseudolife-mcp invite <name>")
+            && !detail.contains("synthetic"),
+        "{detail}"
+    );
+    let detail = run(
+        "gemini",
+        json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://me:synthetic@bank.example.com"}),
+        &sh,
+    );
+    assert!(
+        detail.contains("--daemon-url <address>") && !detail.contains("synthetic"),
+        "{detail}"
+    );
+}
+
+/// Near misses: the launcher itself, also with a folder of the user's own,
+/// another program that is gone, and a `pseudolife-mcp` that is there but that
+/// nothing here installed, on Windows also written without its `.exe`.
+#[test]
+fn an_entry_that_is_not_gone_is_left_without_that_advice() {
+    let home = Home::new();
+    home.install_native();
+    let file = home.0.join(".gemini").join("settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
     let foreign = home.0.join("own").join(BINARY);
     fs::create_dir_all(foreign.parent().unwrap()).unwrap();
     fs::write(&foreign, "own bridge").unwrap();
-    let short = foreign.with_extension("");
-    for command in [home.0.join("old-place").join("bridge"), foreign, short] {
-        let (left, before, after) = run(&command);
-        assert_eq!(left["registrations"], json!([]), "{left}");
-        assert_eq!(after, before);
+    for (command, state) in [
+        (home.layout().launcher, "current"),
+        (home.0.join("old-place").join("bridge"), "unmanaged"),
+        #[cfg(windows)]
+        (foreign.with_extension(""), "unknown"),
+        (foreign, "unknown"),
+    ] {
+        let entry =
+            json!({"command": command, "cwd": "own", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}});
+        let text = json!({"mcpServers": {"pseudolife-memory": entry}}).to_string();
+        fs::write(&file, &text).unwrap();
+        let output = home.run(&["migrate-registrations", "--client", "gemini", "--json"]);
+        let report = report(&output);
+        let row = if state == "current" {
+            &report["registrations"][0]
+        } else {
+            &report["left"][0]
+        };
+        assert_eq!(row["state"], state, "{report}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
-}
-
-/// The same in Codex's file: one line changes. An entry with a folder of its
-/// own is left alone, because that folder may be gone too and a relative path
-/// may need it; the report says what to set.
-#[test]
-fn a_codex_entry_whose_launcher_is_gone_changes_only_its_command() {
-    let home = Home::new();
-    home.install_native();
-    let layout = home.layout();
-    let folder = home.0.join("codex");
-    fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("config.toml");
-    let text = |command: &Path, cwd: &str| {
-        format!(
-            "model = \"x\"\n\n[mcp_servers.pseudolife-memory]\ncommand = {}\nargs = [ ] # mine\n{cwd}tool_timeout_sec = 7\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_NO_SPAWN = \"1\"\nPSEUDOLIFE_MCP_TOKEN_FILE = \"own.token\"\n",
-            serde_json::to_string(command).unwrap()
-        )
-    };
-    let gone = home.0.join("old-place").join(BINARY);
-    let run = |before: &str| {
-        fs::write(&file, before).unwrap();
-        let output = home.run(&["migrate-registrations", "--client", "codex", "--json"]);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        (report(&output), fs::read_to_string(&file).unwrap())
-    };
-    let (moved, after) = run(&text(&gone, ""));
-    assert_eq!(after, text(&layout.launcher, ""), "{moved}");
-
-    let own = text(&gone, "cwd = \"own\"\n");
-    let (left, after) = run(&own);
-    assert_eq!(after, own, "{left}");
-    let detail = left["left"][0]["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("no longer on disk")
-            && detail.contains(&layout.launcher.display().to_string())
-            && detail.contains("\"cwd\""),
-        "{detail}"
-    );
 }
 
 #[test]
@@ -365,9 +432,9 @@ fn a_gemini_file_with_comments_is_read_and_never_rewritten() {
     };
     let current = run(&layout.launcher);
     assert_eq!(current["registrations"][0]["state"], "current", "{current}");
-    let gone = run(&home.0.join("old-place").join(BINARY));
-    assert_eq!(gone["registrations"][0]["state"], "failed", "{gone}");
-    let detail = gone["registrations"][0]["detail"].as_str().unwrap();
+    let old = run(&layout.root.join("000001").join(BINARY));
+    assert_eq!(old["registrations"][0]["state"], "failed", "{old}");
+    let detail = old["registrations"][0]["detail"].as_str().unwrap();
     assert!(detail.contains("has comments"), "{detail}");
     assert!(
         detail.contains(&layout.launcher.display().to_string()),

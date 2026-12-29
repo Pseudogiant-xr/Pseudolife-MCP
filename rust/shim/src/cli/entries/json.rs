@@ -107,13 +107,16 @@ pub(in crate::cli) fn claude_desktop() -> Result<Vec<[Place; 2]>, Refusal> {
         .collect())
 }
 
-pub(in crate::cli) fn gemini() -> Result<Place, Refusal> {
-    Ok(Place {
+/// Gemini CLI's registration in each of its files, the one that it uses in
+/// this environment first.
+pub(in crate::cli) fn gemini() -> Result<Vec<Place>, Refusal> {
+    let place = |path| Place {
         app: App::Gemini,
         part: Part::Registration,
-        path: paths::gemini_settings()?,
+        path,
         way: way(&["mcpServers", SERVER]),
-    })
+    };
+    Ok(paths::gemini_settings()?.into_iter().map(place).collect())
 }
 
 pub(in crate::cli) fn antigravity() -> Result<Place, Refusal> {

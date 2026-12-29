@@ -102,6 +102,11 @@ def _custom_config(client: str, command: str, no_spawn: str | None = None) -> st
     return f"transport: stdio\ncommand: {command}\nargs: -m private_bridge{env}"
 
 
+def _asked_to_migrate(calls: list[str], client: str) -> bool:
+    name = {"claude": "claude-code"}.get(client, client)
+    return any(call.startswith(f"launcher|installer migrate-registrations --client {name} ") for call in calls)
+
+
 def _http_config(client: str) -> str:
     if client == "gemini":
         return json.dumps({"mcpServers": {"pseudolife-memory": {"url": "http://127.0.0.1:8765/mcp", "type": "http"}}})
@@ -147,7 +152,7 @@ def _run_bash_existing(
     bash: str, tmp_path: Path, *, client: str, config: str, manager_exit: int,
     shadowed_path: bool = False, existing: bool = True, migrate_exit: int = 3,
     complete: bool = False, bearer: bool = False, gemini_flags: bool = False,
-    gemini_list_stream: str = "stderr", inherited_credential: bool = False,
+    gemini_list_stream: str = "stderr", inherited_credential: bool = False, requested: bool = True,
 ) -> subprocess.CompletedProcess[bytes]:
     """``manager_exit``: the native client install's result (0 installs);
     ``migrate_exit``: 0 makes the launcher's registration move report a
@@ -217,7 +222,7 @@ export FAKE_LAUNCHER='{installed_bin_shell}/pseudolife-mcp' FAKE_MIGRATE_EXIT='{
 export PSEUDOLIFE_SHIM_RUNTIMES='{installed_bin_shell}/runtimes' PSEUDOLIFE_SHIM_LAUNCHER='{installed_bin_shell}/pseudolife-mcp'
 repo='{repo}'
 CLIENTS='{client}'
-REQUESTED_CLIENTS='{client}'
+REQUESTED_CLIENTS='{client if requested else ''}'
 TRANSPORT=shim
 CLIENT_DAEMON_URL=http://127.0.0.1:8765
 if [ '{client}' = gemini ] && [ "$FAKE_EXISTING" = yes ]; then
@@ -302,7 +307,7 @@ def test_install_sh_preserves_custom_stdio_registration_and_warns(
     output = (proc.stdout + proc.stderr).decode(errors="replace")
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
     assert proc.returncode == 0
-    assert "launcher|installer migrate-registrations --client " + {"claude": "claude-code"}.get(client, client) in calls
+    assert _asked_to_migrate(calls, client)
     assert "custom registered command" in output
     assert "/opt/private/pseudolife-mcp" not in output
     assert "STATE=failed" in output
@@ -364,7 +369,7 @@ def test_install_sh_gemini_rerun_on_the_native_launcher_names_its_command(
     assert "unbound variable" not in output
     assert f"STATE={state}\n" in output
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
-    assert "launcher|installer migrate-registrations --client gemini" in calls
+    assert _asked_to_migrate(calls, "gemini")
     if migrate_exit == 3:
         # The registered command, as the selected Bash spells the fixture path.
         named = re.search(r"registration names the native launcher (\S+), but the native client could not confirm it", output)
@@ -480,7 +485,7 @@ def _run_powershell_existing(
     tmp_path: Path, *, client: str, config: str, manager_exit: int,
     shadowed_path: bool = False, existing: bool = True, migrate_exit: int = 3,
     complete: bool = False, bearer: bool = False, gemini_flags: bool = False,
-    gemini_list_stream: str = "stderr", inherited_credential: bool = False,
+    gemini_list_stream: str = "stderr", inherited_credential: bool = False, requested: bool = True,
 ) -> subprocess.CompletedProcess[bytes]:
     """The arguments of ``_run_bash_existing``."""
     if client == "gemini":
@@ -554,7 +559,7 @@ def _run_powershell_existing(
     script = f"""$ErrorActionPreference = 'Stop'
 $repo = '{escaped_repo}'
 $clients = @('{client}')
-$requestedClients = $clients
+$requestedClients = {"$clients" if requested else "@()"}
 $hookState = @{{}}
 $instrState = @{{}}
 $tunnelExit = 0
@@ -646,6 +651,31 @@ def test_a_rerun_keeps_the_gemini_entry_of_another_bank(tmp_path: Path, shell: s
     assert not [call for call in calls if call.startswith("gemini|mcp add") and "--help" not in call]
     assert settings.read_bytes() == OTHER_BANK.encode()
     assert "STATE=present-current\n" in output
+
+
+@pytest.mark.parametrize("requested", [True, False], ids=["requested", "detected"])
+@pytest.mark.parametrize("client", CLIENTS)
+@SHELLS
+def test_an_entry_whose_launcher_is_gone_is_left_and_its_fix_is_the_last_word(
+    tmp_path: Path, shell: str, client: str, requested: bool,
+) -> None:
+    """The client says what to run. The entry has no guard either, and the
+    advice for that (edit it in place) would contradict it."""
+    config = _custom_config(client, "/opt/private/pseudolife-mcp")
+    proc, output, calls, settings = _run_existing(
+        shell, tmp_path, client=client, config=config, manager_exit=0, migrate_exit=5,
+        complete=True, bearer=True, gemini_flags=True, requested=requested)
+    assert proc.returncode == (5 if requested else 0), output
+    label = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}[client]
+    which = "Requested" if requested else "Detected"
+    assert proc.stderr.decode().splitlines()[-1] == (
+        f"{which} client setup incomplete ({label}). run the two fixture commands"), output
+    assert "STATE=failed\n" in output
+    assert "custom registered command" not in output and "in place" not in output
+    assert not [call for call in calls if " mcp add" in call.replace("|", " ") and "--help" not in call]
+    assert not [call for call in calls if "mcp remove" in call]
+    if client == "gemini":
+        assert settings.read_bytes() == config.encode()
 
 
 @pytest.mark.parametrize("stream", ["stderr", "stdout"])
@@ -775,7 +805,7 @@ def test_install_ps1_preserves_custom_stdio_registration_and_warns(
     output = (proc.stdout + proc.stderr).decode(errors="replace")
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
     assert proc.returncode == 0
-    assert "launcher|installer migrate-registrations --client " + {"claude": "claude-code"}.get(client, client) in calls
+    assert _asked_to_migrate(calls, client)
     assert "custom registered command" in output
     assert r"D:\Private\pseudolife-mcp.exe" not in output
     assert "STATE=failed" in output

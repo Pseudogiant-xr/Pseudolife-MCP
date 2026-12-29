@@ -14,17 +14,9 @@ pub struct Registration {
     pub env: Value,
 }
 impl Registration {
-    /// Whether the command is the stable launcher. Windows starts the `.exe`
-    /// for a path written without an extension.
-    fn runs_launcher(&self, layout: &Layout) -> bool {
-        let command = Path::new(&self.command);
-        same_path(command, &layout.launcher)
-            || (cfg!(windows)
-                && command.extension().is_none()
-                && same_path(&command.with_extension("exe"), &layout.launcher))
-    }
     pub fn managed(&self, layout: &Layout) -> bool {
-        self.runs_launcher(layout) || runtime_path(Path::new(&self.command), layout).is_some()
+        same_path(Path::new(&self.command), &layout.launcher)
+            || runtime_path(Path::new(&self.command), layout).is_some()
     }
 
     /// Classify installed legacy registrations by their on-disk distribution
@@ -167,19 +159,24 @@ impl Registration {
         }
     }
     /// Whether this entry names a `pseudolife-mcp` by its full path and no
-    /// file is there any more, so that its app cannot start it. Only the
-    /// command decides: the bank that the entry names plays no part. On
-    /// Windows a path without an extension is not judged, because Windows
-    /// completes it.
+    /// file is there any more, so that its app cannot start it.
     pub fn launcher_gone(&self) -> bool {
         let command = Path::new(&self.command);
+        let missing = |path: &Path| {
+            fs::metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        };
         command
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| stem.eq_ignore_ascii_case("pseudolife-mcp"))
             && command.is_absolute()
-            && !(cfg!(windows) && command.extension().is_none())
-            && fs::metadata(command).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            && missing(command)
+            // Windows completes a path without an extension.
+            && (!cfg!(windows)
+                || command.extension().is_some()
+                || ["com", "exe", "bat", "cmd"]
+                    .iter()
+                    .all(|extension| missing(&command.with_extension(extension))))
     }
     pub fn spawns_daemon(&self) -> bool {
         let no_spawn = self
@@ -341,6 +338,12 @@ pub fn gemini_settings() -> PathBuf {
         .unwrap_or_else(home)
         .join(".gemini")
         .join("settings.json")
+}
+/// The settings file in the home folder, when `GEMINI_CLI_HOME` names another
+/// one: a Gemini CLI started without that variable reads it.
+fn other_gemini_settings() -> Option<PathBuf> {
+    let file = home().join(".gemini").join("settings.json");
+    (!same_path(&file, &gemini_settings())).then_some(file)
 }
 pub fn desktop_files() -> Result<Vec<PathBuf>> {
     #[cfg(windows)]
@@ -557,6 +560,9 @@ pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Reg
 
 fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
     let mut found = find_selected_registrations(|_| true)?;
+    let gemini = other_gemini_settings().map_or(Ok(()), |path| {
+        json_registrations("gemini", path, &[SERVER], &mut found)
+    });
     // Update, tunnel checks and pruning need this evidence. The installer’s
     // selected migration and connect must never rewrite an Antigravity entry.
     let path = home().join(".gemini/config/mcp_config.json");
@@ -570,7 +576,7 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
             check_antigravity_recovery(&path)
         })
         .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
-    if let Err(error) = registration
+    if let Err(error) = gemini.and(registration)
         && !update.is_some_and(|(layout, repo)| {
             found
                 .iter()
@@ -581,8 +587,8 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
     }
     Ok(found)
 }
-/// As `find_registrations`, reading only the files of the clients `selected`
-/// admits, so an unreadable configuration of another client cannot block them.
+/// As `find_registrations`, reading only the files that the clients `selected`
+/// admits use in this environment, so an unreadable configuration of another client cannot block them.
 pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Vec<Registration>> {
     let mut found = Vec::new();
     if selected("claude-code") {
@@ -649,10 +655,9 @@ pub(crate) use super::config_file::{
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {
         let args = migrated_args(&registration.args);
-        // None: they stay as the user wrote them, also when there are none.
-        let args = (args != registration.args).then_some(args);
-        if (registration.runs_launcher(layout) || registration.client == "antigravity")
-            && args.is_none()
+        if (same_path(Path::new(&registration.command), &layout.launcher)
+            || registration.client == "antigravity")
+            && args == registration.args
         {
             return Ok(
                 json!({"state":"current","detail":format!("{}: already runs the launcher",registration.client),"backup":null}),
@@ -692,9 +697,7 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
                 .ok_or("client registration disappeared")?;
             verify_registration(&Value::Object(entry.clone()), registration)?;
             entry.insert("command".into(), json!(layout.launcher));
-            if let Some(args) = args {
-                entry.insert("args".into(), json!(args));
-            }
+            entry.insert("args".into(), json!(args));
             entry.remove("cwd");
             serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?
         };
@@ -730,7 +733,7 @@ fn verify_registration(entry: &Value, previous: &Registration) -> Result<()> {
     Ok(())
 }
 
-fn migrate_codex(text: &str, launcher: &Path, args: Option<&[String]>) -> Result<Vec<u8>> {
+fn migrate_codex(text: &str, launcher: &Path, args: &[String]) -> Result<Vec<u8>> {
     let before: toml::Value = toml::from_str(text).map_err(|_| "Codex config is not valid TOML")?;
     let mut expected = before.clone();
     let entry = expected
@@ -742,7 +745,7 @@ fn migrate_codex(text: &str, launcher: &Path, args: Option<&[String]>) -> Result
         "command".into(),
         toml::Value::String(launcher.to_string_lossy().into_owned()),
     );
-    if let Some(args) = args {
+    if entry.contains_key("args") {
         entry.insert(
             "args".into(),
             toml::Value::Array(args.iter().cloned().map(toml::Value::String).collect()),
@@ -774,13 +777,10 @@ fn migrate_codex(text: &str, launcher: &Path, args: Option<&[String]>) -> Result
                     ));
                     saw = true;
                 }
-                "args" => match args {
-                    Some(args) => output.push_str(&format!(
-                        "args = {}{newline}",
-                        serde_json::to_string(args).unwrap()
-                    )),
-                    None => output.push_str(line),
-                },
+                "args" => output.push_str(&format!(
+                    "args = {}{newline}",
+                    serde_json::to_string(args).unwrap()
+                )),
                 _ => {}
             }
         } else {

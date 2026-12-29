@@ -2915,11 +2915,13 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
     # launcher (each changed file is backed up first); editable, self-spawning
     # and unrecognised registrations stay as they are. Status 0 once it runs
     # the launcher, with SHIM_MIGRATED=moved (now) or current (already); 1
-    # leaves it as it was.
+    # leaves it as it was, with SHIM_GONE=what to run when the file it starts
+    # is no longer on disk.
     ensure_shim
     if [ -z "$SHIM_OK" ]; then return 1; fi
     SHIM_MIGRATED=""
-    migrate_output="$("$SHIM_PATH" installer migrate-registrations --client "$1")" || true
+    migrate_output="$("$SHIM_PATH" installer migrate-registrations --client "$1" --installer sh \
+        --daemon-url "${CLIENT_DAEMON_URL:-http://127.0.0.1:8765}" ${CLIENT_ONLY:+--token-file "$TOKEN_FILE"})" || true
     case "$migrate_output" in
         "moved $1 to the native client"*) SHIM_MIGRATED=moved; printf '%s\n' "$migrate_output" ;;
         "$1 already runs the native client"*)
@@ -2927,6 +2929,11 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
             # Where the old Python client stays is said even when the
             # registration needed no edit (it named the stable launcher).
             case "$migrate_output" in *"old Python client"*) echo "  ${migrate_output#*(}" | sed 's/)$//' ;; esac ;;
+        "$1 needs a new entry: "*)
+            SHIM_GONE="${migrate_output%%$'\n'*}"
+            SHIM_GONE="${SHIM_GONE#"$1 needs a new entry: "}"
+            case "$migrate_output" in *$'\n'*) printf '%s\n' "${migrate_output#*$'\n'}" ;; esac
+            return 1 ;;
         *) [ -z "$migrate_output" ] || printf '%s\n' "$migrate_output"; return 1 ;;
     esac
     return 0
@@ -3685,6 +3692,7 @@ fi
 # <<< client token files <<<
 # >>> client registrations >>>
 for selected_client in $CLIENTS; do
+    SHIM_GONE=""
     [ -z "$(client_setup_failure "$selected_client")" ] || continue
     case "$selected_client" in claude|codex|gemini)
         if ! command -v "$selected_client" >/dev/null 2>&1; then
@@ -3800,7 +3808,6 @@ for selected_client in $CLIENTS; do
             codex_guard_unverified=""
             if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$existing_codex_guard" && ! registration_is_http "$existing_codex"; then
                 if ! no_spawn_guard_is_enabled "$existing_codex_guard"; then
-                    warn_unverified_no_spawn_guard "Codex" "codex mcp get pseudolife-memory --json"
                     codex_guard_unverified=1
                 fi
                 managed_registered_shim=""
@@ -3874,11 +3881,14 @@ for selected_client in $CLIENTS; do
                     else
                         warn_client_failure codex "the existing Codex registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                     fi
+                elif [ -n "${SHIM_GONE:-}" ]; then
+                    warn_client_failure codex "$SHIM_GONE"
                 else
                     echo "WARNING: the existing Codex stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                     MCP_CODEX=present-custom
                 fi
-                if [ -n "$codex_guard_unverified" ]; then
+                if [ -n "$codex_guard_unverified" ] && [ -z "${SHIM_GONE:-}" ]; then
+                    warn_unverified_no_spawn_guard "Codex" "codex mcp get pseudolife-memory --json"
                     record_client_failure codex "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 fi
             else
@@ -3965,9 +3975,7 @@ for selected_client in $CLIENTS; do
                 gemini_command=$(native_helper json-field command <<< "$gemini_settings_check" 2>/dev/null) || gemini_command=""
                 case "$gemini_guard_status" in
                     enabled) ;;
-                    absent)
-                        warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in $GEMINI_SETTINGS_FILE"
-                        gemini_guard_unverified=1 ;;
+                    absent) gemini_guard_unverified=1 ;;
                     *)
                         GEMINI_GUARD_WARNING=1
                         echo "WARNING: The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $GEMINI_SETTINGS_FILE." >&2 ;;
@@ -4043,11 +4051,14 @@ for selected_client in $CLIENTS; do
                     else
                         warn_client_failure gemini "the existing Gemini CLI registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                     fi
+                elif [ -n "${SHIM_GONE:-}" ]; then
+                    warn_client_failure gemini "$SHIM_GONE"
                 else
                     echo "WARNING: the existing Gemini CLI stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                     MCP_GEMINI=present-custom
                 fi
-                if [ -n "$gemini_guard_unverified" ]; then
+                if [ -n "$gemini_guard_unverified" ] && [ -z "${SHIM_GONE:-}" ]; then
+                    warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in $GEMINI_SETTINGS_FILE"
                     record_client_failure gemini "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 fi
             else
@@ -4129,7 +4140,6 @@ for selected_client in $CLIENTS; do
         claude_guard_unverified=""
         if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$existing_claude"; then
             if ! no_spawn_guard_is_enabled "$existing_claude"; then
-                warn_unverified_no_spawn_guard "Claude Code" "claude mcp get pseudolife-memory"
                 claude_guard_unverified=1
             fi
             managed_registered_shim=""
@@ -4203,11 +4213,15 @@ for selected_client in $CLIENTS; do
                 else
                     warn_client_failure claude "the existing Claude Code registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                 fi
+            elif [ -n "${SHIM_GONE:-}" ]; then
+                warn_client_failure claude "$SHIM_GONE"
+                continue
             else
                 echo "WARNING: the existing Claude Code stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                 MCP_CLAUDE=present-custom
             fi
             if [ -n "$claude_guard_unverified" ]; then
+                warn_unverified_no_spawn_guard "Claude Code" "claude mcp get pseudolife-memory"
                 record_client_failure claude "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
             fi
         else

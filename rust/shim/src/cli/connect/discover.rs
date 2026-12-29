@@ -1062,7 +1062,7 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 }
 
 fn gemini_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
-    let place = json::gemini()?;
+    let place = json::gemini()?.swap_remove(0);
     let (data, error) = data_of(files::read_json(&place.path)?);
     if let Some(error) = error {
         return Ok(vec![manual(

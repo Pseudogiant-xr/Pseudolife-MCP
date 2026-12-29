@@ -239,15 +239,18 @@ reinstallation. There is no
 before filesystem mutation. Setup owns the subsequent registration step:
 
 ```text
-pseudolife-mcp installer migrate-registrations [--client <name>]... [--json]
+pseudolife-mcp installer migrate-registrations [--client <name>]... [--installer sh|ps1] [--daemon-url U] [--token-file T] [--json]
 ```
 
 It refuses (exit 1, nothing changed) until a verified native runtime and the
 stable launcher exist, holds the update lock, and moves `managed` and `legacy`
 registrations (pipx, `pip --user`, a Python runtime venv) with `migrate`
 above. `editable`, `spawning` and unrecognised registrations are reported and
-left alone, and numbered directories holding a Python venv are named as the
-old client left on disk. A rerun that changes nothing prints one line.
+left alone. One whose `pseudolife-mcp` is no longer on disk is left alone as
+`gone`, with the commands that replace it (`--installer`, `--daemon-url` and
+`--token-file` say how that installer runs). Numbered directories holding a
+Python venv are named as the old client left on disk. A rerun that changes
+nothing prints one line.
 
 ## Installers
 

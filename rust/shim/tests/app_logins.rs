@@ -502,6 +502,43 @@ fn every_apps_login_moves_into_the_folder_of_its_bank() {
     assert!(far.requests.lock().unwrap().is_empty());
 }
 
+/// Gemini CLI reads the file in the home folder when it starts without
+/// `GEMINI_CLI_HOME`, so the logins of both files are looked after.
+#[test]
+fn both_settings_files_of_gemini_are_looked_after() {
+    let home = Home::new();
+    let own = bank(&[("l-one", "gemini"), ("l-two", "gemini")]);
+    home.docker(own.port);
+    let files = [
+        home.at(".gemini/settings.json"),
+        home.at("other/.gemini/settings.json"),
+    ];
+    for (file, token) in files.iter().zip(["l-one", "l-two"]) {
+        let login = home.at(".pseudolife-mcp").join(format!("{token}.token"));
+        fs::create_dir_all(login.parent().unwrap()).unwrap();
+        home.token(&login, token);
+        home.json(
+            file,
+            json!({"mcpServers": {"pseudolife-memory":
+                server(json!({URL_KEY: own.url, FILE_KEY: login}))}}),
+        );
+    }
+    let other = home.at("other");
+    let other = [("GEMINI_CLI_HOME", other.to_str().unwrap())];
+    let output = home.client_with(&["installer", "app-logins"], "", &other);
+    assert!(output.status.success(), "{output:?}");
+    for file in &files {
+        let login = home.env(file, CLAUDE)[FILE_KEY]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            Path::new(&login).starts_with(home.at(".pseudolife-mcp/banks")),
+            "{file:?}: {login} {output:?}"
+        );
+    }
+}
+
 /// The installers' own steps: a new entry gets this computer's address and
 /// login together, and one that has a bank already gets neither half.
 #[test]

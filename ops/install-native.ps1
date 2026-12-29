@@ -2808,9 +2808,13 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
     # file is backed up first); editable, self-spawning and unrecognised
     # registrations stay as they are. $RegisteredPath is accepted for the
     # callers' shape; the native step finds the registration itself.
+    # $script:shimGone says what to run when the file that the registration
+    # starts is no longer on disk.
     if (-not (Install-ShimOnce)) { return $false }
+    $migrateBank = @("--daemon-url", $(if ($clientDaemonUrl) { $clientDaemonUrl } else { "http://127.0.0.1:8765" }))
+    if ($ClientOnly) { $migrateBank += "--token-file", $TokenFile }
     try {
-        $output = @(& $script:shimInstallPath installer migrate-registrations --client $Client 2>&1)
+        $output = @(& $script:shimInstallPath installer migrate-registrations --client $Client --installer ps1 @migrateBank 2>&1)
     } catch { return $false }
     $script:shimMigrated = $null
     if ($output | Where-Object { "$_" -like "moved $Client to the native client*" }) { $script:shimMigrated = "moved" }
@@ -2822,6 +2826,10 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
             if ("$line" -match 'old Python client.*\)$') { Write-Host ("  " + ("$line" -replace '^[^(]*\(', '' -replace '\)$', '')) }
         }
         return $true
+    }
+    elseif ("$($output | Select-Object -First 1)".StartsWith("$Client needs a new entry: ")) {
+        $script:shimGone = "$($output[0])".Substring("$Client needs a new entry: ".Length)
+        $output = @($output | Select-Object -Skip 1)
     }
     foreach ($line in $output) { Write-Host "  $line" }
     return [bool]$script:shimMigrated
@@ -3604,6 +3612,7 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
 # >>> client registrations >>>
 function Install-SelectedClient([string]$selectedClient) {
     $PSNativeCommandUseErrorActionPreference = $false
+    $script:shimGone = $null
     if ($selectedClient -eq "antigravity") {
         if ($Transport -ne "shim" -or -not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
             Write-ClientSetupFailure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with -Transport shim."
@@ -3713,7 +3722,6 @@ function Install-SelectedClient([string]$selectedClient) {
             $codexGuardUnverified = $false
             if (($Transport -eq "shim") -and -not (Test-McpHttpRegistration $existingCodexGuard) -and -not (Test-McpHttpRegistration $existingCodex)) {
                 if (-not (Test-NoSpawnGuardEnabled $existingCodexGuard)) {
-                    Write-UnverifiedNoSpawnGuard "Codex" "codex mcp get pseudolife-memory --json"
                     $codexGuardUnverified = $true
                 }
                 $registeredShim = Get-RegisteredStdioCommand $existingCodex
@@ -3777,11 +3785,14 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "codex" "The existing Codex registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "codex" $script:shimGone
                 } else {
                     Write-Warning "The existing Codex stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["codex"] = "present-custom"
                 }
-                if ($codexGuardUnverified) {
+                if ($codexGuardUnverified -and -not $script:shimGone) {
+                    Write-UnverifiedNoSpawnGuard "Codex" "codex mcp get pseudolife-memory --json"
                     Set-ClientSetupFailure "codex" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
@@ -3859,7 +3870,6 @@ function Install-SelectedClient([string]$selectedClient) {
                 switch ($guardReport.status) {
                     "enabled" { }
                     "absent" {
-                        Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in $($script:geminiSettingsFile)"
                         $geminiGuardUnverified = $true
                     }
                     default {
@@ -3928,11 +3938,14 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "gemini" $script:shimGone
                 } else {
                     Write-Warning "The existing Gemini CLI stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["gemini"] = "present-custom"
                 }
-                if ($geminiGuardUnverified) {
+                if ($geminiGuardUnverified -and -not $script:shimGone) {
+                    Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in $($script:geminiSettingsFile)"
                     Set-ClientSetupFailure "gemini" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
@@ -4008,7 +4021,6 @@ function Install-SelectedClient([string]$selectedClient) {
             $claudeGuardUnverified = $false
             if (($Transport -eq "shim") -and -not (Test-McpHttpRegistration $existingClaude)) {
                 if (-not (Test-NoSpawnGuardEnabled $existingClaude)) {
-                    Write-UnverifiedNoSpawnGuard "Claude Code" "claude mcp get pseudolife-memory"
                     $claudeGuardUnverified = $true
                 }
                 $registeredShim = Get-RegisteredStdioCommand $existingClaude
@@ -4072,11 +4084,15 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "claude" "The existing Claude Code registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "claude" $script:shimGone
+                    return
                 } else {
                     Write-Warning "The existing Claude Code stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["claude"] = "present-custom"
                 }
                 if ($claudeGuardUnverified) {
+                    Write-UnverifiedNoSpawnGuard "Claude Code" "claude mcp get pseudolife-memory"
                     Set-ClientSetupFailure "claude" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
