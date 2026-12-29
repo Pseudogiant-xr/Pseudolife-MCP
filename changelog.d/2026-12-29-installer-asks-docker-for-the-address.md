@@ -1,0 +1,6 @@
+### Changed (2026-12-29 — The installer asks Docker which address is this computer's bank)
+
+- When the installer gives an app this computer's own login, it asks Docker at which address the daemon's container is published, and stores the login for that address. `localhost`, any address of this computer that the container is published at, and the one that `pseudolife-mcp expose` set up count too. A first install does not have to wait until the daemon answers.
+- For any other address the installer leaves the app as it is and says why, with the next step: the address of this computer's bank, or, for a bank on another computer, `--client-only --daemon-url <address> --pairing-code <code>` with a code from `pseudolife-mcp invite <name>` there.
+- If Docker works on another computer or through a TCP address (`DOCKER_HOST=tcp://...`), or the program that `PSEUDOLIFE_DOCKER` names has no `docker context inspect`, Docker cannot say where the container is published, and the same line comes.
+- `--client-only` works as before.

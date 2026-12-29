@@ -202,14 +202,13 @@ SHIM_COMMANDS = {
     # change; it reads connect's file helpers.
     "entries": UPDATE_CYCLE,
     "conductor_watch": ("conductor_watch",),
-    # expose's rows include move's, added while the import scan still read
-    # move's help text ("use `expose status`") as a use of expose; the scan
-    # reads code only now, so they are wider than it requires.
-    "expose": ("expose", "move", "console", "conductor_watch"),
+    # update asks expose whether an address is one it set up, and expose reads
+    # move's argv and stream helpers.
+    "expose": UPDATE_CYCLE,
     # maintainer imports update's code, so it reaches the cycle's rows.
     "maintainer": ("maintainer", "maintainer_setup") + UPDATE_CYCLE,
     "coordination_recovery": ("coordination_recovery",),
-    "move_cli.rs": ("move", "console", "conductor_watch", "expose"),
+    "move_cli.rs": UPDATE_CYCLE,
     # No test_login entry: every cli and W1-C shard prepares its PostgreSQL
     # with rust/cli_harness/lease_ci.py, which runs the native `test-login
     # create`, so that command's code reaches the whole binary's rows.

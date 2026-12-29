@@ -11401,6 +11401,12 @@ There is nothing to do, and each app that changed gets one line.
   holds for it already, by the same rules, and else that bank's present token.
   For that its settings have to name the address itself
   (`http://127.0.0.1:8765` by default) and not `localhost`.
+- An installer that hands an app this computer's own token asks Docker for the
+  address first. It has to be one at which the daemon's container is
+  published, or the one that `pseudolife-mcp expose` set up. For any other
+  address the entry stays as it is, and one line gives the reason and the next
+  step: the right address, or the installer with `--client-only`,
+  `--daemon-url` and `--pairing-code` for a bank on another computer.
 - The earlier token files stay where they are, so a session that is still
   open, and an earlier release, keep working.
 - An app that cannot be changed keeps what it has, and one line names it, its

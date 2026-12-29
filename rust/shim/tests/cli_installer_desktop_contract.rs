@@ -1,6 +1,8 @@
 //! `pseudolife-mcp installer claude-desktop`: the real binary in a
 //! throwaway, private home, registering itself (so the token-file probe
 //! reads the native client's own `--help`). Never the real Desktop config.
+mod common;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -44,6 +46,7 @@ impl Home {
             .env("LOCALAPPDATA", self.0.join("Local"))
             .env("APPDATA", self.0.join("Roaming"))
             .env("PATH", self.0.join("empty-path"))
+            .envs(common::docker::environment(&self.0))
             .env("PSEUDOLIFE_DESKTOP_TOKEN_SOURCE", TOKEN)
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
             .args(["installer", "claude-desktop", "--command", binary])
@@ -70,6 +73,7 @@ fn all_text(output: &Output) -> String {
 #[test]
 fn registers_itself_with_a_private_token_file_then_reruns_quietly() {
     let home = Home::new();
+    common::docker::stand_in(&home.0, 8765, None);
     let token_file = home.0.join("pseudolife/claude-desktop.token");
     let token_text = token_file.to_string_lossy().into_owned();
     let args = [

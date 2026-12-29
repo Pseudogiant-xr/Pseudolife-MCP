@@ -8,8 +8,9 @@ use crate::cli::connect::starts::Starts;
 use crate::cli::entries;
 use crate::cli::entries::asking::Http;
 use crate::cli::entries::folders::{Asked, Bank, Folders, HeldUp, Named, Report, Standing};
-use crate::cli::entries::own_bank::{Docker, Local};
+use crate::cli::entries::own_bank::{self, Docker, Local, Network, Why};
 use serde_json::{Value, json};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::RecvTimeoutError;
@@ -147,26 +148,115 @@ fn docker() -> Cli {
         .unwrap_or_else(|| "docker".into()))
 }
 
-/// Whether an installer may store this computer's own token for `url`. A
-/// loopback address is its own. Another one comes from the installation's
-/// settings, and can name another bank by now: what answers there has to
-/// show the fingerprint of the bank in this computer's container.
+/// Whether an installer may give an app this computer's own token for `url`,
+/// asked before it is stored or sent: `url` has to lead to this computer's
+/// container ([`own_bank::leads`]). Else the reason and the way on.
 pub(in crate::cli) fn own_address(url: &str) -> Result<(), String> {
-    if crate::daemon_url::is_loopback(url) {
-        return Ok(());
+    let runtime = runtime().map_err(|error| error.to_string())?;
+    let here = Here(runtime);
+    let health = || here.0.block_on(Http.health(url));
+    own_bank::leads(&docker(), &here, DAEMON_CONTAINER, url, health)
+        .map_err(|why| refusal(url, &why))
+}
+
+/// This computer's network.
+struct Here(tokio::runtime::Runtime);
+
+impl Network for Here {
+    /// A connection to an own address comes from that address. This one is a
+    /// UDP socket's, which sends nothing.
+    fn holds(&self, ip: IpAddr) -> bool {
+        let any: IpAddr = if ip.is_ipv4() {
+            Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            Ipv6Addr::UNSPECIFIED.into()
+        };
+        UdpSocket::bind((any, 0))
+            .and_then(|socket| {
+                socket.connect((ip, 9))?;
+                socket.local_addr()
+            })
+            .is_ok_and(|from| from.ip() == ip)
     }
-    let health = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()
-        .and_then(|runtime| runtime.block_on(Http.health(url)));
-    let find = || Local::find(&docker(), DAEMON_CONTAINER, std::thread::sleep);
-    if health.is_some_and(|health| find().shows(&health)) {
-        return Ok(());
+    fn closed(&self, ip: IpAddr, port: u16) -> bool {
+        TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
     }
-    Err(format!(
-        "this installation's settings name the bank at {url}, and it was not confirmed that this computer's own bank answers there, so its token was not stored for that address. Check PSEUDOLIFE_MCP_DAEMON_URL in ops/.env, or start the daemon and rerun. For a bank on another computer, run the installer with --client-only --daemon-url {url}"
-    ))
+    fn forwards(&self, ip: IpAddr, port: u16) -> bool {
+        self.0.block_on(crate::cli::expose::forwards_here(ip, port))
+    }
+}
+
+fn refusal(url: &str, why: &Why) -> String {
+    let (address, client, code) = if cfg!(windows) {
+        ("-DaemonUrl", "-ClientOnly -DaemonUrl", "-PairingCode")
+    } else {
+        (
+            "--daemon-url",
+            "--client-only --daemon-url",
+            "--pairing-code",
+        )
+    };
+    let rerun = "then run the installer again";
+    // A login of the app's own, which works wherever the bank is.
+    let pair = format!(
+        "run the installer with {client} {url} {code} <code>. Its code comes from pseudolife-mcp invite <name>, run on that bank's computer"
+    );
+    let named = |own: &str| {
+        // The option with an address that is not loopback asks for a client
+        // without a bank of its own.
+        let option = if crate::daemon_url::is_loopback(own) {
+            format!("{address}, or ")
+        } else {
+            String::new()
+        };
+        format!("name {own} ({option}PSEUDOLIFE_MCP_DAEMON_URL in ops/.env)")
+    };
+    let (why, way) = match why {
+        Why::NoDocker => (
+            "Docker was not found".to_owned(),
+            format!("Put docker on PATH, {rerun}"),
+        ),
+        Why::NotStarted => (
+            "the program that PSEUDOLIFE_DOCKER names could not be started".into(),
+            format!("Unset it, or set it to the docker program's full path, {rerun}"),
+        ),
+        Why::Elsewhere => (
+            "Docker works on another computer here".into(),
+            format!("To use the bank there, {pair}"),
+        ),
+        Why::Unplaced => (
+            "Docker did not say that it works on this computer (docker context inspect)".into(),
+            format!("To use the bank there, {pair}"),
+        ),
+        Why::Silent => (
+            "Docker did not answer".into(),
+            format!("Check docker info, {rerun}"),
+        ),
+        Why::NoContainer => (
+            format!("Docker has no container {DAEMON_CONTAINER}"),
+            "Run the installer again".into(),
+        ),
+        Why::NoPort => (
+            format!("the container {DAEMON_CONTAINER} is not running, or publishes no port"),
+            format!("Start it (docker start {DAEMON_CONTAINER}), {rerun}"),
+        ),
+        Why::At(own) => (
+            format!("this computer's bank is at {own}"),
+            format!(
+                "To use this computer's bank, {}. To use the bank at {url}, {pair}",
+                named(own)
+            ),
+        ),
+        Why::Shared(ip) => (
+            format!("localhost also means {ip}, where something else answers"),
+            format!("Name 127.0.0.1 or [::1] instead of localhost, {rerun}"),
+        ),
+        Why::AnotherBank => (
+            "another bank answers there".into(),
+            format!("Stop what else listens on that port, {rerun}"),
+        ),
+    };
+    format!("the token of this computer's own bank was not used for {url}: {why}. {way}")
 }
 
 /// What an installer does with `pair`, the login that `app` has in `file`, in
@@ -232,6 +322,45 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computers_addresses_are_told_from_others() {
+        let here = Here(runtime().unwrap());
+        // An address of this computer, where it has a network at all.
+        let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+            socket.connect("192.0.2.1:9")?;
+            Ok(socket.local_addr()?.ip())
+        });
+        if let Ok(own) = own {
+            assert!(here.holds(own), "{own}");
+        }
+        assert!(here.holds(Ipv4Addr::LOCALHOST.into()));
+        for other in ["192.0.2.1", "2001:db8::1", "0.0.0.0"] {
+            assert!(!here.holds(other.parse().unwrap()), "{other}");
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!here.closed(Ipv4Addr::LOCALHOST.into(), port));
+        drop(listener);
+        assert!(here.closed(Ipv4Addr::LOCALHOST.into(), port));
+    }
+
+    /// The installer takes `--daemon-url` with an address that is not
+    /// loopback for a client without a bank of its own.
+    #[test]
+    fn a_refusal_names_the_setting_that_leads_to_the_own_bank() {
+        let said = |own: &str| refusal("http://127.0.0.1:9000", &Why::At(own.into()));
+        let setting = "PSEUDOLIFE_MCP_DAEMON_URL in ops/.env). To use the bank at";
+        let option = if cfg!(windows) {
+            "-DaemonUrl"
+        } else {
+            "--daemon-url"
+        };
+        let near = format!("name http://127.0.0.1:8766 ({option}, or {setting}");
+        assert!(said("http://127.0.0.1:8766").contains(&near));
+        let far = format!("name http://10.0.0.5:8765 ({setting}");
+        assert!(said("http://10.0.0.5:8765").contains(&far));
+    }
 
     /// A step that never ends is left behind, and what it did is still said.
     #[test]

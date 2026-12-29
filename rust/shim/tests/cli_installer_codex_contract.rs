@@ -3,6 +3,7 @@
 //! `codex app-server` (this test binary, started through `CODEX_CLI_PATH`).
 //! Never the real home, never a real Codex configuration.
 mod auth_fixture;
+mod common;
 
 use serde_json::{Value, json};
 use std::{
@@ -110,6 +111,7 @@ impl Home {
             .env(STATE, self.0.join("fake-state.json"))
             .env("PATH", self.0.join("empty-path"))
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
+            .envs(common::docker::environment(&self.0))
             .envs(extra.iter().copied());
         for key in removed {
             command.env_remove(key);
@@ -359,7 +361,8 @@ fn credentials_compare_the_address_beside_the_piped_tokens_file() {
 fn credentials_keep_a_login_that_works() {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
+    let port = listener.local_addr().unwrap().port();
+    let url = format!("http://127.0.0.1:{port}");
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
@@ -390,6 +393,25 @@ fn credentials_keep_a_login_that_works() {
     ] {
         let home = Home::new();
         home.seed(json!({}));
+        // Without a file it is the token of this computer's own bank, which
+        // is not used at an address that is not the container's.
+        if !named {
+            common::docker::stand_in(&home.0, 1, None);
+            let words = [
+                "codex-credentials",
+                "--installer-token-stdin",
+                "--installer-daemon-url",
+                &url,
+            ];
+            let output = home.run(&words, Some(b"fixture-own\n"));
+            let body = report(&output);
+            assert_eq!(output.status.code(), Some(1), "{body}");
+            let why = body["recovery"].as_str().unwrap();
+            assert!(why.contains("bank is at http://127.0.0.1:1."), "{why}");
+            assert!(!home.codex().join("pseudolife").exists());
+            assert!(!home.0.join(".pseudolife-mcp").exists());
+            common::docker::stand_in(&home.0, port, None);
+        }
         let given = home.0.join("given.token");
         protected(&given, "fixture-own");
         let mut args = vec![

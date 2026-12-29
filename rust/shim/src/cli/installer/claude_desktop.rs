@@ -708,6 +708,8 @@ pub(super) struct Host<'a> {
     pub windows: bool,
     pub macos: bool,
     pub probe: &'a dyn Fn(&str, &[&str]) -> Option<bool>,
+    /// [`crate::cli::update::own_address`].
+    pub own_address: &'a dyn Fn(&str) -> Result<(), String>,
 }
 
 pub(super) fn register(options: &Options, host: &Host) -> Outcome {
@@ -867,7 +869,9 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     {
         return refuse(no_desktop_token(0));
     }
-    if own.is_some() {
+    // `own_login` has asked whether the address is this computer's.
+    let asked = own.is_some();
+    if asked {
         existing_file = None;
     }
     let (own_file, own_token) = match own {
@@ -960,9 +964,9 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
                 "a token source was supplied but there is no token-file path; pass --token-file or --default-token-file",
             );
         }
-        if token.is_some() && !options.dry_run {
+        if token.is_some() && !asked && !options.dry_run {
             // An installer's own token, not one from the operator's file.
-            crate::cli::update::own_address(&options.daemon_url).map_err(Refusal)?;
+            (host.own_address)(&options.daemon_url).map_err(Refusal)?;
         }
         if token.is_none() && has_literal && !here && elsewhere.is_none() {
             return refuse(format!(
@@ -1109,6 +1113,7 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         windows: cfg!(windows),
         macos: cfg!(target_os = "macos"),
         probe: &probe,
+        own_address: &crate::cli::update::own_address,
     };
     let outcome = register(&options, &host);
     let mut err = io::stderr().lock();
