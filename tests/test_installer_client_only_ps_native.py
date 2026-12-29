@@ -29,7 +29,7 @@ from tests import native_client_stub as native_stub
 from tests.client_credentials_fixture import read_token, write_token_file
 from tests.installer_fragments import _between
 from tests.test_installer_client_only_native import (
-    GEMINI_ELSEWHERE,
+    GEMINI_ELSEWHERE_HTTP, GEMINI_REFUSALS,
     WRITE_TOKEN_PY, CODE_FORMS, CODEX_HOOK_APPROVAL, CODEX_HOOK_REPORTS, CODEX_PENDING_CASES, COMPLETION_CASES, DENIED_CREDENTIAL,
     NOT_CODES, _pair_report)
 from tests.user_path_guard import user_path_unchanged
@@ -1095,11 +1095,7 @@ def test_incomplete_client_leaves_other_steps_running(tmp_path, kwargs, reason, 
     assert FIXTURE_TOKEN not in _output(proc)
 
 
-@pytest.mark.parametrize("settings,reason", [
-    ("{", "Gemini CLI's settings file "),
-    (GEMINI_ELSEWHERE, f"The existing Gemini CLI registration does not name the daemon at {REMOTE} "
-                       "and was left as it is."),
-], ids=["unreadable", "another-bank"])
+@GEMINI_REFUSALS
 def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(tmp_path, settings, reason):
     ps = _PowerShell(tmp_path)
     proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=settings)
@@ -1110,6 +1106,13 @@ def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(tmp_path, s
         f"Requested client setup incomplete (Gemini CLI). {reason}")
     assert (ps.home / ".gemini" / "settings.json").read_text(encoding="utf-8") == settings
     assert "fixture-other" not in _output(proc)
+
+
+def test_the_advice_names_the_settings_file_that_gemini_reads(tmp_path):
+    ps = _PowerShell(tmp_path)
+    ps.env["GEMINI_CLI_HOME"] = str(ps.home)
+    proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
+    assert f"from {ps.home / '.gemini' / 'settings.json'}, then rerun" in proc.stderr
 
 
 @pytest.mark.parametrize("transport,repair", [

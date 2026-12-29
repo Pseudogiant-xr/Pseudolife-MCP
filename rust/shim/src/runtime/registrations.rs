@@ -160,15 +160,24 @@ impl Registration {
     }
     /// Whether this entry names a `pseudolife-mcp` by its full path and no
     /// file is there any more, so that its app cannot start it. Only the
-    /// command decides: the bank that the entry names plays no part.
+    /// command decides: the bank that the entry names plays no part. Windows
+    /// starts `pseudolife-mcp.exe` for a command without an extension.
     pub fn launcher_gone(&self) -> bool {
         let command = Path::new(&self.command);
         let ours = command
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| stem.eq_ignore_ascii_case("pseudolife-mcp"));
+        let missing = |path: &Path| {
+            fs::metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        };
+        let completed = cfg!(windows) && command.extension().is_none();
         ours && command.is_absolute()
-            && fs::metadata(command).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            && missing(command)
+            && !(completed
+                && ["com", "exe", "bat", "cmd"]
+                    .iter()
+                    .any(|extension| !missing(&command.with_extension(extension))))
     }
     pub fn spawns_daemon(&self) -> bool {
         let no_spawn = self
@@ -638,6 +647,9 @@ pub(crate) use super::config_file::{
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {
         let args = migrated_args(&registration.args);
+        // The folder of an old runtime goes with it. An entry of the user's own
+        // keeps its folder, which a relative path in it may need.
+        let keep_cwd = registration.launcher_gone();
         if (same_path(Path::new(&registration.command), &layout.launcher)
             || registration.client == "antigravity")
             && args == registration.args
@@ -659,7 +671,7 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
                 &serde_json::to_value(entry).map_err(|e| e.to_string())?,
                 registration,
             )?;
-            migrate_codex(text, &layout.launcher, args)?
+            migrate_codex(text, &layout.launcher, args, keep_cwd)?
         } else {
             let mut data = match json_bytes(&before) {
                 // A rewrite would lose the comments.
@@ -681,7 +693,9 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
             verify_registration(&Value::Object(entry.clone()), registration)?;
             entry.insert("command".into(), json!(layout.launcher));
             entry.insert("args".into(), json!(args));
-            entry.remove("cwd");
+            if !keep_cwd {
+                entry.remove("cwd");
+            }
             serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?
         };
         let backup = write_config(&registration.file, &before, &after)?;
@@ -716,7 +730,7 @@ fn verify_registration(entry: &Value, previous: &Registration) -> Result<()> {
     Ok(())
 }
 
-fn migrate_codex(text: &str, launcher: &Path, args: &[String]) -> Result<Vec<u8>> {
+fn migrate_codex(text: &str, launcher: &Path, args: &[String], keep_cwd: bool) -> Result<Vec<u8>> {
     let before: toml::Value = toml::from_str(text).map_err(|_| "Codex config is not valid TOML")?;
     let mut expected = before.clone();
     let entry = expected
@@ -734,7 +748,9 @@ fn migrate_codex(text: &str, launcher: &Path, args: &[String]) -> Result<Vec<u8>
             toml::Value::Array(args.iter().cloned().map(toml::Value::String).collect()),
         );
     }
-    entry.remove("cwd");
+    if !keep_cwd {
+        entry.remove("cwd");
+    }
     let mut output = String::new();
     let mut inside = false;
     let mut saw = false;
@@ -764,6 +780,7 @@ fn migrate_codex(text: &str, launcher: &Path, args: &[String]) -> Result<Vec<u8>
                     "args = {}{newline}",
                     serde_json::to_string(args).unwrap()
                 )),
+                _ if keep_cwd => output.push_str(line),
                 _ => {}
             }
         } else {

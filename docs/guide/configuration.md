@@ -591,11 +591,11 @@ with a warning: a token-gated daemon refuses an HTTP registration, which cannot
 carry a token file, so register the stdio shim instead. The installer reads an
 existing Gemini CLI registration in Gemini CLI's own settings file
 (`~/.gemini/settings.json`, or the one under `GEMINI_CLI_HOME`) and keeps it,
-also when it names another bank. It changes only how the entry starts the client
-(its `command`), and only when that is an old launcher of Pseudolife or a
-`pseudolife-mcp` that is no longer on disk. If the entry has no token for this
-computer's bank, or the file cannot be read, the installer leaves both as they
-are and names the fix.
+also when it names another bank. It changes only how the entry starts the client,
+and only in two cases: a `pseudolife-mcp` that is no longer on disk (its
+`command`) and an old launcher of Pseudolife (`command`, `args` and `cwd`). If
+the entry has no token for this computer's bank, or the file cannot be read, the
+installer leaves both as they are and names the fix.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token

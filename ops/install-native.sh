@@ -3951,6 +3951,7 @@ for selected_client in $CLIENTS; do
         # of `gemini mcp list` decides nothing: it went from stdout to stderr
         # once, and `gemini mcp add` replaces an entry without asking, so only
         # a file that certainly has none gets one (issue #2789).
+        GEMINI_SETTINGS_FILE="${GEMINI_CLI_HOME:-~}/.gemini/settings.json"
         gemini_settings_check=$(native_helper credentials gemini-guard --daemon-url "$CLIENT_DAEMON_URL") || gemini_settings_check=""
         gemini_entry=$(native_helper json-field entry <<< "$gemini_settings_check" 2>/dev/null) || gemini_entry=""
         if [ "$gemini_entry" = stdio ] || [ "$gemini_entry" = http ]; then
@@ -3965,11 +3966,11 @@ for selected_client in $CLIENTS; do
                 case "$gemini_guard_status" in
                     enabled) ;;
                     absent)
-                        warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in ~/.gemini/settings.json"
+                        warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in $GEMINI_SETTINGS_FILE"
                         gemini_guard_unverified=1 ;;
                     *)
                         GEMINI_GUARD_WARNING=1
-                        echo "WARNING: The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json." >&2 ;;
+                        echo "WARNING: The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $GEMINI_SETTINGS_FILE." >&2 ;;
                 esac
                 managed_registered_shim=""
                 bare_registered_shim=""
@@ -4056,7 +4057,11 @@ for selected_client in $CLIENTS; do
             # As for Claude Code below: connect re-points an entry that it can
             # write; one that still names another daemon is left as it is.
             if [ -n "${CLIENT_ONLY:-}" ] && [ "$gemini_bank" != this ] && [ -z "$(client_setup_failure gemini)" ]; then
-                warn_client_failure gemini "The existing Gemini CLI registration does not name the daemon at $CLIENT_DAEMON_URL and was left as it is. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}."
+                if [ "$gemini_entry" = http ]; then
+                    warn_client_failure gemini "The existing Gemini CLI registration is an HTTP one for another address than $CLIENT_DAEMON_URL and was left as it is. Remove its pseudolife-memory entry from $GEMINI_SETTINGS_FILE, then rerun the installer, which adds one for that daemon."
+                    continue
+                fi
+                warn_client_failure gemini "The existing Gemini CLI registration does not name the daemon at $CLIENT_DAEMON_URL and was left as it is. Edit it in place in $GEMINI_SETTINGS_FILE and set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}."
                 continue
             fi
             if client_requires_bearer && [ "$gemini_entry" = http ]; then
@@ -4067,9 +4072,9 @@ for selected_client in $CLIENTS; do
             if client_requires_bearer && [ -z "$gemini_connected" ] && [ -z "$(client_setup_failure gemini)" ]; then
                 # An entry at another bank keeps that bank's rules.
                 if [ "$gemini_credential" = missing ] && [ "$gemini_bank" != other ] && [ -z "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-                    warn_client_failure gemini "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in ~/.gemini/settings.json to a valid token file, then rerun."
+                    warn_client_failure gemini "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in $GEMINI_SETTINGS_FILE to a valid token file, then rerun."
                 elif [ -z "$gemini_credential" ] && [ -n "${GEMINI_TOKEN_FILE:-}" ]; then
-                    GEMINI_CREDENTIAL_WARNING="The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_TOKEN_FILE=$GEMINI_TOKEN_FILE if it has no credential."
+                    GEMINI_CREDENTIAL_WARNING="The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in $GEMINI_SETTINGS_FILE and set PSEUDOLIFE_MCP_TOKEN_FILE=$GEMINI_TOKEN_FILE if it has no credential."
                     printf 'WARNING: %s\n' "$GEMINI_CREDENTIAL_WARNING" >&2
                 fi
             fi
@@ -5002,7 +5007,7 @@ client_setup_warnings() {
         esac
     fi
     if [ "${CODEX_RUNTIME_DEFAULTS:-}" = failed ]; then printf 'Codex runtime defaults were not confirmed. %s\n' "$CODEX_RUNTIME_RECOVERY"; fi
-    if [ -n "${GEMINI_GUARD_WARNING:-}" ]; then echo "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json."; fi
+    if [ -n "${GEMINI_GUARD_WARNING:-}" ]; then echo "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ${GEMINI_SETTINGS_FILE:-~/.gemini/settings.json}."; fi
     if [ -n "${GEMINI_CREDENTIAL_WARNING:-}" ]; then printf '%s\n' "$GEMINI_CREDENTIAL_WARNING"; fi
     if [ -n "${CODEX_INSTRUCTION_WARNING:-}" ]; then echo "Codex standing instructions could not be written. Check the Codex home and file permissions."; fi
     for state in "${INSTR_CLAUDE:-}" "${INSTR_CODEX:-}" "${INSTR_GEMINI:-}" "${INSTR_GENERIC:-}"; do

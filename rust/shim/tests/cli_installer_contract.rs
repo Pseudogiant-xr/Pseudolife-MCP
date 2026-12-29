@@ -269,14 +269,9 @@ fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_setti
     let (moved, _, after) = run(&gone);
     assert_eq!(moved["registrations"][0]["state"], "migrated", "{moved}");
     assert_eq!(moved["old_unregistered"], json!([]), "{moved}");
-    let mut expected = entry(&layout.launcher);
-    expected["mcpServers"]["pseudolife-memory"]
-        .as_object_mut()
-        .unwrap()
-        .shift_remove("cwd");
     assert_eq!(
         serde_json::from_slice::<Value>(&after).unwrap(),
-        expected,
+        entry(&layout.launcher),
         "{moved}"
     );
     let backup = moved["registrations"][0]["backup"].as_str().unwrap();
@@ -286,15 +281,39 @@ fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_setti
     );
 
     // Near misses: another program that is gone, and a pseudolife-mcp that
-    // is there but that nothing here installed.
+    // is there but that nothing here installed, on Windows also written
+    // without the `.exe` that Windows adds.
     let foreign = home.0.join("own").join(BINARY);
     fs::create_dir_all(foreign.parent().unwrap()).unwrap();
     fs::write(&foreign, "own bridge").unwrap();
-    for command in [home.0.join("old-place").join("bridge"), foreign] {
+    let short = foreign.with_extension("");
+    for command in [home.0.join("old-place").join("bridge"), foreign, short] {
         let (left, before, after) = run(&command);
         assert_eq!(left["registrations"], json!([]), "{left}");
         assert_eq!(after, before);
     }
+}
+
+/// The same in Codex's file: one line changes, and the folder that a relative
+/// path in the entry may need stays.
+#[test]
+fn a_codex_entry_whose_launcher_is_gone_changes_only_its_command() {
+    let home = Home::new();
+    home.install_native();
+    let layout = home.layout();
+    let folder = home.0.join("codex");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("config.toml");
+    let text = |command: &Path| {
+        format!(
+            "model = \"x\"\n\n[mcp_servers.pseudolife-memory]\ncommand = {}\nargs = []\ncwd = \"own\"\ntool_timeout_sec = 7\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_NO_SPAWN = \"1\"\nPSEUDOLIFE_MCP_TOKEN_FILE = \"own.token\"\n",
+            serde_json::to_string(command).unwrap()
+        )
+    };
+    fs::write(&file, text(&home.0.join("old-place").join(BINARY))).unwrap();
+    let output = home.run(&["migrate-registrations", "--client", "codex", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&layout.launcher));
 }
 
 #[test]

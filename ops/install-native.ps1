@@ -3847,6 +3847,7 @@ function Install-SelectedClient([string]$selectedClient) {
         # `gemini mcp list` decides nothing: it went from stdout to stderr
         # once, and `gemini mcp add` replaces an entry without asking, so only
         # a file that certainly has none gets one (issue #2789).
+        $script:geminiSettingsFile = if ($env:GEMINI_CLI_HOME) { Join-Path $env:GEMINI_CLI_HOME ".gemini/settings.json" } else { "~/.gemini/settings.json" }
         $guardOutput = Invoke-NativeHelper credentials gemini-guard --daemon-url $clientDaemonUrl
         $guardReport = try { $guardOutput -join "`n" | ConvertFrom-Json } catch { $null }
         if ($guardReport.entry -in "stdio", "http") {
@@ -3858,12 +3859,12 @@ function Install-SelectedClient([string]$selectedClient) {
                 switch ($guardReport.status) {
                     "enabled" { }
                     "absent" {
-                        Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in ~/.gemini/settings.json"
+                        Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in $($script:geminiSettingsFile)"
                         $geminiGuardUnverified = $true
                     }
                     default {
                         $script:geminiGuardWarning = $true
-                        Write-Warning "The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json."
+                        Write-Warning "The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)."
                     }
                 }
                 $geminiCommand = [string]$guardReport.command
@@ -3941,7 +3942,11 @@ function Install-SelectedClient([string]$selectedClient) {
             # As for Claude Code below: connect re-points an entry that it can
             # write; one that still names another daemon is left as it is.
             if ($ClientOnly -and $guardReport.bank -ne "this" -and -not $script:clientSetupFailures["gemini"]) {
-                Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration does not name the daemon at $clientDaemonUrl and was left as it is. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile."
+                if ($guardReport.entry -eq "http") {
+                    Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration is an HTTP one for another address than $clientDaemonUrl and was left as it is. Remove its pseudolife-memory entry from $($script:geminiSettingsFile), then rerun the installer, which adds one for that daemon."
+                    return
+                }
+                Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration does not name the daemon at $clientDaemonUrl and was left as it is. Edit it in place in $($script:geminiSettingsFile) and set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile."
                 return
             }
             if ($tokenState -in "minted", "present", "remote" -and $guardReport.entry -eq "http") {
@@ -3952,9 +3957,9 @@ function Install-SelectedClient([string]$selectedClient) {
                 $script:connectedClients -notcontains "gemini" -and -not $script:clientSetupFailures["gemini"]) {
                 # An entry at another bank keeps that bank's rules.
                 if ($geminiCredential -eq "missing" -and $guardReport.bank -ne "other" -and -not ($env:PSEUDOLIFE_MCP_TOKEN -or $env:PSEUDOLIFE_MCP_TOKEN_FILE)) {
-                    Write-ClientSetupFailure "gemini" "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in ~/.gemini/settings.json to a valid token file, then rerun."
+                    Write-ClientSetupFailure "gemini" "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in $($script:geminiSettingsFile) to a valid token file, then rerun."
                 } elseif (-not $geminiCredential -and $geminiTokenFile) {
-                    $script:geminiCredentialWarning = "The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile if it has no credential."
+                    $script:geminiCredentialWarning = "The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in $($script:geminiSettingsFile) and set PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile if it has no credential."
                     Write-Warning $script:geminiCredentialWarning
                 }
             }
@@ -4808,7 +4813,7 @@ function Get-ClientSetupWarnings {
         "Codex hook setup needs attention. $(Get-CodexHookCompletionReason)"
     }
     if ($script:codexRuntimeDefaults -eq "failed") { "Codex runtime defaults were not confirmed. $script:codexRuntimeRecovery" }
-    if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json." }
+    if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)." }
     if ($script:geminiCredentialWarning) { $script:geminiCredentialWarning }
     if ($script:codexInstructionWarning -or $codexSetup.instructions_error) { "Codex standing instructions could not be written. Check the Codex home and file permissions." }
     foreach ($state in $instrState.Values) {
