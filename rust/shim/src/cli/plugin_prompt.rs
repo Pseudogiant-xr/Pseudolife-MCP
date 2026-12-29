@@ -6,8 +6,9 @@
 //!
 //! A prompt waits for this, so every failure is silent and exits 0. An exit
 //! code other than 0 means that nothing was read from stdin, and the script
-//! that started this runs its own copy: a client older than this mode answers
-//! it with 2.
+//! that started this runs its own copy: for the note of an https bank, for a
+//! login that is refused (the script names the reason), and for a client older
+//! than this mode, which answers it with 2.
 use super::briefing_hook as hook;
 use super::doorbell_seen;
 use crate::board::identity::hex_hash;
@@ -42,12 +43,16 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let runtime = if note {
+    let request = if note {
+        let codex = json || codex_context();
+        let Some((url, token)) = login(codex).filter(|(url, _)| url.starts_with("http://")) else {
+            return ExitCode::FAILURE;
+        };
         match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         {
-            Ok(runtime) => Some(runtime),
+            Ok(runtime) => Some((runtime, codex, url, token)),
             Err(_) => return ExitCode::FAILURE,
         }
     } else {
@@ -57,9 +62,10 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     if io::stdin().lock().read_to_end(&mut input).is_ok()
         && let Some(session) = session(&input)
     {
-        match runtime {
-            Some(runtime) => {
-                let _ = finish(runtime, memory_note(&session, json));
+        match request {
+            Some((runtime, codex, url, token)) => {
+                let note = memory_note(&session, json, codex, &url, token.as_deref());
+                let _ = finish(runtime, note);
             }
             None => {
                 let _ = board(&input, &session, json);
@@ -122,7 +128,7 @@ fn codex_context() -> bool {
 }
 
 /// The address and the token for it, by the rules of `session-start.sh`;
-/// `None` sends nothing.
+/// `None` is a refusal.
 fn login(codex: bool) -> Option<(String, Option<String>)> {
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     login_from(codex, set, || {
@@ -238,9 +244,13 @@ fn shim_key(directory: &Path, own: &str, session: &str) -> String {
         .unwrap_or_else(|| own.to_owned())
 }
 
-async fn memory_note(session: &str, json: bool) -> Option<()> {
-    let codex = json || codex_context();
-    let (url, token) = login(codex)?;
+async fn memory_note(
+    session: &str,
+    json: bool,
+    codex: bool,
+    url: &str,
+    token: Option<&str>,
+) -> Option<()> {
     let directory = hook::mark_directory()?;
     let key = hex_hash(session.as_bytes());
     let mark = directory.join(format!("{key}.mark"));
@@ -263,11 +273,11 @@ async fn memory_note(session: &str, json: bool) -> Option<()> {
     if let Some(agent) = agent {
         target.push_str(&format!("&agent={agent}"));
     }
-    let bearer = hook::bearer(token.as_deref())?;
+    let bearer = hook::bearer(token)?;
     let reply = tokio::time::timeout(
         REQUEST,
         super::hook_http::get_at_a_prompt(
-            &url,
+            url,
             &target,
             bearer.as_deref(),
             REQUEST,
@@ -370,7 +380,7 @@ fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
     if plain(&digest)
         && let Ok(content) = fs::read(&digest)
     {
-        // Mail that could not be printed stays unseen, and the flag with it.
+        // What could not be shown keeps the flag.
         show(&content, &file("seen"), &file("reprint"), &key, now, json).ok()?;
     }
     // The flag asks for one prompt only, digest or not.
@@ -406,12 +416,19 @@ fn show(
     if let Some(watermark) = watermark
         && (watermark > last || again)
     {
+        // Each form in its script's order. In `lifecycle.ps1` mail whose mark
+        // cannot be saved is not shown; in bash mail that could not be printed
+        // stays unseen.
+        let mark = || write(seen, &format!("{watermark}\n"), false);
+        if json && watermark > last {
+            mark()?;
+        }
         if !body.is_empty() {
             emit(body, json)?;
             printed = String::from_utf8_lossy(body).chars().count() + 1;
         }
-        if watermark > last {
-            let _ = write(seen, &format!("{watermark}\n"), false);
+        if !json && watermark > last {
+            let _ = mark();
         }
     }
     ledger(

@@ -588,9 +588,10 @@ if ($Event -in 'UserPromptSubmit', 'CoordinationPrompt') {
         if ($Event -eq 'UserPromptSubmit') {
             $work = 'note'
             # Behind a proxy the request stays .NET's, which follows the
-            # variables and the Windows proxy settings.
+            # variables and the Windows proxy settings. The client itself
+            # leaves an https bank and a refused login to the code below.
             $settings = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-            if ($env:HTTP_PROXY -or $env:HTTPS_PROXY -or $env:ALL_PROXY -or ($IsWindows -and
+            if ($env:HTTP_PROXY -or $env:ALL_PROXY -or ($IsWindows -and
                 ([Microsoft.Win32.Registry]::GetValue($settings, 'ProxyEnable', 0) -or
                  [Microsoft.Win32.Registry]::GetValue($settings, 'AutoConfigURL', '')))) { $ask = $false }
         }

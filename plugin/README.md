@@ -270,8 +270,9 @@ By hand:
 
   You wait for these two at every prompt, so the installed `pseudolife-mcp`
   client does their work. The scripts do it themselves when there is no such
-  client or it is older than this, and for the memory note also when a proxy
-  variable or Windows' proxy setting is set.
+  client or it is older than this, and for the memory note also when the bank's
+  address is `https`, the login is refused, or a proxy variable or Windows'
+  proxy setting is set.
 - **SessionEnd hook** — closes the session's episode and clears the
   active-session pointer when the session ends.
 - **Stop hook** (on by default since 2026-09-28; `PSEUDOLIFE_AGENT_WAKE_HOOK=0`

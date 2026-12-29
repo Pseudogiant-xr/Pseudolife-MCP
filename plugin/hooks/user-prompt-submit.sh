@@ -14,20 +14,22 @@ esac
 DIGESTS="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/digests}"
 DECLINED="$DIGESTS/plugin-prompt.declined"
 # With a proxy variable the script's own request is made: that one follows it.
-if [ -z "${http_proxy:-}${HTTP_PROXY:-}${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] &&
+# So is the request to an https bank, whose address the client may also find in
+# the connection that Codex saved; then, and for a refused login, it exits 1.
+BANK="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
+if [ -z "${http_proxy:-}${HTTP_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] &&
+        [ "$BANK" = "${BANK#https:}" ] &&
         [ -d "$DIGESTS" ] && [ -f "$CLIENT" ] && [ -x "$CLIENT" ] &&
         [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
-    # Its stderr stays: a refused login names its reason and the fix there.
-    "$CLIENT" plugin-prompt note
+    "$CLIENT" plugin-prompt note 2>/dev/null
     case $? in
         0) exit 0 ;;
         2) { : > "$DECLINED"; } 2>/dev/null ;;
     esac
 fi
-# Without that client (a plugin installed on its own, a client that is older):
-# the request, its cursor and the connection checks live in session-start.sh;
-# sourcing it keeps one copy of those checks and costs no second bash
-# process per turn.
+# Without that client's answer: the request, its cursor and the connection
+# checks live in session-start.sh; sourcing it keeps one copy of those checks
+# and costs no second bash process per turn.
 set -- memory-changes
 . "$(dirname "${BASH_SOURCE[0]}")/session-start.sh"
 exit 0

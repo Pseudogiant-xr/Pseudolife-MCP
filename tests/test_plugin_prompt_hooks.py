@@ -23,7 +23,8 @@ from threading import Thread
 
 import pytest
 
-from tests.hook_helpers import HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env, pwsh_run
+from tests.hook_helpers import (HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, connection_payload,
+                                isolated_env, pwsh_run, write_connection, write_token_file)
 from tests.native_client_stub import real_binary
 
 REAL = real_binary()
@@ -90,9 +91,10 @@ def _env(tmp_path, url, client=None, **extra):
     return env
 
 
-def _prompt(hook, env):
+def _prompt(hook, env, errors=None):
     """One prompt's hook: its output, with the PowerShell form's JSON read.
-    Any exit code but 0 would show an error, and 2 would block the prompt."""
+    Any exit code but 0 would show an error, and 2 would block the prompt.
+    Text on stderr fails too, unless ``errors`` collects it."""
     form, work = hook
     payload = json.dumps({"session_id": SESSION, "prompt": "hi"}).encode()
     if form == "bash":
@@ -100,6 +102,10 @@ def _prompt(hook, env):
         result = subprocess.run([bash_exe(), str(ROOT / "plugin/hooks" / script)], input=payload,
                                 env=env, capture_output=True, timeout=HOOK_PROCESS_TIMEOUT)
         assert result.returncode == 0, result.stderr
+        if errors is None:
+            assert result.stderr == b""
+        else:
+            errors.append(result.stderr)
         return result.stdout.decode()
     event = {"note": "UserPromptSubmit", "board": "CoordinationPrompt"}[work]
     result = pwsh_run("-File", ROOT / "plugin/hooks/lifecycle.ps1", "-Event", event,
@@ -213,16 +219,19 @@ def test_without_the_digest_folder_no_client_is_asked(tmp_path, hook):
 def test_a_launcher_that_may_not_run_is_quiet(tmp_path, bank, hook):
     client = _client(tmp_path, hook, 0, "from the client")
     client.chmod(0o644)
-    script = {"note": "user-prompt-submit.sh", "board": "coordination-prompt.sh"}[hook[1]]
-    result = subprocess.run([bash_exe(), str(ROOT / "plugin/hooks" / script)],
-                            input=json.dumps({"session_id": SESSION}).encode(),
-                            env=_env(tmp_path, bank.url, client), capture_output=True,
-                            timeout=HOOK_PROCESS_TIMEOUT)
-    assert (result.returncode, result.stdout.decode(), result.stderr) == (0, _expected(hook), b"")
+    assert _prompt(hook, _env(tmp_path, bank.url, client)) == _expected(hook)
+
+
+def test_the_note_of_an_https_bank_is_the_scripts(tmp_path):
+    """The client's limits do not cover a TLS handshake that stalls."""
+    client = _client(tmp_path, ("bash", "note"), 0, "from the client")
+    env = _env(tmp_path, "https://127.0.0.1:1", client)
+    assert _prompt(("bash", "note"), env) == ""
+    assert _asked(tmp_path) == []
 
 
 @pytest.mark.parametrize("form", FORMS)
-@pytest.mark.parametrize("variable", ["HTTP_PROXY", "https_proxy", "ALL_PROXY"])
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "http_proxy", "ALL_PROXY"])
 def test_a_note_behind_a_proxy_is_the_scripts(tmp_path, bank, form, variable):
     """curl and .NET follow the proxy settings; the client's request goes
     straight to the bank, which may not be reachable that way."""
@@ -336,6 +345,69 @@ def test_mail_that_could_not_be_printed_is_shown_at_the_next_prompt(tmp_path, fo
     assert (digests / f"{KEY}.reprint").exists()
     assert b"1 addressed message" in prompt(subprocess.PIPE).stdout
     assert not (digests / f"{KEY}.reprint").exists()
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_mail_whose_mark_cannot_be_saved_is_shown_as_the_script_shows_it(tmp_path, form):
+    """A folder in the mark's place, for a full disk. PowerShell's script saves
+    the mark first and says nothing; bash prints first, at each prompt."""
+    env = _env(tmp_path, "http://127.0.0.1:1")
+    (tmp_path / "digests" / f"{KEY}.seen").mkdir()
+    for client in (REAL, tmp_path / "none"):
+        env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(client)
+        said = [_prompt((form, "board"), env, []) for _ in range(2)]
+        assert said == [MAIL + "\n" if form == "bash" else ""] * 2, client
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_a_refused_login_is_the_scripts_to_explain(tmp_path, bank, form):
+    """The script names the reason and the fix, so the client leaves it stdin."""
+    login = tmp_path / "login" / "bank.token"
+    write_token_file(login, "file-token\n")
+    write_token_file(login.with_name("pseudolife-bank-address"), "http://127.0.0.1:1\n")
+    env = _env(tmp_path, bank.url, REAL, PSEUDOLIFE_MCP_TOKEN_FILE=str(login))
+    assert _refuses_the_note(env, form)
+    said = []
+    assert _prompt((form, "note"), env, said) == ""
+    assert bank.requests == []
+    assert form == "powershell" or b"fix:" in said[0]
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("saved", [False, True], ids=["variable", "saved"])
+def test_the_client_leaves_an_https_bank_to_the_script(tmp_path, form, saved):
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        silent.settimeout(0.2)
+        url = f"https://127.0.0.1:{silent.getsockname()[1]}"
+        env = _env(tmp_path, url, REAL)
+        if saved:
+            env.pop("PSEUDOLIFE_MCP_DAEMON_URL")
+            env["PSEUDOLIFE_CODEX_HOOK"] = "1"
+            write_connection(tmp_path / "codex-home/pseudolife/connection.json",
+                             connection_payload(url, ""))
+        assert _refuses_the_note(env, form)
+        with pytest.raises(TimeoutError):
+            silent.accept()
+
+
+def _refuses_the_note(env, form):
+    """Exit code 1 without a word, and stdin still there for the script."""
+    reader, writer = os.pipe()
+    os.write(writer, b"left for the script")
+    os.close(writer)
+    try:
+        result = subprocess.run([str(REAL), "plugin-prompt", "note", *["--json"] * (form != "bash")],
+                                env=env, stdin=reader, capture_output=True,
+                                timeout=HOOK_PROCESS_TIMEOUT)
+        left = os.read(reader, 100)
+    finally:
+        os.close(reader)
+    return (result.returncode, result.stdout, left) == (1, b"", b"left for the script")
 
 
 @needs_client
