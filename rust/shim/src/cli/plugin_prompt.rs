@@ -7,8 +7,8 @@
 //! A prompt waits for this, so every failure is silent and exits 0. An exit
 //! code other than 0 means that nothing was read from stdin, and the script
 //! that started this runs its own copy: for the note of an https bank, for a
-//! login that is refused (the script names the reason), and for a client older
-//! than this mode, which answers it with 2.
+//! login that is refused (the script names the reason) or that no header can
+//! hold, and for a client older than this mode, which answers it with 2.
 use super::briefing_hook as hook;
 use super::doorbell_seen;
 use crate::board::identity::hex_hash;
@@ -45,14 +45,17 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     };
     let request = if note {
         let codex = json || codex_context();
-        let Some((url, token)) = login(codex).filter(|(url, _)| url.starts_with("http://")) else {
+        let request = login(codex)
+            .filter(|(url, _)| url.starts_with("http://"))
+            .and_then(|(url, token)| Some((url, hook::bearer(token.as_deref())?)));
+        let Some((url, bearer)) = request else {
             return ExitCode::FAILURE;
         };
         match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         {
-            Ok(runtime) => Some((runtime, codex, url, token)),
+            Ok(runtime) => Some((runtime, codex, url, bearer)),
             Err(_) => return ExitCode::FAILURE,
         }
     } else {
@@ -63,8 +66,8 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
         && let Some(session) = session(&input)
     {
         match request {
-            Some((runtime, codex, url, token)) => {
-                let note = memory_note(&session, json, codex, &url, token.as_deref());
+            Some((runtime, codex, url, bearer)) => {
+                let note = memory_note(&session, json, codex, &url, bearer.as_deref());
                 let _ = finish(runtime, note);
             }
             None => {
@@ -249,7 +252,7 @@ async fn memory_note(
     json: bool,
     codex: bool,
     url: &str,
-    token: Option<&str>,
+    bearer: Option<&[u8]>,
 ) -> Option<()> {
     let directory = hook::mark_directory()?;
     let key = hex_hash(session.as_bytes());
@@ -273,13 +276,12 @@ async fn memory_note(
     if let Some(agent) = agent {
         target.push_str(&format!("&agent={agent}"));
     }
-    let bearer = hook::bearer(token)?;
     let reply = tokio::time::timeout(
         REQUEST,
         super::hook_http::get_at_a_prompt(
             url,
             &target,
-            bearer.as_deref(),
+            bearer,
             REQUEST,
             if json { REQUEST } else { CONNECT },
         ),

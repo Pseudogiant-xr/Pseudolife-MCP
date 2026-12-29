@@ -1208,6 +1208,7 @@ jobs:
           tests/test_coordination_turn_digest.py
           tests/test_hook_project_name.py
           tests/test_token_file_address.py
+          tests/test_codex_hook_connection.py
           tests/test_subagent_board_guard.py
           tests/test_regression_gate_inputs.py
           tests/test_regression_gate_defaults.py

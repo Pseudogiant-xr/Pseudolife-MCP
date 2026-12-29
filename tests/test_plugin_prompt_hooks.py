@@ -44,6 +44,7 @@ class Bank:
 
     def __init__(self, wait=0.0):
         self.requests = []
+        self.logins = []
         bank = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -52,6 +53,7 @@ class Bank:
 
             def do_GET(self):
                 bank.requests.append(self.path)
+                bank.logins.append(self.headers.get("Authorization"))
                 time.sleep(wait)
                 body = f"200.250000\n{NOTE}\n".encode()
                 self.send_response(200)
@@ -193,10 +195,24 @@ def test_a_client_that_fails_leaves_the_work_to_the_script(tmp_path, bank, hook)
     assert len(_asked(tmp_path)) == 2
 
 
-@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
-def test_a_file_that_is_no_program_leaves_the_work_to_the_script(tmp_path, bank, hook):
+# The crash is a script's, which PowerShell on Windows does not start.
+@pytest.mark.parametrize("hook, damage", [
+    pytest.param(hook, damage, id="-".join((*hook, damage.replace(" ", "-"))),
+                 marks=needs_client if damage == "cut" else ())
+    for hook in HOOKS for damage in ("empty", "no program", "cut", "crash")
+    if (hook[0], damage) != ("powershell", "crash")])
+def test_a_damaged_client_leaves_the_work_to_the_script(tmp_path, bank, hook, damage):
+    """bash runs an empty file as a script that succeeds, and reports a program
+    that a signal ended on its own stderr, not on the program's."""
     client = tmp_path / ("client.exe" if os.name == "nt" else "client")
-    client.write_bytes(b"\x7fELF cut off")
+    if damage == "crash":
+        client = tmp_path / "client"
+        client.write_bytes(b"#!/bin/sh\nkill -SEGV $$\n")
+    elif damage == "cut":
+        whole = REAL.read_bytes()
+        client.write_bytes(whole[:len(whole) // 2])
+    else:
+        client.write_bytes(b"\x7fELF cut off" if damage == "no program" else b"")
     client.chmod(0o755)
     assert _prompt(hook, _env(tmp_path, bank.url, client)) == _expected(hook)
 
@@ -373,6 +389,27 @@ def test_a_refused_login_is_the_scripts_to_explain(tmp_path, bank, form):
     assert _prompt((form, "note"), env, said) == ""
     assert bank.requests == []
     assert form == "powershell" or b"fix:" in said[0]
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_a_token_no_header_can_hold_is_left_to_the_script(tmp_path, bank, form):
+    """PowerShell's script skips the byte order mark that some editors put at
+    the start of a file. Without the mark the client answers."""
+    login = tmp_path / "bank.token"
+    env = _env(tmp_path, bank.url, REAL, PSEUDOLIFE_MCP_TOKEN_FILE=str(login))
+    write_token_file(login, "\ufefffile-token\n")
+    assert _refuses_the_note(env, form)
+    assert bank.requests == []
+    if form == "powershell":
+        assert _prompt((form, "note"), env) == NOTE + "\n"
+        assert bank.logins == ["Bearer file-token"]
+    write_token_file(login, "file-token\n")
+    result = subprocess.run([str(REAL), "plugin-prompt", "note"], env=env, capture_output=True,
+                            input=json.dumps({"session_id": SESSION + "x"}).encode(),
+                            timeout=HOOK_PROCESS_TIMEOUT)
+    assert (result.returncode, result.stdout.decode()) == (0, NOTE + "\n")
+    assert bank.logins[-1] == "Bearer file-token"
 
 
 @needs_client

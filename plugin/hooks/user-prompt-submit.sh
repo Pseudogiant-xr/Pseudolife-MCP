@@ -19,9 +19,10 @@ DECLINED="$DIGESTS/plugin-prompt.declined"
 BANK="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
 if [ -z "${http_proxy:-}${HTTP_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] &&
         [ "$BANK" = "${BANK#https:}" ] &&
-        [ -d "$DIGESTS" ] && [ -f "$CLIENT" ] && [ -x "$CLIENT" ] &&
+        [ -d "$DIGESTS" ] && [ -f "$CLIENT" ] && [ -s "$CLIENT" ] && [ -x "$CLIENT" ] &&
         [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
-    "$CLIENT" plugin-prompt note 2>/dev/null
+    # In a group, because bash itself reports a client that crashes.
+    { "$CLIENT" plugin-prompt note; } 2>/dev/null
     case $? in
         0) exit 0 ;;
         2) { : > "$DECLINED"; } 2>/dev/null ;;

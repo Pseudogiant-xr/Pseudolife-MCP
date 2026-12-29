@@ -16,9 +16,10 @@ esac
 # mode exits 2, and is asked again only after such a change; without the
 # digests' folder, where that is remembered, no client is asked.
 DECLINED="$DIGEST_DIR/plugin-prompt.declined"
-if [ -d "$DIGEST_DIR" ] && [ -f "$CLIENT" ] && [ -x "$CLIENT" ] &&
+if [ -d "$DIGEST_DIR" ] && [ -f "$CLIENT" ] && [ -s "$CLIENT" ] && [ -x "$CLIENT" ] &&
         [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
-    "$CLIENT" plugin-prompt board 2>/dev/null
+    # In a group, because bash itself reports a client that crashes.
+    { "$CLIENT" plugin-prompt board; } 2>/dev/null
     case $? in
         0) exit 0 ;;
         2) { : > "$DECLINED"; } 2>/dev/null ;;
