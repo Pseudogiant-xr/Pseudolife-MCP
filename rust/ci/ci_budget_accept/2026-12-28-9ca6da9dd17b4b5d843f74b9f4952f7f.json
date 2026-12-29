@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "348e3f9c3e45370e",
+  "fingerprint": "0d827c8915938597",
+  "reason": "2026-12-29: one new Linux cli-store step, Recorded daemon scenarios (8 tests, 10 s on the Linux dev box); that shard is entered at 7.8 instead of 7.5 minutes, every other shard skips the step"
+}

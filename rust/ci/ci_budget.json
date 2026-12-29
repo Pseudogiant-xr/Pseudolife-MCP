@@ -70,7 +70,8 @@
         "minutes": 8.8
       },
       "Parity checks / ubuntu-latest / cli-store": {
-        "minutes": 7.5
+        "minutes": 7.8,
+        "estimate": "29 December 2026: the measured 7.5 plus 0.3 for the Recorded daemon scenarios step. Its 8 tests took 10 s on the Linux dev box, where the clean-exit step takes 35 s and on a hosted runner 27 s."
       },
       "Parity checks / ubuntu-latest / cli-startup": {
         "minutes": 5.5

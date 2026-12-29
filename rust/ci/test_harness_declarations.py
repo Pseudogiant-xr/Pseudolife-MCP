@@ -101,3 +101,27 @@ def test_a_response_scrub_applies_to_its_path_only_and_once(monkeypatch):
     assert run.normalize_response(answer, "/api/stats", [])["json"]["config_path"] == "/home/x/data/config.yaml"
     with pytest.raises(ValueError, match="already registered"):
         run.register_response_scrub("/api/config", scrub)
+
+
+def test_the_mcp_tool_list_is_compared_with_the_shipped_file():
+    """A recording holds a marker for the list the daemon is built with, so
+    an edited description keeps it green and any other list stays a difference."""
+    shipped = [json.loads(line) for line in
+               (ROOT / "rust/daemon/src/mcp/tools.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    recorded = run.load_golden("mcp-modern")["responses"][2]
+    case = next(c for c in run.SCENARIOS["mcp-modern"]().cases() if c["name"] == "tools/list")
+
+    def diffs(tools):
+        served = json.loads(json.dumps(recorded))
+        served["json"]["result"]["tools"] = tools
+        return run.compare_case(case, recorded, served, golden=True)["diffs"]
+
+    assert diffs(shipped) == []
+    first, rest = shipped[0], shipped[1:]
+    # Python calls this one equal to the shipped tool; a client does not.
+    hints = first["annotations"]
+    as_number = {**first, "annotations": {**hints, "readOnlyHint": int(hints["readOnlyHint"])}}
+    assert as_number == first
+    for wrong in (rest, shipped[::-1], [{**first, "description": "other"}, *rest], [],
+                  [as_number, *rest]):
+        assert diffs(wrong)
