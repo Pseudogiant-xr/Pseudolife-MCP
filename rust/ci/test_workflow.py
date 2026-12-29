@@ -2355,6 +2355,20 @@ def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
     assert build
 
 
+def test_the_recorded_scenarios_step_runs_in_the_linux_cli_store_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
+    step = steps[index["Recorded daemon scenarios"]]
+    # The same shard, daemon and PostgreSQL as the clean-exit step, and a
+    # failure there does not skip it.
+    clean_exit = steps[index["Daemon clean-exit checks"]]
+    assert step["if"] == clean_exit["if"] and index["cli_postgres"] < index["Recorded daemon scenarios"]
+    assert step["env"] == {"PL_RECORDED_SCENARIOS_DAEMON": clean_exit["env"]["PL_CLEAN_EXIT_DAEMON"]}
+    source = (ROOT / "rust/daemon/harness/test_recorded_scenarios_ci.py").read_text(encoding="utf-8")
+    assert 'DAEMON_ENV = "PL_RECORDED_SCENARIOS_DAEMON"' in source
+    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_recorded_scenarios_ci.py " in step["run"]
+
+
 @pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])
 def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch, path):
     changed = copy.deepcopy(workflow())
@@ -2439,8 +2453,7 @@ def test_board_runner_checks_execute_on_both_platforms():
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
-                    ("rust/daemon/harness/board/test_norm.py",
-                     "rust/daemon/harness/board/test_run.py",
+                    ("rust/daemon/harness/board/test_boundary.py",
                      "rust/daemon/harness/test_pgdisposable_slices.py"), PYTEST_FILTERS)
 
 

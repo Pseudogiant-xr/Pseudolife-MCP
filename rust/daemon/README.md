@@ -39,7 +39,7 @@ are unit tests in `src/mcp/binding.rs`. The binding table
 (`src/mcp/binding.json`) was generated from the frozen Python server by
 `mcp_binding_table.py`, which left with the Python oracle too.
 
-The W2-F coordination board's live, golden and mutant modes are documented in
+The coordination board's database tests (`board.boundary`) are documented in
 [`harness/board/README.md`](harness/board/README.md).
 
 ```bash
@@ -53,6 +53,9 @@ recording in `harness/goldens/` and exits non-zero on any difference. `--only`
 names the scenarios; the docstring of `run.py` says what is compared and which
 modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
 scenarios no CI job runs. Their recordings may be out of date.
+`harness/test_recorded_scenarios_ci.py` runs four scenarios in CI, each also
+with a deliberate break it must notice; `db-lost` has no recording, holds its
+expected values itself and runs with `run.py live --only db-lost`.
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py

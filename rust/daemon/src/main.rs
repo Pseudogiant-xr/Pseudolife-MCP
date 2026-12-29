@@ -47,6 +47,8 @@ mod graph_read;
 mod graph_read_tools;
 mod graph_review;
 mod graph_review_tools;
+#[cfg(test)]
+mod graph_rows_tests;
 mod graph_write_tools;
 #[cfg(feature = "harness")]
 mod harness_route;

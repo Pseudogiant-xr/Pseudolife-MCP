@@ -12,7 +12,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 # Harness modules a pytest process can import together, with the slice each
 # admits when the launcher sets none.
-SLICES = {"run": "w1a", "board.run": "w2f", "graph_store": "w3h", "w2e": "w2e",
+SLICES = {"run": "w1a", "board.boundary": "w2f", "graph_store": "w3h", "w2e": "w2e",
           "principals": "prn", "dream_cursors": "w3d", "schema_cases": "pgs",
           "clock_retry_cases": "pgs", "startup_cases": "pgs", "writer_session_cases": "pgs"}
 PROBE = '''
@@ -167,7 +167,6 @@ def test_the_option_test_leaves_no_strict_mode_behind():
 # silently, so moving the batch's harness run to another machine could pass
 # without them. Every one goes through database_gate now.
 _LOGIN_FIXTURE_CASES = (
-    "board/test_maintainer_rollback.py::test_the_rollback_snapshot_sees_any_change_and_ignores_row_order",
     "test_w2e_own_decisions.py::test_foreign_decisions_change_no_scenario_check",
     "test_w2e_expects.py::test_search_after_restart_counts_only_the_scenarios_entries",
     "test_background_harness.py::test_only_a_live_edge_makes_a_bank_refresh",

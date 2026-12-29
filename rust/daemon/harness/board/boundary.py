@@ -51,7 +51,11 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from board.run import REPO, pg
+import pgdisposable
+
+REPO = Path(__file__).resolve().parents[4]
+# This harness admits only its own slice's disposable database names.
+pg = pgdisposable.Slice("w2f")
 
 PACKAGE = "pseudolife-daemon"
 # The dev boxes' test server (docs/dev/dev-machines.md "Test databases").

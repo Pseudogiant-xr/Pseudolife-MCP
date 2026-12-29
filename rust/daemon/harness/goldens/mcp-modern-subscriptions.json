@@ -1,56 +1,6 @@
 {
  "db_state": {
-  "catalog": {
-   "column_types": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "columns": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "constraints": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "extensions": {
-    "rows": 2,
-    "sha256": "379f1d04a33d23de5113afa2"
-   },
-   "functions": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "indexes": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "owners_and_comments": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "schemas": {
-    "rows": 1,
-    "sha256": "7bc06edb30fe47a6a1afd841"
-   },
-   "sequence_bounds": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "sequences": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "triggers": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   },
-   "views": {
-    "rows": 0,
-    "sha256": "4f53cda18c2baa0c0354bb5f"
-   }
-  },
-  "rows": {}
+  "unchanged_from_before": true
  },
  "normalizers": {
   "db_declared": [

@@ -517,6 +517,15 @@ def test_inventory_rejects_a_scenario_whose_golden_replay_is_dropped():
         check(workflow)
 
 
+def test_inventory_rejects_a_dropped_step_of_recorded_scenarios():
+    from inventory import check
+    workflow = workflow_copy()
+    step = next(s for s in workflow['jobs']['parity-checks']['steps'] if s.get('name') == 'Recorded daemon scenarios')
+    step['run'] = step['run'].replace('rust/daemon/harness/test_recorded_scenarios_ci.py', '')
+    with pytest.raises(AssertionError, match="neither replayed nor named unreplayed: .'db-lost'"):
+        check(workflow)
+
+
 def test_inventory_rejects_an_unreplayed_scenario_that_is_not_named(monkeypatch):
     import inventory
     monkeypatch.setattr(inventory, 'UNREPLAYED_SCENARIOS', inventory.UNREPLAYED_SCENARIOS - {'session-reap'})

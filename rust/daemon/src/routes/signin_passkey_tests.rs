@@ -666,8 +666,7 @@ async fn a_passkey_sign_in_counts_its_key_active_at_once() {
 
 // -- the whole flow on the test bank ----------------------------------------------
 
-/// A software Ed25519 authenticator (`tests/maintainer_authenticator.py`'s
-/// `SoftAuthenticator(-8)`), never used outside tests.
+/// A software Ed25519 authenticator, never used outside tests.
 struct Soft {
     key: aws_lc_rs::signature::Ed25519KeyPair,
     credential_id: Vec<u8>,

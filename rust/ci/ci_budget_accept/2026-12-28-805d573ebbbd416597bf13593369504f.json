@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust-lint",
+  "before": "2002fca6bfe6ce5a",
+  "fingerprint": "6394d85ff3fd98ce",
+  "reason": "The step Board harness lifecycle and normalization runs four test files fewer, because the board scripts they tested are gone. Three of their tests moved to board/test_boundary.py in the same step and two to test_json_fidelity.py in another step of this job; each takes under a second. No other step changed, so the cost holds or falls."
+}

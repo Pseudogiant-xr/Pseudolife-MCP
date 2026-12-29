@@ -21,6 +21,46 @@ from board import boundary  # noqa: E402
 WORKFLOW = boundary.REPO / ".github" / "workflows" / "rust.yml"
 
 
+def test_mail_exact_activity_archive_covers_both_sides_and_equality():
+    import json
+    from rust.harness_support.import_blocker import cold_harness_imports
+
+    with cold_harness_imports():
+        fixture = Path(__file__).with_name("goldens") / "mail-activity.json"
+        recorded = json.loads(fixture.read_text(encoding="utf-8"))
+    assert recorded == [
+        {"now": 1000.0, "active_seconds": active_seconds,
+         "last_activity": 1000.0 - active_seconds + delta,
+         "wake": ({"decision": "hinted", "reason": "active"} if delta > 0
+                  else {"decision": "not_needed", "reason": "no_park"})}
+        for active_seconds in (0, 1, 600)
+        for delta in (-0.25, 0, 0.25)
+    ]
+
+
+def test_the_limits_the_database_tests_write_as_numbers_are_the_daemons():
+    """``recovery_db_tests`` fills a mailbox, a grant window and a page of
+    grants by number, and runs only in a batch; this runs in every pull request."""
+    sources = boundary.REPO / "rust/daemon/src/board"
+    mail, lease, notice = ((sources / name).read_text(encoding="utf-8")
+                           for name in ("mail.rs", "lease.rs", "notice.rs"))
+    for source, name, limit in ((mail, "MAX_PENDING", 256), (mail, "SEND_RATE", 60),
+                                (mail, "MESSAGE_TTL", 86400), (lease, "LEASE_GRANT_WINDOW", 300)):
+        found = re.findall(rf"\bconst\s+{name}\s*:\s*\w+\s*=\s*(\d[\d_.]*)\s*;", source)
+        assert [float(value) for value in found] == [limit], name
+    drain = notice.split("fn drain_lease_grants_locked(", 1)[1].split("\n    }", 1)[0]
+    assert re.findall(r'ORDER BY l\.name\s+LIMIT\s+(\d+)"', drain) == ["50"]
+
+
+def test_boundary_keeps_its_slice_whatever_the_launcher_selects():
+    env = dict(os.environ, PL_HARNESS_SLICE="w1a")
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from board.boundary import pg; pg._check('pl_cf_w2f_identity_rs')"],
+        cwd=HERE.parent, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_every_selection_is_in_ci_or_says_why_not():
     ci, out = set(boundary.CI), set(boundary.NOT_IN_CI)
     assert len(boundary.CI) == len(ci), "CI names a selection twice"

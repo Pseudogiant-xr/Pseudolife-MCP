@@ -1,5 +1,5 @@
 //! Graph storage APIs; oracle: storage/postgres.py:2732–3139,4292–4317.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 use tokio_postgres::{Client, Row};
@@ -39,10 +39,147 @@ pub(crate) fn py_lower(raw: &str) -> String {
     unicode14::lower(raw)
 }
 
-fn entity(row: &Row) -> Value {
-    json!({"id": row.get::<_, i64>(0), "canonical": row.get::<_, String>(1),
-        "display": row.get::<_, String>(2), "etype": row.get::<_, Option<String>>(3),
-        "created_at": row.get::<_, f64>(4)})
+/// An entity as its row holds it.
+pub struct EntityRow {
+    pub id: i64,
+    pub canonical: String,
+    pub display: String,
+    pub etype: Option<String>,
+    pub created_at: f64,
+}
+
+impl EntityRow {
+    fn read(row: &Row) -> Self {
+        Self {
+            id: row.get(0),
+            canonical: row.get(1),
+            display: row.get(2),
+            etype: row.get(3),
+            created_at: row.get(4),
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({"id": self.id, "canonical": self.canonical, "display": self.display,
+            "etype": self.etype, "created_at": self.created_at})
+    }
+}
+
+/// A live link as its row holds it.
+pub struct LinkRow {
+    pub id: i64,
+    pub src_id: i64,
+    pub relation: String,
+    pub dst_id: i64,
+    pub confidence: f64,
+    pub origin: Option<String>,
+    pub asserted_at: f64,
+}
+
+impl LinkRow {
+    fn json(&self) -> Value {
+        json!({"id": self.id, "src_id": self.src_id, "relation": self.relation,
+            "dst_id": self.dst_id, "confidence": self.confidence, "origin": self.origin,
+            "asserted_at": self.asserted_at})
+    }
+}
+
+/// Each entity's aliases in alias order. The entities stand in the order of
+/// their first alias, not of their ids: `memory_recall` offers names, and
+/// cuts its seeds, in this order.
+pub type Aliases = Vec<(i64, Vec<String>)>;
+
+/// `rows` as `(alias, entity id)` in alias order.
+pub(crate) fn group_aliases(rows: impl Iterator<Item = (String, i64)>) -> Aliases {
+    let mut place: HashMap<i64, usize> = HashMap::new();
+    let mut grouped = Aliases::new();
+    for (alias, id) in rows {
+        let at = *place.entry(id).or_insert_with(|| {
+            grouped.push((id, Vec::new()));
+            grouped.len() - 1
+        });
+        grouped[at].1.push(alias);
+    }
+    grouped
+}
+
+fn aliases_json(aliases: &Aliases) -> Value {
+    let by_id = aliases
+        .iter()
+        .map(|(id, names)| (id.to_string(), json!(names)));
+    Value::Object(by_id.collect())
+}
+
+/// The whole graph: entities and live links by id, and the aliases.
+pub struct GraphRows {
+    pub entities: Vec<EntityRow>,
+    pub aliases: Aliases,
+    pub links: Vec<LinkRow>,
+}
+
+impl GraphRows {
+    pub(crate) fn json(&self) -> Value {
+        // Not one `json!` around the three parts, which would copy them.
+        Value::Object(serde_json::Map::from_iter([
+            (
+                "entities".to_owned(),
+                self.entities.iter().map(EntityRow::json).collect(),
+            ),
+            ("aliases".to_owned(), aliases_json(&self.aliases)),
+            (
+                "edges".to_owned(),
+                self.links.iter().map(LinkRow::json).collect(),
+            ),
+        ]))
+    }
+
+    pub(crate) fn subgraph(
+        self,
+        relations: &crate::graph_read::Relations,
+        root: i64,
+        depth: i64,
+        to: Option<i64>,
+    ) -> Subgraph {
+        let links: Vec<crate::graph_read::Edge> = self
+            .links
+            .into_iter()
+            .map(|l| crate::graph_read::Edge {
+                src: l.src_id,
+                relation: l.relation,
+                dst: l.dst_id,
+                extra: serde_json::Map::from_iter([
+                    ("confidence".to_owned(), json!(l.confidence)),
+                    ("origin".to_owned(), json!(l.origin)),
+                ]),
+            })
+            .collect();
+        Subgraph {
+            found: crate::graph_read::build_subgraph(&links, relations, root, depth, to),
+            entities: self.entities,
+            aliases: self.aliases,
+        }
+    }
+}
+
+/// The part of the graph around one entity, with every entity and alias of
+/// the same read, which the names and facts of that part resolve through.
+pub struct Subgraph {
+    pub found: crate::graph_read::Subgraph,
+    pub entities: Vec<EntityRow>,
+    pub aliases: Aliases,
+}
+
+/// Every alias with the canonical name of its entity
+/// (`graph_read::alias_canonical_map`).
+pub fn canonical_by_alias(entities: &[EntityRow], aliases: &Aliases) -> BTreeMap<String, String> {
+    let entities: Vec<crate::graph_read::Entity> = entities
+        .iter()
+        .map(|e| crate::graph_read::Entity {
+            id: e.id,
+            canonical: e.canonical.clone(),
+        })
+        .collect();
+    crate::graph_read::alias_canonical_map(&entities, &aliases.iter().cloned().collect())
 }
 
 pub(crate) async fn ensure_entity_body(
@@ -137,7 +274,7 @@ pub(crate) async fn find_entity_body(client: &Client, name: &str) -> anyhow::Res
     let Some(row) = row else {
         return Ok(Value::Null);
     };
-    let mut result = entity(&row);
+    let mut result = EntityRow::read(&row).json();
     let aliases: Vec<String> = client
         .query(
             "SELECT alias FROM entity_aliases WHERE entity_id=$1 \
@@ -553,38 +690,52 @@ pub(crate) async fn merge_entity_body(
     Ok(true)
 }
 
-pub(crate) async fn load_graph_body(client: &Client) -> anyhow::Result<Value> {
-    let entities: Vec<Value> = client
+async fn entity_rows(client: &Client) -> anyhow::Result<Vec<EntityRow>> {
+    let rows = client
         .query(
             "SELECT id,canonical,display,etype,created_at FROM entities \
         ORDER BY id",
             &[],
         )
-        .await?
-        .iter()
-        .map(entity)
-        .collect();
-    let mut aliases = serde_json::Map::new();
-    for row in client
+        .await?;
+    Ok(rows.iter().map(EntityRow::read).collect())
+}
+
+async fn alias_rows(client: &Client) -> anyhow::Result<Aliases> {
+    let rows = client
         .query(
             "SELECT alias,entity_id FROM entity_aliases ORDER BY alias",
             &[],
         )
-        .await?
-    {
-        aliases
-            .entry(row.get::<_, i64>(1).to_string())
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .unwrap()
-            .push(json!(row.get::<_, String>(0)));
-    }
-    let edges: Vec<Value> = client.query("SELECT id,src_id,relation,dst_id,confidence::text::double precision,origin,asserted_at \
-        FROM edges WHERE superseded_at IS NULL ORDER BY id", &[]).await?.iter().map(|r| json!({
-        "id": r.get::<_, i64>(0), "src_id": r.get::<_, i64>(1), "relation": r.get::<_, String>(2),
-        "dst_id": r.get::<_, i64>(3), "confidence": r.get::<_, f64>(4),
-        "origin": r.get::<_, Option<String>>(5), "asserted_at": r.get::<_, f64>(6)})).collect();
-    Ok(json!({"entities": entities, "aliases": aliases, "edges": edges}))
+        .await?;
+    Ok(group_aliases(rows.iter().map(|r| (r.get(0), r.get(1)))))
+}
+
+async fn link_rows(client: &Client) -> anyhow::Result<Vec<LinkRow>> {
+    let rows = client.query("SELECT id,src_id,relation,dst_id,confidence::text::double precision,origin,asserted_at \
+        FROM edges WHERE superseded_at IS NULL ORDER BY id", &[]).await?;
+    let link = |r: &Row| LinkRow {
+        id: r.get(0),
+        src_id: r.get(1),
+        relation: r.get(2),
+        dst_id: r.get(3),
+        confidence: r.get(4),
+        origin: r.get(5),
+        asserted_at: r.get(6),
+    };
+    Ok(rows.iter().map(link).collect())
+}
+
+async fn load_rows_body(client: &Client) -> anyhow::Result<GraphRows> {
+    Ok(GraphRows {
+        entities: entity_rows(client).await?,
+        aliases: alias_rows(client).await?,
+        links: link_rows(client).await?,
+    })
+}
+
+pub(crate) async fn load_graph_body(client: &Client) -> anyhow::Result<Value> {
+    Ok(load_rows_body(client).await?.json())
 }
 
 /// Fixture transport only; ordinary callers use the APIs above.
@@ -600,13 +751,22 @@ pub async fn dispatch(client: &Client, r: &Value) -> anyhow::Result<Value> {
     let confidence = r.get("confidence").and_then(Value::as_f64).unwrap_or(0.8);
     match required("op")? {
         "subgraph" => {
-            subgraph(
+            let sub = subgraph(
                 client,
                 id("root")?,
                 r["depth"].as_i64().unwrap_or(1),
                 r["to"].as_i64(),
             )
-            .await
+            .await?;
+            let mut result = serde_json::to_value(&sub.found)?;
+            result["entities"] = Value::Object(
+                sub.entities
+                    .iter()
+                    .map(|e| (e.id.to_string(), e.json()))
+                    .collect(),
+            );
+            result["aliases"] = aliases_json(&sub.aliases);
+            Ok(result)
         }
         "norm_name" => Ok(json!(norm_name(required("raw")?))),
         "ensure_entity" => Ok(json!(
@@ -808,27 +968,29 @@ pub async fn load_graph(client: &Client) -> anyhow::Result<Value> {
     .await
 }
 
+/// The whole graph as plain rows. `load_graph` gives the same as JSON.
+pub async fn load_rows(client: &Client) -> anyhow::Result<GraphRows> {
+    crate::txn::with_client(client, |client| async move { load_rows_body(client).await }).await
+}
+
+/// The entities and their aliases, without the links.
+pub async fn load_names(client: &Client) -> anyhow::Result<(Vec<EntityRow>, Aliases)> {
+    crate::txn::with_client(client, |client| async move {
+        Ok((entity_rows(client).await?, alias_rows(client).await?))
+    })
+    .await
+}
+
 /// The GraphStore read boundary, with all queries under one writer guard.
 pub async fn subgraph(
     client: &Client,
     root: i64,
     depth: i64,
     to: Option<i64>,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<Subgraph> {
     crate::txn::with_client(client, |client| async move {
-        let graph = load_graph_body(client).await?;
+        let rows = load_rows_body(client).await?;
         let registry = load_relations_body(client).await?;
-        let edges: Vec<crate::graph_read::Edge> = serde_json::from_value(json!(
-            graph["edges"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| json!({
-                    "src": e["src_id"], "relation": e["relation"], "dst": e["dst_id"],
-                    "confidence": e["confidence"], "origin": e["origin"],
-                }))
-                .collect::<Vec<_>>()
-        ))?;
         let relations: crate::graph_read::Relations = registry
             .as_array()
             .unwrap()
@@ -843,19 +1005,7 @@ pub async fn subgraph(
                 )
             })
             .collect();
-        let mut result = serde_json::to_value(crate::graph_read::build_subgraph(
-            &edges, &relations, root, depth, to,
-        ))?;
-        result["entities"] = Value::Object(
-            graph["entities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| (e["id"].as_i64().unwrap().to_string(), e.clone()))
-                .collect(),
-        );
-        result["aliases"] = graph["aliases"].clone();
-        Ok(result)
+        Ok(rows.subgraph(&relations, root, depth, to))
     })
     .await
 }
