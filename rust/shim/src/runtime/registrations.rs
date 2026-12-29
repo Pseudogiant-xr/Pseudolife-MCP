@@ -14,9 +14,17 @@ pub struct Registration {
     pub env: Value,
 }
 impl Registration {
+    /// Whether the command is the stable launcher. Windows starts the `.exe`
+    /// for a path written without an extension.
+    fn runs_launcher(&self, layout: &Layout) -> bool {
+        let command = Path::new(&self.command);
+        same_path(command, &layout.launcher)
+            || (cfg!(windows)
+                && command.extension().is_none()
+                && same_path(&command.with_extension("exe"), &layout.launcher))
+    }
     pub fn managed(&self, layout: &Layout) -> bool {
-        same_path(Path::new(&self.command), &layout.launcher)
-            || runtime_path(Path::new(&self.command), layout).is_some()
+        self.runs_launcher(layout) || runtime_path(Path::new(&self.command), layout).is_some()
     }
 
     /// Classify installed legacy registrations by their on-disk distribution
@@ -160,24 +168,18 @@ impl Registration {
     }
     /// Whether this entry names a `pseudolife-mcp` by its full path and no
     /// file is there any more, so that its app cannot start it. Only the
-    /// command decides: the bank that the entry names plays no part. Windows
-    /// starts `pseudolife-mcp.exe` for a command without an extension.
+    /// command decides: the bank that the entry names plays no part. On
+    /// Windows a path without an extension is not judged, because Windows
+    /// completes it.
     pub fn launcher_gone(&self) -> bool {
         let command = Path::new(&self.command);
-        let ours = command
+        command
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("pseudolife-mcp"));
-        let missing = |path: &Path| {
-            fs::metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        };
-        let completed = cfg!(windows) && command.extension().is_none();
-        ours && command.is_absolute()
-            && missing(command)
-            && !(completed
-                && ["com", "exe", "bat", "cmd"]
-                    .iter()
-                    .any(|extension| !missing(&command.with_extension(extension))))
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("pseudolife-mcp"))
+            && command.is_absolute()
+            && !(cfg!(windows) && command.extension().is_none())
+            && fs::metadata(command).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
     pub fn spawns_daemon(&self) -> bool {
         let no_spawn = self
@@ -647,12 +649,10 @@ pub(crate) use super::config_file::{
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {
         let args = migrated_args(&registration.args);
-        // The folder of an old runtime goes with it. An entry of the user's own
-        // keeps its folder, which a relative path in it may need.
-        let keep_cwd = registration.launcher_gone();
-        if (same_path(Path::new(&registration.command), &layout.launcher)
-            || registration.client == "antigravity")
-            && args == registration.args
+        // None: they stay as the user wrote them, also when there are none.
+        let args = (args != registration.args).then_some(args);
+        if (registration.runs_launcher(layout) || registration.client == "antigravity")
+            && args.is_none()
         {
             return Ok(
                 json!({"state":"current","detail":format!("{}: already runs the launcher",registration.client),"backup":null}),
@@ -671,7 +671,7 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
                 &serde_json::to_value(entry).map_err(|e| e.to_string())?,
                 registration,
             )?;
-            migrate_codex(text, &layout.launcher, args, keep_cwd)?
+            migrate_codex(text, &layout.launcher, args)?
         } else {
             let mut data = match json_bytes(&before) {
                 // A rewrite would lose the comments.
@@ -692,10 +692,10 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
                 .ok_or("client registration disappeared")?;
             verify_registration(&Value::Object(entry.clone()), registration)?;
             entry.insert("command".into(), json!(layout.launcher));
-            entry.insert("args".into(), json!(args));
-            if !keep_cwd {
-                entry.remove("cwd");
+            if let Some(args) = args {
+                entry.insert("args".into(), json!(args));
             }
+            entry.remove("cwd");
             serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?
         };
         let backup = write_config(&registration.file, &before, &after)?;
@@ -730,7 +730,7 @@ fn verify_registration(entry: &Value, previous: &Registration) -> Result<()> {
     Ok(())
 }
 
-fn migrate_codex(text: &str, launcher: &Path, args: &[String], keep_cwd: bool) -> Result<Vec<u8>> {
+fn migrate_codex(text: &str, launcher: &Path, args: Option<&[String]>) -> Result<Vec<u8>> {
     let before: toml::Value = toml::from_str(text).map_err(|_| "Codex config is not valid TOML")?;
     let mut expected = before.clone();
     let entry = expected
@@ -742,15 +742,13 @@ fn migrate_codex(text: &str, launcher: &Path, args: &[String], keep_cwd: bool) -
         "command".into(),
         toml::Value::String(launcher.to_string_lossy().into_owned()),
     );
-    if entry.contains_key("args") {
+    if let Some(args) = args {
         entry.insert(
             "args".into(),
             toml::Value::Array(args.iter().cloned().map(toml::Value::String).collect()),
         );
     }
-    if !keep_cwd {
-        entry.remove("cwd");
-    }
+    entry.remove("cwd");
     let mut output = String::new();
     let mut inside = false;
     let mut saw = false;
@@ -776,11 +774,13 @@ fn migrate_codex(text: &str, launcher: &Path, args: &[String], keep_cwd: bool) -
                     ));
                     saw = true;
                 }
-                "args" => output.push_str(&format!(
-                    "args = {}{newline}",
-                    serde_json::to_string(args).unwrap()
-                )),
-                _ if keep_cwd => output.push_str(line),
+                "args" => match args {
+                    Some(args) => output.push_str(&format!(
+                        "args = {}{newline}",
+                        serde_json::to_string(args).unwrap()
+                    )),
+                    None => output.push_str(line),
+                },
                 _ => {}
             }
         } else {

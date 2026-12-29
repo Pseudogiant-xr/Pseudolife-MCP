@@ -4058,7 +4058,10 @@ for selected_client in $CLIENTS; do
             # write; one that still names another daemon is left as it is.
             if [ -n "${CLIENT_ONLY:-}" ] && [ "$gemini_bank" != this ] && [ -z "$(client_setup_failure gemini)" ]; then
                 if [ "$gemini_entry" = http ]; then
-                    warn_client_failure gemini "The existing Gemini CLI registration is an HTTP one for another address than $CLIENT_DAEMON_URL and was left as it is. Remove its pseudolife-memory entry from $GEMINI_SETTINGS_FILE, then rerun the installer, which adds one for that daemon."
+                    # One command: Gemini CLI swaps the entry in one step, and
+                    # a rerun would refuse a pairing code that is spent.
+                    printf -v gemini_swap ' %q' -e "PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}" -e "PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL" pseudolife-memory "${SHIM_PATH:-pseudolife-mcp}"
+                    warn_client_failure gemini "The existing Gemini CLI registration is an HTTP one for another address than $CLIENT_DAEMON_URL and was left as it is. To replace it with one for that daemon, run: gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1$gemini_swap"
                     continue
                 fi
                 warn_client_failure gemini "The existing Gemini CLI registration does not name the daemon at $CLIENT_DAEMON_URL and was left as it is. Edit it in place in $GEMINI_SETTINGS_FILE and set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}."

@@ -29,7 +29,7 @@ from tests import native_client_stub as native_stub
 from tests.client_credentials_fixture import read_token, write_token_file
 from tests.installer_fragments import _between
 from tests.test_installer_client_only_native import (
-    GEMINI_ELSEWHERE_HTTP, GEMINI_REFUSALS,
+    GEMINI_ELSEWHERE, GEMINI_ELSEWHERE_HTTP, GEMINI_REFUSALS, gemini_swap,
     WRITE_TOKEN_PY, CODE_FORMS, CODEX_HOOK_APPROVAL, CODEX_HOOK_REPORTS, CODEX_PENDING_CASES, COMPLETION_CASES, DENIED_CREDENTIAL,
     NOT_CODES, _pair_report)
 from tests.user_path_guard import user_path_unchanged
@@ -1108,11 +1108,23 @@ def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(tmp_path, s
     assert "fixture-other" not in _output(proc)
 
 
+def test_the_command_that_replaces_an_http_entry_is_ready_to_run(tmp_path):
+    folder = tmp_path / "with space"
+    folder.mkdir()
+    ps = _PowerShell(folder)
+    proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
+    command = proc.stderr.splitlines()[-1].split(", run: ")[1]
+    typed = ps.run("function gemini { $args | ForEach-Object { Write-Output $_ } }\n" + command)
+    *words, launcher = typed.stdout.splitlines()
+    assert words == gemini_swap(folder / "keys" / "remote.token"), _output(proc) + _output(typed)
+    assert Path(launcher).stem == "pseudolife-mcp"
+
+
 def test_the_advice_names_the_settings_file_that_gemini_reads(tmp_path):
     ps = _PowerShell(tmp_path)
     ps.env["GEMINI_CLI_HOME"] = str(ps.home)
-    proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
-    assert f"from {ps.home / '.gemini' / 'settings.json'}, then rerun" in proc.stderr
+    proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE)
+    assert f"in {ps.home / '.gemini' / 'settings.json'} and set" in proc.stderr
 
 
 @pytest.mark.parametrize("transport,repair", [

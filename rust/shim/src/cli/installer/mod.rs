@@ -173,9 +173,10 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
 /// (a pipx, `pip --user` or Python venv install this repository made) move to
 /// the native launcher with a private backup, and so does an entry whose own
 /// `pseudolife-mcp` is no longer on disk (`Registration::launcher_gone`), at
-/// whatever bank it is; `editable` (a contributor's checkout), `spawning` (a
-/// client that starts its own daemon) and `unknown`/`unmanaged` are left as
-/// they are, because the installer cannot tell they belong to it.
+/// whatever bank it is, unless it sets a `cwd`; `editable` (a contributor's
+/// checkout), `spawning` (a client that starts its own daemon) and
+/// `unknown`/`unmanaged` are left as they are, because the installer cannot
+/// tell they belong to it.
 fn migrate_registrations(options: &MigrateOptions) -> u8 {
     let report = (|| -> Result<Value, String> {
         let layout = runtime::default_layout()?;
@@ -203,17 +204,29 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
             let kind = registration.install_kind(&layout, None);
             let gone =
                 kind == "unknown" && registration.launcher_gone() && !registration.spawns_daemon();
-            if gone || matches!(kind, "managed" | "legacy") {
+            // A folder of the user's own may be gone too, and a relative path
+            // may need it: that entry is theirs to correct.
+            if (gone && registration.cwd.is_none()) || matches!(kind, "managed" | "legacy") {
                 let mut row = registrations::migrate(registration, &layout);
                 row["previous"] = json!(registration.command);
                 moved.push(row);
             } else {
+                let detail = if gone {
+                    format!(
+                        "that file is no longer on disk; set \"command\" of its {} entry in {} to {} and check that its \"cwd\" is still there; left as it is",
+                        registration.key,
+                        registrations::display_path(&registration.file),
+                        layout.launcher.display()
+                    )
+                } else {
+                    left_detail(kind).to_owned()
+                };
                 left.push(json!({
                     "client": registration.client,
                     "file": registration.file,
                     "state": kind,
                     "command": registration.command,
-                    "detail": left_detail(kind),
+                    "detail": detail,
                 }));
             }
         }

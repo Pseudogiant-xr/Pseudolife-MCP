@@ -247,7 +247,7 @@ fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_setti
     let file = folder.join("settings.json");
     let entry = |command: &Path| {
         json!({"theme": "x", "mcpServers": {"pseudolife-memory": {
-            "command": command, "args": [], "cwd": home.0, "timeout": 1234, "trust": true,
+            "command": command, "timeout": 1234, "trust": true,
             "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "OWN": "kept",
                 "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com",
                 "PSEUDOLIFE_MCP_TOKEN_FILE": "/fixture/token"},
@@ -264,6 +264,13 @@ fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_setti
     let (kept, before, after) = run(&layout.launcher);
     assert_eq!(kept["registrations"][0]["state"], "current", "{kept}");
     assert_eq!(after, before);
+    // Windows starts the `.exe` for a path without one.
+    #[cfg(windows)]
+    {
+        let (kept, before, after) = run(&layout.launcher.with_extension(""));
+        assert_eq!(kept["registrations"][0]["state"], "current", "{kept}");
+        assert_eq!(after, before);
+    }
 
     let gone = home.0.join("old-place").join(BINARY);
     let (moved, _, after) = run(&gone);
@@ -294,8 +301,9 @@ fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_setti
     }
 }
 
-/// The same in Codex's file: one line changes, and the folder that a relative
-/// path in the entry may need stays.
+/// The same in Codex's file: one line changes. An entry with a folder of its
+/// own is left alone, because that folder may be gone too and a relative path
+/// may need it; the report says what to set.
 #[test]
 fn a_codex_entry_whose_launcher_is_gone_changes_only_its_command() {
     let home = Home::new();
@@ -304,16 +312,32 @@ fn a_codex_entry_whose_launcher_is_gone_changes_only_its_command() {
     let folder = home.0.join("codex");
     fs::create_dir_all(&folder).unwrap();
     let file = folder.join("config.toml");
-    let text = |command: &Path| {
+    let text = |command: &Path, cwd: &str| {
         format!(
-            "model = \"x\"\n\n[mcp_servers.pseudolife-memory]\ncommand = {}\nargs = []\ncwd = \"own\"\ntool_timeout_sec = 7\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_NO_SPAWN = \"1\"\nPSEUDOLIFE_MCP_TOKEN_FILE = \"own.token\"\n",
+            "model = \"x\"\n\n[mcp_servers.pseudolife-memory]\ncommand = {}\nargs = [ ] # mine\n{cwd}tool_timeout_sec = 7\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_NO_SPAWN = \"1\"\nPSEUDOLIFE_MCP_TOKEN_FILE = \"own.token\"\n",
             serde_json::to_string(command).unwrap()
         )
     };
-    fs::write(&file, text(&home.0.join("old-place").join(BINARY))).unwrap();
-    let output = home.run(&["migrate-registrations", "--client", "codex", "--json"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(fs::read_to_string(&file).unwrap(), text(&layout.launcher));
+    let gone = home.0.join("old-place").join(BINARY);
+    let run = |before: &str| {
+        fs::write(&file, before).unwrap();
+        let output = home.run(&["migrate-registrations", "--client", "codex", "--json"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        (report(&output), fs::read_to_string(&file).unwrap())
+    };
+    let (moved, after) = run(&text(&gone, ""));
+    assert_eq!(after, text(&layout.launcher, ""), "{moved}");
+
+    let own = text(&gone, "cwd = \"own\"\n");
+    let (left, after) = run(&own);
+    assert_eq!(after, own, "{left}");
+    let detail = left["left"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("no longer on disk")
+            && detail.contains(&layout.launcher.display().to_string())
+            && detail.contains("\"cwd\""),
+        "{detail}"
+    );
 }
 
 #[test]

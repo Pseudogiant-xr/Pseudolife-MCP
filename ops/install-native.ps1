@@ -3943,7 +3943,11 @@ function Install-SelectedClient([string]$selectedClient) {
             # write; one that still names another daemon is left as it is.
             if ($ClientOnly -and $guardReport.bank -ne "this" -and -not $script:clientSetupFailures["gemini"]) {
                 if ($guardReport.entry -eq "http") {
-                    Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration is an HTTP one for another address than $clientDaemonUrl and was left as it is. Remove its pseudolife-memory entry from $($script:geminiSettingsFile), then rerun the installer, which adds one for that daemon."
+                    # One command: Gemini CLI swaps the entry in one step, and
+                    # a rerun would refuse a pairing code that is spent.
+                    $geminiSwap = "PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile", "PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl", $script:shimInstallPath |
+                        ForEach-Object { if ($_ -match '^[\w=:./\\-]+$') { $_ } else { "'" + "$_".Replace("'", "''") + "'" } }
+                    Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration is an HTTP one for another address than $clientDaemonUrl and was left as it is. To replace it with one for that daemon, run: gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 -e $($geminiSwap[0]) -e $($geminiSwap[1]) pseudolife-memory $($geminiSwap[2])"
                     return
                 }
                 Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration does not name the daemon at $clientDaemonUrl and was left as it is. Edit it in place in $($script:geminiSettingsFile) and set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile."

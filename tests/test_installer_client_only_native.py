@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1170,8 +1171,8 @@ GEMINI_REFUSALS = pytest.mark.parametrize("settings,reason", [
                        "and was left as it is. Edit it in place in ~/.gemini/settings.json and set "
                        f"PSEUDOLIFE_MCP_DAEMON_URL={REMOTE} "),
     (GEMINI_ELSEWHERE_HTTP, f"The existing Gemini CLI registration is an HTTP one for another address than {REMOTE} "
-                            "and was left as it is. Remove its pseudolife-memory entry from ~/.gemini/settings.json, "
-                            "then rerun the installer, which adds one for that daemon."),
+                            "and was left as it is. To replace it with one for that daemon, run: gemini mcp add "
+                            "-s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 -e "),
 ], ids=["unreadable", "another-bank", "another-bank-http"])
 
 
@@ -1189,12 +1190,30 @@ def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(bash, tmp_p
     assert "fixture-other" not in proc.stdout + proc.stderr
 
 
+def gemini_swap(token_file):
+    """What the printed command hands to ``gemini``, word for word, before the launcher."""
+    return ["mcp", "add", "-s", "user", "-e", "PSEUDOLIFE_WRITER_ID=gemini", "-e", "PSEUDOLIFE_MCP_NO_SPAWN=1",
+            "-e", f"PSEUDOLIFE_MCP_TOKEN_FILE={token_file}", "-e", f"PSEUDOLIFE_MCP_DAEMON_URL={REMOTE}",
+            "pseudolife-memory"]
+
+
+@BASH
+def test_the_command_that_replaces_an_http_entry_is_ready_to_run(bash, tmp_path):
+    folder = tmp_path / "with space"
+    folder.mkdir()
+    shell = _Shell(bash, folder)
+    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
+    program, *words, launcher = shlex.split(proc.stderr.splitlines()[-1].split(", run: ")[1])
+    assert [program, *words] == ["gemini", *gemini_swap(shell.path(folder / "keys" / "remote.token"))], proc.stderr
+    assert Path(launcher).name == "pseudolife-mcp"
+
+
 @BASH
 def test_the_advice_names_the_settings_file_that_gemini_reads(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
     shell.env["GEMINI_CLI_HOME"] = str(shell.home)
-    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
-    assert f"from {shell.home}/.gemini/settings.json, then rerun" in proc.stderr
+    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE)
+    assert f"in {shell.home}/.gemini/settings.json and set" in proc.stderr
 
 
 @pytest.mark.parametrize("transport,repair", [
