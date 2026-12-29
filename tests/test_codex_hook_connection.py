@@ -156,9 +156,10 @@ def test_the_saved_connection_counts_while_it_can_be_read(tmp_path, banks, hook,
         assert got == want, (hook, saved, name)
         assert set(seen["saved"]) <= {want}, (hook, saved, name)
         assert seen["other"] == [], (hook, saved, name)
-    # The client names itself so; curl and PowerShell do not.
+    # The client names itself so; curl and PowerShell do not. A connection that
+    # cannot be used whole is the script's to weigh.
     by_client = {sender.startswith("Python-urllib/") for sender in senders}
-    assert by_client == {hook.endswith(" by client")}
+    assert by_client == {hook.endswith(" by client") and saved not in UNREADABLE}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Codex runs lifecycle.ps1 on Windows, which "

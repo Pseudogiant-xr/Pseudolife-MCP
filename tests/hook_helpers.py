@@ -34,10 +34,12 @@ HOOK_PROCESS_TIMEOUT = 180
 PROMPT_CLIENT = None
 
 
-@pytest.fixture(params=["script", "client"])
+@pytest.fixture(params=["script", "client"][:1 if sys.platform == "darwin" else 2])
 def prompt_program(request, monkeypatch):
     """Each test runs twice: the prompt hook's work done by the script's own
-    copy, and by the built client that the script starts."""
+    copy, and by the built client that the script starts. On macOS only the
+    script, for its bash 3.2: the client's answers do not come from bash, and
+    ``test_plugin_prompt_hooks.py`` starts it there."""
     if request.param == "client":
         from tests.native_client_stub import real_binary
         binary = real_binary()

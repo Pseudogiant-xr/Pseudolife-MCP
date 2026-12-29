@@ -50,12 +50,10 @@ def _digest_env(tmp_path, session_id="fixture-session"):
 
 
 @by_script_and_client
-def test_bash_prompt_hook_survives_a_missing_home(tmp_path, prompt_program):
+def test_bash_prompt_hook_survives_a_missing_home(tmp_path):
     """Codex desktop can start hooks without HOME (verified 2026-09-21); the
     default digest directory then comes from USERPROFILE, and the hook still
     prints the static line either way."""
-    if prompt_program == "client" and os.name != "nt":
-        pytest.skip("without HOME the client asks for the account's own folder")
     env, key = _digest_env(tmp_path)
     env.pop("PSEUDOLIFE_DIGEST_DIR")
     for name in ("HOME", "HOMEDRIVE", "HOMEPATH"):

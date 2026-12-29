@@ -1,11 +1,17 @@
 use super::*;
 use crate::setup::codex::connection_bytes;
-use std::path::PathBuf;
 
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("plugin-prompt-{}", uuid::Uuid::new_v4()));
+        // macOS keeps its temporary folder behind a link.
+        let above = std::env::temp_dir();
+        let above = if cfg!(windows) {
+            above
+        } else {
+            above.canonicalize().unwrap()
+        };
+        let path = above.join(format!("plugin-prompt-{}", uuid::Uuid::new_v4()));
         crate::board::state::private_dir(&path).unwrap();
         Self(path)
     }
@@ -86,137 +92,192 @@ fn an_address_ends_at_its_port() {
         ("HTTP://bank", None),
         ("bank:8765", None),
         ("http://", None),
+        (r"http://bank\x", None),
+        ("http://b%61nk", None),
     ] {
         assert_eq!(address(given).as_deref(), used, "{given}");
     }
 }
 
+const URL: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
+const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+const TOKEN: &str = "PSEUDOLIFE_MCP_TOKEN";
+const BANK: &str = "http://127.0.0.1:1234";
+
+fn chosen(saved: Saved, variables: &[(&str, &str)]) -> Option<(String, Option<String>)> {
+    login_from(saved, |name| {
+        let found = variables.iter().find(|(known, _)| *known == name);
+        found.map(|(_, value)| value.into())
+    })
+}
+
+fn sent(url: &str, token: Option<&str>) -> Option<(String, Option<String>)> {
+    Some((url.to_owned(), token.map(str::to_owned)))
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().unwrap().to_owned()
+}
+
 #[test]
-fn the_login_goes_where_the_scripts_send_it() {
-    const URL: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
-    const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
-    const TOKEN: &str = "PSEUDOLIFE_MCP_TOKEN";
-    const BANK: &str = "http://127.0.0.1:1234";
+fn a_plain_login_goes_where_the_scripts_send_it() {
     let folder = Folder::new();
-    let text = |path: PathBuf| path.to_str().unwrap().to_owned();
-    let mine = text(folder.private("mine", b"mine-token\r\n"));
-    let other = text(folder.private("other", b"other-token\n"));
-    let bad = text(folder.private("bad", b"two words\n"));
-    let gone = text(folder.0.join("gone"));
-    let run = |codex, variables: &[(&str, &str)], saved: Option<Saved>| {
-        login_from(
-            codex,
-            |name| {
-                let found = variables.iter().find(|(known, _)| *known == name);
-                found.map(|(_, value)| value.into())
-            },
-            || saved,
-        )
-    };
-    let sent = |url: &str, token: Option<&str>| Some((url.to_owned(), token.map(str::to_owned)));
-    let saved = |url: &str, file: &str| Some(Some((url.to_owned(), file.to_owned())));
+    let mine = text(&folder.private("mine", b"mine-token\r\n"));
+    let other = text(&folder.private("other", b"other-token\n"));
+    let bare = text(&folder.private("bare", b"bare-token"));
+    let gone = text(&folder.0.join("gone"));
     let default = crate::daemon_url::DEFAULT_URL;
 
-    // Claude Code never looks at Codex's connection.
-    let never = || saved("http://codex.example.com:1", &other);
-    assert_eq!(run(false, &[], never()), sent(default, None));
+    // Without a saved connection: the variables, a file before a token.
+    assert_eq!(chosen(None, &[]), sent(default, None));
+    assert_eq!(chosen(None, &[(TOKEN, "t")]), sent(default, Some("t")));
     assert_eq!(
-        run(false, &[(TOKEN, "t")], never()),
-        sent(default, Some("t"))
-    );
-    assert_eq!(
-        run(
-            false,
-            &[(URL, "http://127.0.0.1:1234/"), (FILE, &mine), (TOKEN, "t")],
-            never()
-        ),
-        sent(BANK, Some("mine-token"))
-    );
-    // A named file that gives no token sends nothing, whatever else is set.
-    for file in [&bad, &gone, "~/token"] {
-        assert_eq!(
-            run(false, &[(FILE, file), (TOKEN, "t")], never()),
+        chosen(
             None,
-            "{file}"
-        );
-    }
-
-    // Codex without a saved connection: the variables.
-    assert_eq!(
-        run(true, &[(TOKEN, "t")], Some(None)),
-        sent(default, Some("t"))
-    );
-    // One that cannot be used sends nothing.
-    assert_eq!(run(true, &[(TOKEN, "t")], None), None);
-    // Without a token file it is an open bank, and no variable counts.
-    let open = || saved(BANK, "");
-    assert_eq!(
-        run(
-            true,
-            &[(URL, "http://x:1"), (FILE, &mine), (TOKEN, "t")],
-            open()
+            &[(URL, "http://127.0.0.1:1234/"), (FILE, &mine), (TOKEN, "t")]
         ),
-        sent(BANK, None)
-    );
-    // Saved as a whole, it counts before the variables.
-    let whole = || saved(BANK, &mine);
-    assert_eq!(run(true, &[], whole()), sent(BANK, Some("mine-token")));
-    assert_eq!(
-        run(true, &[(URL, "http://x:1"), (FILE, &other)], whole()),
         sent(BANK, Some("mine-token"))
     );
-    // Its token file is unusable: the variables may only repeat its address.
-    let half = || saved(BANK, &gone);
-    assert_eq!(run(true, &[(TOKEN, "t")], half()), None);
     assert_eq!(
-        run(true, &[(URL, "http://x:1"), (FILE, &other)], half()),
-        None
+        chosen(None, &[(FILE, &bare)]),
+        sent(default, Some("bare-token"))
     );
-    assert_eq!(run(true, &[(FILE, &other)], half()), None);
-    assert_eq!(
-        run(
-            true,
-            &[(URL, "http://127.0.0.1:1234/"), (FILE, &other)],
-            half()
-        ),
-        sent(BANK, Some("other-token"))
-    );
+
+    // A saved connection that can be used whole counts before every variable.
+    let saved = |file: &str| Some((BANK.to_owned(), file.to_owned()));
+    let inherited = [(URL, "http://x:1"), (FILE, &*other), (TOKEN, "t")];
+    for variables in [&[][..], &inherited] {
+        assert_eq!(chosen(saved(""), variables), sent(BANK, None));
+        assert_eq!(
+            chosen(saved(&mine), variables),
+            sent(BANK, Some("mine-token"))
+        );
+        // Of one that cannot, nothing here is weighed against the variables.
+        assert_eq!(chosen(saved(&gone), variables), None);
+    }
+    let repeated = [(URL, BANK), (FILE, &*other)];
+    assert_eq!(chosen(saved(&gone), &repeated), None);
+}
+
+#[test]
+fn every_other_login_is_left_to_the_script() {
+    let folder = Folder::new();
+    let mine = folder.private("mine", b"mine-token\n");
+    let name = text(&mine);
+    let above = text(&folder.0);
+    crate::board::state::private_dir(&folder.0.join("inner")).unwrap();
+    let mut paths = vec![
+        "mine".to_owned(),
+        "~/mine".to_owned(),
+        format!("{name}/"),
+        format!("{name}\n"),
+        format!("{above}//mine"),
+        format!("{above}/./mine"),
+        format!("{above}/inner/../mine"),
+        text(&folder.0.join("gone")),
+        above.clone(),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&folder.0, folder.0.join("link")).unwrap();
+        std::os::unix::fs::symlink(&mine, folder.0.join("linked")).unwrap();
+        paths.push(format!("{above}/link/mine"));
+        paths.push(format!("{above}/linked"));
+    }
+    #[cfg(windows)]
+    paths.extend([
+        format!("{name}."),
+        format!("{name} "),
+        format!("{name}::$DATA"),
+        format!(r"\\?\{name}"),
+        name[2..].to_owned(),
+    ]);
+    for (number, content) in [
+        &b""[..],
+        b"\n",
+        b"mine-token\n\n",
+        b"mine-token\r",
+        b"mine-token \n",
+        b"mine\ntoken\n",
+        b"\xef\xbb\xbfmine-token\n",
+        b"\xff\xfem\0i\0n\0e\0",
+        "m\u{ef}ne-token\n".as_bytes(),
+        b"mine-token\0\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        paths.push(text(&folder.private(&format!("content-{number}"), content)));
+    }
+    assert!(token_in(BANK, &name).is_some());
+    for path in &paths {
+        assert_eq!(token_in(BANK, path), None, "{path:?}");
+        assert_eq!(
+            chosen(None, &[(FILE, path), (TOKEN, "t")]),
+            None,
+            "{path:?}"
+        );
+        let saved = Some((BANK.to_owned(), path.clone()));
+        assert_eq!(chosen(saved, &[(TOKEN, "t")]), None, "{path:?}");
+    }
+    for token in ["two words", "t\n", "m\u{ef}ne", "/abc", "a:b", "a\"b"] {
+        assert_eq!(chosen(None, &[(TOKEN, token)]), None, "{token:?}");
+    }
 }
 
 #[test]
 fn a_saved_connection_counts_only_as_it_was_written() {
     let folder = Folder::new();
-    assert_eq!(saved_connection(&folder.0.join("none")), Some(None));
+    for json in [false, true] {
+        assert_eq!(
+            saved_connection(&folder.0.join("none"), json),
+            Some(None),
+            "{json}"
+        );
+    }
     let good = connection_bytes("http://127.0.0.1:1234", "/x/token");
     let text = String::from_utf8(good.clone()).unwrap();
     let pair = Some(Some((
         "http://127.0.0.1:1234".to_owned(),
         "/x/token".to_owned(),
     )));
-    for (name, bytes, expected) in [
-        ("good", good.clone(), pair.clone()),
-        ("crlf", text.replace('\n', "\r\n").into_bytes(), pair),
-        ("one-line", text.replace('\n', "").into_bytes(), None),
+    // The bash script refuses Windows line ends, and PowerShell's reads them.
+    for (name, bytes, bash, json) in [
+        ("good", good.clone(), pair.clone(), pair.clone()),
+        ("crlf", text.replace('\n', "\r\n").into_bytes(), None, pair),
+        ("more", format!("{text}\n").into_bytes(), None, None),
+        ("one-line", text.replace('\n', "").into_bytes(), None, None),
         (
             "another-version",
             text.replace(": 1,", ": 2,").into_bytes(),
             None,
+            None,
         ),
-        ("cut", good[..good.len() - 5].to_vec(), None),
-        ("no-address", connection_bytes("", "/x/token"), None),
+        ("cut", good[..good.len() - 5].to_vec(), None, None),
+        ("no-address", connection_bytes("", "/x/token"), None, None),
     ] {
-        assert_eq!(
-            saved_connection(&folder.private(name, &bytes)),
-            expected,
-            "{name}"
-        );
+        let file = folder.private(name, &bytes);
+        assert_eq!(saved_connection(&file, false), bash, "{name}");
+        assert_eq!(saved_connection(&file, true), json, "{name}");
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let open = folder.private("open", &good);
         fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(saved_connection(&open), None);
+        assert_eq!(saved_connection(&open, false), None);
+    }
+}
+
+#[test]
+fn codex_s_folder_is_looked_for_only_at_a_plain_path() {
+    let folder = Folder::new();
+    let file = |home: String| connection_file(true, Some(home.into()));
+    let above = text(&folder.0);
+    let wanted = folder.0.join("pseudolife").join("connection.json");
+    assert_eq!(file(above.clone()), Some(wanted));
+    for home in ["~/x".to_owned(), "x".to_owned(), format!("{above}/a/..")] {
+        assert_eq!(file(home.clone()), None, "{home}");
     }
 }
 

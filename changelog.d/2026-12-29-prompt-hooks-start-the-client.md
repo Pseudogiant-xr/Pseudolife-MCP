@@ -1,6 +1,8 @@
 ### Performance (2026-12-29 — A prompt waits a shorter time for the plugin's two hooks)
 
 - Claude Code and Codex run two hooks of the plugin before they send your prompt: the note about changed memory and the preview of board mail. The installed `pseudolife-mcp` client now does the work of both. They say the same as before. Without a client, with a client older than this release or, for the memory note, with a proxy variable or Windows' proxy setting, the hook scripts still do it themselves.
+- The scripts also fetch the note for a login that is not a plain one: a token file that is reached through a link or with `..` in its path, that holds more than one line, or that is refused. The files that `connect` and the installers write are plain ones, unless your home folder lies behind a link.
 - With a memory server at an `https` address, only the preview of board mail gets faster. The note about changed memory takes as long as before, because the script still fetches it there.
+- In Codex on Windows, the client waits two seconds for the whole note. A memory server that starts its answer in time but needs longer to finish it is asked again at the next prompt. Before, the hook waited for the rest.
 - You do nothing for this: `pseudolife-mcp update` and the installers bring the client and the plugin.
 - The plugin's hook scripts changed for this. Codex ties its approval to the whole plugin copy, so its PseudoLife hooks stop at the update until they are approved again. For users who said yes to Codex hook trust, a release-mode `pseudolife-mcp update` carries the approvals over where it can. Whoever still has to approve does it in Codex under `/hooks`, or reruns the installer with `--codex-hook-trust yes` (`-CodexHookTrust yes`).

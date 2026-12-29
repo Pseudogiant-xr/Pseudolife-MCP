@@ -365,7 +365,7 @@ fn is_redirect(info: &Metadata) -> bool {
     }
     false
 }
-fn inspect_redirect(path: &Path) -> io::Result<bool> {
+pub(crate) fn inspect_redirect(path: &Path) -> io::Result<bool> {
     #[cfg(windows)]
     {
         windows_security::inspect_redirect(path)

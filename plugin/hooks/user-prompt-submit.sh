@@ -15,18 +15,18 @@ DIGESTS="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/dig
 DECLINED="$DIGESTS/plugin-prompt.declined"
 # With a proxy variable the script's own request is made: that one follows it.
 # So is the request to an https bank, whose address the client may also find in
-# the connection that Codex saved; then, and for a refused login, it exits 1.
+# the connection that Codex saved. Then, and for every login that is not plain
+# (a link or `..` in a path, say, or a login that is refused), it exits 1.
 BANK="${PSEUDOLIFE_MCP_DAEMON_URL:-}"
 if [ -z "${http_proxy:-}${HTTP_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] &&
         [ "$BANK" = "${BANK#https:}" ] &&
         [ -d "$DIGESTS" ] && [ -f "$CLIENT" ] && [ -s "$CLIENT" ] && [ -x "$CLIENT" ] &&
         [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
-    # In a group, because bash itself reports a client that crashes.
-    { "$CLIENT" plugin-prompt note; } 2>/dev/null
-    case $? in
-        0) exit 0 ;;
-        2) { : > "$DECLINED"; } 2>/dev/null ;;
-    esac
+    # The client is told the folder: its own default is the Windows profile's,
+    # which HOME may not be. In a group, because bash itself reports a client
+    # that crashes. A failure in a list does not end this script under `set -e`.
+    { PSEUDOLIFE_DIGEST_DIR="$DIGESTS" "$CLIENT" plugin-prompt note; } 2>/dev/null && exit 0
+    [ $? != 2 ] || { : > "$DECLINED"; } 2>/dev/null || :
 fi
 # Without that client's answer: the request, its cursor and the connection
 # checks live in session-start.sh; sourcing it keeps one copy of those checks

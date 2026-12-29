@@ -17,6 +17,7 @@ import os
 import socket
 import stat
 import subprocess
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -24,7 +25,8 @@ from threading import Thread
 import pytest
 
 from tests.hook_helpers import (HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, connection_payload,
-                                isolated_env, pwsh_run, write_connection, write_token_file)
+                                isolated_env, pwsh_run, write_connection, write_owner_only,
+                                write_token_file)
 from tests.native_client_stub import real_binary
 
 REAL = real_binary()
@@ -34,7 +36,9 @@ SESSION = "11111111-2222-3333-4444-555555555555"
 KEY = hashlib.sha256(SESSION.encode()).hexdigest()
 NOTE = "Memory changed since your last turn:\n- 1 new lesson; newest: prefer: “x” → ü"
 MAIL = "Coordination: 1 addressed message pending.\n- m1 from codex: “hello” → ü"
-FORMS = ["bash", "powershell"]
+# PowerShell's is the form for Windows. Linux runs its rows too, but in the
+# macOS job they would only cost time.
+FORMS = ["bash"] if sys.platform == "darwin" else ["bash", "powershell"]
 HOOKS = [(form, work) for form in FORMS for work in ("note", "board")]
 PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 
@@ -193,6 +197,16 @@ def test_a_client_that_fails_leaves_the_work_to_the_script(tmp_path, bank, hook)
         _again(tmp_path)
         assert _prompt(hook, env) == _expected(hook)
     assert len(_asked(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("code", [1, 2])
+@pytest.mark.parametrize("hook", [hook for hook in HOOKS if hook[0] == "bash"], ids="-".join)
+def test_a_declining_client_ends_no_script_that_stops_at_errors(tmp_path, bank, hook, code):
+    """bash takes `set -e` from an exported SHELLOPTS. The script would end with
+    the client's exit code, and with 2 Claude Code blocks the prompt."""
+    env = _env(tmp_path, bank.url, _client(tmp_path, hook, code), SHELLOPTS="errexit")
+    assert _prompt(hook, env) == _expected(hook)
+    assert len(_asked(tmp_path)) == 1
 
 
 # The crash is a script's, which PowerShell on Windows does not start.
@@ -384,11 +398,112 @@ def test_a_refused_login_is_the_scripts_to_explain(tmp_path, bank, form):
     write_token_file(login, "file-token\n")
     write_token_file(login.with_name("pseudolife-bank-address"), "http://127.0.0.1:1\n")
     env = _env(tmp_path, bank.url, REAL, PSEUDOLIFE_MCP_TOKEN_FILE=str(login))
-    assert _refuses_the_note(env, form)
+    assert _declines(env, form)
     said = []
     assert _prompt((form, "note"), env, said) == ""
     assert bank.requests == []
     assert form == "powershell" or b"fix:" in said[0]
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("saved", [False, True], ids=["variable", "saved"])
+def test_the_login_an_installer_wrote_is_the_clients(tmp_path, bank, form, saved):
+    """The ordinary installation gets the short wait. What the client leaves to
+    the script would be exit code 1."""
+    login = tmp_path / ".pseudolife-mcp" / "laptop.token"
+    env = _env(tmp_path, bank.url)
+    del env["PSEUDOLIFE_SHIM_LAUNCHER"]
+    wrote = subprocess.run([str(REAL), "installer", "credentials", "write-token-file", "--path",
+                            str(login), "--daemon-url", bank.url], input=b"written-token\n", env=env,
+                           capture_output=True, timeout=HOOK_PROCESS_TIMEOUT)
+    assert login.is_file(), wrote
+    if saved:
+        env["PSEUDOLIFE_CODEX_HOOK"] = "1"
+        write_connection(tmp_path / "codex-home/pseudolife/connection.json",
+                         connection_payload(bank.url, str(login)))
+    else:
+        env["PSEUDOLIFE_MCP_TOKEN_FILE"] = str(login)
+    result = subprocess.run([str(REAL), "plugin-prompt", "note", *["--json"] * (form != "bash")],
+                            input=json.dumps({"session_id": SESSION}).encode(), env=env,
+                            capture_output=True, timeout=HOOK_PROCESS_TIMEOUT)
+    assert (result.returncode, result.stderr) == (0, b"")
+    assert "1 new lesson" in result.stdout.decode()
+    assert bank.logins == ["Bearer written-token"]
+
+
+def _said_and_sent(bank, form, env):
+    """The note, what the script said on stderr and the logins the bank saw."""
+    bank.logins.clear()
+    errors = []
+    return _prompt((form, "note"), env, errors), errors, list(bank.logins)
+
+
+@needs_client
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows")
+@pytest.mark.parametrize("form", FORMS)
+def test_a_token_file_behind_a_link_is_the_scripts_to_find(tmp_path, bank, form):
+    """For the system, `..` after a link is the folder above the link's target;
+    read as text it is another one, with another login."""
+    (tmp_path / "real" / "inner").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "inner")
+    write_token_file(tmp_path / "real" / "bank.token", "followed\n")
+    write_token_file(tmp_path / "bank.token", "as-text\n")
+    # In the installed client's place, which answers the script's question about
+    # the link. (The build itself, named there, would look for its runtimes.)
+    for name, decline in (("older", '[ "$1" != plugin-prompt ] || exit 2\n'), ("current", "")):
+        (tmp_path / name).write_text(f'#!/bin/sh\n{decline}exec "{REAL}" "$@"\n')
+        (tmp_path / name).chmod(0o755)
+    env = _env(tmp_path, bank.url, tmp_path / "older",
+               PSEUDOLIFE_MCP_TOKEN_FILE=f"{tmp_path}/link/../bank.token")
+    today = _said_and_sent(bank, form, env)
+    (tmp_path / "digests" / f"{KEY}.mark").unlink(missing_ok=True)
+    env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(tmp_path / "current")
+    assert _declines(env, form)
+    assert _said_and_sent(bank, form, env) == today
+    assert form == "powershell" or today[2] == ["Bearer followed"]
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_a_saved_login_only_the_script_reads_still_counts_first(tmp_path, bank, form):
+    """PowerShell's script reads UTF-16. The client does not, and must not send
+    the login that Codex inherited for the same address in its place."""
+    saved, inherited = tmp_path / "saved.token", tmp_path / "inherited.token"
+    write_owner_only(saved, "saved-token".encode("utf-16"))
+    write_token_file(inherited, "inherited-token\n")
+    write_connection(tmp_path / "codex-home/pseudolife/connection.json",
+                     connection_payload(bank.url, saved.as_posix()))
+    env = _env(tmp_path, bank.url, tmp_path / "none", PSEUDOLIFE_CODEX_HOOK="1",
+               PSEUDOLIFE_MCP_TOKEN_FILE=str(inherited))
+    today = _said_and_sent(bank, form, env)
+    env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(REAL)
+    assert _declines(env, form)
+    (tmp_path / "digests" / f"{KEY}.mark").unlink(missing_ok=True)
+    now = _said_and_sent(bank, form, env)
+    assert (now[0], now[2]) == (today[0], today[2])
+    assert form == "bash" or now[2] == ["Bearer saved-token"]
+
+
+@needs_client
+@pytest.mark.parametrize("work", ["note", "board"])
+def test_the_client_uses_the_folder_the_script_uses(tmp_path, bank, work):
+    """Git Bash lets HOME name another folder than the Windows profile, where
+    the client looks when it is not told."""
+    env = _env(tmp_path, bank.url, REAL)
+    del env["PSEUDOLIFE_DIGEST_DIR"]
+    for name in ("home", "profile"):
+        folder = tmp_path / name / ".pseudolife-mcp" / "digests"
+        folder.mkdir(parents=True, mode=0o700)
+        (folder / f"{KEY}.txt").write_bytes(f"3\nmail in {name}\n".encode())
+        (folder / f"{KEY}.mark").write_text({"home": "1.0\n", "profile": "2.0\n"}[name])
+    env.update(HOME=str(tmp_path / "home"), USERPROFILE=str(tmp_path / "profile"))
+    assert _prompt(("bash", work), env) == (NOTE if work == "note" else "mail in home") + "\n"
+    if work == "note":
+        assert [request.split("since=")[1] for request in bank.requests] == ["1.0"]
+        marks = [(tmp_path / name / ".pseudolife-mcp/digests" / f"{KEY}.mark").read_text()
+                 for name in ("home", "profile")]
+        assert marks == ["200.250000\n", "2.0\n"]
 
 
 @needs_client
@@ -399,7 +514,7 @@ def test_a_token_no_header_can_hold_is_left_to_the_script(tmp_path, bank, form):
     login = tmp_path / "bank.token"
     env = _env(tmp_path, bank.url, REAL, PSEUDOLIFE_MCP_TOKEN_FILE=str(login))
     write_token_file(login, "\ufefffile-token\n")
-    assert _refuses_the_note(env, form)
+    assert _declines(env, form)
     assert bank.requests == []
     if form == "powershell":
         assert _prompt((form, "note"), env) == NOTE + "\n"
@@ -427,18 +542,28 @@ def test_the_client_leaves_an_https_bank_to_the_script(tmp_path, form, saved):
             env["PSEUDOLIFE_CODEX_HOOK"] = "1"
             write_connection(tmp_path / "codex-home/pseudolife/connection.json",
                              connection_payload(url, ""))
-        assert _refuses_the_note(env, form)
+        assert _declines(env, form)
         with pytest.raises(TimeoutError):
             silent.accept()
 
 
-def _refuses_the_note(env, form):
+@needs_client
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_a_folder_the_client_does_not_find_is_left_to_the_script(tmp_path, bank, hook):
+    """The script asks only when it sees the folder, and Git Bash rewrites the
+    names it hands to a Windows program."""
+    env = _env(tmp_path, bank.url, PSEUDOLIFE_DIGEST_DIR=str(tmp_path / "gone"))
+    assert _declines(env, *hook)
+    assert bank.requests == []
+
+
+def _declines(env, form, work="note"):
     """Exit code 1 without a word, and stdin still there for the script."""
     reader, writer = os.pipe()
     os.write(writer, b"left for the script")
     os.close(writer)
     try:
-        result = subprocess.run([str(REAL), "plugin-prompt", "note", *["--json"] * (form != "bash")],
+        result = subprocess.run([str(REAL), "plugin-prompt", work, *["--json"] * (form != "bash")],
                                 env=env, stdin=reader, capture_output=True,
                                 timeout=HOOK_PROCESS_TIMEOUT)
         left = os.read(reader, 100)

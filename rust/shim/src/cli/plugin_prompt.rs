@@ -6,18 +6,18 @@
 //!
 //! A prompt waits for this, so every failure is silent and exits 0. An exit
 //! code other than 0 means that nothing was read from stdin, and the script
-//! that started this runs its own copy: for the note of an https bank, for a
-//! login that is refused (the script names the reason) or that no header can
-//! hold, and for a client older than this mode, which answers it with 2.
+//! that started this runs its own copy: for the note of an https bank, for
+//! every login that is not plain (see `login`), where the digests' folder is
+//! not found, and for a client older than this mode, which answers it with 2.
 use super::briefing_hook as hook;
 use super::doorbell_seen;
 use crate::board::identity::hex_hash;
-use crate::credentials::CredentialProvider;
+use crate::credentials::{self, CredentialError, CredentialProvider};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Component, Path, PathBuf},
     process::ExitCode,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -43,9 +43,14 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // The script saw this folder. Where its name says something else here (a
+    // name that Git Bash rewrote, say), the script does the work.
+    let Some(directory) = hook::mark_directory().filter(|folder| folder.is_dir()) else {
+        return ExitCode::FAILURE;
+    };
     let request = if note {
         let codex = json || codex_context();
-        let request = login(codex)
+        let request = login(codex, json)
             .filter(|(url, _)| url.starts_with("http://"))
             .and_then(|(url, token)| Some((url, hook::bearer(token.as_deref())?)));
         let Some((url, bearer)) = request else {
@@ -67,11 +72,11 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     {
         match request {
             Some((runtime, codex, url, bearer)) => {
-                let note = memory_note(&session, json, codex, &url, bearer.as_deref());
+                let note = memory_note(&directory, &session, json, codex, &url, bearer.as_deref());
                 let _ = finish(runtime, note);
             }
             None => {
-                let _ = board(&input, &session, json);
+                let _ = board(&directory, &input, &session, json);
             }
         }
     }
@@ -130,99 +135,148 @@ fn codex_context() -> bool {
         || variable("PLUGIN_ROOT").is_some_and(|root| variable("CLAUDE_PLUGIN_ROOT") == Some(root))
 }
 
-/// The address and the token for it, by the rules of `session-start.sh`;
-/// `None` is a refusal.
-fn login(codex: bool) -> Option<(String, Option<String>)> {
+/// The address and the token for it when the login is a plain one, which the
+/// scripts cannot read in another way than this program. `None` leaves every
+/// other login to the script, a refused one too, whose reason it names.
+fn login(codex: bool, json: bool) -> Option<(String, Option<String>)> {
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    login_from(codex, set, || {
-        let home = crate::setup::codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref());
-        saved_connection(&crate::setup::codex::connection_path(&home.ok()?))
-    })
+    let saved = if codex {
+        saved_connection(&connection_file(json, set("CODEX_HOME"))?, json)?
+    } else {
+        None
+    };
+    login_from(saved, set)
 }
 
 type Saved = Option<(String, String)>;
 
+/// A saved connection that can be used whole counts before every variable that
+/// Codex inherited. Weighing one that cannot is the script's.
 fn login_from(
-    codex: bool,
+    saved: Saved,
     set: impl Fn(&str) -> Option<OsString>,
-    saved: impl FnOnce() -> Option<Saved>,
 ) -> Option<(String, Option<String>)> {
-    let explicit = match set("PSEUDOLIFE_MCP_DAEMON_URL") {
-        Some(url) => Some(url.into_string().ok()?),
-        None => None,
-    };
-    let file = set("PSEUDOLIFE_MCP_TOKEN_FILE");
-    let saved = if codex { saved()? } else { None };
-    let Some((url, saved_file)) = saved else {
-        let url = address(
-            explicit
-                .as_deref()
-                .unwrap_or(crate::daemon_url::DEFAULT_URL),
-        )?;
-        let token = match file {
-            Some(file) => Some(token(&url, &file)?),
-            None => match set("PSEUDOLIFE_MCP_TOKEN") {
-                Some(token) => Some(token.into_string().ok()?),
-                None => None,
-            },
+    if let Some((url, file)) = saved {
+        let url = address(&url)?;
+        let token = match file.as_str() {
+            "" => None,
+            file => Some(token_in(&url, file)?),
         };
         return Some((url, token));
+    }
+    let text = |name| match set(name) {
+        Some(value) => value.into_string().ok().map(Some),
+        None => Some(None),
     };
-    let url = address(&url)?;
-    if saved_file.is_empty() {
-        return Some((url, None));
-    }
-    // A saved address and login that can both be read count before what Codex
-    // inherited. Otherwise the variables may only repeat the saved address.
-    if (explicit.is_some() || file.is_some())
-        && let Some(token) = token(&url, OsStr::new(&saved_file))
-    {
-        return Some((url, Some(token)));
-    }
-    let repeated = explicit
+    let url = text("PSEUDOLIFE_MCP_DAEMON_URL")?;
+    let url = address(url.as_deref().unwrap_or(crate::daemon_url::DEFAULT_URL))?;
+    let token = match text("PSEUDOLIFE_MCP_TOKEN_FILE")? {
+        Some(file) => Some(token_in(&url, &file)?),
+        None => text("PSEUDOLIFE_MCP_TOKEN")?,
+    };
+    token
         .as_deref()
-        .map(|given| address(given).as_ref() == Some(&url));
-    if repeated == Some(false) || (file.is_some() && repeated.is_none()) {
-        return None;
-    }
-    let token = token(&url, file.as_deref().unwrap_or(OsStr::new(&saved_file)))?;
-    Some((url, Some(token)))
+        .is_none_or(plain_token)
+        .then_some((url, token))
 }
 
-/// An http(s) address without anything after its port, one `/` aside.
+/// An http(s) address of a host and a port, one `/` after it aside.
 fn address(url: &str) -> Option<String> {
     let url = url.strip_suffix('/').unwrap_or(url);
-    let authority = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))?;
-    if authority.contains(['/', '?', '#', '@']) {
-        return None;
-    }
+    url.strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))?
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
+        .then_some(())?;
     crate::daemon_url::validate(url).ok()
 }
 
+/// A bearer token's own characters (RFC 6750), all of one byte. Git Bash
+/// rewrites a variable that starts with `/`, taking it for a path.
+fn plain_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('/')
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b))
+}
+
+/// A full path as the system itself writes it, with no link in it, so that
+/// every program finds the same file there.
+fn plain_path(text: &str) -> bool {
+    let path = Path::new(text);
+    let parts: PathBuf = path.components().collect();
+    let written = if cfg!(windows) {
+        // Windows drops a dot or a space at the end of a name, and `:` names a
+        // stream of a file.
+        let odd = |name: &str| name.ends_with(['.', ' ']) || name.contains(':');
+        let mut names = path.components().skip(1);
+        if text.starts_with(['/', '\\'])
+            || names.any(|name| name.as_os_str().to_str().is_none_or(odd))
+        {
+            return false;
+        }
+        text.replace('/', "\\")
+    } else {
+        text.to_owned()
+    };
+    path.is_absolute()
+        && parts.as_os_str() == OsStr::new(&written)
+        && !path.components().any(|part| part == Component::ParentDir)
+        && !text.contains(char::is_control)
+        && path
+            .ancestors()
+            .all(|part| match credentials::inspect_redirect(part) {
+                Ok(link) => !link,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            })
+}
+
 /// The token in `file` when it may go to `url`: the client's own rules for
-/// the file and for the address stored beside it. The scripts take `~` as a
-/// folder's name, so no login starts there.
-fn token(url: &str, file: &OsStr) -> Option<String> {
-    if file.as_encoded_bytes().first() == Some(&b'~') {
+/// the file and for the address stored beside it.
+fn token_in(url: &str, file: &str) -> Option<String> {
+    fn one_line(bytes: &[u8]) -> Result<(), CredentialError> {
+        let text = std::str::from_utf8(bytes).unwrap_or_default();
+        let line = text.strip_suffix('\n').unwrap_or(text);
+        let line = match line.strip_suffix('\r') {
+            Some(before) if line.len() < text.len() => before,
+            _ => line,
+        };
+        let error = CredentialError("not one line of plain characters");
+        plain_token(line).then_some(()).ok_or(error)
+    }
+    if !plain_path(file) {
         return None;
     }
     let login = CredentialProvider::for_address(url, None, Some(file.into())).ok()?;
-    login.snapshot().ok()?.token().map(str::to_owned)
+    let read = login.snapshot_checked(one_line).ok()?;
+    read.token().map(str::to_owned)
+}
+
+/// Where each script looks for the connection that Codex saved: `$HOME` in
+/// bash, and the account's own folder in PowerShell.
+fn connection_file(json: bool, codex_home: Option<OsString>) -> Option<PathBuf> {
+    let home = match codex_home {
+        Some(folder) => folder.into(),
+        None if json => dirs::home_dir()?.join(".codex"),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".codex"),
+    };
+    let file = crate::setup::codex::connection_path(&home);
+    plain_path(file.to_str()?).then_some(file)
 }
 
 /// `Some(None)` without a saved connection; `None` for a file that is not
-/// private or not as `connect`, `update` and the installers write it.
-fn saved_connection(path: &Path) -> Option<Saved> {
+/// private or not, byte for byte, as `connect`, `update` and the installers
+/// write it. The PowerShell script alone also takes Windows line ends.
+fn saved_connection(path: &Path, json: bool) -> Option<Saved> {
     if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         return Some(None);
     }
     let bytes = crate::board::state::read(path, 16384).ok()?;
     let (url, file) = crate::setup::codex::parse_connection(&bytes)?;
-    let text = std::str::from_utf8(&bytes).ok()?.replace("\r\n", "\n");
-    let written = crate::setup::codex::connection_bytes(&url, &file);
-    let same = text.trim_end_matches('\n').as_bytes() == written.trim_ascii_end();
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let written = String::from_utf8(crate::setup::codex::connection_bytes(&url, &file)).ok()?;
+    let same = text == written || (json && text == written.replace('\n', "\r\n"));
     (same && !url.is_empty()).then_some(Some((url, file)))
 }
 
@@ -248,13 +302,13 @@ fn shim_key(directory: &Path, own: &str, session: &str) -> String {
 }
 
 async fn memory_note(
+    directory: &Path,
     session: &str,
     json: bool,
     codex: bool,
     url: &str,
     bearer: Option<&[u8]>,
 ) -> Option<()> {
-    let directory = hook::mark_directory()?;
     let key = hex_hash(session.as_bytes());
     let mark = directory.join(format!("{key}.mark"));
     let mut target = format!("/api/hook/memory-changes?session_id={session}");
@@ -265,7 +319,7 @@ async fn memory_note(
     let shim = if codex {
         key
     } else {
-        shim_key(&directory, &key, session)
+        shim_key(directory, &key, session)
     };
     let agent = line(&directory.join(format!("{shim}.agent"))).filter(|agent| {
         agent.len() == 32
@@ -291,7 +345,7 @@ async fn memory_note(
     if !(200..300).contains(&reply.status) {
         return None;
     }
-    hook::deliver(&directory, &mark, &reply.body, |note| emit(note, json))
+    hook::deliver(directory, &mark, &reply.body, |note| emit(note, json))
 }
 
 fn emit(text: &[u8], json: bool) -> io::Result<()> {
@@ -353,11 +407,7 @@ fn next_turn(path: &Path) -> i64 {
     if last >= 999_999_999_999 { 1 } else { last + 1 }
 }
 
-fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
-    let directory = hook::mark_directory()?;
-    if !directory.is_dir() {
-        return None;
-    }
+fn board(directory: &Path, input: &[u8], session: &str, json: bool) -> Option<()> {
     let own = hex_hash(session.as_bytes());
     // A generic turn stamp is not queue consumption: the whole prompt is
     // compared with this thread's notice.
@@ -367,7 +417,7 @@ fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
     let key = if json {
         own
     } else {
-        shim_key(&directory, &own, session)
+        shim_key(directory, &own, session)
     };
     let file = |suffix: &str| directory.join(format!("{key}.{suffix}"));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();

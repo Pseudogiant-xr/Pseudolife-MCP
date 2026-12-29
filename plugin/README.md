@@ -271,8 +271,11 @@ By hand:
   You wait for these two at every prompt, so the installed `pseudolife-mcp`
   client does their work. The scripts do it themselves when there is no such
   client or it is older than this, and for the memory note also when the bank's
-  address is `https`, the login is refused, or a proxy variable or Windows'
-  proxy setting is set.
+  address is `https`, a proxy variable or Windows' proxy setting is set, or the
+  login is not a plain one. A plain login is a token in one line of a file whose
+  full path has no link and no `..` in it, or a token in
+  `PSEUDOLIFE_MCP_TOKEN`. The files that `connect` and the installers write are
+  plain unless your home folder lies behind a link.
 - **SessionEnd hook** — closes the session's episode and clears the
   active-session pointer when the session ends.
 - **Stop hook** (on by default since 2026-09-28; `PSEUDOLIFE_AGENT_WAKE_HOOK=0`

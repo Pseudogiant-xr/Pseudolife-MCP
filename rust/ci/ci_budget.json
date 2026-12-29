@@ -208,8 +208,8 @@
         "minutes": 0.1
       },
       "test-lite-macos": {
-        "minutes": 22.9,
-        "estimate": "29 December 2026. Retain 22.1 minutes for the existing steps and add 0.8 minute for tests/test_plugin_prompt_hooks.py (44 tests, 36 seconds on a Linux dev box beside other test runs; allow a third more for runner variation). Remeasure on hosted macOS."
+        "minutes": 22.6,
+        "estimate": "30 December 2026. Retain 22.1 minutes for the existing steps and add 0.5 minute for tests/test_plugin_prompt_hooks.py (48 tests on macOS, where its PowerShell rows and the second run of the other prompt hook tests are left out; 7 seconds in one process on a Linux dev box, and four times that for the slower process starts and bash 3.2 there). Remeasure on hosted macOS."
       },
       "frontend": {
         "minutes": 0.7

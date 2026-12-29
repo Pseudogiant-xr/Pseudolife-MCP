@@ -18,12 +18,11 @@ esac
 DECLINED="$DIGEST_DIR/plugin-prompt.declined"
 if [ -d "$DIGEST_DIR" ] && [ -f "$CLIENT" ] && [ -s "$CLIENT" ] && [ -x "$CLIENT" ] &&
         [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
-    # In a group, because bash itself reports a client that crashes.
-    { "$CLIENT" plugin-prompt board; } 2>/dev/null
-    case $? in
-        0) exit 0 ;;
-        2) { : > "$DECLINED"; } 2>/dev/null ;;
-    esac
+    # The client is told the folder: its own default is the Windows profile's,
+    # which HOME may not be. In a group, because bash itself reports a client
+    # that crashes. A failure in a list does not end this script under `set -e`.
+    { PSEUDOLIFE_DIGEST_DIR="$DIGEST_DIR" "$CLIENT" plugin-prompt board; } 2>/dev/null && exit 0
+    [ $? != 2 ] || { : > "$DECLINED"; } 2>/dev/null || :
 fi
 # The same work for a client that is older.
 INPUT=$(cat 2>/dev/null)

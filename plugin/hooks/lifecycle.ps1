@@ -589,13 +589,15 @@ if ($Event -in 'UserPromptSubmit', 'CoordinationPrompt') {
             $work = 'note'
             # Behind a proxy the request stays .NET's, which follows the
             # variables and the Windows proxy settings. The client itself
-            # leaves an https bank and a refused login to the code below.
+            # leaves an https bank, and every login that is not plain, to the
+            # code below.
             $settings = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
             if ($env:HTTP_PROXY -or $env:ALL_PROXY -or ($IsWindows -and
                 ([Microsoft.Win32.Registry]::GetValue($settings, 'ProxyEnable', 0) -or
                  [Microsoft.Win32.Registry]::GetValue($settings, 'AutoConfigURL', '')))) { $ask = $false }
         }
         if ($ask) {
+            $env:PSEUDOLIFE_DIGEST_DIR = $digests
             & $client plugin-prompt $work --json 2>$null
             if ($LASTEXITCODE -eq 0) { exit 0 }
             if ($LASTEXITCODE -eq 2) { [IO.File]::WriteAllText($declined, '') }
