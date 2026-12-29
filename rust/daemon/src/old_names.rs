@@ -45,6 +45,8 @@ struct Row {
     stored: SlotKey,
     value: String,
     status: String,
+    /// Current before the correction.
+    was_current: bool,
     asserted_at: f64,
     last_confirmed: f64,
     member: bool,
@@ -125,6 +127,7 @@ async fn load(c: &Client, table: &str, texts: (Vec<&str>, Vec<&str>)) -> Result<
         stored: (r.get(3), r.get(4)),
         value: r.get(5),
         status: r.get(6),
+        was_current: r.get::<_, &str>(6) == "current",
         asserted_at: r.get(7),
         last_confirmed: r.get(8),
         member: r.get(9),
@@ -153,15 +156,27 @@ fn settle(rows: &mut [Row]) {
             // A value that became a list left its old row, and its entry kept
             // its `asserted_at`. So beside a later entry, or beside itself, it
             // is an entry. One set after the list was forgotten stays single,
-            // and so does a total, which the daemon never turns into an entry.
-            // An equal entry beside it stays too.
+            // and an equal entry gives way to it: the next `add_member` makes
+            // an entry of the single value, and two of one `value_norm` stop
+            // the save of every fact. So after the start no call may produce
+            // two. `add_member` never makes an entry of a total, so that stays
+            // single, beside an equal entry too.
             let single = rows[s].clone();
-            let list = live(rows, "current", true).into_iter().any(|i| {
+            let entries = live(rows, "current", true);
+            let list = entries.iter().any(|&i| {
                 rows[i].asserted_at > single.asserted_at
                     || (rows[i].asserted_at == single.asserted_at && rows[i].value == single.value)
             });
-            rows[s].entry = list && !is_aggregate_value(&single.value);
-            rows[s].member = rows[s].entry;
+            let total = is_aggregate_value(&single.value);
+            if list && !total {
+                rows[s].entry = true;
+                rows[s].member = true;
+            } else if !total {
+                let equal = |i: &usize| norm_value(&rows[*i].value) == norm_value(&single.value);
+                for i in entries.into_iter().filter(equal).collect::<Vec<_>>() {
+                    give_way(rows, i, s);
+                }
+            }
         }
         let mut equal: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for i in live(rows, "current", true) {
@@ -185,8 +200,8 @@ fn keep_last(rows: &mut [Row], of: &[usize]) -> Option<usize> {
     Some(kept)
 }
 
-/// The row `from` becomes history. Either note of two equal entries keeps the
-/// entry, so `to` takes over what is known of the other.
+/// The row `from` becomes history. Either note of an entry and its equal keeps
+/// the value, so `to` takes over what is known of the entry.
 fn give_way(rows: &mut [Row], from: usize, to: usize) {
     let other = rows[from].clone();
     rows[from].status = "superseded".into();
@@ -247,11 +262,12 @@ async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
     Ok(())
 }
 
-/// A fact's notes, and which were corrected since, are read by its name. Both
-/// are copied from the old name to each fact that had it, since the bank does
-/// not say whose a line was; the old lines stay.
+/// A fact's notes, and which were corrected since, are read by the names of
+/// its current rows. Both are copied from such an old name to each fact that
+/// had it, since the bank does not say whose a line was; the old lines stay.
+/// Under the name of history or an open question they named no fact.
 async fn copy_traces(c: &Client, rows: &[Row]) -> Result<()> {
-    let old = rows.iter().filter(|r| r.stored != r.key);
+    let old = (rows.iter()).filter(|r| r.was_current && r.stored != r.key);
     let moved: BTreeSet<_> = old.map(|r| (&r.key, &r.stored)).collect();
     let of = |name: fn(&(&SlotKey, &SlotKey)) -> String| moved.iter().map(name).collect();
     let names: [Vec<String>; 4] = [

@@ -101,9 +101,12 @@ const CASES: &[Case] = &[
     case("a total and its equal", "facts",
         &[(Python, "=", "27 species", 100, 100), (Today, "+", "27 species", 200, 200)],
         &["+27 species", "=27 species"], &["+27 species", "=27 species"]),
-    // A value set after the list was forgotten or left behind.
+    // A value set after the list was forgotten or left behind. Beside its own
+    // entry the next one added would make two of it, and no fact be saved.
     case("was a list", "facts",
-        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["+a", "=a"]),
+        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["=a"]),
+    case("was a list, typed otherwise", "facts",
+        &[(Python, "+", "A", 100, 100), (Today, "=", "a", 200, 200)], &["+A", "=a"], &["=a"]),
     case("was a longer list", "facts",
         &[(Python, "+", "a", 100, 100), (Today, "=", "b", 200, 200)], &["+a", "=b"], &["+a", "=b"]),
     // Two lines: a world fact shows the row read last until the first save.
@@ -211,7 +214,10 @@ impl Bank {
         }
         let by = (table == "lessons" && status == "retired").then_some("source_forgotten");
         let (extra, values) = match table {
-            "facts" if kind == "+" => (", kind, value_norm", format!(", 'member', '{value}'")),
+            "facts" if kind == "+" => (
+                ", kind, value_norm",
+                format!(", 'member', lower('{value}')"),
+            ),
             _ => ("", String::new()),
         };
         let provenance: Vec<String> = notes.iter().map(|id| format!("entry:{id}")).collect();
@@ -520,8 +526,13 @@ async fn db_what_is_shown_stays_and_what_is_changed_stays_changed() {
             expected.insert(text, (c.table, shown));
         }
     }
+    // Two equal entries would stop every save, not only their own.
+    let other = json!({"entity": "unrelated", "attribute": "is", "value": "saved"});
+    let out = bank.call("memory_fact_set", other).await;
+    assert_eq!(out["action"], "inserted", "{out}");
     let after: Vec<Value> = bank.neighbours().await;
     let bank = bank.restart().await;
+    assert_eq!(bank.shown("facts").await["unrelated"], ["=saved"]);
     for (text, (table, shown)) in expected {
         assert_eq!(
             bank.shows(table, &text).await,
@@ -562,9 +573,16 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
         "confirm" if entry.is_none() && single.is_some() && !set.is_empty() => {
             (set, slot("value", single.unwrap()), shown.clone())
         }
-        "add" if c.table == "facts" && single.is_none() => {
-            let mut all = shown.clone();
-            all.push("+new".into());
+        "add" if c.table == "facts" => {
+            // A single value becomes the first entry. Beside a total the new
+            // one waits for the user.
+            let total = single.is_some_and(|v| v.contains("species"));
+            let mut all: Vec<String> = match total {
+                true => shown.clone(),
+                false => shown.iter().map(|s| s.replace('=', "+")).collect(),
+            };
+            all.push(if total { "?new" } else { "+new" }.into());
+            all.sort();
             ("memory_set_add", slot("member", "new"), all)
         }
         "remove" if entry.is_some() => {
@@ -614,6 +632,11 @@ async fn db_a_fact_keeps_its_notes() {
         .await;
     bank.row("facts", "both", (Today, "+", "fast", 100, 100), &[second])
         .await;
+    // A single value and its older entry: either note keeps it.
+    bank.row("facts", "single", (Python, "+", "fast", 100, 100), &[first])
+        .await;
+    bank.row("facts", "single", (Today, "=", "fast", 200, 200), &[second])
+        .await;
     bank.row("facts", "traced", (Python, "=", "fast", 100, 100), &[first])
         .await;
     bank.row("facts", "shared", (Python, "=", "fast", 100, 100), &[first])
@@ -655,9 +678,18 @@ async fn db_a_fact_keeps_its_notes() {
             .await
             .unwrap();
     }
+    // Under their old name these two are history and an open question: a link
+    // there names neither, nor gives it a project.
+    for (text, kind) in [("past", "= superseded"), ("asked", "?")] {
+        bank.row("facts", text, (Python, kind, "fast", 100, 100), &[])
+            .await;
+        bank.row("facts", text, (Today, "=", "slow", 200, 200), &[])
+            .await;
+    }
+    let (past, asked) = (norm_key(&greek("past")), norm_key(&greek("asked")));
     let attribute = norm_key(&greek("attribute"));
     let (traced, shared) = (norm_key(&greek("traced")), norm_key(&greek("shared")));
-    let old = [traced.as_str(), shared.as_str(), ligatures];
+    let old = [&traced, &shared, ligatures, &past, &asked];
     for (name, note) in old.iter().flat_map(|name| [(name, first), (name, second)]) {
         bank.shadow
             .exec(&format!(
@@ -710,6 +742,13 @@ async fn db_a_fact_keeps_its_notes() {
             }
         }
     }
+    for table in ["memory_traces", "memory_trace_invalidations"] {
+        let sql = format!("SELECT count(*) FROM {table} WHERE entity_norm = ANY($1)");
+        let today = ["past", "asked"].map(|text| norm_key(&micro(text)));
+        let today: Vec<&str> = today.iter().map(String::as_str).collect();
+        let lines = bank.shadow.side.query_one(&sql, &[&today]).await.unwrap();
+        assert_eq!(lines.get::<_, i64>(0), 0, "{table}");
+    }
     assert_eq!(bank.shows("facts", "joined").await, ["+fast", "+slow"]);
     let sql = "SELECT support, provenance, origin FROM facts WHERE entity = $1 \
                AND status = 'current'";
@@ -724,10 +763,13 @@ async fn db_a_fact_keeps_its_notes() {
     let shown = [
         ("joined", vec!["+fast", "+slow"]),
         ("both", vec!["+fast"]),
+        ("single", vec!["=fast"]),
         ("traced", vec![]),
         ("shared", vec![]),
         ("ligature \u{fb05}", vec!["+a"]),
         ("ligature \u{fb06}", vec!["+b"]),
+        ("past", vec!["=slow"]),
+        ("asked", vec!["=slow", "?fast"]),
     ];
     for (text, expected) in &shown {
         assert_eq!(bank.shows("facts", text).await, *expected, "{text}");
@@ -741,7 +783,9 @@ async fn db_a_fact_keeps_its_notes() {
         );
     }
     bank.forget_note("the second note").await;
-    assert!(bank.shows("facts", "both").await.is_empty());
+    for text in ["both", "single"] {
+        assert!(bank.shows("facts", text).await.is_empty(), "{text}");
+    }
     bank.close().await;
 }
 
@@ -962,7 +1006,16 @@ async fn db_the_user_is_told_while_the_correction_fails() {
     };
     bank.lay_fuse().await;
     bank.shadow.exec("DROP INDEX lessons_slot_idx").await;
-    let bank = bank.restart().await;
+    // The bank opens, and the model cannot be loaded.
+    let Bank { dsn, model, shadow } = bank;
+    let shadow = shadow.reopen(&dsn, &model).await;
+    let embedder = shadow.service.inner.lock().await.embedder.take();
+    let bank = Bank { dsn, model, shadow };
+    assert!(bank.shadow.service.ensure_init().await.is_err());
+    let early = told(&bank).await;
+    let service = &bank.shadow.service;
+    service.use_embedder(embedder.unwrap()).await;
+    service.ensure_init().await.unwrap();
     let index = "SELECT to_regclass('lessons_slot_idx') IS NOT NULL";
     let index = bank.shadow.side.query_one(index, &[]).await.unwrap();
     assert!(
@@ -973,6 +1026,8 @@ async fn db_the_user_is_told_while_the_correction_fails() {
     let notice = health.expect("/health says nothing");
     let notice = notice.as_str().unwrap();
     assert!(start.contains(notice), "{start}");
+    assert_eq!(early.0, Some(json!(notice)), "/health without the model");
+    assert!(early.1.contains(notice), "{}", early.1);
     assert!(notice.contains("Restart the daemon"), "{notice}");
     for c in CASES {
         assert_eq!(bank.shows(c.table, c.name).await, c.before, "{}", c.name);
