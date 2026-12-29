@@ -601,7 +601,7 @@ mod tests {
             (one, "http://localhost:8765/", own, false, Ok(())),
             (one, "http://localhost:8765", own, true, shared),
             (one, AT, other, true, Err(Why::AnotherBank)),
-            // The fingerprint alone, at any address that is not its own.
+            // Any address that is not its own.
             (one, "http://127.0.0.1:9000", own, true, at()),
             (one, "http://localhost:9000", own, true, at()),
             (one, "http://127.0.0.2:8765", own, true, at()),

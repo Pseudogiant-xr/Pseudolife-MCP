@@ -62,8 +62,8 @@ mod user_env;
 
 use crate::cli::entries::{DESKTOP_SERVER, FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use discover::{Ctx, Row};
-pub(in crate::cli) use login::argument;
-use login::{Given, Logins};
+pub(in crate::cli) use login::moving;
+use login::{Given, Logins, argument};
 use pyjson::J;
 
 pub(super) type ProcessTable = procs::Table;

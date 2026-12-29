@@ -11409,7 +11409,8 @@ There is nothing to do, and each app that changed gets one line.
   `--daemon-url` and `--pairing-code` for a bank on another computer. After a
   change of port the installer can leave apps that are already set up at the
   old address, and the line names the command that moves them:
-  `pseudolife-mcp connect <new address> --leaving <old address> --yes`.
+  `pseudolife-mcp connect <new address> --leaving <old address> --only-leaving
+  --yes`. It leaves an app that is connected to another bank where it is.
 - The earlier token files stay where they are, so a session that is still
   open, and an earlier release, keep working.
 - An app that cannot be changed keeps what it has, and one line names it, its

@@ -217,7 +217,8 @@ fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
     // that are there, so after a change of port they need the second command.
     let named = |own: &str| {
         format!(
-            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address. If {url} was this bank's address before, also run pseudolife-mcp connect {own} --leaving {url} --yes, which moves the apps that are already set up"
+            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address. If {url} was this bank's address before, also run {}, which moves the apps that are already set up there",
+            crate::cli::connect::moving(own, Some(url))
         )
     };
     let (why, way) = match why {
@@ -365,10 +366,20 @@ mod tests {
             assert!(said.contains(&set(own)), "{said}");
             // The installer leaves an entry of another address as it is, so
             // the apps that are set up already have a step of their own.
-            let moves =
-                format!("pseudolife-mcp connect {own} --leaving http://127.0.0.1:9000 --yes");
+            let moves = format!(
+                "pseudolife-mcp connect {own} --leaving http://127.0.0.1:9000 --only-leaving --yes,"
+            );
             assert!(said.contains(&moves), "{said}");
         }
+        // Brackets are a pattern to some shells.
+        let said = refusal(
+            "http://[::1]:9000",
+            None,
+            &Why::At("http://[::1]:8766".into()),
+        );
+        let moves =
+            r#"connect "http://[::1]:8766" --leaving "http://[::1]:9000" --only-leaving --yes"#;
+        assert!(said.contains(moves), "{said}");
         // Only the address that leads there, not the one just refused.
         let own = "http://127.0.0.1:8766";
         let shared = Why::Shared(Ipv6Addr::LOCALHOST.into(), own.into());
