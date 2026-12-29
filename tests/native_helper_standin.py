@@ -12,7 +12,9 @@ functions to run this file, which answers each step:
   engine, Codex coordination, the Claude Desktop registration, the plugin
   marketplace, the Docker preflight and the volume names) with the real
   native client built from this checkout (``native_binary``). Their Python
-  helpers are gone; without a build the step refuses, naming the build.
+  helpers are gone; without a build the step refuses, naming the build. One
+  answer needs none: ``credentials gemini-guard`` in a home without a Gemini
+  CLI settings file, which every fresh registration asks for.
 - ``codex-hooks`` with the fixture repository's ``ops/setup-codex-hooks.py``,
   a fake that each test reaching this step writes there: the real helper
   was deleted with the Python package, and the native client's ``installer
@@ -167,11 +169,19 @@ def _codex_fields(kind: str) -> int:
     return 0
 
 
+def _gemini_settings() -> Path:
+    home = os.environ.get("GEMINI_CLI_HOME") or os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "")
+    return Path(home) / ".gemini" / "settings.json"
+
+
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     repo, step, args = Path(argv[0]), argv[1], argv[2:]
     if step in NATIVE_STEPS:
         binary = native_binary()
+        if binary is None and args[:1] == ["gemini-guard"] and not _gemini_settings().exists():
+            print(json.dumps({"status": "not-verified", "entry": "none"}))
+            return 0
         if binary is None:
             print(f"native helper stand-in: the installer step {step} runs the native client, which is not built: "
                   "build pseudolife-stdio (cargo build -p pseudolife-stdio in rust/) or set "

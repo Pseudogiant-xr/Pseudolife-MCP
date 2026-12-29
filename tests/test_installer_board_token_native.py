@@ -251,13 +251,13 @@ def _wire(shell: _Shell, client: str, *, token_file: str, existing: str | None =
     (installed_bin / "pseudolife-mcp").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     (installed_bin / "pseudolife-mcp").chmod(0o755)
     call_log = shell.tmp / "calls.txt"
-    for name, query in (("claude", "get"), ("gemini", "list")):
+    for name in ("claude", "gemini"):
         (fake_bin / name).write_text(
             "#!/bin/sh\n"
             "printf '%s|%s\\n' \"$(basename \"$0\")\" \"$*\" >>\"$CALL_LOG\"\n"
             "if [ \"$1\" = mcp ] && [ \"$2\" = add ] && [ \"$3\" = --help ]; then\n"
             "  printf '  -e, --env <env...>\\n'; exit 0\nfi\n"
-            f"if [ \"$1\" = mcp ] && [ \"$2\" = {query} ]; then\n"
+            "if [ \"$1\" = mcp ] && [ \"$2\" = get ]; then\n"
             "  if [ -n \"$FAKE_CONFIG\" ]; then printf '%s\\n' \"$FAKE_CONFIG\"; exit 0; fi\n"
             "  exit 1\nfi\n"
             "if [ \"$1\" = mcp ] && [ \"$2\" = add ]; then exit 0; fi\n"
@@ -390,18 +390,19 @@ def test_a_registration_already_on_the_native_launcher_still_gains_the_credentia
 
 @BASH
 def test_existing_gemini_registration_gets_the_manual_fix(bash, tmp_path):
-    """`gemini mcp list` shows no env, so the installer cannot tell whether
-    the registration carries a token (maintainer decision 2026-09-28: warn,
-    never edit it)."""
+    """An entry whose env the client cannot read (its guard is no string): the
+    installer cannot tell whether it carries a token, so it warns and never
+    edits it (maintainer decision 2026-09-28)."""
     shell = _Shell(bash, tmp_path)
     settings = shell.home / ".gemini" / "settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text('{"mcpServers": {}}', encoding="utf-8")
-    proc, calls = _wire(shell, "gemini", token_file="/fixture/claude-code.token",
-                        existing="pseudolife-memory: pseudolife-mcp (stdio) - Connected")
+    before = json.dumps({"mcpServers": {"pseudolife-memory": {
+        "command": "pseudolife-mcp", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": 1}}}})
+    settings.write_text(before, encoding="utf-8")
+    proc, calls = _wire(shell, "gemini", token_file="/fixture/claude-code.token")
     assert proc.returncode == 0, proc.stderr
     assert _adds(calls) == []
-    assert settings.read_text(encoding="utf-8") == '{"mcpServers": {}}'
+    assert settings.read_text(encoding="utf-8") == before
     assert "~/.gemini/settings.json" in proc.stderr
     assert "PSEUDOLIFE_MCP_TOKEN_FILE=/fixture/gemini.token" in proc.stderr
 

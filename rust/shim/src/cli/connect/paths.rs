@@ -200,7 +200,13 @@ pub(in crate::cli) fn codex_config() -> Result<PathBuf, Refusal> {
 }
 
 pub(in crate::cli) fn gemini_settings() -> Result<PathBuf, Refusal> {
-    Ok(home()?.join(".gemini").join("settings.json"))
+    // As `registrations::gemini_settings`.
+    Ok(match env_truthy("GEMINI_CLI_HOME")? {
+        Some(value) => setting("GEMINI_CLI_HOME", &value)?,
+        None => home()?,
+    }
+    .join(".gemini")
+    .join("settings.json"))
 }
 
 /// `runtimes.desktop_config_files(env)`.

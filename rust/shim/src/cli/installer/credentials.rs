@@ -10,7 +10,8 @@
 //!   check-token-file --path F          the shim's own check of a token file
 //!   write-token-file --path F [--daemon-url U]  create an owner-only token file from stdin
 //!   names-address --daemon-url U       whether the text on stdin names that address
-//!   gemini-guard --config C            inspect the Pseudolife stdio guard and whether it configures a credential
+//!   gemini-guard [--config C] [--daemon-url U]  what Gemini CLI's own entry is: none, stdio, http or unreadable;
+//!                                      its guard, its credential and whether it names the bank at U
 //!   verify-token-file --daemon-url U --token-file T  verify a current install's token without writes
 //!   board --daemon-url U [--token-file T]  one line: whether the board is on
 //!
@@ -42,7 +43,7 @@ const DAEMON_URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 const SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKEN";
 const MAP_SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKENS";
 const MINTED_COMMENT: &str = "# Bearer token minted by the installer: the agent board needs one. See 'Turning the board on' in docs/guide/configuration.md.";
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | bank-login --principal P --daemon-url U | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F [--daemon-url U] | antigravity --config C --command P --daemon-url U (--path P | --token-file T [--keep]) | names-address --daemon-url U | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | bank-login --principal P --daemon-url U | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F [--daemon-url U] | antigravity --config C --command P --daemon-url U (--path P | --token-file T [--keep]) | names-address --daemon-url U | gemini-guard [--config C] [--daemon-url U] | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -149,7 +150,7 @@ pub(super) fn run(args: &[String]) -> u8 {
             "keep",
         ],
         "names-address" => &["daemon-url"],
-        "gemini-guard" => &["config"],
+        "gemini-guard" => &["config", "daemon-url"],
         "board" | "verify-token-file" => &["daemon-url", "token-file"],
         "--help" | "-h" => {
             let _ = writeln!(io::stdout().lock(), "{USAGE}");
@@ -192,7 +193,12 @@ pub(super) fn run(args: &[String]) -> u8 {
                     names_address(&String::from_utf8_lossy(&text), options.need("daemon-url")?);
                 json!({"status": if named {"named"} else {"other"}})
             }
-            "gemini-guard" => gemini_guard(Path::new(options.need("config")?)),
+            "gemini-guard" => gemini_guard(
+                &options
+                    .get("config")
+                    .map_or_else(registrations::gemini_settings, PathBuf::from),
+                options.get("daemon-url"),
+            ),
             "verify-token-file" => {
                 let url = options.need("daemon-url")?;
                 let path = Path::new(options.need("token-file")?);
@@ -896,42 +902,93 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     Ok(json!({"status":if fresh {"registered"} else {"repaired"}}))
 }
 
-fn gemini_guard(path: &Path) -> Value {
-    let inspect = || {
-        if !files::is_file(path).ok()? {
-            return None;
-        }
-        let bytes = registrations::read_optional(path).ok()??;
-        let config = registrations::json_bytes(&bytes).ok()?;
-        let registration = config.get("mcpServers")?.get(SERVER)?.as_object()?;
-        let Some(env) = registration.get("env") else {
-            return Some(("absent", "missing"));
-        };
-        let env = env.as_object()?;
-        let guard = match env.get(codex::NO_SPAWN_KEY) {
-            Some(value) => Some(value.as_str()?),
-            None => None,
-        };
-        let status = if crate::lifecycle::spawn_disabled(guard) {
-            "enabled"
-        } else {
-            "absent"
-        };
-        let credential = if [TOKEN_KEY, TOKEN_FILE_KEY].iter().any(|key| {
-            env.get(*key)
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty())
-        }) {
+/// Gemini CLI's own `pseudolife-memory` entry in the settings at `path`, or
+/// why it cannot be read. `Ok(None)` only for a file that certainly has none:
+/// the installers then add one, which replaces whatever is there.
+fn gemini_entry(path: &Path) -> Result<Option<serde_json::Map<String, Value>>, String> {
+    let Some(bytes) = registrations::read_optional(path)? else {
+        return Ok(None);
+    };
+    let config = registrations::gemini_json(&bytes)?;
+    let config = config.as_object().ok_or("not a JSON object")?;
+    let servers = match config.get("mcpServers") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(servers) => servers
+            .as_object()
+            .ok_or("its mcpServers is not an object")?,
+    };
+    let Some(entry) = servers.get(SERVER) else {
+        return Ok(None);
+    };
+    entry
+        .as_object()
+        .cloned()
+        .map(Some)
+        .ok_or_else(|| format!("its {SERVER} entry is not an object"))
+}
+
+/// What the installers know about Gemini CLI's entry. `entry` is `none` (the
+/// app has no entry of this name), `stdio` (with its `command`), `http` or
+/// `unreadable` (with the `recovery` to print); `bank` is `this` when the
+/// entry names `url`, `other` when it names another address and `unnamed`
+/// when it names none. `status` and `credential` tell about the no-spawn
+/// guard and the login of a stdio entry. The file is only read.
+fn gemini_guard(path: &Path, url: Option<&str>) -> Value {
+    let unreadable = |why: &str| {
+        json!({"status": "not-verified", "entry": "unreadable", "recovery": format!(
+            "Gemini CLI's settings file {} could not be used ({why}), so it was left as it is. Correct it, then rerun the installer.",
+            path.display()
+        )})
+    };
+    let entry = match gemini_entry(path) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return json!({"status": "not-verified", "entry": "none"}),
+        Err(why) => return unreadable(&why),
+    };
+    let text = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+    };
+    let bank = |named: Option<&str>| match (named, url) {
+        (None, _) => "unnamed",
+        (Some(named), Some(url)) if names_address(named, url) => "this",
+        _ => "other",
+    };
+    // Gemini CLI's own order: httpUrl, then url, then command.
+    if let Some(address) = text("httpUrl").or_else(|| text("url")) {
+        return json!({"status": "not-verified", "entry": "http", "bank": bank(Some(address))});
+    }
+    let Some(command) = text("command") else {
+        return unreadable(&format!(
+            "its {SERVER} entry has neither a command nor an address"
+        ));
+    };
+    let env = match entry.get("env") {
+        None => Some(serde_json::Map::new()),
+        Some(env) => env.as_object().cloned(),
+    };
+    let set = |key: &str| env.as_ref().and_then(|env| env.get(key));
+    let filled = |key: &str| {
+        set(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+    };
+    let mut report = json!({"status": "not-verified", "entry": "stdio", "command": command,
+        "bank": bank(filled(DAEMON_URL_KEY))});
+    let guard = set(codex::NO_SPAWN_KEY);
+    if env.is_some() && guard.is_none_or(Value::is_string) {
+        let guarded = crate::lifecycle::spawn_disabled(guard.and_then(Value::as_str));
+        let credential = filled(TOKEN_KEY).or_else(|| filled(TOKEN_FILE_KEY));
+        report["status"] = json!(if guarded { "enabled" } else { "absent" });
+        report["credential"] = json!(if credential.is_some() {
             "configured"
         } else {
             "missing"
-        };
-        Some((status, credential))
-    };
-    match inspect() {
-        Some((status, credential)) => json!({"status": status, "credential": credential}),
-        None => json!({"status": "not-verified"}),
+        });
     }
+    report
 }
 
 async fn verify_token(
@@ -1013,77 +1070,136 @@ fn board(daemon_url: &str, token_path: Option<&str>) -> String {
 mod tests {
     use super::*;
 
+    /// The report for a settings file holding `text`, which must stay as it is.
+    fn guard_of(text: &str, url: Option<&str>) -> Value {
+        let path =
+            std::env::temp_dir().join(format!("installer-guard-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&path, text).unwrap();
+        let report = gemini_guard(&path, url);
+        let kept = std::fs::read(&path).unwrap() == text.as_bytes();
+        std::fs::remove_file(&path).unwrap();
+        assert!(kept);
+        report
+    }
+
     #[test]
-    fn gemini_guard_inspects_only_the_pseudolife_registration_and_preserves_the_file() {
-        let root = std::env::temp_dir().join(format!("installer-guard-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        let path = root.join("settings.json");
-        let body = json!({"mcpServers": {
-            "other": {"env": {"PSEUDOLIFE_MCP_NO_SPAWN": "0", "PSEUDOLIFE_MCP_TOKEN": "synthetic-other"}},
-            "pseudolife-memory": {"command":"pseudolife-mcp","env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}}
-        }});
-        let bytes = serde_json::to_vec(&body).unwrap();
-        std::fs::write(&path, &bytes).unwrap();
-        let enabled = gemini_guard(&path);
-        let unchanged = std::fs::read(&path).unwrap() == bytes;
-        let missing = gemini_guard(&root.join("missing.json"));
-        let unreadable = gemini_guard(&root);
-        let other_only = json!({"mcpServers": {
-            "other": {"env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}},
-            "pseudolife-memory": {"command":"pseudolife-mcp","env": {}}
-        }});
-        std::fs::write(&path, serde_json::to_vec(&other_only).unwrap()).unwrap();
-        let absent = gemini_guard(&path);
-        let mut configured = body;
-        configured["mcpServers"]["pseudolife-memory"]["env"][TOKEN_KEY] = json!("synthetic-bearer");
-        std::fs::write(&path, serde_json::to_vec(&configured).unwrap()).unwrap();
-        let credential = gemini_guard(&path);
-        std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(enabled["status"], "enabled");
-        assert_eq!(enabled["credential"], "missing");
-        assert!(unchanged);
-        assert_eq!(missing["status"], "not-verified");
-        assert_eq!(unreadable["status"], "not-verified");
-        assert_eq!(absent["status"], "absent");
+    fn gemini_guard_reads_the_guard_and_the_credential_of_its_own_entry_only() {
+        let entry = |env: Value| {
+            json!({"mcpServers": {
+                "other": {"env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_TOKEN": "synthetic-other"}},
+                "pseudolife-memory": {"command": "pseudolife-mcp", "env": env}
+            }})
+            .to_string()
+        };
+        for (env, status, credential) in [
+            (
+                json!({"PSEUDOLIFE_MCP_NO_SPAWN": "1"}),
+                "enabled",
+                "missing",
+            ),
+            (json!({}), "absent", "missing"),
+            (
+                json!({"PSEUDOLIFE_MCP_NO_SPAWN": "\u{1c}1"}),
+                "absent",
+                "missing",
+            ),
+            (
+                json!({"PSEUDOLIFE_MCP_NO_SPAWN": "1", TOKEN_KEY: "synthetic-bearer"}),
+                "enabled",
+                "configured",
+            ),
+        ] {
+            assert_eq!(
+                guard_of(&entry(env.clone()), None),
+                json!({"status": status, "entry": "stdio", "command": "pseudolife-mcp",
+                    "bank": "unnamed", "credential": credential}),
+                "{env}"
+            );
+        }
+        let odd = guard_of(&entry(json!({"PSEUDOLIFE_MCP_NO_SPAWN": 1})), None);
+        assert_eq!(odd["status"], "not-verified");
+        assert_eq!(odd["entry"], "stdio");
+    }
+
+    #[test]
+    fn gemini_guard_says_none_only_for_a_file_that_certainly_has_no_entry() {
+        let missing = std::env::temp_dir().join(format!("absent-{}.json", uuid::Uuid::new_v4()));
+        assert_eq!(gemini_guard(&missing, None)["entry"], "none");
+        for text in [
+            "{}",
+            r#"{"mcpServers": null}"#,
+            r#"{"mcpServers": {"other": {"command": "x"}}}"#,
+            "{\n  // a comment\n}",
+        ] {
+            assert_eq!(guard_of(text, None)["entry"], "none", "{text}");
+        }
+        for (text, reason) in [
+            ("", "EOF while parsing a value at line 1"),
+            (
+                "{\n  /* a\n b */ \"theme\": \"x\",\n}",
+                "at line 4 column 1",
+            ),
+            ("[]", "not a JSON object"),
+            (r#"{"mcpServers": []}"#, "mcpServers is not an object"),
+            (
+                r#"{"mcpServers": {"pseudolife-memory": null}}"#,
+                "entry is not an object",
+            ),
+            (
+                r#"{"mcpServers": {"pseudolife-memory": {"env": {"PSEUDOLIFE_MCP_TOKEN": "synthetic"}}}}"#,
+                "neither a command nor an address",
+            ),
+        ] {
+            let report = guard_of(text, None);
+            assert_eq!(report["entry"], "unreadable", "{text}");
+            let recovery = report["recovery"].as_str().unwrap();
+            assert!(recovery.contains(reason), "{recovery}");
+            assert!(recovery.contains("left as it is"), "{recovery}");
+            assert!(!recovery.contains("synthetic"), "{recovery}");
+        }
+        // A folder in the file's place is not "no file".
         assert_eq!(
-            credential,
-            json!({"status": "enabled", "credential": "configured"})
+            gemini_guard(&std::env::temp_dir(), None)["entry"],
+            "unreadable"
         );
     }
 
     #[test]
-    fn gemini_guard_uses_the_registration_parser_and_shim_predicate() {
-        let path =
-            std::env::temp_dir().join(format!("installer-guard-{}.json", uuid::Uuid::new_v4()));
-        let json = r#"{"mcpServers":{"pseudolife-memory":{"env":{"PSEUDOLIFE_MCP_NO_SPAWN":"1"}}},"extra":NaN}"#;
-        std::fs::write(&path, json).unwrap();
-        let malformed = gemini_guard(&path);
-        std::fs::write(
-            &path,
-            json.replace("NaN", "null")
-                .replace(r#""1""#, r#""\u001c1""#),
-        )
-        .unwrap();
-        let disabled = gemini_guard(&path);
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(malformed["status"], "not-verified");
-        assert_eq!(disabled["status"], "absent");
-    }
-
-    #[test]
-    fn gemini_guard_leaves_a_commented_registration_unverified_and_untouched() {
-        let path =
-            std::env::temp_dir().join(format!("installer-guard-{}.json", uuid::Uuid::new_v4()));
-        let settings = r#"{
-  // Local registration
-  "mcpServers": {"pseudolife-memory": {"env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}}}
-}"#;
-        std::fs::write(&path, settings).unwrap();
-        let result = gemini_guard(&path);
-        let saved = std::fs::read(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(result["status"], "not-verified");
-        assert_eq!(saved, settings.as_bytes());
+    fn gemini_guard_reads_comments_and_tells_which_bank_an_entry_names() {
+        let here = Some("http://127.0.0.1:8765");
+        let commented = r#"{
+  // Local registration, see "docs" /* not open
+  "note": "http://example.com/*", /* two
+  lines */ "mcpServers": {"pseudolife-memory": {"command": "C:\\x\\", "env": {
+    "PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765/"}}}
+} // end"#;
+        let report = guard_of(commented, here);
+        assert_eq!(report["status"], "enabled");
+        assert_eq!(report["command"], r"C:\x\");
+        assert_eq!(report["bank"], "this");
+        for (entry, kind, bank) in [
+            (
+                json!({"httpUrl": "http://127.0.0.1:8765/mcp"}),
+                "http",
+                "this",
+            ),
+            (
+                json!({"url": "https://bank.example.com/mcp", "type": "http"}),
+                "http",
+                "other",
+            ),
+            (
+                json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com"}}),
+                "stdio",
+                "other",
+            ),
+            (json!({"command": "x"}), "stdio", "unnamed"),
+        ] {
+            let text = json!({"mcpServers": {"pseudolife-memory": entry}}).to_string();
+            let report = guard_of(&text, here);
+            assert_eq!(report["entry"], kind, "{text}");
+            assert_eq!(report["bank"], bank, "{text}");
+        }
     }
 
     #[tokio::test]

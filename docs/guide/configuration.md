@@ -588,10 +588,14 @@ three settings to that registration in place (a backup of `~/.claude.json`
 is taken first) and keeps any credential the registration already has; restart
 Claude Code sessions to load them. A custom or HTTP registration is left alone
 with a warning: a token-gated daemon refuses an HTTP registration, which cannot
-carry a token file, so register the stdio shim instead. An existing Gemini CLI
-registration is always left alone with a warning naming the fix, since
-`gemini mcp list` shows no environment and the installer cannot tell whether it
-already carries a token.
+carry a token file, so register the stdio shim instead. The installer reads an
+existing Gemini CLI registration in Gemini CLI's own settings file
+(`~/.gemini/settings.json`, or the one under `GEMINI_CLI_HOME`) and keeps it,
+also when it names another bank. It changes only how the entry starts the client
+(its `command`), and only when that is an old launcher of Pseudolife or a
+`pseudolife-mcp` that is no longer on disk. If the entry has no token for this
+computer's bank, or the file cannot be read, the installer leaves both as they
+are and names the fix.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token

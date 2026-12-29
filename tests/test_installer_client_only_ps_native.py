@@ -29,6 +29,7 @@ from tests import native_client_stub as native_stub
 from tests.client_credentials_fixture import read_token, write_token_file
 from tests.installer_fragments import _between
 from tests.test_installer_client_only_native import (
+    GEMINI_ELSEWHERE,
     WRITE_TOKEN_PY, CODE_FORMS, CODEX_HOOK_APPROVAL, CODEX_HOOK_REPORTS, CODEX_PENDING_CASES, COMPLETION_CASES, DENIED_CREDENTIAL,
     NOT_CODES, _pair_report)
 from tests.user_path_guard import user_path_unchanged
@@ -985,7 +986,7 @@ CODEX_STUB = """$global:LASTEXITCODE = 0
 def _codex_wiring(ps: _PowerShell, *, cred: str | None = None,
                   cred_exit: int = 0, native_exit: int = 0, existing: str = "",
                   requested: str | None = None, add_exit: int = 0, missing: bool = False,
-                  runtime_failed: bool = False, gemini_list: str = "",
+                  runtime_failed: bool = False, gemini_settings: str = "",
                   show_ladder: bool = False, transport: str = "shim", hook_report: str = "",
                   hook_trust: str = "yes", hook_interactive: bool = False, hook_exit: int = 0,
                   log_runtime: bool = False):
@@ -1024,11 +1025,13 @@ def _codex_wiring(ps: _PowerShell, *, cred: str | None = None,
             "return $env:FAKE_HOOK_REPORT", 1,
         )
     codex = "" if missing else ps.stub_function("codex", CODEX_STUB + "\n$global:LASTEXITCODE = [int]$env:FAKE_MCP_ADD_EXIT")
-    if native_exit and not gemini_list:
-        gemini_list = "pseudolife-memory: http://fixture.example/mcp (http)"
+    if native_exit and not gemini_settings:
+        gemini_settings = json.dumps({"mcpServers": {"pseudolife-memory": {"httpUrl": f"{REMOTE}/mcp"}}})
+    if gemini_settings:
+        (ps.home / ".gemini").mkdir()
+        (ps.home / ".gemini" / "settings.json").write_text(gemini_settings, encoding="utf-8")
     gemini = "" if requested is None else ps.stub_function(
         "gemini", "$global:LASTEXITCODE = 0\n"
-        "if ($args -contains 'list') { $env:FAKE_GEMINI_LIST }\n"
         "if ($args -contains '--help') { '  -e, --env' }")
     providers = "'codex'" if requested in (None, "codex") else "'codex','gemini'"
     finish_fixture = "" if requested is None else (
@@ -1058,7 +1061,7 @@ Write-Output ("MCP_CODEX=" + $mcpState['codex'])
         "FAKE_CRED": cred if cred is not None else CRED_READY % REMOTE,
         "FAKE_CRED_EXIT": str(cred_exit), "FAKE_NATIVE_EXIT": str(native_exit),
         "FAKE_EXISTING": existing, "FAKE_MCP_ADD_EXIT": str(add_exit),
-        "FAKE_GEMINI_LIST": gemini_list, "FAKE_HOOK_REPORT": hook_report,
+        "FAKE_HOOK_REPORT": hook_report,
         "FAKE_LAUNCHER": str(launcher), "FAKE_KEEP_LAUNCHER": "1"})
     adds = [call for call in ps.logged()
             if call.startswith("codex|mcp add") and "--help" not in call]
@@ -1072,6 +1075,8 @@ def test_codex_registers_with_the_remote_url_and_its_credential_file(tmp_path):
     assert f"PSEUDOLIFE_MCP_DAEMON_URL={REMOTE}" in add
     assert "PSEUDOLIFE_MCP_TOKEN_FILE=/fixture/codex/token" in add
     assert "PSEUDOLIFE_MCP_NO_SPAWN=1" in add
+    # PowerShell drops an unquoted `--` for a function as it does for a .ps1.
+    assert re.search(r" -- \S+pseudolife-mcp(\.exe)?$", add), add
     assert "MCP_CODEX=shim-env" in proc.stdout.splitlines()
 
 
@@ -1090,16 +1095,21 @@ def test_incomplete_client_leaves_other_steps_running(tmp_path, kwargs, reason, 
     assert FIXTURE_TOKEN not in _output(proc)
 
 
-def test_malformed_gemini_listing_reports_only_that_client(tmp_path):
-    proc, _ = _codex_wiring(
-        _PowerShell(tmp_path), requested="codex gemini", gemini_list="pseudolife-memory")
+@pytest.mark.parametrize("settings,reason", [
+    ("{", "Gemini CLI's settings file "),
+    (GEMINI_ELSEWHERE, f"The existing Gemini CLI registration does not name the daemon at {REMOTE} "
+                       "and was left as it is."),
+], ids=["unreadable", "another-bank"])
+def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(tmp_path, settings, reason):
+    ps = _PowerShell(tmp_path)
+    proc, _ = _codex_wiring(ps, requested="codex gemini", gemini_settings=settings)
     assert proc.returncode == 5, _output(proc)
     assert "MCP_CODEX=shim-env" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stderr.splitlines()[-1] == (
-        "Requested client setup incomplete (Gemini CLI). Gemini CLI did not return a usable Pseudolife registration. "
-        "Check gemini mcp list, then rerun the installer."
-    )
+    assert proc.stderr.splitlines()[-1].startswith(
+        f"Requested client setup incomplete (Gemini CLI). {reason}")
+    assert (ps.home / ".gemini" / "settings.json").read_text(encoding="utf-8") == settings
+    assert "fixture-other" not in _output(proc)
 
 
 @pytest.mark.parametrize("transport,repair", [

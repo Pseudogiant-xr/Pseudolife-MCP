@@ -19,6 +19,7 @@ import pytest
 from tests import installer_sandbox
 from tests import native_client_stub as native_stub
 from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between, _marker_block
+from tests.native_helper_standin import require_native_binary
 from tests.user_path_guard import _inside, _path_difference, user_path_unchanged
 
 
@@ -63,9 +64,19 @@ def _fixture_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
+def _gemini_settings(command: str, **env: object) -> str:
+    """Gemini CLI's settings.json, which is where the installers read its entry."""
+    return json.dumps({"mcpServers": {"pseudolife-memory": {"command": command, "args": [], "env": env}}}, indent=2)
+
+
+# What Gemini CLI 0.57.0 to 0.74.1 print for `gemini mcp list`: on stderr, not
+# on stdout. The installers must not need it.
+GEMINI_LIST = "Configured MCP servers:\n\nX pseudolife-memory: /opt/bridge  (stdio) - Disconnected"
+
+
 def _managed_config(client: str, no_spawn: str = "1") -> str:
     if client == "gemini":
-        return "pseudolife-memory: pseudolife-mcp (stdio) - Connected"
+        return _gemini_settings("pseudolife-mcp", PSEUDOLIFE_MCP_NO_SPAWN=no_spawn)
     if client == "codex":
         return json.dumps({
             "name": "pseudolife-memory",
@@ -85,7 +96,7 @@ def _managed_config(client: str, no_spawn: str = "1") -> str:
 
 def _custom_config(client: str, command: str, no_spawn: str | None = None) -> str:
     if client == "gemini":
-        return f"pseudolife-memory: {command} (stdio) - Connected"
+        return _gemini_settings(command, **({} if no_spawn is None else {"PSEUDOLIFE_MCP_NO_SPAWN": no_spawn}))
     env = ("" if no_spawn is None else
            f"\nEnvironment:\n  PSEUDOLIFE_MCP_NO_SPAWN={no_spawn}")
     return f"transport: stdio\ncommand: {command}\nargs: -m private_bridge{env}"
@@ -93,7 +104,7 @@ def _custom_config(client: str, command: str, no_spawn: str | None = None) -> st
 
 def _http_config(client: str) -> str:
     if client == "gemini":
-        return "pseudolife-memory: http://127.0.0.1:8765/mcp (http) - Connected"
+        return json.dumps({"mcpServers": {"pseudolife-memory": {"url": "http://127.0.0.1:8765/mcp", "type": "http"}}})
     if client == "codex":
         return json.dumps({
             "name": "pseudolife-memory",
@@ -125,30 +136,32 @@ def _lookalike_guard_config(client: str) -> str:
     )
 
 
+# Another server's address and guard say nothing about the entry of Pseudolife.
+GEMINI_BESIDE_HTTP = json.dumps({"mcpServers": {
+    "other-server": {"url": "http://127.0.0.1:9999/mcp", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}},
+    "pseudolife-memory": {"command": "pseudolife-mcp"},
+}})
+
+
 def _run_bash_existing(
     bash: str, tmp_path: Path, *, client: str, config: str, manager_exit: int,
     shadowed_path: bool = False, existing: bool = True, migrate_exit: int = 3,
-    gemini_guard: str = "absent", complete: bool = False, gemini_credential: str = "",
-    inherited_credential: bool = False,
+    complete: bool = False, bearer: bool = False, gemini_flags: bool = False,
+    gemini_list_stream: str = "stderr", inherited_credential: bool = False,
 ) -> subprocess.CompletedProcess[bytes]:
     """``manager_exit``: the native client install's result (0 installs);
     ``migrate_exit``: 0 makes the launcher's registration move report a
-    move (native_client_stub)."""
+    move (native_client_stub). For Gemini CLI, ``config`` is its settings
+    file and the native client that reads it is the built one;
+    ``gemini_flags`` lets the stand-in's ``mcp add`` succeed."""
+    if client == "gemini":
+        require_native_binary()
     install = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
     helper = _between("ops/install-native.sh", "resolve_installed_shim() {", "\n}\n\n# Two env pairs") + "\n}"
     loop = "\n".join("\n".join(_marker_block(install, section)) for section in (
         "client registration state", "client registration helpers", "client registrations"))
     completion = "\n".join(_marker_block(install, "client setup result")) if complete else ""
-    installer_stub = native_stub.BASH.replace("native_helper() {", "fixture_native_helper() {") + f"""
-native_helper() {{
-    if [ "$1 $2" = "credentials gemini-guard" ]; then
-        [ "$3" = --config ] && [ "$4" = "$HOME/.gemini/settings.json" ] || return 1
-        printf '%s\\n' '{{"status":"{gemini_guard}","credential":"{gemini_credential}"}}'
-        return 0
-    fi
-    fixture_native_helper "$@"
-}}
-"""
+    installer_stub = native_stub.BASH
     describe = _between("ops/install-native.sh", "describe_mcp() {", "\n}\ndescribe_instr()") + "\n}"
     marker = _between("ops/install-native.sh", "mcp_marker() {", "\n}\ndescribe_mcp()") + "\n}"
     fake_bin = tmp_path / "bin"
@@ -164,15 +177,21 @@ native_helper() {{
         old_shim.chmod(0o755)
     call_log = tmp_path / "calls.txt"
     for name in CLIENTS:
-        query = "list" if name == "gemini" else "get"
-        script = (
-            "#!/bin/sh\n"
-            "printf '%s|%s\\n' \"$(basename \"$0\")\" \"$*\" >>\"$CALL_LOG\"\n"
-            f"if [ \"$1\" = mcp ] && [ \"$2\" = {query} ]; then\n"
+        answer = (
+            f"if [ \"$1 $2\" = 'mcp list' ]; then printf '%s\\n' '{GEMINI_LIST}'"
+            f"{' >&2' if gemini_list_stream == 'stderr' else ''}; exit 0; fi\n"
+            + ("if [ \"$1 $2 $3\" = 'mcp add --help' ]; then echo '  -e, --env'; exit 0; fi\n"
+               "if [ \"$1 $2\" = 'mcp add' ]; then exit 0; fi\n" if gemini_flags else "")
+        ) if name == "gemini" else (
+            "if [ \"$1 $2\" = 'mcp get' ]; then\n"
             "  if [ \"$FAKE_EXISTING\" = yes ]; then printf '%s\\n' \"$FAKE_CONFIG\"; exit 0; fi\n"
             "  exit 1\n"
             "fi\n"
-            "exit 91\n"
+        )
+        script = (
+            "#!/bin/sh\n"
+            "printf '%s|%s\\n' \"$(basename \"$0\")\" \"$*\" >>\"$CALL_LOG\"\n"
+            + answer + "exit 91\n"
         )
         path = fake_bin / name
         path.write_text(script, encoding="utf-8")
@@ -185,7 +204,7 @@ native_helper() {{
     installed_bin_shell = _bash_fixture_path(bash, installed_bin, fixture_env).replace("'", "'\\''")
     installed_shim_shell = _bash_fixture_path(bash, installed_shim, fixture_env).replace("'", "'\\''")
     call_log_shell = _bash_fixture_path(bash, call_log, fixture_env).replace("'", "'\\''")
-    config_shell = ("pseudolife-memory\n" + config).replace("'", "'\\''")
+    config_shell = (config if client == "gemini" else "pseudolife-memory\n" + config).replace("'", "'\\''")
     path_prefix = f"{fake_bin_shell}:{installed_bin_shell}" if shadowed_path else f"{installed_bin_shell}:{fake_bin_shell}"
     script = f"""set -u
 PATH='{path_prefix}:/usr/bin:/bin'
@@ -200,7 +219,12 @@ repo='{repo}'
 CLIENTS='{client}'
 REQUESTED_CLIENTS='{client}'
 TRANSPORT=shim
-TOKEN_STATE='{"present" if gemini_credential else "opted-out"}'
+CLIENT_DAEMON_URL=http://127.0.0.1:8765
+if [ '{client}' = gemini ] && [ "$FAKE_EXISTING" = yes ]; then
+    mkdir -p "$HOME/.gemini"
+    printf '%s' "$FAKE_CONFIG" >"$HOME/.gemini/settings.json"
+fi
+TOKEN_STATE='{"present" if bearer else "opted-out"}'
 CODEX_CREDENTIAL_BOOTSTRAP_FAILED=''
 CODEX_CONNECTION_CONFIGURED=''
 CODEX_CREDENTIAL_FILE=''
@@ -327,13 +351,13 @@ def test_install_sh_rerun_upgrades_exact_manager_absolute_registration(
 def test_install_sh_gemini_rerun_on_the_native_launcher_names_its_command(
     bash: str, tmp_path: Path, migrate_exit: int, state: str,
 ) -> None:
-    # A rerun after a native install: Gemini lists the launcher it registered.
+    # A rerun after a native install: the entry names the launcher.
     # The Gemini branch once read an unset registered_shim here, and the
     # installer (set -u) died with "unbound variable".
     proc = _run_bash_existing(
         bash, tmp_path, client="gemini",
-        config=_custom_config("gemini", "__INSTALLED_SHIM__"), manager_exit=0,
-        migrate_exit=migrate_exit, gemini_guard="enabled",
+        config=_custom_config("gemini", "__INSTALLED_SHIM__", "1"), manager_exit=0,
+        migrate_exit=migrate_exit,
     )
     output = (proc.stdout + proc.stderr).decode(errors="replace").replace("\r", "")
     assert proc.returncode == 0, output
@@ -407,8 +431,7 @@ def test_install_sh_gemini_checks_only_pseudolife_transport(
 ) -> None:
     proc = _run_bash_existing(
         bash, tmp_path, client="gemini",
-        config="other-server: http://127.0.0.1:9999/mcp (http) - Connected\n"
-        + _managed_config("gemini"),
+        config=GEMINI_BESIDE_HTTP,
         manager_exit=0,
     )
     output = (proc.stdout + proc.stderr).decode(errors="replace")
@@ -426,7 +449,9 @@ def test_install_sh_http_registration_needs_no_spawn_guard(
         bash, tmp_path, client=client, config=_http_config(client), manager_exit=0,
     )
     output = (proc.stdout + proc.stderr).decode(errors="replace")
-    calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
+    # An entry of Gemini CLI is read without asking the app: no call at all.
+    log = tmp_path / "calls.txt"
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     assert proc.returncode == 0
     assert "STATE=present" in output
     assert "PSEUDOLIFE_MCP_NO_SPAWN" not in output
@@ -454,10 +479,12 @@ def test_install_sh_flagless_fresh_cli_fails_before_registration(
 def _run_powershell_existing(
     tmp_path: Path, *, client: str, config: str, manager_exit: int,
     shadowed_path: bool = False, existing: bool = True, migrate_exit: int = 3,
-    gemini_guard: str = "absent", complete: bool = False, gemini_credential: str = "",
-    inherited_credential: bool = False,
+    complete: bool = False, bearer: bool = False, gemini_flags: bool = False,
+    gemini_list_stream: str = "stderr", inherited_credential: bool = False,
 ) -> subprocess.CompletedProcess[bytes]:
-    """``manager_exit`` and ``migrate_exit`` as for ``_run_bash_existing``."""
+    """The arguments of ``_run_bash_existing``."""
+    if client == "gemini":
+        require_native_binary()
     pwsh = shutil.which("pwsh") or shutil.which("powershell")
     if not pwsh:
         pytest.skip("PowerShell is unavailable")
@@ -468,20 +495,7 @@ def _run_powershell_existing(
     loop = "\n".join("\n".join(_marker_block(install, section)) for section in (
         "client registration state", "client registration helpers", "client registrations"))
     completion = "\n".join(_marker_block(install, "client setup result")) if complete else ""
-    installer_stub = native_stub.POWERSHELL.replace(
-        "function Invoke-NativeHelper", "function Invoke-FixtureNativeHelper") + f"""
-function Invoke-NativeHelper {{
-    if ($args[0] -eq 'credentials' -and $args[1] -eq 'gemini-guard') {{
-        $global:LASTEXITCODE = 0
-        if ($args[2] -eq '--config' -and $args[3] -eq (Join-Path $env:USERPROFILE ".gemini\\settings.json")) {{
-            return '{{"status":"{gemini_guard}","credential":"{gemini_credential}"}}'
-        }}
-        return
-    }}
-    if ($MyInvocation.ExpectingInput) {{ $input | Invoke-FixtureNativeHelper @args }}
-    else {{ Invoke-FixtureNativeHelper @args }}
-}}
-"""
+    installer_stub = native_stub.POWERSHELL
     register = _between("ops/install-native.ps1", "function Register-Result(", "\n}\nfunction Set-CodexRuntimeDefaults") + "\n}"
     describe = _between("ops/install-native.ps1", "function Describe-Mcp($state) {", "\n}\nfunction Get-McpMarker") + "\n}"
     marker = _between("ops/install-native.ps1", "function Get-McpMarker($state) {", "\n}\nfunction Describe-Instr") + "\n}"
@@ -501,24 +515,40 @@ function Invoke-NativeHelper {{
         old_shim.chmod(0o755)
     escaped_log = str(log).replace("'", "''")
     escaped_repo = str(ROOT).replace("'", "''")
-    escaped_config = ("pseudolife-memory\n" + config.replace("__INSTALLED_SHIM__", str(installed_shim))).replace("'", "''")
+    if client == "gemini":
+        config = config.replace("__INSTALLED_SHIM__", json.dumps(str(installed_shim))[1:-1])
+    else:
+        config = "pseudolife-memory\n" + config.replace("__INSTALLED_SHIM__", str(installed_shim))
+    escaped_config = config.replace("'", "''")
     escaped_installed_shim = str(installed_shim).replace("'", "''")
     escaped_path_bin = str(old_bin if shadowed_path else installed_bin).replace("'", "''")
     function_defs = []
     for name in CLIENTS:
-        query = "list" if name == "gemini" else "get"
-        function_defs.append(f"""function global:{name} {{
-    $callArgs = @($args)
-    Add-Content -LiteralPath '{escaped_log}' -Value ('{name}|' + ($callArgs -join ' '))
-    if (($callArgs[0] -eq 'mcp') -and ($callArgs[1] -eq '{query}')) {{
-        if ($env:FAKE_EXISTING -eq 'yes') {{
+        if name == "gemini":
+            # A child process prints the list, so that it reaches the real stream.
+            answer = f"""if ("$($callArgs[0]) $($callArgs[1])" -eq 'mcp list') {{
+        [Console]::{'Error' if gemini_list_stream == 'stderr' else 'Out'}.WriteLine('{GEMINI_LIST.replace(chr(10), " ")}')
+        $global:LASTEXITCODE = 0
+        return
+    }}
+""" + ("""    if ($callArgs -contains '--help') { $global:LASTEXITCODE = 0; return '  -e, --env' }
+    if ("$($callArgs[0]) $($callArgs[1])" -eq 'mcp add') { $global:LASTEXITCODE = 0; return }
+""" if gemini_flags else "")
+        else:
+            answer = """if (($callArgs[0] -eq 'mcp') -and ($callArgs[1] -eq 'get')) {
+        if ($env:FAKE_EXISTING -eq 'yes') {
             Write-Output $env:FAKE_CONFIG
             $global:LASTEXITCODE = 0
             return
-        }}
+        }
         $global:LASTEXITCODE = 1
         return
-    }}
+    }
+"""
+        function_defs.append(f"""function global:{name} {{
+    $callArgs = @($args)
+    Add-Content -LiteralPath '{escaped_log}' -Value ('{name}|' + ($callArgs -join ' '))
+    {answer}
     $global:LASTEXITCODE = 91
 }}""")
     script = f"""$ErrorActionPreference = 'Stop'
@@ -529,7 +559,9 @@ $hookState = @{{}}
 $instrState = @{{}}
 $tunnelExit = 0
 $Transport = 'shim'
-$tokenState = '{"present" if gemini_credential else "opted-out"}'
+$ClientOnly = $false
+$clientDaemonUrl = 'http://127.0.0.1:8765'
+$tokenState = '{"present" if bearer else "opted-out"}'
 $codexCredentialBootstrapFailed = $false
 $codexConnectionConfigured = $false
 $codexCredentialFile = $null
@@ -566,6 +598,10 @@ Write-Output ("STATUS=" + (Get-McpMarker $state) + " " + (Describe-Mcp $state))
     runner = tmp_path / "run-existing.ps1"
     runner.write_text(script, encoding="utf-8")
     fixture_env = _fixture_env(tmp_path / "powershell-env")
+    if client == "gemini" and existing:
+        settings = Path(fixture_env["HOME"]) / ".gemini" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(config, encoding="utf-8", newline="")
     if inherited_credential:
         fixture_env["PSEUDOLIFE_MCP_TOKEN"] = "synthetic-inherited"
     return subprocess.run(
@@ -573,6 +609,75 @@ Write-Output ("STATUS=" + (Get-McpMarker $state) + " " + (Describe-Mcp $state))
         capture_output=True, check=False, timeout=15,
         env=fixture_env,
     )
+
+
+SHELLS = pytest.mark.parametrize("shell", [*_bash_variants(), "powershell"], ids=lambda name: Path(name).name)
+
+
+def _run_existing(shell: str, tmp_path: Path, **args) -> tuple[subprocess.CompletedProcess[bytes], str, list[str], Path]:
+    """The run in the named shell, its output, the calls it made and Gemini
+    CLI's settings file."""
+    if shell == "powershell":
+        proc, home = _run_powershell_existing(tmp_path, **args), tmp_path / "powershell-env" / "home"
+    else:
+        proc, home = _run_bash_existing(shell, tmp_path, **args), tmp_path / "bash-env" / "home"
+    log = tmp_path / "calls.txt"
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    output = (proc.stdout + proc.stderr).decode(errors="replace").replace("\r", "")
+    return proc, output, calls, home / ".gemini" / "settings.json"
+
+
+OTHER_BANK = json.dumps({"theme": "kept", "mcpServers": {"pseudolife-memory": {
+    "command": "/opt/tools/pseudolife-mcp", "args": [], "timeout": 1234, "trust": True,
+    "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com", "OWN": "kept"},
+}}}, indent=3) + "\n"
+
+
+@pytest.mark.parametrize("stream", ["stderr", "stdout"])
+@SHELLS
+def test_a_rerun_keeps_the_gemini_entry_of_another_bank(tmp_path: Path, shell: str, stream: str) -> None:
+    """Issue #2789: Gemini CLI prints its list to stderr, the installer found no
+    entry there, and `gemini mcp add` replaced the one of another bank. That
+    bank may need no token, so a missing one is no failure either."""
+    proc, output, calls, settings = _run_existing(
+        shell, tmp_path, client="gemini", config=OTHER_BANK, manager_exit=0, migrate_exit=4,
+        complete=True, bearer=True, gemini_flags=True, gemini_list_stream=stream)
+    assert proc.returncode == 0, output
+    assert not [call for call in calls if call.startswith("gemini|mcp add") and "--help" not in call]
+    assert settings.read_bytes() == OTHER_BANK.encode()
+    assert "STATE=present-current\n" in output
+
+
+@pytest.mark.parametrize("stream", ["stderr", "stdout"])
+@SHELLS
+def test_a_first_install_adds_the_gemini_entry(tmp_path: Path, shell: str, stream: str) -> None:
+    proc, output, calls, _ = _run_existing(
+        shell, tmp_path, client="gemini", config="", manager_exit=0, existing=False,
+        complete=True, gemini_flags=True, gemini_list_stream=stream)
+    assert proc.returncode == 0, output
+    [add] = [call for call in calls if call.startswith("gemini|mcp add") and "--help" not in call]
+    assert add.startswith("gemini|mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 ")
+    assert "STATE=shim-env\n" in output
+
+
+@pytest.mark.parametrize("config,reason", [
+    ('{"mcpServers": {"pseudolife-memory": {"command": "x"},}}', "not valid JSON"),
+    ("", "not valid JSON"),
+    ('{"mcpServers": {"pseudolife-memory": {"timeout": 1234}}}', "neither a command nor an address"),
+], ids=["broken", "empty", "no-command"])
+@SHELLS
+def test_a_gemini_settings_file_that_cannot_be_read_is_left_alone(
+    tmp_path: Path, shell: str, config: str, reason: str,
+) -> None:
+    proc, output, calls, settings = _run_existing(
+        shell, tmp_path, client="gemini", config=config, manager_exit=0, complete=True, gemini_flags=True)
+    assert proc.returncode == 5, output
+    assert not [call for call in calls if call.startswith("gemini|mcp add")]
+    assert settings.read_bytes() == config.encode()
+    last = proc.stderr.decode().splitlines()[-1]
+    assert last.startswith("Requested client setup incomplete (Gemini CLI). Gemini CLI's settings file ")
+    assert reason in last and "left as it is" in last
+    assert last.endswith("Correct it, then rerun the installer.")
 
 
 @pytest.mark.parametrize("guard_status, credential, inherited, exit_code", [
@@ -583,15 +688,16 @@ Write-Output ("STATUS=" + (Get-McpMarker $state) + " " + (Describe-Mcp $state))
     ("enabled", "missing", True, 0),
     ("enabled", "configured", False, 0),
 ])
-@pytest.mark.parametrize("shell", [*_bash_variants(), "powershell"], ids=lambda name: Path(name).name)
-def test_requested_gemini_rerun_checks_settings_when_listing_hides_guard(
+@SHELLS
+def test_requested_gemini_rerun_checks_the_guard_and_the_credential(
     tmp_path: Path, shell: str, guard_status: str, credential: str, inherited: bool, exit_code: int,
 ) -> None:
-    config = _managed_config("gemini")
-    assert "PSEUDOLIFE_MCP_NO_SPAWN" not in config
-    args = dict(client="gemini", config=config, manager_exit=0, migrate_exit=4,
-                gemini_guard=guard_status, complete=True, gemini_credential=credential,
-                inherited_credential=inherited)
+    env: dict[str, object] = {"enabled": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}, "absent": {},
+                              "not-verified": {"PSEUDOLIFE_MCP_NO_SPAWN": 1}}[guard_status]
+    if credential == "configured":
+        env = {**env, "PSEUDOLIFE_MCP_TOKEN": "synthetic-inherited"}
+    args = dict(client="gemini", config=_gemini_settings("pseudolife-mcp", **env), manager_exit=0, migrate_exit=4,
+                complete=True, bearer=bool(credential), inherited_credential=inherited)
     if shell == "powershell":
         proc = _run_powershell_existing(tmp_path, **args)
     else:
@@ -600,7 +706,6 @@ def test_requested_gemini_rerun_checks_settings_when_listing_hides_guard(
     assert proc.returncode == exit_code, output
     assert ("was not verified" in output) == (guard_status == "not-verified")
     if guard_status == "not-verified":
-        # The helper returns this status for unreadable settings, including comments.
         assert "Warnings\n" in output.replace("\r\n", "\n")
         assert "Check the pseudolife-memory entry in ~/.gemini/settings.json." in output
     assert ("Requested client setup incomplete (Gemini CLI)" in output) == (exit_code == 5)
@@ -764,8 +869,7 @@ def test_install_ps1_requires_exact_no_spawn_environment_key(
 def test_install_ps1_gemini_checks_only_pseudolife_transport(tmp_path: Path) -> None:
     proc = _run_powershell_existing(
         tmp_path, client="gemini",
-        config="other-server: http://127.0.0.1:9999/mcp (http) - Connected\n"
-        + _managed_config("gemini"),
+        config=GEMINI_BESIDE_HTTP,
         manager_exit=0,
     )
     output = (proc.stdout + proc.stderr).decode(errors="replace")
@@ -782,7 +886,9 @@ def test_install_ps1_http_registration_needs_no_spawn_guard(
         tmp_path, client=client, config=_http_config(client), manager_exit=0,
     )
     output = (proc.stdout + proc.stderr).decode(errors="replace")
-    calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
+    # An entry of Gemini CLI is read without asking the app: no call at all.
+    log = tmp_path / "calls.txt"
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     assert proc.returncode == 0
     assert "STATE=present" in output
     assert "PSEUDOLIFE_MCP_NO_SPAWN" not in output

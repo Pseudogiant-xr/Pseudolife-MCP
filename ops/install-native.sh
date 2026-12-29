@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=9
+NATIVE_INSTALLER_PROTOCOL=10
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -3947,20 +3947,21 @@ for selected_client in $CLIENTS; do
             fi
         fi
     elif [ "$selected_client" = gemini ]; then
-        if existing_gemini=$(gemini mcp list 2>/dev/null) && printf '%s' "$existing_gemini" | grep -q pseudolife-memory; then
-            gemini_registration=$(printf '%s\n' "$existing_gemini" | awk '/pseudolife-memory:/ && !found { print; found = 1 }')
-            if [ -z "$gemini_registration" ]; then
-                warn_client_failure gemini "Gemini CLI did not return a usable Pseudolife registration. Check gemini mcp list, then rerun the installer."
-                continue
-            fi
+        # The client reads the entry in Gemini's own settings file. The text
+        # of `gemini mcp list` decides nothing: it went from stdout to stderr
+        # once, and `gemini mcp add` replaces an entry without asking, so only
+        # a file that certainly has none gets one (issue #2789).
+        gemini_settings_check=$(native_helper credentials gemini-guard --daemon-url "$CLIENT_DAEMON_URL") || gemini_settings_check=""
+        gemini_entry=$(native_helper json-field entry <<< "$gemini_settings_check" 2>/dev/null) || gemini_entry=""
+        if [ "$gemini_entry" = stdio ] || [ "$gemini_entry" = http ]; then
             gemini_guard_unverified=""
             gemini_credential=""
-            if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$gemini_registration"; then
-                # The CLI list omits env. Inspect only the named registration
-                # and distinguish "missing guard" from "cannot read settings".
-                gemini_settings_check=$(native_helper credentials gemini-guard --config "$HOME/.gemini/settings.json" 2>/dev/null) || gemini_settings_check=""
+            gemini_bank=$(native_helper json-field bank <<< "$gemini_settings_check" 2>/dev/null) || gemini_bank=""
+            if [ "$TRANSPORT" = "shim" ] && [ "$gemini_entry" = stdio ]; then
+                # Distinguish "missing guard" from "cannot be read".
                 gemini_guard_status=$(native_helper json-field status <<< "$gemini_settings_check" 2>/dev/null) || gemini_guard_status=""
                 gemini_credential=$(native_helper json-field credential <<< "$gemini_settings_check" 2>/dev/null) || gemini_credential=""
+                gemini_command=$(native_helper json-field command <<< "$gemini_settings_check" 2>/dev/null) || gemini_command=""
                 case "$gemini_guard_status" in
                     enabled) ;;
                     absent)
@@ -3975,10 +3976,10 @@ for selected_client in $CLIENTS; do
                 # Set here, not left from the Codex branch: the warning below
                 # names it, and the installer runs under set -u.
                 registered_shim=""
-                if printf '%s' "$gemini_registration" | grep -Eqi 'pseudolife-memory:[[:space:]]*pseudolife-mcp(\.exe)?[[:space:]]*\(stdio\)'; then
+                if printf '%s' "$gemini_command" | grep -Eqi '^pseudolife-mcp(\.exe)?$'; then
                     managed_registered_shim=1; bare_registered_shim=1
                     registered_shim=pseudolife-mcp
-                elif resolve_installed_shim && printf '%s' "$gemini_registration" | grep -Fq "pseudolife-memory: $SHIM_PATH (stdio)"; then
+                elif resolve_installed_shim && [ "$gemini_command" = "$SHIM_PATH" ]; then
                     managed_registered_shim=1
                     registered_shim=$SHIM_PATH
                 fi
@@ -4052,19 +4053,30 @@ for selected_client in $CLIENTS; do
                 step "MCP server already wired into Gemini CLI — registration preserved."
                 MCP_GEMINI=present
             fi
-            if client_requires_bearer && registration_is_http "$gemini_registration"; then
+            # As for Claude Code below: connect re-points an entry that it can
+            # write; one that still names another daemon is left as it is.
+            if [ -n "${CLIENT_ONLY:-}" ] && [ "$gemini_bank" != this ] && [ -z "$(client_setup_failure gemini)" ]; then
+                warn_client_failure gemini "The existing Gemini CLI registration does not name the daemon at $CLIENT_DAEMON_URL and was left as it is. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}."
+                continue
+            fi
+            if client_requires_bearer && [ "$gemini_entry" = http ]; then
                 check_client_http_auth gemini existing
                 continue
             fi
             case " ${CONNECTED_CLIENTS:-} " in *" gemini "*) gemini_connected=1 ;; *) gemini_connected="" ;; esac
             if client_requires_bearer && [ -z "$gemini_connected" ] && [ -z "$(client_setup_failure gemini)" ]; then
-                if [ "$gemini_credential" = missing ] && [ -z "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
+                # An entry at another bank keeps that bank's rules.
+                if [ "$gemini_credential" = missing ] && [ "$gemini_bank" != other ] && [ -z "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
                     warn_client_failure gemini "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in ~/.gemini/settings.json to a valid token file, then rerun."
                 elif [ -z "$gemini_credential" ] && [ -n "${GEMINI_TOKEN_FILE:-}" ]; then
                     GEMINI_CREDENTIAL_WARNING="The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_TOKEN_FILE=$GEMINI_TOKEN_FILE if it has no credential."
                     printf 'WARNING: %s\n' "$GEMINI_CREDENTIAL_WARNING" >&2
                 fi
             fi
+        elif [ "$gemini_entry" != none ]; then
+            gemini_recovery=$(native_helper json-field recovery <<< "$gemini_settings_check" 2>/dev/null) || gemini_recovery=""
+            [ -n "$gemini_recovery" ] || gemini_recovery="The native client could not read the settings file of Gemini CLI, so it was left as it is. Rerun the installer."
+            warn_client_failure gemini "$gemini_recovery"
         elif [ "$TRANSPORT" = "shim" ]; then
             ensure_shim
             if [ -n "$SHIM_OK" ]; then

@@ -41,7 +41,10 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// Level 8 adds `codex-credentials --installer-token-from`.
 /// Level 9 adds `credentials bank-login`, `credentials antigravity --keep`
 /// and `app-logins`.
-pub const INSTALLER_PROTOCOL: u32 = 9;
+/// Level 10: `credentials gemini-guard` finds the settings file itself and
+/// tells what Gemini CLI's entry is, and `migrate-registrations` moves an
+/// entry whose own launcher is gone.
+pub const INSTALLER_PROTOCOL: u32 = 10;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 
 /// Arguments follow `installer`. Exit 0 when every selected registration
@@ -168,10 +171,11 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
 /// What happens to a registration of each kind (`Registration::install_kind`):
 /// `managed` (already names the launcher or a numbered runtime) and `legacy`
 /// (a pipx, `pip --user` or Python venv install this repository made) move to
-/// the native launcher with a private backup; `editable` (a contributor's
-/// checkout), `spawning` (a client that starts its own daemon) and
-/// `unknown`/`unmanaged` are left as they are, because the installer cannot
-/// tell they belong to it.
+/// the native launcher with a private backup, and so does an entry whose own
+/// `pseudolife-mcp` is no longer on disk (`Registration::launcher_gone`), at
+/// whatever bank it is; `editable` (a contributor's checkout), `spawning` (a
+/// client that starts its own daemon) and `unknown`/`unmanaged` are left as
+/// they are, because the installer cannot tell they belong to it.
 fn migrate_registrations(options: &MigrateOptions) -> u8 {
     let report = (|| -> Result<Value, String> {
         let layout = runtime::default_layout()?;
@@ -197,7 +201,9 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
         let mut left = Vec::new();
         for registration in &found {
             let kind = registration.install_kind(&layout, None);
-            if matches!(kind, "managed" | "legacy") {
+            let gone =
+                kind == "unknown" && registration.launcher_gone() && !registration.spawns_daemon();
+            if gone || matches!(kind, "managed" | "legacy") {
                 let mut row = registrations::migrate(registration, &layout);
                 row["previous"] = json!(registration.command);
                 moved.push(row);
@@ -216,7 +222,7 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
             .iter()
             .filter(|row| row["state"] == "migrated")
             .filter_map(|row| row["previous"].as_str().map(PathBuf::from))
-            .filter(|path| !runtime::same_path(path, &layout.launcher))
+            .filter(|path| path.exists() && !runtime::same_path(path, &layout.launcher))
             .map(|path| venv_root(&path).unwrap_or(path))
             .collect();
         old.extend(python_runtimes(&layout));

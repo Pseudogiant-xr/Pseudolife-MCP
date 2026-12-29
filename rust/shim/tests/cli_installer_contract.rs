@@ -235,6 +235,103 @@ fn a_self_spawning_registration_is_left_alone() {
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
+/// Another bank is no reason to touch an entry; a `pseudolife-mcp` that is no
+/// longer on disk is, whatever bank the entry names.
+#[test]
+fn only_an_entry_whose_launcher_is_gone_is_moved_and_it_keeps_its_bank_and_settings() {
+    let home = Home::new();
+    home.install_native();
+    let layout = home.layout();
+    let folder = home.0.join(".gemini");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("settings.json");
+    let entry = |command: &Path| {
+        json!({"theme": "x", "mcpServers": {"pseudolife-memory": {
+            "command": command, "args": [], "cwd": home.0, "timeout": 1234, "trust": true,
+            "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "OWN": "kept",
+                "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com",
+                "PSEUDOLIFE_MCP_TOKEN_FILE": "/fixture/token"},
+        }}})
+    };
+    let run = |command: &Path| {
+        let before = serde_json::to_vec_pretty(&entry(command)).unwrap();
+        fs::write(&file, &before).unwrap();
+        let output = home.run(&["migrate-registrations", "--client", "gemini", "--json"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        (report(&output), before, fs::read(&file).unwrap())
+    };
+
+    let (kept, before, after) = run(&layout.launcher);
+    assert_eq!(kept["registrations"][0]["state"], "current", "{kept}");
+    assert_eq!(after, before);
+
+    let gone = home.0.join("old-place").join(BINARY);
+    let (moved, _, after) = run(&gone);
+    assert_eq!(moved["registrations"][0]["state"], "migrated", "{moved}");
+    assert_eq!(moved["old_unregistered"], json!([]), "{moved}");
+    let mut expected = entry(&layout.launcher);
+    expected["mcpServers"]["pseudolife-memory"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("cwd");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&after).unwrap(),
+        expected,
+        "{moved}"
+    );
+    let backup = moved["registrations"][0]["backup"].as_str().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(backup).unwrap()).unwrap(),
+        entry(&gone)
+    );
+
+    // Near misses: another program that is gone, and a pseudolife-mcp that
+    // is there but that nothing here installed.
+    let foreign = home.0.join("own").join(BINARY);
+    fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+    fs::write(&foreign, "own bridge").unwrap();
+    for command in [home.0.join("old-place").join("bridge"), foreign] {
+        let (left, before, after) = run(&command);
+        assert_eq!(left["registrations"], json!([]), "{left}");
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn a_gemini_file_with_comments_is_read_and_never_rewritten() {
+    let home = Home::new();
+    home.install_native();
+    let layout = home.layout();
+    // GEMINI_CLI_HOME takes the place of the home folder.
+    let folder = home.0.join("gemini-home").join(".gemini");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("settings.json");
+    let run = |command: &Path| {
+        let text = format!(
+            "{{\n  // mine\n  \"mcpServers\": {{\"pseudolife-memory\": {{\"command\": {}, \"env\": {{\"PSEUDOLIFE_MCP_NO_SPAWN\": \"1\"}}}}}}\n}}\n",
+            serde_json::to_string(command).unwrap()
+        );
+        fs::write(&file, &text).unwrap();
+        let output = home
+            .command(&["migrate-registrations", "--client", "gemini", "--json"])
+            .env("GEMINI_CLI_HOME", home.0.join("gemini-home"))
+            .output()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        report(&output)
+    };
+    let current = run(&layout.launcher);
+    assert_eq!(current["registrations"][0]["state"], "current", "{current}");
+    let gone = run(&home.0.join("old-place").join(BINARY));
+    assert_eq!(gone["registrations"][0]["state"], "failed", "{gone}");
+    let detail = gone["registrations"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("has comments"), "{detail}");
+    assert!(
+        detail.contains(&layout.launcher.display().to_string()),
+        "{detail}"
+    );
+}
+
 #[test]
 fn moves_python_registrations_keeps_editable_ones_and_names_the_old_client() {
     let home = Home::new();
