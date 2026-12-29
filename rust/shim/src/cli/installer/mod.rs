@@ -521,7 +521,9 @@ fn connect_again(registration: &Registration, options: &MigrateOptions) -> Optio
             } else if let Some(file) = of_this_run {
                 elsewhere(url.as_str(), Some(file));
             }
-            format!("The entry names the bank at {url}, and the second command connects to the same one.")
+            format!(
+                "The entry names the bank at {url}, and the second command connects to the same one."
+            )
         }
         Some(Err(_)) => {
             code = true;
