@@ -690,7 +690,7 @@ fn report_lines(report: &Value) -> String {
                 "{} {verb} the native client; nothing changed",
                 current.join(", ")
             )
-        } else if left.is_empty() {
+        } else if left.is_empty() && lines.is_empty() {
             "no Pseudolife registration found; nothing changed".to_owned()
         } else {
             "no registration moved; nothing changed".to_owned()
