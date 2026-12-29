@@ -918,7 +918,13 @@ fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
     let folders = || fs::read_dir(&banks).map_or(0, Iterator::count);
     let entry = json!({"mcpServers": {"pseudolife-desktop":
         server(json!({URL_KEY: copy.url}))}});
-    for what in ["gemini", "board", "desktop", "desktop, typed file"] {
+    for what in [
+        "gemini",
+        "antigravity",
+        "board",
+        "desktop",
+        "desktop, typed file",
+    ] {
         let _ = fs::remove_dir_all(&banks);
         let _ = fs::remove_file(&typed);
         home.json(&home.desktop(), json!({}));
@@ -928,10 +934,16 @@ fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
         assert!(!done, "{what}: {said}");
         let reason = format!("this computer's bank is at {}.", own.url);
         assert!(said.contains(&reason), "{what}: {said}");
-        let way = format!("daemon-url {} --pairing-code", copy.url);
-        #[cfg(windows)]
-        let way = format!("-DaemonUrl {} -PairingCode", copy.url);
-        assert!(said.contains(&way), "{what}: {said}");
+        let way = if cfg!(windows) {
+            "-Client <app> -DaemonUrl <address> -PairingCode <code>"
+        } else {
+            "--client <app> --daemon-url <address> --pairing-code <code>"
+        };
+        // That command leaves an Antigravity entry of another bank as it is.
+        let guide = "docs/guide/providers.md";
+        let found = (said.contains(way), said.contains(guide));
+        let antigravity = what == "antigravity";
+        assert_eq!(found, (!antigravity, antigravity), "{what}: {said}");
         assert!(copy.saw().is_empty(), "{what}: {:?}", copy.saw());
         assert_eq!((folders(), typed.exists()), (0, false), "{what}");
         assert_eq!(fs::read(home.desktop()).unwrap(), b"{}", "{what}");

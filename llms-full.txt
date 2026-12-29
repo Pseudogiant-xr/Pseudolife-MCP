@@ -11405,7 +11405,7 @@ There is nothing to do, and each app that changed gets one line.
   address first. It has to be one at which the daemon's container is
   published, or the one that `pseudolife-mcp expose` set up. For any other
   address the entry stays as it is, and one line gives the reason and the next
-  step: the right address, or the installer with `--client-only`,
+  step: the right address, or the installer with `--client-only`, `--client`,
   `--daemon-url` and `--pairing-code` for a bank on another computer.
 - The earlier token files stay where they are, so a session that is still
   open, and an earlier release, keep working.

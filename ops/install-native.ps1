@@ -4343,7 +4343,13 @@ if (-not $ClientOnly) {
     # Rust verifies its provisioned models before it serves: allow it longer.
     $healthTries = if ($composeEngine -and $composeEngine -ne 'python') { 120 } else { 40 }
     # Where Docker publishes it. A client without this step looks at the default.
-    $healthAt = "$(Invoke-NativeHelper published-address 2>$null)".Trim()
+    $healthAt = & {
+        # No answer never stops the wait, whatever the caller prefers. Continue:
+        # before 7.2 redirected native stderr is an error under Stop.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $ErrorActionPreference = 'Continue'
+        "$(Invoke-NativeHelper published-address 2>$null)".Trim()
+    }
     if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {

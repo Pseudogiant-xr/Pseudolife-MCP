@@ -175,7 +175,8 @@ pub(super) fn run_credentials(arguments: &[String]) -> u8 {
                 same_as_stored(&token, std::path::Path::new(file), url)?;
             } else if let Some(url) = &options.daemon_url {
                 // Without a file it is the token of this computer's own bank.
-                crate::cli::update::own_address(url).map_err(SetupError::detail)?;
+                crate::cli::update::own_address(url, Some(App::Codex))
+                    .map_err(SetupError::detail)?;
             }
             Some(token)
         } else {

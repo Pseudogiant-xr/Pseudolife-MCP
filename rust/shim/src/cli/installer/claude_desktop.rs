@@ -1113,7 +1113,9 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         windows: cfg!(windows),
         macos: cfg!(target_os = "macos"),
         probe: &probe,
-        own_address: &crate::cli::update::own_address,
+        own_address: &|url| {
+            crate::cli::update::own_address(url, Some(crate::bank_store::App::ClaudeDesktop))
+        },
     };
     let outcome = register(&options, &host);
     let mut err = io::stderr().lock();

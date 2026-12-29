@@ -148,15 +148,15 @@ fn docker() -> Cli {
         .unwrap_or_else(|| "docker".into()))
 }
 
-/// Whether an installer may give an app this computer's own token for `url`,
+/// Whether an installer may give `app` this computer's own token for `url`,
 /// asked before it is stored or sent: `url` has to lead to this computer's
 /// container ([`own_bank::leads`]). Else the reason and the way on.
-pub(in crate::cli) fn own_address(url: &str) -> Result<(), String> {
+pub(in crate::cli) fn own_address(url: &str, app: Option<App>) -> Result<(), String> {
     let runtime = runtime().map_err(|error| error.to_string())?;
     let here = Here(runtime);
     let health = || here.0.block_on(Http.health(url));
     own_bank::leads(&docker(), &here, DAEMON_CONTAINER, url, health)
-        .map_err(|why| refusal(url, &why))
+        .map_err(|why| refusal(url, app, &why))
 }
 
 /// The address of this computer's own daemon as Docker publishes it, if it is
@@ -192,20 +192,25 @@ impl Network for Here {
     }
 }
 
-fn refusal(url: &str, why: &Why) -> String {
-    // The script goes with its options: Windows has both, one for each shell.
-    let (client, code) = if cfg!(windows) {
-        (r"ops\install.ps1 -ClientOnly -DaemonUrl", "-PairingCode")
+fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
+    let rerun = "then run the installer again";
+    // A login of the app's own, which works wherever the bank is. The app is
+    // named, as the installer moves every app it finds otherwise. The script
+    // goes with its options: Windows has both, one for each shell.
+    let pair = if app == Some(App::Antigravity) {
+        // That command leaves its entry of another bank as it is.
+        "follow the steps for Antigravity and a bank on another computer in docs/guide/providers.md"
+            .to_owned()
     } else {
-        (
-            "ops/install.sh --client-only --daemon-url",
-            "--pairing-code",
+        let command = if cfg!(windows) {
+            r"ops\install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
+        } else {
+            "ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code>"
+        };
+        format!(
+            "run {command} in the checkout's folder, with the address at which this computer reaches that bank. <app> is claude, claude-desktop, codex or gemini. The code comes from pseudolife-mcp invite <name>, run on that bank's computer"
         )
     };
-    let rerun = "then run the installer again";
-    // A login of the app's own, which works wherever the bank is.
-    let from = "Its code comes from pseudolife-mcp invite <name>, run on that bank's computer";
-    let pair = format!("run {client} {url} {code} <code> in the checkout's folder. {from}");
     // Not --daemon-url: with it the installer leaves its recorded choices aside.
     // The variable of the shell, which our own setup gives to Claude Code's
     // sessions, comes before the file.
@@ -225,14 +230,11 @@ fn refusal(url: &str, why: &Why) -> String {
         ),
         Why::Elsewhere => (
             "Docker works on another computer here".into(),
-            // `url` can be this computer's own, where that bank is not.
-            format!(
-                "To use the bank there, run {client} <address> {code} <code> in the checkout's folder, with the address at which this computer reaches that bank. {from}"
-            ),
+            format!("To use the bank there, {pair}"),
         ),
         Why::Unplaced => (
             "Docker did not say that it works on this computer (docker context inspect)".into(),
-            format!("To use the bank there, {pair}"),
+            format!("To use the bank, {pair}"),
         ),
         Why::Silent => (
             "Docker did not answer".into(),
@@ -244,11 +246,13 @@ fn refusal(url: &str, why: &Why) -> String {
         ),
         Why::NoPort => (
             format!("the container {DAEMON_CONTAINER} is not running, or publishes no port"),
-            format!("Start it (docker start {DAEMON_CONTAINER}), {rerun}"),
+            format!(
+                "Start it (docker start {DAEMON_CONTAINER}), or if it runs, give it its port back in the compose override, {rerun}"
+            ),
         ),
         Why::At(own) => (
             format!("this computer's bank is at {own}"),
-            format!("{}. To use the bank at {url}, {pair}", named(own)),
+            format!("{}. To use a bank on another computer, {pair}", named(own)),
         ),
         Why::Shared(other, own) => (
             format!("localhost also means {other}, where something else answers"),
@@ -356,22 +360,41 @@ mod tests {
             format!("To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env")
         };
         for own in ["http://127.0.0.1:8766", "http://10.0.0.5:8765"] {
-            let said = refusal("http://127.0.0.1:9000", &Why::At(own.into()));
+            let said = refusal("http://127.0.0.1:9000", None, &Why::At(own.into()));
             assert!(said.contains(&set(own)), "{said}");
         }
         // Only the address that leads there, not the one just refused.
         let own = "http://127.0.0.1:8766";
         let shared = Why::Shared(Ipv6Addr::LOCALHOST.into(), own.into());
-        let said = refusal("http://localhost:8766", &shared);
+        let said = refusal("http://localhost:8766", None, &shared);
         assert!(
             said.contains(&set(own)) && !said.contains("[::1]"),
             "{said}"
         );
-        // Docker's computer is another one, so this address is not its bank's.
-        let said = refusal("http://127.0.0.1:8765", &Why::Elsewhere);
-        let way = said.split_once("another computer here. ").unwrap().1;
-        assert!(way.contains(" <address> "), "{way}");
-        assert!(!way.contains("127.0.0.1"), "{way}");
+        // Another bank is on another computer, so no text gives the address
+        // that was just refused for it.
+        let words = if cfg!(windows) {
+            r"run ops\install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code> in the checkout's folder"
+        } else {
+            "run ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code> in the checkout's folder"
+        };
+        let refused = "http://127.0.0.1:9000";
+        for (why, lead) in [
+            (Why::At(own.into()), "To use a bank on another computer, "),
+            (Why::Elsewhere, "To use the bank there, "),
+            (Why::Unplaced, "To use the bank, "),
+        ] {
+            let said = refusal(refused, None, &why);
+            assert!(said.contains(&format!("{lead}{words}")), "{said}");
+            assert!(
+                said.contains("claude, claude-desktop, codex or gemini"),
+                "{said}"
+            );
+            assert_eq!(said.matches(refused).count(), 1, "{said}");
+        }
+        // The container can run without a port.
+        let said = refusal(refused, None, &Why::NoPort);
+        assert!(said.contains("give it its port back"), "{said}");
     }
 
     /// A step that never ends is left behind, and what it did is still said.
