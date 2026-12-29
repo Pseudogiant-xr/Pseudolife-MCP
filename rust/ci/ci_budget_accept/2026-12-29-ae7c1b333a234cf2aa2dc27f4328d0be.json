@@ -4,5 +4,5 @@
   "job": "test-lite-macos",
   "before": "46b64f3644c555e0",
   "fingerprint": "fa5ca8ca2f01bf21",
-  "reason": "One more test file in the step Hook, installer and embedded-provider tests: tests/test_plugin_prompt_hooks.py (36 tests, 28 s on a Linux dev box), which runs both prompt hooks under bash 3.2 with the client that this job builds. Its estimate is raised by 0.8 minute; no other step changed."
+  "reason": "One more test file in the step Hook, installer and embedded-provider tests: tests/test_plugin_prompt_hooks.py (44 tests, 36 s on a Linux dev box beside other test runs), which runs both prompt hooks under bash 3.2 with the client that this job builds. Its estimate is raised by 0.8 minute; no other step changed."
 }

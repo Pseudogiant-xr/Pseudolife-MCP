@@ -116,8 +116,13 @@ def run(hook, env, tmp_path):
     return bash_run(ROOT / "plugin/hooks" / hook, input=payload, env=env)
 
 
-@pytest.mark.parametrize("saved", [*READABLE, *UNREADABLE, "no login"])
-@pytest.mark.parametrize("hook", HOOKS)
+def plain(name):
+    """A test id that `rust/ci/stress.py` can select."""
+    return name.replace(" ", "-").replace("'", "")
+
+
+@pytest.mark.parametrize("saved", [*READABLE, *UNREADABLE, "no login"], ids=plain)
+@pytest.mark.parametrize("hook", HOOKS, ids=plain)
 def test_the_saved_connection_counts_while_it_can_be_read(tmp_path, banks, hook, saved):
     if os.name == "nt" and ".sh" in hook:
         pytest.skip("Codex runs lifecycle.ps1 on Windows, and Git Bash refuses these files")

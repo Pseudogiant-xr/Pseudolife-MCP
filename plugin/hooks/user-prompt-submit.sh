@@ -9,11 +9,14 @@ case "${OSTYPE:-}" in
     *) CLIENT=${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-${HOME:-${USERPROFILE:-~}}/.local/share}/pseudolife-mcp/bin/pseudolife-mcp} ;;
 esac
 # Its folder changes with every installed client. A client older than this
-# mode exits 2, and is asked again only after such a change.
-DECLINED="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/digests}/plugin-prompt.declined"
-# Behind a proxy the script's own request is made: that one follows these.
+# mode exits 2, and is asked again only after such a change; without the
+# digests' folder, where that is remembered, no client is asked.
+DIGESTS="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/digests}"
+DECLINED="$DIGESTS/plugin-prompt.declined"
+# With a proxy variable the script's own request is made: that one follows it.
 if [ -z "${http_proxy:-}${HTTP_PROXY:-}${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] &&
-        [ -f "$CLIENT" ] && [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
+        [ -d "$DIGESTS" ] && [ -f "$CLIENT" ] && [ -x "$CLIENT" ] &&
+        [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
     # Its stderr stays: a refused login names its reason and the fix there.
     "$CLIENT" plugin-prompt note
     case $? in

@@ -55,6 +55,22 @@ fn only_the_hosts_own_session_id_counts() {
 }
 
 #[test]
+fn a_name_lookup_that_hangs_does_not_hold_the_prompt() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let started = std::time::Instant::now();
+    // What `lookup_host` does with the system's resolver.
+    let answer = finish(runtime, async {
+        let lookup = tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(10)));
+        tokio::time::timeout(Duration::from_millis(50), lookup).await
+    });
+    assert!(answer.is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
 fn an_address_ends_at_its_port() {
     for (given, used) in [
         ("http://127.0.0.1:8765", Some("http://127.0.0.1:8765")),

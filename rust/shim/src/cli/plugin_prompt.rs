@@ -56,7 +56,7 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     {
         match runtime {
             Some(runtime) => {
-                let _ = runtime.block_on(memory_note(&session, json));
+                let _ = finish(runtime, memory_note(&session, json));
             }
             None => {
                 let _ = board(&input, &session, json);
@@ -64,6 +64,14 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Runs `work` and leaves behind what it could not stop: a runtime that is
+/// dropped waits for the system's name lookup, which can take ten seconds.
+fn finish<T>(runtime: tokio::runtime::Runtime, work: impl Future<Output = T>) -> T {
+    let result = runtime.block_on(work);
+    runtime.shutdown_background();
+    result
 }
 
 /// The host's session id, when it is id-shaped. The prompt can quote
@@ -353,7 +361,8 @@ fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
     if plain(&digest)
         && let Ok(content) = fs::read(&digest)
     {
-        show(&content, &file("seen"), &file("reprint"), &key, now, json);
+        // Mail that could not be printed stays unseen, and the flag with it.
+        show(&content, &file("seen"), &file("reprint"), &key, now, json).ok()?;
     }
     // The flag asks for one prompt only, digest or not.
     let _ = fs::remove_file(file("reprint"));
@@ -363,7 +372,14 @@ fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
 /// Prints a digest that is newer than what this session saw, once, or again
 /// after a resume, compaction or `/clear` (the `.reprint` flag, unless
 /// something showed the digest since: the marker moved past its value).
-fn show(content: &[u8], seen: &Path, reprint: &Path, key: &str, now: u64, json: bool) {
+fn show(
+    content: &[u8],
+    seen: &Path,
+    reprint: &Path,
+    key: &str,
+    now: u64,
+    json: bool,
+) -> io::Result<()> {
     let content: Vec<u8> = content.iter().copied().filter(|b| *b != b'\r').collect();
     let (first, body) = match content.iter().position(|b| *b == b'\n') {
         Some(at) => (&content[..at], &content[at + 1..]),
@@ -382,10 +398,7 @@ fn show(content: &[u8], seen: &Path, reprint: &Path, key: &str, now: u64, json: 
         && (watermark > last || again)
     {
         if !body.is_empty() {
-            // Mail that could not be printed stays unseen.
-            if emit(body, json).is_err() {
-                return;
-            }
+            emit(body, json)?;
             printed = String::from_utf8_lossy(body).chars().count() + 1;
         }
         if watermark > last {
@@ -400,6 +413,7 @@ fn show(content: &[u8], seen: &Path, reprint: &Path, key: &str, now: u64, json: 
             watermark.unwrap_or(0)
         ),
     );
+    Ok(())
 }
 
 /// The measurement ledger: when, which session, which watermark, how much.

@@ -13,9 +13,11 @@ case "${OSTYPE:-}" in
     *) CLIENT=${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-${HOME:-${USERPROFILE:-~}}/.local/share}/pseudolife-mcp/bin/pseudolife-mcp} ;;
 esac
 # Its folder changes with every installed client. A client older than this
-# mode exits 2, and is asked again only after such a change.
+# mode exits 2, and is asked again only after such a change; without the
+# digests' folder, where that is remembered, no client is asked.
 DECLINED="$DIGEST_DIR/plugin-prompt.declined"
-if [ -f "$CLIENT" ] && [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
+if [ -d "$DIGEST_DIR" ] && [ -f "$CLIENT" ] && [ -x "$CLIENT" ] &&
+        [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
     "$CLIENT" plugin-prompt board 2>/dev/null
     case $? in
         0) exit 0 ;;

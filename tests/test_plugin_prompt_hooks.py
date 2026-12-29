@@ -195,6 +195,32 @@ def test_a_file_that_is_no_program_leaves_the_work_to_the_script(tmp_path, bank,
     assert _prompt(hook, _env(tmp_path, bank.url, client)) == _expected(hook)
 
 
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_without_the_digest_folder_no_client_is_asked(tmp_path, hook):
+    """An older client's refusal could not be remembered there, and two first
+    prompts of a new installation would race to create the folder."""
+    client = _client(tmp_path, hook, 2)
+    env = _env(tmp_path, "http://127.0.0.1:1", client)
+    (tmp_path / "digests" / f"{KEY}.txt").unlink()
+    (tmp_path / "digests").rmdir()
+    for _ in range(2):
+        assert _prompt(hook, env) == ""
+    assert _asked(tmp_path) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no execute permission")
+@pytest.mark.parametrize("hook", [hook for hook in HOOKS if hook[0] == "bash"], ids="-".join)
+def test_a_launcher_that_may_not_run_is_quiet(tmp_path, bank, hook):
+    client = _client(tmp_path, hook, 0, "from the client")
+    client.chmod(0o644)
+    script = {"note": "user-prompt-submit.sh", "board": "coordination-prompt.sh"}[hook[1]]
+    result = subprocess.run([bash_exe(), str(ROOT / "plugin/hooks" / script)],
+                            input=json.dumps({"session_id": SESSION}).encode(),
+                            env=_env(tmp_path, bank.url, client), capture_output=True,
+                            timeout=HOOK_PROCESS_TIMEOUT)
+    assert (result.returncode, result.stdout.decode(), result.stderr) == (0, _expected(hook), b"")
+
+
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("variable", ["HTTP_PROXY", "https_proxy", "ALL_PROXY"])
 def test_a_note_behind_a_proxy_is_the_scripts(tmp_path, bank, form, variable):
@@ -283,6 +309,33 @@ def test_client_and_script_leave_the_same_text_and_files(tmp_path, form):
 
     for name, files in _states(tmp_path).items():
         assert run(name, files, REAL) == run(name, files, None), name
+
+
+@needs_client
+@pytest.mark.parametrize("form", [[], ["--json"]], ids=["text", "json"])
+def test_mail_that_could_not_be_printed_is_shown_at_the_next_prompt(tmp_path, form):
+    """The host cancelled the prompt and closed the pipe, while the digest was
+    to be shown again after a resume."""
+    env = _env(tmp_path, "http://127.0.0.1:1")
+    digests = tmp_path / "digests"
+    for suffix in ("seen", "reprint"):
+        (digests / f"{KEY}.{suffix}").write_text("3\n")
+
+    def prompt(stdout):
+        return subprocess.run([str(REAL), "plugin-prompt", "board", *form], env=env, stdout=stdout,
+                              input=json.dumps({"session_id": SESSION}).encode(),
+                              stderr=subprocess.PIPE, timeout=HOOK_PROCESS_TIMEOUT)
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        cancelled = prompt(writer)
+    finally:
+        os.close(writer)
+    assert (cancelled.returncode, cancelled.stderr) == (0, b"")
+    assert (digests / f"{KEY}.reprint").exists()
+    assert b"1 addressed message" in prompt(subprocess.PIPE).stdout
+    assert not (digests / f"{KEY}.reprint").exists()
 
 
 @needs_client

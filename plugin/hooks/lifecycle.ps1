@@ -574,10 +574,12 @@ if ($Event -in 'UserPromptSubmit', 'CoordinationPrompt') {
     try {
         $client = if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { $env:PSEUDOLIFE_SHIM_LAUNCHER }
             elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe' }
-        $ask = $client -and [IO.File]::Exists($client)
         # Its folder changes with every installed client. A client older than
-        # this mode exits 2, and is asked again only after such a change.
-        $declined = Join-Path (Get-DigestDir) 'plugin-prompt.declined'
+        # this mode exits 2, and is asked again only after such a change; without
+        # the digests' folder, where that is remembered, no client is asked.
+        $digests = Get-DigestDir
+        $ask = $client -and [IO.File]::Exists($client) -and [IO.Directory]::Exists($digests)
+        $declined = Join-Path $digests 'plugin-prompt.declined'
         if ($ask -and [IO.File]::Exists($declined)) {
             $ask = [IO.File]::GetLastWriteTimeUtc($declined) -le
                 [IO.Directory]::GetLastWriteTimeUtc([IO.Path]::GetDirectoryName($client))

@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     future::Future,
     io,
+    net::SocketAddr,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -13,6 +14,7 @@ use std::{
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::TcpStream;
 use tokio::time::{Instant, Sleep};
 
 /// A reply from [`get`].
@@ -150,12 +152,14 @@ pub(super) async fn get_bounded_no_redirect(
     .await
 }
 
-/// How long a prompt waits for a connection: a loopback daemon accepts within
-/// milliseconds, whereas Windows reports a refusal there only after about two
-/// seconds of retries (issue #2330). Also why `localhost` still reaches a
-/// daemon that listens on 127.0.0.1 only.
+/// How long a prompt waits for a connection, name lookup and every address
+/// together, as the script's `curl --connect-timeout 1`. A loopback daemon
+/// accepts within milliseconds, whereas Windows reports a refusal there only
+/// after about two seconds of retries (issue #2330).
 const PROMPT_CONNECT: Duration = Duration::from_secs(1);
 const PROMPT_CONNECT_LOOPBACK: Duration = Duration::from_millis(250);
+/// An address that has not answered by then gets company from the next one.
+const PROMPT_NEXT_ADDRESS: Duration = Duration::from_millis(200);
 
 /// [`get`] without redirects for the plugin's prompt hook, with its own
 /// bounds on connecting.
@@ -170,13 +174,7 @@ pub(super) async fn get_at_a_prompt(
         authorization,
         None,
         timeout,
-        |address| {
-            if address.ip().to_canonical().is_loopback() {
-                PROMPT_CONNECT_LOOPBACK
-            } else {
-                PROMPT_CONNECT
-            }
-        },
+        true,
         (None, Some(0)),
         false,
         None,
@@ -386,7 +384,7 @@ async fn exchange(
         authorization,
         body,
         timeout,
-        |_| timeout,
+        false,
         limits,
         short_reads,
         tls,
@@ -395,13 +393,49 @@ async fn exchange(
     .await
 }
 
+async fn connect_in_turn(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, NoReply> {
+    let mut last = None;
+    for address in tokio::net::lookup_host((host, port)).await.map_err(other)? {
+        match tokio::time::timeout(timeout, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(error)) => last = Some(Some(error)),
+            Err(_) => last = Some(None),
+        }
+    }
+    // Without an address from getaddrinfo: Python's own OSError text.
+    Err(last.map_or(NoReply::Other, NoReply::Connect))
+}
+
+/// Tries the addresses in their order, the next one as soon as the one before
+/// fails or is slow, so a dead one does not use up the prompt's second.
+async fn first_to_accept(addresses: Vec<SocketAddr>) -> Option<TcpStream> {
+    let mut waiting = addresses.into_iter();
+    let mut attempts = tokio::task::JoinSet::new();
+    loop {
+        if let Some(address) = waiting.next() {
+            let limit = if address.ip().to_canonical().is_loopback() {
+                PROMPT_CONNECT_LOOPBACK
+            } else {
+                PROMPT_CONNECT
+            };
+            attempts.spawn(tokio::time::timeout(limit, TcpStream::connect(address)));
+        } else if attempts.is_empty() {
+            return None;
+        }
+        let first = tokio::time::timeout(PROMPT_NEXT_ADDRESS, attempts.join_next()).await;
+        if let Ok(Some(Ok(Ok(Ok(stream))))) = first {
+            return Some(stream);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn exchange_with(
     url: &str,
     authorization: Option<&[u8]>,
     body: Option<&[u8]>,
     timeout: Duration,
-    connect: impl Fn(&std::net::SocketAddr) -> Duration,
+    at_a_prompt: bool,
     limits: Limits,
     short_reads: bool,
     tls: Option<Arc<rustls::ClientConfig>>,
@@ -425,27 +459,17 @@ async fn exchange_with(
         .trim_matches(['[', ']'])
         .to_owned();
     let port = parsed.port_or_known_default().ok_or(NoReply::Other)?;
-    let mut connected = None;
-    let mut last = None;
-    for address in tokio::net::lookup_host((host.as_str(), port))
+    let socket = if at_a_prompt {
+        tokio::time::timeout(PROMPT_CONNECT, async {
+            let found = tokio::net::lookup_host((host.as_str(), port)).await.ok()?;
+            first_to_accept(found.collect()).await
+        })
         .await
-        .map_err(other)?
-    {
-        match tokio::time::timeout(connect(&address), tokio::net::TcpStream::connect(address)).await
-        {
-            Ok(Ok(stream)) => {
-                connected = Some(stream);
-                break;
-            }
-            Ok(Err(error)) => last = Some(Some(error)),
-            Err(_) => last = Some(None),
-        }
-    }
-    let socket = match (connected, last) {
-        (Some(socket), _) => socket,
-        // getaddrinfo answered no address: Python's own OSError text.
-        (None, None) => return Err(NoReply::Other),
-        (None, Some(error)) => return Err(NoReply::Connect(error)),
+        .ok()
+        .flatten()
+        .ok_or(NoReply::Connect(None))?
+    } else {
+        connect_in_turn(&host, port, timeout).await?
     };
     let stream: Box<dyn Stream> = if secure {
         let config = match tls {
@@ -1054,6 +1078,25 @@ mod tests {
         .unwrap();
         assert_eq!(reply.status, 200);
         task.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_dead_address_does_not_use_up_the_prompts_second() {
+        let open = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // Nothing answers in these documentation networks (RFC 5737).
+        let dead = |net| SocketAddr::from(([192, 0, net, 1], 9));
+        let started = std::time::Instant::now();
+        let found = first_to_accept(vec![dead(2), dead(2), open.local_addr().unwrap()]).await;
+        assert_eq!(
+            found.unwrap().peer_addr().unwrap(),
+            open.local_addr().unwrap()
+        );
+        assert!(
+            started.elapsed() < PROMPT_CONNECT,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(first_to_accept(Vec::new()).await.is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]
