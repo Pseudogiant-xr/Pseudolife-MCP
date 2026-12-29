@@ -1,0 +1,419 @@
+//! The plugin's two UserPromptSubmit hooks, each done whole by this program:
+//! `plugin-prompt note` (the memory-change note) and `plugin-prompt board`
+//! (the board digest). They print what `session-start.sh memory-changes` and
+//! `coordination-prompt.sh` print; with `--json` (Codex on Windows, whose
+//! hook is `lifecycle.ps1`) the same text goes into the hook JSON.
+//!
+//! A prompt waits for this, so every failure is silent and exits 0. An exit
+//! code other than 0 means that nothing was read from stdin, and the script
+//! that started this runs its own copy: a client older than this mode answers
+//! it with 2.
+use super::briefing_hook as hook;
+use super::doorbell_seen;
+use crate::board::identity::hex_hash;
+use crate::credentials::CredentialProvider;
+use std::{
+    ffi::{OsStr, OsString},
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
+    path::Path,
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub const MODE: &str = "plugin-prompt";
+/// The whole request, inside the hook's five-second budget.
+const REQUEST: Duration = Duration::from_secs(2);
+const LEDGER_LIMIT: u64 = 1_048_576;
+const LEDGER_LINES: usize = 2000;
+
+pub fn run(arguments: &[OsString]) -> ExitCode {
+    let words: Vec<_> = arguments.iter().filter_map(|a| a.to_str()).collect();
+    let (note, json) = match words[..] {
+        ["note"] => (true, false),
+        ["note", "--json"] => (true, true),
+        ["board"] => (false, false),
+        ["board", "--json"] => (false, true),
+        _ => {
+            crate::stderrln!("usage: pseudolife-mcp {MODE} note|board [--json]");
+            return ExitCode::from(2);
+        }
+    };
+    let runtime = if note {
+        match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => Some(runtime),
+            Err(_) => return ExitCode::FAILURE,
+        }
+    } else {
+        None
+    };
+    let mut input = Vec::new();
+    if io::stdin().lock().read_to_end(&mut input).is_ok()
+        && let Some(session) = session(&input)
+    {
+        match runtime {
+            Some(runtime) => {
+                let _ = runtime.block_on(memory_note(&session, json));
+            }
+            None => {
+                let _ = board(&input, &session, json);
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The host's session id, when it is id-shaped. The prompt can quote
+/// `"session_id"`, so only a key of the object counts. A prompt with half a
+/// surrogate pair is no valid JSON text here; the scripts' rule then finds
+/// the key: after `{` or `,`, which JSON escaping never leaves before a bare
+/// quote inside a string.
+fn session(input: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(input);
+    let found = match super::hook_json::input(&text) {
+        Ok(value) => value.get("session_id")?.as_str()?.to_owned(),
+        Err(()) => scan(&text)?.to_owned(),
+    };
+    (!found.is_empty()
+        && found.len() <= 128
+        && found
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+    .then_some(found)
+}
+
+fn scan(text: &str) -> Option<&str> {
+    const KEY: &str = "\"session_id\"";
+    let space = |c: char| c.is_ascii_whitespace();
+    text.match_indices(KEY).find_map(|(at, _)| {
+        text[..at]
+            .trim_end_matches(space)
+            .ends_with(['{', ','])
+            .then_some(())?;
+        let value = text[at + KEY.len()..].trim_start_matches(space);
+        let value = value.strip_prefix(':')?.trim_start_matches(space);
+        let value = value.strip_prefix('"')?;
+        let value = &value[..value.find(['"', '\\'])?];
+        text[value.as_ptr() as usize - text.as_ptr() as usize + value.len()..]
+            .starts_with('"')
+            .then_some(value)
+    })
+}
+
+/// Codex runs the hook: it reads the connection the installer saved for it.
+fn codex_context() -> bool {
+    let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    std::env::var_os("PSEUDOLIFE_CODEX_HOOK").as_deref() == Some(OsStr::new("1"))
+        || variable("PLUGIN_ROOT").is_some_and(|root| variable("CLAUDE_PLUGIN_ROOT") == Some(root))
+}
+
+/// The address and the token for it, by the rules of `session-start.sh`;
+/// `None` sends nothing.
+fn login(codex: bool) -> Option<(String, Option<String>)> {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    login_from(codex, set, || {
+        let home = crate::setup::codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref());
+        saved_connection(&crate::setup::codex::connection_path(&home.ok()?))
+    })
+}
+
+type Saved = Option<(String, String)>;
+
+fn login_from(
+    codex: bool,
+    set: impl Fn(&str) -> Option<OsString>,
+    saved: impl FnOnce() -> Option<Saved>,
+) -> Option<(String, Option<String>)> {
+    let explicit = match set("PSEUDOLIFE_MCP_DAEMON_URL") {
+        Some(url) => Some(url.into_string().ok()?),
+        None => None,
+    };
+    let file = set("PSEUDOLIFE_MCP_TOKEN_FILE");
+    let saved = if codex { saved()? } else { None };
+    let Some((url, saved_file)) = saved else {
+        let url = address(
+            explicit
+                .as_deref()
+                .unwrap_or(crate::daemon_url::DEFAULT_URL),
+        )?;
+        let token = match file {
+            Some(file) => Some(token(&url, &file)?),
+            None => match set("PSEUDOLIFE_MCP_TOKEN") {
+                Some(token) => Some(token.into_string().ok()?),
+                None => None,
+            },
+        };
+        return Some((url, token));
+    };
+    let url = address(&url)?;
+    if saved_file.is_empty() {
+        return Some((url, None));
+    }
+    // A saved address and login that can both be read count before what Codex
+    // inherited. Otherwise the variables may only repeat the saved address.
+    if (explicit.is_some() || file.is_some())
+        && let Some(token) = token(&url, OsStr::new(&saved_file))
+    {
+        return Some((url, Some(token)));
+    }
+    let repeated = explicit
+        .as_deref()
+        .map(|given| address(given).as_ref() == Some(&url));
+    if repeated == Some(false) || (file.is_some() && repeated.is_none()) {
+        return None;
+    }
+    let token = token(&url, file.as_deref().unwrap_or(OsStr::new(&saved_file)))?;
+    Some((url, Some(token)))
+}
+
+/// An http(s) address without anything after its port, one `/` aside.
+fn address(url: &str) -> Option<String> {
+    let url = url.strip_suffix('/').unwrap_or(url);
+    let authority = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))?;
+    if authority.contains(['/', '?', '#', '@']) {
+        return None;
+    }
+    crate::daemon_url::validate(url).ok()
+}
+
+/// The token in `file` when it may go to `url`: the client's own rules for
+/// the file and for the address stored beside it. The scripts take `~` as a
+/// folder's name, so no login starts there.
+fn token(url: &str, file: &OsStr) -> Option<String> {
+    if file.as_encoded_bytes().first() == Some(&b'~') {
+        return None;
+    }
+    let login = CredentialProvider::for_address(url, None, Some(file.into())).ok()?;
+    login.snapshot().ok()?.token().map(str::to_owned)
+}
+
+/// `Some(None)` without a saved connection; `None` for a file that is not
+/// private or not as `connect`, `update` and the installers write it.
+fn saved_connection(path: &Path) -> Option<Saved> {
+    if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return Some(None);
+    }
+    let bytes = crate::board::state::read(path, 16384).ok()?;
+    let (url, file) = crate::setup::codex::parse_connection(&bytes)?;
+    let text = std::str::from_utf8(&bytes).ok()?.replace("\r\n", "\n");
+    let written = crate::setup::codex::connection_bytes(&url, &file);
+    let same = text.trim_end_matches('\n').as_bytes() == written.trim_ascii_end();
+    (same && !url.is_empty()).then_some(Some((url, file)))
+}
+
+fn plain(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// The first line of a small state file, without its line end.
+fn line(path: &Path) -> Option<String> {
+    if !plain(path) {
+        return None;
+    }
+    let text = String::from_utf8(fs::read(path).ok()?).ok()?;
+    let first = text.split('\n').next().unwrap_or_default();
+    Some(first.strip_suffix('\r').unwrap_or(first).to_owned())
+}
+
+/// The key of the files the shim writes for this session: Claude Code's shim
+/// keeps its launch key across `/clear`, and names it in the process record.
+fn shim_key(directory: &Path, own: &str, session: &str) -> String {
+    super::wait_mail::recorded_key(directory, own, OsStr::new(session))
+        .unwrap_or_else(|| own.to_owned())
+}
+
+async fn memory_note(session: &str, json: bool) -> Option<()> {
+    let codex = json || codex_context();
+    let (url, token) = login(codex)?;
+    let directory = hook::mark_directory()?;
+    let key = hex_hash(session.as_bytes());
+    let mark = directory.join(format!("{key}.mark"));
+    let mut target = format!("/api/hook/memory-changes?session_id={session}");
+    let since = hook::first_line(&mark);
+    if !since.is_empty() {
+        target.push_str(&format!("&since={since}"));
+    }
+    let shim = if codex {
+        key
+    } else {
+        shim_key(&directory, &key, session)
+    };
+    let agent = line(&directory.join(format!("{shim}.agent"))).filter(|agent| {
+        agent.len() == 32
+            && agent
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    });
+    if let Some(agent) = agent {
+        target.push_str(&format!("&agent={agent}"));
+    }
+    let bearer = hook::bearer(token.as_deref())?;
+    let reply = tokio::time::timeout(
+        REQUEST,
+        super::hook_http::get_at_a_prompt(&url, &target, bearer.as_deref(), REQUEST),
+    )
+    .await
+    .ok()??;
+    if !(200..300).contains(&reply.status) {
+        return None;
+    }
+    hook::deliver(&directory, &mark, &reply.body, |note| emit(note, json))
+}
+
+fn emit(text: &[u8], json: bool) -> io::Result<()> {
+    if json {
+        return hook::prompt_payload(&String::from_utf8_lossy(text));
+    }
+    // The bytes as they came, on Windows too: no CRLF.
+    let mut out = io::stdout().lock();
+    out.write_all(text)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+fn write(path: &Path, text: &str, append: bool) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(append);
+    if !append {
+        options.write(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
+}
+
+/// Replaces a state file in one step, for a reader that may be looking.
+fn replace(path: &Path, text: &str) {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}", std::process::id()));
+    let temporary = Path::new(&name);
+    if write(temporary, text, false)
+        .and_then(|()| fs::rename(temporary, path))
+        .is_err()
+    {
+        let _ = fs::remove_file(temporary);
+    }
+}
+
+fn number(text: &str) -> Option<i64> {
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn marker(path: &Path) -> Option<i64> {
+    let text = String::from_utf8(fs::read(path).ok()?).ok()?;
+    number(&text.replace(['\r', '\n', ' '], ""))
+}
+
+/// The turn's place in order (board wake across hosts, section 4.5): a
+/// counter that this hook alone raises. Missing or malformed starts at 1.
+fn next_turn(path: &Path) -> i64 {
+    let last = line(path)
+        .filter(|text| text.len() <= 12)
+        .and_then(|text| number(&text))
+        .unwrap_or(0);
+    if last >= 999_999_999_999 { 1 } else { last + 1 }
+}
+
+fn board(input: &[u8], session: &str, json: bool) -> Option<()> {
+    let directory = hook::mark_directory()?;
+    if !directory.is_dir() {
+        return None;
+    }
+    let own = hex_hash(session.as_bytes());
+    // A generic turn stamp is not queue consumption: the whole prompt is
+    // compared with this thread's notice.
+    if plain(&directory.join(format!("{own}.bell-pending"))) {
+        doorbell_seen::note(input);
+    }
+    let key = if json {
+        own
+    } else {
+        shim_key(&directory, &own, session)
+    };
+    let file = |suffix: &str| directory.join(format!("{key}.{suffix}"));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    // When this turn began, for the Stop hook's park gate.
+    replace(&file("turn"), &format!("{now}\n"));
+    // Codex on Windows has no reader for the counter.
+    let counter = file("turn-seq");
+    if !json && !counter.is_symlink() {
+        replace(&counter, &format!("{}\n", next_turn(&counter)));
+    }
+    let digest = file("txt");
+    if plain(&digest)
+        && let Ok(content) = fs::read(&digest)
+    {
+        show(&content, &file("seen"), &file("reprint"), &key, now, json);
+    }
+    // The flag asks for one prompt only, digest or not.
+    let _ = fs::remove_file(file("reprint"));
+    Some(())
+}
+
+/// Prints a digest that is newer than what this session saw, once, or again
+/// after a resume, compaction or `/clear` (the `.reprint` flag, unless
+/// something showed the digest since: the marker moved past its value).
+fn show(content: &[u8], seen: &Path, reprint: &Path, key: &str, now: u64, json: bool) {
+    let content: Vec<u8> = content.iter().copied().filter(|b| *b != b'\r').collect();
+    let (first, body) = match content.iter().position(|b| *b == b'\n') {
+        Some(at) => (&content[..at], &content[at + 1..]),
+        None => (&content[..], &[][..]),
+    };
+    let end = body
+        .iter()
+        .rposition(|b| *b != b'\n')
+        .map_or(0, |at| at + 1);
+    let body = &body[..end];
+    let watermark = std::str::from_utf8(first).ok().and_then(number);
+    let last = marker(seen).unwrap_or(0);
+    let again = plain(reprint) && last <= marker(reprint).unwrap_or(last);
+    let mut printed = 0;
+    if let Some(watermark) = watermark
+        && (watermark > last || again)
+    {
+        if !body.is_empty() {
+            // Mail that could not be printed stays unseen.
+            if emit(body, json).is_err() {
+                return;
+            }
+            printed = String::from_utf8_lossy(body).chars().count() + 1;
+        }
+        if watermark > last {
+            let _ = write(seen, &format!("{watermark}\n"), false);
+        }
+    }
+    ledger(
+        &seen.with_file_name("ledger.log"),
+        &format!(
+            "{now}\thook\t{}\t{}\t{printed}\n",
+            &key[..8],
+            watermark.unwrap_or(0)
+        ),
+    );
+}
+
+/// The measurement ledger: when, which session, which watermark, how much.
+fn ledger(path: &Path, entry: &str) {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > LEDGER_LIMIT)
+        && let Ok(old) = fs::read(path)
+    {
+        let lines: Vec<_> = old.split_inclusive(|b| *b == b'\n').collect();
+        let kept = lines[lines.len().saturating_sub(LEDGER_LINES)..].concat();
+        replace(path, &String::from_utf8_lossy(&kept));
+    }
+    let _ = write(path, entry, true);
+}
+
+#[cfg(test)]
+#[path = "plugin_prompt_tests.rs"]
+mod tests;

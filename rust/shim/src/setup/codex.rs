@@ -1186,6 +1186,11 @@ pub fn read_connection(path: &Path) -> Result<Option<(String, String)>, SetupErr
         Ok(_) => (),
     }
     let bytes = crate::board::state::read(path, 16384).map_err(|_| invalid.clone())?;
+    parse_connection(&bytes).map(Some).ok_or(invalid)
+}
+
+/// The address and the token file in a connection file's bytes.
+pub(crate) fn parse_connection(bytes: &[u8]) -> Option<(String, String)> {
     // A typed record rejects duplicate authorities instead of silently
     // choosing the last one. Only the format written by setup is understood.
     #[derive(serde::Deserialize)]
@@ -1194,13 +1199,11 @@ pub fn read_connection(path: &Path) -> Result<Option<(String, String)>, SetupErr
         daemon_url: String,
         token_file: String,
     }
-    let value: Connection = serde_json::from_slice(&bytes).map_err(|_| invalid.clone())?;
+    let value: Connection = serde_json::from_slice(bytes).ok()?;
     if value.version != 1 {
-        return Err(invalid);
+        return None;
     }
-    let url = decode64(&value.daemon_url).ok_or_else(|| invalid.clone())?;
-    let token = decode64(&value.token_file).ok_or(invalid)?;
-    Ok(Some((url, token)))
+    Some((decode64(&value.daemon_url)?, decode64(&value.token_file)?))
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

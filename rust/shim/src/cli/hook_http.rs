@@ -150,6 +150,43 @@ pub(super) async fn get_bounded_no_redirect(
     .await
 }
 
+/// How long a prompt waits for a connection: a loopback daemon accepts within
+/// milliseconds, whereas Windows reports a refusal there only after about two
+/// seconds of retries (issue #2330). Also why `localhost` still reaches a
+/// daemon that listens on 127.0.0.1 only.
+const PROMPT_CONNECT: Duration = Duration::from_secs(1);
+const PROMPT_CONNECT_LOOPBACK: Duration = Duration::from_millis(250);
+
+/// [`get`] without redirects for the plugin's prompt hook, with its own
+/// bounds on connecting.
+pub(super) async fn get_at_a_prompt(
+    origin: &str,
+    target: &str,
+    authorization: Option<&[u8]>,
+    timeout: Duration,
+) -> Option<Reply> {
+    exchange_with(
+        &format!("{origin}{target}"),
+        authorization,
+        None,
+        timeout,
+        |address| {
+            if address.ip().to_canonical().is_loopback() {
+                PROMPT_CONNECT_LOOPBACK
+            } else {
+                PROMPT_CONNECT
+            }
+        },
+        (None, Some(0)),
+        false,
+        None,
+        false,
+    )
+    .await
+    .ok()
+    .filter(|reply| !reply.body_failed)
+}
+
 async fn get_with(
     origin: &str,
     target: &str,
@@ -344,6 +381,32 @@ async fn exchange(
     tls: Option<Arc<rustls::ClientConfig>>,
     content_type: bool,
 ) -> Result<Reply, NoReply> {
+    exchange_with(
+        url,
+        authorization,
+        body,
+        timeout,
+        |_| timeout,
+        limits,
+        short_reads,
+        tls,
+        content_type,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn exchange_with(
+    url: &str,
+    authorization: Option<&[u8]>,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    connect: impl Fn(&std::net::SocketAddr) -> Duration,
+    limits: Limits,
+    short_reads: bool,
+    tls: Option<Arc<rustls::ClientConfig>>,
+    content_type: bool,
+) -> Result<Reply, NoReply> {
     let (secure, rest) = if let Some(rest) = url.strip_prefix("https://") {
         (true, rest)
     } else {
@@ -368,7 +431,8 @@ async fn exchange(
         .await
         .map_err(other)?
     {
-        match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(address)).await {
+        match tokio::time::timeout(connect(&address), tokio::net::TcpStream::connect(address)).await
+        {
             Ok(Ok(stream)) => {
                 connected = Some(stream);
                 break;

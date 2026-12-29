@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "0d827c8915938597",
+  "fingerprint": "b21237aa80aad1e7",
+  "reason": "The definition of this job follows the digest of parity_scope.py, where two new files of the client, plugin_prompt.rs and its tests, now select the hook rows as briefing_hook.rs does. No suite, shard or step changed, so a full run costs the same."
+}

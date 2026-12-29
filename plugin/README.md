@@ -267,6 +267,11 @@ By hand:
   (`PSEUDOLIFE_DIGEST_DIR` moves it) and saves it only after printing.
 - **Coordination UserPromptSubmit hook** — reads changed local mailbox previews
   independently of the memory reminder, without a daemon call.
+
+  You wait for these two at every prompt, so the installed `pseudolife-mcp`
+  client does their work. The scripts do it themselves when there is no such
+  client or it is older than this, and for the memory note also when a proxy is
+  configured.
 - **SessionEnd hook** — closes the session's episode and clears the
   active-session pointer when the session ends.
 - **Stop hook** (on by default since 2026-09-28; `PSEUDOLIFE_AGENT_WAKE_HOOK=0`

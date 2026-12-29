@@ -258,10 +258,19 @@ fn handle() -> Result<(), Failure> {
         .take(65537)
         .read_to_end(&mut raw)
         .map_err(|_| ())?;
+    seen(&raw)
+}
+
+/// The same for the plugin's prompt hook, which holds the input already.
+pub(super) fn note(raw: &[u8]) {
+    let _ = seen(raw);
+}
+
+fn seen(raw: &[u8]) -> Result<(), Failure> {
     if raw.len() > 65536 {
         return Ok(());
     }
-    let payload = json::from_str(std::str::from_utf8(&raw).map_err(|_| ())?)?;
+    let payload = json::from_str(std::str::from_utf8(raw).map_err(|_| ())?)?;
     let thread = payload["session_id"]
         .as_str()
         .and_then(crate::board::policy::canonical_uuid)

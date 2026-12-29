@@ -140,6 +140,7 @@ live test_pg_conn_reset_files.py
 live test_pg_defaults.py
 live test_pg_run_isolation.py
 live test_plugin_packaging.py
+live test_plugin_prompt_hooks.py
 live test_postgres_container_nonroot.py
 live test_private_path_hooks.py
 live test_program_addresses.py

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from threading import Thread
 
 import pytest
@@ -27,6 +28,23 @@ ROOT = Path(__file__).resolve().parents[1]
 # wall-clock for session-end.sh, which spawns about seven processes around a
 # two-second curl), and the previous 30 s guard was hit.
 HOOK_PROCESS_TIMEOUT = 180
+
+# The client that the prompt hooks find in ``isolated_env``; None installs none,
+# so that the scripts do the work and no client of this machine is started.
+PROMPT_CLIENT = None
+
+
+@pytest.fixture(params=["script", "client"])
+def prompt_program(request, monkeypatch):
+    """Each test runs twice: the prompt hook's work done by the script's own
+    copy, and by the built client that the script starts."""
+    if request.param == "client":
+        from tests.native_client_stub import real_binary
+        binary = real_binary()
+        if binary is None:
+            pytest.skip("set PSEUDOLIFE_NATIVE_TEST_BINARY to a built native client")
+        monkeypatch.setattr(sys.modules[__name__], "PROMPT_CLIENT", binary)
+    return request.param
 
 
 def connection_payload(url, token_file):
@@ -52,6 +70,7 @@ def isolated_env(codex_home):
                            "PSEUDOLIFE_MCP_DAEMON_URL", "PSEUDOLIFE_CODEX_HOOK",
                            "PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "CODEX_HOME")}
     env["CODEX_HOME"] = Path(codex_home).as_posix()
+    env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(PROMPT_CLIENT or Path(codex_home) / "no-client")
     return env
 
 

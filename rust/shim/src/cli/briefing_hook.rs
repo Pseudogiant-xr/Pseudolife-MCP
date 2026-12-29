@@ -604,6 +604,24 @@ fn same_path(left: &Path, right: &Path) -> bool {
     form(left) == form(right)
 }
 
+/// The Authorization value for `token`: none for no token, `None` for one that
+/// no header can hold.
+pub(super) fn bearer(token: Option<&str>) -> Option<Option<Vec<u8>>> {
+    let Some(token) = token.filter(|s| !s.is_empty()) else {
+        return Some(None);
+    };
+    // Python's http.client encodes header values as Latin-1.
+    // http-forbidden-input-refused rejects C0/DEL and folded bearer values.
+    let bytes: Vec<u8> = format!("Bearer {token}")
+        .chars()
+        .map(|c| u8::try_from(c as u32).ok())
+        .collect::<Option<_>>()?;
+    if bytes.iter().any(|byte| *byte < 0x20 || *byte == 0x7f) {
+        return None;
+    }
+    Some(Some(bytes))
+}
+
 async fn get(
     origin: &str,
     target: &str,
@@ -611,21 +629,7 @@ async fn get(
     timeout: Duration,
     health: bool,
 ) -> Option<String> {
-    let authorization = match token.filter(|s| !s.is_empty()) {
-        None => None,
-        Some(token) => {
-            // Python's http.client encodes header values as Latin-1.
-            // http-forbidden-input-refused rejects C0/DEL and folded bearer values.
-            let bytes: Vec<u8> = format!("Bearer {token}")
-                .chars()
-                .map(|c| u8::try_from(c as u32).ok())
-                .collect::<Option<_>>()?;
-            if bytes.iter().any(|byte| *byte < 0x20 || *byte == 0x7f) {
-                return None;
-            }
-            Some(bytes)
-        }
-    };
+    let authorization = bearer(token)?;
     // urllib's connection order, per-receive timeouts and redirect limits.
     let reply =
         super::hook_http::get(origin, target, authorization.as_deref(), timeout, health).await?;
@@ -772,7 +776,7 @@ fn cursor(text: &str) -> bool {
     !text.is_empty() && text.len() <= 22 && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }
 
-fn mark_directory() -> Option<PathBuf> {
+pub(super) fn mark_directory() -> Option<PathBuf> {
     env_path("PSEUDOLIFE_DIGEST_DIR").or_else(|| {
         crate::credentials::expand_user(Path::new("~"))
             .ok()
@@ -780,7 +784,7 @@ fn mark_directory() -> Option<PathBuf> {
     })
 }
 
-fn first_line(path: &Path) -> String {
+pub(super) fn first_line(path: &Path) -> String {
     if !path.is_file() || path.is_symlink() {
         return String::new();
     }
@@ -876,18 +880,45 @@ async fn prompt_hook() -> Option<()> {
         false,
     )
     .await?;
-    let (next, note) = body.split_once('\n').unwrap_or((&body, ""));
-    let next = next.trim_end_matches('\r');
+    deliver(&directory_path, &mark, body.as_bytes(), |note| {
+        prompt_payload(&String::from_utf8_lossy(note))
+    })
+}
+
+pub(super) fn prompt_payload(note: &str) -> io::Result<()> {
+    stdout(&payload("UserPromptSubmit", note))
+}
+
+/// Prints the note in a memory-changes answer (its cursor in the first line)
+/// and then saves the cursor, so a note that was not printed is asked for
+/// again. A cursor that cannot be saved would repeat the note at every
+/// prompt: then nothing is printed.
+pub(super) fn deliver(
+    directory_path: &Path,
+    mark: &Path,
+    body: &[u8],
+    emit: impl FnOnce(&[u8]) -> io::Result<()>,
+) -> Option<()> {
+    let split = body.iter().position(|b| *b == b'\n');
+    let (next, note) = match split {
+        Some(at) => (&body[..at], &body[at + 1..]),
+        None => (body, &[][..]),
+    };
+    let next = std::str::from_utf8(next).ok()?.trim_end_matches('\r');
     if !cursor(next) {
         return None;
     }
-    let note = note.trim_end_matches(['\r', '\n']);
-    directory(&directory_path).ok()?;
+    let end = note
+        .iter()
+        .rposition(|b| !matches!(b, b'\r' | b'\n'))
+        .map_or(0, |at| at + 1);
+    let note = &note[..end];
+    directory(directory_path).ok()?;
     if mark.is_symlink() {
         return None;
     }
     if !mark.exists() {
-        clean_old(&directory_path).ok()?;
+        clean_old(directory_path).ok()?;
     }
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
@@ -896,9 +927,9 @@ async fn prompt_hook() -> Option<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = options.open(&mark).ok()?;
+    let mut file = options.open(mark).ok()?;
     if !note.is_empty() {
-        stdout(&payload("UserPromptSubmit", note)).ok()?;
+        emit(note).ok()?;
     }
     file.set_len(0).ok()?;
     file.write_all(format!("{next}\n").as_bytes()).ok()?;

@@ -905,7 +905,8 @@ def test_hook_installers_fresh_install_gets_one_briefing_and_one_checkin(tmp_pat
 
 @pytest.mark.parametrize("platform_hook", ["windows", "posix"])
 @pytest.mark.parametrize("notice_kind", ["legacy", "unknown"])
-def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platform_hook, notice_kind):
+@pytest.mark.parametrize("client", ["older", "current"])
+def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platform_hook, notice_kind, client):
     import hashlib
     import sys
 
@@ -938,7 +939,10 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
     write_owner_only(digest / f"{key}.bell-pending", json.dumps(record).encode("utf-8"))
     runner = tmp_path / "consume.py"
     launched = tmp_path / "helper-launched"
-    runner.write_text(f"from pathlib import Path\nimport subprocess, sys\nPath({str(launched)!r}).write_text('yes')\n"
+    # An older client does not know the hook's whole work, and the script hands
+    # it this part.
+    decline = "if sys.argv[1] == 'plugin-prompt': raise SystemExit(2)\n" if client == "older" else ""
+    runner.write_text(f"from pathlib import Path\nimport subprocess, sys\n{decline}Path({str(launched)!r}).write_text('yes')\n"
                       f"raise SystemExit(subprocess.run([{str(binary)!r}, *sys.argv[1:]]).returncode)\n",
                       encoding="utf-8")
     if platform_hook == "windows" and os.name == "nt":
@@ -963,7 +967,8 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
     saved_path = digest / "saved-pending"
     pending_path.rename(saved_path)
     invoke("ordinary turn without a pending queue")
-    assert not launched.exists()  # No helper process for an ordinary hook.
+    if client == "older":
+        assert not launched.exists()  # No helper process for an ordinary hook.
     saved_path.rename(pending_path)
     invoke("ordinary turn with café")
     assert not (digest / f"{key}.bell-prompt-seen").exists()

@@ -118,9 +118,13 @@ BASH = {
 NATIVE = ["SessionStart", "MemoryPolicy", "UserPromptSubmit", "CoordinationStart", "SessionEnd",
           "Stop", "SubagentStop"]
 HOOK_SENDERS = [*BASH, *(f"lifecycle.ps1 {event}" for event in NATIVE)]
-SENDERS = ["client", *HOOK_SENDERS]
+# The prompt hook where the installed client does its work. In the rows above
+# its script does, as with a client older than that.
+BY_CLIENT = ["user-prompt-submit.sh by client", "lifecycle.ps1 UserPromptSubmit by client"]
+SENDERS = ["client", *HOOK_SENDERS, *BY_CLIENT]
+WITHOUT_ASKING = [*HOOK_SENDERS, *(pytest.param(name, marks=needs_client) for name in BY_CLIENT)]
 # These hooks say nothing on stderr, whatever happens.
-QUIET = {"stop-wake.sh", "subagent-board.sh", *HOOK_SENDERS[len(BASH):]}
+QUIET = {"stop-wake.sh", "subagent-board.sh", *HOOK_SENDERS[len(BASH):], BY_CLIENT[1]}
 
 
 def _folder(path: Path) -> Path:
@@ -132,13 +136,17 @@ def _folder(path: Path) -> Path:
 
 def _stand_in(folder: Path, sender: str) -> Path:
     """The installed client's place: a script that runs the built one.
-    (Naming the build itself would make it a launcher without runtimes.)"""
+    (Naming the build itself would make it a launcher without runtimes.)
+    Where the script does the prompt hook's work, it declines that."""
+    older = sender not in BY_CLIENT
     if WINDOWS and sender.startswith("lifecycle.ps1"):
         script = folder / "client.cmd"
-        script.write_text(f'@"{REAL}" %*\n')
+        script.write_text(('@if "%1"=="plugin-prompt" exit /b 2\n' if older else "")
+                          + f'@"{REAL}" %*\n')
     else:
         script = folder / "client"
-        script.write_bytes(f'#!/bin/sh\nexec "{REAL.as_posix()}" "$@"\n'.encode())
+        script.write_bytes(("#!/bin/sh\n" + ('[ "$1" != plugin-prompt ] || exit 2\n' if older else "")
+                            + f'exec "{REAL.as_posix()}" "$@"\n').encode())
         script.chmod(0o700)
     return script
 
@@ -147,6 +155,8 @@ def _send(sender: str, tmp_path: Path, url: str, token_file: Path | None,
           launcher: Path | None = None, cwd: Path | None = None,
           **extra) -> subprocess.CompletedProcess:
     """Run one sender once, as its host runs it."""
+    if sender in BY_CLIENT:
+        launcher, sender = launcher or _stand_in(tmp_path, sender), sender.removesuffix(" by client")
     digests = tmp_path / "digests"
     if not digests.exists():
         _folder(digests)
@@ -248,9 +258,9 @@ def test_a_token_goes_only_to_the_address_beside_it(tmp_path, bank, sender, reac
         assert f"pseudolife-mcp connect {canonical} " in result.stderr, result.stderr
 
 
-@pytest.mark.parametrize("sender", HOOK_SENDERS)
+@pytest.mark.parametrize("sender", WITHOUT_ASKING)
 def test_the_plain_case_never_asks_the_client(tmp_path, bank, sender):
-    """No client is installed here. With nothing beside the token file, or
+    """No client is installed for the scripts here. With nothing beside the token file, or
     with the address in use letter for letter, the hook decides alone."""
     url = f"http://127.0.0.1:{bank.port}"
     token_file = _stored(tmp_path, None)
@@ -262,7 +272,7 @@ def test_the_plain_case_never_asks_the_client(tmp_path, bank, sender):
     assert set(bank.bearers) == {f"Bearer {TOKEN}"}
 
 
-@pytest.mark.parametrize("sender", HOOK_SENDERS)
+@pytest.mark.parametrize("sender", WITHOUT_ASKING)
 def test_a_hook_that_may_not_send_ends_as_with_an_unusable_token_file(tmp_path, bank, sender):
     url = f"http://127.0.0.1:{bank.port}"
     today = _send(sender, tmp_path, url, tmp_path / "no-such-token")
@@ -352,7 +362,7 @@ def test_a_file_of_the_users_own_beside_the_token_is_never_looked_at(tmp_path, b
     assert set(bank.bearers) == {f"Bearer {TOKEN}"}, result.stderr
 
 
-@pytest.mark.parametrize("sender", [pytest.param("client", marks=needs_client), *HOOK_SENDERS])
+@pytest.mark.parametrize("sender", [pytest.param("client", marks=needs_client), *WITHOUT_ASKING])
 def test_a_token_in_a_banks_folder_goes_nowhere_without_its_address(tmp_path, bank, sender):
     """`banks/<20 hexadecimal digits>` always held the address before the
     token, so one that is gone was lost. No other folder needs it."""

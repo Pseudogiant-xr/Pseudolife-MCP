@@ -208,8 +208,8 @@
         "minutes": 0.1
       },
       "test-lite-macos": {
-        "minutes": 22.1,
-        "estimate": "14 December 2026. Retain 21.3 minutes for existing steps and add 0.8 minute for the updater terminal and publication tests. On the Linux dev box at 300d53c4a the test build with cached dependencies took 34.43 seconds and the four tests took 0.03 seconds. Allow 40% more for runner variation and remeasure on hosted macOS."
+        "minutes": 22.9,
+        "estimate": "29 December 2026. Retain 22.1 minutes for the existing steps and add 0.8 minute for tests/test_plugin_prompt_hooks.py (36 tests, 28 seconds on a Linux dev box; allow 70% more for runner variation). Remeasure on hosted macOS."
       },
       "frontend": {
         "minutes": 0.7

@@ -20,10 +20,11 @@ import pytest
 
 from tests.hook_helpers import (ROOT, bash_run, connection_payload, isolated_env, pwsh_run,
                                 write_connection, write_token_file)
+from tests.native_client_stub import real_binary
 from tests.test_stop_wake_hook import SESSION, _agent, _digest
 
 HOOKS = ["session-start.sh", "coordination-start.sh", "session-end.sh", "stop-wake.sh",
-         "lifecycle.ps1"]
+         "lifecycle.ps1", "user-prompt-submit.sh by client", "lifecycle.ps1 by client"]
 URL, FILE, TOKEN = ("PSEUDOLIFE_MCP_DAEMON_URL", "PSEUDOLIFE_MCP_TOKEN_FILE",
                     "PSEUDOLIFE_MCP_TOKEN")
 # What Codex inherits: the address of the saved bank or of the other one, a
@@ -99,8 +100,15 @@ def token_file(home, saved, urls):
 def run(hook, env, tmp_path):
     payload = json.dumps({"session_id": SESSION, "source": "startup",
                           "hook_event_name": "Stop", "stop_hook_active": False})
+    event = "SessionStart"
+    if hook.endswith(" by client"):   # the client does the prompt hook's work
+        client = real_binary()
+        if client is None:
+            pytest.skip("set PSEUDOLIFE_NATIVE_TEST_BINARY to a built native client")
+        env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(client)
+        hook, event = hook.removesuffix(" by client"), "UserPromptSubmit"
     if hook == "lifecycle.ps1":
-        command = f"& '{(ROOT / 'plugin/hooks' / hook).as_posix()}' -Event SessionStart"
+        command = f"& '{(ROOT / 'plugin/hooks' / hook).as_posix()}' -Event {event}"
         return pwsh_run("-Command", command, input=payload, env=env)
     if hook == "stop-wake.sh":
         _digest(tmp_path, 3, "", ring=False)
@@ -111,7 +119,7 @@ def run(hook, env, tmp_path):
 @pytest.mark.parametrize("saved", [*READABLE, *UNREADABLE, "no login"])
 @pytest.mark.parametrize("hook", HOOKS)
 def test_the_saved_connection_counts_while_it_can_be_read(tmp_path, banks, hook, saved):
-    if os.name == "nt" and hook.endswith(".sh"):
+    if os.name == "nt" and ".sh" in hook:
         pytest.skip("Codex runs lifecycle.ps1 on Windows, and Git Bash refuses these files")
     urls, seen = banks
     home = tmp_path / "home"

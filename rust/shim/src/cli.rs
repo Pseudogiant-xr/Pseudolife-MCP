@@ -28,6 +28,7 @@ mod migrate_flat;
 mod move_cli;
 mod ownership;
 mod pairing;
+pub mod plugin_prompt;
 pub(crate) mod program_lookup;
 mod project_name;
 mod pyjson;

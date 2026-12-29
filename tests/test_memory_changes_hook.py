@@ -23,8 +23,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.hook_helpers import HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env, pwsh_run
+from tests.hook_helpers import (HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env,
+                                prompt_program, pwsh_run)  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("prompt_program")
 
 # ── the hook scripts ───────────────────────────────────────────────────────
 

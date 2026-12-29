@@ -5,7 +5,7 @@ mod args;
 pub(crate) use args::pathlib;
 use std::{
     cmp::Ordering,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{File, Metadata, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -166,13 +166,20 @@ pub(crate) fn digest_path(session: &OsString) -> Option<PathBuf> {
     let root = args::pathlib(&root);
     let root = crate::credentials::expand_user(&root).ok()?;
     let key = crate::board::identity::hex_hash(session.to_str()?.as_bytes());
-    let direct = root.join(format!("{key}.txt"));
+    let key = recorded_key(&root, &key, session).unwrap_or(key);
+    Some(root.join(format!("{key}.txt")))
+}
+
+/// The key of the shim that Claude Code's process record names, while its
+/// second line confirms it for `session`, whose own key is `key`. The
+/// variable equals the session only in a process Claude Code started for it.
+pub(super) fn recorded_key(root: &Path, key: &str, session: &OsStr) -> Option<String> {
     let pid = std::env::var("CLAUDE_PID").unwrap_or_default();
     if pid.is_empty()
         || !pid.bytes().all(|b| b.is_ascii_digit())
-        || std::env::var_os("CLAUDE_CODE_SESSION_ID").as_ref() != Some(session)
+        || std::env::var_os("CLAUDE_CODE_SESSION_ID").as_deref() != Some(session)
     {
-        return Some(direct);
+        return None;
     }
     let record = root.join(format!("claude-{pid}.host"));
     let mut options = OpenOptions::new();
@@ -182,26 +189,18 @@ pub(crate) fn digest_path(session: &OsString) -> Option<PathBuf> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let Ok(file) = options.open(&record) else {
-        return Some(direct);
-    };
+    let file = options.open(&record).ok()?;
     if fs::symlink_metadata(&record).is_ok_and(|m| m.file_type().is_symlink())
         || !file.metadata().is_ok_and(|m| m.is_file())
     {
-        return Some(direct);
+        return None;
     }
     let mut raw = Vec::new();
-    if file.take(256).read_to_end(&mut raw).is_err() {
-        return Some(direct);
-    }
+    file.take(256).read_to_end(&mut raw).ok()?;
     let mut lines = raw.split(|b| *b == b'\n');
-    if let (Some(mapped), Some(confirmed)) = (lines.next(), lines.next())
-        && key_name(mapped)
-        && confirmed == key.as_bytes()
-    {
-        return Some(root.join(format!("{}.txt", String::from_utf8_lossy(mapped))));
-    }
-    Some(direct)
+    let (mapped, confirmed) = (lines.next()?, lines.next()?);
+    (key_name(mapped) && confirmed == key.as_bytes())
+        .then(|| String::from_utf8_lossy(mapped).into_owned())
 }
 
 fn read_digest(path: &Path) -> io::Result<(Integer, Vec<u8>)> {

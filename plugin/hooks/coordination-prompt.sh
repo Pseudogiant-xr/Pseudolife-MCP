@@ -3,6 +3,26 @@
 # Every file this hook writes beside the digest is private (0600), as the
 # shim's own state is: the native shim refuses markers others can write.
 umask 077
+# Codex desktop can start hooks without HOME in the environment.
+DIGEST_DIR="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/digests}"
+# The installed client does it all (rust/shim/src/cli/plugin_prompt.rs). Exit
+# code 0 is its whole answer; any other means that it left stdin unread.
+case "${OSTYPE:-}" in
+    # Git Bash on Windows: the installers put it under %LOCALAPPDATA%.
+    msys*|mingw*|cygwin*) CLIENT=${PSEUDOLIFE_SHIM_LAUNCHER:-${LOCALAPPDATA:+$LOCALAPPDATA/pseudolife-mcp/bin/pseudolife-mcp.exe}} ;;
+    *) CLIENT=${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-${HOME:-${USERPROFILE:-~}}/.local/share}/pseudolife-mcp/bin/pseudolife-mcp} ;;
+esac
+# Its folder changes with every installed client. A client older than this
+# mode exits 2, and is asked again only after such a change.
+DECLINED="$DIGEST_DIR/plugin-prompt.declined"
+if [ -f "$CLIENT" ] && [ ! "$DECLINED" -nt "${CLIENT%[/\\]*}" ]; then
+    "$CLIENT" plugin-prompt board 2>/dev/null
+    case $? in
+        0) exit 0 ;;
+        2) { : > "$DECLINED"; } 2>/dev/null ;;
+    esac
+fi
+# The same work for a client that is older.
 INPUT=$(cat 2>/dev/null)
 # The payload also carries the user's prompt, which may quote the literal
 # "session_id" — and Codex serialises the prompt field before session_id.
@@ -16,8 +36,6 @@ SID=$(printf '%s' "$INPUT" | grep -o '[{,][[:space:]]*"session_id"[[:space:]]*:[
 # digits such as the superscript two (tests/test_hook_glob_ranges.py).
 case "$SID" in ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) SID="" ;; esac
 [ "${#SID}" -le 128 ] || SID=""
-# Codex desktop can start hooks without HOME in the environment.
-DIGEST_DIR="${PSEUDOLIFE_DIGEST_DIR:-${HOME:-${USERPROFILE:-~}}/.pseudolife-mcp/digests}"
 if [ -n "$SID" ] && [ -d "$DIGEST_DIR" ]; then
     # A pipeline's status is its last command's, so the fallback lives
     # inside the group, not after it.

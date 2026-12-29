@@ -227,6 +227,7 @@ SHIM_COMMANDS = {
     "installer": (),
     "episode.rs": ("episode",), "episode_input.rs": ("episode",),
     "briefing_hook.rs": ("hook",), "briefing_help.txt": ("hook",),
+    "plugin_prompt.rs": ("hook",), "plugin_prompt_tests.rs": ("hook",),
 }
 # The documentation-only rule shared by workflow scope and parity selection.
 CODE_DIRS = re.compile(r"(?i)(rust|evals|pseudolife_memory|plugin|ops|tests|\.github)/")

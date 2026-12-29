@@ -2,6 +2,14 @@
 mod argv;
 use std::process::ExitCode;
 fn main() -> ExitCode {
+    // A prompt waits for this one. Whichever build was started answers it: to
+    // choose, hash (twice, 49 MB) and start the newest runtime took most of
+    // 200 ms on Windows, and the files it shares with a running shim have the
+    // format that the plugin's scripts rely on too.
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().as_deref() == Some(pseudolife_stdio::cli::plugin_prompt::MODE.as_ref()) {
+        return pseudolife_stdio::cli::plugin_prompt::run(&arguments.collect::<Vec<_>>());
+    }
     if let Some(code) = pseudolife_stdio::runtime::maybe_launch() {
         return ExitCode::from(code);
     }

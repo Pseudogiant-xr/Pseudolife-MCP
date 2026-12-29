@@ -16,8 +16,11 @@ import time
 
 import pytest
 
-from tests.hook_helpers import (ROOT, bash_exe, bash_run, isolated_env, pwsh_run,
-                                write_token_file as _write_token_file)
+from tests.hook_helpers import (ROOT, bash_exe, bash_run, isolated_env, prompt_program,  # noqa: F401
+                                pwsh_run, write_token_file as _write_token_file)
+
+# For the tests whose subject is the prompt hook.
+by_script_and_client = pytest.mark.usefixtures("prompt_program")
 
 STATIC_LINE = "Memory (PseudoLife) mid-session discipline"
 
@@ -46,10 +49,13 @@ def _digest_env(tmp_path, session_id="fixture-session"):
     return env, hashlib.sha256(session_id.encode()).hexdigest()
 
 
-def test_bash_prompt_hook_survives_a_missing_home(tmp_path):
+@by_script_and_client
+def test_bash_prompt_hook_survives_a_missing_home(tmp_path, prompt_program):
     """Codex desktop can start hooks without HOME (verified 2026-09-21); the
     default digest directory then comes from USERPROFILE, and the hook still
     prints the static line either way."""
+    if prompt_program == "client" and os.name != "nt":
+        pytest.skip("without HOME the client asks for the account's own folder")
     env, key = _digest_env(tmp_path)
     env.pop("PSEUDOLIFE_DIGEST_DIR")
     for name in ("HOME", "HOMEDRIVE", "HOMEPATH"):
@@ -84,6 +90,7 @@ def _run_prompt_hook(shell, env, session_id="fixture-session"):
     return (json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] + "\n") if result.stdout.strip() else ""
 
 
+@by_script_and_client
 @pytest.mark.parametrize("shell", ["bash", "powershell"])
 def test_prompt_hook_prints_a_new_digest_once_then_stays_silent(shell, tmp_path):
     env, key = _digest_env(tmp_path)
@@ -109,6 +116,7 @@ def test_prompt_hook_prints_a_new_digest_once_then_stays_silent(shell, tmp_path)
     assert [int(line.split("\t")[4]) for line in lines] == [len(BODY) + 1, 0, 0]
 
 
+@by_script_and_client
 @pytest.mark.parametrize("payload", [
     # Claude Code: session_id first.
     '{"session_id": "fixture-session", "prompt": "paste: {\\"session_id\\": \\"other-session\\"}"}',
@@ -137,6 +145,7 @@ def test_bash_prompt_hook_takes_the_top_level_session_id(tmp_path, payload):
     assert not (tmp_path / "digests" / f"{other}.seen").exists()
 
 
+@by_script_and_client
 def test_bash_prompt_hook_rejects_odd_session_id_shapes(tmp_path):
     env, key = _digest_env(tmp_path)
     odd = "fixture session/../x"
@@ -146,6 +155,7 @@ def test_bash_prompt_hook_rejects_odd_session_id_shapes(tmp_path):
     assert out == ""
 
 
+@by_script_and_client
 @pytest.mark.parametrize("shell", ["bash", "powershell"])
 def test_prompt_hook_ignores_a_malformed_digest_and_never_fails(shell, tmp_path):
     env, key = _digest_env(tmp_path)
@@ -156,6 +166,7 @@ def test_prompt_hook_ignores_a_malformed_digest_and_never_fails(shell, tmp_path)
     assert _run_prompt_hook(shell, env).rstrip("\n").endswith(BODY)
 
 
+@by_script_and_client
 @pytest.mark.parametrize("shell", ["bash", "powershell"])
 @pytest.mark.parametrize("source,reprinted", [("compact", True), ("resume", True), ("clear", True),
                                               ("startup", False)])
@@ -183,6 +194,7 @@ def test_session_start_reprints_the_digest_and_leaves_the_markers_alone(
     assert _run_prompt_hook(shell, env) == ""
 
 
+@by_script_and_client
 @pytest.mark.parametrize("shell", ["bash", "powershell"])
 def test_a_digest_shown_after_the_restart_is_not_reprinted(shell, tmp_path):
     """The flag names the marker SessionStart found. A wake or a hint that
@@ -198,6 +210,7 @@ def test_a_digest_shown_after_the_restart_is_not_reprinted(shell, tmp_path):
     assert not (directory / f"{key}.reprint").exists()
 
 
+@by_script_and_client
 @pytest.mark.parametrize("shell", ["bash", "powershell"])
 @pytest.mark.parametrize("flag", ["", "garbage\n", "-1\n"])
 def test_a_flag_that_names_no_marker_still_reprints(shell, flag, tmp_path):
@@ -251,6 +264,7 @@ def _claude_hook(script, env, session_id, **fields):
     return bash_run(ROOT / f"plugin/hooks/{script}", input=payload, env=env).stdout
 
 
+@by_script_and_client
 def test_prompt_hook_follows_the_shim_digest_across_clear(tmp_path):
     env = _claude_env(tmp_path)
     directory = _write_digest(tmp_path, _sha("launch-session"), 3, BODY)
@@ -629,6 +643,7 @@ def test_a_resume_handoff_left_by_a_dead_process_with_the_same_pid_is_not_truste
     assert "dead shim" not in fresh
 
 
+@by_script_and_client
 @pytest.mark.parametrize("pid", ["12x", "4242 "])
 def test_a_malformed_claude_pid_names_no_record(pid, tmp_path):
     env = _claude_env(tmp_path, pid=pid)
@@ -650,6 +665,7 @@ def test_a_malformed_claude_pid_names_no_record(pid, tmp_path):
     assert record.read_text(encoding="utf-8") == unconfirmed
 
 
+@by_script_and_client
 def test_prompt_hook_ignores_a_symlinked_process_record(tmp_path):
     env = _claude_env(tmp_path)
     directory = _write_digest(tmp_path, _sha("other-session"), 3, "Coordination: another process's mail")
@@ -663,6 +679,7 @@ def test_prompt_hook_ignores_a_symlinked_process_record(tmp_path):
     assert _claude_hook("coordination-prompt.sh", env, "launch-session").rstrip("\n").endswith(BODY)
 
 
+@by_script_and_client
 def test_a_nested_host_that_inherited_claude_pid_neither_writes_nor_follows_it(tmp_path):
     """A Codex run started from a Claude Bash command inherits CLAUDE_PID and
     CLAUDE_CODE_SESSION_ID from the outer session; its own session_id differs,
@@ -686,6 +703,7 @@ def test_a_nested_host_that_inherited_claude_pid_neither_writes_nor_follows_it(t
     assert record.read_text(encoding="utf-8") == planted
 
 
+@by_script_and_client
 @pytest.mark.parametrize("record", [
     "../../escape\n{own}\n", "\n{own}\n", "ABCDEF" * 11 + "\n{own}\n", "abc\n{own}\n",
     "../" + "a" * 61 + "\n{own}\n",  # 64 characters, not all hex
@@ -723,6 +741,7 @@ def test_session_start_sweeps_only_month_old_process_records(tmp_path):
     assert (directory / f"claude-{env['CLAUDE_PID']}.host").exists()
 
 
+@by_script_and_client
 def test_both_hook_scripts_render_the_same_digest(tmp_path):
     if not shutil.which("pwsh"):
         pytest.skip("PowerShell 7 is not installed")

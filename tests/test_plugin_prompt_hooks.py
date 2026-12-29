@@ -1,0 +1,343 @@
+"""The two hooks a prompt waits for start the installed client, which does
+their whole work (``pseudolife-mcp plugin-prompt note|board``), and keep a copy
+of that work for a plugin whose client is missing or older.
+
+Here: which of the two answers, that a prompt is never blocked and never shows
+an error, and that both leave the same text and the same files. What each hook
+says is in ``test_memory_changes_hook.py`` and
+``test_coordination_turn_digest.py``, which run every row through both; where
+the login goes is in ``test_token_file_address.py`` and
+``test_codex_hook_connection.py``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import stat
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+
+from tests.hook_helpers import HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env, pwsh_run
+from tests.native_client_stub import real_binary
+
+REAL = real_binary()
+needs_client = pytest.mark.skipif(
+    REAL is None, reason="set PSEUDOLIFE_NATIVE_TEST_BINARY to a built native client")
+SESSION = "11111111-2222-3333-4444-555555555555"
+KEY = hashlib.sha256(SESSION.encode()).hexdigest()
+NOTE = "Memory changed since your last turn:\n- 1 new lesson; newest: prefer: “x” → ü"
+MAIL = "Coordination: 1 addressed message pending.\n- m1 from codex: “hello” → ü"
+FORMS = ["bash", "powershell"]
+HOOKS = [(form, work) for form in FORMS for work in ("note", "board")]
+PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+class Bank:
+    """Answers each request with a cursor and ``NOTE``, after ``wait``."""
+
+    def __init__(self, wait=0.0):
+        self.requests = []
+        bank = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                bank.requests.append(self.path)
+                time.sleep(wait)
+                body = f"200.250000\n{NOTE}\n".encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def bank():
+    served = Bank()
+    yield served
+    served.close()
+
+
+def _env(tmp_path, url, client=None, **extra):
+    digests = tmp_path / "digests"
+    if not digests.exists():
+        digests.mkdir(mode=0o700)
+        (digests / f"{KEY}.txt").write_bytes(f"3\n{MAIL}\n".encode())
+    env = isolated_env(tmp_path / "codex-home")
+    for name in ("CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", *PROXIES, *map(str.lower, PROXIES)):
+        env.pop(name, None)
+    env.update(PSEUDOLIFE_MCP_DAEMON_URL=url, PSEUDOLIFE_MCP_TOKEN="fixture-token",
+               PSEUDOLIFE_DIGEST_DIR=str(digests))
+    if client is not None:
+        env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(client)
+    env.update(extra)
+    return env
+
+
+def _prompt(hook, env):
+    """One prompt's hook: its output, with the PowerShell form's JSON read.
+    Any exit code but 0 would show an error, and 2 would block the prompt."""
+    form, work = hook
+    payload = json.dumps({"session_id": SESSION, "prompt": "hi"}).encode()
+    if form == "bash":
+        script = {"note": "user-prompt-submit.sh", "board": "coordination-prompt.sh"}[work]
+        result = subprocess.run([bash_exe(), str(ROOT / "plugin/hooks" / script)], input=payload,
+                                env=env, capture_output=True, timeout=HOOK_PROCESS_TIMEOUT)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.decode()
+    event = {"note": "UserPromptSubmit", "board": "CoordinationPrompt"}[work]
+    result = pwsh_run("-File", ROOT / "plugin/hooks/lifecycle.ps1", "-Event", event,
+                      input=payload, env=env, raw=True)
+    assert result.stderr == b""
+    out = result.stdout.decode("ascii")
+    if not out.strip():
+        return ""
+    said = json.loads(out)["hookSpecificOutput"]
+    assert said["hookEventName"] == "UserPromptSubmit"
+    return said["additionalContext"] + "\n"
+
+
+def _client(tmp_path, hook, code, says=""):
+    """A client that notes what it is asked, prints ``says`` and exits."""
+    folder = tmp_path / "client" / "bin"
+    folder.mkdir(parents=True, exist_ok=True)
+    log = tmp_path / "asked"
+    if os.name == "nt" and hook[0] == "powershell":
+        client = folder / "client.cmd"
+        client.write_text(f'@echo %*>>"{log}"\n' + (f"@echo {says}\n" if says else "")
+                          + f"@exit /b {code}\n")
+    else:
+        client = folder / "client"
+        client.write_bytes((f'#!/bin/sh\necho "$*" >> \'{log.as_posix()}\'\n'
+                            + (f"echo '{says}'\n" if says else "") + f"exit {code}\n").encode())
+        client.chmod(0o755)
+    return client
+
+
+def _asked(tmp_path):
+    log = tmp_path / "asked"
+    return [line.strip() for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def _expected(hook):
+    return {"note": NOTE, "board": MAIL}[hook[1]] + "\n"
+
+
+def _again(tmp_path):
+    """The next prompt finds the same mail unseen."""
+    (tmp_path / "digests" / f"{KEY}.seen").unlink(missing_ok=True)
+
+
+# ── who answers ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_the_clients_answer_is_the_hooks_whole_answer(tmp_path, bank, hook):
+    said = {"bash": "from the client", "powershell": json.dumps({"hookSpecificOutput": {
+        "hookEventName": "UserPromptSubmit", "additionalContext": "from the client"}})}[hook[0]]
+    client = _client(tmp_path, hook, 0, said)
+    assert _prompt(hook, _env(tmp_path, bank.url, client)) == "from the client\n"
+    assert _asked(tmp_path) == [f"plugin-prompt {hook[1]}" + " --json" * (hook[0] == "powershell")]
+    assert bank.requests == []
+    assert sorted(p.name for p in (tmp_path / "digests").iterdir()) == [f"{KEY}.txt"]
+
+
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_an_older_client_is_asked_once_until_its_folder_changes(tmp_path, bank, hook):
+    """It exits 2 for a mode it does not know: Claude Code would block the
+    prompt for that, and each question would cost the start of a process."""
+    client = _client(tmp_path, hook, 2)
+    env = _env(tmp_path, bank.url, client)
+    for _ in range(3):
+        _again(tmp_path)
+        assert _prompt(hook, env) == _expected(hook)
+    assert len(_asked(tmp_path)) == 1
+    # An install or a rollback renames files there; the clock may stand still
+    # between the two on a coarse file system.
+    later = time.time() + 5
+    os.utime(client.parent, (later, later))
+    _again(tmp_path)
+    assert _prompt(hook, env) == _expected(hook)
+    assert len(_asked(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_a_client_that_fails_leaves_the_work_to_the_script(tmp_path, bank, hook):
+    """A failure of the moment, so the next prompt asks again."""
+    client = _client(tmp_path, hook, 1)
+    env = _env(tmp_path, bank.url, client)
+    for _ in range(2):
+        _again(tmp_path)
+        assert _prompt(hook, env) == _expected(hook)
+    assert len(_asked(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("hook", HOOKS, ids="-".join)
+def test_a_file_that_is_no_program_leaves_the_work_to_the_script(tmp_path, bank, hook):
+    client = tmp_path / ("client.exe" if os.name == "nt" else "client")
+    client.write_bytes(b"\x7fELF cut off")
+    client.chmod(0o755)
+    assert _prompt(hook, _env(tmp_path, bank.url, client)) == _expected(hook)
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "https_proxy", "ALL_PROXY"])
+def test_a_note_behind_a_proxy_is_the_scripts(tmp_path, bank, form, variable):
+    """curl and .NET follow the proxy settings; the client's request goes
+    straight to the bank, which may not be reachable that way."""
+    if form == "powershell":   # Windows, its only platform, ignores the case
+        variable = variable.upper()
+    for work, asked in (("note", 0), ("board", 1)):
+        hook = (form, work)
+        client = _client(tmp_path, hook, 1)
+        env = _env(tmp_path, bank.url, client, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
+                   **{variable: "http://127.0.0.1:9"})
+        assert _prompt(hook, env) == _expected(hook)
+        assert len(_asked(tmp_path)) == asked
+
+
+# ── the built client ───────────────────────────────────────────────────────
+
+@needs_client
+@pytest.mark.parametrize("hook", [hook for hook in HOOKS if hook[0] == "bash"], ids="-".join)
+@pytest.mark.skipif(os.name == "nt", reason="Git Bash puts its own tools on PATH")
+def test_the_built_client_answers_without_the_scripts_tools(tmp_path, bank, hook):
+    """No cat, grep or curl here: the script's copy could not say this."""
+    (tmp_path / "no-tools").mkdir()
+    bash = bash_exe()
+    env = _env(tmp_path, bank.url, REAL, PATH=str(tmp_path / "no-tools"))
+    script = {"note": "user-prompt-submit.sh", "board": "coordination-prompt.sh"}[hook[1]]
+    result = subprocess.run([bash, str(ROOT / "plugin/hooks" / script)],
+                            input=json.dumps({"session_id": SESSION}).encode(), env=env,
+                            capture_output=True, timeout=HOOK_PROCESS_TIMEOUT)
+    assert (result.returncode, result.stdout.decode(), result.stderr) == (0, _expected(hook), b"")
+
+
+def _states(tmp_path):
+    """What the board hook can find, as (name, files beside the digest)."""
+    mail = f"3\n{MAIL}\n"
+    return {
+        "new mail": {"txt": mail},
+        "Windows line ends": {"txt": mail.replace("\n", "\r\n")},
+        "no line end": {"txt": f"3\n{MAIL}"},
+        "seen mail": {"txt": mail, "seen": "3\n"},
+        "older mark": {"txt": mail, "seen": "2\r\n"},
+        "damaged mark": {"txt": mail, "seen": "x\n"},
+        "seen, asked again": {"txt": mail, "seen": "3\n", "reprint": "3\n"},
+        "seen since it was asked again": {"txt": mail, "seen": "3\n", "reprint": "2\n"},
+        "asked again without a mark": {"txt": mail, "seen": "3\n", "reprint": ""},
+        "nothing to say": {"txt": "4\n", "seen": "3\n"},
+        "no number": {"txt": f"x\n{MAIL}\n"},
+        "empty": {"txt": ""},
+        "no digest": {"reprint": "3\n"},
+        "a counted turn": {"txt": mail, "turn-seq": "41\n"},
+        "a damaged count": {"txt": mail, "turn-seq": "4x\n"},
+        "a count at its end": {"txt": mail, "turn-seq": "999999999999\n"},
+    }
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_client_and_script_leave_the_same_text_and_files(tmp_path, form):
+    def run(name, files, client):
+        place = tmp_path / f"{name}-{'client' if client else 'script'}"
+        env = _env(place_dir(place), "http://127.0.0.1:1", client)
+        digests = place / "digests"
+        (digests / f"{KEY}.txt").unlink()
+        for suffix, text in files.items():
+            (digests / f"{KEY}.{suffix}").write_bytes(text.encode())
+        said = _prompt((form, "board"), env)
+        left = {}
+        for path in digests.iterdir():
+            text = path.read_bytes().decode()
+            if path.suffix == ".turn":
+                assert abs(int(text) - time.time()) < HOOK_PROCESS_TIMEOUT
+                text = "now"
+            if path.name == "ledger.log":
+                # How much was printed is in bytes or characters, by the locale.
+                text = [(*line.split("\t")[1:4], line.split("\t")[4] != "0")
+                        for line in text.splitlines()]
+            left[path.name] = text
+            if os.name != "nt" and path.name.split(".", 1)[-1] not in files and form == "bash":
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
+        return said, left
+
+    def place_dir(place):
+        place.mkdir()
+        return place
+
+    for name, files in _states(tmp_path).items():
+        assert run(name, files, REAL) == run(name, files, None), name
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_a_bank_that_answers_late_is_still_heard(tmp_path, form):
+    served = Bank(wait=1.0)
+    try:
+        assert _prompt((form, "note"), _env(tmp_path, served.url, REAL)) == NOTE + "\n"
+    finally:
+        served.close()
+    assert len(served.requests) == 1
+
+
+@needs_client
+@pytest.mark.parametrize("form", FORMS)
+def test_a_bank_that_never_answers_is_asked_once(tmp_path, form):
+    """The client's two seconds are the whole wait: the script would need two
+    more, and the hook has five."""
+    served = Bank(wait=8.0)
+    mark = tmp_path / "digests" / f"{KEY}.mark"
+    env = _env(tmp_path, served.url, REAL)
+    mark.write_text("100.500000\n")
+    try:
+        assert _prompt((form, "note"), env) == ""
+    finally:
+        served.close()
+    assert len(served.requests) == 1
+    assert mark.read_text() == "100.500000\n"
+
+
+@needs_client
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+def test_a_closed_port_costs_no_retry(tmp_path, host):
+    """Windows reports the refusal on loopback only after about two seconds
+    (issue #2330). The client alone, so that no shell's start counts."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    env = _env(tmp_path, f"http://{host}:{port}")
+    took = []
+    for _ in range(3):
+        started = time.monotonic()
+        result = subprocess.run([str(REAL), "plugin-prompt", "note"], env=env, capture_output=True,
+                                input=json.dumps({"session_id": SESSION}).encode(),
+                                timeout=HOOK_PROCESS_TIMEOUT)
+        took.append(time.monotonic() - started)
+        assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    assert min(took) < 1.5, took
+
+
+@needs_client
+@pytest.mark.parametrize("arguments", [[], ["mail"], ["note", "--text"], ["note", "board"]])
+def test_an_unknown_request_leaves_stdin_to_the_script(tmp_path, arguments):
+    """A later plugin may ask for more than this client knows."""
+    result = subprocess.run([str(REAL), "plugin-prompt", *arguments], stdin=subprocess.DEVNULL,
+                            env=_env(tmp_path, "http://127.0.0.1:1"), capture_output=True,
+                            timeout=HOOK_PROCESS_TIMEOUT)
+    assert (result.returncode, result.stdout) == (2, b"")

@@ -567,6 +567,39 @@ function Test-LoopbackRefused([string]$RequestUri) {
     } catch { return $false }
 }
 
+# At a prompt the installed client does the whole hook
+# (rust/shim/src/cli/plugin_prompt.rs). Exit code 0 is its whole answer; any
+# other means that it left stdin unread, and the code below does the same work.
+if ($Event -in 'UserPromptSubmit', 'CoordinationPrompt') {
+    try {
+        $client = if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { $env:PSEUDOLIFE_SHIM_LAUNCHER }
+            elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe' }
+        $ask = $client -and [IO.File]::Exists($client)
+        # Its folder changes with every installed client. A client older than
+        # this mode exits 2, and is asked again only after such a change.
+        $declined = Join-Path (Get-DigestDir) 'plugin-prompt.declined'
+        if ($ask -and [IO.File]::Exists($declined)) {
+            $ask = [IO.File]::GetLastWriteTimeUtc($declined) -le
+                [IO.Directory]::GetLastWriteTimeUtc([IO.Path]::GetDirectoryName($client))
+        }
+        $work = 'board'
+        if ($Event -eq 'UserPromptSubmit') {
+            $work = 'note'
+            # Behind a proxy the request stays .NET's, which follows the
+            # variables and the Windows proxy settings.
+            $settings = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+            if ($env:HTTP_PROXY -or $env:HTTPS_PROXY -or $env:ALL_PROXY -or ($IsWindows -and
+                ([Microsoft.Win32.Registry]::GetValue($settings, 'ProxyEnable', 0) -or
+                 [Microsoft.Win32.Registry]::GetValue($settings, 'AutoConfigURL', '')))) { $ask = $false }
+        }
+        if ($ask) {
+            & $client plugin-prompt $work --json 2>$null
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($LASTEXITCODE -eq 2) { [IO.File]::WriteAllText($declined, '') }
+        }
+    } catch {}
+}
+
 $rawInput = [Console]::In.ReadToEnd()
 $sessionId = ''
 $startReason = ''
