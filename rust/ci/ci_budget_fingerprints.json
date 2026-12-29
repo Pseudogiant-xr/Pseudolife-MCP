@@ -20,11 +20,11 @@
       "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
       "parity": "77ac9635aac97872",
-      "parity-checks": "348e3f9c3e45370e",
+      "parity-checks": "0d827c8915938597",
       "parity-pool": "01797f659d40450f",
       "parity-windows": "0f04fb3cd7dc81e1",
       "rust": "c4842110ba1dad5e",
-      "rust-lint": "2002fca6bfe6ce5a",
+      "rust-lint": "6394d85ff3fd98ce",
       "scope": "b64dbb4c7550bc35"
     }
   }
