@@ -4335,6 +4335,17 @@ if ($shimAutostartFamily) {
     }
 }
 # <<< shim autostart <<<
+# >>> published address >>>
+# Where Docker publishes the daemon on this computer: an address that reaches
+# 127.0.0.1 first, then any other one. Nothing from Docker means the default.
+function Get-DaemonOrigin {
+    $published = @()
+    try { $published = @(docker port pseudolife-mcp-daemon 8765/tcp 2>$null | ForEach-Object { "$_".Trim() }) } catch { }
+    $published = @($published -match ':\d+$' -replace '^0\.0\.0\.0:', '127.0.0.1:' -replace '^\[::\]:', '[::1]:')
+    $own = @($published -match '^127\.0\.0\.1:') + $published + '127.0.0.1:8765'
+    return "http://$($own[0])"
+}
+# <<< published address <<<
 # A client-only install checked the remote daemon at preflight, and nothing
 # starts locally, so there is nothing to wait for.
 if (-not $ClientOnly) {
@@ -4343,8 +4354,9 @@ if (-not $ClientOnly) {
     # Rust verifies its provisioned models before it serves: allow it longer.
     $healthTries = if ($composeEngine -and $composeEngine -ne 'python') { 120 } else { 40 }
     for ($i = 0; $i -lt $healthTries; $i++) {
+        $healthAt = Get-DaemonOrigin
         try {
-            $h = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }
@@ -4355,7 +4367,7 @@ if (-not $ClientOnly) {
         Write-Warning "Daemon not healthy yet. Logs: docker logs pseudolife-mcp-daemon"
         exit 1
     }
-    Step "Healthy: http://127.0.0.1:8765/health (Console: http://127.0.0.1:8765/ui/)"
+    Step "Healthy: $healthAt/health (Console: $healthAt/ui/)"
     # >>> engine record >>>
     if ($composeEngine -eq 'rust') {
         # Recorded only now, as update records its own after its health gate.

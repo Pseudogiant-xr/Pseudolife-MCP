@@ -4,3 +4,4 @@
 - For any other address the installer leaves the app as it is and says why, with the next step: the address of this computer's bank, or, for a bank on another computer, `--client-only --daemon-url <address> --pairing-code <code>` with a code from `pseudolife-mcp invite <name>` there.
 - If Docker works on another computer or through a TCP address (`DOCKER_HOST=tcp://...`), or the program that `PSEUDOLIFE_DOCKER` names has no `docker context inspect`, Docker cannot say where the container is published, and the same line comes.
 - `--client-only` works as before.
+- The installer waits for the daemon at the address Docker publishes. An installation on another port than 8765 ended with "daemon not healthy yet" although its daemon was healthy.

@@ -75,8 +75,9 @@ pub(in crate::cli) enum Why {
     NoPort,
     /// The container publishes another address: this one.
     At(String),
-    /// `localhost` means this address too, and something else answers there.
-    Shared(IpAddr),
+    /// `localhost` means this address too, and something else answers there;
+    /// the container's own is the second one.
+    Shared(IpAddr, String),
     /// The bank that answers shows another fingerprint.
     AnotherBank,
 }
@@ -174,11 +175,11 @@ pub(in crate::cli) fn leads(
             || (own.publishes(Ipv4Addr::LOCALHOST.into(), port, |ip| ip.is_loopback())
                 && network.forwards(*ip, port))
     });
-    if ours.is_empty() {
+    let Some(own) = ours.first() else {
         return Err(at);
-    }
+    };
     if let Some(other) = others.into_iter().find(|ip| !network.closed(*ip, port)) {
-        return Err(Why::Shared(other));
+        return Err(Why::Shared(other, origin(*own, port)));
     }
     if let Some(shown) = health().and_then(|health| health.bank) {
         let (_, health) = container.health(docker, name);
@@ -358,9 +359,12 @@ impl OwnBank {
             })
             .collect();
         found.sort_by_key(|(ip, _)| (!ip.is_loopback(), ip.is_ipv6()));
-        let (ip, port) = found.first()?;
-        Some(format!("http://{}", std::net::SocketAddr::new(*ip, *port)))
+        found.first().map(|(ip, port)| origin(*ip, *port))
     }
+}
+
+fn origin(ip: IpAddr, port: u16) -> String {
+    format!("http://{}", std::net::SocketAddr::new(ip, port))
 }
 
 /// `PSEUDOLIFE_MCP_TOKENS` (`token:principal,...`) as Python's
@@ -566,7 +570,8 @@ mod tests {
             ip.is_loopback() || ip.to_string() == "10.0.0.5"
         }
         fn closed(&self, ip: IpAddr, port: u16) -> bool {
-            assert_eq!((ip, port), (Ipv6Addr::LOCALHOST.into(), 8765));
+            assert_eq!(ip, IpAddr::from(Ipv6Addr::LOCALHOST));
+            assert!([8765, 8766].contains(&port));
             !self.open
         }
         fn forwards(&self, ip: IpAddr, port: u16) -> bool {
@@ -582,7 +587,7 @@ mod tests {
         let all: &[(&str, &str)] = &[("0.0.0.0", "8765"), ("::", "8765")];
         let lan: &[(&str, &str)] = &[("10.0.0.6", "8765"), ("127.0.0.1", "8765")];
         let (own, other, none) = (Some("aa"), Some("bb"), None);
-        let shared = Err(Why::Shared(Ipv6Addr::LOCALHOST.into()));
+        let shared = Err(Why::Shared(Ipv6Addr::LOCALHOST.into(), AT.into()));
         for (ports, url, shown, open, expected) in [
             (one, AT, own, true, Ok(())),
             // A first install: the container starts, and nothing answers.
@@ -617,6 +622,16 @@ mod tests {
                 own,
                 true,
                 Ok(()),
+            ),
+            (
+                &[("127.0.0.1", "8766")],
+                "http://localhost:8766",
+                own,
+                true,
+                Err(Why::Shared(
+                    Ipv6Addr::LOCALHOST.into(),
+                    "http://127.0.0.1:8766".into(),
+                )),
             ),
             (lan, "http://10.0.0.6:8765", own, true, Ok(())),
             (lan, "http://10.0.0.5:8765", own, true, at()),

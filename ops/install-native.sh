@@ -4551,6 +4551,24 @@ if [ -n "$shim_autostart_family" ]; then
     fi
 fi
 # <<< shim autostart <<<
+# >>> published address >>>
+# Where Docker publishes the daemon on this computer: an address that reaches
+# 127.0.0.1 first, then any other one. Nothing from Docker means the default.
+daemon_origin() {
+    daemon_own=""
+    while IFS= read -r daemon_line; do
+        daemon_line="${daemon_line%$'\r'}"
+        case "$daemon_line" in
+            127.0.0.1:[0-9]*|0.0.0.0:[0-9]*) daemon_own="127.0.0.1:${daemon_line##*:}"; break ;;
+            \[::\]:[0-9]*) daemon_line="[::1]:${daemon_line##*:}" ;;
+            *:[0-9]*) ;;
+            *) continue ;;
+        esac
+        daemon_own="${daemon_own:-$daemon_line}"
+    done <<< "$(docker port pseudolife-mcp-daemon 8765/tcp 2>/dev/null || true)"
+    printf 'http://%s' "${daemon_own:-127.0.0.1:8765}"
+}
+# <<< published address <<<
 # A client-only install checked the remote daemon at preflight, and nothing
 # starts locally, so there is nothing to wait for.
 if [ -z "$CLIENT_ONLY" ]; then
@@ -4563,7 +4581,8 @@ if [ -z "$CLIENT_ONLY" ]; then
     health_ready='"status"[[:space:]]*:[[:space:]]*"ok"'
     [ "${COMPOSE_ENGINE:-python}" = python ] || health_ready='"ready"[[:space:]]*:[[:space:]]*true'
     for _ in $(seq 1 "$health_tries"); do
-        if health_body="$(curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)" \
+        health_at="$(daemon_origin)"
+        if health_body="$(curl -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
             && printf '%s' "$health_body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' \
             && printf '%s' "$health_body" | grep -q "$health_ready"; then
             healthy=1; break
@@ -4574,7 +4593,7 @@ if [ -z "$CLIENT_ONLY" ]; then
         echo "WARNING: daemon not healthy yet. Logs: docker logs pseudolife-mcp-daemon" >&2
         exit 1
     }
-    step "Healthy: http://127.0.0.1:8765/health (Console: http://127.0.0.1:8765/ui/)"
+    step "Healthy: $health_at/health (Console: $health_at/ui/)"
     # >>> engine record >>>
     if [ "${COMPOSE_ENGINE:-python}" = rust ]; then
         # Recorded only now, as update records its own after its health gate.

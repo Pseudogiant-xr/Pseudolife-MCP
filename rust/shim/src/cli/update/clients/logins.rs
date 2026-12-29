@@ -187,20 +187,24 @@ impl Network for Here {
 }
 
 fn refusal(url: &str, why: &Why) -> String {
+    // The script goes with its options: Windows has both, one for each shell.
     let (address, client, code) = if cfg!(windows) {
-        ("-DaemonUrl", "-ClientOnly -DaemonUrl", "-PairingCode")
+        (
+            r"ops\install.ps1 -DaemonUrl",
+            r"ops\install.ps1 -ClientOnly -DaemonUrl",
+            "-PairingCode",
+        )
     } else {
         (
-            "--daemon-url",
-            "--client-only --daemon-url",
+            "ops/install.sh --daemon-url",
+            "ops/install.sh --client-only --daemon-url",
             "--pairing-code",
         )
     };
     let rerun = "then run the installer again";
     // A login of the app's own, which works wherever the bank is.
-    let pair = format!(
-        "run the installer with {client} {url} {code} <code>. Its code comes from pseudolife-mcp invite <name>, run on that bank's computer"
-    );
+    let from = "Its code comes from pseudolife-mcp invite <name>, run on that bank's computer";
+    let pair = format!("run {client} {url} {code} <code>. {from}");
     let named = |own: &str| {
         // The option with an address that is not loopback asks for a client
         // without a bank of its own.
@@ -222,7 +226,10 @@ fn refusal(url: &str, why: &Why) -> String {
         ),
         Why::Elsewhere => (
             "Docker works on another computer here".into(),
-            format!("To use the bank there, {pair}"),
+            // `url` can be this computer's own, where that bank is not.
+            format!(
+                "To use the bank there, run {client} <address> {code} <code>, with the address at which this computer reaches that bank. {from}"
+            ),
         ),
         Why::Unplaced => (
             "Docker did not say that it works on this computer (docker context inspect)".into(),
@@ -247,9 +254,9 @@ fn refusal(url: &str, why: &Why) -> String {
                 named(own)
             ),
         ),
-        Why::Shared(ip) => (
-            format!("localhost also means {ip}, where something else answers"),
-            format!("Name 127.0.0.1 or [::1] instead of localhost, {rerun}"),
+        Why::Shared(other, own) => (
+            format!("localhost also means {other}, where something else answers"),
+            format!("To use this computer's bank, {}", named(own)),
         ),
         Why::AnotherBank => (
             "another bank answers there".into(),
@@ -352,14 +359,30 @@ mod tests {
         let said = |own: &str| refusal("http://127.0.0.1:9000", &Why::At(own.into()));
         let setting = "PSEUDOLIFE_MCP_DAEMON_URL in ops/.env). To use the bank at";
         let option = if cfg!(windows) {
-            "-DaemonUrl"
+            r"ops\install.ps1 -DaemonUrl"
         } else {
-            "--daemon-url"
+            "ops/install.sh --daemon-url"
         };
         let near = format!("name http://127.0.0.1:8766 ({option}, or {setting}");
         assert!(said("http://127.0.0.1:8766").contains(&near));
         let far = format!("name http://10.0.0.5:8765 ({setting}");
         assert!(said("http://10.0.0.5:8765").contains(&far));
+        // Only the address that leads there, not the one just refused.
+        let ip = Ipv6Addr::LOCALHOST.into();
+        let shared = refusal(
+            "http://localhost:8765",
+            &Why::Shared(ip, "http://127.0.0.1:8765".into()),
+        );
+        let one = "To use this computer's bank, name http://127.0.0.1:8765 (";
+        assert!(
+            shared.contains(one) && !shared.contains("[::1]"),
+            "{shared}"
+        );
+        // Docker's computer is another one, so this address is not its bank's.
+        let there = refusal("http://127.0.0.1:8765", &Why::Elsewhere);
+        let way = there.split_once("another computer here. ").unwrap().1;
+        assert!(way.contains(" <address> "), "{way}");
+        assert!(!way.contains("127.0.0.1"), "{way}");
     }
 
     /// A step that never ends is left behind, and what it did is still said.
