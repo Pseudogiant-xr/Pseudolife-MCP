@@ -1,0 +1,965 @@
+//! The correction of old stored names at a start (`storage/old_names.rs`,
+//! #2485), through the daemon's own start and tools: what is shown stays,
+//! what is changed afterwards stays changed, and nothing else moves. Also
+//! when it fails or is killed at any row it writes.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::stores::cortex::norm_key;
+
+/// The stored name: today's; the Python daemon's, which is today's name of
+/// another fact; one that is no fact's; and today's, of the same name typed in
+/// capitals.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum As {
+    Today,
+    Python,
+    Other,
+    Capitals,
+}
+use As::*;
+
+/// Stored name, kind and status, value, first said, last confirmed.
+type Stored = (As, &'static str, &'static str, i64, i64);
+
+struct Case {
+    name: &'static str,
+    table: &'static str,
+    /// In the order they were written.
+    rows: &'static [Stored],
+    /// Shown before the correction, by the reading code of every version
+    /// since 0.28.0, and after it.
+    before: &'static [&'static str],
+    after: &'static [&'static str],
+}
+
+const fn case(
+    name: &'static str,
+    table: &'static str,
+    rows: &'static [Stored],
+    before: &'static [&'static str],
+    after: &'static [&'static str],
+) -> Case {
+    Case {
+        name,
+        table,
+        rows,
+        before,
+        after,
+    }
+}
+
+/// Every history an old name can have. `=` marks a single value, `+` an
+/// entry of a list, `?` a value that waits for the user's decision.
+#[rustfmt::skip]
+const CASES: &[Case] = &[
+    case("one value", "facts", &[(Python, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    case("another fold", "facts", &[(Other, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    // Saved again, or replaced, by a version that did not find the old row.
+    case("old confirmed last", "facts",
+        &[(Python, "=", "a", 100, 300), (Today, "=", "b", 200, 200)], &["=a"], &["=a"]),
+    case("new confirmed last", "facts",
+        &[(Python, "=", "a", 100, 100), (Today, "=", "b", 200, 200)], &["=b"], &["=b"]),
+    case("old row written last", "facts",
+        &[(Today, "=", "b", 200, 200), (Python, "=", "a", 100, 300)], &["=a"], &["=a"]),
+    case("same second", "facts",
+        &[(Python, "=", "a", 100, 200), (Today, "=", "b", 150, 200)], &["=b"], &["=b"]),
+    case("same second turned", "facts",
+        &[(Today, "=", "b", 150, 200), (Python, "=", "a", 100, 200)], &["=a"], &["=a"]),
+    case("three names", "facts",
+        &[(Python, "=", "a", 100, 100), (Other, "=", "c", 100, 300), (Today, "=", "b", 200, 200)],
+        &["=c"], &["=c"]),
+    case("in capitals", "facts",
+        &[(Python, "=", "a", 100, 100), (Capitals, "=", "b", 200, 200)], &["=b"], &["=b"]),
+    case("a question", "facts",
+        &[(Python, "=", "a", 100, 100), (Today, "?", "b", 200, 200)], &["=a", "?b"], &["=a", "?b"]),
+    case("two questions", "facts",
+        &[(Python, "?", "a", 100, 300), (Today, "=", "c", 100, 100), (Today, "?", "b", 200, 200)],
+        &["=c", "?a"], &["=c", "?a"]),
+    case("history", "facts",
+        &[(Python, "= superseded", "a", 100, 100), (Python, "= retired", "b", 200, 200)], &[], &[]),
+    case("history beside a value", "facts",
+        &[(Python, "= retired", "a", 100, 900), (Today, "=", "b", 200, 200)], &["=b"], &["=b"]),
+    case("entries", "facts",
+        &[(Python, "+", "a", 100, 100), (Today, "+", "b", 200, 200)], &["+a", "+b"], &["+a", "+b"]),
+    case("equal entries", "facts",
+        &[(Python, "+", "a", 100, 100), (Today, "+", "a", 200, 200)], &["+a", "+a"], &["+a"]),
+    // A single value that became a list kept its old row.
+    case("became a list", "facts",
+        &[(Python, "=", "a", 100, 100), (Today, "+", "a", 100, 200), (Today, "+", "b", 200, 200)],
+        &["+a", "+b", "=a"], &["+a", "+b"]),
+    case("became a list of one", "facts",
+        &[(Python, "=", "a", 100, 100), (Today, "+", "a", 100, 200)], &["+a", "=a"], &["+a"]),
+    case("became a list without it", "facts",
+        &[(Python, "=", "a", 100, 100), (Today, "+", "b", 200, 200)], &["+b", "=a"], &["+a", "+b"]),
+    // A value set after the list was forgotten or left behind.
+    case("was a list", "facts",
+        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["=a"]),
+    case("was a longer list", "facts",
+        &[(Python, "+", "a", 100, 100), (Today, "=", "b", 200, 200)], &["+a", "=b"], &["+a", "=b"]),
+    // Two lines: a world fact shows the row read last until the first save.
+    case("world value", "world_facts", &[(Python, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    case("world values", "world_facts",
+        &[(Python, "=", "a", 100, 100), (Today, "=", "b", 200, 200)], &["=a", "=b"], &["=b"]),
+    case("world value confirmed last", "world_facts",
+        &[(Python, "=", "a", 100, 300), (Today, "=", "b", 200, 200)], &["=a", "=b"], &["=a"]),
+    case("lesson", "lessons", &[(Python, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    case("lessons", "lessons",
+        &[(Python, "=", "a", 100, 300), (Today, "=", "b", 200, 200)], &["=a", "=b"], &["=a"]),
+    // Its note was forgotten, then the user restored it.
+    case("restored lesson", "lessons",
+        &[(Today, "= retired", "a", 100, 100), (Python, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    case("restored lesson turned", "lessons",
+        &[(Python, "= retired", "a", 100, 100), (Today, "=", "a", 100, 100)], &["=a"], &["=a"]),
+    case("control", "facts", &[(Today, "=", "a", 100, 100)], &["=a"], &["=a"]),
+];
+
+const TABLES: [&str; 3] = ["facts", "world_facts", "lessons"];
+/// Every table the correction writes to.
+const WRITTEN: [&str; 6] = [
+    "facts",
+    "world_facts",
+    "lessons",
+    "memory_traces",
+    "memory_trace_invalidations",
+    "store_decisions",
+];
+
+/// The names carry U+00B5 MICRO SIGN. The Python daemon stored it as U+03BC
+/// GREEK SMALL LETTER MU, which a person can also type: another fact.
+fn micro(text: &str) -> String {
+    format!("{text} \u{b5}s")
+}
+fn greek(text: &str) -> String {
+    format!("{text} \u{3bc}s")
+}
+
+/// One bank over the fixture service; each start is the daemon's own.
+struct Bank {
+    dsn: String,
+    model: PathBuf,
+    shadow: Shadow,
+}
+
+impl Bank {
+    async fn empty() -> Bank {
+        crate::txn::set_commit_outcome_unknown_for_test(false);
+        let (dsn, model) = (test_dsn(), fixture_model());
+        let shadow = Shadow::open_writer(&dsn, &model).await;
+        let bank = Bank { dsn, model, shadow };
+        bank.clear().await;
+        bank
+    }
+
+    async fn clear(&self) {
+        self.shadow
+            .exec(&format!(
+                "DROP FUNCTION IF EXISTS old_names_burn CASCADE; \
+                 DROP TABLE IF EXISTS old_names_fuse; DROP SEQUENCE IF EXISTS old_names_rows; \
+                 DELETE FROM memory_traces; DELETE FROM memory_trace_invalidations; \
+                 DELETE FROM store_decisions; {CLEAR}"
+            ))
+            .await;
+    }
+
+    async fn restart(self) -> Bank {
+        let Bank { dsn, model, shadow } = self;
+        let shadow = shadow.reopen(&dsn, &model).await;
+        shadow.service.ensure_init().await.unwrap();
+        Bank { dsn, model, shadow }
+    }
+
+    async fn close(self) {
+        self.clear().await;
+        self.shadow.close().await;
+    }
+
+    /// Write one row as 0.28.0 or later left it. Its notes are entry ids.
+    async fn row(
+        &self,
+        table: &str,
+        text: &str,
+        (stored, state, value, at, confirmed): Stored,
+        notes: &[i64],
+    ) {
+        let (kind, status) = match state.split_once(' ') {
+            Some((_, status)) => (&state[..1], status),
+            None if state == "?" => ("=", "contested"),
+            None => (state, "current"),
+        };
+        let mut entity = micro(text);
+        let name = match stored {
+            Python => norm_key(&greek(text)),
+            Other => format!("{}-otherwise", norm_key(&entity)),
+            Today | Capitals => norm_key(&entity),
+        };
+        let attribute_norm = match stored {
+            Python => norm_key(&greek("attribute")),
+            _ => norm_key(&micro("attribute")),
+        };
+        if stored == Capitals {
+            entity = entity.to_uppercase().replace("\u{39c}S", "\u{b5}S");
+        }
+        let by = (table == "lessons" && status == "retired").then_some("source_forgotten");
+        let (extra, values) = match table {
+            "facts" if kind == "+" => (", kind, value_norm", format!(", 'member', '{value}'")),
+            _ => ("", String::new()),
+        };
+        let provenance: Vec<String> = notes.iter().map(|id| format!("entry:{id}")).collect();
+        self.shadow
+            .side
+            .execute(
+                &format!(
+                    "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, \
+                     status, confidence, origin, support, asserted_at, last_confirmed, provenance, \
+                     superseded_by_value, tx_time, valid_time, writer_id{extra}) VALUES ($1, $2, $3, $4, $5, $6, 0.8, \
+                     'agent', '[\"agent\"]', $7, $8, $9, $10, $7, $7, 'legacy'{values})"
+                ),
+                &[
+                    &entity,
+                    &micro("attribute"),
+                    &name,
+                    &attribute_norm,
+                    &value,
+                    &status,
+                    &(at as f64),
+                    &(confirmed as f64),
+                    &json!(provenance),
+                    &by,
+                ],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The case under a name of its own, with the fact that today bears the
+    /// old name beside it.
+    async fn write(&self, c: &Case, text: &str) {
+        for row in c.rows {
+            self.row(c.table, text, *row, &[]).await;
+        }
+        let (kind, status) = match c.table {
+            "facts" => (", kind, value_norm", "'current', 'member', 'neighbour'"),
+            _ => ("", "'superseded'"),
+        };
+        let (entity, attribute) = (greek(text), greek("attribute"));
+        let (e, a) = (norm_key(&entity), norm_key(&attribute));
+        self.shadow
+            .exec(&format!(
+                "INSERT INTO {} (entity, attribute, entity_norm, attribute_norm, value, confidence, \
+                 asserted_at, last_confirmed, tx_time, valid_time, writer_id, status{kind}) VALUES ('{entity}', \
+                 '{attribute}', '{e}', '{a}', 'neighbour', 0.8, 50, 50, 50, 50, 'legacy', {status})",
+                c.table
+            ))
+            .await;
+    }
+
+    /// What each name of a table shows, as a start reads it.
+    async fn shown(&self, table: &str) -> BTreeMap<String, Vec<String>> {
+        let c = &self.shadow.side;
+        let rows: Vec<(String, String, String, bool)> = match table {
+            "facts" => {
+                let s = crate::stores::cortex::hydrate(c, crate::bank::DIM).await;
+                let one = |r: &crate::stores::cortex::CortexRecord| {
+                    let entry = r.kind == "member";
+                    (r.entity.clone(), r.status.clone(), r.value.clone(), entry)
+                };
+                s.unwrap().records.iter().map(one).collect()
+            }
+            "world_facts" => {
+                let s = crate::stores::world::hydrate(c).await.unwrap();
+                let one = |r: &crate::stores::world::WorldRecord| {
+                    (r.entity.clone(), r.status.clone(), r.value.clone(), false)
+                };
+                s.records.iter().map(one).collect()
+            }
+            _ => {
+                let s = crate::stores::lessons::hydrate(c).await.unwrap();
+                let one = |r: &crate::stores::lessons::LessonRecord| {
+                    (r.entity.clone(), r.status.clone(), r.value.clone(), false)
+                };
+                s.records.iter().map(one).collect()
+            }
+        };
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (entity, status, value, entry) in rows {
+            let shown = out.entry(norm_key(&entity)).or_default();
+            match status.as_str() {
+                "current" if entry => shown.push(format!("+{value}")),
+                "current" => shown.push(format!("={value}")),
+                "contested" => shown.push(format!("?{value}")),
+                _ => {}
+            }
+            shown.sort();
+        }
+        out
+    }
+
+    async fn shows(&self, table: &str, text: &str) -> Vec<String> {
+        let shown = self.shown(table).await;
+        shown
+            .get(&norm_key(&micro(text)))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The rows as they lie in the bank: untouched while this is the same.
+    async fn untouched(&self) -> Vec<String> {
+        untouched(&self.shadow.side).await
+    }
+
+    /// Every row by its table and id, without the columns the correction may
+    /// write.
+    async fn kept(&self) -> BTreeMap<(String, i64), Value> {
+        let mut out = BTreeMap::new();
+        for table in TABLES {
+            let sql = format!(
+                "SELECT id, to_jsonb(t) - '{{entity_norm,attribute_norm,status,superseded_at,\
+                 superseded_by_value,kind,value_norm}}'::text[] FROM {table} t"
+            );
+            for r in self.shadow.side.query(&sql, &[]).await.unwrap() {
+                out.insert((table.to_string(), r.get(0)), r.get(1));
+            }
+        }
+        out
+    }
+
+    /// Every row of the facts that bear an old name today.
+    async fn neighbours(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for table in TABLES {
+            let sql = format!(
+                "SELECT to_jsonb(t) - 'id' FROM {table} t WHERE value = 'neighbour' ORDER BY entity"
+            );
+            let rows = self.shadow.side.query(&sql, &[]).await.unwrap();
+            out.extend(rows.iter().map(|r| r.get::<_, Value>(0)));
+        }
+        out
+    }
+
+    /// One call of an MCP tool, as the daemon serves it.
+    async fn call(&self, tool: &str, args: Value) -> Value {
+        let svc = &self.shadow.service;
+        let principals = Arc::new(crate::auth::PrincipalStore::new());
+        let board = Arc::new(crate::board::Board::new(
+            svc.config.coordination.clone(),
+            self.dsn.clone(),
+            svc.clone(),
+            principals.clone(),
+        ));
+        svc.install(&board);
+        let tokens = crate::auth::EnvTokens::from_lookup(&|_| None);
+        let app = crate::http::App::new(svc.clone(), tokens, principals, None, board);
+        if tool == "session start" {
+            let q = crate::session_hook::SessionStartQuery {
+                principal: Some("default"),
+                session_id: Some("session-a"),
+                source: Some("startup"),
+                plugin_version: None,
+                plugin_hooks_digest: None,
+                launcher: None,
+                project: None,
+                token_rejected: false,
+            };
+            return json!(crate::session_hook::hook_session_start(&app, q).await);
+        }
+        let ident = crate::mcp::dispatch::CallIdentity {
+            principal: "default".into(),
+            writer: "fixture".into(),
+            header_session: None,
+            transport_session: None,
+            headers: Default::default(),
+        };
+        let call = crate::mcp::dispatch::ToolCall {
+            args: args.as_object().unwrap(),
+            ident: &ident,
+        };
+        match crate::mcp::dispatch::registry()[tool](&app, call).await {
+            Ok(out) => out,
+            Err(e) => json!({"error": format!("{e:?}")}),
+        }
+    }
+
+    /// See [`FUSE`]: it burns at the first row until told otherwise.
+    async fn lay_fuse(&self) {
+        self.shadow.exec(FUSE).await;
+        for table in WRITTEN {
+            self.shadow
+                .exec(&format!(
+                    "CREATE TRIGGER old_names_burn BEFORE INSERT OR UPDATE OR DELETE ON {table} \
+                     FOR EACH ROW EXECUTE FUNCTION old_names_burn()"
+                ))
+                .await;
+        }
+    }
+
+    /// A note, and the answer to forgetting it.
+    async fn note(&self, text: &str, k: usize) -> i64 {
+        self.shadow.insert(text, k).await
+    }
+    async fn forget_note(&self, text: &str) {
+        let out = self
+            .call("memory_forget", json!({"scope": "memory", "text": text}))
+            .await;
+        assert!(out.get("error").is_none(), "{out}");
+    }
+}
+
+async fn untouched(c: &tokio_postgres::Client) -> Vec<String> {
+    let mut out = Vec::new();
+    for table in WRITTEN {
+        let sql =
+            format!("SELECT ctid::text || ' ' || xmin::text || ' ' || t::text FROM {table} t");
+        let rows = c.query(&sql, &[]).await.unwrap();
+        out.extend(
+            rows.iter()
+                .map(|r| format!("{table} {}", r.get::<_, String>(0))),
+        );
+    }
+    out.sort();
+    out
+}
+
+/// The changes made to each case, each on a copy of its own.
+const CHANGES: [&str; 6] = ["read", "set", "confirm", "add", "remove", "forget"];
+
+/// After a start every name shows what it showed before (of two single values
+/// the one confirmed last), every row is still there, the fact beside it is
+/// untouched, and the next start writes nothing.
+/// Then every change that is made stays after a further start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_what_is_shown_stays_and_what_is_changed_stays_changed() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    for c in CASES {
+        for change in CHANGES {
+            bank.write(c, &format!("{} {change}", c.name)).await;
+        }
+    }
+    for c in CASES {
+        let shown = bank.shows(c.table, &format!("{} read", c.name)).await;
+        assert_eq!(shown, c.before, "{}: before", c.name);
+    }
+    let (kept, neighbours) = (bank.kept().await, bank.neighbours().await);
+
+    let bank = bank.restart().await;
+    assert_eq!(
+        bank.shadow
+            .service
+            .ensure_init()
+            .await
+            .unwrap()
+            .storage
+            .old_names,
+        None
+    );
+    for c in CASES {
+        for change in CHANGES {
+            let text = format!("{} {change}", c.name);
+            assert_eq!(bank.shows(c.table, &text).await, c.after, "{text}: after");
+        }
+    }
+    // What gave way is history: replaced by the value that stayed, then.
+    let sql = "SELECT status, superseded_by_value, superseded_at FROM facts WHERE entity = $1 \
+               AND value = 'b'";
+    let lost = micro("old confirmed last read");
+    let lost = bank.shadow.side.query_one(sql, &[&lost]).await.unwrap();
+    assert_eq!(
+        (lost.get(0), lost.get(1), lost.get(2)),
+        ("superseded".to_string(), "a".to_string(), 300.0)
+    );
+    // Only the restored lessons lose a row: the one that says "retired".
+    let mut now = bank.kept().await;
+    let gone: Vec<_> = kept.iter().filter(|(k, _)| !now.contains_key(*k)).collect();
+    assert_eq!(gone.len(), 2 * CHANGES.len(), "{gone:?}");
+    assert!(gone.iter().all(|((table, _), row)| {
+        table == "lessons"
+            && row["entity"]
+                .as_str()
+                .unwrap()
+                .starts_with("restored lesson")
+    }));
+    now.retain(|k, row| kept[k] != *row);
+    assert!(now.is_empty(), "changed otherwise: {now:?}");
+    assert_eq!(bank.neighbours().await, neighbours);
+    for table in TABLES {
+        let sql = format!("SELECT entity, attribute, entity_norm, attribute_norm FROM {table}");
+        for r in bank.shadow.side.query(&sql, &[]).await.unwrap() {
+            let today = crate::stores::cortex::slot_key(r.get(0), r.get(1));
+            assert_eq!((r.get(2), r.get(3)), today, "{table}");
+        }
+    }
+
+    let lie = bank.untouched().await;
+    let bank = bank.restart().await;
+    assert_eq!(bank.untouched().await, lie, "a second start wrote");
+
+    let mut expected = BTreeMap::new();
+    for c in CASES {
+        for change in CHANGES {
+            let text = format!("{} {change}", c.name);
+            let shown = change_one(&bank, c, change, &text).await;
+            expected.insert(text, (c.table, shown));
+        }
+    }
+    let after: Vec<Value> = bank.neighbours().await;
+    let bank = bank.restart().await;
+    for (text, (table, shown)) in expected {
+        assert_eq!(
+            bank.shows(table, &text).await,
+            shown,
+            "{text}: a start later"
+        );
+    }
+    assert_eq!(after, neighbours, "a change reached the fact beside it");
+    assert_eq!(bank.neighbours().await, neighbours);
+    bank.close().await;
+}
+
+/// Makes one change and returns what the name must show from then on.
+async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<String> {
+    let (entity, attribute) = (micro(text), micro("attribute"));
+    let shown: Vec<String> = c.after.iter().map(|s| s.to_string()).collect();
+    let of = |sign: char| shown.iter().find_map(|s| s.strip_prefix(sign));
+    let (single, entry) = (of('='), of('+'));
+    let slot = |key: &str, value: &str| {
+        let mut args = json!({"entity": entity, "attribute": attribute, "origin": "user",
+                              "confidence": 0.9, "source_url": "https://example.com/a"});
+        args[key] = json!(value);
+        args
+    };
+    let set = match c.table {
+        "facts" => "memory_fact_set",
+        "world_facts" => "memory_world_set",
+        // The dream alone writes lessons: `db_a_lesson_goes_with_its_notes`.
+        _ => "",
+    };
+    let (tool, args, expected) = match change {
+        "set" if entry.is_none() && !set.is_empty() => {
+            // A question stays open until the user answers it.
+            let mut all = vec!["=new".to_string()];
+            all.extend(shown.iter().filter(|s| s.starts_with('?')).cloned());
+            (set, slot("value", "new"), all)
+        }
+        "confirm" if entry.is_none() && single.is_some() && !set.is_empty() => {
+            (set, slot("value", single.unwrap()), shown.clone())
+        }
+        "add" if c.table == "facts" && single.is_none() => {
+            let mut all = shown.clone();
+            all.push("+new".into());
+            ("memory_set_add", slot("member", "new"), all)
+        }
+        "remove" if entry.is_some() => {
+            let mut rest = shown.clone();
+            rest.retain(|s| s[1..] != *entry.unwrap() || s.starts_with('='));
+            ("memory_set_remove", slot("member", entry.unwrap()), rest)
+        }
+        "forget" => {
+            let scope = match c.table {
+                "facts" => "fact",
+                "world_facts" => "world",
+                _ => "lesson",
+            };
+            (
+                "memory_forget",
+                json!({"scope": scope, "entity": entity}),
+                vec![],
+            )
+        }
+        _ => return shown,
+    };
+    let out = bank.call(tool, args).await;
+    assert!(out.get("error").is_none(), "{text}: {out}");
+    let table = bank.shows(c.table, text).await;
+    assert_eq!(table, expected, "{text}: {out}");
+    table
+}
+
+/// A single value and its list, a value confirmed by a note, and the links
+/// of both: a note that is forgotten takes what only it supplied, and
+/// nothing that somebody else also said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_fact_keeps_its_notes_and_no_others() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    let first = bank.note("the first note", 1).await;
+    let second = bank.note("the second note", 2).await;
+    // An older value without a known source beside the entry a note supplied.
+    bank.row("facts", "joined", (Python, "=", "fast", 100, 200), &[])
+        .await;
+    bank.row("facts", "joined", (Today, "+", "fast", 100, 100), &[first])
+        .await;
+    bank.row("facts", "joined", (Today, "+", "slow", 300, 300), &[])
+        .await;
+    bank.row("facts", "both", (Python, "+", "fast", 100, 200), &[first])
+        .await;
+    bank.row("facts", "both", (Today, "+", "fast", 100, 100), &[second])
+        .await;
+    bank.row("facts", "traced", (Python, "=", "fast", 100, 100), &[first])
+        .await;
+    bank.row("facts", "shared", (Python, "=", "fast", 100, 100), &[first])
+        .await;
+    // Two equal entries become one with what is known of either. A tier given
+    // directly outranks the same one a dream gave.
+    bank.row("facts", "tiers", (Python, "+", "fast", 100, 100), &[])
+        .await;
+    bank.row("facts", "tiers", (Today, "+", "fast", 200, 200), &[])
+        .await;
+    let tiers = micro("tiers");
+    bank.shadow
+        .exec(&format!(
+            "UPDATE facts SET support = '[\"agent\", \"user\"]', provenance = \
+             '[\"dream:user\", \"episode-2\"]' WHERE entity = '{tiers}' AND asserted_at = 100; \
+             UPDATE facts SET provenance = '[\"dream:agent\", \"episode-1\"]' \
+             WHERE entity = '{tiers}' AND asserted_at = 200"
+        ))
+        .await;
+    let neighbour = &CASES[0];
+    bank.write(
+        &Case {
+            rows: &[],
+            ..*neighbour
+        },
+        "shared",
+    )
+    .await;
+    let attribute = norm_key(&greek("attribute"));
+    for (text, note) in [
+        ("traced", first),
+        ("traced", second),
+        ("shared", first),
+        ("shared", second),
+    ] {
+        let name = norm_key(&greek(text));
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO memory_traces VALUES ('{name}', '{attribute}', {note}, 7); \
+                 INSERT INTO memory_trace_invalidations VALUES ('{name}', '{attribute}', {note}, \
+                 8, 'superseded')"
+            ))
+            .await;
+    }
+
+    let bank = bank.restart().await;
+    // Where the old name is another fact's own, only the note this fact names.
+    for (text, notes) in [("traced", vec![first, second]), ("shared", vec![first])] {
+        for (table, note) in [
+            ("memory_traces", "entry_id"),
+            ("memory_trace_invalidations", "source_entry_id"),
+        ] {
+            for (name, notes) in [(micro(text), &notes), (greek(text), &vec![first, second])] {
+                let sql = format!("SELECT {note} FROM {table} WHERE entity_norm = $1 ORDER BY 1");
+                let rows = bank
+                    .shadow
+                    .side
+                    .query(&sql, &[&norm_key(&name)])
+                    .await
+                    .unwrap();
+                let found: Vec<i64> = rows.iter().map(|r| r.get(0)).collect();
+                assert_eq!(found, *notes, "{table}: {name}");
+            }
+        }
+    }
+    assert_eq!(bank.shows("facts", "joined").await, ["+fast", "+slow"]);
+    let sql = "SELECT support, provenance, origin FROM facts WHERE entity = $1 \
+               AND status = 'current'";
+    let one = bank.shadow.side.query_one(sql, &[&tiers]).await.unwrap();
+    assert_eq!(one.get::<_, Value>(0), json!(["agent", "user"]));
+    assert_eq!(
+        one.get::<_, Value>(1),
+        json!(["dream:user", "episode-1", "episode-2"])
+    );
+    assert_eq!(one.get::<_, String>(2), "user");
+    bank.forget_note("the first note").await;
+    let shown = [
+        ("joined", vec!["+fast", "+slow"]),
+        ("both", vec!["+fast"]),
+        ("traced", vec![]),
+        ("shared", vec![]),
+    ];
+    for (text, expected) in &shown {
+        assert_eq!(bank.shows("facts", text).await, *expected, "{text}");
+    }
+    let bank = bank.restart().await;
+    for (text, expected) in &shown {
+        assert_eq!(
+            bank.shows("facts", text).await,
+            *expected,
+            "{text}: a start later"
+        );
+    }
+    bank.forget_note("the second note").await;
+    assert!(bank.shows("facts", "both").await.is_empty());
+    bank.close().await;
+}
+
+/// A lesson goes with its last note, not before; one the user restored stays
+/// when another note is forgotten (#2508, #2519).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_lesson_goes_with_its_notes() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    // Forgotten by name, and its row compacted away since.
+    bank.row("lessons", "forgotten", (Today, "=", "b", 200, 200), &[])
+        .await;
+    let bank = bank.restart().await;
+    let slot = json!({"scope": "lesson", "entity": micro("forgotten")});
+    let out = bank.call("memory_forget", slot).await;
+    assert!(out.get("error").is_none(), "{out}");
+    bank.shadow.exec("DELETE FROM lessons").await;
+    let mut notes = BTreeMap::new();
+    for (k, text) in ["one", "two", "gone", "other"].into_iter().enumerate() {
+        notes.insert(text, bank.note(&format!("the note {text}"), k + 1).await);
+    }
+    let lineage = async |text: &str, notes: &[i64]| {
+        let (e, a) = (norm_key(&greek(text)), norm_key(&greek("attribute")));
+        let record = json!({"lesson": "a", "asserted_at": 100.0, "source_entry_ids": notes});
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO store_decisions (store, entity_norm, attribute_norm, action, \
+                 decided_by, reason, record, decided_at) VALUES ('lesson', '{e}', '{a}', \
+                 'lineage', 'lesson_synthesis', 'verified_dependencies', '{record}', 100)"
+            ))
+            .await;
+    };
+    let old = (Python, "=", "a", 100, 100);
+    bank.row("lessons", "of one", old, &[notes["one"]]).await;
+    lineage("of one", &[notes["one"]]).await;
+    // The second note confirmed it under a version that found no lineage.
+    bank.row("lessons", "of two", old, &[notes["one"], notes["two"]])
+        .await;
+    lineage("of two", &[notes["one"]]).await;
+    bank.row(
+        "lessons",
+        "restored",
+        (Today, "= retired", "a", 100, 100),
+        &[notes["gone"]],
+    )
+    .await;
+    bank.row("lessons", "restored", old, &[notes["gone"]]).await;
+    lineage("restored", &[notes["gone"]]).await;
+
+    // An older text of the lesson forgotten above, still under the old name.
+    bank.row(
+        "lessons",
+        "forgotten",
+        (Python, "= superseded", "a", 100, 100),
+        &[notes["gone"]],
+    )
+    .await;
+    lineage("forgotten", &[notes["gone"]]).await;
+
+    let bank = bank.restart().await;
+    // Its forgetting is still the last word on it, so it can be taken back.
+    let slot = json!({"action": "restore_slot", "store": "lesson", "src": micro("forgotten")});
+    let out = bank.call("memory_graph_review", slot).await;
+    assert!(out.get("error").is_none(), "{out}");
+    assert_eq!(bank.shows("lessons", "forgotten").await, ["=b"]);
+    let shows = async |bank: &Bank, left: &[&str], when: &str| {
+        for text in ["of one", "of two", "restored"] {
+            let shown = bank.shows("lessons", text).await;
+            assert_eq!(
+                shown == ["=a"],
+                left.contains(&text),
+                "{text}: {when}: {shown:?}"
+            );
+        }
+    };
+    shows(&bank, &["of one", "of two", "restored"], "after the start").await;
+    bank.forget_note("the note other").await;
+    shows(
+        &bank,
+        &["of one", "of two", "restored"],
+        "another note forgotten",
+    )
+    .await;
+    bank.forget_note("the note one").await;
+    shows(&bank, &["of two", "restored"], "one forgotten").await;
+    let bank = bank.restart().await;
+    shows(
+        &bank,
+        &["of two", "restored"],
+        "one forgotten, a start later",
+    )
+    .await;
+    bank.forget_note("the note two").await;
+    shows(&bank, &["restored"], "two forgotten").await;
+    let bank = bank.restart().await;
+    shows(&bank, &["restored"], "two forgotten, a start later").await;
+    bank.close().await;
+}
+
+/// The correction fails, or the connection is killed, at each row it writes.
+/// The bank is as it was, the daemon opens it unless it was killed, and the
+/// next start corrects it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
+    let _guard = DB.lock().await;
+    for kill in [false, true] {
+        let bank = Bank::empty().await;
+        let note = bank.note("a note", 1).await;
+        for c in CASES {
+            bank.write(c, c.name).await;
+        }
+        let traced = (norm_key(&greek("one value")), norm_key(&greek("attribute")));
+        let lesson = json!({"lesson": "a", "asserted_at": 100.0, "source_entry_ids": [note]});
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO memory_traces VALUES ('{0}', '{1}', {note}, 7); \
+                 UPDATE facts SET provenance = '[\"entry:{note}\"]' WHERE entity = '{2}'; \
+                 INSERT INTO store_decisions (store, entity_norm, attribute_norm, action, \
+                 decided_by, reason, record, decided_at) VALUES ('lesson', '{3}', '{1}', \
+                 'lineage', 'lesson_synthesis', 'verified_dependencies', '{lesson}', 100)",
+                traced.0,
+                traced.1,
+                micro("one value"),
+                norm_key(&greek("lesson")),
+            ))
+            .await;
+        bank.lay_fuse().await;
+        let Bank { dsn, model, shadow } = bank;
+        // Release the writer's place, keep the second connection.
+        let (side, task) = crate::storage::connect(
+            &crate::storage::parse_dsn(&dsn).unwrap(),
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        shadow.close().await;
+        let lie = untouched(&side).await;
+        let mut rows = 0;
+        loop {
+            rows += 1;
+            side.batch_execute(&format!(
+                "SELECT setval('old_names_rows', 1, false); UPDATE old_names_fuse SET at = {rows}, \
+                 kill = {kill}"
+            ))
+            .await
+            .unwrap();
+            let opened = Storage::open(&dsn).await;
+            let burnt: i64 = side
+                .query_one("SELECT last_value FROM old_names_rows", &[])
+                .await
+                .unwrap()
+                .get(0);
+            if burnt < rows {
+                let storage = opened.unwrap();
+                assert_eq!(storage.old_names, None);
+                storage.close().await;
+                break;
+            }
+            match opened {
+                Ok(storage) => {
+                    assert!(!kill, "row {rows}: opened on a killed connection");
+                    assert!(storage.old_names.is_some(), "row {rows}: failed silently");
+                    storage.close().await;
+                }
+                Err(e) => assert!(kill, "row {rows}: kept closed: {e:?}"),
+            }
+            assert_eq!(untouched(&side).await, lie, "row {rows}: half corrected");
+        }
+        assert!(rows > 40, "stopped at {rows} rows only");
+        drop(side);
+        let _ = task.await;
+        let bank = Bank {
+            shadow: Shadow::open_with(&dsn, &model, false, false).await,
+            dsn,
+            model,
+        };
+        for c in CASES {
+            assert_eq!(bank.shows(c.table, c.name).await, c.after, "{}", c.name);
+        }
+        bank.close().await;
+    }
+}
+
+/// Fails, or ends the connection, at the row whose number is in `at`. The
+/// sequence keeps counting when the transaction is undone.
+const FUSE: &str = "CREATE SEQUENCE old_names_rows; \
+    CREATE TABLE old_names_fuse (at BIGINT, kill BOOL); \
+    INSERT INTO old_names_fuse VALUES (1, false); \
+    CREATE FUNCTION old_names_burn() RETURNS trigger LANGUAGE plpgsql AS $$ \
+    DECLARE f old_names_fuse; BEGIN SELECT * INTO f FROM old_names_fuse; \
+    IF nextval('old_names_rows') = f.at THEN \
+    IF f.kill THEN PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5); \
+    ELSE RAISE EXCEPTION 'refused by the test' USING DETAIL = 'the value of the row'; END IF; \
+    END IF; IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$";
+
+/// While the correction fails the daemon serves the bank as the version before
+/// did, and says so where a user reads it, without naming a fact. A later
+/// start that succeeds says nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_the_user_is_told_while_the_correction_fails() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    for c in CASES {
+        bank.write(c, c.name).await;
+    }
+    let told = async |bank: &Bank| {
+        let principals = crate::auth::PrincipalStore::new();
+        let health = crate::health::payload(&bank.shadow.service, &principals, false).await;
+        let start = bank.call("session start", json!({})).await;
+        assert_eq!(health["status"], "ok");
+        (
+            health.get("old_names_warning").cloned(),
+            start.as_str().unwrap().to_string(),
+        )
+    };
+    bank.lay_fuse().await;
+    bank.shadow.exec("DROP INDEX lessons_slot_idx").await;
+    let bank = bank.restart().await;
+    let index = "SELECT to_regclass('lessons_slot_idx') IS NOT NULL";
+    let index = bank.shadow.side.query_one(index, &[]).await.unwrap();
+    assert!(
+        index.get::<_, bool>(0),
+        "the rest of the start was undone too"
+    );
+    let (health, start) = told(&bank).await;
+    let notice = health.expect("/health says nothing");
+    let notice = notice.as_str().unwrap();
+    assert!(start.contains(notice), "{start}");
+    assert!(notice.contains("Restart the daemon"), "{notice}");
+    for c in CASES {
+        assert_eq!(bank.shows(c.table, c.name).await, c.before, "{}", c.name);
+        assert!(!notice.contains(&micro(c.name)));
+    }
+    // The fuse is burnt. A list the load reads as empty does not stop the
+    // correction either.
+    for table in ["facts", "world_facts", "lessons"] {
+        let sql = format!("UPDATE {table} SET support = '[1]', provenance = '[1]'");
+        bank.shadow.exec(&sql).await;
+    }
+    let bank = bank.restart().await;
+    let (health, start) = told(&bank).await;
+    assert_eq!(health, None);
+    assert!(!start.contains("older version gave them"), "{start}");
+    bank.close().await;
+}
+
+/// A bank without old names is not written to at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_bank_without_old_names_is_not_written_to() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    let mut names = BTreeSet::new();
+    for c in CASES {
+        // The first row of each kind under today's name: no two compete.
+        let (_, kind, value, at, confirmed) = c.rows[0];
+        bank.row(c.table, c.name, (Today, kind, value, at, confirmed), &[])
+            .await;
+        bank.write(&Case { rows: &[], ..*c }, c.name).await;
+        names.insert(c.name);
+    }
+    assert_eq!(names.len(), CASES.len());
+    let lie = bank.untouched().await;
+    let bank = bank.restart().await;
+    assert_eq!(bank.untouched().await, lie);
+    bank.close().await;
+}

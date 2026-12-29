@@ -682,6 +682,7 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         if !stall.is_empty() {
             prefix.push(stall);
         }
+        prefix.extend(ready.storage.old_names.map(str::to_string));
         if !is_continued(q.source) {
             let health = crate::dream::service::review_queue_health(
                 ready,
