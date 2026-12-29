@@ -42,6 +42,21 @@ Outside contributors arrange none of this; the maintainer's session does.
   content. Check that the log header names the model and effort, and report a
   missing or failed review.
 
+## What Codex reports
+
+Report P0–P2 only, once per cause. A review with no findings is valid.
+For a code finding, trace the failure to the diff and check that the base
+works on the same trigger. Show what breaks in ordinary supported use,
+including concurrent sessions, cancellation, a kill or restart, a full
+disk, a service error, an upgrade, existing data and platform differences.
+An input the format merely allows or a contrived host arrangement counts
+only if someone can use it to cross a security boundary.
+
+Also report false claims, misleading guidance and missing required evidence.
+A missing required changelog fragment, test for new behaviour or installation
+setup is P2. Leave findings declined in the PR or a commit message closed
+unless they involve P0, P1, security or data loss.
+
 ## What blocks
 
 - A finding blocks when it shows a breached requirement, a supported

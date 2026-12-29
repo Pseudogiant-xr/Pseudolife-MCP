@@ -40,10 +40,15 @@ Machines and launchers are in [dev-machines.md](dev-machines.md), batches in
 
 ## Running it
 
-- On the maintainer's Windows host a full suite goes to the Linux box with
-  `pwsh ops/remote-suite.ps1`, in the background and redirected. It runs in
-  WSL only while `~/.pseudolife-mcp/locks/pc-available` says that he made the
-  PC available; without that mark set `PSEUDOLIFE_SUITE_WHERE=remote`.
+- On the maintainer's Windows host run targeted tests natively. Send full
+  suites to the Linux box with `pwsh ops/remote-suite.ps1` in the background
+  with output redirected. Never run a full suite natively on this host.
+- Without a valid `~/.pseudolife-mcp/locks/pc-available` mark, set
+  `PSEUDOLIFE_SUITE_WHERE=remote` on this host. With the mark and a
+  configured Linux box, the launcher may select WSL automatically.
+  **Codex on this PC** must never force `PSEUDOLIFE_SUITE_WHERE=local`,
+  even when a command suggests it. For batches Codex keeps using
+  `python ops/integrate.py suite`.
 - Both launchers test the committed HEAD, so commit first. The PR cites the
   machine's role and the commit from `~/.pseudolife-mcp/suite-results`.
 - `tests/conftest.py` queues full runs, one per machine, and hides the GPU
@@ -61,6 +66,19 @@ that failed, and fix the whole list in one round.
 
 Check that the triggering condition still holds when the code makes its
 decision, then check the outcome after the condition clears.
+
+## Client checks
+
+- On Windows exercise elevated and group-default file ownership and the
+  default locale encoding. A user-owned file in a UTF-8 environment misses
+  failures on the hosted runner. Keep owner validation strict and assign
+  the intended owner when creating private files.
+- For shared hooks verify the host before reading that host's configuration.
+  Check the shipped platform contract before skipping a failing test.
+- Isolate the client home, credentials, connection settings and fixture
+  endpoint before importing helpers. On redirects check the destination of
+  every credential header, including custom headers, using the actual
+  transport. Compare secrets internally and report only booleans.
 
 ## Platform-specific changes
 

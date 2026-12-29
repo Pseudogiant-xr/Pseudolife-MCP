@@ -115,7 +115,9 @@ it dispatches to.
   or the run when the box cannot be probed. Without that statement it
   waits for the box, saying so once a minute, and refuses a box it cannot
   probe. `PSEUDOLIFE_SUITE_WHERE=local|remote` forces a
-  machine, and `local` says it overrides the rule. With no box configured,
+  machine, and `local` says it overrides the rule. For Codex on the
+  maintainer's PC, [the host rules](testing.md#running-it) apply to these
+  options. With no box configured,
   local WSL runs as before. The first lines name the machine and why. Its
   log and a JSON result (machine, commit, exit code, pytest's summary line,
   whether the real native client ran) land in
