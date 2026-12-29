@@ -57,6 +57,7 @@ def expected(saved, inherited):
 def banks():
     seen = {}
     servers = {}
+    senders = []
 
     def bank(name):
         class Handler(BaseHTTPRequestHandler):
@@ -66,6 +67,7 @@ def banks():
             def answer(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 seen[name].append(self.headers.get("Authorization"))
+                senders.append(self.headers.get("User-Agent"))
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"allow\n")
@@ -77,7 +79,7 @@ def banks():
         Thread(target=servers[name].serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{servers[name].server_port}"
 
-    yield {name: bank(name) for name in ("saved", "other")}, seen
+    yield {name: bank(name) for name in ("saved", "other")}, seen, senders
     for server in servers.values():
         server.shutdown()
         server.server_close()
@@ -126,10 +128,12 @@ def plain(name):
 def test_the_saved_connection_counts_while_it_can_be_read(tmp_path, banks, hook, saved):
     if os.name == "nt" and ".sh" in hook:
         pytest.skip("Codex runs lifecycle.ps1 on Windows, and Git Bash refuses these files")
-    urls, seen = banks
+    urls, seen, senders = banks
     home = tmp_path / "home"
     connection = home / "pseudolife" / "connection.json"
     path = token_file(home, saved, urls)
+    # Without this folder the prompt hook's script asks no client.
+    (tmp_path / "digests").mkdir(mode=0o700)
     write_connection(connection, connection_payload(
         urls["saved"], path.as_posix() if path else ""))
     other = home / "other.token"
@@ -152,13 +156,16 @@ def test_the_saved_connection_counts_while_it_can_be_read(tmp_path, banks, hook,
         assert got == want, (hook, saved, name)
         assert set(seen["saved"]) <= {want}, (hook, saved, name)
         assert seen["other"] == [], (hook, saved, name)
+    # The client names itself so; curl and PowerShell do not.
+    by_client = {sender.startswith("Python-urllib/") for sender in senders}
+    assert by_client == {hook.endswith(" by client")}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Codex runs lifecycle.ps1 on Windows, which "
                     "reads the file once")
 @pytest.mark.parametrize("hook", [hook for hook in HOOKS if hook.endswith(".sh")])
 def test_the_saved_connection_is_read_once(tmp_path, banks, hook):
-    urls, seen = banks
+    urls, seen, _ = banks
     home = tmp_path / "home"
     connection = home / "pseudolife" / "connection.json"
     files = {name: home / f"{name}.token" for name in urls}

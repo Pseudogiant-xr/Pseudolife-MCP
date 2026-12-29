@@ -152,29 +152,28 @@ pub(super) async fn get_bounded_no_redirect(
     .await
 }
 
-/// How long a prompt waits for a connection, name lookup and every address
-/// together, as the script's `curl --connect-timeout 1`. A loopback daemon
-/// accepts within milliseconds, whereas Windows reports a refusal there only
-/// after about two seconds of retries (issue #2330).
-const PROMPT_CONNECT: Duration = Duration::from_secs(1);
+/// How long a prompt waits for a loopback daemon, which accepts within
+/// milliseconds, whereas Windows reports a refusal there only after about two
+/// seconds of retries (issue #2330).
 const PROMPT_CONNECT_LOOPBACK: Duration = Duration::from_millis(250);
 /// An address that has not answered by then gets company from the next one.
 const PROMPT_NEXT_ADDRESS: Duration = Duration::from_millis(200);
 
-/// [`get`] without redirects for the plugin's prompt hook, with its own
-/// bounds on connecting.
+/// [`get`] without redirects for the plugin's prompt hook. The name lookup and
+/// every address together have `connect`.
 pub(super) async fn get_at_a_prompt(
     origin: &str,
     target: &str,
     authorization: Option<&[u8]>,
     timeout: Duration,
+    connect: Duration,
 ) -> Option<Reply> {
     exchange_with(
         &format!("{origin}{target}"),
         authorization,
         None,
         timeout,
-        true,
+        Some(connect),
         (None, Some(0)),
         false,
         None,
@@ -384,7 +383,7 @@ async fn exchange(
         authorization,
         body,
         timeout,
-        false,
+        None,
         limits,
         short_reads,
         tls,
@@ -406,24 +405,36 @@ async fn connect_in_turn(host: &str, port: u16, timeout: Duration) -> Result<Tcp
     Err(last.map_or(NoReply::Other, NoReply::Connect))
 }
 
+async fn connect_within(
+    limit: Duration,
+    lookup: impl Future<Output = Option<Vec<SocketAddr>>>,
+) -> Option<TcpStream> {
+    tokio::time::timeout(limit, async { first_to_accept(lookup.await?).await })
+        .await
+        .ok()?
+}
+
 /// Tries the addresses in their order, the next one as soon as the one before
-/// fails or is slow, so a dead one does not use up the prompt's second.
+/// fails or is slow, so a dead one does not use up the prompt's time.
 async fn first_to_accept(addresses: Vec<SocketAddr>) -> Option<TcpStream> {
     let mut waiting = addresses.into_iter();
     let mut attempts = tokio::task::JoinSet::new();
     loop {
         if let Some(address) = waiting.next() {
-            let limit = if address.ip().to_canonical().is_loopback() {
-                PROMPT_CONNECT_LOOPBACK
-            } else {
-                PROMPT_CONNECT
-            };
-            attempts.spawn(tokio::time::timeout(limit, TcpStream::connect(address)));
+            attempts.spawn(async move {
+                let attempt = TcpStream::connect(address);
+                if address.ip().to_canonical().is_loopback() {
+                    let limited = tokio::time::timeout(PROMPT_CONNECT_LOOPBACK, attempt);
+                    limited.await.ok()?.ok()
+                } else {
+                    attempt.await.ok()
+                }
+            });
         } else if attempts.is_empty() {
             return None;
         }
         let first = tokio::time::timeout(PROMPT_NEXT_ADDRESS, attempts.join_next()).await;
-        if let Ok(Some(Ok(Ok(Ok(stream))))) = first {
+        if let Ok(Some(Ok(Some(stream)))) = first {
             return Some(stream);
         }
     }
@@ -435,7 +446,7 @@ async fn exchange_with(
     authorization: Option<&[u8]>,
     body: Option<&[u8]>,
     timeout: Duration,
-    at_a_prompt: bool,
+    at_a_prompt: Option<Duration>,
     limits: Limits,
     short_reads: bool,
     tls: Option<Arc<rustls::ClientConfig>>,
@@ -459,15 +470,11 @@ async fn exchange_with(
         .trim_matches(['[', ']'])
         .to_owned();
     let port = parsed.port_or_known_default().ok_or(NoReply::Other)?;
-    let socket = if at_a_prompt {
-        tokio::time::timeout(PROMPT_CONNECT, async {
-            let found = tokio::net::lookup_host((host.as_str(), port)).await.ok()?;
-            first_to_accept(found.collect()).await
-        })
-        .await
-        .ok()
-        .flatten()
-        .ok_or(NoReply::Connect(None))?
+    let socket = if let Some(limit) = at_a_prompt {
+        let found = tokio::net::lookup_host((host.as_str(), port));
+        connect_within(limit, async { Some(found.await.ok()?.collect()) })
+            .await
+            .ok_or(NoReply::Connect(None))?
     } else {
         connect_in_turn(&host, port, timeout).await?
     };
@@ -1081,7 +1088,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_dead_address_does_not_use_up_the_prompts_second() {
+    async fn a_dead_address_does_not_use_up_the_prompts_time() {
         let open = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         // Nothing answers in these documentation networks (RFC 5737).
         let dead = |net| SocketAddr::from(([192, 0, net, 1], 9));
@@ -1092,11 +1099,25 @@ mod tests {
             open.local_addr().unwrap()
         );
         assert!(
-            started.elapsed() < PROMPT_CONNECT,
+            started.elapsed() < Duration::from_secs(2),
             "{:?}",
             started.elapsed()
         );
         assert!(first_to_accept(Vec::new()).await.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_slow_name_lookup_counts_against_the_prompts_limit() {
+        let open = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = open.local_addr().unwrap();
+        let lookup = || async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Some(vec![address])
+        };
+        let short = connect_within(Duration::from_millis(50), lookup()).await;
+        assert!(short.is_none());
+        let long = connect_within(Duration::from_secs(10), lookup()).await;
+        assert_eq!(long.unwrap().peer_addr().unwrap(), address);
     }
 
     #[tokio::test(flavor = "current_thread")]

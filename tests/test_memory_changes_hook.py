@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from tests import hook_helpers
 from tests.hook_helpers import (HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env,
                                 prompt_program, pwsh_run)  # noqa: F401
 
@@ -36,7 +37,7 @@ class _Daemon:
     redirect instead."""
 
     def __init__(self, bodies):
-        self.bodies, self.queries, self.auth = list(bodies), [], []
+        self.bodies, self.queries, self.auth, self.senders = list(bodies), [], [], []
         daemon = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -47,6 +48,7 @@ class _Daemon:
                 parts = urlsplit(self.path)
                 daemon.queries.append((parts.path, parse_qs(parts.query)))
                 daemon.auth.append(self.headers.get("Authorization"))
+                daemon.senders.append(self.headers.get("User-Agent"))
                 body = daemon.bodies.pop(0) if daemon.bodies else b""
                 if isinstance(body, tuple):
                     self.send_response(body[0])
@@ -78,6 +80,8 @@ HOOKS = ["bash", "native"]
 
 def _run_prompt_hook(hook, url, digest_dir, payload, tmp_path, **env_overrides):
     """``bash`` and ``native`` are the plugin's hooks."""
+    if hook_helpers.PROMPT_CLIENT:   # without this folder the script asks no client
+        digest_dir.mkdir(mode=0o700, exist_ok=True)
     env = isolated_env(tmp_path / "codex-home")
     env.update({"PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN": "fixture-token",
                 "PSEUDOLIFE_DIGEST_DIR": str(digest_dir)})
@@ -102,7 +106,7 @@ def _mark(digest_dir, session_id):
 
 
 @pytest.mark.parametrize("hook", HOOKS)
-def test_prompt_hook_prints_only_changes_and_advances_its_cursor(tmp_path, hook):
+def test_prompt_hook_prints_only_changes_and_advances_its_cursor(tmp_path, hook, prompt_program):
     note = "Memory changed since your last turn:\n- 1 new lesson; newest: prefer: x"
     daemon = _Daemon([b"100.500000\n", ("200.250000\n" + note + "\n").encode(),
                       b"300.000000\n"])
@@ -117,6 +121,9 @@ def test_prompt_hook_prints_only_changes_and_advances_its_cursor(tmp_path, hook)
     finally:
         daemon.close()
     assert (first, second, third) == ("", note + "\n", "")
+    # The client names itself so; curl and PowerShell do not.
+    assert [sender.startswith("Python-urllib/") for sender in daemon.senders] == [
+        prompt_program == "client"] * 3
     paths = {path for path, _ in daemon.queries}
     assert paths == {"/api/hook/memory-changes"}
     assert [q.get("session_id") for _, q in daemon.queries] == [["sess-1"]] * 3

@@ -24,6 +24,9 @@ use std::{
 pub const MODE: &str = "plugin-prompt";
 /// The whole request, inside the hook's five-second budget.
 const REQUEST: Duration = Duration::from_secs(2);
+/// Its connection, where the bash script had `curl --connect-timeout 1`. The
+/// PowerShell script had only the limit above.
+const CONNECT: Duration = Duration::from_secs(1);
 const LEDGER_LIMIT: u64 = 1_048_576;
 const LEDGER_LINES: usize = 2000;
 
@@ -263,7 +266,13 @@ async fn memory_note(session: &str, json: bool) -> Option<()> {
     let bearer = hook::bearer(token.as_deref())?;
     let reply = tokio::time::timeout(
         REQUEST,
-        super::hook_http::get_at_a_prompt(&url, &target, bearer.as_deref(), REQUEST),
+        super::hook_http::get_at_a_prompt(
+            &url,
+            &target,
+            bearer.as_deref(),
+            REQUEST,
+            if json { REQUEST } else { CONNECT },
+        ),
     )
     .await
     .ok()??;
