@@ -3136,6 +3136,9 @@ foreach ($selectedClient in $clients) {
             source = "skip"; status = "unavailable"; instructions = "skipped"
             recovery = $null
         }
+        # Put back below with $env:, which takes a variable that was not set away again.
+        # [Environment]::SetEnvironmentVariable leaves an empty one in PowerShell 7.5 and
+        # later, and Compose lets an empty one win over ops/.env.
         $savedCredentialToken = [Environment]::GetEnvironmentVariable(
             "PSEUDOLIFE_MCP_TOKEN", "Process")
         $savedCredentialFile = [Environment]::GetEnvironmentVariable(
@@ -3212,9 +3215,9 @@ foreach ($selectedClient in $clients) {
             } else {
                 "The existing Codex registration names the daemon at $(if ($codexCredentialUrl) { $codexCredentialUrl } else { '(none)' }), not the daemon at $DaemonUrl. Edit it in place in the Codex config.toml: set PSEUDOLIFE_MCP_DAEMON_URL=$DaemonUrl in [mcp_servers.pseudolife-memory.env], then re-run."
             }
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN", $savedCredentialToken, "Process")
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN_FILE", $savedCredentialFile, "Process")
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_DAEMON_URL", $savedCredentialUrl, "Process")
+            $env:PSEUDOLIFE_MCP_TOKEN = $savedCredentialToken
+            $env:PSEUDOLIFE_MCP_TOKEN_FILE = $savedCredentialFile
+            $env:PSEUDOLIFE_MCP_DAEMON_URL = $savedCredentialUrl
         }
         if ($codexCredentialBootstrapFailed) {
             $codexCredentialFailure = $codexSetup.recovery
@@ -3232,12 +3235,9 @@ foreach ($selectedClient in $clients) {
             } catch {
                 $setupLaunchFailed = $true
             } finally {
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_TOKEN", $savedCredentialToken, "Process")
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_TOKEN_FILE", $savedCredentialFile, "Process")
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_DAEMON_URL", $savedCredentialUrl, "Process")
+                $env:PSEUDOLIFE_MCP_TOKEN = $savedCredentialToken
+                $env:PSEUDOLIFE_MCP_TOKEN_FILE = $savedCredentialFile
+                $env:PSEUDOLIFE_MCP_DAEMON_URL = $savedCredentialUrl
             }
             try {
                 if ($setupLaunchFailed) { throw "Codex setup launch failed" }
