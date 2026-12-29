@@ -39,7 +39,7 @@ are unit tests in `src/mcp/binding.rs`. The binding table
 (`src/mcp/binding.json`) was generated from the frozen Python server by
 `mcp_binding_table.py`, which left with the Python oracle too.
 
-The W2-F coordination board's live, golden and mutant modes are documented in
+The coordination board's database tests (`board.boundary`) are documented in
 [`harness/board/README.md`](harness/board/README.md).
 
 ```bash

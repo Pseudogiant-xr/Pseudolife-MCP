@@ -192,7 +192,7 @@ class = "retained test tooling"
 reason = "The import blocker's own test imports the package to watch the blocker refuse it."
 
 [[rules]]
-globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
+globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/native_helper_standin.py"]
 kinds = ["command", "metadata", "path", "python-import"]
 class = "retained test tooling"
 reason = "The suite still imports or models Python components."

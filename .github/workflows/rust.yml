@@ -623,7 +623,7 @@ jobs:
         # PostgreSQL on a Linux engine and skip elsewhere. test_boundary.py
         # takes 2 s, for one timeout case's child (2026-12-27).
         timeout-minutes: 3
-        run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
+        run: python -m pytest -q rust/daemon/harness/board/test_boundary.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_expects.py rust/daemon/harness/test_dbstate_event_scores.py rust/daemon/harness/test_profile_bank_copy.py
       - *rust_toolchain
       - *rust_only_pin
       - *rust_cache_week

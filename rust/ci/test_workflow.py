@@ -2439,8 +2439,7 @@ def test_board_runner_checks_execute_on_both_platforms():
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
-                    ("rust/daemon/harness/board/test_norm.py",
-                     "rust/daemon/harness/board/test_run.py",
+                    ("rust/daemon/harness/board/test_boundary.py",
                      "rust/daemon/harness/test_pgdisposable_slices.py"), PYTEST_FILTERS)
 
 
