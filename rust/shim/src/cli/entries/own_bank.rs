@@ -8,7 +8,8 @@
 //! same. A stopped container is not started for this.
 //!
 //! An installer asks before it has a daemon that answers: [`leads`] goes by
-//! the port alone, and what answers can only speak against it.
+//! the port alone, and what answers can only speak against it. Only the
+//! address that `expose` set up needs an answer of this bank.
 use super::folders::Health;
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
