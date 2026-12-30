@@ -232,11 +232,24 @@ async fn board_codex_pull_registry_attaches_metadata_thread_lazily_and_closes_id
 #[tokio::test]
 async fn board_default_reads_checkin_route_and_registers_only_after_ready_answer() {
     let fixture = Fixture::new(0);
+    let (ready, gate) = Answer::text(200, b"ready").gated();
+    fixture.answer("coordination-start", ready);
     let home = Home::new();
     let runtime = runtime(&fixture, false);
-    let board =
-        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "")).await;
+    let options = registration_options(&runtime, &home, "");
+    let mut attaching = std::pin::pin!(Board::attach_options(runtime, options));
+    tokio::select! {
+        _ = &mut attaching => panic!("attach finished before the readiness answer"),
+        _ = fixture.wait_within("coordination-start", 1, Duration::from_secs(30)) => {}
+    }
+    assert_eq!(fixture.count("/register"), 0);
+    gate.release();
+    let board = attaching.await;
     assert!(board.board_checkin().await);
+    // A check-in can also mean registration moved to a background retry.
+    let context = board.operation_context().await.unwrap();
+    assert_eq!(context.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/register"), 1);
     {
         let requests = fixture.requests.lock().unwrap();
         assert!(requests[0].path.ends_with("/api/hook/coordination-start"));
@@ -259,6 +272,8 @@ async fn board_explicit_opt_out_is_quiet_and_opt_in_does_not_probe() {
     assert!(board.board_checkin().await);
     assert_eq!(fixture.count("coordination-start"), 0);
     assert_eq!(fixture.count("/register"), 1);
+    let context = board.operation_context().await.unwrap();
+    assert_eq!(context.headers["x-pl-agent"], "fixture-agent");
     board.close().await;
 }
 

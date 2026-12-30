@@ -229,6 +229,9 @@ async fn board_channel_default_opt_out_no_bearer_and_failed_checkin_matrix() {
             if codex {
                 let call = prepared(&board, json!({"threadId":BANK})).await;
                 assert_eq!(call.operation.headers.contains_key("x-pl-agent"), ready);
+            } else {
+                let context = board.operation_context().await.unwrap();
+                assert_eq!(context.headers.contains_key("x-pl-agent"), ready);
             }
             board.close().await;
         }
@@ -240,6 +243,7 @@ async fn board_channel_default_opt_out_no_bearer_and_failed_checkin_matrix() {
     let board =
         Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "")).await;
     assert!(!board.board_checkin().await);
+    assert_eq!(fixture.count("/context"), 1);
     assert_eq!(fixture.count("/register"), 0);
     board.close().await;
 }
