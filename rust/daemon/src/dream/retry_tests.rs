@@ -155,7 +155,7 @@ async fn only_an_explicit_input_refusal_can_set_aside_a_lone_note() {
         } else {
             (
                 400,
-                json!({"error": {"code": "context_length_exceeded", "message": "input too long"}}),
+                json!({"error": {"message": "request (5000 tokens) exceeds the available context size (4096 tokens)"}}),
             )
         }
     })

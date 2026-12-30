@@ -978,6 +978,12 @@ fn input_too_long(body: &[u8]) -> bool {
         .or_else(|| reply["message"].as_str());
     message.is_some_and(|s| {
         let lower = s.to_ascii_lowercase();
+        // llama.cpp can report the two token counts without a code.
+        if lower.starts_with("request (")
+            && lower.contains(") exceeds the available context size (")
+        {
+            return true;
+        }
         [
             "input too long",
             "input is too long",

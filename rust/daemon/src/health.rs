@@ -276,8 +276,10 @@ pub fn stall_fields(stall: &Map<String, Value>) -> Value {
 
 /// `_dream_stall`: the open stall record, read without the service lock.
 fn open_stall(svc: &Service) -> Option<Map<String, Value>> {
-    let tracker = svc.dream_run().stall.lock().ok()?;
-    tracker.snapshot().0.as_object().cloned()
+    let state = svc.dream_run();
+    let mut record = state.stall.lock().ok()?.snapshot().0.as_object()?.clone();
+    state.add_retry(&svc.runtime_config().dream, &mut record);
+    Some(record)
 }
 
 /// `_dream_tracking_error`'s code (the text before the first colon; the

@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -114,33 +115,51 @@ const MAX_RETRY_SECONDS: f64 = 3600.0;
 struct Retry {
     settings: DreamConfig,
     delay: f64,
-    until: f64,
+    until: Instant,
+}
+
+impl Retry {
+    fn remaining(&self, at: Instant) -> Option<f64> {
+        (at < self.until).then(|| (self.until - at).as_secs_f64())
+    }
 }
 
 impl RunState {
-    fn paused_until(&self, cfg: &DreamConfig, trigger: Trigger, at: f64) -> Option<f64> {
+    fn paused_for(&self, cfg: &DreamConfig, trigger: Trigger, at: Instant) -> Option<f64> {
         let mut retry = self.retry.lock().expect("extractor retry");
         let last = retry.as_ref()?;
         if matches!(trigger, Trigger::Rest | Trigger::Mcp) || last.settings != *cfg {
             *retry = None;
             return None;
         }
-        (at < last.until).then_some(last.until)
+        last.remaining(at)
     }
 
-    fn pause(&self, cfg: &DreamConfig, at: f64) -> f64 {
+    // The incident survives a settings change, but its old retry time
+    // does not. Translate the active monotonic pause only for display.
+    pub(crate) fn add_retry(&self, cfg: &DreamConfig, stall: &mut Map<String, Value>) {
+        let retry = self.retry.lock().expect("extractor retry");
+        if let Some(last) = retry.as_ref()
+            && last.settings == *cfg
+            && let Some(left) = last.remaining(Instant::now())
+        {
+            stall.insert("retry_at".into(), json!(now() + left));
+        }
+    }
+
+    fn pause(&self, cfg: &DreamConfig, at: Instant) -> f64 {
         let mut retry = self.retry.lock().expect("extractor retry");
         let delay = retry
             .as_ref()
             .map_or(cfg.sweep_interval_seconds, |r| r.delay * 2.0)
             .clamp(1.0, MAX_RETRY_SECONDS);
-        let until = at + delay;
+        let until = at + Duration::from_secs_f64(delay);
         *retry = Some(Retry {
             settings: cfg.clone(),
             delay,
             until,
         });
-        until
+        delay
     }
 
     fn clear_pause(&self) {
@@ -536,9 +555,6 @@ impl StallTracker {
                 .or(self.first_failure_at)
                 .unwrap_or(now);
             self.open(since);
-            if let (Some(stall), Some(retry)) = (&mut self.stall, result.get("retry_at")) {
-                stall.insert("retry_at".into(), retry.clone());
-            }
         }
     }
 
@@ -1608,7 +1624,7 @@ impl Pass<'_> {
         if failure.fault() == Fault::Input {
             self.ready.dream_run.clear_pause();
         } else {
-            let retry = self.ready.dream_run.pause(self.cfg, now());
+            let retry = now() + self.ready.dream_run.pause(self.cfg, Instant::now());
             out.insert("retry_at".into(), json!(retry));
         }
         out
@@ -2424,11 +2440,11 @@ where
         Ok(flight) => flight,
         Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
-    if let Some(until) = state.paused_until(cfg, trigger, now()) {
+    if let Some(left) = state.paused_for(cfg, trigger, Instant::now()) {
         flight.withdraw();
         return Start::Refused(Map::from_iter([
             ("skipped".into(), json!("extractor_backoff")),
-            ("retry_at".into(), json!(until)),
+            ("retry_at".into(), json!(now() + left)),
             ("pulled".into(), json!(0)),
             ("claims".into(), json!(0)),
         ]));
@@ -2890,7 +2906,6 @@ async fn run_locked(
         let _ws = ready.write.lock().await;
         super::service::commit(ready, cfg, &svc.persist_errors, &token).await?
     };
-    let c = &pass.c;
     if let Some(error) = ack.get("error") {
         pass.finish_run("failed", None).await;
         let c = &pass.c;
@@ -2916,7 +2931,11 @@ async fn run_locked(
         counters_tail(&mut m, c, false);
         return Ok(m);
     }
-    let _ = c;
+    // SessionEnd discards the reply, and follow-up stages can fail.
+    // Only an acknowledged batch actually passed these notes.
+    if !quarantined_ids.is_empty() {
+        eprintln!("dream: quarantined memory IDs {quarantined_ids:?} after extraction failed");
+    }
     let newest = ack.get("dream_cursor").cloned().unwrap_or(Value::Null);
     flight.advance(|p| p.phase = "follow_up");
     if !crate::mutants::active("mcp-dream-run-stamp-before-commit") {

@@ -1164,6 +1164,9 @@ fn a_refused_codex_cli_is_told_the_update_and_the_setting_that_reaches_it() {
 
 #[test]
 fn the_stall_and_notice_say_when_the_pending_notes_can_retry() {
+    let state = super::RunState::default();
+    let mut cfg = super::DreamConfig::default();
+    state.pause(&cfg, std::time::Instant::now());
     let mut tracker = StallTracker::default();
     let out = obj(&serde_json::json!({
         "pulled": 1, "extractor_failed": true, "hold_phase": "extract",
@@ -1173,15 +1176,23 @@ fn the_stall_and_notice_say_when_the_pending_notes_can_retry() {
     for at in [100.0, 700.0] {
         tracker.record_at(&out, false, None, None, at);
     }
-    let stall = tracker.snapshot().0;
-    let record = stall.as_object().unwrap();
+    let mut stall = tracker.snapshot().0;
+    let record = stall.as_object_mut().unwrap();
+    state.add_retry(&cfg, record);
+    let retry = record["retry_at"].as_f64().unwrap();
+    assert!(retry > super::now());
     let minute = |t: f64| format!("time {t}");
     for text in [
         stall_line_with(Some(record), None, minute),
         stall_notice_text_with("begin", record, minute),
     ] {
         assert!(text.contains("since time 100"), "{text}");
-        assert!(text.contains("time 1500"), "{text}");
+        assert!(text.contains(&minute(retry)), "{text}");
         assert!(text.contains("still waiting"), "{text}");
     }
+    cfg.extractor_model = Some("replacement".into());
+    let (_, mut notice) = tracker.take_notice(0.0).unwrap();
+    state.add_retry(&cfg, &mut notice);
+    assert_eq!(notice["since"], 100.0);
+    assert!(!notice.contains_key("retry_at"));
 }

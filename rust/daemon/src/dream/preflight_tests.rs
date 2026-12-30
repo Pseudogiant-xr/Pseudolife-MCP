@@ -334,21 +334,27 @@ async fn unbuildable_is_the_builders_configuration_error() {
 fn the_automatic_pause_grows_to_an_hour_and_resets() {
     let state = RunState::default();
     let mut cfg = DreamConfig::default();
-    let mut at = 1.0;
+    let mut at = Instant::now();
     for delay in [600.0, 1200.0, 2400.0, 3600.0, 3600.0] {
-        let next = state.pause(&cfg, at);
-        assert_eq!(next, at + delay);
+        assert_eq!(state.pause(&cfg, at), delay);
+        let next = at + Duration::from_secs_f64(delay);
         for trigger in [Trigger::SessionEnd, Trigger::Sweep] {
-            assert_eq!(state.paused_until(&cfg, trigger, next - 1.0), Some(next));
-            assert_eq!(state.paused_until(&cfg, trigger, next), None);
+            assert_eq!(
+                state.paused_for(&cfg, trigger, next - Duration::from_secs(1)),
+                Some(1.0)
+            );
+            assert_eq!(state.paused_for(&cfg, trigger, next), None);
         }
         at = next;
     }
     cfg.extractor_model = Some("replacement".into());
-    assert_eq!(state.paused_until(&cfg, Trigger::Sweep, at - 1.0), None);
+    assert_eq!(
+        state.paused_for(&cfg, Trigger::Sweep, at - Duration::from_secs(1)),
+        None
+    );
     for trigger in [Trigger::Mcp, Trigger::Rest] {
-        assert_eq!(state.pause(&cfg, at), at + 600.0);
-        assert_eq!(state.paused_until(&cfg, trigger, at), None);
-        assert_eq!(state.paused_until(&cfg, Trigger::SessionEnd, at), None);
+        assert_eq!(state.pause(&cfg, at), 600.0);
+        assert_eq!(state.paused_for(&cfg, trigger, at), None);
+        assert_eq!(state.paused_for(&cfg, Trigger::SessionEnd, at), None);
     }
 }
