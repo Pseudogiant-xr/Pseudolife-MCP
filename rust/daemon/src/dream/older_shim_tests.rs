@@ -24,6 +24,7 @@ enum Cli {
     /// The same in an answer of many KB.
     TooOldAtLength,
     SignedOut,
+    ModelNotFound(u16),
 }
 
 /// What listens at the URL. `launch` makes it a shim: a name outside its
@@ -145,6 +146,8 @@ fn answer(
             200,
             json!({"model": ran, "choices": [{"message": {"content": content}}]}),
         )
+    } else if let Cli::ModelNotFound(code) = cli {
+        json(code, json!({"error":{"code":"model_not_found"}}))
     } else if matches!(cli, Cli::TooOld | Cli::TooOldAtLength) {
         // As `codex exec` prints it: the sentence inside the error object.
         let object = json!({"type": "error", "status": 400, "error": {
@@ -675,7 +678,7 @@ async fn a_keyed_endpoint_gets_the_named_model_and_conditional_advice() {
         let (ex, _, _) = build(&cfg).await;
         let error = dream(ex.as_compat().unwrap()).await.unwrap_err();
         let (cause, _, _) = failure_cause(&error);
-        let line = |cfg: &DreamConfig, probe: Option<&PrimaryProbe>| {
+        let line = |cfg: &DreamConfig, cause: &str, probe: Option<&PrimaryProbe>| {
             use crate::dream::{run, stall_text};
             let result = if probe.is_some() {
                 json!({"pulled":1})
@@ -709,19 +712,32 @@ async fn a_keyed_endpoint_gets_the_named_model_and_conditional_advice() {
             assert!(!public.contains("fixture") && !private.contains("fixture"));
             public
         };
-        let advice = line(&cfg, None);
+        let advice = line(&cfg, cause, None);
         let mut unkeyed = cfg.clone();
         unkeyed.extractor_api_key = None;
-        assert!(!line(&unkeyed, None).contains("older Codex shim"));
+        assert!(!line(&unkeyed, cause, None).contains("older Codex shim"));
         for part in ["PSEUDOLIFE_DREAM_API_KEY", "older Codex shim", successor] {
             assert!(advice.contains(part), "{name}: {advice}");
         }
+        for code in [400, 404] {
+            shim.now(|s| s.cli = Cli::ModelNotFound(code));
+            let error = dream(ex.as_compat().unwrap()).await.unwrap_err();
+            let (refusal, _, _) = failure_cause(&error);
+            assert_eq!(refusal, crate::dream::stall_text::cause::MODEL_NOT_SERVED);
+            let advice = line(&cfg, refusal, None);
+            assert!(
+                advice.contains(successor) && !advice.contains("/models"),
+                "{advice}"
+            );
+            assert!(line(&unkeyed, refusal, None).contains("/models"));
+        }
+        shim.now(|s| s.cli = Cli::Works);
         let fallback = endpoint(NO_PAGE, None, Cli::Works);
         cfg.fallback_base_url = Some(fallback.url.clone());
         cfg.fallback_model = Some("backup".into());
         let (_, which, probe) = build(&cfg).await;
         assert_eq!(which, "fallback");
-        let advice = line(&cfg, probe.as_ref());
+        let advice = line(&cfg, cause, probe.as_ref());
         assert!(
             advice.contains(successor) && advice.contains("launch model"),
             "{advice}"
@@ -729,7 +745,7 @@ async fn a_keyed_endpoint_gets_the_named_model_and_conditional_advice() {
         cfg.extractor_model_override = Some(successor.into());
         let (_, which, probe) = build(&cfg).await;
         assert_eq!(which, "fallback");
-        assert!(line(&cfg, probe.as_ref()).contains("launch model"));
+        assert!(line(&cfg, cause, probe.as_ref()).contains("launch model"));
         cfg.fallback_base_url = None;
         let (fixed, _, _) = build(&cfg).await;
         dream(fixed.as_compat().unwrap()).await.unwrap();

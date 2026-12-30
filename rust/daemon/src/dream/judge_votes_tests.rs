@@ -366,6 +366,17 @@ async fn scenario(
 }
 
 impl Bench {
+    fn alias_config(&self) -> Config {
+        let mut cfg = (*self.fixture().svc.runtime_config()).clone();
+        cfg.deep_dream.judge_url = None;
+        cfg.dream.extractor_source = "config".into();
+        cfg.dream.extractor_mode = "primary".into();
+        cfg.dream.extractor_base_url = Some(format!("{}/first/v1", self.url));
+        cfg.dream.extractor_model = Some("judge".into());
+        cfg.dream.extractor_api_key = None;
+        cfg
+    }
+
     fn fixture(&self) -> &Fixture {
         self.fixture.as_ref().expect("a running service")
     }
@@ -1948,13 +1959,7 @@ async fn a_public_model_list_cannot_disqualify_a_keyed_vote() {
     };
     scenario("judge-keyed-alias", set, script, async |b| {
         b.propose(&["A"]).await;
-        let mut cfg = (*b.fixture().svc.runtime_config()).clone();
-        cfg.deep_dream.judge_url = None;
-        cfg.dream.extractor_source = "config".into();
-        cfg.dream.extractor_mode = "primary".into();
-        cfg.dream.extractor_base_url = Some(format!("{}/first/v1", b.url));
-        cfg.dream.extractor_model = Some("judge".into());
-        cfg.dream.extractor_api_key = None;
+        let mut cfg = b.alias_config();
         b.fixture().svc.publish_config(cfg.clone());
         b.tick(&["first A"], &[("judged", 0)]).await;
         b.holds(&["A pending"]).await;
@@ -1962,6 +1967,75 @@ async fn a_public_model_list_cannot_disqualify_a_keyed_vote() {
         b.fixture().svc.publish_config(cfg);
         b.tick(&["first A"], &[("judged", 1)]).await;
         b.holds(&["A pending: accept 0.9 private-model"]).await;
+        b.idle_tick().await;
+    })
+    .await;
+}
+
+/// The daemon remembers who answered a keyed call across a restart.
+/// A changed public list cannot reopen a reject, but a new answer can.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_public_model_list_cannot_reopen_a_keyed_reject() {
+    use crate::dream::served::{Served, remember};
+    use std::time::{Duration, Instant};
+
+    let script = vec![(
+        "first",
+        vec![
+            votes("original", [("A", reject(0.9))]),
+            votes("replacement", [("B", accept(0.9))]),
+            votes("replacement", [("A", accept(0.9))]),
+        ],
+    )];
+    let set = Judges {
+        second: "",
+        ..judges("auto-reject")
+    };
+    scenario("judge-keyed-reopen", set, script, async |b| {
+        let mut cfg = b.alias_config();
+        cfg.dream.extractor_api_key = Some("fixture".into());
+        let url = cfg.dream.extractor_base_url.clone().unwrap();
+        let list = |name: &str| {
+            let data = json!({"data":[{"id":name}]}).to_string();
+            remember(
+                &url,
+                Served::read(data.as_bytes()),
+                Instant::now(),
+                Duration::MAX,
+            )
+            .unwrap();
+        };
+        list("original");
+        b.fixture().svc.publish_config(cfg.clone());
+        b.propose(&["A"]).await;
+        b.tick(&["first A"], &[("auto_rejected", 1)]).await;
+        let rejected = [
+            "A rejected by dream-judge: reject 0.9 original",
+            "decision A rejected by dream-judge",
+            "record A active",
+            "dismissed A",
+        ];
+        b.holds(&rejected).await;
+
+        b.restart(set).await;
+        b.fixture().svc.publish_config(cfg);
+        list("other-public-model");
+        b.idle_tick().await;
+        b.holds(&rejected).await;
+
+        b.propose(&["B"]).await;
+        b.tick(&["first B"], &[("judged", 1), ("reopened", 0)])
+            .await;
+        b.tick(&["first A"], &[("judged", 1), ("reopened", 1)])
+            .await;
+        b.holds(&[
+            "A pending: accept 0.9 replacement",
+            "B pending: accept 0.9 replacement",
+            "decision A rejected by dream-judge",
+            "record A reopened",
+        ])
+        .await;
         b.idle_tick().await;
     })
     .await;

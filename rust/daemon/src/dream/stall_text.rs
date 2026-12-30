@@ -311,6 +311,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         .map(|e| format!(" ({})", pushed_error(e)))
         .unwrap_or_default();
     let said = if private { upstream_words(record) } else { "" };
+    let keyed_model = record.get("keyed_model") == Some(&Value::Bool(true));
     let advice = match cause.as_str() {
         cause::SIGNED_OUT => match signed_out(record, serving, where_, audience) {
             Some(t) => t,
@@ -357,8 +358,13 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 Some(_) => "the configured model".to_string(),
                 None => "the model".to_string(),
             };
+            let available = if keyed_model {
+                "one available with this API key"
+            } else {
+                "one its /models lists"
+            };
             format!(
-                "{s} does not serve {model}{serving}; set its model to one its /models lists ({model_setting})"
+                "{s} does not serve {model}{serving}; set its model to {available} ({model_setting})"
             )
         }
         cause::CODEX_REFUSED_MODEL => format!(
@@ -391,11 +397,11 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         cause.as_str(),
         cause::CLI_ERROR | cause::CODEX_REFUSED_SHIM_MODEL
     );
-    if record.get("keyed_model") == Some(&Value::Bool(true))
+    if keyed_model
         && (probe
             || matches!(
                 cause.as_str(),
-                cause::HTTP_ERROR | cause::CODEX_REFUSED_MODEL
+                cause::HTTP_ERROR | cause::CODEX_REFUSED_MODEL | cause::MODEL_NOT_SERVED
             ))
     {
         let launch = if probe {
