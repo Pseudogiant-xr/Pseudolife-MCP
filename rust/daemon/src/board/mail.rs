@@ -438,7 +438,7 @@ impl Store {
         let mut n = 3;
         if target.0 == "project" {
             n += 1;
-            clauses.push(format!("project=${n}"));
+            clauses.push(format!("project=ANY(${n})"));
         }
         if only {
             n += 1;
@@ -462,11 +462,12 @@ impl Store {
             "SELECT * FROM coordination_agents WHERE {where_} ORDER BY agent_id LIMIT ${}",
             n + 1
         );
-        let project = target.1.clone().unwrap_or_default();
+        let spellings;
         let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
             vec![&sender, &now, &floor];
-        if target.0 == "project" {
-            params.push(&project);
+        if let Some(project) = &target.1 {
+            spellings = Self::project_spellings(c, project).await?;
+            params.push(&spellings);
         }
         if let Some(only) = only {
             params.push(only);
@@ -488,11 +489,12 @@ impl Store {
     ) -> Result<i64> {
         let (where_, _) = Self::fanout_scope(target, false);
         let floor = now - ATTACHED_IDLE_WINDOW;
-        let project = target.1.clone().unwrap_or_default();
+        let spellings;
         let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
             vec![&sender, &now, &floor];
-        if target.0 == "project" {
-            params.push(&project);
+        if let Some(project) = &target.1 {
+            spellings = Self::project_spellings(c, project).await?;
+            params.push(&spellings);
         }
         Ok(c.query_one(
             &format!("SELECT count(*) AS n FROM coordination_agents WHERE {where_}"),
