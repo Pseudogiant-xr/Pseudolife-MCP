@@ -2808,13 +2808,11 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
     # file is backed up first); editable, self-spawning and unrecognised
     # registrations stay as they are. $RegisteredPath is accepted for the
     # callers' shape; the native step finds the registration itself.
-    # $script:shimGone says what to run when the file that the registration
+    # $script:shimGone says what to correct when the file that the registration
     # starts is no longer on disk.
     if (-not (Install-ShimOnce)) { return $false }
-    $migrateBank = @("--daemon-url", $(if ($clientDaemonUrl) { $clientDaemonUrl } else { "http://127.0.0.1:8765" }))
-    if ($ClientOnly) { $migrateBank += "--token-file", $TokenFile }
     try {
-        $output = @(& $script:shimInstallPath installer migrate-registrations --client $Client --installer ps1 @migrateBank 2>&1)
+        $output = @(& $script:shimInstallPath installer migrate-registrations --client $Client 2>&1)
     } catch { return $false }
     $script:shimMigrated = $null
     if ($output | Where-Object { "$_" -like "moved $Client to the native client*" }) { $script:shimMigrated = "moved" }
@@ -2827,8 +2825,8 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
         }
         return $true
     }
-    elseif ("$($output | Select-Object -First 1)".StartsWith("$Client needs a new entry: ")) {
-        $script:shimGone = "$($output[0])".Substring("$Client needs a new entry: ".Length)
+    elseif ("$($output | Select-Object -First 1)".StartsWith("$Client has a launcher that is gone: ")) {
+        $script:shimGone = "$($output[0])".Substring("$Client has a launcher that is gone: ".Length)
         $output = @($output | Select-Object -Skip 1)
     }
     foreach ($line in $output) { Write-Host "  $line" }

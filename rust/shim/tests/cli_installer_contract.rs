@@ -1,6 +1,5 @@
 //! `pseudolife-mcp installer migrate-registrations`: the installers' move of
 //! Python client registrations to the native launcher, in a private home.
-mod common;
 mod native_binary_fixture;
 use pseudolife_stdio::runtime::{self, BINARY, Layout, UpdateLock};
 use serde_json::{Value, json};
@@ -69,7 +68,6 @@ impl Home {
             .env("PSEUDOLIFE_SHIM_RUNTIMES", layout.root)
             .env("PSEUDOLIFE_SHIM_LAUNCHER", layout.launcher)
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:1")
-            .envs(common::docker::environment(&self.0))
             .arg("installer")
             .args(args)
             .current_dir(&self.0);
@@ -238,223 +236,99 @@ fn a_self_spawning_registration_is_left_alone() {
 }
 
 /// Another bank is no reason to touch an entry, and neither is a
-/// `pseudolife-mcp` that is no longer on disk. For the bank of this run the
-/// report gives the two commands that make a new entry; for any other address
-/// it says what to correct, and names no command that removes the entry.
+/// `pseudolife-mcp` that is no longer on disk. The report says what to correct
+/// in the entry, whatever bank it names, and prints no command: one that
+/// removes the entry loses it when the installer then refuses to make a new one.
 #[test]
-fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it() {
-    const HERE: &str = "http://127.0.0.1:8765";
-    const FAR: &str = "https://bank.example.com:443";
-    const FAR6: &str = "https://[2001:db8::1]:443";
-    const ALSO: &str = "If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, correct that as well";
+fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_what_to_correct() {
     let home = Home::new();
     home.install_native();
     let gone = home.0.join("old-place").join(BINARY);
-    let run_file = home.0.join("far bank").join("run.token");
-    let run_file = run_file.to_str().unwrap();
-    let run = |client: &str, env: Value, more: &[&str]| {
-        let (file, text) = match client {
-            "codex" => {
-                // A JSON string is a TOML one.
-                let command = json!(gone);
-                let mut text = format!(
-                    "[mcp_servers.pseudolife-memory]\ncommand = {command}\ncwd = \"own\"\n\n[mcp_servers.pseudolife-memory.env]\n"
-                );
-                for (key, value) in env.as_object().unwrap() {
-                    text.push_str(&format!("{key} = {value}\n"));
-                }
-                (home.0.join("codex/config.toml"), text)
-            }
-            _ => {
-                let file = if client == "gemini" {
-                    ".gemini/settings.json"
-                } else {
-                    "claude/.claude.json"
-                };
-                let entry = json!({"command": gone, "timeout": 7, "cwd": "own", "env": env});
-                let text = json!({"mcpServers": {"pseudolife-memory": entry}}).to_string();
-                (home.0.join(file), text)
-            }
-        };
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, &text).unwrap();
-        let mut arguments = vec!["migrate-registrations", "--client", client, "--json"];
-        arguments.extend(more);
-        let output = home.run(&arguments);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        let report = report(&output);
-        assert_eq!(report["registrations"], json!([]), "{report}");
-        assert_eq!(report["old_unregistered"], json!([]), "{report}");
-        assert_eq!(report["left"][0]["state"], "gone", "{report}");
-        let detail = report["left"][0]["detail"].as_str().unwrap().to_owned();
-        assert!(
-            detail.contains(&format!("{} is no longer on disk", gone.display()))
-                && detail.contains("was left as it is")
-                && !detail.contains("synthetic"),
-            "{detail}"
-        );
-        detail
-    };
-    let sh = ["--installer", "sh", "--daemon-url", HERE];
-    let ps1 = ["--installer", "ps1", "--daemon-url", HERE];
-    let far_run = ["--daemon-url", FAR, "--token-file", run_file];
-    common::docker::stand_in(&home.0, 8765, None);
-    // The bank of this run, named or not: two commands. The second one gives
-    // an own token file only for a bank on another computer.
-    for (client, name, remove) in [
-        (
-            "claude-code",
-            "claude",
-            "claude mcp remove --scope user pseudolife-memory",
-        ),
-        ("codex", "codex", "codex mcp remove pseudolife-memory"),
-        (
-            "gemini",
-            "gemini",
-            "gemini mcp remove -s user pseudolife-memory",
-        ),
+    let launcher = json!(home.layout().launcher).to_string();
+    for (client, app, file) in [
+        ("claude-code", "Claude Code", "claude/.claude.json"),
+        ("codex", "Codex", "codex/config.toml"),
+        ("gemini", "Gemini CLI", ".gemini/settings.json"),
     ] {
-        for (bank, run_of, again) in [
-            (HERE, sh.to_vec(), format!("ops/install.sh --client {name}")),
+        let file = home.0.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for (address, bank) in [
+            (None, "It names no bank."),
+            (Some(""), "It names no bank."),
             (
-                HERE,
-                ps1.to_vec(),
-                format!(r"ops\install.ps1 -Client {name}"),
+                Some("http://127.0.0.1:8765"),
+                "It names the bank at http://127.0.0.1:8765.",
             ),
             (
-                FAR,
-                [&["--installer", "sh"], &far_run[..]].concat(),
-                format!(
-                    "ops/install.sh --client {name} --client-only --daemon-url {FAR} --token-file '{run_file}'"
-                ),
+                Some("http://localhost:8766"),
+                "It names the bank at http://localhost:8766.",
             ),
             (
-                FAR,
-                [&["--installer", "ps1"], &far_run[..]].concat(),
-                format!(
-                    r"ops\install.ps1 -Client {name} -ClientOnly -DaemonUrl {FAR} -TokenFile '{run_file}'"
-                ),
+                Some("https://[2001:db8::1]"),
+                "It names the bank at https://[2001:db8::1]:443.",
+            ),
+            (
+                Some("https://me:synthetic@bank.example.com"),
+                "The address of its bank cannot be read.",
             ),
         ] {
-            for env in [json!({}), json!({"PSEUDOLIFE_MCP_DAEMON_URL": bank})] {
-                let named = env != json!({});
-                let detail = run(client, env, &run_of);
+            for guard in [true, false] {
+                let mut env = json!({"PSEUDOLIFE_MCP_TOKEN": "synthetic"});
+                if let Some(address) = address {
+                    env["PSEUDOLIFE_MCP_DAEMON_URL"] = json!(address);
+                }
+                if guard {
+                    env["PSEUDOLIFE_MCP_NO_SPAWN"] = json!("1");
+                }
+                let text = if client == "codex" {
+                    // A JSON string is a TOML one.
+                    let command = json!(gone);
+                    let mut text = format!(
+                        "[mcp_servers.pseudolife-memory]\ncommand = {command}\ncwd = \"own\"\n\n[mcp_servers.pseudolife-memory.env]\n"
+                    );
+                    for (key, value) in env.as_object().unwrap() {
+                        text.push_str(&format!("{key} = {value}\n"));
+                    }
+                    text
+                } else {
+                    let entry = json!({"command": gone, "timeout": 7, "cwd": "own", "env": env});
+                    json!({"mcpServers": {"pseudolife-memory": entry}}).to_string()
+                };
+                fs::write(&file, &text).unwrap();
+                let output = home.run(&["migrate-registrations", "--client", client, "--json"]);
+                assert_eq!(output.status.code(), Some(0), "{output:?}");
+                assert_eq!(fs::read_to_string(&file).unwrap(), text);
+                let report = report(&output);
+                assert_eq!(report["registrations"], json!([]), "{report}");
+                assert_eq!(report["old_unregistered"], json!([]), "{report}");
+                assert_eq!(report["left"][0]["state"], "gone", "{report}");
+                let detail = report["left"][0]["detail"].as_str().unwrap();
+                let start = format!(
+                    "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in ",
+                    gone.display()
+                );
+                let end = format!(
+                    " was left as it is. {bank} To start Pseudolife from it again, set `command` in that entry to {launcher}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, or its bank has another address now (`PSEUDOLIFE_MCP_DAEMON_URL`), correct that as well.{} The rest can stay.",
+                    if guard {
+                        ""
+                    } else {
+                        " It also needs `PSEUDOLIFE_MCP_NO_SPAWN` set to \"1\"."
+                    }
+                );
                 assert!(
-                    detail.contains(&format!("run `{remove}`, then `{again}`."))
-                        && detail.contains("removes your own settings"),
+                    detail.starts_with(&start) && detail.ends_with(&end),
                     "{detail}"
                 );
-                assert_eq!(
-                    detail.contains(&format!("names the bank at {bank}")),
-                    named,
-                    "{detail}"
-                );
+                for never in [
+                    " mcp remove",
+                    "ops/install.sh",
+                    r"ops\install.ps1",
+                    "synthetic",
+                ] {
+                    assert!(!detail.contains(never), "{never}: {detail}");
+                }
             }
         }
-        // zsh takes the brackets of an IPv6 address for a pattern.
-        for (installer, again) in [
-            (
-                "sh",
-                format!(
-                    "ops/install.sh --client {name} --client-only --daemon-url '{FAR6}' --token-file '{run_file}'"
-                ),
-            ),
-            (
-                "ps1",
-                format!(
-                    r"ops\install.ps1 -Client {name} -ClientOnly -DaemonUrl '{FAR6}' -TokenFile '{run_file}'"
-                ),
-            ),
-        ] {
-            let detail = run(
-                client,
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR6}),
-                &[
-                    "--installer",
-                    installer,
-                    "--daemon-url",
-                    FAR6,
-                    "--token-file",
-                    run_file,
-                ],
-            );
-            assert!(
-                detail.contains(&format!("run `{remove}`, then `{again}`.")),
-                "{detail}"
-            );
-        }
-        // Any other address: no command that removes the entry, because the
-        // installer may refuse the one that would make it again.
-        let launcher = json!(home.layout().launcher).to_string();
-        for (env, run_of, address) in [
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com", "PSEUDOLIFE_MCP_TOKEN": "synthetic"}),
-                &sh[..],
-                FAR,
-            ),
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "http://localhost:8765"}),
-                &sh[..],
-                "http://localhost:8765",
-            ),
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE}),
-                &far_run[..],
-                HERE,
-            ),
-            // A rerun without this address would go to the default one.
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "http://localhost:8765"}),
-                &["--daemon-url", "http://localhost:8765"][..],
-                "http://localhost:8765",
-            ),
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://me:synthetic@bank.example.com"}),
-                &sh[..],
-                "cannot be read",
-            ),
-        ] {
-            let detail = run(client, env, run_of);
-            assert!(
-                detail.contains(address)
-                    && detail.contains(&format!(
-                        "set `command` in that entry to {launcher}. {ALSO}; the rest can stay."
-                    )),
-                "{detail}"
-            );
-            assert!(
-                !detail.contains(" mcp remove") && !detail.contains("ops/install.sh"),
-                "{detail}"
-            );
-        }
-    }
-    // The installer gives an app this computer's token only at the address at
-    // which Docker publishes the daemon, so it would refuse the second command
-    // here. A bank on another computer is not asked about.
-    common::docker::stand_in(&home.0, 8766, None);
-    for client in ["claude-code", "codex", "gemini"] {
-        for (env, bank) in [
-            (
-                json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE}),
-                "names the bank at http://127.0.0.1:8765",
-            ),
-            (json!({}), "names no bank"),
-        ] {
-            let detail = run(client, env, &sh);
-            assert!(
-                detail.contains(bank)
-                    && detail.contains("set `command` in that entry to ")
-                    && detail.ends_with(&format!("{ALSO}.")),
-                "{detail}"
-            );
-            assert!(
-                !detail.contains(" mcp remove") && !detail.contains("ops/install.sh"),
-                "{detail}"
-            );
-        }
-        let far = json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR});
-        assert!(run(client, far, &far_run).contains(" mcp remove "));
     }
 }
 

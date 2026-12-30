@@ -102,11 +102,6 @@ def _custom_config(client: str, command: str, no_spawn: str | None = None) -> st
     return f"transport: stdio\ncommand: {command}\nargs: -m private_bridge{env}"
 
 
-def _asked_to_migrate(calls: list[str], client: str) -> bool:
-    name = {"claude": "claude-code"}.get(client, client)
-    return any(call.startswith(f"launcher|installer migrate-registrations --client {name} ") for call in calls)
-
-
 def _http_config(client: str) -> str:
     if client == "gemini":
         return json.dumps({"mcpServers": {"pseudolife-memory": {"url": "http://127.0.0.1:8765/mcp", "type": "http"}}})
@@ -307,7 +302,7 @@ def test_install_sh_preserves_custom_stdio_registration_and_warns(
     output = (proc.stdout + proc.stderr).decode(errors="replace")
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
     assert proc.returncode == 0
-    assert _asked_to_migrate(calls, client)
+    assert "launcher|installer migrate-registrations --client " + {"claude": "claude-code"}.get(client, client) in calls
     assert "custom registered command" in output
     assert "/opt/private/pseudolife-mcp" not in output
     assert "STATE=failed" in output
@@ -369,7 +364,7 @@ def test_install_sh_gemini_rerun_on_the_native_launcher_names_its_command(
     assert "unbound variable" not in output
     assert f"STATE={state}\n" in output
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
-    assert _asked_to_migrate(calls, "gemini")
+    assert "launcher|installer migrate-registrations --client gemini" in calls
     if migrate_exit == 3:
         # The registered command, as the selected Bash spells the fixture path.
         named = re.search(r"registration names the native launcher (\S+), but the native client could not confirm it", output)
@@ -659,8 +654,8 @@ def test_a_rerun_keeps_the_gemini_entry_of_another_bank(tmp_path: Path, shell: s
 def test_an_entry_whose_launcher_is_gone_is_left_and_its_fix_is_the_last_word(
     tmp_path: Path, shell: str, client: str, requested: bool,
 ) -> None:
-    """The client says what to run. The entry has no guard either, and the
-    advice for that (edit it in place) would contradict it."""
+    """The client says what to correct, a missing guard included, so the
+    installer's own advice about the guard does not follow it."""
     config = _custom_config(client, "/opt/private/pseudolife-mcp")
     proc, output, calls, settings = _run_existing(
         shell, tmp_path, client=client, config=config, manager_exit=0, migrate_exit=5,
@@ -669,7 +664,7 @@ def test_an_entry_whose_launcher_is_gone_is_left_and_its_fix_is_the_last_word(
     label = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}[client]
     which = "Requested" if requested else "Detected"
     assert proc.stderr.decode().splitlines()[-1] == (
-        f"{which} client setup incomplete ({label}). run the two fixture commands"), output
+        f"{which} client setup incomplete ({label}). correct the fixture entry"), output
     assert "STATE=failed\n" in output
     assert "custom registered command" not in output and "in place" not in output
     assert not [call for call in calls if " mcp add" in call.replace("|", " ") and "--help" not in call]
@@ -805,7 +800,7 @@ def test_install_ps1_preserves_custom_stdio_registration_and_warns(
     output = (proc.stdout + proc.stderr).decode(errors="replace")
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
     assert proc.returncode == 0
-    assert _asked_to_migrate(calls, client)
+    assert "launcher|installer migrate-registrations --client " + {"claude": "claude-code"}.get(client, client) in calls
     assert "custom registered command" in output
     assert r"D:\Private\pseudolife-mcp.exe" not in output
     assert "STATE=failed" in output

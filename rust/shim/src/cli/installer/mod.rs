@@ -18,7 +18,6 @@ pub(in crate::cli) mod state;
 mod volumes;
 
 use crate::bank_address::Address;
-use crate::daemon_url::DEFAULT_URL;
 use crate::runtime::{
     self, Layout,
     registrations::{self, Registration},
@@ -30,7 +29,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--client claude-code|claude-desktop|codex|gemini]... [--installer sh|ps1] [--daemon-url U] [--token-file T] [--json]\n       pseudolife-mcp installer expose [--json]\n       pseudolife-mcp installer --capability\n       pseudolife-mcp installer credentials STEP ... (installer credentials --help)\n       pseudolife-mcp installer state ACTION ... | volume-names --repo R --env-file F | engine detect|prepare|accept|choose|foreign ...\n       pseudolife-mcp installer postgres --plan start|build --repo R --env-file F --override O [--overlay X]...\n       pseudolife-mcp installer json-field FIELD | json-string | connect-report valid|error|plan|manual|handled|current|codex-only (JSON on stdin)\n       pseudolife-mcp installer is-loopback URL | pairing-code-valid (code on stdin) | codex-fields credentials|hooks|runtime-defaults (JSON on stdin)\n       pseudolife-mcp installer plugin-marketplace | preflight-check --repo R --env-file F | hook-settings install|remove-legacy\n       pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin]\n       pseudolife-mcp installer codex-runtime-defaults [--approve-memory-message]\n       pseudolife-mcp installer codex-token-copy --daemon-url URL --token-file PATH\n       pseudolife-mcp installer app-logins | published-address\n       pseudolife-mcp installer codex-hooks --checkout DIR [--source S] [--trust T] [--instructions I] [--non-interactive]\n       pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [options; see --help]";
+const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--client claude-code|claude-desktop|codex|gemini]... [--json]\n       pseudolife-mcp installer expose [--json]\n       pseudolife-mcp installer --capability\n       pseudolife-mcp installer credentials STEP ... (installer credentials --help)\n       pseudolife-mcp installer state ACTION ... | volume-names --repo R --env-file F | engine detect|prepare|accept|choose|foreign ...\n       pseudolife-mcp installer postgres --plan start|build --repo R --env-file F --override O [--overlay X]...\n       pseudolife-mcp installer json-field FIELD | json-string | connect-report valid|error|plan|manual|handled|current|codex-only (JSON on stdin)\n       pseudolife-mcp installer is-loopback URL | pairing-code-valid (code on stdin) | codex-fields credentials|hooks|runtime-defaults (JSON on stdin)\n       pseudolife-mcp installer plugin-marketplace | preflight-check --repo R --env-file F | hook-settings install|remove-legacy\n       pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin]\n       pseudolife-mcp installer codex-runtime-defaults [--approve-memory-message]\n       pseudolife-mcp installer codex-token-copy --daemon-url URL --token-file PATH\n       pseudolife-mcp installer app-logins | published-address\n       pseudolife-mcp installer codex-hooks --checkout DIR [--source S] [--trust T] [--instructions I] [--non-interactive]\n       pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [options; see --help]";
 /// The installer steps this binary carries, as a level the installers probe
 /// before running any of them (`installer --capability`;
 /// ops/install-native.sh `NATIVE_INSTALLER_PROTOCOL`). Raise it when a step the
@@ -48,7 +47,7 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// and `app-logins`.
 /// Level 10: `credentials gemini-guard` finds the settings file itself and
 /// tells what Gemini CLI's entry is, and `migrate-registrations` names an
-/// entry whose own launcher is gone and takes what its advice needs.
+/// entry whose own launcher is gone.
 /// `published-address` has no level of its own: an installer that gets no
 /// answer from it looks at 127.0.0.1:8765 as before.
 pub const INSTALLER_PROTOCOL: u32 = 10;
@@ -154,12 +153,6 @@ pub fn run(arguments: Vec<OsString>) -> u8 {
 struct MigrateOptions {
     clients: Vec<String>,
     json: bool,
-    /// The installer that the advice names, `sh` or `ps1`.
-    installer: Option<String>,
-    /// The bank of the installer's run.
-    daemon_url: Option<String>,
-    /// Its token file, when that bank is on another computer.
-    token_file: Option<String>,
 }
 
 fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String> {
@@ -181,20 +174,6 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
                     options.clients.push(client.clone());
                 }
             }
-            option @ ("--installer" | "--daemon-url" | "--token-file") => {
-                let value = items.next().ok_or(format!("{option} needs a value"))?;
-                let slot = match option {
-                    "--installer" if !["sh", "ps1"].contains(&value.as_str()) => {
-                        return Err("--installer takes sh or ps1".into());
-                    }
-                    "--installer" => &mut options.installer,
-                    "--daemon-url" => &mut options.daemon_url,
-                    _ => &mut options.token_file,
-                };
-                if slot.replace(value.clone()).is_some() {
-                    return Err(format!("unknown or repeated option {option:?}"));
-                }
-            }
             other => return Err(format!("unknown or repeated option {other:?}")),
         }
     }
@@ -209,7 +188,7 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
 /// `unknown`/`unmanaged` are left as they are, because the installer cannot
 /// tell they belong to it. One of those whose `pseudolife-mcp` is no longer
 /// on disk (`Registration::launcher_gone`) is left too, as `gone`, with what
-/// to do about it (`connect_again`).
+/// to correct in it (`gone_advice`).
 fn migrate_registrations(options: &MigrateOptions) -> u8 {
     let report = (|| -> Result<Value, String> {
         let layout = runtime::default_layout()?;
@@ -240,7 +219,7 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
                 row["previous"] = json!(registration.command);
                 moved.push(row);
             } else {
-                let gone = connect_again(registration, options, &layout.launcher);
+                let gone = gone_advice(registration, &layout.launcher);
                 left.push(json!({
                     "client": registration.client,
                     "file": registration.file,
@@ -468,114 +447,43 @@ fn left_detail(kind: &str) -> &'static str {
     }
 }
 
-/// What to do about an entry whose `pseudolife-mcp` is no longer on disk.
-/// `None` for every other one, and for Claude Desktop, which has no command
-/// that removes an entry.
+/// What to correct in an entry whose `pseudolife-mcp` is no longer on disk.
+/// `None` for every other one, and for Claude Desktop, whose entry its own
+/// installer step writes.
 ///
-/// The two commands that replace the entry come only when it names no bank or
-/// the one of this run, and the second command would not be refused: it runs
-/// the checks that this run has just passed, and for this computer's bank also
-/// the one of the address, which is asked here because an installer goes on to
-/// the entries that are there when it fails. Of any other bank that is not
-/// known: once the first command has removed the entry, a refusal of the
-/// second would lose it.
-fn connect_again(
-    registration: &Registration,
-    options: &MigrateOptions,
-    launcher: &Path,
-) -> Option<String> {
-    let (app, name, remove) = match registration.client.as_str() {
-        "claude-code" => (
-            "Claude Code",
-            "claude",
-            "claude mcp remove --scope user pseudolife-memory",
-        ),
-        "codex" => ("Codex", "codex", "codex mcp remove pseudolife-memory"),
-        "gemini" => (
-            "Gemini CLI",
-            "gemini",
-            "gemini mcp remove -s user pseudolife-memory",
-        ),
+/// It names no command. The apps can only remove such an entry and add a new
+/// one, and the installer may refuse to add it: the entry would be lost.
+fn gone_advice(registration: &Registration, launcher: &Path) -> Option<String> {
+    let app = match registration.client.as_str() {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "gemini" => "Gemini CLI",
         _ => return None,
     };
     if !registration.launcher_gone() {
         return None;
     }
-    let gone = format!(
-        "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in {} was left as it is.",
+    let env = |key: &str| registration.env[key].as_str();
+    let bank = match env("PSEUDOLIFE_MCP_DAEMON_URL")
+        .filter(|value| !value.trim().is_empty())
+        .map(Address::parse)
+    {
+        None => "It names no bank.".to_owned(),
+        Some(Ok(url)) => format!("It names the bank at {url}."),
+        Some(Err(_)) => "The address of its bank cannot be read.".to_owned(),
+    };
+    let guard = if crate::lifecycle::spawn_disabled(env("PSEUDOLIFE_MCP_NO_SPAWN")) {
+        ""
+    } else {
+        " It also needs `PSEUDOLIFE_MCP_NO_SPAWN` set to \"1\"."
+    };
+    Some(format!(
+        "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in {} was left as it is. {bank} To start Pseudolife from it again, set `command` in that entry to {}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, or its bank has another address now (`PSEUDOLIFE_MCP_DAEMON_URL`), correct that as well.{guard} The rest can stay.",
         registration.command,
         registrations::display_path(&registration.file),
-    );
-    let own = Address::parse(options.daemon_url.as_deref().unwrap_or(DEFAULT_URL)).ok();
-    // Without `--token-file` the rerun is one for this computer's bank, and
-    // goes to the default address.
-    let reached = options.token_file.is_some() || own == Address::parse(DEFAULT_URL).ok();
-    let named = registration.env["PSEUDOLIFE_MCP_DAEMON_URL"]
-        .as_str()
-        .filter(|value| !value.trim().is_empty())
-        .map(Address::parse);
-    let this_run = match &named {
-        None => true,
-        Some(Ok(url)) => reached && own.as_ref() == Some(url),
-        Some(Err(_)) => false,
-    };
-    let accepted = || {
-        let url = options.daemon_url.as_deref().unwrap_or(DEFAULT_URL);
-        options.token_file.is_some() || crate::cli::update::own_address(url, None).is_ok()
-    };
-    if !this_run || !accepted() {
-        let bank = match named {
-            None => "It names no bank.".to_owned(),
-            Some(Ok(url)) => format!("It names the bank at {url}."),
-            Some(Err(_)) => "The address of its bank cannot be read.".to_owned(),
-        };
-        // An address that was refused may have to change as well.
-        let rest = if this_run { "" } else { "; the rest can stay" };
         // A JSON string is a TOML one, so it fits each of the files.
-        return Some(format!(
-            "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, correct that as well{rest}.",
-            json!(launcher)
-        ));
-    }
-    let bank = match named {
-        Some(Ok(url)) => format!(
-            "The entry names the bank at {url}, and the second command connects to the same one."
-        ),
-        _ => "The entry names no bank, and the second command connects to the one of this run."
-            .to_owned(),
-    };
-    let windows = options
-        .installer
-        .as_deref()
-        .map_or(cfg!(windows), |installer| installer == "ps1");
-    let mut again = if windows {
-        format!(r"ops\install.ps1 -Client {name}")
-    } else {
-        format!("ops/install.sh --client {name}")
-    };
-    if let (Some(file), Some(url)) = (&options.token_file, &own) {
-        // zsh takes the brackets of an IPv6 address for a pattern.
-        let (file, url) = (typed(file, windows), typed(&url.to_string(), windows));
-        again.push_str(&if windows {
-            format!(" -ClientOnly -DaemonUrl {url} -TokenFile {file}")
-        } else {
-            format!(" --client-only --daemon-url {url} --token-file {file}")
-        });
-    }
-    Some(format!(
-        "{gone} To connect it again, run `{remove}`, then `{again}`. The first command also removes your own settings in that entry, so note the ones you want to keep. {bank}"
+        json!(launcher),
     ))
-}
-
-/// `value` as a person types it in that installer's shell.
-fn typed(value: &str, windows: bool) -> String {
-    let plain =
-        |c: char| c.is_ascii_alphanumeric() || "_=:./-".contains(c) || (windows && c == '\\');
-    if value.chars().all(plain) {
-        return value.to_owned();
-    }
-    let quote = if windows { "''" } else { r"'\''" };
-    format!("'{}'", value.replace('\'', quote))
 }
 
 /// The discovery error, naming the client whose configuration failed.
@@ -665,7 +573,7 @@ fn report_lines(report: &Value) -> String {
         .filter(|row| row["state"] == "gone")
         .map(|row| {
             format!(
-                "{} needs a new entry: {}",
+                "{} has a launcher that is gone: {}",
                 row["client"].as_str().unwrap_or("?"),
                 row["detail"].as_str().unwrap_or("left as it is")
             )
@@ -794,8 +702,6 @@ mod tests {
         );
         assert!(parse_migrate(&strings(&["--client"])).is_err());
         assert!(parse_migrate(&strings(&["--json", "--json"])).is_err());
-        assert!(parse_migrate(&strings(&["--installer", "bat"])).is_err());
-        assert!(parse_migrate(&strings(&["--daemon-url"])).is_err());
         assert_eq!(parse_migrate(&strings(&["--help"])), Ok(None));
     }
 
@@ -844,10 +750,10 @@ mod tests {
     fn report_starts_with_the_line_of_an_entry_whose_launcher_is_gone() {
         let mut report = json!({
             "state": "ok", "launcher": "/l", "registrations": [],
-            "left": [{"client": "codex", "command": "/x", "state": "gone", "detail": "run this"}],
+            "left": [{"client": "codex", "command": "/x", "state": "gone", "detail": "correct this"}],
             "old_unregistered": [], "old_in_use": [], "old_unconfirmed": false,
         });
-        let line = "codex needs a new entry: run this";
+        let line = "codex has a launcher that is gone: correct this";
         assert_eq!(report_lines(&report), line);
         report["old_unregistered"] = json!(["/old"]);
         assert_eq!(

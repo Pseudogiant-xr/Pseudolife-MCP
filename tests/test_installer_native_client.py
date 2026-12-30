@@ -700,8 +700,7 @@ def test_registration_move_succeeds_once_the_client_runs_the_launcher(tmp_path, 
                   env={"STUB_MOVES": moves})
     assert result.returncode == 0, result.stderr
     assert ("MOVED" if status == 0 else "KEPT") in result.stdout
-    assert ("installer migrate-registrations --client codex --installer sh --daemon-url http://127.0.0.1:8765"
-            in _calls(tmp_path))
+    assert "installer migrate-registrations --client codex" in _calls(tmp_path)
 
 
 def test_resolve_installed_shim_accepts_only_a_native_launcher(tmp_path):

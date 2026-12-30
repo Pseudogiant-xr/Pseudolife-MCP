@@ -239,7 +239,7 @@ reinstallation. There is no
 before filesystem mutation. Setup owns the subsequent registration step:
 
 ```text
-pseudolife-mcp installer migrate-registrations [--client <name>]... [--installer sh|ps1] [--daemon-url U] [--token-file T] [--json]
+pseudolife-mcp installer migrate-registrations [--client <name>]... [--json]
 ```
 
 It refuses (exit 1, nothing changed) until a verified native runtime and the
@@ -248,14 +248,11 @@ registrations (pipx, `pip --user`, a Python runtime venv) with `migrate`
 above; one that names a numbered runtime directly moves also when that runtime
 is no longer on disk. `editable`, `spawning` and unrecognised registrations are
 reported and left alone. Any other one whose `pseudolife-mcp` is no longer on
-disk is left alone as `gone`. For the bank of the installer's run the report
-gives the two commands that replace it (`--installer`, `--daemon-url` and
-`--token-file` say how that installer runs), if Docker publishes this
-computer's bank at that address; for any other address it gives the path to set
-as `command`, because the installer could refuse the second command after the
-first has removed the entry. Numbered directories holding a
-Python venv are named as the old client left on disk. A rerun that changes
-nothing prints one line.
+disk is left alone as `gone`, and the report gives the path to set as `command`
+and what else to check in the entry. It names no command that removes the entry,
+because the installer could then refuse to add it again. Numbered directories
+holding a Python venv are named as the old client left on disk. A rerun that
+changes nothing prints one line.
 
 ## Installers
 

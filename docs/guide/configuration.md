@@ -597,17 +597,15 @@ Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
 
 An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
-is no longer on disk. The installer leaves it as it is too, and says what to do.
-For the bank that you are installing for, it prints two commands: the app's own
-command that removes the entry, and the installer again. Removing the entry also
-removes your own settings in it. For any other bank, or when Docker does not
-publish this computer's bank at that address, it prints no command that removes
-the entry, and names the path to set as `command` in it. A `cwd` or a login file
-(`PSEUDOLIFE_MCP_TOKEN_FILE`) in that entry that is gone too needs correcting as
-well. An entry that names one of the client's
-numbered versions directly (a folder under `runtimes`) counts as an old
-launcher, also when that version is no longer on disk: the installer backs the
-file up, sets `command` to the installed launcher and removes `cwd`.
+is no longer on disk. The installer leaves it as it is too. It names the bank in
+the entry and the path to set as `command`, and what else may need correcting
+there: a `cwd` or a login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) that is gone too,
+the address of the bank, or a missing `PSEUDOLIFE_MCP_NO_SPAWN`. Do not remove
+the entry for this: your own settings in it would go with it. An entry that
+names one of the client's numbered versions directly (a folder under `runtimes`)
+counts as an old launcher, also when that version is no longer on disk: the
+installer backs the file up, sets `command` to the installed launcher and
+removes `cwd`.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token

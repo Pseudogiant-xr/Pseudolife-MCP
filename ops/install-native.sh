@@ -2915,13 +2915,12 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
     # launcher (each changed file is backed up first); editable, self-spawning
     # and unrecognised registrations stay as they are. Status 0 once it runs
     # the launcher, with SHIM_MIGRATED=moved (now) or current (already); 1
-    # leaves it as it was, with SHIM_GONE=what to run when the file it starts
+    # leaves it as it was, with SHIM_GONE=what to correct when the file it starts
     # is no longer on disk.
     ensure_shim
     if [ -z "$SHIM_OK" ]; then return 1; fi
     SHIM_MIGRATED=""
-    migrate_output="$("$SHIM_PATH" installer migrate-registrations --client "$1" --installer sh \
-        --daemon-url "${CLIENT_DAEMON_URL:-http://127.0.0.1:8765}" ${CLIENT_ONLY:+--token-file "$TOKEN_FILE"})" || true
+    migrate_output="$("$SHIM_PATH" installer migrate-registrations --client "$1")" || true
     case "$migrate_output" in
         "moved $1 to the native client"*) SHIM_MIGRATED=moved; printf '%s\n' "$migrate_output" ;;
         "$1 already runs the native client"*)
@@ -2929,9 +2928,9 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
             # Where the old Python client stays is said even when the
             # registration needed no edit (it named the stable launcher).
             case "$migrate_output" in *"old Python client"*) echo "  ${migrate_output#*(}" | sed 's/)$//' ;; esac ;;
-        "$1 needs a new entry: "*)
+        "$1 has a launcher that is gone: "*)
             SHIM_GONE="${migrate_output%%$'\n'*}"
-            SHIM_GONE="${SHIM_GONE#"$1 needs a new entry: "}"
+            SHIM_GONE="${SHIM_GONE#"$1 has a launcher that is gone: "}"
             case "$migrate_output" in *$'\n'*) printf '%s\n' "${migrate_output#*$'\n'}" ;; esac
             return 1 ;;
         *) [ -z "$migrate_output" ] || printf '%s\n' "$migrate_output"; return 1 ;;
