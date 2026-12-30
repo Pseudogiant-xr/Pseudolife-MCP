@@ -2864,6 +2864,46 @@ pub fn build_extractor(cfg: &DreamConfig) -> Extractor {
     build_extractor_with(cfg, &process_env)
 }
 
+fn fallback_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if crate::mutants::active("mcp-dream-extractor-shared-key") {
+        primary_key_with(cfg, env)
+    } else {
+        env("PSEUDOLIFE_DREAM_FALLBACK_API_KEY")
+            .filter(|v| !v.is_empty())
+            .or_else(|| cfg.fallback_api_key.clone())
+    }
+}
+
+/// What a stall can say about the route without keeping the key.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StallSettings {
+    pub fallback_only: bool,
+    pub keyed_model: bool,
+}
+
+/// The stall names the primary even when its failed probe selected a
+/// fallback. Only forced fallback mode reports the fallback's settings.
+pub(super) fn stall_settings(
+    cfg: &DreamConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> StallSettings {
+    let r = resolve_endpoints_with(cfg, env);
+    let fallback_only = r.mode == "fallback";
+    let (key, model) = if fallback_only {
+        (fallback_key_with(cfg, env), r.fallback_model)
+    } else {
+        (primary_key_with(cfg, env), r.primary_model)
+    };
+    let keyed = set(&key)
+        && model.as_deref().is_some_and(|m| {
+            served::may_be_retired(m) || (r.mode == "auto" && served::is_successor(m))
+        });
+    StallSettings {
+        fallback_only,
+        keyed_model: keyed,
+    }
+}
+
 fn fallback_extractor(
     cfg: &DreamConfig,
     r: &Endpoints,
@@ -2895,13 +2935,7 @@ pub async fn build_extractor_with_fallback_using(
 ) -> Result<Built, String> {
     let r = resolve_endpoints_with(cfg, env);
     let keys = extractor_keys_with(cfg, env);
-    let fallback_key = if crate::mutants::active("mcp-dream-extractor-shared-key") {
-        primary_key_with(cfg, env)
-    } else {
-        env("PSEUDOLIFE_DREAM_FALLBACK_API_KEY")
-            .filter(|v| !v.is_empty())
-            .or_else(|| cfg.fallback_api_key.clone())
-    };
+    let fallback_key = fallback_key_with(cfg, env);
     if let Some(e) = unbuildable_endpoints(&r) {
         return Err(e);
     }

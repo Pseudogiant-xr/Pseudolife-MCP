@@ -131,7 +131,7 @@ def unused_port():
 
 
 @contextlib.contextmanager
-def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, timeout=None, managed=False, discover=False, logging=False):
+def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, timeout=None, managed=False, discover=False, logging=False, stdout=None):
     root.mkdir(parents=True)
     script = root / "stub.py"
     script.write_text(STUB, encoding="utf-8")
@@ -193,7 +193,7 @@ def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, 
             env = autostart_oracle.child_environment(env)
     log = (root / "server.log").open("wb")
     proc = subprocess.Popen(argv, env=env, cwd=root if managed and not binary else None,
-                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                            stdin=subprocess.DEVNULL, stdout=stdout if stdout is not None else log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -926,6 +926,28 @@ def settings_privacy(binary, root):
     return 6
 
 
+def unread_output(binary, root):
+    # Fill only after the shim has bound its port and printed its startup
+    # lines. Both writers share the open file description. Restore blocking
+    # mode before asking for either completion.
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb"), os.fdopen(write_fd, "wb") as pipe:
+        with server(binary, "codex", root, canned("codex", "OK"), stdout=pipe) as (port, *_):
+            os.set_blocking(write_fd, False)
+            try:
+                for size in (4096, 1):
+                    with contextlib.suppress(BlockingIOError):
+                        while True:
+                            os.write(write_fd, b"x" * size)
+            finally:
+                os.set_blocking(write_fd, True)
+            for model in ("gpt-5.6-sol", "gpt-5.6-luna"):
+                status, body = call(port, "POST", "/v1/chat/completions", {"model": model})
+                assert status == 200 and json.loads(body)["choices"][0]["message"]["content"] == "OK"
+            status, body = call(port, "GET", "/health")
+            assert status == 200 and "gpt-6.2-sol" in json.loads(body)["note"]
+
+
 def native_regressions(binary, root):
     count = 0
     for kind in ("claude", "codex"):
@@ -956,6 +978,8 @@ def native_regressions(binary, root):
                 assert len(journal_rows(journal)) == 1, "npm-style executable was not called"
                 count += 1
     if sys.platform == "linux":
+        unread_output(binary, root / "unread-output")
+        count += 1
         home = root / "no-service-manager"
         home.mkdir()
         env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), PATH="")
