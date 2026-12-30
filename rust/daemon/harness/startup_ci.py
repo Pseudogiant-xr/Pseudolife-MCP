@@ -99,6 +99,13 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_dream_tests::the_dream_settings_reach_the_next_dream",
     "config_io::live_dream_tests::the_digest_settings_reach_the_next_dream",
     "config_io::live_dream_tests::the_deep_dream_settings_reach_the_next_run",
+    # Issue #2547: automatic dreams, the safety snapshot and tracking errors.
+    "config_io::live_dream_tests::sweeps::a_failed_snapshot_leaves_the_graph_untouched_and_due",
+    "config_io::live_dream_tests::sweeps::a_cautious_apply_keeps_the_link_and_files_no_analyzer_pair",
+    "config_io::live_dream_tests::sweeps::the_sweep_snapshots_and_applies_a_due_deep_dream_once",
+    "config_io::live_dream_tests::sweeps::the_sweep_files_lookalikes_and_closes_only_decided_pairs",
+    "config_io::live_dream_tests::sweeps::the_sweep_commits_a_full_batch_and_moves_the_cursor",
+    "config_io::live_dream_tests::sweeps::health_names_a_tracking_failure_without_degrading_the_bank",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
