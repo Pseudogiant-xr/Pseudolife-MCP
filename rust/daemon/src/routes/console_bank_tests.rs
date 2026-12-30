@@ -43,7 +43,7 @@ fn fixture_dsn() -> String {
 }
 
 /// The fixture service on the disposable bank, `tweak` applied last.
-async fn bank(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
+pub(crate) async fn bank(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -524,7 +524,7 @@ async fn add_lessons(ready: &Ready, first: i32, n: i32) {
 /// With the session's index and nested-loop plans off (`count_statements`),
 /// a statement reads each table it names once, however many rows it asks
 /// for.
-async fn table_reads(ready: &Ready, tables: &[&str]) -> i64 {
+pub(crate) async fn table_reads(ready: &Ready, tables: &[&str]) -> i64 {
     let db = ready.storage.client();
     db.batch_execute("SELECT pg_stat_force_next_flush()")
         .await
@@ -539,7 +539,7 @@ async fn table_reads(ready: &Ready, tables: &[&str]) -> i64 {
     .get(0)
 }
 
-async fn count_statements(ready: &Ready) {
+pub(crate) async fn count_statements(ready: &Ready) {
     ready
         .storage
         .client()
@@ -603,7 +603,7 @@ async fn a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons(
 }
 
 /// `n` ended sessions, `<prefix>-0` on, each with a memory of its own.
-async fn add_ended_sessions(ready: &Ready, prefix: &str, n: usize) {
+pub(crate) async fn add_ended_sessions(ready: &Ready, prefix: &str, n: usize) {
     let mut ws = ready.write.lock().await;
     let mut bank = ready.bank.write().unwrap();
     let row = vec![0.0; bank.dim];
@@ -625,6 +625,19 @@ async fn add_ended_sessions(ready: &Ready, prefix: &str, n: usize) {
         };
         bank.push(memory, &row);
     }
+}
+
+pub(crate) async fn add_outcomes(ready: &Ready, prefix: &str, n: i32) {
+    ready
+        .storage
+        .client()
+        .execute(
+            "INSERT INTO outcome_signals (task, outcome, episode_id, created_at) \
+             SELECT 'x', 'success', $1 || '-' || i, 1.7e9 FROM generate_series(0, $2 - 1) i",
+            &[&prefix, &n],
+        )
+        .await
+        .unwrap();
 }
 
 /// Issue #2549: the Overview's dream status, which holds the write lock
@@ -651,24 +664,12 @@ async fn an_overview_reads_the_outcomes_as_often_whatever_the_number_of_sessions
         let reads = table_reads(&ready, &["outcome_signals"]).await - before;
         (reads, body["dream"]["infer_outcomes"]["pending"].clone())
     };
-    let outcomes = async |prefix: &str, n: i32| {
-        ready
-            .storage
-            .client()
-            .execute(
-                "INSERT INTO outcome_signals (task, outcome, episode_id, created_at) \
-                 SELECT 'x', 'success', $1 || '-' || i, 1.7e9 FROM generate_series(0, $2 - 1) i",
-                &[&prefix, &n],
-            )
-            .await
-            .unwrap();
-    };
     add_ended_sessions(&ready, "few", 10).await;
-    outcomes("few", 10).await;
+    add_outcomes(&ready, "few", 10).await;
     let few = overview().await;
     assert_eq!(few.1, 0, "every session logged an outcome");
     add_ended_sessions(&ready, "many", 390).await;
-    outcomes("many", 390).await;
+    add_outcomes(&ready, "many", 390).await;
     let many = overview().await;
     add_ended_sessions(&ready, "silent", 3).await;
     let silent = overview().await;
