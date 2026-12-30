@@ -44,7 +44,10 @@ SHADOW_TIMEOUT_S = 600
 # The writer guard's own two tests.
 WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
 HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
+# Random operations against a small model; random_bank.py runs more of them.
+RANDOM_BANK_TEST = "dream::run::preimage_tests::rollback_recorded::random_bank::bank_operations"
 BANK_IDENTITY_CHECKS = (
+    RANDOM_BANK_TEST,
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
