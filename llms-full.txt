@@ -2019,6 +2019,12 @@ when it hides any.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - A link can also have support without a recorded note. For example, if
+    you use `memory_graph_review(action="relate")` and a dream later finds
+    the same link in a note, forgetting the note leaves the link in place.
+    This also works in the other order and across a merge. On upgrade to
+    v63, links that already have recorded notes keep the old rule. The
+    bank cannot reconstruct other support they may have had.
   - Forgetting a note deletes the dated events that name it as their
     source. Forgetting a replacement clears its preview on older notes
     once no other note holds the same text. Those older notes stay
@@ -2082,7 +2088,7 @@ episodes, and full-table views all live there. Going deeper:
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
 | Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
-| Schema version | v62 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |
+| Schema version | v63 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |
 
 ---
 
@@ -6479,7 +6485,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v62). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v63). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
@@ -13537,8 +13543,8 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v62**; migrations are additive
-`ADD COLUMN IF NOT EXISTS` on daemon start.
+The current Postgres meta version is **v63**. The daemon applies additive
+migrations at startup.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an
   existing column is not additive, so `ensure_schema` refuses to start
@@ -13626,6 +13632,7 @@ The milestones:
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 | v61 | T3 rings (2026-12-10). `coordination_agents` gains `ring_mode` (`TEXT NOT NULL DEFAULT 'listener'`; `t3` once a T3 Code session confirms the board may ring it through T3, back to `listener` on a withdrawal), `executor_env` and `executor_suspended` (the T3 environment a session may run `t3 thread send` in, and whether its claims are suspended after a fault), and the turn-order columns `t3_stand_down`, `t3_reported`, `t3_failed_attachment`, `t3_attachment`, `t3_attach_gen`, `t3_opened_at`, `t3_turn`, `t3_end_turn`, `t3_end_gen` and `t3_end_at`. `coordination_wakes` gains the T3 ring columns: `route` (`t3` for a ring carried by `t3 thread send`, otherwise NULL or `listener`), `host_state`, `origin_agent_id`, the claim (`claimed_by`, `claim_token`, `claimed_at`, `claim_until`, `claim_generation`), the retry clock (`host_attempts`, `retry_at`, `server_backoff`), the fence (`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`, `fence_turn`, `fence_running`), the hourly send cap (`cap_env`, `cap_thread`, `cap_reserved`, `cap_charged`) and the outcome (`sent_at`, `host_run_id`, `host_error`, `unattended_at`), with the partial index `coordination_wakes_t3_idx` on T3 rings. Existing rows read as listener rows and listener rings, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
 | v62 | The project a session belongs to (2026-12-11). `client_sessions` gains `project`: the project name the session-start hook sent, case-folded and never a path, kept from the session's first registration that sent one, with the partial index `client_sessions_project_idx` on rows that have one. The briefing shows a lesson in that project's later sessions when the lesson's `episode:` provenance reaches one of the session's episodes, whatever its score against the project name. Existing rows read as no project until their session registers again, so their lessons keep the score rule. A lesson a dream learned from a batch of outcomes counts as a project's only when every outcome in the batch named its episode and the whole batch was the project's, so batch lessons learned before v62 never do. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
+| v63 | Independent link support (2026-12-31). `edges.has_unrecorded_support` records whether a link also came from an assertion without a recorded note. Adding the column leaves older rows NULL. A repeat or merge checks the existing sources before adding new ones. A link with no recorded notes keeps its independent support. An older link with recorded notes keeps the previous forgetting rule because the bank cannot tell whether it once had other support. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:
