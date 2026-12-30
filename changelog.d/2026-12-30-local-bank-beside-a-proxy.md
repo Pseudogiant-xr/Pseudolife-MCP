@@ -6,7 +6,8 @@
   did not work, pairing ended with an error and `doctor` reported a fault,
   until the user set `NO_PROXY`.
   The client, the installers and the restore scripts now ask a daemon on this
-  computer directly. There is nothing to set.
+  computer directly. There is nothing to set. An app connected over HTTP
+  instead of through the client makes its own requests, by its own proxy rules.
 - A daemon at any other address, and a download from any other address, uses
   the proxy as before.
 - A health check of a daemon on this computer no longer follows a redirect to
