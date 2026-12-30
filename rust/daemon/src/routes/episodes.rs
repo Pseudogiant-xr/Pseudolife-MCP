@@ -6,7 +6,7 @@
 //! wrong type raises where Python's would, as a 500 with the exception text.
 
 use super::console::Request;
-use crate::episodes::{Episode, WriteState};
+use crate::episodes::{Episode, WriteState, not_saved, refuse_in_doubt, upsert};
 use crate::http::{json_response, py_strip};
 use crate::service::Ready;
 use axum::response::Response;
@@ -172,22 +172,13 @@ fn lookup<'a>(ws: &'a WriteState, key: &Value) -> Option<&'a Episode> {
     key.as_str().and_then(|id| ws.log.get(id))
 }
 
-/// `EpisodeManager.remove` plus `_delete_episode_row` (best effort).
-async fn remove(ready: &Ready, ws: &mut WriteState, id: &str) {
+/// `EpisodeManager.remove`, once the bank holds the episode no more.
+fn remove(ws: &mut WriteState, id: &str) {
     if let Some(i) = ws.log.index(id) {
         ws.log.episodes.remove(i);
     }
     if ws.log.current_id.as_deref() == Some(id) {
         ws.log.current_id = None;
-    }
-    let res = crate::txn::run(ready.storage.client(), |c| async move {
-        c.execute("DELETE FROM episodes WHERE id = $1", &[&id])
-            .await
-            .map(|_| ())
-    })
-    .await;
-    if let Err(e) = res {
-        eprintln!("episode delete failed: {e}");
     }
 }
 
@@ -205,6 +196,7 @@ async fn rename(ready: &Arc<Ready>, id: Value, title: String) -> Result<Value, F
         return Ok(json!({"ok": false, "reason": refused.advice}));
     }
     let mut ws = ready.write.lock().await;
+    refuse_in_doubt().map_err(Failure::Raised)?;
     hashable(&id)?;
     let Some(i) = id.as_str().and_then(|id| ws.log.index(id)) else {
         return Ok(json!({
@@ -212,7 +204,9 @@ async fn rename(ready: &Arc<Ready>, id: Value, title: String) -> Result<Value, F
             "reason": format!("unknown episode {}", crate::pyjson::py_str(&id)),
         }));
     };
-    crate::episode_tools::retitle(ready, &mut ws, i, &title).await;
+    crate::episode_tools::retitle(ready, &mut ws, i, &title)
+        .await
+        .map_err(Failure::Raised)?;
     ws.persist_episodes(ready.storage.client()).await;
     let ep = &ws.log.episodes[i];
     Ok(json!({"ok": true, "id": ep.id, "title": ep.title}))
@@ -233,9 +227,11 @@ pub(crate) fn entry_counts(ready: &Ready) -> std::collections::HashMap<String, u
 }
 
 /// `episode_prune_empty`: delete every episode with no attached entry, by
-/// default only closed ones. The episode log is not re-persisted.
+/// default only closed ones: from the bank in one transaction, then from
+/// memory. The episode log is not re-persisted.
 async fn prune(ready: &Arc<Ready>, include_open: bool) -> Result<Value, Failure> {
     let mut ws = ready.write.lock().await;
+    refuse_in_doubt().map_err(Failure::Raised)?;
     let counts = entry_counts(ready);
     let victims: Vec<String> = ws
         .log
@@ -245,8 +241,18 @@ async fn prune(ready: &Arc<Ready>, include_open: bool) -> Result<Value, Failure>
         .filter(|e| include_open || e.ended_at.is_some())
         .map(|e| e.id.clone())
         .collect();
+    if !victims.is_empty() {
+        let ids = &victims;
+        crate::txn::run(ready.storage.client(), |c| async move {
+            c.execute("DELETE FROM episodes WHERE id = ANY($1)", &[ids])
+                .await
+                .map(|_| ())
+        })
+        .await
+        .map_err(|e| Failure::Raised(not_saved("the removal of empty episodes", e)))?;
+    }
     for id in &victims {
-        remove(ready, &mut ws, id).await;
+        remove(&mut ws, id);
     }
     Ok(json!({"deleted": victims.len(), "ids": victims}))
 }
@@ -293,13 +299,17 @@ fn new_target_hint(hint: &Value) -> Result<Option<String>, Failure> {
 }
 
 /// `episode_merge`: fold closed source episodes into `into` or into a new
-/// closed rollup titled `title`.
+/// closed rollup titled `title`. Every row the merge changes is saved in one
+/// transaction, and memory takes the change only once that is committed: a
+/// merge happens completely or not at all, and one that failed can be
+/// repeated.
 async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Failure> {
     let null = Value::Null;
     let into = body.get("into").unwrap_or(&null);
     let title = body.get("title");
     let hint = body.get("hint").unwrap_or(&null);
     let mut ws = ready.write.lock().await;
+    refuse_in_doubt().map_err(Failure::Raised)?;
     let (mut sources, mut skipped_open, mut missing) = (Vec::new(), Vec::new(), Vec::new());
     for sid in source_ids(body.get("sources"))? {
         if !into.is_null() && py_eq(&sid, into) {
@@ -320,7 +330,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
                 crate::pyjson::py_str(into)
             )));
         };
-        Some(t.id.clone())
+        Some(t.clone())
     } else if strip_or_empty(title)?.is_empty() {
         return Ok(refusal("a new target needs a title".into()));
     } else {
@@ -329,8 +339,8 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
     if sources.is_empty() {
         return Ok(refusal("no closed source episodes to merge".into()));
     }
-    let target_id = match target {
-        Some(id) => id,
+    let mut target = match target {
+        Some(row) => row,
         None => {
             let hint = new_target_hint(hint)?;
             let title = py_strip(title.and_then(Value::as_str).unwrap_or("")).to_string();
@@ -338,88 +348,22 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
             if let Err(refused) = crate::storable::text(&texts) {
                 return Ok(refusal(refused.advice));
             }
-            let id = uuid::Uuid::new_v4().simple().to_string();
-            ws.log.episodes.push(Episode {
-                id: id.clone(),
+            Episode {
+                id: uuid::Uuid::new_v4().simple().to_string(),
                 title,
-                started_at: sources
-                    .iter()
-                    .map(|s| s.started_at)
-                    .fold(f64::INFINITY, f64::min),
+                started_at: f64::INFINITY,
                 ended_at: sources.iter().filter_map(|s| s.ended_at).reduce(f64::max),
                 hint,
                 closed_by_new_start: false,
                 session_key: None,
                 parent_id: None,
                 saved: Default::default(),
-            });
-            id
+            }
         }
     };
-    let t = ws.log.index(&target_id).expect("target is in the log");
-    let target_title = ws.log.episodes[t].title.clone();
     let mut src_ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
     src_ids.sort();
     src_ids.dedup();
-    let client = ready.storage.client();
-    let rows: Vec<i64> = {
-        let mut bank = ready.bank.write().expect("bank lock");
-        bank.entries
-            .iter_mut()
-            .filter(|e| e.episode_id.as_ref().is_some_and(|id| src_ids.contains(id)))
-            .map(|e| {
-                if !crate::mutants::active("episodes-merge-rows-only") {
-                    e.episode_id = Some(target_id.clone());
-                    e.episode_title = Some(target_title.clone());
-                }
-                e.id
-            })
-            .collect()
-    };
-    for row in &rows {
-        let (id, title) = (&target_id, &target_title);
-        let res = crate::txn::run(client, |c| async move {
-            c.execute(
-                "UPDATE entries SET episode_id = $1, episode_title = $2 WHERE id = $3",
-                &[id, title, row],
-            )
-            .await
-            .map(|_| ())
-        })
-        .await;
-        if let Err(e) = res {
-            eprintln!("entry retarget failed: {e}");
-        }
-    }
-    // `retarget_episode_refs`: rows the bank no longer holds, and the
-    // outcome-signal log, in one transaction.
-    let (ids, id, title) = (&src_ids, &target_id, &target_title);
-    let res = crate::txn::run(client, |c| async move {
-        c.execute(
-            "UPDATE entries SET episode_id = $1, episode_title = $2 WHERE episode_id = ANY($3)",
-            &[id, title, ids],
-        )
-        .await?;
-        if crate::mutants::active("episodes-merge-keeps-signals") {
-            return Ok(());
-        }
-        c.execute(
-            "UPDATE outcome_signals SET episode_id = $1 WHERE episode_id = ANY($2)",
-            &[id, ids],
-        )
-        .await
-        .map(|_| ())
-    })
-    .await;
-    if let Err(e) = res {
-        eprintln!("episode retarget failed: {e}");
-    }
-    for ep in &mut ws.log.episodes {
-        if ep.parent_id.as_ref().is_some_and(|p| src_ids.contains(p)) {
-            ep.parent_id = Some(target_id.clone());
-        }
-    }
-    let target = &mut ws.log.episodes[t];
     for s in &sources {
         target.started_at = target.started_at.min(s.started_at);
     }
@@ -435,8 +379,64 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
                 .fold(ended, f64::max),
         );
     }
-    for s in &sources {
-        remove(ready, &mut ws, &s.id).await;
+    let in_source =
+        |ep: &Episode| (ep.parent_id.as_ref()).is_some_and(|parent| src_ids.contains(parent));
+    if in_source(&target) {
+        target.parent_id = Some(target.id.clone());
+    }
+    // The target's row, then those of the sources' sub-episodes, which move
+    // under it: each episode once, as the merge leaves it.
+    let mut rows = vec![target];
+    for ep in ws.log.episodes.iter().filter(|ep| in_source(ep)) {
+        if ep.id != rows[0].id && !src_ids.contains(&ep.id) {
+            let mut row = ep.clone();
+            row.parent_id = Some(rows[0].id.clone());
+            rows.push(row);
+        }
+    }
+    let client = ready.storage.client();
+    let (changed, ids) = (&rows, &src_ids);
+    crate::txn::run(client, |c| async move {
+        let target = &changed[0];
+        for row in changed {
+            upsert(c, row).await?;
+        }
+        c.execute(
+            "UPDATE entries SET episode_id = $1, episode_title = $2 WHERE episode_id = ANY($3)",
+            &[&target.id, &target.title, ids],
+        )
+        .await?;
+        // `retarget_episode_refs`' outcome-signal log.
+        if !crate::mutants::active("episodes-merge-keeps-signals") {
+            c.execute(
+                "UPDATE outcome_signals SET episode_id = $1 WHERE episode_id = ANY($2)",
+                &[&target.id, ids],
+            )
+            .await?;
+        }
+        c.execute("DELETE FROM episodes WHERE id = ANY($1)", &[ids])
+            .await
+            .map(|_| ())
+    })
+    .await
+    .map_err(|e| Failure::Raised(not_saved("the merge", e)))?;
+    // Committed: from here to the end of the change nothing may fail or wait.
+    let (target_id, target_title) = (rows[0].id.clone(), rows[0].title.clone());
+    let mut entries_moved = 0;
+    for e in &mut ready.bank.write().expect("bank lock").entries {
+        if e.episode_id.as_ref().is_some_and(|id| src_ids.contains(id)) {
+            entries_moved += 1;
+            if !crate::mutants::active("episodes-merge-rows-only") {
+                e.episode_id = Some(target_id.clone());
+                e.episode_title = Some(target_title.clone());
+            }
+        }
+    }
+    for row in rows {
+        ws.log.put(row);
+    }
+    for id in &src_ids {
+        remove(&mut ws, id);
     }
     ws.persist_episodes(client).await;
     Ok(json!({
@@ -444,7 +444,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
         "id": target_id,
         "title": target_title,
         "merged": src_ids,
-        "entries_moved": rows.len(),
+        "entries_moved": entries_moved,
         "skipped_open": skipped_open,
         "missing": missing,
     }))

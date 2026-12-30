@@ -77,7 +77,7 @@ pub struct Episode {
 /// episode it describes, so an episode removed from the log takes its
 /// record along and one created again under the same id is written.
 ///
-/// Only [`EpisodeLog::save`] and [`from_startup`] record one. A clone starts
+/// Only [`EpisodeLog::save`], [`EpisodeLog::put`] and [`from_startup`] record one. A clone starts
 /// without (it is a different claim about the bank), and episodes compare by
 /// their columns alone.
 #[derive(Debug, Default)]
@@ -134,7 +134,35 @@ pub(crate) enum SaveIn {
     BorrowedClient,
 }
 
-async fn upsert(client: &Client, ep: &Episode) -> Result<(), tokio_postgres::Error> {
+/// Refuses a change that is saved before memory takes it, while the outcome
+/// of an earlier COMMIT is unknown: memory may be behind the bank until the
+/// next call has read it again (`Service::init`). The caller holds the write
+/// lock.
+pub(crate) fn refuse_in_doubt() -> Result<(), String> {
+    if txn::commit_outcome_unknown() {
+        return Err(
+            "an earlier write may or may not have been saved; nothing was changed, and the \
+             next call reads the bank again first"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Why such a change failed, and what became of it.
+pub(crate) fn not_saved(what: &str, e: tokio_postgres::Error) -> String {
+    let e = crate::storage::error_text(&e);
+    if txn::commit_outcome_unknown() {
+        format!(
+            "{what} may or may not have been saved ({e}); the next call reads the bank again first"
+        )
+    } else {
+        format!("{what} was not saved and nothing was changed: {e}")
+    }
+}
+
+/// One episode's row, on the client of a transaction the caller holds.
+pub(crate) async fn upsert(client: &Client, ep: &Episode) -> Result<(), tokio_postgres::Error> {
     client
         .execute(
             "INSERT INTO episodes (id, title, hint, started_at, ended_at, \
@@ -200,6 +228,21 @@ impl EpisodeLog {
                 return;
             }
             ep.saved = Saved::of(ep);
+        }
+    }
+
+    /// Whether PostgreSQL is known to hold exactly `row`.
+    pub(crate) fn holds(&self, row: &Episode) -> bool {
+        self.recorded_in == REPLACED_SESSIONS.load(Ordering::SeqCst)
+            && self.get(&row.id).is_some_and(|ep| ep.saved.holds(row))
+    }
+
+    /// The log takes `row`, whose commit is confirmed.
+    pub(crate) fn put(&mut self, mut row: Episode) {
+        row.saved = Saved::of(&row);
+        match self.index(&row.id) {
+            Some(i) => self.episodes[i] = row,
+            None => self.episodes.push(row),
         }
     }
 

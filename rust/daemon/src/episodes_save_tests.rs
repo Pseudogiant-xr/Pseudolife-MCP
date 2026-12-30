@@ -20,6 +20,8 @@ use crate::background::Duties;
 use crate::service::Ready;
 use crate::store::gate_tests::{Fixture, Who, fixture_dsn, open, open_at, try_call};
 
+#[path = "episodes_refused_tests.rs"]
+mod refused;
 #[path = "storable_route_tests.rs"]
 mod storable;
 

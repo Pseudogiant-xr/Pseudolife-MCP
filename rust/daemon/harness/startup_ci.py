@@ -296,6 +296,12 @@ BANK_IDENTITY_CHECKS = (
     "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
     "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
     "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
+    # A merge, rename or prune that PostgreSQL refuses fails and changes
+    # nothing, and the same call again does its work.
+    "episodes::save_tests::refused::a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work",
+    "episodes::save_tests::refused::a_waiting_episode_call_changes_nothing_after_an_unanswered_commit",
+    "episodes::save_tests::refused::renaming_again_repairs_the_titles_left_on_notes",
+    "episodes::save_tests::refused::a_close_does_not_take_back_a_title_whose_answer_was_lost",
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",

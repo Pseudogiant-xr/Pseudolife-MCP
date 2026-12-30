@@ -109,8 +109,17 @@ pub(crate) async fn auto_title(
             .collect();
         crate::session_title::derive_session_title(ws.log.episodes[root].started_at, &entries)
     };
-    if let Some(title) = title {
-        crate::episode_tools::retitle(ready, ws, root, &title).await;
+    let Some(title) = title else {
+        return;
+    };
+    let in_doubt = crate::txn::commit_outcome_unknown();
+    if let Err(e) = crate::episode_tools::retitle(ready, ws, root, &title).await {
+        eprintln!("session title not set: {e}");
+        // The bank may hold it all the same. The close is saved right after
+        // this with the whole row, and must not take the title back.
+        if !in_doubt && crate::txn::commit_outcome_unknown() {
+            ws.log.episodes[root].title = title;
+        }
     }
 }
 

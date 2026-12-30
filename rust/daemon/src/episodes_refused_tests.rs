@@ -1,0 +1,501 @@
+//! Merging, renaming and pruning episodes while PostgreSQL refuses a write:
+//! the call answers a failure and changes neither the bank nor memory, and
+//! the same call again does all of its work.
+//!
+//! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`), one fresh bank and one
+//! process each.
+
+use super::*;
+
+// Each call is a large future: on the heap, or a debug build runs out of the
+// test thread's stack.
+type Call<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+fn post<'a>(f: &'a Fixture, path: &'a str, body: Value) -> Call<'a, Value> {
+    Box::pin(async move {
+        let out = super::http(f, "POST", path, Some(body)).await;
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{path}: {e}: {out}"))
+    })
+}
+
+fn tool<'a>(f: &'a Fixture, name: &'a str, args: Value, key: &'a str) -> Call<'a, Value> {
+    Box::pin(super::tool(f, name, args, Some(key)))
+}
+
+/// The key of the session under `title`.
+fn key_of(title: &str) -> String {
+    title.replace(' ', "-")
+}
+
+/// A session with one note, titled, and closed unless `open`.
+async fn session(f: &Fixture, title: &str, open: bool) -> String {
+    let key = &key_of(title);
+    super::start(f, key).await;
+    let note = json!({"text": format!("{title} wrote this note")});
+    let out = tool(f, "memory_store", note, key).await;
+    assert_eq!(out["stored"], true, "{title}: {out}");
+    let named = tool(f, "memory_session_title", json!({"title": title}), key).await;
+    if !open {
+        close(f, key).await;
+    }
+    named["id"].as_str().expect("an id").to_string()
+}
+
+async fn close(f: &Fixture, key: &str) {
+    let body = json!({"session_key": key, "run_dream": false});
+    post(f, "/api/episode/end", body).await;
+}
+
+/// The episodes, notes and outcomes of scenario `n` (their titles, texts and
+/// tasks start with it), each episode named by its title: in the bank, and
+/// without the outcomes in memory.
+#[derive(Debug, PartialEq, Clone)]
+struct State {
+    bank: BTreeSet<String>,
+    outcomes: BTreeSet<String>,
+    memory: BTreeSet<String>,
+}
+
+async fn state(f: &Fixture, side: &Side, n: &str) -> State {
+    let episode = |t: &str, from: f64, to: Option<f64>, parent: Option<&str>| {
+        format!("episode {t}, {from:?} to {to:?}, in {parent:?}")
+    };
+    let note = |text: &str, t: Option<&str>, stamp: Option<&str>| {
+        format!("note '{text}' in {t:?}, stamped {stamp:?}")
+    };
+    let like = format!("{n} %");
+    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 1] = [&like];
+    let rows = |sql: &'static str| side.client.query(sql, &params);
+    let mut bank: BTreeSet<String> = rows(
+        "SELECT e.title, e.started_at, e.ended_at, coalesce(p.title, e.parent_id) \
+         FROM episodes e LEFT JOIN episodes p ON p.id = e.parent_id WHERE e.title LIKE $1",
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| episode(r.get(0), r.get(1), r.get(2), r.get(3)))
+    .collect();
+    bank.extend(
+        rows(
+            "SELECT n.text, e.title, n.episode_title FROM entries n \
+             LEFT JOIN episodes e ON e.id = n.episode_id WHERE n.text LIKE $1",
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| note(r.get(0), r.get(1), r.get(2))),
+    );
+    let outcomes = rows(
+        "SELECT s.task, e.title FROM outcome_signals s \
+         LEFT JOIN episodes e ON e.id = s.episode_id WHERE s.task LIKE $1",
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| {
+        let (task, title): (String, Option<String>) = (r.get(0), r.get(1));
+        format!("{task} in {title:?}")
+    })
+    .collect();
+    let ws = f.ready.write.lock().await;
+    let title = |id: Option<&str>| id.and_then(|id| ws.log.get(id)).map(|e| e.title.as_str());
+    let starts = |s: &str| s.starts_with(&like[..like.len() - 1]);
+    let mut memory: BTreeSet<String> = ws
+        .log
+        .episodes
+        .iter()
+        .filter(|e| starts(&e.title))
+        .map(|e| {
+            let parent = e.parent_id.as_deref();
+            episode(&e.title, e.started_at, e.ended_at, title(parent).or(parent))
+        })
+        .collect();
+    let resident = f.ready.bank.read().unwrap();
+    memory.extend(
+        resident
+            .entries
+            .iter()
+            .filter(|e| starts(&e.text))
+            .map(|e| {
+                note(
+                    &e.text,
+                    title(e.episode_id.as_deref()),
+                    e.episode_title.as_deref(),
+                )
+            }),
+    );
+    State {
+        bank,
+        outcomes,
+        memory,
+    }
+}
+
+/// PostgreSQL refuses `events` on `table`, at the statement or at COMMIT.
+async fn refuse(side: &Side, (table, events, late): (&str, &str, bool)) {
+    let (constraint, when) = if late {
+        ("CONSTRAINT", "AFTER")
+    } else {
+        ("", "BEFORE")
+    };
+    let deferred = if late {
+        "DEFERRABLE INITIALLY DEFERRED"
+    } else {
+        ""
+    };
+    side.exec(&format!(
+        "CREATE OR REPLACE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$; \
+         CREATE {constraint} TRIGGER refuse {when} {events} ON {table} {deferred} \
+         FOR EACH ROW EXECUTE FUNCTION refuse_write()"
+    ))
+    .await;
+}
+
+async fn accept(side: &Side, (table, _, _): (&str, &str, bool)) {
+    side.exec(&format!("DROP TRIGGER refuse ON {table}")).await;
+}
+
+/// One call on episodes of its own, and what it leaves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Op {
+    Merge,
+    MergeIntoNew,
+    Rename,
+    Title,
+    Prune,
+}
+
+const OPS: [Op; 5] = [
+    Op::Merge,
+    Op::MergeIntoNew,
+    Op::Rename,
+    Op::Title,
+    Op::Prune,
+];
+
+struct Scenario {
+    op: Op,
+    n: String,
+    path: &'static str,
+    body: Value,
+}
+
+impl Scenario {
+    /// Two closed sessions, the first with a sub-episode and an outcome, and
+    /// an open one.
+    async fn new(f: &Fixture, side: &Side, op: Op, n: usize) -> Scenario {
+        let n = format!("{n:02}");
+        let (a, b, t) = (format!("{n} a"), format!("{n} b"), format!("{n} target"));
+        let a_id = session(f, &a, true).await;
+        let a = key_of(&a);
+        let sub = json!({"title": format!("{n} sub")});
+        tool(f, "memory_episode_start", sub, &a).await;
+        let text = json!({"text": format!("{n} sub wrote this note")});
+        tool(f, "memory_store", text, &a).await;
+        close(f, &a).await;
+        let b_id = session(f, &b, false).await;
+        let t_id = session(f, &t, true).await;
+        side.exec(&format!(
+            "INSERT INTO outcome_signals (task, outcome, episode_id, created_at) \
+             VALUES ('{n} outcome', 'success', '{a_id}', 5)"
+        ))
+        .await;
+        let sources = json!([a_id, b_id]);
+        let (path, body) = match op {
+            Op::Merge => (
+                "/api/episodes/merge",
+                json!({"sources": sources, "into": t_id}),
+            ),
+            Op::MergeIntoNew => (
+                "/api/episodes/merge",
+                json!({"sources": sources, "title": format!("{n} new")}),
+            ),
+            Op::Rename => (
+                "/api/episodes/rename",
+                json!({"id": a_id, "title": format!("{n} renamed")}),
+            ),
+            Op::Title => ("", json!({"title": format!("{n} renamed")})),
+            Op::Prune => {
+                side.exec(&format!(
+                    "INSERT INTO episodes (id, title, started_at, ended_at) \
+                     VALUES ('{n}empty', '{n} empty', 1, 2)"
+                ))
+                .await;
+                let ws = &mut f.ready.write.lock().await;
+                let mut empty = ws.log.episodes[0].clone();
+                (empty.id, empty.title) = (format!("{n}empty"), format!("{n} empty"));
+                (empty.started_at, empty.ended_at) = (1.0, Some(2.0));
+                (empty.hint, empty.session_key, empty.parent_id) = (None, None, None);
+                ws.log.episodes.push(empty);
+                ("/api/episodes/prune", json!({}))
+            }
+        };
+        Scenario { op, n, path, body }
+    }
+
+    /// The answer of a success, or the refusal.
+    async fn ask(&self, f: &Fixture) -> Result<Value, Value> {
+        let out = if self.op == Op::Title {
+            let key = key_of(&format!("{} target", self.n));
+            tool(f, "memory_session_title", self.body.clone(), &key).await
+        } else {
+            post(f, self.path, self.body.clone()).await
+        };
+        if out["ok"] == true || out.get("deleted").is_some() {
+            Ok(out)
+        } else {
+            Err(out)
+        }
+    }
+
+    /// What is wrong after the call succeeded with `out`, if anything.
+    fn faults(&self, out: &Value, before: &State, after: &State) -> Vec<String> {
+        let n = &self.n;
+        let mut faults = Vec::new();
+        let mut check = |what: &str, holds: bool| {
+            if !holds {
+                faults.push(format!("{what}: {after:#?}"));
+            }
+        };
+        check("memory and bank differ", after.memory == after.bank);
+        let has = |line: String| after.bank.contains(&line);
+        let gone = |title: &str| {
+            let line = format!("episode {n} {title},");
+            !after.bank.iter().any(|l| l.starts_with(&line))
+        };
+        let note = |of: &str, title: &str| {
+            format!(
+                "note '{n} {of} wrote this note' in Some(\"{title}\"), stamped Some(\"{title}\")"
+            )
+        };
+        match self.op {
+            Op::Merge | Op::MergeIntoNew => {
+                let title = match self.op {
+                    Op::Merge => format!("{n} target"),
+                    _ => format!("{n} new"),
+                };
+                check("a source is left", gone("a") && gone("b"));
+                check("a note was left", has(note("a", &title)));
+                check("a note was left", has(note("b", &title)));
+                check(
+                    "a sub-episode's note moved",
+                    has(note("sub", &format!("{n} sub"))),
+                );
+                check(
+                    "the sub-episode was left",
+                    after.bank.iter().any(|l| {
+                        l.starts_with(&format!("episode {n} sub,"))
+                            && l.ends_with(&format!("in Some(\"{title}\")"))
+                    }),
+                );
+                check(
+                    "the outcome was left",
+                    after.outcomes == [format!("{n} outcome in Some({title:?})")].into(),
+                );
+                check("the count", out["entries_moved"] == 2);
+            }
+            Op::Rename | Op::Title => {
+                let of = if self.op == Op::Rename { "a" } else { "target" };
+                check("the old title is left", gone(of));
+                check("a stamp is left", has(note(of, &format!("{n} renamed"))));
+            }
+            Op::Prune => {
+                check("the empty episode is left", gone("empty"));
+                check("more is gone", after.bank.len() + 1 == before.bank.len());
+                check("the count", out["deleted"] == 1);
+            }
+        }
+        faults
+    }
+}
+
+/// Every write of every call refused once, at its statement, and one at
+/// COMMIT: the call answers a failure, bank and memory stay as they were,
+/// also when it is repeated too early, and once PostgreSQL takes writes again
+/// the same call does all of its work. An episode of another session that
+/// waits to be saved is neither saved with it, nor in its way, nor forgotten.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work() {
+    let side = Side::open().await;
+    let f = super::open("episode-refused-call", YAML).await;
+    let mut faults: Vec<String> = Vec::new();
+    let mut n = 0;
+    for op in OPS {
+        let upsert = "INSERT OR UPDATE";
+        let refusals: &[(&str, &str, bool)] = match op {
+            Op::Merge | Op::MergeIntoNew => &[
+                ("entries", "UPDATE", false),
+                ("episodes", upsert, false),
+                ("episodes", "DELETE", false),
+                ("outcome_signals", "UPDATE", false),
+                ("entries", "UPDATE", true),
+            ],
+            Op::Rename | Op::Title => &[
+                ("entries", "UPDATE", false),
+                ("episodes", upsert, false),
+                ("entries", "UPDATE", true),
+            ],
+            Op::Prune => &[("episodes", "DELETE", false), ("episodes", "DELETE", true)],
+        };
+        for &refusal in refusals {
+            n += 1;
+            let at = format!("{op:?}, {refusal:?}");
+            let s = Scenario::new(&f, &side, op, n).await;
+            let before = state(&f, &side, &s.n).await;
+            assert_eq!(before.bank, before.memory, "{at}: the start");
+            side.exec(
+                "ALTER TABLE episodes ADD CONSTRAINT waits \
+                 CHECK (session_key NOT LIKE 'waits-%') NOT VALID",
+            )
+            .await;
+            let waits = format!("waits-{n}");
+            super::start(&f, &waits).await;
+            refuse(&side, refusal).await;
+            for _ in 0..2 {
+                if let Ok(out) = s.ask(&f).await {
+                    faults.push(format!("{at}: the refused call answered {out}"));
+                }
+            }
+            if state(&f, &side, &s.n).await != before {
+                faults.push(format!("{at}: the refused call changed something"));
+            }
+            accept(&side, refusal).await;
+            match s.ask(&f).await {
+                Err(out) => faults.push(format!("{at}: the repeat answered {out}")),
+                Ok(out) => {
+                    let after = state(&f, &side, &s.n).await;
+                    let wrong = s.faults(&out, &before, &after);
+                    faults.extend(wrong.into_iter().map(|w| format!("{at}: {w}")));
+                }
+            }
+            // After an unanswered COMMIT the bank was read again, which drops
+            // what waited, as a restart does.
+            if !refusal.2 && index_of(&f.ready, &waits).await.is_none() {
+                faults.push(format!("{at}: another session's episode is forgotten"));
+            }
+            side.exec("ALTER TABLE episodes DROP CONSTRAINT waits")
+                .await;
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    super::start(&f, "last").await;
+    assert_bank_is_resident(&side, &f.ready, "after the last change").await;
+}
+
+/// Lets `ask` run until it waits for the write lock, which the caller holds:
+/// it is past the check that every call starts with, and among the writes.
+async fn waits_for_the_lock<T>(f: &Fixture, ask: &mut (impl Future<Output = T> + Unpin)) {
+    let others = f.ready.writes.running();
+    let started = async {
+        while f.ready.writes.running() == others {
+            tokio::select! {
+                _ = &mut *ask => panic!("the call did not wait"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(5)) => (),
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(60), started)
+        .await
+        .expect("the call reaches the write lock");
+}
+
+/// A call that was already waiting when another one's COMMIT went
+/// unanswered changes nothing: memory may be behind the bank until the next
+/// call has read it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_waiting_episode_call_changes_nothing_after_an_unanswered_commit() {
+    let side = Side::open().await;
+    let f = super::open("episode-in-doubt", YAML).await;
+    let mut faults: Vec<String> = Vec::new();
+    for (n, op) in OPS.into_iter().enumerate() {
+        let s = Scenario::new(&f, &side, op, n).await;
+        let before = state(&f, &side, &s.n).await;
+        let held = f.ready.write.lock().await;
+        let mut ask = Box::pin(s.ask(&f));
+        waits_for_the_lock(&f, &mut ask).await;
+        crate::txn::set_commit_outcome_unknown_for_test(true);
+        drop(held);
+        if let Ok(out) = ask.await {
+            faults.push(format!("{op:?} answered {out}"));
+        }
+        if state(&f, &side, &s.n).await != before {
+            faults.push(format!("{op:?} changed something"));
+        }
+        // The next call reads the bank again and does the work.
+        match s.ask(&f).await {
+            Err(out) => faults.push(format!("{op:?}: the next call answered {out}")),
+            Ok(out) => {
+                let after = state(&f, &side, &s.n).await;
+                let wrong = s.faults(&out, &before, &after);
+                faults.extend(wrong.into_iter().map(|w| format!("{op:?}: {w}")));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Renaming an episode to the title it already has repairs the notes that an
+/// earlier version left under an old one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn renaming_again_repairs_the_titles_left_on_notes() {
+    let side = Side::open().await;
+    let f = super::open("episode-old-stamps", YAML).await;
+    let id = session(&f, "01 a", false).await;
+    let right = state(&f, &side, "01").await;
+    for stale in ["'an old title'", "NULL"] {
+        side.exec(&format!("UPDATE entries SET episode_title = {stale}"))
+            .await;
+        assert_ne!(state(&f, &side, "01").await, right);
+        let body = json!({"id": id, "title": "01 a"});
+        let out = post(&f, "/api/episodes/rename", body).await;
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(state(&f, &side, "01").await, right, "{stale}");
+    }
+}
+
+/// Closing a session derives its title. When the answer to that save is
+/// lost, the close saved right after does not take the title back: the
+/// episode and its notes agree once the bank is read again. When the save is
+/// refused, the session still closes, under the title it had.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_close_does_not_take_back_a_title_whose_answer_was_lost() {
+    let side = Side::open().await;
+    let f = super::open("episode-close-title", YAML).await;
+    let title_of = |rows: Vec<tokio_postgres::Row>| {
+        let r = &rows[0];
+        let (title, stamp, closed): (String, String, bool) = (r.get(0), r.get(1), r.get(2));
+        (title, stamp, closed)
+    };
+    for lost in [true, false] {
+        let key = format!("lost-{lost}");
+        super::start(&f, &key).await;
+        let note = json!({"text": format!("a note of {key}")});
+        tool(&f, "memory_store", note, &key).await;
+        let refusal = ("entries", "UPDATE", false);
+        if lost {
+            // The registration's end commits first, then the title.
+            crate::txn::lost_answer::arm(2);
+        } else {
+            refuse(&side, refusal).await;
+        }
+        close(&f, &key).await;
+        assert_eq!(crate::txn::commit_outcome_unknown(), lost);
+        if !lost {
+            accept(&side, refusal).await;
+        }
+        f.svc.ensure_init().await.unwrap();
+        let sql = "SELECT e.title, n.episode_title, e.ended_at IS NOT NULL FROM episodes e \
+                   JOIN entries n ON n.episode_id = e.id WHERE e.session_key = $1";
+        let rows = side.client.query(sql, &[&key]).await.unwrap();
+        let (title, stamp, closed) = title_of(rows);
+        assert_eq!(title, stamp, "{key}");
+        assert!(closed, "{key}");
+        assert_eq!(crate::episodes::is_generic_title(&title), !lost, "{title}");
+        assert_bank_is_resident(&side, &f.ready, &key).await;
+    }
+}
