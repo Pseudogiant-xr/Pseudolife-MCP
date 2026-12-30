@@ -840,10 +840,11 @@ impl Update {
         ))
     }
     /// The bank's server answered at an address of this computer, loopback or
-    /// its own, and the Docker in use has no such container (issue #2766): another
-    /// context or a rootless engine may hold it, or a tunnel leads to it. The
-    /// run that takes this computer for a client says so once; a computer
-    /// without Docker, or with its bank elsewhere, hears nothing.
+    /// its own, and the Docker in use has no such container (issue #2766) or
+    /// does not answer: another context or a rootless engine may hold it, or a
+    /// tunnel leads to it. The run that takes this computer for a client says
+    /// so once; a computer without Docker, or with its bank elsewhere, hears
+    /// nothing.
     pub(super) fn note_server_elsewhere(&mut self) {
         if self.o.clients_only
             || self.o.handoff.from.is_some()
@@ -854,11 +855,26 @@ impl Update {
             return;
         }
         let (code, said) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
-        if code == 0 || !seams::says_no_container(&said) {
+        if code == 0 || said.contains(seams::MISSING) {
             return;
         }
+        let (why, here) = if seams::says_no_container(&said) {
+            (
+                format!("the Docker in use here has no container named {DAEMON_CONTAINER}"),
+                "in another Docker, switch to that one",
+            )
+        } else {
+            let line = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+            (
+                format!(
+                    "Docker did not answer here ({})",
+                    line.unwrap_or("it said nothing")
+                ),
+                "too, start Docker, use an account that can use it, or switch to the Docker that holds it",
+            )
+        };
         self.step(format!(
-            "the bank's server at {} was not updated: the Docker in use here has no container named {DAEMON_CONTAINER}. If it runs on this computer in another Docker, switch to that one (docker context ls lists them) and run pseudolife-mcp update again; if it runs on another computer, run pseudolife-mcp update there",
+            "the bank's server at {} was not updated: {why}. If it runs on this computer {here} (docker context ls lists them) and run pseudolife-mcp update again; if it runs on another computer, run pseudolife-mcp update there",
             self.o.daemon_url
         ));
     }

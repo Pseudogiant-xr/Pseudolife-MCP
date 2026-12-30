@@ -2763,6 +2763,31 @@ fn a_server_on_this_computer_that_docker_does_not_have_is_told_in_one_line() {
     }
 }
 
+/// At this computer's own address the run goes on without a Docker that does
+/// not answer, so the line has to say that it did not.
+#[test]
+fn a_server_on_this_computer_whose_docker_does_not_answer_is_told_in_one_line() {
+    for url in ["http://0.0.0.0:8765", "http://[::1]:8765"] {
+        let steps = told_of_a_server_elsewhere(
+            url,
+            "WARNING: a line before\npermission denied while trying to connect to the docker API\n",
+            |_| {},
+        );
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        let line = &steps[0];
+        for words in [
+            url,
+            "was not updated: Docker did not answer here (permission denied while",
+            "start Docker",
+            "another computer",
+        ] {
+            assert!(line.contains(words), "{words:?} in {line}");
+        }
+        assert!(!line.contains("has no container"), "{line}");
+        assert!(!line.contains('\n'), "{line}");
+    }
+}
+
 #[test]
 fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
     let local = "http://127.0.0.1:8765";
@@ -2778,13 +2803,8 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
         NOT_IN_THIS_DOCKER,
         |_| {},
     );
-    // The container is here, or Docker could not say.
+    // The container is here.
     quiet(local, "", |_| {});
-    quiet(
-        local,
-        "failed to connect to the docker API at unix:///var/run/docker.sock: connect: no such file or directory",
-        |_| {},
-    );
     // The program that PSEUDOLIFE_DOCKER names is not there.
     quiet(local, seams::MISSING, |_| {});
     // The user asked for the apps alone, or a run that said it handed over.

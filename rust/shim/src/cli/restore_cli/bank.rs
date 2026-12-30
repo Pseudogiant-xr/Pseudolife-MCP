@@ -231,7 +231,7 @@ impl<D: Docker> Bank<'_, D> {
                     2,
                 ),
                 Absence::EngineDown => Stop(
-                    "the Docker engine is not answering; start Docker (Docker Desktop on Windows and macOS), run this as a user who can use it, or choose a Docker context that works (docker context ls lists them), then retry. Nothing was restored".into(),
+                    "the Docker engine is not answering; start Docker (Docker Desktop on Windows and macOS), run this as a user who can use it, or switch to the Docker that holds the bank you are restoring (docker context ls lists them), then retry. Nothing was restored".into(),
                     2,
                 ),
                 Absence::NoContainer => Stop(

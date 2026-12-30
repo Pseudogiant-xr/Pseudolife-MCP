@@ -139,7 +139,7 @@ impl Missing {
         match self {
             Self::NoContainer => none.into(),
             Self::Silent(said) => format!(
-                "docker did not answer ({said}), so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker, run this as a user who can use it, or choose a Docker context that works (docker context ls lists them), and run this again"
+                "docker did not answer ({said}), so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker, run this as a user who can use it, or switch to the Docker that holds the bank (docker context ls lists them), and run this again. If the bank is on another computer, run this there"
             ),
         }
     }

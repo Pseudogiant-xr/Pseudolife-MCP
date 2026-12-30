@@ -100,7 +100,8 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
                 match container(arguments, Some(note)).await {
                     Ok(code) => return code,
                     Err(resolution::Missing::NoContainer) => {}
-                    Err(silent) => return no_bank(silent),
+                    // The refusal below still names the bank's address.
+                    Err(silent) => say(&silent.say("")),
                 }
             }
             let bank = pgdata.parent().unwrap_or(&pgdata);

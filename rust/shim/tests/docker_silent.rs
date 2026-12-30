@@ -198,6 +198,15 @@ fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
             // Docker's own words, because they name the cause.
             if stderr.contains(SILENT[0]) {
                 assert!(stderr.contains(said), "{arguments:?}: {stderr}");
+                // The bank can be on another computer, whatever Docker does here.
+                assert!(stderr.contains("run this there"), "{arguments:?}: {stderr}");
+            }
+            // Another Docker can hold another bank, so none is just "one that works".
+            if stderr.contains("docker context ls") {
+                assert!(
+                    stderr.contains("switch to the Docker that holds the bank"),
+                    "{arguments:?}: {stderr}"
+                );
             }
             if let Some(none) = none {
                 assert!(
@@ -236,7 +245,7 @@ fn a_docker_without_our_container_still_says_so() {
     }
 }
 
-/// A lite bank's folder stays behind when the bank moves to Docker, so the
+/// A lite bank's folder can stay behind when the bank moves to Docker, so the
 /// folder speaks for the bank only when Docker says that it has no container.
 #[test]
 fn a_leftover_lite_folder_does_not_speak_for_a_docker_that_does_not_answer() {
@@ -286,9 +295,9 @@ fn a_leftover_lite_folder_does_not_speak_for_a_docker_that_does_not_answer() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(stderr.contains(SILENT[0]), silent, "{said:?}: {stderr}");
-        assert_eq!(
-            stderr.contains("lite-tier bank"),
-            !silent,
+        // Either way the user reads where the bank is.
+        assert!(
+            stderr.contains("the bank at http://192.0.2.7:8765"),
             "{said:?}: {stderr}"
         );
     }
