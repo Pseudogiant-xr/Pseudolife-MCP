@@ -409,9 +409,7 @@ pub async fn stall_notify(svc: &Service, cfg: &DreamConfig, ready: &Ready) -> Op
         .expect("stall tracker")
         .take_notice(repeat)?;
     if kind != "clear" {
-        ready
-            .dream_run
-            .add_retry(&svc.runtime_config().dream, &mut record);
+        ready.dream_run.add_retry(cfg, &mut record);
     }
     let text = super::run::stall_notice_text(kind, &record);
     let sent = match svc.board() {

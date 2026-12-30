@@ -357,4 +357,7 @@ fn the_automatic_pause_grows_to_an_hour_and_resets() {
         assert_eq!(state.paused_for(&cfg, trigger, at), None);
         assert_eq!(state.paused_for(&cfg, Trigger::SessionEnd, at), None);
     }
+    cfg.sweep_interval_seconds = f64::NAN;
+    assert_eq!(state.pause(&cfg, at), 600.0);
+    assert_eq!(state.paused_for(&cfg, Trigger::SessionEnd, at), Some(600.0));
 }

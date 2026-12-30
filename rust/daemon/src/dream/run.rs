@@ -119,6 +119,16 @@ struct Retry {
 }
 
 impl Retry {
+    // A malformed sweep interval is represented as NaN. SessionEnd can
+    // still run: use the default for its timer and for settings equality.
+    fn settings(cfg: &DreamConfig) -> DreamConfig {
+        let mut settings = cfg.clone();
+        if settings.sweep_interval_seconds.is_nan() {
+            settings.sweep_interval_seconds = DreamConfig::default().sweep_interval_seconds;
+        }
+        settings
+    }
+
     fn remaining(&self, at: Instant) -> Option<f64> {
         (at < self.until).then(|| (self.until - at).as_secs_f64())
     }
@@ -128,7 +138,8 @@ impl RunState {
     fn paused_for(&self, cfg: &DreamConfig, trigger: Trigger, at: Instant) -> Option<f64> {
         let mut retry = self.retry.lock().expect("extractor retry");
         let last = retry.as_ref()?;
-        if matches!(trigger, Trigger::Rest | Trigger::Mcp) || last.settings != *cfg {
+        if matches!(trigger, Trigger::Rest | Trigger::Mcp) || last.settings != Retry::settings(cfg)
+        {
             *retry = None;
             return None;
         }
@@ -140,7 +151,7 @@ impl RunState {
     pub(crate) fn add_retry(&self, cfg: &DreamConfig, stall: &mut Map<String, Value>) {
         let retry = self.retry.lock().expect("extractor retry");
         if let Some(last) = retry.as_ref()
-            && last.settings == *cfg
+            && last.settings == Retry::settings(cfg)
             && let Some(left) = last.remaining(Instant::now())
         {
             stall.insert("retry_at".into(), json!(now() + left));
@@ -149,13 +160,14 @@ impl RunState {
 
     fn pause(&self, cfg: &DreamConfig, at: Instant) -> f64 {
         let mut retry = self.retry.lock().expect("extractor retry");
+        let settings = Retry::settings(cfg);
         let delay = retry
             .as_ref()
-            .map_or(cfg.sweep_interval_seconds, |r| r.delay * 2.0)
+            .map_or(settings.sweep_interval_seconds, |r| r.delay * 2.0)
             .clamp(1.0, MAX_RETRY_SECONDS);
         let until = at + Duration::from_secs_f64(delay);
         *retry = Some(Retry {
-            settings: cfg.clone(),
+            settings,
             delay,
             until,
         });
