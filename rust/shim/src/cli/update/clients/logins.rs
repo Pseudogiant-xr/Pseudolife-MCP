@@ -165,34 +165,51 @@ pub(in crate::cli) fn published_address() -> Option<String> {
     own_bank::published(&docker(), &Here(runtime().ok()?), DAEMON_CONTAINER)
 }
 
+/// Whether `url` leads to this computer: by loopback, or by an address that
+/// it has. A name is looked up, so ask only about a server that has just
+/// answered. An address that `validate` refuses, as one with credentials in
+/// it, leads nowhere.
+pub(in crate::cli) fn leads_here(url: &str) -> bool {
+    crate::daemon_url::is_loopback(url)
+        || crate::daemon_url::validate(url)
+            .ok()
+            .and_then(|origin| reqwest::Url::parse(&origin).ok())
+            .and_then(|url| url.socket_addrs(|| None).ok())
+            .is_some_and(|found| found.iter().any(|at| has_address(at.ip())))
+}
+
 /// This computer's network.
 struct Here(tokio::runtime::Runtime);
 
+/// Whether `ip` is an address of this computer. A connection to an own
+/// address comes from that address. Linux takes the first one of a network
+/// instead: a further one is own when a socket can have it, unless this
+/// computer lets a socket have any address (`ip_nonlocal_bind`), as one for
+/// documentation shows. These are UDP sockets, which send nothing.
+fn has_address(ip: IpAddr) -> bool {
+    let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
+        (
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv4Addr::new(192, 0, 2, 1).into(),
+        )
+    } else {
+        let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+        (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
+    };
+    if ip.is_unspecified() || ip.is_multicast() {
+        return false;
+    }
+    let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
+    let from = has(any).and_then(|socket| {
+        socket.connect((ip, 9))?;
+        socket.local_addr()
+    });
+    from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
+}
+
 impl Network for Here {
-    /// A connection to an own address comes from that address. Linux takes
-    /// the first one of a network instead: a further one is own when a socket
-    /// can have it, unless this computer lets a socket have any address
-    /// (`ip_nonlocal_bind`), as one for documentation shows. These are UDP
-    /// sockets, which send nothing.
     fn holds(&self, ip: IpAddr) -> bool {
-        let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
-            (
-                Ipv4Addr::UNSPECIFIED.into(),
-                Ipv4Addr::new(192, 0, 2, 1).into(),
-            )
-        } else {
-            let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
-            (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
-        };
-        if ip.is_unspecified() || ip.is_multicast() {
-            return false;
-        }
-        let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
-        let from = has(any).and_then(|socket| {
-            socket.connect((ip, 9))?;
-            socket.local_addr()
-        });
-        from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
+        has_address(ip)
     }
     fn closed(&self, ip: IpAddr, port: u16) -> bool {
         TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
@@ -341,18 +358,39 @@ impl Update {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::cli::update) mod tests {
     use super::*;
+
+    /// An address of this computer other than loopback, where it has a
+    /// network at all.
+    pub(in crate::cli::update) fn network_address() -> Option<IpAddr> {
+        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    }
+
+    #[test]
+    fn a_url_leads_here_by_loopback_or_an_own_address() {
+        for here in [
+            "http://127.0.0.1:8765",
+            "http://localhost:9",
+            "http://[::1]:8765",
+        ] {
+            assert!(leads_here(here), "{here}");
+        }
+        for elsewhere in ["http://192.0.2.7:8765", "http://0.0.0.0:8765", "nothing"] {
+            assert!(!leads_here(elsewhere), "{elsewhere}");
+        }
+        if let Some(own) = network_address() {
+            assert!(leads_here(&format!("http://{own}:8765")), "{own}");
+            assert!(!leads_here(&format!("http://name:secret@{own}:8765")));
+        }
+    }
 
     #[test]
     fn this_computers_addresses_are_told_from_others() {
         let here = Here(runtime().unwrap());
-        // An address of this computer, where it has a network at all.
-        let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
-            socket.connect("192.0.2.1:9")?;
-            Ok(socket.local_addr()?.ip())
-        });
-        if let Ok(own) = own {
+        if let Some(own) = network_address() {
             assert!(here.holds(own), "{own}");
         }
         assert!(here.holds(Ipv4Addr::LOCALHOST.into()));

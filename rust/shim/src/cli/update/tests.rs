@@ -2716,6 +2716,12 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)
     assert!(status.success());
 }
 
+/// This computer's address in its network, as a client's address of its bank.
+fn network_url(login: &str) -> Option<String> {
+    let own = clients::logins::tests::network_address()?;
+    Some(format!("http://{login}{own}:8765"))
+}
+
 /// The steps of a client machine's run whose bank answered at `url` and whose
 /// Docker said `said` when asked for the daemon container.
 fn told_of_a_server_elsewhere(
@@ -2746,9 +2752,12 @@ fn a_server_on_this_computer_that_docker_does_not_have_is_told_in_one_line() {
         "http://127.0.0.1:8765",
         "http://localhost:9000",
         "http://[::1]:8765",
-        // Not loopback, and still an address of this computer.
-        "http://0.0.0.0:8765",
-    ] {
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(network_url(""))
+    {
+        let url = url.as_str();
         let steps = told_of_a_server_elsewhere(url, NOT_IN_THIS_DOCKER, |_| {});
         assert_eq!(steps.len(), 1, "{steps:?}");
         let line = &steps[0];
@@ -2767,7 +2776,11 @@ fn a_server_on_this_computer_that_docker_does_not_have_is_told_in_one_line() {
 /// not answer, so the line has to say that it did not.
 #[test]
 fn a_server_on_this_computer_whose_docker_does_not_answer_is_told_in_one_line() {
-    for url in ["http://0.0.0.0:8765", "http://[::1]:8765"] {
+    for url in [Some("http://[::1]:8765".to_owned()), network_url("")]
+        .into_iter()
+        .flatten()
+    {
+        let url = url.as_str();
         let steps = told_of_a_server_elsewhere(
             url,
             "WARNING: a line before\npermission denied while trying to connect to the docker API\n",
@@ -2798,11 +2811,9 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
     // The bank is at another computer's own address.
     quiet("http://192.0.2.7:8765", NOT_IN_THIS_DOCKER, |_| {});
     // An address with credentials in it is never repeated.
-    quiet(
-        "http://name:secret@0.0.0.0:8765",
-        NOT_IN_THIS_DOCKER,
-        |_| {},
-    );
+    if let Some(url) = network_url("name:secret@") {
+        quiet(&url, NOT_IN_THIS_DOCKER, |_| {});
+    }
     // The container is here.
     quiet(local, "", |_| {});
     // The program that PSEUDOLIFE_DOCKER names is not there.

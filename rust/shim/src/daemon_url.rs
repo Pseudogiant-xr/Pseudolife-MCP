@@ -96,23 +96,6 @@ fn host_port(authority: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
-/// Whether `value` leads to an address of this computer: loopback, or one a
-/// socket here can take, such as its address in the local network. A name is
-/// looked up, so ask only about a server that has just answered. An address
-/// that [`validate`] refuses, as one with credentials in it, is none.
-pub(crate) fn is_this_computer(value: &str) -> bool {
-    is_loopback(value)
-        || validate(value)
-            .ok()
-            .and_then(|origin| reqwest::Url::parse(&origin).ok())
-            .and_then(|url| url.socket_addrs(|| None).ok())
-            .is_some_and(|found| {
-                found
-                    .iter()
-                    .any(|at| std::net::UdpSocket::bind((at.ip(), 0)).is_ok())
-            })
-}
-
 pub fn is_loopback(value: &str) -> bool {
     let authority = value
         .split_once("://")

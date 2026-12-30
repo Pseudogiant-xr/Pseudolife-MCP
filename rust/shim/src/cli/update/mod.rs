@@ -848,7 +848,7 @@ impl Update {
     pub(super) fn note_server_elsewhere(&mut self) {
         if self.o.clients_only
             || self.o.handoff.from.is_some()
-            || !crate::daemon_url::is_this_computer(&self.o.daemon_url)
+            || !clients::logins::leads_here(&self.o.daemon_url)
             || (self.docker == "docker"
                 && crate::cli::program_lookup::find_program_path("docker").is_none())
         {
