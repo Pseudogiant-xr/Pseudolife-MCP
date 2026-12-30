@@ -234,6 +234,22 @@ else
         exit 1
     fi
 
+    if [ -n "$STATE_ARCHIVE" ]; then
+        # The daily backup can skip /data. Before replacing it, save the
+        # stopped volume read-only and check the actual file on the host.
+        # A fresh file keeps a previous attempt from standing in for this one.
+        if ! part="$(mktemp "$repo/data/backups/pseudolife_state-restore-$stamp-XXXXXXXX")" ||
+            ! docker run --rm --network none --user 0 --log-driver none --entrypoint sh \
+                --volumes-from "$DAEMON_CONTAINER:ro" -v "$part:/pl_state" "$img" \
+                -c 'tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null' ||
+            [ ! -s "$part" ] || ! mv "$part" "$part.tgz"; then
+            [ -z "$part" ] || rm -f "$part" || true
+            echo "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there." >&2
+            exit 1
+        fi
+        echo "==> Safety state archive: $part.tgz"
+    fi
+
     echo "==> Dropping + recreating $DB..."
     # Evict leftover sessions first: DROP DATABASE fails outright while ANY
     # client is connected (a psql window left open, a Console tab, a daemon
@@ -268,12 +284,12 @@ else
         # Replace /data (the state volume) while the daemon is stopped.
         # Runs the daemon's own image (already local, has tar) with
         # --volumes-from, so no volume-name resolution or image pull is
-        # needed. The safety backup above already tarred the current state.
+        # needed.
         echo "==> Restoring the state volume from $STATE_ARCHIVE..."
         if ! docker run --rm --entrypoint sh --volumes-from "$DAEMON_CONTAINER" \
             -v "$dir:/pl_backup:ro" "$img" \
             -c 'find /data -mindepth 1 -delete && tar xzf "$1" -C /data' _ "/pl_backup/$name"; then
-            echo "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data/backups." >&2
+            echo "STATE RESTORE FAILED; daemon left stopped. The previous state is in $part.tgz." >&2
             exit 1
         fi
     fi

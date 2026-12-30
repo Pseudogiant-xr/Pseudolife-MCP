@@ -258,6 +258,35 @@ try {
         if ($LASTEXITCODE -ne 0) { throw $stopFailed }
         $stopFailed = $null
 
+        if ($StateArchive) {
+            # The daily backup can skip /data. Before replacing it, save the
+            # stopped volume read-only and check the actual file on the host.
+            # Bind a fresh file so PowerShell never decodes the binary stream.
+            $prefix = Join-Path $repo "data/backups/pseudolife_state-restore-$stamp"
+            $created = $false
+            try {
+                if ($IsWindows) {
+                    $part = "$prefix-$([guid]::NewGuid().ToString('N'))"
+                    [IO.File]::Open($part, [IO.FileMode]::CreateNew).Dispose()
+                } else {
+                    $part = mktemp "$prefix-XXXXXXXX"
+                    if ($LASTEXITCODE -ne 0) { throw "mktemp failed" }
+                }
+                $created = $true
+                docker run --rm --network none --user 0 --log-driver none --entrypoint sh `
+                    --volumes-from "${DaemonContainer}:ro" -v "${part}:/pl_state" $img `
+                    -c 'tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null'
+                if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $part).Length -eq 0) {
+                    throw "state archive failed"
+                }
+                [IO.File]::Move($part, "$part.tgz")
+            } catch {
+                if ($created) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+                throw "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. $_"
+            }
+            Write-Host "==> Safety state archive: $part.tgz"
+        }
+
         Write-Host "==> Dropping + recreating $Db..."
         # Evict leftover sessions first: DROP DATABASE fails outright while
         # ANY client is connected (a psql window left open, a Console tab, a
@@ -292,12 +321,12 @@ try {
             # Replace /data (the state volume) while the daemon is stopped.
             # Runs the daemon's own image (already local, has tar) with
             # --volumes-from, so no volume-name resolution or image pull is
-            # needed. The safety backup above already tarred the current state.
+            # needed.
             Write-Host "==> Restoring the state volume from $StateArchive..."
             docker run --rm --entrypoint sh --volumes-from $DaemonContainer `
                 -v "${dir}:/pl_backup:ro" $img `
                 -c 'set -f; IFS=; find /data -mindepth 1 -delete && tar xzf $1 -C /data' _ "/pl_backup/$name"
-            if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data\backups." }
+            if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The previous state is in $part.tgz." }
         }
 
         if ($NoStart) {
