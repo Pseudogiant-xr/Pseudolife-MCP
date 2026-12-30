@@ -1,4 +1,4 @@
-"""Run the random bank test (rust/daemon/src/dream/random_bank.rs) for longer.
+"""Run the random bank test (rust/daemon/src/dream/random_bank_tests.rs) for longer.
 
 CI runs a few fixed seeds of it with the identity checks (startup_ci.py). This
 runs any seeds, on a disposable bank of its own:

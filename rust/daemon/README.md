@@ -256,11 +256,11 @@ atomically; W2-E must not tick until the pending flag is false.
 
 ### Random bank operations
 
-`src/dream/random_bank.rs` runs random sequences of stores, corrections,
+`src/dream/random_bank_tests.rs` runs random sequences of stores, corrections,
 forgets, merges, dreams and undos against a real bank, with failed statements,
 lost COMMIT answers, cancelled and overlapping calls and restarts between them.
 After each step it compares the resident copy and a fresh start with a small
-model of what the guide promises (`random_bank_model.rs`). CI runs a few fixed
+model of what the guide promises (`random_bank_model_tests.rs`). CI runs a few fixed
 seeds. After a change to a write path or to the undo of a dream, run more:
 
 ```bash

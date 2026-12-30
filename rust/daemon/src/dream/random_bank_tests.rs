@@ -2,13 +2,13 @@
 //! the registered tools on a real bank, with a database that fails, answers
 //! that get lost, callers that go away and calls that overlap. After each
 //! step the resident copy, and what a fresh start reads from PostgreSQL, must
-//! hold what `random_bank_model.rs` says.
+//! hold what `random_bank_model_tests.rs` says.
 //!
 //! A difference is shrunk to the fewest steps that still show it and printed
 //! with its seed. The differences with an open issue are in [`known`], each by
 //! its exact steps and rows. How to run more seeds: `rust/daemon/README.md`.
 
-#[path = "random_bank_model.rs"]
+#[path = "random_bank_model_tests.rs"]
 mod model;
 
 use std::collections::HashSet;
