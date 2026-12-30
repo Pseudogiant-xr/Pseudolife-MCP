@@ -716,6 +716,9 @@ async fn forget_entries(
                 .map_err(internal)?,
         );
     }
+    if !touched.is_empty() {
+        crate::fact_set::refuse_in_doubt()?;
+    }
     if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
         svc.persist_errors.fetch_add(1, Ordering::Relaxed);
         eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
@@ -1261,8 +1264,15 @@ async fn retire_slots(
     audited: bool,
 ) -> Result<usize, ToolError> {
     let _ws = ready.write.lock().await;
-    let mut change = SlotChange::begin(ready, store).await?;
+    crate::fact_set::refuse_in_doubt()?;
     let now = episodes::now();
+    // Nothing current here is the answer even while the lessons cannot be
+    // caught up with the bank, which only ever retires more of them.
+    let mut look = Staged::of(ready, store);
+    if look.retire(entity, attribute, now).is_empty() {
+        return Ok(0);
+    }
+    let mut change = SlotChange::begin(ready, store).await?;
     let retired = change.copy.retire(entity, attribute, now);
     if retired.is_empty() {
         return Ok(0);
@@ -1279,8 +1289,12 @@ async fn retire_slots(
 }
 
 /// `_save_lessons` (`service.py:3774-3785`): the per-slot sync; a failure is
-/// counted and raised.
+/// counted and raised. Refused while an earlier COMMIT is in doubt, as
+/// `save_cortex` is.
 pub(crate) async fn save_lessons(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
+    if !ready.lessons.snapshot().dirty_slots.is_empty() {
+        crate::fact_set::refuse_in_doubt()?;
+    }
     ensure_lessons_refreshed(ready).await.map_err(internal)?;
     let snap = ready.lessons.snapshot();
     let synced = crate::stores::lessons::sync_slot_rows(ready.storage.client(), &snap).await;

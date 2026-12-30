@@ -824,6 +824,10 @@ impl Service {
                 inner.shadow = shadow;
                 if self.config.read_only {
                     eprintln!("read-only shadow: resident state refreshed");
+                } else {
+                    // Settles a COMMIT that was in doubt before this build,
+                    // which would refuse this call's own save.
+                    self.reread_after_commit_unknown(&inner).await?;
                 }
                 Ok(ready)
             }
@@ -2371,7 +2375,7 @@ mod tests {
 
     /// A chat-completions stand-in on loopback that answers every request
     /// with `content` as its one choice's message; returns its base URL.
-    fn serve_completions(content: String) -> String {
+    pub(super) fn serve_completions(content: String) -> String {
         use std::io::{Read, Write};
         let body = json!({"choices": [{"message": {"content": content}}]}).to_string();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

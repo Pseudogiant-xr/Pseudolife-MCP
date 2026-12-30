@@ -591,9 +591,17 @@ pub(crate) async fn save_slots(
 /// `_save_cortex` (`service.py:3746`): the per-slot sync. A failure counts
 /// in `persist_errors` and surfaces as an internal error (Python's
 /// `PersistenceError`); marks persisted before it are cleared, the rest kept.
+/// With something to save it is refused while an earlier COMMIT is in doubt
+/// ([`refuse_in_doubt`]).
 pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
     let db = ready.storage.client();
     let fail = |e| not_saved(svc, e);
+    {
+        let snap = ready.cortex.snapshot();
+        if !snap.dirty_slots.is_empty() || snap.meta_dirty {
+            refuse_in_doubt()?;
+        }
+    }
     save_slots(ready, None).await.map_err(fail)?;
     let snap = ready.cortex.snapshot();
     let meta = crate::stores::cortex_sync::sync_meta(db, &snap).await;
@@ -604,16 +612,24 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
     Ok(())
 }
 
-/// Refuses a change while the outcome of an earlier COMMIT is unknown: the
-/// bank may hold what the resident stores do not, and a slot written from
-/// them would undo it. The caller holds the write lock; the next call reads
-/// the bank again first (`Service::init`).
+/// The code of [`refuse_in_doubt`]'s refusal.
+pub(crate) const IN_DOUBT: &str = "save_unconfirmed";
+
+/// Refuses a change or a save while the outcome of an earlier COMMIT is
+/// unknown: the bank may hold what the resident stores do not, and a slot
+/// written from them would undo it, bringing back what was just erased. The
+/// caller holds the write lock; the next call reads the bank again first
+/// (`Service::init`), which also drops what the refused one left unsaved in
+/// memory.
 #[allow(clippy::result_large_err)]
 pub(crate) fn refuse_in_doubt() -> Result<(), ToolError> {
     if crate::txn::commit_outcome_unknown() {
-        return Err(internal(
-            "an earlier write may or may not have been saved; nothing was changed, and the \
-             next call reads the bank again first",
+        return Err(ToolError::refused(
+            IN_DOUBT,
+            Some(
+                "this change was not saved, because the database did not confirm an earlier \
+                 one. Make the same call again: the bank is read again first.",
+            ),
         ));
     }
     Ok(())

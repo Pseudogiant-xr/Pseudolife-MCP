@@ -36,7 +36,7 @@ PLATFORM = sys.platform
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
                      "service::shadow_refresh_tests::storable::db_",
                      "service::shadow_refresh_tests::repeat::db_")
-SHADOW_DB_TESTS = 42
+SHADOW_DB_TESTS = 47
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2

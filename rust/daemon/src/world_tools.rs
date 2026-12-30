@@ -289,9 +289,13 @@ pub(crate) fn safe_source_url(url: &str) -> bool {
 }
 
 /// `_save_world`: the dirty slots' rows; a failure counts a persistence
-/// error and raises (`PersistenceError`), as `save_cortex` does.
+/// error and raises (`PersistenceError`), as `save_cortex` does, and like it
+/// is refused while an earlier COMMIT is in doubt.
 pub(crate) async fn save_world(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
     let snap = ready.world.snapshot();
+    if !snap.dirty_slots.is_empty() {
+        crate::fact_set::refuse_in_doubt()?;
+    }
     let synced = crate::stores::world::sync_slot_rows(ready.storage.client(), &snap).await;
     drop(snap);
     let slots = synced.map_err(|e| {
