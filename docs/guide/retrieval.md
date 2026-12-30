@@ -218,6 +218,11 @@ is detected; that detection alone does not mark or downrank them as
 superseded. Whole-note replacement remains available through
 `memory_supersede` and `memory_consolidate`.
 
+When a live note has exactly the same text as a superseded one (a value
+corrected there and back, or saved again), search serves the live note
+alone. A filter comes first: if `sources`, `tags`, `episodes` or `bands`
+leaves the live note out, the superseded one is still served, and marked.
+
 ```yaml
 memory:
   hide_superseded: true   # restore the pre-v0.7.3 hard filter

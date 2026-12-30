@@ -102,6 +102,9 @@ BANK_IDENTITY_CHECKS = (
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
+    # A replaced note whose text is live again is found through the live one.
+    "search::live_copy_tests::a_note_corrected_there_and_back_is_found_again",
+    "search::live_copy_tests::a_replaced_note_saved_again_is_found_again",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.

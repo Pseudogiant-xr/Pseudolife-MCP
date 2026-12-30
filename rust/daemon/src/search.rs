@@ -5,7 +5,7 @@
 use crate::bank::DIM;
 use crate::bank::{Bank, Entry};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 pub const ROUTE_TOP_K: i64 = 12; // web/routes.py:358
@@ -126,6 +126,24 @@ fn not_superseded_digest(e: &Entry) -> bool {
     !(e.source == "digest" && e.superseded_at.is_some())
 }
 
+/// The retired notes of `pool` whose exact text a live note of `pool` also
+/// has. Every reader here serves a text once, and the retired copy is
+/// usually the older row, so it steps back for the live one.
+fn retired_copies(bank: &Bank, pool: &[usize]) -> HashSet<usize> {
+    // By length first, so few texts are compared whole.
+    let key = |i: usize| (bank.entries[i].text.len(), bank.entries[i].text.as_str());
+    let (retired, live): (Vec<usize>, Vec<usize>) =
+        (pool.iter()).partition(|&&i| bank.entries[i].superseded_at.is_some());
+    let mut waiting: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
+    for i in retired {
+        waiting.entry(key(i)).or_default().push(i);
+    }
+    (live.into_iter())
+        .filter_map(|i| waiting.remove(&key(i)))
+        .flatten()
+        .collect()
+}
+
 /// `_recency_weight` (cms.py:2878).
 fn recency_weight(now: f64, ts: f64, half_life: f64) -> f64 {
     let age = (now - ts).max(0.0);
@@ -237,6 +255,16 @@ pub fn rank_traced(
         }
     }
 
+    // A retired copy steps back in every channel, but only for a live note
+    // this search may serve: one the caller's filters admit.
+    let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
+        .filter(|(_, name)| band_ok(name))
+        .flat_map(|(members, _)| members)
+        .copied()
+        .filter(|&i| meta_ok(&bank.entries[i]))
+        .collect();
+    let copies = retired_copies(bank, &admitted);
+
     // (idx, score, surprise) in insertion order, as `neural`.
     let mut neural: Vec<(usize, f64)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -279,20 +307,18 @@ pub fn rank_traced(
             .iter()
             .copied()
             .filter(|&i| !dense_filter_active || dense_eligible(&bank.entries[i]))
+            .filter(|i| !copies.contains(i))
             .map(|i| (i, cosine(bank, i, q)))
             .collect();
         let got = top_k(cand, pool_k);
         pool_size = pool_size.max(got.len());
         let mut tier: Option<Vec<Value>> = None;
         if trace.is_some() {
-            let eligible = if dense_filter_active {
-                members
-                    .iter()
-                    .filter(|&&i| dense_eligible(&bank.entries[i]))
-                    .count()
-            } else {
-                members.len()
-            };
+            let eligible = members
+                .iter()
+                .filter(|&&i| !dense_filter_active || dense_eligible(&bank.entries[i]))
+                .filter(|i| !copies.contains(i))
+                .count();
             if let Some(t) = trace.as_deref_mut() {
                 push_tier(
                     t,
@@ -428,6 +454,9 @@ pub fn rank_traced(
                 if !not_superseded_digest(e) || !band_ok(&e.band) || !meta_ok(e) {
                     continue;
                 }
+                if copies.contains(&idx) {
+                    continue;
+                }
                 let stok = slot_tokens(e);
                 if stok.is_empty() {
                     continue;
@@ -488,7 +517,7 @@ pub fn rank_traced(
                 members
                     .iter()
                     .copied()
-                    .filter(|&i| dense_eligible(&bank.entries[i])),
+                    .filter(|&i| dense_eligible(&bank.entries[i]) && !copies.contains(&i)),
             );
         }
     }
@@ -1248,10 +1277,12 @@ pub fn temporal_neighbors_at(
     if n_each == 0 {
         return (Vec::new(), Vec::new());
     }
+    let all: Vec<usize> = (0..bank.entries.len()).collect();
+    let copies = retired_copies(bank, &all);
     let mut seen: HashSet<&str> = HashSet::from([anchor.text]);
     let mut pool: Vec<usize> = Vec::new();
     for (i, e) in bank.entries.iter().enumerate() {
-        if seen.contains(e.text.as_str()) {
+        if seen.contains(e.text.as_str()) || copies.contains(&i) {
             continue;
         }
         if !not_superseded_digest(e) || (hide_superseded && e.superseded_at.is_some()) {
@@ -1336,6 +1367,8 @@ pub(crate) fn fixture_params(query: &str, k: usize) -> Params {
     }
 }
 
+#[cfg(test)]
+mod live_copy_tests;
 #[cfg(test)]
 mod word_count_tests;
 
