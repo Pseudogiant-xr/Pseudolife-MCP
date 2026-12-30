@@ -196,6 +196,9 @@ pub(crate) async fn cortex_resolve(
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
     }
+    // The audit log is saved whole, so what other calls left waiting goes
+    // first: alone, the log would name a change whose value a stop loses.
+    crate::fact_set::save_cortex(svc, ready).await?;
     save_copy(ready, &key, &mut copy)
         .await
         .map_err(|e| not_saved(svc, e))?;

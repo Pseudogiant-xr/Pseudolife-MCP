@@ -620,9 +620,13 @@ async fn db_a_call_leaves_another_callers_unsaved_slot_waiting() {
             bank.accept(table).await;
         }
         case.ask(&bank).await.unwrap();
+        // A resolve saves the log of every fact change, and so first the
+        // facts that wait.
+        let resolve = case.tool == "memory_fact_resolve";
         let rows = bank.rows().await;
-        if rows.iter().any(|r| r.contains("s: Other|")) {
-            failed.push(format!("{}: saved another caller's slot", case.name));
+        let saved = |table: &str| rows.iter().any(|r| r.starts_with(table));
+        if saved("facts: Other|") != resolve || saved("world_facts: Other|") {
+            failed.push(format!("{}: another caller's slots: {rows:#?}", case.name));
         }
         let other = crate::stores::cortex::slot_key("Other", "port");
         for (store, slots, key) in [
@@ -634,13 +638,55 @@ async fn db_a_call_leaves_another_callers_unsaved_slot_waiting() {
                 &lesson,
             ),
         ] {
-            if slots.iter().collect::<Vec<_>>() != [key] {
+            let waits = Some(key).filter(|_| !(resolve && store == "fact"));
+            if !slots.iter().eq(waits) {
                 failed.push(format!("{}: waiting {store} slots: {slots:?}", case.name));
             }
         }
         bank.close().await;
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The log of fact changes never names a value that the bank does not hold:
+/// a resolve, which saves the whole log, first saves the fact another call
+/// could not, and changes nothing while that is still refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_resolve_logs_no_change_that_is_not_saved() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    for accept in [true, false] {
+        let bank = filled(&dsn, &model, false).await;
+        let before = bank.rows().await;
+        let set = json!({"entity": "Sample", "attribute": "port", "value": "9002",
+                         "origin": "user"});
+        let resolve = json!({"entity": "Sample", "attribute": "office", "accept": accept});
+        bank.refuse("facts", false).await;
+        try_call(&bank.app, "memory_fact_set", set)
+            .await
+            .unwrap_err();
+        try_call(&bank.app, "memory_fact_resolve", resolve.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(bank.rows().await, before, "accept: {accept}");
+        bank.accept("facts").await;
+        let out = bank.call("memory_fact_resolve", resolve).await;
+        assert_eq!(out["resolved"], true, "{out}");
+        let bank = bank.restart(&dsn, &model).await;
+        let rows = bank.rows().await;
+        let named = |table: &str| {
+            rows.iter()
+                .any(|r| r.starts_with(table) && r.contains("9002"))
+        };
+        assert!(
+            named("the audit log:") && named("facts: Sample|port|9002|current"),
+            "accept: {accept}: {rows:#?}"
+        );
+        bank.close().await;
+    }
 }
 
 /// A lesson that a forgotten note already retired in the bank, and that
