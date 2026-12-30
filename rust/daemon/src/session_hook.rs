@@ -628,10 +628,35 @@ fn token_rejected_notice(command: &str) -> String {
     )
 }
 
+/// Startup accepts only a single band. Its limit applies to resident notes,
+/// including superseded notes, but never to reference chunks.
+fn capacity_notice(size: usize, memory: &crate::config::MemoryConfig) -> Option<String> {
+    let capacity = memory.band_specs.first()?.max_entries;
+    let state = if size >= capacity && size > 0 {
+        "is full. Each new note now permanently deletes an older note"
+    } else if crate::health::capacity_flag(size, capacity) {
+        "is nearly full. At the limit each new note will permanently delete an older note"
+    } else {
+        return None;
+    };
+    let edit = if memory.preset == "flat" {
+        "set memory.miras.preset to custom and memory.miras.bands to a list with one band \
+         named flat with max_entries"
+    } else {
+        "raise memory.miras.bands[0].max_entries"
+    };
+    Some(format!(
+        "Pseudolife-MCP: the bank ({size}/{capacity} notes) {state}. Ask the bank owner to \
+         {edit} above {} in the daemon's config (PSEUDOLIFE_MCP_CONFIG if set, otherwise \
+         <data_dir>/config.yaml) and restart the daemon.",
+        size.max(capacity)
+    ))
+}
+
 /// `hook_session_start`: the rejected-token notice, the notices (a newer
 /// release, else a plugin version mismatch, else a hooks mismatch), for an
 /// authorized caller the
-/// dream-stall and (fresh starts only) review-queue lines, the session's
+/// dream-stall and (fresh starts only) capacity and review-queue lines, the session's
 /// registration and handle line, then the startup body, or the continued
 /// context on a resume or compaction. Never fails.
 pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
@@ -683,6 +708,10 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
             prefix.push(stall);
         }
         if !is_continued(q.source) {
+            let size = ready.bank.read().expect("bank lock").entries.len();
+            if let Some(line) = capacity_notice(size, &app.service.config.memory) {
+                prefix.push(line);
+            }
             let health = crate::dream::service::review_queue_health(
                 ready,
                 &app.service.runtime_config(),
@@ -743,6 +772,33 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capacity_notice_tracks_the_configured_limit() {
+        let mut memory = crate::config::Config::default().memory;
+        assert_eq!(capacity_notice(4199, &memory), None);
+        let warning = capacity_notice(4200, &memory).unwrap();
+        assert!(warning.contains("4200/5250"));
+        assert!(warning.contains("memory.miras.preset to custom"));
+        assert!(warning.contains("named flat"));
+        assert!(warning.contains("PSEUDOLIFE_MCP_CONFIG"));
+        assert!(warning.contains("<data_dir>/config.yaml"));
+        assert!(warning.contains("restart the daemon"));
+
+        memory.preset = "custom".into();
+        memory.band_specs[0].max_entries = 10000;
+        assert_eq!(capacity_notice(7900, &memory), None);
+        let warning = capacity_notice(8000, &memory).unwrap();
+        assert!(warning.contains("nearly full"));
+        assert!(warning.contains("memory.miras.bands[0].max_entries above 10000"));
+        assert!(capacity_notice(10000, &memory).unwrap().contains("is full"));
+        // A restored bank can already exceed its limit.
+        assert!(
+            capacity_notice(12000, &memory)
+                .unwrap()
+                .contains("above 12000")
+        );
+    }
 
     fn cfg(variant: &str, arms: &[&str]) -> MemoryPolicyConfig {
         MemoryPolicyConfig {
