@@ -97,8 +97,13 @@ fn the_relay_reads_the_hooks_files_and_omits_malformed_ones() {
     let dir = Scratch::new();
     let digest = dir.path().join("key.txt");
     assert!(report(&digest).is_empty());
-    std::fs::write(sequence_path(&digest), "41\n").unwrap();
-    std::fs::write(end_path(&digest), format!("40\n{ID}\n2\nstop\n")).unwrap();
+    state::atomic_write(&sequence_path(&digest), b"41\n", None).unwrap();
+    state::atomic_write(
+        &end_path(&digest),
+        format!("40\n{ID}\n2\nstop\n").as_bytes(),
+        None,
+    )
+    .unwrap();
     let values = report(&digest);
     assert_eq!(values["turn"], json!(41));
     assert_eq!(
@@ -116,7 +121,7 @@ fn a_marker_on_disk_names_its_attachment_only_when_well_formed() {
     let path = marker_path(&dir.path().join("key.txt"));
     assert_eq!(path.file_name().unwrap(), "key.t3");
     assert_eq!(marker_attachment(&path), None);
-    std::fs::write(&path, format!("{ID}\n3\nadmitted\n")).unwrap();
+    state::atomic_write(&path, format!("{ID}\n3\nadmitted\n").as_bytes(), None).unwrap();
     assert_eq!(marker_attachment(&path).as_deref(), Some(ID));
     std::fs::write(&path, "nothex\n").unwrap();
     assert_eq!(marker_attachment(&path), None);
