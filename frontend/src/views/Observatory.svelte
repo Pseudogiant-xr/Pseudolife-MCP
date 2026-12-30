@@ -165,10 +165,6 @@
     if (dream?.idle_seconds && dream.idle_seconds >= 60) {
       s.push(`The bank has been idle for ${fmtDuration(dream.idle_seconds)}.`);
     }
-    if (reasons.length) {
-      const more = reasons.length > 1 ? `, and ${plural(reasons.length - 1, "more finding")}` : "";
-      s.push(`The review queue needs attention: ${reasons[0]}${more}.`);
-    }
     const pe = health?.persist_errors ?? 0;
     if (pe > 0) s.push(`The daemon reports ${plural(pe, "persist error")}.`);
     if (health?.fixtures) s.push("This daemon serves fixture data, not a live bank.");
@@ -443,6 +439,13 @@
         <h2 id="hero-title" class="headline">{ov ? headline : "Reading the bank."}</h2>
         {#if notice}<p class="warn-line" role="status"><InlineCode text={notice} /></p>{/if}
         {#if summary}<p class="summary">{summary}</p>{/if}
+        {#if reasons.length}
+          <ul class="summary reasons" aria-label="Review queue needs attention">
+            {#each reasons as reason, i (i)}
+              <li>{reason}</li>
+            {/each}
+          </ul>
+        {/if}
         {#if chips.length}
           <div class="chips">
             {#each chips as c (c.text)}
@@ -811,6 +814,11 @@
     color: var(--ink-2);
     max-width: 560px;
     letter-spacing: -0.005em;
+  }
+  .reasons {
+    margin: 0;
+    padding-left: 1.25em;
+    overflow-wrap: anywhere;
   }
   .chips {
     display: flex;

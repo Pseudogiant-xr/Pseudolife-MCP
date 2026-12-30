@@ -58,3 +58,10 @@ it("shows the board's own error alongside a bank failure, but hides the panel on
   store.overview.error = new ApiError(401, "unauthorized", null);
   expect(render(Observatory).body).not.toContain("On the board");
 });
+
+it("names the failing judge even while a queue is waiting", () => {
+  const reasons = ["Link proposals are waiting", "The merge judge failed three times"];
+  store.overview.data = { dream: { review_queue: { attention: { needed: true, reasons } } } };
+  const html = render(Observatory).body;
+  for (const reason of reasons) expect(html).toContain(reason);
+});
