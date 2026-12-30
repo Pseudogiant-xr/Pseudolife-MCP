@@ -126,10 +126,10 @@ fn not_superseded_digest(e: &Entry) -> bool {
     !(e.source == "digest" && e.superseded_at.is_some())
 }
 
-/// The retired notes of `pool` whose exact text a live note of `pool` also
-/// has. Every reader here serves a text once, and the retired copy is
-/// usually the older row, so it steps back for the live one.
-fn retired_copies(bank: &Bank, pool: &[usize]) -> HashSet<usize> {
+/// Each retired note of `pool` whose exact text a live note of `pool` also
+/// has, with that live note. Every reader here serves a text once, and the
+/// retired copy is usually the older row, so the live one takes its place.
+fn live_copies(bank: &Bank, pool: &[usize]) -> HashMap<usize, usize> {
     // By length first, so few texts are compared whole.
     let key = |i: usize| (bank.entries[i].text.len(), bank.entries[i].text.as_str());
     let (retired, live): (Vec<usize>, Vec<usize>) =
@@ -138,10 +138,12 @@ fn retired_copies(bank: &Bank, pool: &[usize]) -> HashSet<usize> {
     for i in retired {
         waiting.entry(key(i)).or_default().push(i);
     }
-    (live.into_iter())
-        .filter_map(|i| waiting.remove(&key(i)))
-        .flatten()
-        .collect()
+    let mut out = HashMap::new();
+    for i in live {
+        let copies = waiting.remove(&key(i)).unwrap_or_default();
+        out.extend(copies.into_iter().map(|copy| (copy, i)));
+    }
+    out
 }
 
 /// `_recency_weight` (cms.py:2878).
@@ -255,15 +257,17 @@ pub fn rank_traced(
         }
     }
 
-    // A retired copy steps back in every channel, but only for a live note
-    // this search may serve: one the caller's filters admit.
+    // Where a channel finds a retired copy it serves the live note, if the
+    // caller's filters admit that one. The candidate pools keep both, so no
+    // other note's score or place depends on the copy.
     let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
         .filter(|(_, name)| band_ok(name))
         .flat_map(|(members, _)| members)
         .copied()
         .filter(|&i| meta_ok(&bank.entries[i]))
         .collect();
-    let copies = retired_copies(bank, &admitted);
+    let live = live_copies(bank, &admitted);
+    let served_as = |i: usize| live.get(&i).copied().unwrap_or(i);
 
     // (idx, score, surprise) in insertion order, as `neural`.
     let mut neural: Vec<(usize, f64)> = Vec::new();
@@ -307,18 +311,20 @@ pub fn rank_traced(
             .iter()
             .copied()
             .filter(|&i| !dense_filter_active || dense_eligible(&bank.entries[i]))
-            .filter(|i| !copies.contains(i))
             .map(|i| (i, cosine(bank, i, q)))
             .collect();
         let got = top_k(cand, pool_k);
         pool_size = pool_size.max(got.len());
         let mut tier: Option<Vec<Value>> = None;
         if trace.is_some() {
-            let eligible = members
-                .iter()
-                .filter(|&&i| !dense_filter_active || dense_eligible(&bank.entries[i]))
-                .filter(|i| !copies.contains(i))
-                .count();
+            let eligible = if dense_filter_active {
+                members
+                    .iter()
+                    .filter(|&&i| dense_eligible(&bank.entries[i]))
+                    .count()
+            } else {
+                members.len()
+            };
             if let Some(t) = trace.as_deref_mut() {
                 push_tier(
                     t,
@@ -333,6 +339,7 @@ pub fn rank_traced(
             tier = Some(Vec::new());
         }
         for (idx, cos) in got {
+            let idx = served_as(idx);
             let e = &bank.entries[idx];
             let mut cand = tier.as_ref().map(|_| {
                 obj(json!({
@@ -430,7 +437,7 @@ pub fn rank_traced(
                         // `a_served_components_surprise_is_the_entry_value_not_its_f32`
                         // is this line's guard.
                         "surprise": e.surprise_value,
-                        "band": name, "band_depth": depth,
+                        "band": e.band, "band_depth": depth,
                     })),
                 );
             }
@@ -454,9 +461,7 @@ pub fn rank_traced(
                 if !not_superseded_digest(e) || !band_ok(&e.band) || !meta_ok(e) {
                     continue;
                 }
-                if copies.contains(&idx) {
-                    continue;
-                }
+                // The same text says the same of the slots of either copy.
                 let stok = slot_tokens(e);
                 if stok.is_empty() {
                     continue;
@@ -465,6 +470,8 @@ pub fn rank_traced(
                 if overlap == 0 {
                     continue;
                 }
+                let idx = served_as(idx);
+                let e = &bank.entries[idx];
                 let conf = overlap as f64 / stok.len().max(1) as f64;
                 let mut score = (0.55 + 0.35 * conf).min(0.95);
                 if e.superseded_at.is_some() {
@@ -486,6 +493,8 @@ pub fn rank_traced(
             t.insert("slot_pool".into(), Value::Array(list));
         }
         slot_hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut once = HashSet::new();
+        slot_hits.retain(|(idx, _)| once.insert(*idx));
         slot_hits.truncate(k);
         for (idx, score) in slot_hits {
             if explicit_floor && score < floor {
@@ -517,7 +526,7 @@ pub fn rank_traced(
                 members
                     .iter()
                     .copied()
-                    .filter(|&i| dense_eligible(&bank.entries[i]) && !copies.contains(&i)),
+                    .filter(|&i| dense_eligible(&bank.entries[i])),
             );
         }
     }
@@ -555,6 +564,7 @@ pub fn rank_traced(
             }
         }
         for (i, s) in norm {
+            let i = served_as(i);
             let e = &bank.entries[i];
             if seen.contains(e.text.as_str()) || s < knobs.min_norm {
                 continue;
@@ -621,6 +631,7 @@ pub fn rank_traced(
             TIMELINE_TOP_N,
         ));
         for (i, s) in norm {
+            let i = served_as(i);
             let e = &bank.entries[i];
             if seen.contains(e.text.as_str()) || s <= 0.0 {
                 continue;
@@ -1277,34 +1288,19 @@ pub fn temporal_neighbors_at(
     if n_each == 0 {
         return (Vec::new(), Vec::new());
     }
-    let all: Vec<usize> = (0..bank.entries.len()).collect();
-    let copies = retired_copies(bank, &all);
+    let near = |e: &Entry| match anchor.episode_id {
+        Some(ep) if !ep.is_empty() => e.episode_id.as_deref() == Some(ep),
+        _ => e.episode_id.as_deref().is_none_or(str::is_empty) && e.source == anchor.source,
+    };
+    let shown =
+        |e: &Entry| not_superseded_digest(e) && !(hide_superseded && e.superseded_at.is_some());
+    let mut pool: Vec<usize> = (0..bank.entries.len())
+        .filter(|&i| shown(&bank.entries[i]) && near(&bank.entries[i]))
+        .collect();
+    // Only a live copy that is itself a neighbour takes the retired one's place.
+    let live = live_copies(bank, &pool);
     let mut seen: HashSet<&str> = HashSet::from([anchor.text]);
-    let mut pool: Vec<usize> = Vec::new();
-    for (i, e) in bank.entries.iter().enumerate() {
-        if seen.contains(e.text.as_str()) || copies.contains(&i) {
-            continue;
-        }
-        if !not_superseded_digest(e) || (hide_superseded && e.superseded_at.is_some()) {
-            continue;
-        }
-        match anchor.episode_id {
-            Some(ep) if !ep.is_empty() => {
-                if e.episode_id.as_deref() != Some(ep) {
-                    continue;
-                }
-            }
-            _ => {
-                if e.episode_id.as_deref().is_some_and(|x| !x.is_empty())
-                    || e.source != anchor.source
-                {
-                    continue;
-                }
-            }
-        }
-        pool.push(i);
-        seen.insert(&e.text);
-    }
+    pool.retain(|i| !live.contains_key(i) && seen.insert(&bank.entries[*i].text));
     let key = |i: usize| (bank.entries[i].ts, bank.entries[i].id);
     let a = anchor.key;
     let le = |x: (f64, i64)| x.0 < a.0 || (x.0 == a.0 && x.1 <= a.1);

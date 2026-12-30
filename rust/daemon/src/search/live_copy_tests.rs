@@ -97,11 +97,55 @@ fn every_channel_serves_the_live_copy() {
     }
 }
 
-/// A search answers as if the retired copy of a live note were not there:
-/// the same notes, order, scores and channels. Everything else retired keeps
-/// its place.
+/// The retired copy may be the only one that names its subject: a slot is
+/// read out of the text and what came before it.
 #[test]
-fn a_search_answers_as_if_the_retired_copy_were_not_there() {
+fn a_slot_of_the_retired_copy_finds_the_live_one() {
+    let text = "It starts at nine.";
+    let mut retired = note(1, text, true);
+    retired.slots = vec![json!(["alder", "start", "nine", "+"])];
+    let mut again = note(2, text, true);
+    again.slots = retired.slots.clone();
+    let p = Params {
+        count_access: false,
+        ..fixture_params("alder", 5)
+    };
+    let mut bank = bank_of(vec![
+        (retired, 0.0),
+        (again, 0.0),
+        (note(3, text, false), 0.0),
+    ]);
+    let once = served(&bank, &p);
+    assert_eq!(ids(&once), [3]);
+    // The live note is scored as one, also where it holds the slot itself.
+    assert!(f64::from_bits(once[0].1) > 0.55);
+    bank.entries[2].slots = bank.entries[0].slots.clone();
+    assert_eq!(served(&bank, &p), once);
+}
+
+/// Taking the copy's place moves no other note: keyword scores count every
+/// row, and a retired note without a live copy is still found by its words.
+#[test]
+fn a_retired_note_without_a_live_copy_is_still_found_by_its_words() {
+    let bank = bank_of(vec![
+        (note(1, "atlas outage", true), 0.0),
+        (note(2, "mercury restart", true), 0.0),
+        (note(3, "atlas outage", false), 0.0),
+    ]);
+    let p = Params {
+        count_access: false,
+        bm25_enabled: true,
+        ..fixture_params("atlas mercury outage", 5)
+    };
+    assert_eq!(ids(&served(&bank, &p)), [2]);
+}
+
+/// A search answers as if the retired copy were a second live copy of the
+/// same note: the same texts, order, scores and channels, and the live note
+/// in the copy's place. Every other retired note keeps its place and mark.
+#[test]
+fn a_search_answers_as_if_the_retired_copy_were_live() {
+    type Row = (i64, usize, bool, &'static str, &'static str);
     let mut r = Seeded(334);
     let (mut with_copy, mut without, mut kept_retired, mut filtered) = (0, 0, 0, 0);
     for round in 0..1000 {
@@ -111,13 +155,18 @@ fn a_search_answers_as_if_the_retired_copy_were_not_there() {
         for i in 0..1 + r.below(size) {
             texts.push((format!("{} n{i}", r.text(6)), r.below(100) as f32 / 100.0));
         }
-        let rows: Vec<(i64, usize, bool, &str, &str)> = (0..size)
+        let rows: Vec<Row> = (0..size)
             .map(|i| {
+                let retired = r.below(2) == 0;
+                // A retired digest is no candidate at all.
+                let sources = ["agent", "correction", "assistant", "digest"];
+                let source = r.pick(&sources[..if retired { 3 } else { 4 }]);
+                let text = r.below(texts.len());
                 (
                     i as i64 + 1,
-                    r.below(texts.len()),
-                    r.below(2) == 0,
-                    r.pick(&["agent", "correction", "digest", "assistant"]),
+                    text,
+                    retired,
+                    source,
                     r.pick(&["flat", "slow"]),
                 )
             })
@@ -142,37 +191,46 @@ fn a_search_answers_as_if_the_retired_copy_were_not_there() {
         };
         p.band_order.push("slow".into());
 
-        let admitted = |row: &(i64, usize, bool, &str, &str)| {
+        let admitted = |row: &Row| {
             only.as_ref().is_none_or(|s| s.contains(row.3))
                 && bands.as_ref().is_none_or(|b| b.contains(row.4))
         };
-        let steps_back = |row: &(i64, usize, bool, &str, &str)| {
-            let twin = |o: &&(i64, usize, bool, &str, &str)| !o.2 && o.1 == row.1;
-            let any = row.2 && rows.iter().any(|o| twin(&o));
-            let one = row.2 && rows.iter().any(|o| twin(&o) && admitted(o));
-            (one && admitted(row), any && !one && admitted(row))
+        // The bands are walked in order, and each in the order of its notes.
+        let first = |found: &dyn Fn(&Row) -> bool| {
+            (rows.iter().filter(|o| found(o))).min_by_key(|o| (o.4 != "flat", o.0))
         };
-        let bank = |leave_out: bool| {
+        let twin = |row: &Row| {
+            let same = |o: &Row| row.2 && !o.2 && o.1 == row.1 && admitted(o);
+            first(&same).filter(|_| admitted(row))
+        };
+        let bank = |copies_live: bool| {
             let entries = (rows.iter())
-                .filter(|row| !(leave_out && steps_back(row).0))
-                .map(|&(id, text, retired, source, band)| {
-                    let mut e = note(id, &texts[text].0, retired);
-                    e.source = source.into();
-                    e.band = band.into();
-                    if id % 3 == 0 {
+                .map(|row| {
+                    let live = twin(row).filter(|_| copies_live);
+                    let mut e = note(row.0, &texts[row.1].0, row.2 && live.is_none());
+                    e.source = live.unwrap_or(row).3.into();
+                    e.ts = live.unwrap_or(row).0 as f64;
+                    e.band = row.4.into();
+                    // Slots only on a text of one note; a copy's have a test.
+                    if rows.iter().filter(|o| o.1 == row.1).count() == 1 {
                         e.slots = vec![json!(["deploy", "port", "staging", "+"])];
                     }
-                    (e, texts[text].1)
+                    (e, texts[row.1].1)
                 })
                 .collect();
             bank_of(entries)
         };
-        let got = served(&bank(false), &p);
-        assert_eq!(got, served(&bank(true), &p), "round {round}");
         let row = |id: i64| &rows[id as usize - 1];
+        let mut expected = served(&bank(true), &p);
+        for hit in &mut expected {
+            hit.0 = twin(row(hit.0)).map_or(hit.0, |live| live.0);
+        }
+        let got = served(&bank(false), &p);
+        assert_eq!(got, expected, "round {round}");
         kept_retired += got.iter().filter(|s| row(s.0).2).count();
-        filtered += got.iter().filter(|s| steps_back(row(s.0)).1).count();
-        match rows.iter().any(|row| steps_back(row).0) {
+        let left_out = |row: &Row| row.2 && rows.iter().any(|o| !o.2 && o.1 == row.1);
+        filtered += got.iter().filter(|s| left_out(row(s.0))).count();
+        match rows.iter().any(|row| twin(row).is_some()) {
             true => with_copy += 1,
             false => without += 1,
         }
@@ -205,6 +263,21 @@ fn a_hits_neighbour_is_the_live_copy() {
         .into(),
     );
     assert_eq!(temporal_neighbors(&bank, 1, 5, false), (vec![], vec![2, 3]));
+}
+
+/// A live copy that is no neighbour of the hit leaves the retired one there.
+#[test]
+fn a_neighbour_stays_when_its_live_copy_is_elsewhere() {
+    let mut elsewhere = note(3, NINE, false);
+    elsewhere.source = "correction".into();
+    let notes = [note(1, NINE, true), note(2, "The hit.", false), elsewhere];
+    let mut bank = bank_of(notes.map(|e| (e, 0.5)).into());
+    assert_eq!(temporal_neighbors(&bank, 1, 5, false), (vec![0], vec![]));
+    for (e, episode) in bank.entries.iter_mut().zip(["one", "one", "two"]) {
+        e.source = "agent".into();
+        e.episode_id = Some(episode.into());
+    }
+    assert_eq!(temporal_neighbors(&bank, 1, 5, false), (vec![0], vec![]));
 }
 
 /// `(id, retired)` of each note a search serves.
