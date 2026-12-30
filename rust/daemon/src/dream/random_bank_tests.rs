@@ -1114,18 +1114,6 @@ fn witnesses() -> Vec<(u32, Vec<Step>)> {
                 with(Resolve(false), Fault::Refused(1), Then::Repeat),
             ],
         ),
-        (
-            2809,
-            vec![
-                plain(Set(ROLE, "granite")),
-                plain(Store(1)),
-                plain(Dream(1, Claims::Value("spruce"))),
-                plain(Add(ROLE, "violin")),
-                plain(Remove(ROLE, "spruce")),
-                plain(Remove(ROLE, "violin")),
-                plain(Undo),
-            ],
-        ),
     ]
 }
 
@@ -1299,27 +1287,6 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
             return Some(2552);
         }
     }
-    // #2809: a dream replaced a value, the slot was made a list and all of it
-    // removed by hand, and the undo of the dream brings the old value back.
-    if let [
-        Set(ROLE, old),
-        Store(i),
-        Dream(j, Claims::Value(_)),
-        rest @ ..,
-    ] = &ops[..]
-        && i == j
-        && calm
-        && *last == plain_like(*last)
-        && last.op == Undo
-        && held().empty(ROLE)
-        && rest
-            .iter()
-            .all(|op| matches!(op, Add(ROLE, _) | Remove(ROLE, _)))
-        && shown == ("answered", "resident")
-        && only(&[row(ROLE, "scalar", old)], &[])
-    {
-        return Some(2809);
-    }
     // #2778: a forget that waited behind a save whose answer was lost.
     if ops.is_empty()
         && matches!(last.fault, Fault::Unanswered(_) | Fault::Cancelled(_))
@@ -1409,29 +1376,6 @@ async fn bank_operations() {
         Box::pin(check(&mut runner, seed, steps, &mut found)).await;
     }
     assert!(found.is_empty(), "{}", found.join("\n\n"));
-}
-
-#[test]
-fn only_an_emptied_list_is_2809() {
-    let mut steps = vec![
-        plain(Set(ROLE, "granite")),
-        plain(Store(1)),
-        plain(Dream(1, Claims::Value("spruce"))),
-        plain(Add(ROLE, "violin")),
-        plain(Remove(ROLE, "spruce")),
-        plain(Undo),
-    ];
-    let d = Difference {
-        at: plain(Undo),
-        when: "answered",
-        view: "resident",
-        missing: vec![],
-        extra: vec![row(ROLE, "scalar", "granite")],
-        kept: vec![],
-    };
-    assert_eq!(known(&steps, &d), None);
-    steps.insert(5, plain(Remove(ROLE, "violin")));
-    assert_eq!(known(&steps, &d), Some(2809));
 }
 
 #[test]

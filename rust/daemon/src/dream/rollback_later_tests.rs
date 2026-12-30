@@ -1812,3 +1812,102 @@ async fn an_undo_does_not_bring_back_a_slot_deleted_after_the_dream() {
     left(&ready, "Dana", "tools", &[], &rolled).await;
     left(&ready, "Dana", "desk", &[("four", "current")], &rolled).await;
 }
+
+/// A list the user emptied by hand stays empty, just as one that still
+/// has a member stays a list. Forgetting a dream's source is different.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_leaves_a_list_the_user_emptied_alone() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for attr in ["role", "team", "desk"] {
+        fact(&app, "Dana", attr, "harbor", None).await;
+    }
+    let changes = ["role", "team", "desk"].map(|attr| said("Dana", attr, "violin", 0.9, None));
+    let id = pass_over(&svc, &ready, &[], &changes, &[]).await;
+    // The user can replace the dream's value before converting the
+    // replacement to a list. The empty list is theirs in either case.
+    fact(&app, "Dana", "desk", "ledger", Some("user")).await;
+    left(&ready, "Dana", "desk", &[("ledger", "current")], &json!(id)).await;
+    for attr in ["role", "team", "desk"] {
+        member(&app, "Dana", attr, "scroll").await;
+        let first = if attr == "desk" { "ledger" } else { "violin" };
+        for item in [first, "scroll"] {
+            if item == "scroll" && attr == "team" {
+                continue;
+            }
+            let args = json!({"entity": "Dana", "attribute": attr, "member": item});
+            let out = tool(&app, "memory_set_remove", args).await;
+            assert_eq!(out["action"], "member_removed", "{out}");
+        }
+    }
+    let rolled = rollback(&app, Some(json!(id))).await;
+    left(&ready, "Dana", "role", &[], &rolled).await;
+    left(&ready, "Dana", "desk", &[], &rolled).await;
+    left(&ready, "Dana", "team", &[("scroll", "current")], &rolled).await;
+    for attr in ["role", "team", "desk"] {
+        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
+    }
+}
+
+/// A hand-emptied list stays empty. An empty slot left by undoing a
+/// replacement whose source was forgotten still has an older value.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn undo_does_not_mistake_an_undone_replacement_for_a_later_edit() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    let middle = "Dana has joined the payments team.";
+    note(&svc, &ready, middle, "agent").await;
+    let first = [said("Dana", "team", "payments", 0.9, Some(0))];
+    let older = pass_over(&svc, &ready, &[middle], &first, &[]).await;
+    let latest = "Dana moved to the shipping team.";
+    note(&svc, &ready, latest, "agent").await;
+    let second = [said("Dana", "team", "shipping", 0.95, Some(0))];
+    let id = pass_over(&svc, &ready, &[latest], &second, &[]).await;
+    left(
+        &ready,
+        "Dana",
+        "team",
+        &[("shipping", "current")],
+        &json!(id),
+    )
+    .await;
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope":"memory", "text":middle}),
+    )
+    .await;
+    assert_eq!(out["error"], Value::Null, "{out}");
+    let undone = rollback(&app, Some(json!(id))).await;
+    assert_eq!(
+        outcome(&undone, "team"),
+        "partial:source_forgotten",
+        "{undone}"
+    );
+    left(&ready, "Dana", "team", &[], &undone).await;
+    let rolled = rollback(&app, Some(json!(older))).await;
+    assert_eq!(outcome(&rolled, "team"), "reverted", "{rolled}");
+    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+}
+
+/// A newer dream converted the scalar to a list. Undoing it removes
+/// both members and restores the scalar. Neither removal was a clear.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undone_list_conversion_does_not_block_an_older_undo() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    let first = [said("Dana", "team", "payments", 0.9, None)];
+    let older = pass_over(&svc, &ready, &[], &first, &[]).await;
+    let second = [(claim("Dana", "team", "shipping", Some("add")), None)];
+    let id = pass_over(&svc, &ready, &[], &second, &[]).await;
+    assert_eq!(ready.cortex.snapshot().members("Dana", "team").len(), 2);
+    let newest = rollback(&app, Some(json!(id))).await;
+    left(&ready, "Dana", "team", &[("payments", "current")], &newest).await;
+    let rolled = rollback(&app, Some(json!(older))).await;
+    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+}

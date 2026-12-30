@@ -711,11 +711,26 @@ impl<'a> SlotUndo<'a> {
         }
     }
 
+    /// A list conversion carries the scalar's provenance to the member.
+    /// Check how the dream's value or a later hand-written member last
+    /// left the slot. The user may have replaced the value before making
+    /// the list. A superseded scalar alone could be from a newer dream
+    /// already undone, as could a different member removed by that undo.
+    fn emptied_list(&self, row: &Slot) -> bool {
+        let written = norm_value(row.written());
+        newest(self.store.records.iter().filter(|r| {
+            r.superseded_at.is_some_and(|at| at > row.at)
+                && (norm_value(&r.value) == written || (r.kind == "member" && by_hand(r)))
+        }))
+        .is_some_and(|r| r.kind == "member" && r.status == "removed")
+    }
+
     /// A value the dream put in place of another.
     fn put_back(&mut self, row: &Slot) -> String {
         match self.scalar(row) {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
+            None if self.emptied_list(row) => CHANGED_LATER.into(),
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
             Some(i) if self.holds(i, row.written()) => {
