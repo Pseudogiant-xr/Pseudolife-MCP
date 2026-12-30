@@ -373,7 +373,7 @@ pub(in crate::cli) fn places(daemon: bool) -> (Vec<Place>, Vec<String>) {
         "Claude Desktop",
         json::claude_desktop().map(|files| files.into_iter().flatten().collect()),
     );
-    add("Gemini CLI", json::gemini().map(|place| vec![place]));
+    add("Gemini CLI", json::gemini());
     add(
         "Google Antigravity",
         json::antigravity().map(|place| vec![place]),

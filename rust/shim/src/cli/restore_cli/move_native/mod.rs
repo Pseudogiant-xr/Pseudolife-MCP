@@ -711,7 +711,7 @@ pub(super) fn get_json(url: &str) -> Result<Value, String> {
             .build()
             .map_err(|e| e.to_string())?;
         runtime.block_on(async {
-            let client = reqwest::Client::builder()
+            let client = crate::http_client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(10))
                 .build()

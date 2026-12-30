@@ -158,6 +158,26 @@ impl Registration {
             "unknown"
         }
     }
+    /// Whether this entry names a `pseudolife-mcp` by its full path and no
+    /// file is there any more, so that its app cannot start it.
+    pub fn launcher_gone(&self) -> bool {
+        let command = Path::new(&self.command);
+        let missing = |path: &Path| {
+            fs::metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        };
+        command
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("pseudolife-mcp"))
+            && command.is_absolute()
+            && missing(command)
+            // Windows completes a path without an extension.
+            && (!cfg!(windows)
+                || command.extension().is_some()
+                || ["com", "exe", "bat", "cmd"]
+                    .iter()
+                    .all(|extension| missing(&command.with_extension(extension))))
+    }
     pub fn spawns_daemon(&self) -> bool {
         let no_spawn = self
             .env
@@ -309,6 +329,22 @@ pub fn claude_config_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".claude"))
 }
+/// Gemini CLI's own settings file: `GEMINI_CLI_HOME` takes the place of the
+/// home folder, as in Gemini CLI itself.
+pub fn gemini_settings() -> PathBuf {
+    std::env::var_os("GEMINI_CLI_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(home)
+        .join(".gemini")
+        .join("settings.json")
+}
+/// The settings file in the home folder, when `GEMINI_CLI_HOME` names another
+/// one: a Gemini CLI started without that variable reads it.
+fn other_gemini_settings() -> Option<PathBuf> {
+    let file = home().join(".gemini").join("settings.json");
+    (!same_path(&file, &gemini_settings())).then_some(file)
+}
 pub fn desktop_files() -> Result<Vec<PathBuf>> {
     #[cfg(windows)]
     {
@@ -396,6 +432,47 @@ pub(crate) fn antigravity_json(path: &Path, bytes: &[u8]) -> Result<Value> {
     }
     json_bytes(bytes)
 }
+/// Gemini CLI's `settings.json`, read as Gemini CLI reads it: JSON that may
+/// hold `//` and `/* */` comments. The error says where the file is wrong.
+pub(crate) fn gemini_json(bytes: &[u8]) -> Result<Value> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    serde_json::from_slice(&without_comments(bytes))
+        .map_err(|error| format!("not valid JSON: {error}"))
+}
+/// `bytes` with every comment outside a string blanked, so that each line and
+/// column stays where it was.
+fn without_comments(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let (mut at, mut quoted) = (0, false);
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if quoted {
+            at += if rest[0] == b'\\' { 2 } else { 1 };
+            quoted = rest[0] != b'"';
+            continue;
+        }
+        let length = if rest.starts_with(b"//") {
+            rest.iter().position(|byte| matches!(byte, b'\r' | b'\n'))
+        } else if rest.starts_with(b"/*") {
+            rest[2..]
+                .windows(2)
+                .position(|two| two == b"*/")
+                .map(|end| end + 4)
+        } else {
+            quoted = rest[0] == b'"';
+            at += 1;
+            continue;
+        };
+        let end = at + length.unwrap_or(rest.len());
+        for byte in &mut out[at..end] {
+            if !matches!(byte, b'\r' | b'\n') {
+                *byte = b' ';
+            }
+        }
+        at = end;
+    }
+    out
+}
 fn json_registrations(
     client: &str,
     path: PathBuf,
@@ -407,6 +484,8 @@ fn json_registrations(
     };
     let data = if client == "antigravity" {
         antigravity_json(&path, &bytes)?
+    } else if client == "gemini" {
+        gemini_json(&bytes).map_err(|why| format!("client configuration is {why}"))?
     } else {
         json_bytes(&bytes)?
     };
@@ -481,6 +560,9 @@ pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Reg
 
 fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
     let mut found = find_selected_registrations(|_| true)?;
+    let gemini = other_gemini_settings().map_or(Ok(()), |path| {
+        json_registrations("gemini", path, &[SERVER], &mut found)
+    });
     // Update, tunnel checks and pruning need this evidence. The installer’s
     // selected migration and connect must never rewrite an Antigravity entry.
     let path = home().join(".gemini/config/mcp_config.json");
@@ -494,7 +576,7 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
             check_antigravity_recovery(&path)
         })
         .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
-    if let Err(error) = registration
+    if let Err(error) = gemini.and(registration)
         && !update.is_some_and(|(layout, repo)| {
             found
                 .iter()
@@ -505,8 +587,8 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
     }
     Ok(found)
 }
-/// As `find_registrations`, reading only the files of the clients `selected`
-/// admits, so an unreadable configuration of another client cannot block them.
+/// As `find_registrations`, reading only the files that the clients `selected`
+/// admits use in this environment, so an unreadable configuration of another client cannot block them.
 pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Vec<Registration>> {
     let mut found = Vec::new();
     if selected("claude-code") {
@@ -527,12 +609,7 @@ pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Ve
         }
     }
     if selected("gemini") {
-        json_registrations(
-            "gemini",
-            home().join(".gemini/settings.json"),
-            &[SERVER],
-            &mut found,
-        )?;
+        json_registrations("gemini", gemini_settings(), &[SERVER], &mut found)?;
     }
     let path = codex_home().join("config.toml");
     if !selected("codex") {
@@ -581,7 +658,6 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
         if (same_path(Path::new(&registration.command), &layout.launcher)
             || registration.client == "antigravity")
             && args == registration.args
-            && registration.cwd.is_none()
         {
             return Ok(
                 json!({"state":"current","detail":format!("{}: already runs the launcher",registration.client),"backup":null}),
@@ -602,7 +678,18 @@ pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
             )?;
             migrate_codex(text, &layout.launcher, args)?
         } else {
-            let mut data = json_bytes(&before)?;
+            let mut data = match json_bytes(&before) {
+                // A rewrite would lose the comments.
+                Err(_) if registration.client == "gemini" && gemini_json(&before).is_ok() => {
+                    return Err(format!(
+                        "{} has comments, which this step would lose, so it was left as it is; set \"command\" of its {} entry to {} there",
+                        display_path(&registration.file),
+                        registration.key,
+                        layout.launcher.display()
+                    ));
+                }
+                data => data?,
+            };
             let entry = data
                 .get_mut("mcpServers")
                 .and_then(|v| v.get_mut(&registration.key))

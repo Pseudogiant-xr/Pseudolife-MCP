@@ -325,7 +325,7 @@ pub struct RealDaemon {
 
 impl RealDaemon {
     async fn get(&self, path: &str) -> Option<reqwest::Response> {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(3))
             .build()
@@ -370,5 +370,19 @@ impl Daemon for RealDaemon {
         let value: Value = response.json().await.map_err(|_| unavailable.clone())?;
         let episodes = value["episodes"].as_array().ok_or(unavailable)?;
         Ok(episodes.iter().any(|e| e["session_key"] == thread))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http_client::tests::{reaches_the_bank, wait};
+
+    #[test]
+    fn the_installers_check_of_codexs_hooks() {
+        reaches_the_bank(|url| {
+            let token = Some(crate::bank_store::given(&url, "fixture-token"));
+            assert!(wait(RealDaemon { url, token }.healthy()));
+        });
     }
 }

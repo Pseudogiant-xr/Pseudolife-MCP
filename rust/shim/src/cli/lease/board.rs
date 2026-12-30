@@ -467,7 +467,7 @@ fn connected(url: String, token: &str) -> Result<Arc<Board>, Failure> {
         reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|_| Failure::refused("the board header is not understood"))?,
     );
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .default_headers(headers)
         .build()
@@ -596,7 +596,7 @@ pub(crate) mod stub {
         // Never through a proxy the host's environment names.
         let board = Arc::new(Board {
             url: format!("http://127.0.0.1:{port}"),
-            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            client: crate::http_client::builder().no_proxy().build().unwrap(),
             session: Mutex::new(Session {
                 agent: registered.then(|| "stub-run".into()),
                 credential: registered.then(|| "stub-key".into()),
@@ -610,6 +610,16 @@ pub(crate) mod stub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leases_board() {
+        use crate::http_client::tests::{reaches_the_bank, wait};
+        reaches_the_bank(|url| {
+            let board = connected(url, "fixture-token").unwrap();
+            let _ = wait(board.register("fixture", "fixture"));
+        });
+    }
+
     #[cfg(not(windows))]
     async fn stub(
         answer: fn(&str) -> (u16, Value),

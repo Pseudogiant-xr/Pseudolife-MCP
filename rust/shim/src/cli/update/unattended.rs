@@ -106,7 +106,7 @@ fn post_json(
     instance: Option<(&str, &str)>,
 ) -> std::result::Result<Value, String> {
     seams::block_on(async {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))

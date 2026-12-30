@@ -19,8 +19,12 @@ from tests.client_credentials_fixture import read_token, write_token_file
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("ambient_set", [True, False])
 @pytest.mark.parametrize("shim_available", [True, False])
-def test_powershell_fresh_install_keeps_connection_across_stages(tmp_path, shim_available):
+def test_powershell_fresh_install_keeps_connection_across_stages(tmp_path, shim_available, ambient_set):
+    """The variables are afterwards what they were. One that was not set is not
+    left as an empty one, which Compose would prefer to the value in ops/.env:
+    the installer would then find its own stack changed and record no success."""
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("PowerShell 7 unavailable")
@@ -44,8 +48,8 @@ assert sys.argv[1:]==['--credentials','--installer-token-stdin',
                       '--installer-daemon-url','http://127.0.0.1:9876']
 token=sys.stdin.read().strip()
 assert token=='fixture-installer'
-assert all(key in os.environ for key in (
-    'PSEUDOLIFE_MCP_TOKEN','PSEUDOLIFE_MCP_TOKEN_FILE','PSEUDOLIFE_MCP_DAEMON_URL'))
+assert {key in os.environ for key in ('PSEUDOLIFE_MCP_TOKEN',
+    'PSEUDOLIFE_MCP_TOKEN_FILE','PSEUDOLIFE_MCP_DAEMON_URL')} == {'FIXTURE_AMBIENT' in os.environ}
 target=Path(os.environ['CODEX_HOME'])/'pseudolife'/'token'
 write_token_file(target, token)
 print(json.dumps({'status':'ready','credential_file_configured':True,'connection_configured':True,
@@ -99,23 +103,27 @@ function codex {{
     $global:LASTEXITCODE=1
 }}
 {stages}
-@{{ state=$mcpState['codex'];
- restored=($env:PSEUDOLIFE_MCP_TOKEN -eq 'fixture-literal' -and
- $env:PSEUDOLIFE_MCP_TOKEN_FILE -eq '{ambient.as_posix()}' -and
- $env:PSEUDOLIFE_MCP_DAEMON_URL -eq 'http://127.0.0.1:4321')
-}} | ConvertTo-Json | Set-Content '{result.as_posix()}'
+$after = @{{}}
+foreach ($name in 'PSEUDOLIFE_MCP_TOKEN', 'PSEUDOLIFE_MCP_TOKEN_FILE', 'PSEUDOLIFE_MCP_DAEMON_URL') {{
+    if (Test-Path "Env:$name") {{ $after[$name] = [Environment]::GetEnvironmentVariable($name) }}
+}}
+@{{ state=$mcpState['codex']; after=$after }} | ConvertTo-Json | Set-Content '{result.as_posix()}'
 ''', encoding="utf-8")
     environment = os.environ.copy()
     environment.update(CODEX_HOME=home.as_posix(), HOME=home.as_posix(), USERPROFILE=home.as_posix(),
         PYTHONPATH=str(ROOT), FIXTURE_HOOK=str(marker), FIXTURE_RUNTIME=str(runtime),
-        FIXTURE_SHIM_BIN=str(shim_bin),
-        PSEUDOLIFE_MCP_TOKEN="fixture-literal",
-        PSEUDOLIFE_MCP_TOKEN_FILE=ambient.as_posix(), PSEUDOLIFE_MCP_DAEMON_URL="http://127.0.0.1:4321")
+        FIXTURE_SHIM_BIN=str(shim_bin))
+    before = dict(PSEUDOLIFE_MCP_TOKEN="fixture-literal", PSEUDOLIFE_MCP_TOKEN_FILE=ambient.as_posix(),
+                  PSEUDOLIFE_MCP_DAEMON_URL="http://127.0.0.1:4321")
+    for name in before:
+        environment.pop(name, None)
+    if ambient_set:
+        environment.update(before, FIXTURE_AMBIENT="1")
     completed = subprocess.run([pwsh, "-NoProfile", "-File", str(driver)], env=environment,
                                capture_output=True, timeout=40)
     assert completed.returncode == 0
     assert json.loads(result.read_text(encoding="utf-8-sig")) == {
-        "state": "shim-env" if shim_available else "failed", "restored": True}
+        "state": "shim-env" if shim_available else "failed", "after": before if ambient_set else {}}
     assert json.loads(marker.read_text()) == dict(same_file=True, same_url=True, no_literal=True, valid_file=True)
     managed = home / "pseudolife/token"
     assert (read_token(managed) == "fixture-installer") is True

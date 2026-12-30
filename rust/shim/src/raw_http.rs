@@ -517,7 +517,7 @@ mod tests {
                 write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
             });
             let client = ObservedHttp {
-                client: reqwest::Client::builder()
+                client: crate::http_client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(std::time::Duration::from_secs(5))
                     .build()

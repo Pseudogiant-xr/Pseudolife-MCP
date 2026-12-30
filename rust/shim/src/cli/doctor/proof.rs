@@ -542,7 +542,7 @@ async fn start(
         .watch(child.stderr().take().ok_or("NativeDaemonSpawnError")?);
     fixture.child = Some(child);
     let url = format!("http://127.0.0.1:{port}");
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(1))
@@ -664,7 +664,7 @@ async fn post(
 }
 
 async fn exercise(fixture: &mut Fixture, url: &str, tag: &str) -> Result<Value, &'static str> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))

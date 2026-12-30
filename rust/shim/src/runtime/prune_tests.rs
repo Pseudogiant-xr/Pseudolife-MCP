@@ -769,3 +769,75 @@ fn the_live_macos_process_table_is_pruning_evidence() {
         "{verdict:?}; rows it refuses: {refused:#?}"
     );
 }
+
+/// Gemini CLI has two settings files when `GEMINI_CLI_HOME` is set: the one
+/// under it and the one in the home folder, which it reads without it. Both
+/// come from the environment, so this test runs itself in a process of its own
+/// for each case.
+#[test]
+fn a_runtime_that_either_gemini_settings_file_names_is_kept() {
+    if let Ok(case) = std::env::var("PSEUDOLIFE_PRUNE_CASE") {
+        return check_gemini_settings(&case);
+    }
+    for case in ["neither", "home", "other", "home broken", "other broken"] {
+        let f = Fixture::new();
+        let home = f.path.join("home");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::prune::tests::a_runtime_that_either_gemini_settings_file_names_is_kept",
+                "--nocapture",
+            ])
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("LOCALAPPDATA", &home)
+            .env("APPDATA", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("CODEX_HOME", &home)
+            .env("CLAUDE_CONFIG_DIR", &home)
+            .env("GEMINI_CLI_HOME", f.path.join("other"))
+            .env("PSEUDOLIFE_PRUNE_CASE", case)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{case}: {text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+fn check_gemini_settings(case: &str) {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    let current = f.install("1.0.1");
+    let entry = |command: PathBuf| {
+        json!({"mcpServers": {registrations::SERVER: {"command": command}}}).to_string()
+    };
+    for (file, variable) in [("home", "HOME"), ("other", "GEMINI_CLI_HOME")] {
+        let folder = PathBuf::from(std::env::var_os(variable).unwrap()).join(".gemini");
+        fs::create_dir_all(&folder).unwrap();
+        let text = if case == file {
+            entry(old.executable())
+        } else if case.strip_suffix(" broken") == Some(file) {
+            "{\"mcpServers\": ".into()
+        } else {
+            entry(f.layout.launcher.clone())
+        };
+        fs::write(folder.join("settings.json"), text).unwrap();
+    }
+    let evidence = registrations::find_registrations().map(|found| Evidence {
+        registrations: registrations::pinned(&f.layout, &found),
+        ..f.windows_evidence()
+    });
+    let report = f.prune(evidence);
+    let expected = if case == "neither" {
+        json!([old.path])
+    } else {
+        json!([])
+    };
+    assert_eq!(report["removed"], expected, "{case}: {report}");
+    assert_eq!(old.path.is_dir(), case != "neither", "{case}");
+    assert!(current.path.is_dir());
+}

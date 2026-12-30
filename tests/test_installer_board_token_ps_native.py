@@ -266,8 +266,10 @@ def test_plugin_hooks_keep_a_token_the_user_environment_supplies(tmp_path):
 
 def _wire(ps: _PowerShell, client: str, *, token_file: str, existing: str | None = None,
           claude_json: Path | None = None, state_dir: str = r"C:\fixture\claude-code-agents",
-          ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the client-wiring loop with fake claude/gemini/pipx commands."""
+          program: str = "function") -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the client-wiring loop with fake claude/gemini commands: functions,
+    or with ``program`` files on PATH, a ``ps1`` (what npm installs, and what
+    PowerShell then runs) or a ``native`` program (a .cmd on Windows)."""
     installed_bin = ps.tmp / "installed-bin"
     installed_bin.mkdir()
     shim = installed_bin / ("pseudolife-mcp.exe" if os.name == "nt" else "pseudolife-mcp")
@@ -275,7 +277,7 @@ def _wire(ps: _PowerShell, client: str, *, token_file: str, existing: str | None
     shim.chmod(0o755)
     call_log = ps.tmp / "calls.txt"
     fakes = []
-    for name, query in (("claude", "get"), ("gemini", "list")):
+    for name in ("claude", "gemini"):
         fakes.append(f"""function global:{name} {{
     $callArgs = @($args)
     Add-Content -LiteralPath '{_q(call_log)}' -Value ('{name}|' + ($callArgs -join ' '))
@@ -284,7 +286,7 @@ def _wire(ps: _PowerShell, client: str, *, token_file: str, existing: str | None
         $global:LASTEXITCODE = 0
         return
     }}
-    if (($callArgs[0] -eq 'mcp') -and ($callArgs[1] -eq '{query}')) {{
+    if (($callArgs[0] -eq 'mcp') -and ($callArgs[1] -eq 'get')) {{
         if ($env:FAKE_CONFIG) {{ Write-Output $env:FAKE_CONFIG; $global:LASTEXITCODE = 0; return }}
         $global:LASTEXITCODE = 1
         return
@@ -292,6 +294,8 @@ def _wire(ps: _PowerShell, client: str, *, token_file: str, existing: str | None
     if (($callArgs[0] -eq 'mcp') -and ($callArgs[1] -eq 'add')) {{ $global:LASTEXITCODE = 0; return }}
     $global:LASTEXITCODE = 91
 }}""")
+    if program != "function":
+        fakes = [_client_file(installed_bin, name, program, call_log) for name in ("claude", "gemini")]
     helper = _between(INSTALL, "function Resolve-InstalledShimPath",
                       "\n}\n\n# Two env pairs") + "\n}"
     install = (ROOT / INSTALL).read_text(encoding="utf-8")
@@ -331,6 +335,42 @@ Write-Output ("STATE=" + $mcpState['{client}'])
     proc = ps.run(body)
     calls = call_log.read_text(encoding="utf-8").splitlines() if call_log.exists() else []
     return proc, calls
+
+
+def _client_file(folder: Path, name: str, program: str, log: Path) -> str:
+    """A client CLI as a file in ``folder``: it logs its arguments, knows no
+    entry and lists its env flag. Returns nothing to define in the script."""
+    if program == "ps1":
+        (folder / f"{name}.ps1").write_text(
+            f"Add-Content -LiteralPath '{_q(log)}' -Value ('{name}|' + ($args -join ' '))\n"
+            "if ($args -contains '--help') { '  -e, --env <env...>'; exit 0 }\n"
+            "if ($args[1] -eq 'get') { exit 1 }\nexit 0\n", encoding="utf-8")
+    elif os.name == "nt":
+        (folder / f"{name}.cmd").write_text(
+            f'@echo off\r\necho {name}^|%*>>"{log}"\r\n'
+            'if "%3"=="--help" echo   -e, --env\r\nif "%2"=="get" exit /b 1\r\nexit /b 0\r\n', encoding="utf-8")
+    else:
+        path = folder / name
+        path.write_text(
+            f"#!/bin/sh\nprintf '{name}|%s\\n' \"$*\" >>'{log}'\n"
+            "[ \"$3\" = --help ] && echo '  -e, --env'\n[ \"$2\" = get ] && exit 1\nexit 0\n", encoding="utf-8")
+        path.chmod(0o755)
+    return ""
+
+
+@pytest.mark.parametrize("token_file", [r"C:\fixture\claude-code.token", ""], ids=["token", "tokenless"])
+@pytest.mark.parametrize("program", ["ps1", "native"])
+def test_the_separator_reaches_claude_code_whatever_its_program_is(tmp_path, program, token_file):
+    """Issue #2788: PowerShell keeps an unquoted `--` from a .ps1, and npm
+    installs Claude Code as one, so the registration failed."""
+    ps = _PowerShell(tmp_path)
+    proc, calls = _wire(ps, "claude", token_file=token_file, program=program)
+    assert proc.returncode == 0, _output(proc)
+    [add] = _adds(calls)
+    before, separator, command = add.partition(" -- ")
+    assert separator and "pseudolife-mcp" in command and " -- " not in command, add
+    assert before.startswith("claude|mcp add --scope user pseudolife-memory --env ")
+    assert "STATE=shim-env" in proc.stdout
 
 
 def _adds(calls: list[str]) -> list[str]:
@@ -429,20 +469,23 @@ def test_existing_custom_claude_code_registration_gets_the_manual_fix(tmp_path):
     assert r"PSEUDOLIFE_MCP_TOKEN_FILE=C:\fixture\claude-code.token" in _output(proc)
 
 
-def test_existing_gemini_registration_gets_the_manual_fix(tmp_path):
-    # `gemini mcp list` hides env values, and settings.json here names no
-    # entry the credentials gemini-guard step can read a credential from, so
-    # the installer cannot tell whether the registration carries a token: it
-    # leaves settings.json alone and says how to add one. (An entry the step
-    # reads as having no credential fails the client instead:
-    # test_installer_existing_upgrade_native.py, credential "missing".)
-    ps = _PowerShell(tmp_path)
+def _gemini_entry(ps: _PowerShell, env: dict) -> tuple[Path, str]:
     settings = ps.home / ".gemini" / "settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text('{"mcpServers": {}}', encoding="utf-8")
-    before = settings.read_text(encoding="utf-8")
-    proc, calls = _wire(ps, "gemini", token_file=r"C:\fixture\claude-code.token",
-                        existing="pseudolife-memory: pseudolife-mcp (stdio) - Connected")
+    text = json.dumps({"mcpServers": {"pseudolife-memory": {"command": "pseudolife-mcp", "env": env}}})
+    settings.write_text(text, encoding="utf-8")
+    return settings, text
+
+
+def test_existing_gemini_registration_gets_the_manual_fix(tmp_path):
+    # An entry whose env the client cannot read (its guard is no string): the
+    # installer cannot tell whether it carries a token, so it leaves
+    # settings.json alone and says how to add one. (An entry read as having no
+    # credential fails the client instead:
+    # test_installer_existing_upgrade_native.py, credential "missing".)
+    ps = _PowerShell(tmp_path)
+    settings, before = _gemini_entry(ps, {"PSEUDOLIFE_MCP_NO_SPAWN": 1})
+    proc, calls = _wire(ps, "gemini", token_file=r"C:\fixture\claude-code.token")
     assert proc.returncode == 0, _output(proc)
     assert _adds(calls) == []
     assert not any("mcp remove" in call for call in calls)
@@ -453,9 +496,10 @@ def test_existing_gemini_registration_gets_the_manual_fix(tmp_path):
 
 def test_tokenless_existing_gemini_registration_gets_no_token_warning(tmp_path):
     ps = _PowerShell(tmp_path)
-    proc, calls = _wire(ps, "gemini", token_file="",
-                        existing="pseudolife-memory: pseudolife-mcp (stdio) - Connected")
+    _gemini_entry(ps, {"PSEUDOLIFE_MCP_NO_SPAWN": "1"})
+    proc, calls = _wire(ps, "gemini", token_file="")
     assert proc.returncode == 0, _output(proc)
+    assert _adds(calls) == []
     assert "Edit it in place in ~/.gemini/settings.json" not in _output(proc)
 
 
