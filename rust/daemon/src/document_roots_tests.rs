@@ -374,14 +374,12 @@ fn the_config_key_is_read_and_a_pseudo_root_refuses_the_load() {
 fn the_opened_file_is_checked_against_the_roots() {
     let t = Tree::new("opened");
     let roots = vec![std::fs::canonicalize(t.at("root")).unwrap()];
-    let inside = std::fs::File::open(t.at("root/guide.md")).unwrap();
-    assert!(opened_inside(&inside, &t.at("root/guide.md"), &roots));
-    let outside = std::fs::File::open(t.at("outside/secret.txt")).unwrap();
-    assert!(!opened_inside(
-        &outside,
-        &t.at("outside/secret.txt"),
-        &roots
-    ));
+    let path = file(admit(&t.at("root/guide.md"), &t.roots()));
+    let inside = std::fs::File::open(&path).unwrap();
+    assert!(opened_inside(&inside, path.to_str().unwrap(), &roots));
+    let other = std::fs::canonicalize(t.at("outside/secret.txt")).unwrap();
+    let outside = std::fs::File::open(&other).unwrap();
+    assert!(!opened_inside(&outside, other.to_str().unwrap(), &roots));
     // Through the document read: the same file reads without roots and is
     // refused against roots that do not hold it.
     let path = t.at("outside/secret.txt");

@@ -22,6 +22,12 @@ async fn ingest(f: &Fixture, path: &Path, text: &str, source: Option<&str>) -> V
     answer
 }
 
+async fn check_stats(f: &Fixture, documents: usize, chunks: usize) {
+    let stats = Box::pin(call(&f.app, "memory_stats", json!({}))).await;
+    assert_eq!(stats["reference_document_count"], documents);
+    assert_eq!(stats["reference_bank_size"], chunks);
+}
+
 /// Compare all the hits, independent of how the fixture breaks score ties.
 async fn hits(f: &Fixture) -> Vec<(String, String)> {
     let args = json!({"query": "report", "top_k": 20});
@@ -54,6 +60,7 @@ async fn names_and_headers_do_not_identify_a_document() {
     let second = format!("{header}Tuesday");
     ingest(&f, &a, &first, None).await;
     let added = ingest(&f, &b, &second, None).await;
+    check_stats(&f, 2, 2).await;
     let source = "report.txt".to_string();
     assert_eq!(
         hits(&f).await,
@@ -84,6 +91,7 @@ async fn a_scratch_file_keeps_each_label() {
         json!([{"source":"first","chunks":2}])
     );
     assert_eq!(added["chunks_replaced"], 0);
+    check_stats(&f, 2, 3).await;
     let changed = ingest(&f, &path, "red", Some("first")).await;
     assert_eq!(changed["chunks_replaced"], 2);
     assert_eq!(
@@ -180,7 +188,9 @@ async fn pathless_chunks_survive_and_the_caller_is_warned() {
                                       'timestamp', ingested_at)",
     )
     .await;
+    check_stats(&f, 1, 1).await;
     let answer = ingest(&f, &path, "short", None).await;
+    check_stats(&f, 2, 2).await;
     assert_eq!(hits(&f).await.len(), 2);
     assert_eq!(answer["chunks_replaced"], 0);
     assert_eq!(answer["legacy_chunks"], 1);
