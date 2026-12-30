@@ -616,17 +616,19 @@ claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
   -e PSEUDOLIFE_MCP_TOKEN_FILE=<path> \
   -e PSEUDOLIFE_MCP_DAEMON_URL=<url> \
-  -- <shim path>
+  "--" <shim path>
 
 codex mcp add pseudolife-memory \
   --env PSEUDOLIFE_WRITER_ID=codex \
   --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
   --env PSEUDOLIFE_MCP_TOKEN_FILE=<path> \
   --env PSEUDOLIFE_MCP_DAEMON_URL=<url> \
-  -- <shim path>
+  "--" <shim path>
 ```
 
-`<shim path>` is the absolute path of the native client's launcher
+Keep the quotes around `"--"`: without them, PowerShell does not pass the
+`--` on to an app that npm installed. `<shim path>` is the absolute path of
+the native client's launcher
 (`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
 `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), `<url>`
 an origin such as `http://100.64.0.2:8765` (no `/mcp`, no

@@ -17,7 +17,11 @@ mod preflight;
 pub(in crate::cli) mod state;
 mod volumes;
 
-use crate::runtime::{self, Layout, registrations};
+use crate::bank_address::Address;
+use crate::runtime::{
+    self, Layout,
+    registrations::{self, Registration},
+};
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -40,9 +44,13 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// Level 7 adds Antigravity registration and repair.
 /// Level 8 adds `codex-credentials --installer-token-from`.
 /// Level 9 adds `credentials bank-login`, `credentials antigravity --keep`
-/// and `app-logins`. `published-address` came later without a level of its own:
-/// an installer that gets no answer from it looks at 127.0.0.1:8765 as before.
-pub const INSTALLER_PROTOCOL: u32 = 9;
+/// and `app-logins`.
+/// Level 10: `credentials gemini-guard` finds the settings file itself and
+/// tells what Gemini CLI's entry is, and `migrate-registrations` names an
+/// entry whose own launcher is gone.
+/// `published-address` has no level of its own: an installer that gets no
+/// answer from it looks at 127.0.0.1:8765 as before.
+pub const INSTALLER_PROTOCOL: u32 = 10;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 
 /// Arguments follow `installer`. Exit 0 when every selected registration
@@ -178,7 +186,9 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
 /// the native launcher with a private backup; `editable` (a contributor's
 /// checkout), `spawning` (a client that starts its own daemon) and
 /// `unknown`/`unmanaged` are left as they are, because the installer cannot
-/// tell they belong to it.
+/// tell they belong to it. One of those whose `pseudolife-mcp` is no longer
+/// on disk (`Registration::launcher_gone`) is left too, as `gone`, with what
+/// to correct in it (`gone_advice`).
 fn migrate_registrations(options: &MigrateOptions) -> u8 {
     let report = (|| -> Result<Value, String> {
         let layout = runtime::default_layout()?;
@@ -209,12 +219,13 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
                 row["previous"] = json!(registration.command);
                 moved.push(row);
             } else {
+                let gone = gone_advice(registration, &layout.launcher);
                 left.push(json!({
                     "client": registration.client,
                     "file": registration.file,
-                    "state": kind,
+                    "state": if gone.is_some() { "gone" } else { kind },
                     "command": registration.command,
-                    "detail": left_detail(kind),
+                    "detail": gone.unwrap_or_else(|| left_detail(kind).to_owned()),
                 }));
             }
         }
@@ -436,6 +447,45 @@ fn left_detail(kind: &str) -> &'static str {
     }
 }
 
+/// What to correct in an entry whose `pseudolife-mcp` is no longer on disk.
+/// `None` for every other one, and for Claude Desktop, whose entry its own
+/// installer step writes.
+///
+/// It names no command. The apps can only remove such an entry and add a new
+/// one, and the installer may refuse to add it: the entry would be lost.
+fn gone_advice(registration: &Registration, launcher: &Path) -> Option<String> {
+    let app = match registration.client.as_str() {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "gemini" => "Gemini CLI",
+        _ => return None,
+    };
+    if !registration.launcher_gone() {
+        return None;
+    }
+    let env = |key: &str| registration.env[key].as_str();
+    let bank = match env("PSEUDOLIFE_MCP_DAEMON_URL")
+        .filter(|value| !value.trim().is_empty())
+        .map(Address::parse)
+    {
+        None => "It names no bank.".to_owned(),
+        Some(Ok(url)) => format!("It names the bank at {url}."),
+        Some(Err(_)) => "The address of its bank cannot be read.".to_owned(),
+    };
+    let guard = if crate::lifecycle::spawn_disabled(env("PSEUDOLIFE_MCP_NO_SPAWN")) {
+        ""
+    } else {
+        " It also needs `PSEUDOLIFE_MCP_NO_SPAWN` set to \"1\"."
+    };
+    Some(format!(
+        "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in {} was left as it is. {bank} To start Pseudolife from it again, set `command` in that entry to {}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, or its bank has another address now (`PSEUDOLIFE_MCP_DAEMON_URL`), correct that as well.{guard} The rest can stay.",
+        registration.command,
+        registrations::display_path(&registration.file),
+        // A JSON string is a TOML one, so it fits each of the files.
+        json!(launcher),
+    ))
+}
+
 /// The discovery error, naming the client whose configuration failed.
 fn unreadable(detail: &str, selected: &dyn Fn(&str) -> bool) -> String {
     let culprit = CLIENTS
@@ -515,10 +565,25 @@ fn report_lines(report: &Value) -> String {
     let migrated = names("migrated");
     let current = names("current");
     let failed: Vec<&Value> = rows.iter().filter(|r| r["state"] == "failed").collect();
+    // First, one line each: the installers take it for that client's failure.
+    let mut lines: Vec<String> = report["left"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["state"] == "gone")
+        .map(|row| {
+            format!(
+                "{} has a launcher that is gone: {}",
+                row["client"].as_str().unwrap_or("?"),
+                row["detail"].as_str().unwrap_or("left as it is")
+            )
+        })
+        .collect();
     let left: Vec<String> = report["left"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|row| row["state"] != "gone")
         .map(|row| {
             format!(
                 "{} still runs {}: {}",
@@ -530,6 +595,9 @@ fn report_lines(report: &Value) -> String {
         .collect();
     let unregistered = paths("old_unregistered");
     if migrated.is_empty() && failed.is_empty() {
+        if !lines.is_empty() && current.is_empty() && left.is_empty() && unregistered.is_empty() {
+            return lines.join("\n");
+        }
         // Nothing changed: one line, whatever else it has to mention.
         let mut line = if !current.is_empty() {
             let verb = if current.len() == 1 {
@@ -541,7 +609,7 @@ fn report_lines(report: &Value) -> String {
                 "{} {verb} the native client; nothing changed",
                 current.join(", ")
             )
-        } else if left.is_empty() {
+        } else if left.is_empty() && lines.is_empty() {
             "no Pseudolife registration found; nothing changed".to_owned()
         } else {
             "no registration moved; nothing changed".to_owned()
@@ -556,9 +624,9 @@ fn report_lines(report: &Value) -> String {
         if !notes.is_empty() {
             line.push_str(&format!(" ({})", notes.join("; ")));
         }
-        return line;
+        lines.push(line);
+        return lines.join("\n");
     }
-    let mut lines = Vec::new();
     if !migrated.is_empty() {
         lines.push(format!(
             "moved {} to the native client at {} (each changed file has a private backup)",
@@ -623,7 +691,7 @@ mod tests {
             ])),
             Ok(Some(MigrateOptions {
                 clients: strings(&["codex"]),
-                json: true
+                json: true,
             }))
         );
         assert!(
@@ -674,6 +742,24 @@ mod tests {
         assert_eq!(
             report_lines(&report),
             "codex already runs the native client; nothing changed (the old Python client is still on disk, unregistered: /old)"
+        );
+    }
+
+    #[test]
+    fn report_starts_with_the_line_of_an_entry_whose_launcher_is_gone() {
+        let mut report = json!({
+            "state": "ok", "launcher": "/l", "registrations": [],
+            "left": [{"client": "codex", "command": "/x", "state": "gone", "detail": "correct this"}],
+            "old_unregistered": [], "old_in_use": [], "old_unconfirmed": false,
+        });
+        let line = "codex has a launcher that is gone: correct this";
+        assert_eq!(report_lines(&report), line);
+        report["old_unregistered"] = json!(["/old"]);
+        assert_eq!(
+            report_lines(&report),
+            format!(
+                "{line}\nno registration moved; nothing changed (the old Python client is still on disk, unregistered: /old)"
+            )
         );
     }
 }

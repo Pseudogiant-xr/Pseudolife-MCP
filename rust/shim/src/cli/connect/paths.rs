@@ -199,8 +199,22 @@ pub(in crate::cli) fn codex_config() -> Result<PathBuf, Refusal> {
     .join("config.toml"))
 }
 
-pub(in crate::cli) fn gemini_settings() -> Result<PathBuf, Refusal> {
-    Ok(home()?.join(".gemini").join("settings.json"))
+/// The settings file that Gemini CLI uses in this environment, as
+/// `registrations::gemini_settings`, and then the one in the home folder when
+/// that is another one.
+pub(in crate::cli) fn gemini_settings() -> Result<Vec<PathBuf>, Refusal> {
+    let mut files = Vec::new();
+    if let Some(value) = env_truthy("GEMINI_CLI_HOME")? {
+        files.push(setting("GEMINI_CLI_HOME", &value)?);
+    }
+    files.push(home()?);
+    for file in &mut files {
+        *file = file.join(".gemini").join("settings.json");
+    }
+    if files.len() == 2 && same_path(&files[0], &files[1]) {
+        files.pop();
+    }
+    Ok(files)
 }
 
 /// `runtimes.desktop_config_files(env)`.

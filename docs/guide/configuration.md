@@ -588,10 +588,24 @@ three settings to that registration in place (a backup of `~/.claude.json`
 is taken first) and keeps any credential the registration already has; restart
 Claude Code sessions to load them. A custom or HTTP registration is left alone
 with a warning: a token-gated daemon refuses an HTTP registration, which cannot
-carry a token file, so register the stdio shim instead. An existing Gemini CLI
-registration is always left alone with a warning naming the fix, since
-`gemini mcp list` shows no environment and the installer cannot tell whether it
-already carries a token.
+carry a token file, so register the stdio shim instead. The installer reads an
+existing Gemini CLI registration in Gemini CLI's own settings file
+(`~/.gemini/settings.json`, or the one under `GEMINI_CLI_HOME`) and keeps it,
+also when it names another bank. It changes only how the entry starts the client
+(`command`, `args` and `cwd`), and only when that is an old launcher of
+Pseudolife. If the entry has no token for this computer's bank, or the file
+cannot be read, the installer leaves both as they are and names the fix.
+
+An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
+is no longer on disk. The installer leaves it as it is too. It names the bank in
+the entry and the path to set as `command`, and what else may need correcting
+there: a `cwd` or a login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) that is gone too,
+the address of the bank, or a missing `PSEUDOLIFE_MCP_NO_SPAWN`. Do not remove
+the entry for this: your own settings in it would go with it. An entry that
+names one of the client's numbered versions directly (a folder under `runtimes`)
+counts as an old launcher, also when that version is no longer on disk: the
+installer backs the file up, sets `command` to the installed launcher and
+removes `cwd`.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token

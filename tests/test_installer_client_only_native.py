@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1045,7 +1046,7 @@ CRED_READY = ('{"status":"ready","credential_file_configured":true,"connection_c
 def _codex_wiring(shell: _Shell, *, cred: str | None = None,
                   cred_exit: int = 0, native_exit: int = 0, existing: str = "",
                   requested: str | None = None, add_exit: int = 0, missing: bool = False,
-                  runtime_failed: bool = False, gemini_list: str = "", show_ladder: bool = False,
+                  runtime_failed: bool = False, gemini_settings: str = "", show_ladder: bool = False,
                   hook_report: str = "", hook_trust: str = "yes",
                   hook_interactive: bool = False, log_runtime: bool = False):
     """Sections 9 to 11 for a Codex-only client-only install, with canned
@@ -1081,11 +1082,13 @@ def _codex_wiring(shell: _Shell, *, cred: str | None = None,
     )
     finish_fixture = ""
     if requested is not None:
-        if native_exit and not gemini_list:
-            gemini_list = "pseudolife-memory: http://fixture.example/mcp (http)"
+        if native_exit and not gemini_settings:
+            gemini_settings = json.dumps({"mcpServers": {"pseudolife-memory": {"httpUrl": f"{REMOTE}/mcp"}}})
+        if gemini_settings:
+            (shell.home / ".gemini").mkdir()
+            (shell.home / ".gemini" / "settings.json").write_text(gemini_settings, encoding="utf-8")
         _stub(shell.bin / "gemini",
               "printf 'gemini|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
-              "if [ \"$*\" = 'mcp list' ]; then printf '%s\\n' \"$FAKE_GEMINI_LIST\"; fi\n"
               "if [ \"$*\" = 'mcp add --help' ]; then echo '  -e, --env'; fi\n"
               "exit 0\n")
         finish_fixture = ("\nprintf 'MCP_GEMINI=%s\\n' \"$MCP_GEMINI\"\n"
@@ -1112,7 +1115,6 @@ def _codex_wiring(shell: _Shell, *, cred: str | None = None,
                    "FAKE_CRED_EXIT": str(cred_exit), "FAKE_NATIVE_EXIT": str(native_exit),
                    "FAKE_EXISTING": existing, "FAKE_MCP_ADD_EXIT": str(add_exit),
                    "FAKE_HOOK_REPORT": hook_report,
-                   "FAKE_GEMINI_LIST": gemini_list,
                    "FAKE_LAUNCHER": _bash_fixture_path(shell.bash, installed / "pseudolife-mcp", shell.env),
                    "FAKE_KEEP_LAUNCHER": "1"})
     adds = [call for call in shell.logged()
@@ -1170,17 +1172,59 @@ def test_incomplete_client_leaves_other_steps_running(bash, tmp_path, kwargs, re
     assert FIXTURE_TOKEN not in proc.stdout + proc.stderr
 
 
+GEMINI_ELSEWHERE = json.dumps({"mcpServers": {"pseudolife-memory": {
+    "command": "/opt/bridge", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_TOKEN": "fixture-other"}}}})
+GEMINI_ELSEWHERE_HTTP = json.dumps({"mcpServers": {"pseudolife-memory": {"httpUrl": "https://bank.example.com/mcp"}}})
+# What the user is told for each; an HTTP entry has no use for the client's variables.
+GEMINI_REFUSALS = pytest.mark.parametrize("settings,reason", [
+    ("{", "Gemini CLI's settings file "),
+    (GEMINI_ELSEWHERE, f"The existing Gemini CLI registration does not name the daemon at {REMOTE} "
+                       "and was left as it is. Edit it in place in ~/.gemini/settings.json and set "
+                       f"PSEUDOLIFE_MCP_DAEMON_URL={REMOTE} "),
+    (GEMINI_ELSEWHERE_HTTP, f"The existing Gemini CLI registration is an HTTP one for another address than {REMOTE} "
+                            "and was left as it is. To replace it with one for that daemon, run: gemini mcp add "
+                            "-s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 -e "),
+], ids=["unreadable", "another-bank", "another-bank-http"])
+
+
+@GEMINI_REFUSALS
 @BASH
-def test_malformed_gemini_listing_reports_only_that_client(bash, tmp_path):
-    proc, _ = _codex_wiring(
-        _Shell(bash, tmp_path), requested="codex gemini", gemini_list="pseudolife-memory")
+def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(bash, tmp_path, settings, reason):
+    shell = _Shell(bash, tmp_path)
+    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=settings)
     assert proc.returncode == 5, proc.stdout + proc.stderr
     assert "MCP_CODEX=shim-env" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stderr.splitlines()[-1] == (
-        "Requested client setup incomplete (Gemini CLI). Gemini CLI did not return a usable Pseudolife registration. "
-        "Check gemini mcp list, then rerun the installer."
-    )
+    assert proc.stderr.splitlines()[-1].startswith(
+        f"Requested client setup incomplete (Gemini CLI). {reason}")
+    assert (shell.home / ".gemini" / "settings.json").read_text(encoding="utf-8") == settings
+    assert "fixture-other" not in proc.stdout + proc.stderr
+
+
+def gemini_swap(token_file):
+    """What the printed command hands to ``gemini``, word for word, before the launcher."""
+    return ["mcp", "add", "-s", "user", "-e", "PSEUDOLIFE_WRITER_ID=gemini", "-e", "PSEUDOLIFE_MCP_NO_SPAWN=1",
+            "-e", f"PSEUDOLIFE_MCP_TOKEN_FILE={token_file}", "-e", f"PSEUDOLIFE_MCP_DAEMON_URL={REMOTE}",
+            "pseudolife-memory"]
+
+
+@BASH
+def test_the_command_that_replaces_an_http_entry_is_ready_to_run(bash, tmp_path):
+    folder = tmp_path / "with space"
+    folder.mkdir()
+    shell = _Shell(bash, folder)
+    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
+    program, *words, launcher = shlex.split(proc.stderr.splitlines()[-1].split(", run: ")[1])
+    assert [program, *words] == ["gemini", *gemini_swap(shell.path(folder / "keys" / "remote.token"))], proc.stderr
+    assert Path(launcher).name == "pseudolife-mcp"
+
+
+@BASH
+def test_the_advice_names_the_settings_file_that_gemini_reads(bash, tmp_path):
+    shell = _Shell(bash, tmp_path)
+    shell.env["GEMINI_CLI_HOME"] = str(shell.home)
+    proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE)
+    assert f"in {shell.home}/.gemini/settings.json and set" in proc.stderr
 
 
 @pytest.mark.parametrize("transport,repair", [
