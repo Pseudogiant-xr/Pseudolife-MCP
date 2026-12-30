@@ -732,7 +732,7 @@ def test_the_shim_probe_runs_only_for_a_shim_mode_on_linux(bash, tmp_path, mode,
 
 def test_the_installer_probes_the_shim_once_the_daemon_is_healthy():
     text = INSTALL.read_text(encoding="utf-8")
-    flow = text.split('step "Healthy: http://127.0.0.1:8765/health', 1)[1]
+    flow = text.split('step "Healthy: ', 1)[1]
     flow = flow.split("\nfi\n", 1)[0]
     assert "\n    endpoint_container_probe\n    shim_container_probe\n" in flow
 

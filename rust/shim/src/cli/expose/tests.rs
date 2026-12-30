@@ -1285,3 +1285,24 @@ fn undecodable_arguments_refuse_natively() {
         Some(ExitCode::from(EXIT_USAGE))
     );
 }
+
+/// An installer asks this about an address that Docker does not publish.
+#[tokio::test]
+async fn an_address_is_forwarded_when_expose_set_it_up() {
+    let (node, elsewhere) = ("100.64.0.7", "100.64.0.8");
+    let funnel = json!({"TCP": {PORT: {"TCPForward": "127.0.0.1:8443"}},
+                        "AllowFunnel": {"node.example.com:8443": true}});
+    let other = json!({"TCP": {PORT: {"TCPForward": "127.0.0.1:9000"}}});
+    for (fake, ip, port, expected) in [
+        (Fake::ours(), node, 8443, true),
+        (Fake::ours(), elsewhere, 8443, false),
+        (Fake::ours(), node, 8444, false),
+        (Fake::free(), node, 8443, false),
+        (Fake::free().with_serve(funnel), node, 8443, false),
+        (Fake::free().with_serve(other), node, 8443, false),
+    ] {
+        let found = forwarded(&fake, ip.parse().unwrap(), port).await;
+        assert_eq!(found, expected, "{ip}:{port} {}", fake.serve_state());
+        assert!(fake.mutations().is_empty());
+    }
+}

@@ -297,6 +297,16 @@ pub(in crate::cli) fn argument(url: &str) -> String {
     }
 }
 
+/// The command for the apps of a bank that was at `old` and is at `new` now.
+/// It works as it stands, and an app of another bank stays there.
+pub(in crate::cli) fn moving(new: &str, old: Option<&str>) -> String {
+    let leaving = old.map_or_else(String::new, |old| format!(" --leaving {}", argument(old)));
+    format!(
+        "pseudolife-mcp connect {}{leaving} --only-leaving --yes",
+        argument(new)
+    )
+}
+
 impl Logins {
     pub(super) fn new(target: &str, given: Option<Given>, leaving: Vec<Address>) -> Self {
         Self {

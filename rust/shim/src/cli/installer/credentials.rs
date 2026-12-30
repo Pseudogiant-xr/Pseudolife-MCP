@@ -419,7 +419,7 @@ pub(super) fn own_login(principal: &str, url: &str) -> Result<Option<(PathBuf, S
     let Some(token) = principal_token(principal)? else {
         return Ok(None);
     };
-    crate::cli::update::own_address(url)?;
+    crate::cli::update::own_address(url, Some(app))?;
     keep_own(app, url, &token).map(Some)
 }
 
@@ -1049,7 +1049,7 @@ fn board(daemon_url: &str, token_path: Option<&str>) -> String {
         // The token of this computer's own bank.
         None => match env(SOURCE_ENV) {
             Some(token) => {
-                if let Err(why) = crate::cli::update::own_address(daemon_url) {
+                if let Err(why) = crate::cli::update::own_address(daemon_url, None) {
                     return format!("off - {why}");
                 }
                 Some(bank_store::given(daemon_url, &token))

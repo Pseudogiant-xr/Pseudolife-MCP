@@ -4596,8 +4596,11 @@ if [ -z "$CLIENT_ONLY" ]; then
     # Rust answers "ok" while it still initializes: wait for "ready": true.
     health_ready='"status"[[:space:]]*:[[:space:]]*"ok"'
     [ "${COMPOSE_ENGINE:-python}" = python ] || health_ready='"ready"[[:space:]]*:[[:space:]]*true'
+    # Where Docker publishes it. A client without this step looks at the default.
+    health_at="$(native_helper published-address 2>/dev/null)" || health_at=""
+    health_at="${health_at:-http://127.0.0.1:8765}"
     for _ in $(seq 1 "$health_tries"); do
-        if health_body="$(curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)" \
+        if health_body="$(curl -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
             && printf '%s' "$health_body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' \
             && printf '%s' "$health_body" | grep -q "$health_ready"; then
             healthy=1; break
@@ -4608,7 +4611,7 @@ if [ -z "$CLIENT_ONLY" ]; then
         echo "WARNING: daemon not healthy yet. Logs: docker logs pseudolife-mcp-daemon" >&2
         exit 1
     }
-    step "Healthy: http://127.0.0.1:8765/health (Console: http://127.0.0.1:8765/ui/)"
+    step "Healthy: $health_at/health (Console: $health_at/ui/)"
     # >>> engine record >>>
     if [ "${COMPOSE_ENGINE:-python}" = rust ]; then
         # Recorded only now, as update records its own after its health gate.
