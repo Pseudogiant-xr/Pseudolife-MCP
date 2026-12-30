@@ -51,7 +51,7 @@ use std::{
 };
 
 pub(in crate::cli) use clients::logins::{
-    installer_step as app_logins, own_address, settings_held_up, standing,
+    installer_step as app_logins, own_address, published_address, settings_held_up, standing,
 };
 
 pub(crate) const DAEMON_CONTAINER: &str = "pseudolife-mcp-daemon";

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "0d827c8915938597",
+  "fingerprint": "8dda13d563c8d15f",
+  "reason": "Only which rows a change under rust/shim/src/cli/expose or move_cli.rs selects got wider (the update cycle rows). No step of any shard changed, so a full run costs the same."
+}

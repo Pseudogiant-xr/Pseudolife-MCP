@@ -80,6 +80,26 @@ def require_native_binary() -> Path:
     pytest.skip(reason)
 
 
+def docker_with_the_daemon(directory: Path) -> dict[str, str]:
+    """The environment of a Docker on this computer, whose container publishes
+    the daemon at the default address and is still starting. The steps that
+    hand an app this computer's token ask it for that address."""
+    windows = os.name == "nt"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "container.json").write_text(json.dumps([{
+        "State": {"Running": True},
+        "NetworkSettings": {"Ports": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}},
+    }]) + "\n", encoding="utf-8")
+    docker = directory / ("docker.cmd" if windows else "docker")
+    docker.write_text(
+        '@if "%~1"=="context" (echo npipe:////./pipe/docker_engine) else (type "%~dp0container.json")\n'
+        if windows else
+        '#!/bin/sh\n[ "$1" != context ] || { echo unix:///var/run/docker.sock; exit; }\n'
+        'read -r told < "${0%/*}/container.json"; echo "$told"\n', encoding="utf-8")
+    docker.chmod(0o755)
+    return {"PSEUDOLIFE_DOCKER": str(docker)}
+
+
 NOT_BUILT = "runs the native client, which is not built"
 
 
