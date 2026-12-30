@@ -903,3 +903,49 @@ async fn episodes_report_the_total_before_the_limit() {
         assert_eq!(body["truncated"], count < 3);
     }
 }
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn wiki_facts_name_their_own_history_slots() {
+    let (svc, _) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    for (name, old) in [("Orion", "red"), ("gateway", "blue"), ("port:east", "gold")] {
+        if name == "gateway" {
+            crate::read::fact_get::alias_tests::alias(&app, "Orion", name).await;
+        }
+        for value in [old, "green"] {
+            let result = call(
+                &app,
+                "memory_fact_set",
+                json!({"entity": name, "attribute": "colour", "value": value}),
+            )
+            .await;
+            assert!(result.get("error").is_none(), "{result}");
+        }
+    }
+    for (name, count) in [("Orion", 2), ("gateway", 2), ("port-east", 1)] {
+        let (status, page) = get(&app, &format!("/api/wiki?entity={name}")).await;
+        assert_eq!(status, 200, "{page}");
+        let facts = page["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), count, "{page}");
+        for fact in facts {
+            assert_eq!(fact["history_available"], true);
+            let entity = fact["entity"].as_str().expect("stored fact name");
+            let query = form_urlencoded::Serializer::new(String::new())
+                .append_pair("entity", entity)
+                .append_pair("attribute", fact["attribute"].as_str().unwrap())
+                .finish();
+            let (status, history) = get(&app, &format!("/api/facts/history?{query}")).await;
+            assert_eq!(status, 200, "{history}");
+            assert_eq!(history["count"], 2, "{history}");
+            let old = match entity {
+                "Orion" => "red",
+                "gateway" => "blue",
+                "port:east" => "gold",
+                _ => panic!("unexpected fact name {entity}"),
+            };
+            assert_eq!(history["versions"][0]["value"], old);
+            assert_eq!(history["versions"][1]["value"], "green");
+        }
+    }
+}

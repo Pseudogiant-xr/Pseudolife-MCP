@@ -119,6 +119,8 @@ export interface WikiFlag {
 }
 
 export interface WikiFact {
+  /** Stored slot name, which can differ from the graph's canonical name. */
+  entity?: string;
   attribute: string;
   value: string;
   origin?: string | null;
