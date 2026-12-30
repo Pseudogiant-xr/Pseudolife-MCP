@@ -22,6 +22,8 @@ use crate::embed::Embedder;
 use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
 use crate::service::{Ready, Service};
 
+mod behaviour_tests;
+
 pub(crate) fn fixture_dsn() -> String {
     let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
@@ -122,6 +124,10 @@ async fn boot(label: &str, dir: PathBuf, dsn: String) -> Fixture {
 }
 
 impl Fixture {
+    pub(crate) async fn expect_count(&self, expected: i64, sql: &'static str) {
+        assert_eq!(count(&self.ready, sql).await, expected, "{sql}");
+    }
+
     /// A restart in this process: the admitted writes drained (nothing is
     /// saved or flushed), the service dropped, which closes its writer
     /// session and releases the bank, and a fresh service booted cold from

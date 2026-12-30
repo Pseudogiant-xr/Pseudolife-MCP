@@ -778,6 +778,10 @@ async fn seed_key(c: &tokio_postgres::Client, soft: &Soft, signs_in_as: Option<&
     )
     .await
     .unwrap();
+    insert_key(c, soft, signs_in_as).await;
+}
+
+async fn insert_key(c: &tokio_postgres::Client, soft: &Soft, signs_in_as: Option<&str>) {
     let now = crate::console_sessions::wall_now();
     c.execute(
         "INSERT INTO maintainer_passkeys (credential_id, public_key, alg, sign_count, label, \
@@ -826,6 +830,17 @@ fn signed(issued: &Value, soft: &mut Soft, origin: &str) -> Value {
         "assertion": soft.assertion(&issued["publicKey"], origin)})
 }
 
+async fn usage(c: &tokio_postgres::Client, key: &Soft) -> (i64, Option<f64>) {
+    let row = c
+        .query_one(
+            "SELECT sign_count,last_used_at FROM maintainer_passkeys WHERE credential_id=$1",
+            &[&key.id()],
+        )
+        .await
+        .unwrap();
+    (row.get(0), row.get(1))
+}
+
 #[tokio::test]
 #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
@@ -866,13 +881,20 @@ async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
     );
 
     // A wrong-origin assertion is refused and spends nothing.
+    let start = crate::console_sessions::wall_now();
+    let before = usage(&c, &soft).await;
     let wrong = signed(&issued, &mut soft, "https://evil.example.com");
     let (status, out) = sign_in(&app, &wrong).await;
     assert_eq!((status, out), (400, json!({"error": "signin_refused"})));
 
+    assert_eq!(usage(&c, &soft).await, before);
     let body = signed(&issued, &mut soft, ORIGIN);
     let (status, out) = sign_in(&app, &body).await;
     assert_eq!(status, 200, "{out}");
+    let used = usage(&c, &soft).await;
+    assert_eq!(used.0, i64::from(soft.sign_count));
+    assert!(used.0 > before.0);
+    assert!((start..=crate::console_sessions::wall_now()).contains(&used.1.unwrap()));
     assert_eq!(out["principal"], "default");
     let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["principal", "session_id", "expires_at"]);
@@ -925,6 +947,10 @@ async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
     let (status, out) = sign_in(&app, &reuse).await;
     assert_eq!((status, out), (400, json!({"error": "signin_refused"})));
 
+    assert_eq!(usage(&c, &soft).await, used);
+    let other = Soft::new("sibling", 1);
+    insert_key(&c, &other, None).await;
+
     // The key revokes itself in the Console: its browser is signed out at
     // once, and its row is revoked in the same transaction.
     let (status, _, ch) = call(
@@ -961,6 +987,43 @@ async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
         .unwrap()
         .get(0);
     assert!(revoked.is_some());
+    let revoked = c
+        .query_one(
+            "SELECT state,revoked_at,revoked_by FROM maintainer_passkeys WHERE credential_id=$1",
+            &[&soft.id()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked.get::<_, String>(0), "revoked");
+    assert!(revoked.get::<_, Option<f64>>(1).is_some());
+    assert_eq!(revoked.get::<_, String>(2), soft.id());
+    let event: Value = c
+        .query_one(
+            "SELECT COALESCE((SELECT payload::jsonb FROM coordination_events
+                          WHERE event='maintainer_key' ORDER BY seq DESC LIMIT 1), 'null'::jsonb)",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(event["change"], "revoke");
+    assert_eq!(event["credential_id"], soft.id());
+    assert_eq!(event["by"], soft.id());
+    let unchanged = c
+        .query_one(
+            "SELECT state='active' AND revoked_at IS NULL AND revoked_by IS NULL
+         FROM maintainer_passkeys WHERE credential_id=$1",
+            &[&other.id()],
+        )
+        .await
+        .unwrap();
+    assert!(unchanged.get::<_, bool>(0));
+    c.execute(
+        "DELETE FROM maintainer_passkeys WHERE credential_id=$1",
+        &[&other.id()],
+    )
+    .await
+    .unwrap();
     // A revoked key gets no challenge.
     let (status, out) = challenge(&app, "rs59-passkey-browser-after").await;
     assert_eq!(status, 409, "{out}");
@@ -1064,6 +1127,14 @@ async fn db_only_the_principal_a_bind_was_issued_for_can_complete_it() {
     // Rebinding signed the key's browser under alice out at once.
     let (status, _, _) = call(&app, bearer("GET", "/api/nope", alice_browser, None)).await;
     assert_eq!(status, 401);
+    let ended = c
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM console_sessions WHERE token_hash=$1 AND revoked_at IS NOT NULL)",
+            &[&sha(alice_browser)],
+        )
+        .await
+        .unwrap();
+    assert!(ended.get::<_, bool>(0));
     let principal: Option<String> = c
         .query_one(
             "SELECT signs_in_as FROM maintainer_passkeys WHERE credential_id = $1",
