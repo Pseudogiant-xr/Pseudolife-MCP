@@ -595,6 +595,7 @@ also when it names another bank. It changes only how the entry starts the client
 (`command`, `args` and `cwd`), and only when that is an old launcher of
 Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
+If an earlier installer replaced the entry, [restore it in Gemini CLI](providers.md#gemini-cli).
 
 <a name="missing-launcher"></a>
 
@@ -4902,7 +4903,7 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
-| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. If the same bank moved, [move the client to its new address](remote-bank.md#moving-a-client-to-a-new-daemon). Leave the old token file and its address record intact. For a different bank, [pair this app](remote-bank.md#troubleshooting) with that bank. |
 | `the file that names the token's address is missing or damaged` | The file `pseudolife-bank-address` beside it is gone or does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
