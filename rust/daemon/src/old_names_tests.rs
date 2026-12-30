@@ -164,7 +164,8 @@ const CASES: &[Case] = &[
 ];
 
 const TABLES: [&str; 3] = ["facts", "world_facts", "lessons"];
-/// Every table the correction writes to.
+/// Every table whose rows the correction writes. Its last write is the
+/// writer's number, in `meta`.
 const WRITTEN: [&str; 6] = [
     "facts",
     "world_facts",
@@ -204,7 +205,8 @@ impl Bank {
         self.shadow
             .exec(&format!(
                 "DROP FUNCTION IF EXISTS old_names_burn CASCADE; \
-                 DROP TABLE IF EXISTS old_names_fuse; DROP SEQUENCE IF EXISTS old_names_rows; \
+                 DROP TABLE IF EXISTS old_names_fuse; \
+                 DROP SEQUENCE IF EXISTS old_names_rows, old_names_raises; \
                  DELETE FROM memory_traces; DELETE FROM memory_trace_invalidations; \
                  DELETE FROM store_decisions; {CLEAR}"
             ))
@@ -448,6 +450,12 @@ impl Bank {
                 ))
                 .await;
         }
+        self.shadow
+            .exec(
+                "CREATE TRIGGER old_names_burn BEFORE UPDATE ON meta FOR EACH ROW \
+                 WHEN (NEW.key = 'writer_lease_epoch') EXECUTE FUNCTION old_names_burn()",
+            )
+            .await;
     }
 
     /// The facts a note names.
@@ -953,9 +961,10 @@ async fn db_a_lesson_goes_with_its_notes() {
     bank.close().await;
 }
 
-/// The correction fails, or the connection is killed, at each row it writes.
-/// The bank is as it was, the daemon opens it unless it was killed, and the
-/// next start corrects it.
+/// The correction fails, or the connection is killed, at its last write, the
+/// raise of the writer's number, and at each row it writes. The bank is as it
+/// was, the number too but for the raise of every start, the daemon opens it
+/// unless it was killed, and the next start corrects it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
@@ -992,12 +1001,18 @@ async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
         .unwrap();
         shadow.close().await;
         let lie = untouched(&side).await;
-        let mut rows = 0;
+        let number = async || -> i64 {
+            let sql = "SELECT (value #>> '{}')::bigint FROM meta WHERE key = 'writer_lease_epoch'";
+            side.query_one(sql, &[]).await.unwrap().get(0)
+        };
+        // Row 0 is the raise.
+        let mut rows = -1;
         loop {
             rows += 1;
+            let before = number().await;
             side.batch_execute(&format!(
-                "SELECT setval('old_names_rows', 1, false); UPDATE old_names_fuse SET at = {rows}, \
-                 kill = {kill}"
+                "SELECT setval('old_names_rows', 1, false), setval('old_names_raises', 1, false); \
+                 UPDATE old_names_fuse SET at = {rows}, kill = {kill}"
             ))
             .await
             .unwrap();
@@ -1011,8 +1026,14 @@ async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
                 let storage = opened.unwrap();
                 assert_eq!(storage.old_names, None);
                 storage.close().await;
+                assert_eq!(
+                    number().await,
+                    before + 2,
+                    "the correction's and the start's"
+                );
                 break;
             }
+            let own = i64::from(opened.is_ok());
             match opened {
                 Ok(storage) => {
                     assert!(!kill, "row {rows}: opened on a killed connection");
@@ -1022,6 +1043,7 @@ async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
                 Err(e) => assert!(kill, "row {rows}: kept closed: {e:?}"),
             }
             assert_eq!(untouched(&side).await, lie, "row {rows}: half corrected");
+            assert_eq!(number().await, before + own, "row {rows}: the number");
         }
         assert!(rows > 40, "stopped at {rows} rows only");
         drop(side);
@@ -1038,14 +1060,17 @@ async fn db_a_correction_that_stops_leaves_the_bank_as_it_was() {
     }
 }
 
-/// Fails, or ends the connection, at the row whose number is in `at`. The
-/// sequence keeps counting when the transaction is undone.
-const FUSE: &str = "CREATE SEQUENCE old_names_rows; \
+/// Fails, or ends the connection, at the row whose number is in `at`, or, if
+/// that is 0, at a start's first raise of the writer's number: the correction's
+/// comes before the start's own. The sequences keep counting when the
+/// transaction is undone.
+const FUSE: &str = "CREATE SEQUENCE old_names_rows; CREATE SEQUENCE old_names_raises; \
     CREATE TABLE old_names_fuse (at BIGINT, kill BOOL); \
     INSERT INTO old_names_fuse VALUES (1, false); \
     CREATE FUNCTION old_names_burn() RETURNS trigger LANGUAGE plpgsql AS $$ \
-    DECLARE f old_names_fuse; BEGIN SELECT * INTO f FROM old_names_fuse; \
-    IF nextval('old_names_rows') = f.at THEN \
+    DECLARE f old_names_fuse; burns BOOL; BEGIN SELECT * INTO f FROM old_names_fuse; \
+    IF TG_TABLE_NAME = 'meta' THEN burns := nextval('old_names_raises') = 1 AND f.at = 0; \
+    ELSE burns := nextval('old_names_rows') = f.at; END IF; IF burns THEN \
     IF f.kill THEN PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5); \
     ELSE RAISE EXCEPTION 'refused by the test' USING DETAIL = 'the value of the row'; END IF; \
     END IF; IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$";
