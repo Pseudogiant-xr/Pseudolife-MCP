@@ -244,7 +244,7 @@ fn db_error(e: anyhow::Error) -> String {
 }
 
 /// The most lessons `/api/lessons` and `_overview` count (`ConsoleRoutes`
-/// asks `lessons_dump` for this many rows), and the most episodes.
+/// asks `lessons_dump` for this many rows).
 const LESSONS_DUMP_LIMIT: usize = 100_000;
 
 /// `GET /api/agents` outside `view=coordination`:
@@ -270,7 +270,7 @@ async fn overview(svc: &Arc<Service>, ready: &Ready) -> Value {
     let facts = facts_dump(svc, ready).await.unwrap_or_default();
     let world = world_dump(svc, ready);
     let lessons = lessons_count(ready).await.unwrap_or_default();
-    let episodes = episode_list(ready, LESSONS_DUMP_LIMIT as i64).await;
+    let episodes = ready.write.lock().await.log.episodes.len();
     let sources = list_sources(ready);
     let tags = list_tags(ready).unwrap_or_else(|| json!({"tags": [], "total": 0}));
     // Dream status initializes acknowledgement state, even on this GET.
@@ -342,7 +342,7 @@ async fn overview(svc: &Arc<Service>, ready: &Ready) -> Value {
             "world": world.len(),
             "world_stale": world_stale,
             "lessons": lessons,
-            "episodes": count_of(&episodes, "episodes"),
+            "episodes": episodes,
             "sources": count_of(&sources, "sources"),
             "tags": count_of(&tags, "tags"),
         },
@@ -844,6 +844,7 @@ async fn episode_list(ready: &Ready, limit: i64) -> Value {
     if !crate::mutants::active("console-episodes-unsorted") {
         eps.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
     }
+    let total = eps.len();
     if limit >= 0 {
         eps.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     }
@@ -858,7 +859,7 @@ async fn episode_list(ready: &Ready, limit: i64) -> Value {
             Value::Object(row)
         })
         .collect();
-    json!({"count": rows.len(), "episodes": rows})
+    json!({"count": rows.len(), "total": total, "truncated": rows.len() < total, "episodes": rows})
 }
 
 /// `service.episode_summary(id)` (`service.py:7351-7406`), uncompacted;

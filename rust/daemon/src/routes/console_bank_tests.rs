@@ -887,3 +887,19 @@ async fn overview_distinguishes_an_empty_bank_from_one_it_cannot_open() {
     assert_eq!(status, 503, "{body}");
     assert_eq!(body, json!({"error": "bank_unavailable"}));
 }
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn episodes_report_the_total_before_the_limit() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    add_ended_sessions(&ready, "session", 3).await;
+    for (limit, count) in [(2, 2), (3, 3), (-1, 3)] {
+        let (status, body) = get(&app, &format!("/api/episodes?limit={limit}")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["total"], 3, "{body}");
+        assert_eq!(body["count"], count);
+        assert_eq!(body["episodes"].as_array().unwrap().len(), count);
+        assert_eq!(body["truncated"], count < 3);
+    }
+}
