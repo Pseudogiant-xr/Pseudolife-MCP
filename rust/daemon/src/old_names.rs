@@ -156,27 +156,15 @@ fn settle(rows: &mut [Row]) {
             // A value that became a list left its old row, and its entry kept
             // its `asserted_at`. So beside a later entry, or beside itself, it
             // is an entry. One set after the list was forgotten stays single,
-            // and an equal entry gives way to it: the next `add_member` makes
-            // an entry of the single value, and two of one `value_norm` stop
-            // the save of every fact. So after the start no call may produce
-            // two. `add_member` never makes an entry of a total, so that stays
-            // single, beside an equal entry too.
+            // and so does a total, which the daemon never turns into an entry.
+            // An equal entry beside it stays too: `add_member` joins the two.
             let single = rows[s].clone();
-            let entries = live(rows, "current", true);
-            let list = entries.iter().any(|&i| {
+            let list = live(rows, "current", true).into_iter().any(|i| {
                 rows[i].asserted_at > single.asserted_at
                     || (rows[i].asserted_at == single.asserted_at && rows[i].value == single.value)
             });
-            let total = is_aggregate_value(&single.value);
-            if list && !total {
-                rows[s].entry = true;
-                rows[s].member = true;
-            } else if !total {
-                let equal = |i: &usize| norm_value(&rows[*i].value) == norm_value(&single.value);
-                for i in entries.into_iter().filter(equal).collect::<Vec<_>>() {
-                    give_way(rows, i, s);
-                }
-            }
+            rows[s].entry = list && !is_aggregate_value(&single.value);
+            rows[s].member = rows[s].entry;
         }
         let mut equal: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for i in live(rows, "current", true) {
@@ -228,8 +216,11 @@ fn give_way(rows: &mut [Row], from: usize, to: usize) {
     r.provenance.dedup();
 }
 
-/// Write the decision by row id. Rows that stop being current go first: the
-/// unique indexes check each row as it changes.
+/// Write the decision by row id. The unique indexes check each row as it
+/// changes. So rows that stop being current go first, and then every row whose
+/// name or `value_norm` may change leaves for a name of its own, since today's
+/// can be the old one of a row that is still to come. No name, old or new,
+/// holds a `/`: every fold made it a hyphen.
 async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
     let end = format!(
         "UPDATE {table} SET status = 'superseded', superseded_by_value = $3, \
@@ -240,17 +231,27 @@ async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
             c.execute(&end, &[&r.id, at, by]).await?;
         }
     }
+    let moves = |r: &Row| r.member || r.stored != r.key;
+    let ids: Vec<i64> = (rows.iter().filter(|r| moves(r))).map(|r| r.id).collect();
+    let leave = format!("UPDATE {table} SET entity_norm = '/' || id WHERE id = ANY($1)");
+    c.execute(&leave, &[&ids]).await?;
     let name = format!("UPDATE {table} SET entity_norm = $2, attribute_norm = $3 WHERE id = $1");
     let entry = "UPDATE facts SET entity_norm = $2, attribute_norm = $3, kind = 'member', \
                  value_norm = $4 WHERE id = $1";
+    // As `convert_to_set` makes one.
+    let converted = "UPDATE facts SET freshness_class = 'evergreen', authority = NULL, \
+                     distortion_tolerance = NULL WHERE id = $1";
     let joined = "UPDATE facts SET support = $2, provenance = $3, origin = $4 WHERE id = $1";
-    for r in rows {
+    for r in rows.iter().filter(|r| moves(r)) {
         let (e, a) = &r.key;
-        if r.member && (r.entry || r.stored != r.key) {
+        if r.member {
             let value = norm_value(&r.value);
             c.execute(entry, &[&r.id, e, a, &value]).await?;
-        } else if r.stored != r.key {
+        } else {
             c.execute(&name, &[&r.id, e, a]).await?;
+        }
+        if r.entry {
+            c.execute(converted, &[&r.id]).await?;
         }
         if r.joined {
             let origin = (SUPPORT_PRECEDENCE.iter()).find(|t| r.support.iter().any(|s| s == *t));

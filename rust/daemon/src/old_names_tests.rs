@@ -101,12 +101,12 @@ const CASES: &[Case] = &[
     case("a total and its equal", "facts",
         &[(Python, "=", "27 species", 100, 100), (Today, "+", "27 species", 200, 200)],
         &["+27 species", "=27 species"], &["+27 species", "=27 species"]),
-    // A value set after the list was forgotten or left behind. Beside its own
-    // entry the next one added would make two of it, and no fact be saved.
+    // A value set after the list was forgotten or left behind. The next entry
+    // added joins it with its equal (#2783).
     case("was a list", "facts",
-        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["=a"]),
+        &[(Python, "+", "a", 100, 100), (Today, "=", "a", 200, 200)], &["+a", "=a"], &["+a", "=a"]),
     case("was a list, typed otherwise", "facts",
-        &[(Python, "+", "A", 100, 100), (Today, "=", "a", 200, 200)], &["+A", "=a"], &["=a"]),
+        &[(Python, "+", "A", 100, 100), (Today, "=", "a", 200, 200)], &["+A", "=a"], &["+A", "=a"]),
     case("was a longer list", "facts",
         &[(Python, "+", "a", 100, 100), (Today, "=", "b", 200, 200)], &["+a", "=b"], &["+a", "=b"]),
     // Two lines: a world fact shows the row read last until the first save.
@@ -574,13 +574,17 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
             (set, slot("value", single.unwrap()), shown.clone())
         }
         "add" if c.table == "facts" => {
-            // A single value becomes the first entry. Beside a total the new
-            // one waits for the user.
+            // A single value becomes an entry, or joins its equal. Beside a
+            // total the new one waits for the user.
             let total = single.is_some_and(|v| v.contains("species"));
-            let mut all: Vec<String> = match total {
-                true => shown.clone(),
-                false => shown.iter().map(|s| s.replace('=', "+")).collect(),
-            };
+            let joins = single
+                .zip(entry)
+                .is_some_and(|(s, e)| s.eq_ignore_ascii_case(e));
+            let mut all = shown.clone();
+            if !total {
+                all.retain(|s| !joins || s.starts_with('+'));
+                all.iter_mut().for_each(|s| *s = s.replace('=', "+"));
+            }
             all.push(if total { "?new" } else { "+new" }.into());
             all.sort();
             ("memory_set_add", slot("member", "new"), all)
@@ -622,17 +626,21 @@ async fn db_a_fact_keeps_its_notes() {
     let first = bank.note("the first note", 1).await;
     let second = bank.note("the second note", 2).await;
     // An older value without a known source beside the entry a note supplied.
+    // It becomes an entry, which is never stale and has no labels.
     bank.row("facts", "joined", (Python, "=", "fast", 100, 200), &[])
         .await;
     bank.row("facts", "joined", (Today, "+", "fast", 100, 100), &[first])
         .await;
     bank.row("facts", "joined", (Today, "+", "slow", 300, 300), &[])
         .await;
+    let sql = "UPDATE facts SET freshness_class = 'volatile', authority = 'directive', \
+               distortion_tolerance = 'constraint' WHERE kind = 'scalar'";
+    bank.shadow.exec(sql).await;
     bank.row("facts", "both", (Python, "+", "fast", 100, 200), &[first])
         .await;
     bank.row("facts", "both", (Today, "+", "fast", 100, 100), &[second])
         .await;
-    // A single value and its older entry: either note keeps it.
+    // A single value beside its older entry: each goes with its own note.
     bank.row("facts", "single", (Python, "+", "fast", 100, 100), &[first])
         .await;
     bank.row("facts", "single", (Today, "=", "fast", 200, 200), &[second])
@@ -750,6 +758,16 @@ async fn db_a_fact_keeps_its_notes() {
         assert_eq!(lines.get::<_, i64>(0), 0, "{table}");
     }
     assert_eq!(bank.shows("facts", "joined").await, ["+fast", "+slow"]);
+    assert_eq!(bank.shows("facts", "single").await, ["+fast", "=fast"]);
+    let labelled = "SELECT count(*) FROM facts WHERE status = 'current' AND kind = 'member' AND \
+                    (freshness_class <> 'evergreen' OR authority IS NOT NULL OR \
+                    distortion_tolerance IS NOT NULL)";
+    let labelled = bank.shadow.side.query_one(labelled, &[]).await.unwrap();
+    assert_eq!(
+        labelled.get::<_, i64>(0),
+        0,
+        "an entry with a value's labels"
+    );
     let sql = "SELECT support, provenance, origin FROM facts WHERE entity = $1 \
                AND status = 'current'";
     let one = bank.shadow.side.query_one(sql, &[&tiers]).await.unwrap();
@@ -1043,6 +1061,168 @@ async fn db_the_user_is_told_while_the_correction_fails() {
     let (health, start) = told(&bank).await;
     assert_eq!(health, None);
     assert!(!start.contains("older version gave them"), "{start}");
+    bank.close().await;
+}
+
+/// Unicode 16 and 17 added 55 capital letters, which the Python daemon did not
+/// fold: U+1C89, of U+1C8A, is one. So today's name of one fact can be the old
+/// name of another that is corrected too, and an entry's `value_norm` that of
+/// another entry. Neither stops the correction, nor does a failure half way
+/// leave a name on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_names_can_change_places() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    // Entity, the name and `value_norm` Python stored, state, value. The first
+    // of each two takes a name, or an entry's `value_norm`, that the second has.
+    let two = |table, state| {
+        [
+            (
+                table,
+                "swap \u{1c89} \u{3bc}",
+                "swap-\u{1c89}-\u{3bc}",
+                state,
+                "a",
+                "",
+            ),
+            (
+                table,
+                "swap \u{1c8a} \u{b5}",
+                "swap-\u{1c8a}-\u{3bc}",
+                state,
+                "b",
+                "",
+            ),
+        ]
+    };
+    let mut rows = Vec::new();
+    for table in TABLES {
+        rows.extend(two(table, "current scalar"));
+    }
+    rows.extend(two("facts", "contested scalar"));
+    rows.extend([
+        // One list today, with two entries that were equal in Python.
+        (
+            "facts",
+            "list \u{1c89}",
+            "list-\u{1c89}",
+            "current member",
+            "5 \u{3bc}s",
+            "5 \u{3bc}s",
+        ),
+        (
+            "facts",
+            "list \u{1c8a}",
+            "list-\u{1c8a}",
+            "current member",
+            "5 \u{b5}s",
+            "5 \u{3bc}s",
+        ),
+        (
+            "facts",
+            "tools \u{b5}",
+            "tools-\u{3bc}",
+            "current member",
+            "\u{3bc}\u{1c89}",
+            "\u{3bc}\u{1c89}",
+        ),
+        (
+            "facts",
+            "tools \u{b5}",
+            "tools-\u{3bc}",
+            "current member",
+            "\u{b5}\u{1c8a}",
+            "\u{3bc}\u{1c8a}",
+        ),
+    ]);
+    for (table, entity, name, state, value, value_norm) in rows {
+        let (status, kind) = state.split_once(' ').unwrap();
+        let (column, of) = match table {
+            "facts" => (
+                ", kind, value_norm",
+                format!(", '{kind}', NULLIF('{value_norm}', '')"),
+            ),
+            _ => ("", String::new()),
+        };
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, \
+                 confidence, asserted_at, last_confirmed, tx_time, valid_time, writer_id, \
+                 status{column}) VALUES ('{entity}', 'is', '{name}', 'is', '{value}', 0.8, 50, \
+                 50, 50, 50, 'legacy', '{status}'{of})"
+            ))
+            .await;
+    }
+    let shown = async |bank: &Bank| {
+        let mut out = Vec::new();
+        for table in TABLES {
+            out.push(bank.shown(table).await);
+        }
+        out
+    };
+    let before = shown(&bank).await;
+    // Ordered as text: U+00B5 before U+03BC.
+    assert_eq!(before[0]["list-\u{1c8a}"], ["+5 \u{b5}s", "+5 \u{3bc}s"]);
+    assert_eq!(
+        before[0]["tools-\u{b5}"],
+        ["+\u{b5}\u{1c8a}", "+\u{3bc}\u{1c89}"]
+    );
+    assert_eq!(before[0]["swap-\u{1c8a}-\u{3bc}"], ["=a", "?a"]);
+    assert_eq!(before[0]["swap-\u{1c8a}-\u{b5}"], ["=b", "?b"]);
+
+    // Refuse the first row that leaves its name on the way for today's.
+    bank.shadow
+        .exec(
+            "CREATE FUNCTION old_names_burn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             RAISE EXCEPTION 'refused half way'; END $$; \
+             CREATE TRIGGER old_names_burn BEFORE UPDATE ON facts FOR EACH ROW \
+             WHEN (OLD.entity_norm LIKE '/%') EXECUTE FUNCTION old_names_burn()",
+        )
+        .await;
+    let lie = bank.untouched().await;
+    let bank = bank.restart().await;
+    let notice = bank.shadow.service.snapshot().storage.unwrap().old_names;
+    let start = bank.call("session start", json!({})).await;
+    assert!(
+        start
+            .as_str()
+            .unwrap()
+            .contains(notice.expect("failed silently")),
+        "{start}"
+    );
+    assert_eq!(bank.untouched().await, lie, "half corrected");
+    assert_eq!(shown(&bank).await, before);
+
+    bank.shadow
+        .exec("DROP FUNCTION old_names_burn CASCADE")
+        .await;
+    let bank = bank.restart().await;
+    assert_eq!(
+        bank.shadow.service.snapshot().storage.unwrap().old_names,
+        None
+    );
+    assert_eq!(shown(&bank).await, before);
+    for table in TABLES {
+        let sql = format!("SELECT entity, attribute, entity_norm, attribute_norm FROM {table}");
+        for r in bank.shadow.side.query(&sql, &[]).await.unwrap() {
+            let today = crate::stores::cortex::slot_key(r.get(0), r.get(1));
+            assert_eq!((r.get(2), r.get(3)), today, "{table}");
+        }
+    }
+    // Both lists take a further entry, and other facts are saved.
+    for entity in ["list \u{1c89}", "tools \u{b5}"] {
+        let new = json!({"entity": entity, "attribute": "is", "member": "new"});
+        let out = bank.call("memory_set_add", new).await;
+        assert!(out.get("error").is_none(), "{entity}: {out}");
+    }
+    let other = json!({"entity": "unrelated", "attribute": "is", "value": "saved"});
+    let out = bank.call("memory_fact_set", other).await;
+    assert_eq!(out["action"], "inserted", "{out}");
+    let after = shown(&bank).await;
+    assert_eq!(after[0]["list-\u{1c8a}"].len(), 3);
+    let bank = bank.restart().await;
+    assert_eq!(shown(&bank).await, after);
     bank.close().await;
 }
 
