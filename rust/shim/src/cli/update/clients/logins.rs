@@ -165,6 +165,48 @@ pub(in crate::cli) fn published_address() -> Option<String> {
     own_bank::published(&docker(), &Here(runtime().ok()?), DAEMON_CONTAINER)
 }
 
+/// Whether `ip` is one of this computer's addresses.
+pub(in crate::cli) fn held_here(ip: IpAddr) -> bool {
+    ip.is_loopback() || runtime().is_ok_and(|runtime| Here(runtime).holds(ip))
+}
+
+/// This computer's network.
+struct Here(tokio::runtime::Runtime);
+
+impl Network for Here {
+    /// A connection to an own address comes from that address. Linux takes
+    /// the first one of a network instead: a further one is own when a socket
+    /// can have it, unless this computer lets a socket have any address
+    /// (`ip_nonlocal_bind`), as one for documentation shows. These are UDP
+    /// sockets, which send nothing.
+    fn holds(&self, ip: IpAddr) -> bool {
+        let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
+            (
+                Ipv4Addr::UNSPECIFIED.into(),
+                Ipv4Addr::new(192, 0, 2, 1).into(),
+            )
+        } else {
+            let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+            (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
+        };
+        if ip.is_unspecified() || ip.is_multicast() {
+            return false;
+        }
+        let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
+        let from = has(any).and_then(|socket| {
+            socket.connect((ip, 9))?;
+            socket.local_addr()
+        });
+        from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
+    }
+    fn closed(&self, ip: IpAddr, port: u16) -> bool {
+        TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
+    }
+    fn forwards(&self, ip: IpAddr, port: u16) -> bool {
+        self.0.block_on(crate::cli::expose::forwards_here(ip, port))
+    }
+}
+
 /// Whether `url` leads to this computer: by loopback, or by an address that
 /// it has. A name is looked up, so ask only about a server that has just
 /// answered. An address that `validate` refuses, as one with credentials in
@@ -175,48 +217,7 @@ pub(in crate::cli) fn leads_here(url: &str) -> bool {
             .ok()
             .and_then(|origin| reqwest::Url::parse(&origin).ok())
             .and_then(|url| url.socket_addrs(|| None).ok())
-            .is_some_and(|found| found.iter().any(|at| has_address(at.ip())))
-}
-
-/// This computer's network.
-struct Here(tokio::runtime::Runtime);
-
-/// Whether `ip` is an address of this computer. A connection to an own
-/// address comes from that address. Linux takes the first one of a network
-/// instead: a further one is own when a socket can have it, unless this
-/// computer lets a socket have any address (`ip_nonlocal_bind`), as one for
-/// documentation shows. These are UDP sockets, which send nothing.
-fn has_address(ip: IpAddr) -> bool {
-    let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
-        (
-            Ipv4Addr::UNSPECIFIED.into(),
-            Ipv4Addr::new(192, 0, 2, 1).into(),
-        )
-    } else {
-        let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
-        (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
-    };
-    if ip.is_unspecified() || ip.is_multicast() {
-        return false;
-    }
-    let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
-    let from = has(any).and_then(|socket| {
-        socket.connect((ip, 9))?;
-        socket.local_addr()
-    });
-    from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
-}
-
-impl Network for Here {
-    fn holds(&self, ip: IpAddr) -> bool {
-        has_address(ip)
-    }
-    fn closed(&self, ip: IpAddr, port: u16) -> bool {
-        TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
-    }
-    fn forwards(&self, ip: IpAddr, port: u16) -> bool {
-        self.0.block_on(crate::cli::expose::forwards_here(ip, port))
-    }
+            .is_some_and(|found| found.iter().any(|at| held_here(at.ip())))
 }
 
 fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
