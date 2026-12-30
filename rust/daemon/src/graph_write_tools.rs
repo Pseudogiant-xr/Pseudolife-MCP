@@ -259,7 +259,6 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Caller {
     Tool,
-    Console,
     Review,
 }
 
@@ -271,51 +270,6 @@ pub(crate) async fn relate_in(c: &Client, a: &Map<String, Value>) -> Result<Valu
 /// `service.graph_relate` (`service.py:7659-7713`).
 pub(crate) async fn relate(ready: &Ready, a: &Map<String, Value>) -> Result<Value, ToolError> {
     relate_impl(ready.storage.client(), a, Caller::Tool).await
-}
-
-/// Console arguments reach the service without MCP's string binding.
-pub(crate) async fn relate_console(
-    ready: &Ready,
-    a: &Map<String, Value>,
-) -> Result<Value, ToolError> {
-    relate_impl(ready.storage.client(), a, Caller::Console).await
-}
-
-async fn resolve_console(client: &Client, value: &Value) -> Result<Value, ToolError> {
-    if let Some(name) = value.as_str() {
-        return resolve_or_create(client, name, None).await;
-    }
-    let falsy = match value {
-        Value::Null => true,
-        Value::Bool(b) => !b,
-        Value::Number(n) => n.as_f64() == Some(0.0),
-        Value::Array(a) => a.is_empty(),
-        Value::Object(o) => o.is_empty(),
-        _ => false,
-    };
-    if falsy {
-        let mut found = graph::find_entity(client, "").await.map_err(internal)?;
-        if !found.is_null() {
-            found["created"] = json!(false);
-            return Ok(found);
-        }
-        if let Some(owner) = find_fact_slot_entity(client, "").await?
-            && !norm_name(&owner).is_empty()
-        {
-            return resolve_or_create(client, &owner, None).await;
-        }
-    }
-    let kind = match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_i64() || n.is_u64() => "int",
-        Value::Number(_) => "float",
-        Value::Array(_) => "list",
-        _ => "dict",
-    };
-    Err(internal(format!(
-        "'{kind}' object has no attribute 'strip'"
-    )))
 }
 
 async fn relate_impl(
@@ -339,7 +293,6 @@ async fn relate_impl(
         }));
     };
     let resolve = async |key: &str, ty: &str| match caller {
-        Caller::Console => resolve_console(client, &a[key]).await,
         Caller::Tool => resolve_or_create(client, req_str(a, key), opt_str(a, ty)).await,
         Caller::Review => resolve_or_create_in(client, req_str(a, key), opt_str(a, ty)).await,
     };
