@@ -354,6 +354,7 @@ def test_the_install_accepts_rust_and_records_no_python_choice(tmp_path, script,
 @pytest.mark.parametrize("published,origin", [
     ("http://127.0.0.1:8766", "http://127.0.0.1:8766"),
     ("http://[::1]:8765", "http://[::1]:8765"),
+    ("http://192.0.2.7:8765", "http://192.0.2.7:8765"),
     # Docker does not say, or the client has no such step.
     ("", "http://127.0.0.1:8765"),
 ])
@@ -363,13 +364,17 @@ def test_the_install_waits_where_docker_publishes_the_daemon(tmp_path, script, p
     end = "    # >>> engine record >>>"
     stage = _stage(script, "# A client-only install checked the remote daemon", end)
     said = f"Healthy: {origin}/health (Console: {origin}/ui/)"
+    # Only another computer's address may be asked for through a proxy.
+    here, unset = "192.0.2.7" not in origin, "'unset'"
+    direct = "--noproxy * " if here else ""
     if script.endswith(".ps1"):
         proc = _PowerShell(tmp_path).run(
             "function Invoke-NativeHelper {\n"
             f"    if (\"$args\" -ne 'published-address') {{ throw 'step' }}\n    $global:LASTEXITCODE = {0 if published else 2}\n"
             f"    '{published}'\n}}\n"
-            f"function Invoke-RestMethod($Uri, $TimeoutSec) {{ if ($Uri -ne '{origin}/health') {{ throw 'nothing answers' }}\n"
+            f"function Invoke-RestMethod($Uri, $TimeoutSec, [switch]$NoProxy, $MaximumRedirection = 'unset') {{ if ($Uri -ne '{origin}/health' -or $NoProxy -ne ${here} -or $MaximumRedirection -ne {0 if here else unset}) {{ throw 'nothing answers' }}\n"
             "    [pscustomobject]@{ status = 'ok'; ready = $true }\n}\n"
+            "function Test-LoopbackUrl($url) { $url -notlike '*192.0.2.7*' }\n"
             "function Start-Sleep { if (++$script:tries -gt 4) { exit 3 } }\n"
             "$tries = 0\n$ClientOnly = $false\n$composePlan = ''\n$composeEngine = 'rust'\n" + stage + "}\n")
         assert proc.returncode == 0, _output(proc)
@@ -380,7 +385,8 @@ def test_the_install_waits_where_docker_publishes_the_daemon(tmp_path, script, p
         pytest.skip("Bash unavailable")
     proc = _Shell(variants[0], tmp_path).run(
         f"native_helper() {{ [ \"$*\" = published-address ] || return 9; echo '{published}'; return {0 if published else 2}; }}\n"
-        f"curl() {{ case \"$*\" in *' {origin}/health') echo '{{\"status\": \"ok\", \"ready\": true}}' ;; *) return 7 ;; esac; }}\n"
+        f"curl() {{ case \"$*\" in '{direct}-gfsS --max-time 3 {origin}/health') echo '{{\"status\": \"ok\", \"ready\": true}}' ;; *) return 7 ;; esac; }}\n"
+        "is_loopback_url() { case \"$1\" in *192.0.2.7*) return 1 ;; esac; }\n"
         "tries=0\nsleep() { tries=$((tries + 1)); [ $tries -lt 5 ] || exit 3; }\n"
         "CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\n" + stage + "fi\n", strict="set -euo pipefail")
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -414,6 +420,7 @@ def test_a_client_without_an_address_does_not_stop_the_wait(tmp_path, script, co
             f"$nativeStaged = $null\n$nativeHelper = '{program}'\n" + helper +
             f"function Invoke-RestMethod($Uri, $TimeoutSec) {{ if ($Uri -ne '{origin}/health') {{ throw 'nothing answers' }}\n"
             "    [pscustomobject]@{ status = 'ok'; ready = $true }\n}\n"
+            "function Test-LoopbackUrl($url) { $url -like 'http://127.*' }\n"
             "function Start-Sleep { if (++$script:tries -gt 4) { exit 3 } }\n"
             "$tries = 0\n$ClientOnly = $false\n$composePlan = ''\n$composeEngine = 'rust'\n" + stage +
             "    \"PREFERENCE:$PSNativeCommandUseErrorActionPreference $ErrorActionPreference\"\n}\n")
@@ -431,6 +438,7 @@ def test_a_client_without_an_address_does_not_stop_the_wait(tmp_path, script, co
     proc = _Shell(variants[0], tmp_path).run(
         f"native_helper() {{ sh '{program.as_posix()}' \"$@\"; }}\n"
         f"curl() {{ case \"$*\" in *' {origin}/health') echo '{{\"status\": \"ok\", \"ready\": true}}' ;; *) return 7 ;; esac; }}\n"
+        "is_loopback_url() { case \"$1\" in http://127.*) return 0 ;; esac; return 1; }\n"
         "tries=0\nsleep() { tries=$((tries + 1)); [ $tries -lt 5 ] || exit 3; }\n"
         "CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\n" + stage + "fi\n", strict="set -euo pipefail")
     assert proc.returncode == 0, proc.stdout + proc.stderr

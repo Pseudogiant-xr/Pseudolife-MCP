@@ -1696,10 +1696,12 @@ function Invoke-ClientOnlyPreflight {
         }
         Assert-ClientTokenFile
     }
-    # A redirect is refused, as curl -f and the shim refuse one.
+    # A redirect is refused, as curl -f and the shim refuse one. A proxy in
+    # the environment cannot reach this computer's own loopback.
     $daemonHealth = $null
+    $here = if (Test-LoopbackUrl $DaemonUrl) { @{ NoProxy = $true } } else { @{} }
     try {
-        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0
+        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0 @here
     } catch { $daemonHealth = $null }
     if (-not $daemonHealth -or ($daemonHealth.status -ne "ok")) {
         Write-Host "client-only install: no healthy daemon answered at $DaemonUrl/health.$clientOnlyVia"
@@ -1831,7 +1833,7 @@ if (-not $ClientOnly) {
         $retiredCode = 0
         $retiredRuns = $false
         try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -MaximumRedirection 0 -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode -ErrorAction SilentlyContinue
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
@@ -4351,9 +4353,12 @@ if (-not $ClientOnly) {
         "$(Invoke-NativeHelper published-address 2>$null)".Trim()
     }
     if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
+    # A proxy in the environment cannot reach this computer's own loopback, and
+    # another computer cannot answer for it: no redirect, as curl follows none.
+    $here = if (Test-LoopbackUrl $healthAt) { @{ NoProxy = $true; MaximumRedirection = 0 } } else { @{} }
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {
-            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3 @here
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }

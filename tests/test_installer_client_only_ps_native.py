@@ -563,6 +563,18 @@ def test_an_unreachable_daemon_is_refused_with_how_to_check(tmp_path):
     assert "-MaximumRedirection 0" in call
 
 
+@pytest.mark.parametrize("url, direct", [
+    ("http://127.0.0.1:8765", True), ("http://[::1]:8765", True), ("http://10.0.0.6:8765", False)])
+def test_only_a_daemon_on_this_computer_is_checked_past_a_proxy(tmp_path, url, direct):
+    ps = _PowerShell(tmp_path)
+    proc = _preflight(ps, daemon_url=url, token_file=str(_token(ps)))
+    assert proc.returncode == 0, _output(proc)
+    [call] = [call for call in ps.logged() if call.startswith("Invoke-RestMethod|")]
+    assert f"{url}/health" in call
+    # Elsewhere the caller's own proxy settings are left alone.
+    assert ("-NoProxy" in call) is direct
+
+
 def test_an_open_daemon_is_never_reached_over_a_network(tmp_path):
     ps = _PowerShell(tmp_path)
     token = _token(ps)

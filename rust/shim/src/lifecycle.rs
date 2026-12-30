@@ -532,7 +532,11 @@ impl DaemonControl for HttpDaemonControl {
 pub async fn probe_health(url: &str, timeout: Duration) -> Option<Value> {
     // Health carries no credentials. Python's health opener follows redirects;
     // all credential-bearing transports below explicitly refuse them.
-    let client = reqwest::Client::builder().timeout(timeout).build().ok()?;
+    let client = crate::http_client::builder()
+        .redirect(crate::http_client::redirects())
+        .timeout(timeout)
+        .build()
+        .ok()?;
     client
         .get(format!("{url}/health"))
         .send()
@@ -1267,7 +1271,7 @@ pub async fn post_episode(url: &str, provider: &CredentialProvider, path: &str, 
     let Ok(snapshot) = provider.snapshot() else {
         return;
     };
-    let Ok(client) = reqwest::Client::builder()
+    let Ok(client) = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()

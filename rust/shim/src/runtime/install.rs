@@ -667,7 +667,7 @@ fn download_release(version: &str) -> Result<Downloaded<impl Fn(String) -> Strin
             .build()
             .map_err(io_error)?
             .block_on(async {
-                let client = reqwest::Client::builder()
+                let client = crate::http_client::builder()
                     .https_only(https_only_for(&base_clone))
                     .timeout(Duration::from_secs(300))
                     .build()

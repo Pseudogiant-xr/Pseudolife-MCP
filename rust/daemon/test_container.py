@@ -348,7 +348,8 @@ class ContainerTests(unittest.TestCase):
             # than five 15s retries). The check must not return success early.
             scripts = {
                 "date": 'cat "$TMPDIR/now"',
-                "curl": 'now=$(cat "$TMPDIR/now"); echo "$now" >> "$TMPDIR/probes"\n'
+                "curl": '[ "$1 $2" = "--noproxy *" ] || exit 7\n'
+                        'now=$(cat "$TMPDIR/now"); echo "$now" >> "$TMPDIR/probes"\n'
                         'if [ "$now" -ge "$READY_AT" ]; then echo \'{"ready":true}\'; '
                         'else echo \'{"ready":false}\'; fi',
                 "sleep": 'now=$(cat "$TMPDIR/now")\n'

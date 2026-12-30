@@ -334,7 +334,7 @@ pub(super) async fn probe(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let Ok(client) = reqwest::Client::builder()
+    let Ok(client) = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .connect_timeout(timeout)
