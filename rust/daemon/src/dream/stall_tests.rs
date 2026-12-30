@@ -1161,3 +1161,27 @@ fn a_refused_codex_cli_is_told_the_update_and_the_setting_that_reaches_it() {
         assert!(!own.contains("Dreamer card"), "{own}");
     }
 }
+
+#[test]
+fn the_stall_and_notice_say_when_the_pending_notes_can_retry() {
+    let mut tracker = StallTracker::default();
+    let out = obj(&serde_json::json!({
+        "pulled": 1, "extractor_failed": true, "hold_phase": "extract",
+        "extractor_error": {"reason": "extractor_unreachable", "cause": "timeout"},
+        "retry_at": 1500.0
+    }));
+    for at in [100.0, 700.0] {
+        tracker.record_at(&out, false, None, None, at);
+    }
+    let stall = tracker.snapshot().0;
+    let record = stall.as_object().unwrap();
+    let minute = |t: f64| format!("time {t}");
+    for text in [
+        stall_line_with(Some(record), None, minute),
+        stall_notice_text_with("begin", record, minute),
+    ] {
+        assert!(text.contains("since time 100"), "{text}");
+        assert!(text.contains("time 1500"), "{text}");
+        assert!(text.contains("still waiting"), "{text}");
+    }
+}

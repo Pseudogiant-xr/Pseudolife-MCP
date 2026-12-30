@@ -423,6 +423,7 @@ fn a_failure_after_connecting_is_carried_to_the_stall() {
             detail: None,
             model_unserved: None,
             codex_refused: false,
+            input_too_long: false,
             read: None,
             connected,
         });

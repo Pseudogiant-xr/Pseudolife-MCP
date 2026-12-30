@@ -25,7 +25,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
+use super::extractor::{
+    Built, Claim, Event, ExtractFailure, Extracted, Extractor, Fault, PrimaryProbe,
+};
 use super::flight::{Flight, Trigger};
 use super::gates;
 use super::members_hint::{HintSlot, holds_member, members_ranked};
@@ -85,6 +87,9 @@ pub struct RunState {
     pub flight: super::flight::Flights,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
+    /// Shared by all batches and both automatic triggers. Updated while
+    /// the flight is held, before another pass can reach the provider.
+    retry: Mutex<Option<Retry>>,
     /// `_alias_name_memo`: entity display name -> normalized embedding.
     pub(super) alias_memo: Mutex<HashMap<String, Arc<[f32]>>>,
     /// `DreamStallTracker`.
@@ -102,7 +107,46 @@ pub struct RunState {
     pub(super) lesson_selected: Mutex<Option<(f64, i64)>>,
 }
 
+/// One hour bounds the wait after a provider recovers over a long
+/// outage. A longer cap would save calls but delay catching up (#2698).
+const MAX_RETRY_SECONDS: f64 = 3600.0;
+
+struct Retry {
+    settings: DreamConfig,
+    delay: f64,
+    until: f64,
+}
+
 impl RunState {
+    fn paused_until(&self, cfg: &DreamConfig, trigger: Trigger, at: f64) -> Option<f64> {
+        let mut retry = self.retry.lock().expect("extractor retry");
+        let last = retry.as_ref()?;
+        if matches!(trigger, Trigger::Rest | Trigger::Mcp) || last.settings != *cfg {
+            *retry = None;
+            return None;
+        }
+        (at < last.until).then_some(last.until)
+    }
+
+    fn pause(&self, cfg: &DreamConfig, at: f64) -> f64 {
+        let mut retry = self.retry.lock().expect("extractor retry");
+        let delay = retry
+            .as_ref()
+            .map_or(cfg.sweep_interval_seconds, |r| r.delay * 2.0)
+            .clamp(1.0, MAX_RETRY_SECONDS);
+        let until = at + delay;
+        *retry = Some(Retry {
+            settings: cfg.clone(),
+            delay,
+            until,
+        });
+        until
+    }
+
+    fn clear_pause(&self) {
+        *self.retry.lock().expect("extractor retry") = None;
+    }
+
     /// `_rehydrate_if_bank_changed_hands` resets `_dream_batch_failures`
     /// (service.py:1435) and keeps the rest of the dream's process state.
     pub fn forget_batch_failures(&self) {
@@ -492,6 +536,9 @@ impl StallTracker {
                 .or(self.first_failure_at)
                 .unwrap_or(now);
             self.open(since);
+            if let (Some(stall), Some(retry)) = (&mut self.stall, result.get("retry_at")) {
+                stall.insert("retry_at".into(), retry.clone());
+            }
         }
     }
 
@@ -1556,6 +1603,17 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    fn hold_extraction(&self, failure: &ExtractFailure) -> Map<String, Value> {
+        let mut out = self.held("extract", Some(classify(failure)));
+        if failure.fault() == Fault::Input {
+            self.ready.dream_run.clear_pause();
+        } else {
+            let retry = self.ready.dream_run.pause(self.cfg, now());
+            out.insert("retry_at".into(), json!(retry));
+        }
+        out
+    }
+
     /// `_held(reason, exc, phase=...)`.
     fn held(&self, phase: &str, error: Option<Failure>) -> Map<String, Value> {
         let c = &self.c;
@@ -2348,6 +2406,7 @@ enum Start<'a> {
 /// overwrites the running dream's extractor record.
 async fn pre_flight<'a, F>(
     state: &'a RunState,
+    cfg: &DreamConfig,
     trigger: Trigger,
     unbuildable: Option<String>,
     build: impl FnOnce() -> F,
@@ -2365,6 +2424,15 @@ where
         Ok(flight) => flight,
         Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
+    if let Some(until) = state.paused_until(cfg, trigger, now()) {
+        flight.withdraw();
+        return Start::Refused(Map::from_iter([
+            ("skipped".into(), json!("extractor_backoff")),
+            ("retry_at".into(), json!(until)),
+            ("pulled".into(), json!(0)),
+            ("claims".into(), json!(0)),
+        ]));
+    }
     let built = match build().await {
         Ok(built) => built,
         Err(e) => {
@@ -2397,6 +2465,7 @@ pub async fn run_auto(
     let build = || super::extractor::build_extractor_with_fallback(cfg);
     let (flight, (extractor, which, probe), base_url) = match pre_flight(
         &ready.dream_run,
+        cfg,
         trigger,
         super::extractor::unbuildable(cfg),
         build,
@@ -2592,6 +2661,7 @@ async fn run_locked(
     };
     let (vocab, known_facts, members) = hints(ready, &texts, kf_n, km_n).await;
     let mut isolation_error: Option<Failure> = None;
+    let mut quarantined_ids = Vec::new();
     let mut pairs: Vec<Pair> = Vec::new();
     let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
     match extractor
@@ -2630,57 +2700,74 @@ async fn run_locked(
                 .remove(&batch_key);
         }
         Err(failure) => {
+            let fault = failure.fault();
+            let single = pass.entries.len() == 1;
             let fails = {
                 let mut map = ready
                     .dream_run
                     .batch_failures
                     .lock()
                     .expect("batch failures");
-                let n = map.entry(batch_key.clone()).or_insert(0);
-                *n += 1;
-                *n
+                if fault == Fault::Service || (single && fault != Fault::Input) {
+                    // Never spend a service failure as a strike against a note.
+                    map.remove(&batch_key);
+                    0
+                } else {
+                    let n = map.entry(batch_key.clone()).or_default();
+                    *n = n.saturating_add(1);
+                    *n
+                }
             };
             if fails < MAX_BATCH_FAILURES {
-                eprintln!(
-                    "dream extractor failed ({fails}/{MAX_BATCH_FAILURES} for this batch); cursor NOT advanced"
-                );
-                return Ok(pass.held("extract", Some(classify(&failure))));
+                return Ok(pass.hold_extraction(&failure));
             }
-            let mut succeeded = 0;
-            let mut failed = 0;
-            let mut last = failure.clone();
-            flight.advance(|p| p.phase = "extract_each");
-            for (i, key) in batch_key.iter().enumerate() {
-                let one = vec![pass.entries[i].text.clone()];
-                let (e_vocab, e_kf, e_members) = hints(ready, &one, kf_n, km_n).await;
-                match extractor
-                    .extract(&one, &e_vocab, kf(&e_kf).as_deref(), &e_members)
-                    .await
-                {
-                    Ok(claims) => {
-                        succeeded += 1;
-                        let src_id = pass.entries[i].db_id;
-                        pairs.extend(claims.into_iter().map(|item| Pair {
-                            item,
-                            src_id,
-                            src: Some(i),
-                        }));
-                    }
-                    Err(e2) => {
-                        eprintln!("dream: entry {key} failed isolated extraction");
-                        failed += 1;
-                        last = e2;
+            if single {
+                // This was already the third isolated failure on this input.
+                quarantined_ids.push(pass.entries[0].db_id);
+                isolation_error = Some(classify(&failure));
+                flight.advance(|p| p.extracted = 1);
+            } else {
+                flight.advance(|p| p.phase = "extract_each");
+                let mut succeeded = false;
+                let mut ambiguous = 0;
+                for (i, entry) in pass.entries.iter().enumerate() {
+                    let one = std::slice::from_ref(&entry.text);
+                    let (v, facts, slots) = hints(ready, one, kf_n, km_n).await;
+                    let answer = extractor
+                        .extract(one, &v, kf(&facts).as_deref(), &slots)
+                        .await;
+                    flight.advance(|p| p.extracted += 1);
+                    match answer {
+                        Ok(claims) => {
+                            succeeded = true;
+                            pairs.extend(claims.into_iter().map(|item| Pair {
+                                item,
+                                src_id: entry.db_id,
+                                src: Some(i),
+                            }));
+                        }
+                        Err(e) => {
+                            match e.fault() {
+                                Fault::Service => return Ok(pass.hold_extraction(&e)),
+                                Fault::Ambiguous => {
+                                    ambiguous += 1;
+                                    // Two probes distinguish one bad note from an
+                                    // outage without retrying the whole queue.
+                                    if !succeeded && ambiguous == 2 {
+                                        return Ok(pass.hold_extraction(&e));
+                                    }
+                                }
+                                Fault::Input => {}
+                            }
+                            quarantined_ids.push(entry.db_id);
+                        }
                     }
                 }
-                flight.advance(|p| p.extracted += 1);
+                if !succeeded {
+                    return Ok(pass.hold_extraction(&failure));
+                }
             }
-            if succeeded == 0 && pass.entries.len() > 1 {
-                return Ok(pass.held("extract", Some(classify(&failure))));
-            }
-            if succeeded == 0 {
-                isolation_error = Some(classify(&last));
-            }
-            pass.c.quarantined = failed;
+            pass.c.quarantined = quarantined_ids.len();
             ready
                 .dream_run
                 .batch_failures
@@ -2689,6 +2776,7 @@ async fn run_locked(
                 .remove(&batch_key);
         }
     }
+    ready.dream_run.clear_pause();
 
     pass.constraint_idx = (0..pass.entries.len())
         .filter(|&i| pass.entries[i].distortion.as_deref() == Some("constraint"))
@@ -2899,6 +2987,9 @@ async fn run_locked(
     m.insert("traces".into(), json!(c.traces));
     m.insert("sources_attributed".into(), json!(sources_attributed));
     m.insert("quarantined".into(), json!(c.quarantined));
+    if !quarantined_ids.is_empty() {
+        m.insert("quarantined_ids".into(), json!(quarantined_ids));
+    }
     m.insert("retyped".into(), retyped);
     if let Some(failure) = isolation_error {
         m.insert("extractor_error".into(), failure.json());

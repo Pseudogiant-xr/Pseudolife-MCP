@@ -1,0 +1,170 @@
+//! Failed claims passes on a disposable bank. The loopback fixture counts
+//! only claims requests, independently of post-commit stages.
+
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn recovered() -> Value {
+    json!({"claims": [says("Alpha Server", "north", 1)]})
+}
+
+async fn with_replies(reply: impl FnMut(&str) -> (u16, Value) + Send + 'static) -> Fixture {
+    let (svc, ready) = fixture_service().await;
+    Fixture {
+        svc,
+        ready,
+        extractor: model_with(reply, json!({"lessons": []})),
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_lone_note_waits_for_the_model_and_then_yields_its_fact() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = with_replies(move |_| {
+        if count.fetch_add(1, Ordering::SeqCst) < 4 {
+            (
+                404,
+                json!({"error": {"code": "model_not_found", "message": "unknown model m"}}),
+            )
+        } else {
+            (200, recovered())
+        }
+    })
+    .await;
+    f.note(ALPHA).await;
+    let before = f.ready.cortex.snapshot().dream_cursor;
+    for attempt in 1..=4 {
+        let out = f.dream().await;
+        assert_eq!(out.get("hold_phase"), Some(&json!("extract")), "{out:?}");
+        assert_eq!(out["extractor_error"]["cause"], "model_not_served");
+        assert_eq!(calls.load(Ordering::SeqCst), attempt);
+        assert_eq!(f.ready.cortex.snapshot().dream_cursor, before);
+    }
+    let out = f.dream().await;
+    assert_eq!(f.facts().await, ["Alpha Server|north"]);
+    done(&f, &out).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_unreadable_answer_names_the_note_and_the_next_one_is_read() {
+    let f = with_replies(|body| {
+        if body.contains("Tomatoes") {
+            (200, json!("not valid JSON"))
+        } else {
+            (200, recovered())
+        }
+    })
+    .await;
+    let bad = f.note(BETA).await;
+    for _ in 0..2 {
+        assert_eq!(f.dream().await["hold_phase"], "extract");
+    }
+    let out = f.dream().await;
+    assert_eq!(out.get("quarantined"), Some(&json!(1)), "{out:?}");
+    assert_eq!(out.get("quarantined_ids"), Some(&json!([bad])));
+    f.note(ALPHA).await;
+    let next = f.dream().await;
+    assert_eq!(f.facts().await, ["Alpha Server|north"]);
+    done(&f, &next).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn two_failed_probes_hold_the_batch_until_one_note_works() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = with_replies(move |body| {
+        if count.fetch_add(1, Ordering::SeqCst) < 5 || body.contains("Tomatoes") {
+            (500, json!({"error": "provider error"}))
+        } else {
+            (200, recovered())
+        }
+    })
+    .await;
+    let bad = f.note(BETA).await;
+    f.note(ALPHA).await;
+    f.note("A heron returned to the north pond near the bridge.")
+        .await;
+    for _ in 0..3 {
+        assert_eq!(f.dream().await["hold_phase"], "extract");
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        5,
+        "batch three plus two probes"
+    );
+    assert!(f.facts().await.is_empty());
+    let out = f.dream().await;
+    assert_eq!(out.get("quarantined_ids"), Some(&json!([bad])), "{out:?}");
+    assert_eq!(f.facts().await, ["Alpha Server|north"]);
+    done(&f, &out).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn automatic_dreams_share_a_pause_and_a_manual_run_can_recover() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = with_replies(move |_| match count.fetch_add(1, Ordering::SeqCst) {
+        0 => (503, json!({"error": "service unavailable"})),
+        _ => (200, recovered()),
+    })
+    .await;
+    f.note(ALPHA).await;
+    let mut config = (*f.svc.runtime_config()).clone();
+    config.dream.extractor_source = "config".into();
+    config.dream.extractor_mode = "primary".into();
+    config.dream.extractor_base_url = Some(f.extractor.as_compat().unwrap().base_url.clone());
+    config.dream.extractor_model = Some("m".into());
+    let run = |trigger| {
+        run_auto(
+            &f.svc,
+            Arc::new(config.clone()),
+            f.ready.clone(),
+            caller(),
+            "fixture".into(),
+            None,
+            trigger,
+        )
+    };
+    let held = run(Trigger::Sweep).await.unwrap();
+    assert_eq!(held["hold_phase"], "extract", "{held}");
+    f.note(BETA).await;
+    for trigger in [Trigger::SessionEnd, Trigger::Sweep] {
+        let out = run(trigger).await.unwrap();
+        assert_eq!(out["skipped"], "extractor_backoff", "{out}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let out = run(Trigger::Rest).await.unwrap();
+    assert_eq!(out["pulled"], 2);
+    assert_eq!(f.facts().await, ["Alpha Server|north"]);
+    assert_eq!(run(Trigger::Sweep).await.unwrap()["pulled"], 0);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn only_an_explicit_input_refusal_can_set_aside_a_lone_note() {
+    let mut calls = 0;
+    let f = with_replies(move |_| {
+        calls += 1;
+        if calls <= 3 {
+            (400, json!({"error": "unsupported parameter"}))
+        } else {
+            (
+                400,
+                json!({"error": {"code": "context_length_exceeded", "message": "input too long"}}),
+            )
+        }
+    })
+    .await;
+    let id = f.note(ALPHA).await;
+    for _ in 0..5 {
+        let out = f.dream().await;
+        assert_eq!(out.get("hold_phase"), Some(&json!("extract")), "{out:?}");
+    }
+    let out = f.dream().await;
+    assert_eq!(out.get("quarantined_ids"), Some(&json!([id])), "{out:?}");
+}
