@@ -20,7 +20,8 @@ A selection is one of:
                          the rest of its lane, and only the selected
                          packages are built (the Rust job builds the whole
                          workspace, and runs the shim again without default
-                         features).
+                         features). Use cargo-no-default: instead of cargo:
+                         on every item to build without default features.
                          lib is reserved: an integration test target named lib
                          uses test/lib; a binary target named lib is unsupported
                          (bin/lib is refused). Exact tests that need a
@@ -193,6 +194,8 @@ REPLAY_KINDS = ("golden-row", "golden-scenario")
 def token_kind(token: str) -> str:
     """The kind one space-separated selection item names."""
     prefix, colon, _ = token.partition(":")
+    if colon and prefix == "cargo-no-default":
+        return "cargo"
     return prefix if colon and prefix in ("row", "scenario", "cargo", *REPLAY_KINDS) else "pytest"
 
 
@@ -393,6 +396,10 @@ def parse(selection: str) -> tuple[str, list[str]]:
         raise ValueError(f"selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; a selection "
                          f"holds one kind, so dispatch the {token_kind(stray)} item separately")
     nodes = tokens
+    if any(node.startswith("cargo-no-default:") for node in nodes):
+        if not all(node.startswith("cargo-no-default:") for node in nodes):
+            raise ValueError("select cargo-no-default: items separately from default features and other kinds")
+        nodes = ["cargo:" + node.removeprefix("cargo-no-default:") for node in nodes]
     if any(node.startswith("cargo:") for node in nodes):
         if not all(CARGO.fullmatch(node) for node in nodes):
             raise ValueError(f"cargo selection {selection!r}: expected {CARGO_FORM} items, "
@@ -471,13 +478,15 @@ def filterset(names: list[str], binaries_only: bool = False) -> str:
                       for package, binary, test in items)
 
 
-def archive_command(names: list[str], archive: Path) -> list[str]:
+def archive_command(names: list[str], archive: Path, *, no_default: bool = False) -> list[str]:
     """The build of a cargo selection's archive, run from the Rust workspace
-    with the Rust job's pinned toolchain, --locked, test profile and default
+    with the Rust job's pinned toolchain, --locked, test profile and selected
     features, limited to the selected packages and binaries (so dependency
     features unify over those packages, not the whole workspace)."""
     items = [cargo_item(name) for name in names]
     argv = ["cargo", "nextest", "archive", "--locked"]
+    if no_default:
+        argv.append("--no-default-features")
     for package in dict.fromkeys(package for package, _, _ in items):
         argv += ["-p", package]
     for binary in dict.fromkeys(binary for _, binary, _ in items):
@@ -786,7 +795,7 @@ def archive(options) -> int:
         print(f"stress: archive builds only cargo: selections, not {kind}; nothing was built", file=sys.stderr)
         return 2
     archive_file = Path(options.archive_file).resolve()
-    argv = archive_command(names, archive_file)
+    argv = archive_command(names, archive_file, no_default=options.selection.lstrip().startswith("cargo-no-default:"))
     print(f"stress: (in {WORKSPACE}) " + " ".join(argv), flush=True)
     code = subprocess.run(argv, cwd=str(WORKSPACE)).returncode
     if code == 0:
