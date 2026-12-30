@@ -1005,6 +1005,10 @@ COVERED = {
          "first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no "
          "interrupted_first_publication_needs_no_cleanup_to_be_readable "
          "first_upgrade_distinguishes_a_visible_choice_from_a_failed_save", MACOS_CLIENT),
+    # The board tests also link the shim library built by MACOS_CLIENT.
+    ("ci.yml", "test-lite-macos", "Exercise board doorbell delivery and pending notices"):
+        ("cargo test --locked -p pseudolife-stdio -j 4 --test board_doorbell --test board_doorbell_completion "
+         "--test board_state -- --test-threads=2", MACOS_CLIENT),
     # The rust job's own OSes (ubuntu-latest, windows-latest) run "Check all targets".
     ("ci.yml", "test-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-lite-windows-half", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
