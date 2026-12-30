@@ -698,6 +698,13 @@ async fn apply_correction(
                 &[&stamp, &new_text, ids],
             )
             .await?;
+            let invalidated = c
+                .execute(
+                    "UPDATE chronicle_events SET invalidated_at = $1 \
+                     WHERE src_entry_id = ANY($2) AND invalidated_at IS NULL",
+                    &[&stamp, ids],
+                )
+                .await?;
             if !crate::mutants::active("mcp-supersede-no-trace-invalidation") {
                 c.execute(
                     "INSERT INTO memory_trace_invalidations \
@@ -727,11 +734,11 @@ async fn apply_correction(
                 store::delete_evicted_rows(c, *vid, vsource, *vsup).await?;
             }
             let id = store::insert_entry_row(c, &adm.entry, &adm.row).await?;
-            Ok((traces, id))
+            Ok((traces, id, invalidated))
         })
         .await
     };
-    let (traces, new_id) = match committed {
+    let (traces, new_id, invalidated) = match committed {
         Ok(v) => v,
         Err(Fail::Rejected) => {
             return Ok(noop(
@@ -774,6 +781,9 @@ async fn apply_correction(
     out.insert("superseded_ids".into(), json!(ids));
     out.insert("new_memory_stored".into(), json!(true));
     out.insert("new_memory_surprise".into(), json!(round4(adm.overall)));
+    if invalidated > 0 {
+        out.insert("events_invalidated_count".into(), json!(invalidated));
+    }
     if correction.report_derivations {
         let derived = derived_rows(ready, &traces);
         let total = derived.len();

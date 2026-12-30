@@ -116,6 +116,10 @@ fn seen(bank: &bank::Bank, facts: &cortex::CortexStore, world: &world::WorldStor
             Some(_) => "past",
         };
         rows.push(row("note", kind, id));
+        if let Some(text) = e.superseded_by_text.as_deref().filter(|t| !t.is_empty()) {
+            let new = text.strip_prefix("sample recorded ").unwrap_or(text);
+            rows.push(row("preview", id, new));
+        }
     }
     for r in facts.records() {
         let kind = match r.status.as_str() {
@@ -784,9 +788,11 @@ impl Bench {
                           "rerank": false, "verbose": true});
         let found = call(f, "memory_search", args).await.unwrap();
         for e in found["entries"].as_array().unwrap() {
-            let gone = |m: &Model| m.forgotten.iter().any(|i| e["text"] == text(*i));
-            if self.may.iter().all(gone) {
-                wrong.push(row("note", "search", e["text"].as_str().unwrap()));
+            for field in ["text", "superseded_by_text"] {
+                let gone = |m: &Model| m.forgotten.iter().any(|i| e[field] == text(*i));
+                if self.may.iter().all(gone) {
+                    wrong.push(row("note", field, e[field].as_str().unwrap()));
+                }
             }
         }
         for r in found["cortex"].as_array().into_iter().flatten() {

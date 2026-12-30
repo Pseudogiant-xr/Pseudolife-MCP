@@ -154,6 +154,12 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_the_members_it_never_supplied",
     "dream::run::preimage_tests::forgetting_the_only_source_of_dreamed_members_retires_them",
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand",
+    "dream::run::preimage_tests::forget_sources::copies::forget_removes_the_event_and_undo_tolerates_its_absence",
+    "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
+    "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
+    "dream::run::preimage_tests::forget_sources::copies::a_refused_event_delete_leaves_the_note_and_event_together",
+    "dream::run::preimage_tests::forget_sources::copies::a_forget_between_event_and_journal_leaves_no_actor_or_description",
+    "dream::run::preimage_tests::forget_sources::copies::an_undo_waiting_on_a_forget_never_names_the_actor",
     "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
     "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
     "dream::run::preimage_tests::forget_sources::a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_say",
@@ -291,6 +297,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
     "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # Issue #2607: a removed twin cannot erase an explicit statement.
+    "dream::judge::merge_queue_tests::accepts::a_removed_twin_yields_only_to_a_stated_link_in_either_direction",
     # What the deep dream merges on its own, what it queues instead, and what
     # its junk delete leaves alone.
     "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",

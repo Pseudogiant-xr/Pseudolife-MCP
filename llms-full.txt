@@ -128,7 +128,9 @@ After the extractor choice, the installer:
    (`pseudolife-mcp console`, which other runs name instead of running).
 
 You can run the installer again at any time, and `--extractor <mode>`
-switches the extractor.
+switches the extractor. If an app stays disconnected, check whether
+[Docker could verify the bank's address](configuration.md#token-files-stored-for-an-address)
+or [the program the app starts is missing](configuration.md#missing-launcher).
 
 **The agent board and the token.** The token that step 1 creates also turns
 the [agent board](configuration.md#turning-the-board-on) on. A rerun on an
@@ -1823,7 +1825,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_session_title(title, episode?)` | Name THIS session's auto-opened episode (default titles are generic); `episode` is your session handle from the briefing — concurrent sessions share one HTTP connection, so pass it to land the rename on your own episode |
 | `memory_episode_start(title, hint?, episode?)` / `memory_episode_end(episode?)` | Open/close a nested sub-episode for a substantial task; entries stored while open carry its id; `episode` is your session handle so the nest/pop lands in your own tree when several sessions run concurrently |
 | `memory_episode_summary(id)` | Stats + tag/source distribution + recent entries within an episode |
-| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories ripe for consolidation |
+| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories. Use a full episode ID for `episode` to limit candidates to one episode. A short session handle matches nothing. |
 | `memory_consolidate(replaces?, new_text, source?, tags?, entry_ids?)` | Replace selected entries with one canonical note; validate every ID (or unique exact text) before any changes |
 | `memory_graph_relate(src, relation, dst, ...)` | Assert a typed edge (closed relation vocabulary; re-assertion bumps confidence) |
 | `memory_graph_unrelate(src, relation, dst)` | Retract an edge (superseded, kept for audit) |
@@ -1841,6 +1843,8 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 - Scope `memory` selects by text/substring/source/episode/tag. Several
   filters narrow the match (AND across kinds, like `memory_search`).
+  Supply `episode` only to select notes from one episode. It takes the
+  full episode ID. A short session handle matches nothing.
 - In scope `memory`, a match over `memory.delete_confirm_threshold` entries
   (default 20) is refused with `would_delete` until the call repeats with
   `confirm_bulk=true`.
@@ -1990,7 +1994,9 @@ memory_supersede(
 
 `old_text=` still selects by the full stored text when that text is exactly
 unique among live entries; it is the legacy selector. Ambiguous or missing
-targets change nothing.
+targets change nothing. Superseding or consolidating notes also removes
+their dated events from search. The result gives `events_invalidated_count`
+when it hides any.
 
 **Hygiene** — `memory_forget` takes a scope:
 
@@ -2013,6 +2019,16 @@ targets change nothing.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - Forgetting a note deletes the dated events that name it as their
+    source. Forgetting a replacement clears its preview on older notes
+    once no other note holds the same text. Those older notes stay
+    superseded. The result includes `events_deleted_count` and
+    `previews_cleared_count` when the respective counts are positive.
+    These changes apply to new corrections and deletions. Upgrading leaves
+    events and previews from earlier operations untouched.
+  - Earlier lessons and the audit history of reinstatement decisions can
+    still contain the text. Forgetting cannot recall prompts already sent
+    or erase bytes from PostgreSQL dead tuples, write-ahead logs or backups.
   - A fact whose sources are not fully known (recorded before 0.30.0, or
     written or merged with a claim of unknown source, such as a dream
     claim or promotion made with `memory.traces.enabled` off) is never
@@ -5308,15 +5324,19 @@ section above).
   date information — otherwise the event stores undated with the
   source's verbatim `occurred_phrase` ("a while back") and sorts behind
   dated rows. A date is never fabricated.
-- **Additive-only.** Nothing updates a stored event; contradiction
-  handling sets `invalidated_at` (invalidated rows stop serving but stay
-  auditable). Exact restatements dedup against the live row.
+- **Corrections and deletions.** An exact restatement reuses the live
+  event. Superseding or consolidating its recorded source sets
+  `invalidated_at` on the event. It stays in the bank for audit and
+  disappears from date searches. Forgetting the source deletes the event,
+  even if it was already invalidated, and clears its actor and description
+  from the dream journal. A dream still processing the source skips the
+  event if the note is gone or superseded when it comes to write it.
+  These rules depend on the event having a recorded source entry.
 - **Gated like claims.** The literal gate applies to event descriptions
   (batch scope, same `enforce`/`log`/`off` modes and counters).
 - **Journaled like claims.** Event writes journal into the run's
   pre-image journal (kind `event`), so `memory_dream(action="rollback")`
-  deletes exactly the rows that pass created — safe precisely because
-  records are additive-only.
+  deletes the events that pass created and skips any already gone.
 - **Serving.** A temporally-cued `memory_search` (when/first/before…, or
   an explicit year-first calendar date like `2026-08-08`) adds an
   `events` block: matching live events, oldest first, each with
@@ -6045,6 +6065,9 @@ reliably — without the agent having to remember:
    plugin) it injects a short memory core first and then this block without
    the unsure section (the Console's Insight view keeps it), fitted to the
    hook's size budget, so even a cold bank's session starts with the core.
+
+   If the hook says the bank is nearly full or full, ask the bank owner to
+   [raise the note limit](configuration.md#raising-the-note-limit).
 
    A resumed or compacted session is not served the block again: it gets
    the episode-handle line and a pointer to the full briefing (after a
@@ -7044,16 +7067,19 @@ also when it names another bank. It changes only how the entry starts the client
 Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
 
-An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
-is no longer on disk. The installer leaves it as it is too. It names the bank in
-the entry and the path to set as `command`, and what else may need correcting
-there: a `cwd` or a login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) that is gone too,
-the address of the bank, or a missing `PSEUDOLIFE_MCP_NO_SPAWN`. Do not remove
-the entry for this: your own settings in it would go with it. An entry that
-names one of the client's numbered versions directly (a folder under `runtimes`)
-counts as an old launcher, also when that version is no longer on disk: the
-installer backs the file up, sets `command` to the installed launcher and
-removes `cwd`.
+<a name="missing-launcher"></a>
+
+**If the installer says `pseudolife-mcp` is no longer on disk**, it leaves
+the Claude Code, Codex or Gemini CLI entry in place and exits with code 5
+if you requested that app. Edit the entry in place to keep your settings.
+Set `command` to the path the installer prints. If `cwd` or
+`PSEUDOLIFE_MCP_TOKEN_FILE` points to a missing folder or file, correct
+the path. Update `PSEUDOLIFE_MCP_DAEMON_URL` if the bank moved and set
+`PSEUDOLIFE_MCP_NO_SPAWN` to `1` if asked.
+
+If the entry names a numbered version under `runtimes`, the installer
+backs up the file, sets `command` to the installed launcher and removes
+`cwd`, even if that version is gone.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token
@@ -10536,14 +10562,19 @@ The LongMemEval measurements cited in this section came from the Python engine.
   continuum bank to flat by changing only the preset: startup rebalancing
   is not the lossless migration path.
 
-  At 80% and above, authorised session starts warn about permanent deletion and how to raise the limit. The plugin skips resumes and compactions. The fallback `briefing --hook-json` cannot distinguish them and warns on every start.
-  **Before the first delete**: from 80% of the last band's capacity (the
-  only band whose evictions are true drops) `memory_stats()` carries a
-  `capacity_warning` and `/health` a `capacity_warning: true` flag. **To
-  raise the cap**, switch to a custom preset that keeps the band name
-  `flat` (so hydration leaves every row's band stamp alone), merged under
-  the existing top-level `memory:` key of `config.yaml` — never a second
-  `memory:` key — then restart the daemon:
+  <a name="raising-the-note-limit"></a>
+
+  **Raising the note limit.** From 80% of capacity, authorised session
+  starts warn that at the limit each new note permanently deletes an older
+  one. The plugin skips resumes and compactions. The fallback
+  `briefing --hook-json` warns on every start. `memory_stats()` carries a
+  `capacity_warning` and `/health` a `capacity_warning: true` flag.
+
+  Ask the bank owner to edit the file named by `PSEUDOLIFE_MCP_CONFIG`
+  (by default `<data_dir>/config.yaml`) and restart the daemon. Set
+  `max_entries` above both numbers in the warning. For a custom preset,
+  raise it on the existing band. For the default preset, merge this example
+  under the existing `memory:` key, keeping the band name `flat`:
 
   ```yaml
   memory:
@@ -11419,12 +11450,19 @@ There is nothing to do, and each app that changed gets one line.
 - An installer that hands an app this computer's own token asks Docker for the
   address first. It has to be an address of this computer at which the
   daemon's container is published, or the one that `pseudolife-mcp expose` set
-  up, if this computer's bank answers there. For any other address the entry
-  stays as it is, and one line gives the reason and the next step: the right
-  address, or the installer with `--client-only`, `--client`, `--daemon-url` and
-  `--pairing-code` for a bank on another computer. After a change of port the
-  installer can leave apps that are already set up at the old address, and the
-  line names the command that moves them:
+  up, if this computer's bank answers there. For this check `localhost`
+  also works if nothing else answers on that port at its other loopback
+  address. If the address fails the check, the installer leaves the entry
+  alone and tells you which address to use when Docker can supply one.
+  If Docker uses TCP (`DOCKER_HOST=tcp://...`) or the program named by
+  `PSEUDOLIFE_DOCKER` cannot run `docker context inspect`, the installer
+  cannot verify the address. Use the
+  [client-only installer](remote-bank.md#with-the-installer-client-only-path)
+  with the address you use to reach the bank and a pairing code for each app.
+  For [Antigravity](providers.md#gemini-cli), follow the steps for a bank
+  on another computer.
+- After a change of port the installer can leave apps at the old address.
+  To move just those apps, run the command it prints:
   `pseudolife-mcp connect <new address> --leaving <old address> --only-leaving
   --yes`. It leaves an app that is connected to another bank where it is.
 - The earlier token files stay where they are, so a session that is still
@@ -14765,8 +14803,9 @@ login in [the folder of its bank](configuration.md#token-files-stored-for-an-add
 To use a bank at another address, run `pseudolife-mcp connect <address>`, as
 for every other client ([Moving a client to a new
 daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
-itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
-bank's computer, then here:
+itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooting)
+with `--client antigravity`. With a new pairing code, run this command
+and enter the code when prompted.
 
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity
@@ -15321,11 +15360,9 @@ has an `extractor` field that says why:
   model in the background when it starts, so a very early first call can
   take longer.
 - **A session starts with "the memory daemon refused this machine's
-  token".** The token was rotated or revoked on the daemon's host, or was
-  never issued there. Pair again: on the daemon's host run
-  `pseudolife-mcp invite <name>`, then on this machine
-  `pseudolife-mcp connect <daemon-url> --read-code`
-  ([more](remote-bank.md#troubleshooting)).
+  token".** [Restore the affected app's login](remote-bank.md#troubleshooting).
+  A paired name needs `--replace` for a new code. Redeeming it invalidates
+  the old token for every app using that name.
 - **The tools vanish after an upgrade, or the client's log says
   "Connection closed"**, with a registration that still runs the retired
   Python client: rerun the installer, which moves the registration to the
@@ -17285,13 +17322,19 @@ with). The key and its defaults are in
 The client runs no daemon, no Postgres and no Docker: only the shim, the
 token file and the agent's registration.
 
-Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
-the code to the installer below (`--pairing-code` / `-PairingCode`, or
-pasted where it asks for the token), or, where the shim is installed, run
-`pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered ([Adding a
-machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
-file for you. A token pasted or copied from the daemon's environment still
+For a new login, run `pseudolife-mcp invite <name>` on the daemon host.
+Choose an unused [name and access settings](#adding-a-machine-invite-and-pair)
+for each app. For an existing login, see [Troubleshooting](#troubleshooting).
+
+Give the code to the installer below (`--pairing-code` / `-PairingCode`,
+or paste it at the token prompt).
+With the shim installed, `pseudolife-mcp pair <url> --read-code` writes the
+token file. To update an existing registration too, use
+`pseudolife-mcp connect <url> --client <app> --read-code` instead.
+Choose `claude-code`, `claude-desktop`, `codex`, `gemini` or `antigravity`
+for `<app>`. Without `--client`, the apps that connect share the login.
+
+A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
 pair if another machine uses the same token. Those lines do not cover Google
 Antigravity: to give it a token of its own, run `pseudolife-mcp connect <url>
@@ -17390,8 +17433,9 @@ another address stays as it is too: run `pseudolife-mcp connect <url> --client
 antigravity`.
 
 The installer takes one token file per run, so run it once per client, each
-with that client's own pairing code (one `pseudolife-mcp invite <name>` per
-client on the daemon host) and so its own token file:
+with that client's own [pairing code](#setting-up-a-client-machine) and
+token file. Use a different name for each client. If the default token
+file already exists, pass a new path with `--token-file` (`-TokenFile`).
 
 ```bash
 ops/install.sh --client-only --daemon-url <url> --client claude --pairing-code <code>
@@ -17424,9 +17468,8 @@ nothing.
 If per-client attribution on the board does not matter, one shared principal
 and one token file for every client on the machine is fine too.
 
-Codex does not use the operator's token file directly: its credential helper
-keeps its own copy under `~/.codex/pseudolife/`, which Codex's hooks read. A
-token rotation therefore has to be written to both places.
+The client-only installer can give Codex and its hooks a private copy
+under `~/.codex/pseudolife/`.
 
 ### Keeping the client up to date
 
@@ -17533,7 +17576,7 @@ address and login together.
 | What you do | What happens |
 |---|---|
 | **Your bank has a new address** | It asks once: "This looks like the same bank as http://127.0.0.1:8765. Use its logins here? [y/N]". Answer `y`, and every client moves. |
-| **You connect to another bank** | Run `pseudolife-mcp invite <name>` on that bank's computer, then here `pseudolife-mcp connect <address> --read-code`. Add `--client codex` to connect one client only. |
+| **You connect to another bank** | Get a [pairing code](#setting-up-a-client-machine) for each app on that bank's computer, then run `pseudolife-mcp connect <address> --client <app> --read-code` here for each one. |
 | **You go back to a bank you used before** | Nothing to answer about logins: the one stored for that address is used. |
 | **You ran `pseudolife-mcp move`** | Nothing: it points this machine's clients at the new address itself. |
 
@@ -18204,11 +18247,26 @@ revoked: it was rotated or revoked on the daemon host, or never issued there.
 The session still starts, without memory: the SessionStart hook puts that
 line at the top of the instructions in place of the briefing, and the shim
 prints the same cause on stderr when it starts. The daemon cannot tell a
-revoked token from an unknown one, so the line says only "refused". Fix it by
-pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
-this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
-and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up; in Google Antigravity, refresh its MCP servers.
+revoked token from an unknown one, so the line says only "refused".
+
+For a local login managed by the installer, rerun it on the daemon host.
+Otherwise [name the affected app](#setting-up-a-client-machine) in `connect`.
+
+If you need a new code, use this app's own [invite name](#adding-a-machine-invite-and-pair).
+If the login was shared, choose an unused name with the access this app
+needs. Redeeming a code invalidates the old token for **everyone** using
+that name.
+
+1. On the daemon host run `pseudolife-mcp invite <name> --replace`.
+   This also works for a revoked or unused name.
+2. On the client run `pseudolife-mcp connect <url> --client <app> --read-code`
+   and enter the code.
+
+If the code was redeemed but the settings could not be saved, fix the
+reported problem and use the retry command that `connect` prints with the
+file it kept.
+
+New sessions pick up the change. In Google Antigravity, refresh its MCP servers.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another
