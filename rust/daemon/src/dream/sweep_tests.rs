@@ -177,6 +177,12 @@ async fn the_sweep_files_lookalikes_and_closes_only_decided_pairs() {
         let cursor = "SELECT count(*) FROM meta WHERE key = 'analyzer_duplicate_cursor'
                       AND (value->>'entity_id')::bigint = (SELECT max(id) FROM entities)";
         assert_eq!(count(&f.ready, cursor).await, 1);
+        let reconciled = "SELECT count(*) FROM meta m
+                          JOIN edge_proposals p ON p.id = (m.value->>'id')::bigint
+                          WHERE m.key = 'analyzer_pair_reconcile_cursor'
+                          AND (m.value->>'at')::float8 = 10
+                          AND p.source = 'analyzer' AND p.status = 'rejected'";
+        assert_eq!(count(&f.ready, reconciled).await, 1);
     }
 }
 
