@@ -1231,7 +1231,14 @@ impl Update {
         } else {
             self.o.rollback_suffix.clone()
         };
-        let tag = rollback_reference(&plan.image, &suffix);
+        // A digest alone has no release number. Keep the versioned tag
+        // namespace so reusing a suffix cannot shadow an earlier rollback.
+        let rollback_base = self
+            .arm_images
+            .as_ref()
+            .filter(|images| plan.image == images.postgres_ref())
+            .map_or(plan.image.as_str(), |images| images.postgres.as_str());
+        let tag = rollback_reference(rollback_base, &suffix);
         let (code, prior) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", &tag]);
         if code == 0 && !prior.trim().is_empty() && prior.trim() != plan.image_id {
             if self.rerun_hint.is_some() {

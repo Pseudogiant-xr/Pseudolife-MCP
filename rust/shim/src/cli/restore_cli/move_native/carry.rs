@@ -468,8 +468,19 @@ fn target_with(
         return Err(STACK.into());
     }
     let reference = daemon["Config"]["Image"].as_str().ok_or(STACK)?;
+    // ARM keeps the release version in the activation label and pins the
+    // image by index. Inspect that exact reference below, even though
+    // Compose interpolation still needs the plain release number.
     let tag = reference.strip_prefix("ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:")
         .or_else(|| reference.strip_prefix("ghcr.io/pseudogiant-xr/pseudolife-daemon:"))
+        .or_else(|| {
+            let digest = reference.strip_prefix("ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@sha256:")?;
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || labels["org.pseudolife.engine"] != "rust" {
+                return None;
+            }
+            labels["org.pseudolife.release"].as_str()
+        })
         .filter(|tag| crate::cli::update::plain_release(tag))
         .ok_or("carrying identities needs the target's pinned release daemon image; pass --no-keep-tokens to retain the existing container")?;
     let files = if overrides.compose.is_empty() {
@@ -820,6 +831,10 @@ mod tests {
         });
         for case in [
             "valid",
+            "digest",
+            "digest without release",
+            "digest with changed image",
+            "short digest",
             "project",
             "daemon service",
             "pg service",
@@ -847,6 +862,24 @@ mod tests {
                 "tag" => {
                     docker.daemon["Config"]["Image"] =
                         json!("ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:latest")
+                }
+                "digest"
+                | "digest without release"
+                | "digest with changed image"
+                | "short digest" => {
+                    let n = if case == "short digest" { 8 } else { 64 };
+                    docker.daemon["Config"]["Image"] = json!(format!(
+                        "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@sha256:{}",
+                        "a".repeat(n)
+                    ));
+                    let labels = &mut docker.daemon["Config"]["Labels"];
+                    labels["org.pseudolife.engine"] = json!("rust");
+                    if case != "digest without release" {
+                        labels["org.pseudolife.release"] = json!("0.25.0");
+                    }
+                    if case == "digest with changed image" {
+                        docker.image = "sha256:other";
+                    }
                 }
                 "image" => docker.image = "sha256:other",
                 _ => {}
@@ -880,7 +913,10 @@ mod tests {
                     Ok(rendered.to_string())
                 },
             );
-            assert_eq!(result.is_ok(), case == "valid", "{case}");
+            assert_eq!(result.is_ok(), matches!(case, "valid" | "digest"), "{case}");
+            if let Ok((deployment, _)) = result {
+                assert_eq!(deployment.tag, "0.25.0");
+            }
         }
     }
 
