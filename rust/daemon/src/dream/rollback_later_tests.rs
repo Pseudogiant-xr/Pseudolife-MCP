@@ -1318,8 +1318,7 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
     finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
         .await
         .unwrap();
-    let refused = rollback(&app, Some(json!(run_id))).await;
-    assert_eq!(refused["error"], "newer_unjournaled_runs", "{refused}");
+
     {
         let _ws = ready.write.lock().await;
         let replayable = crate::dream::rollback::replayable_windows(&ready)
@@ -1491,8 +1490,7 @@ async fn undoing_an_add_beside_such_a_pair_keeps_the_value_and_who_said_it() {
 }
 
 /// An undo leaves out a value whose note was forgotten and fails at another
-/// slot; a later dream then fails too, so the undo stays refused. `next` says
-/// so and advises no edit: `memory_history` still shows the forgotten value,
+/// slot. An empty failure does not prevent the retry. Advise no edit: `memory_history` still shows the forgotten value,
 /// and a change named as failed may be done already.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
@@ -1524,17 +1522,16 @@ async fn an_undo_that_stays_open_advises_no_edit() {
     finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
         .await
         .unwrap();
-    let refused = rollback(&app, Some(json!(run_id))).await;
-    assert_eq!(refused["error"], "newer_unjournaled_runs", "{refused}");
+    let retry = rollback(&app, Some(json!(run_id))).await;
+    assert_eq!(retry["empty_runs"], json!([broken]), "{retry}");
+    assert_eq!(retry["reverted"], 1, "{retry}");
     let slot = json!({"entity": "Dana", "attribute": "office"});
     let history = tool(&app, "memory_history", slot).await;
     assert!(history.to_string().contains("Sydney"), "{history}");
     let next = open["next"].as_str().unwrap();
-    let blocked = next.split("newer_unjournaled_runs").nth(1).unwrap();
-    assert!(blocked.contains("no command clears it"), "{next}");
-    assert!(blocked.contains("change nothing by hand"), "{next}");
+    assert!(next.contains("undo the newer dream first"), "{next}");
     for edit in ["memory_fact_set", "history", "partial:"] {
-        assert!(!blocked.contains(edit), "{edit}: {next}");
+        assert!(!next.contains(edit), "{edit}: {next}");
     }
 }
 
@@ -1811,4 +1808,378 @@ async fn an_undo_does_not_bring_back_a_slot_deleted_after_the_dream() {
     left(&ready, "Dana", "team", &[], &rolled).await;
     left(&ready, "Dana", "tools", &[], &rolled).await;
     left(&ready, "Dana", "desk", &[("four", "current")], &rolled).await;
+}
+
+/// Refusing a journal row must refuse the write too (#2552). Re-reading the
+/// same note then replaces south, so the next undo knows what to put back.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_refused_journal_row_leaves_the_next_dream_the_original_value() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "office", "south", None).await;
+    let text = "Dana's office moved north.";
+    note(&svc, &ready, text, "agent").await;
+    let id = start_run(&ready, 0.0, 1, "fixture").await.unwrap();
+    let caller = caller();
+    let mut broken = pass(&svc, &ready, &caller, id);
+    let office = claim("Dana", "office", "north", None);
+    refuse_journal(&ready).await;
+    let result = broken
+        .claim(&office, None, None, &HashSet::new(), &mut Vec::new())
+        .await;
+    allow_journal(&ready).await;
+    assert!(result.is_err(), "the trigger did not refuse the write");
+    broken.finish_run("failed", None).await;
+    assert!(journal_rows(&ready, id).await.is_empty());
+    let resident_before = values(&ready, "Dana", "office");
+    let saved_before = saved(&ready, "Dana", "office").await;
+
+    let retry = pass_over(&svc, &ready, &[text], &[(office, Some(0))], &[]).await;
+    let rolled = rollback(&app, Some(json!(retry))).await;
+    left(&ready, "Dana", "office", &[("south", "current")], &rolled).await;
+    assert_eq!(resident_before, [("south".into(), "current".into())]);
+    assert_eq!(saved_before, resident_before);
+    assert_eq!(outcome(&rolled, "office"), "reverted");
+}
+
+async fn refuse_journal(ready: &Ready) {
+    sql(
+        ready,
+        "CREATE FUNCTION refuse_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE EXCEPTION 'fixture journal failure'; END $$; \
+         CREATE TRIGGER refuse_row BEFORE INSERT ON dream_run_slots \
+         FOR EACH ROW EXECUTE FUNCTION refuse_row()",
+    )
+    .await;
+}
+
+async fn allow_journal(ready: &Ready) {
+    sql(
+        ready,
+        "DROP TRIGGER refuse_row ON dream_run_slots; DROP FUNCTION refuse_row()",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_refused_journal_row_saves_neither_member_changes_nor_events() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    member(&app, "Dana", "skills", "Rust").await;
+    let id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let caller = caller();
+    let mut broken = pass(&svc, &ready, &caller, id);
+    refuse_journal(&ready).await;
+    for (value, op) in [("Go", "add"), ("Rust", "remove")] {
+        let change = claim("Dana", "skills", value, Some(op));
+        let result = broken
+            .claim(&change, None, None, &HashSet::new(), &mut Vec::new())
+            .await;
+        assert!(result.is_err(), "{op} did not reach the journal");
+    }
+    let (ev, _) = event("Moved office", "Dana", 0);
+    assert!(broken.write_event(&ev, None).await.is_err());
+    allow_journal(&ready).await;
+    broken.finish_run("failed", None).await;
+    assert!(journal_rows(&ready, id).await.is_empty());
+    assert_eq!(chronicle_rows(&ready).await, 0);
+    left(
+        &ready,
+        "Dana",
+        "skills",
+        &[("Rust", "current")],
+        &Value::Null,
+    )
+    .await;
+}
+
+/// A failed pass wrote the very slot an older undo could not save. A
+/// later pass only confirmed it. Each must be undone in order, and the
+/// older undo must leave a change made after its first attempt alone.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_failed_dream_can_be_undone_to_finish_an_older_undo() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let older = three_slots(&svc, &ready, &app).await;
+    fail_slot(&ready, "office").await;
+    let open = rollback(&app, Some(json!(older))).await;
+    mend_slot(&ready).await;
+    assert_eq!(open["finished"], false, "{open}");
+    fact(&app, "Dana", "desk", "mine", Some("user")).await;
+
+    let id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let caller = caller();
+    let mut broken = pass(&svc, &ready, &caller, id);
+    let change = claim("Dana", "office", "third", None);
+    broken
+        .claim(&change, None, None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    broken.finish_run("failed", None).await;
+    let confirmation = pass_over(&svc, &ready, &[], &[(change, None)], &[]).await;
+    let confirmed = rollback(&app, Some(json!(confirmation))).await;
+    left(
+        &ready,
+        "Dana",
+        "office",
+        &[("third", "current")],
+        &confirmed,
+    )
+    .await;
+    let stale = rollback(&app, Some(json!(older))).await;
+    assert_eq!(stale["error"], "stale_run_id", "{stale}");
+    assert_eq!(stale["latest"], id, "{stale}");
+    let undone = rollback(&app, None).await;
+    assert_eq!(undone["run_id"], id, "{undone}");
+    left(&ready, "Dana", "office", &[("new", "current")], &undone).await;
+    let done = rollback(&app, Some(json!(older))).await;
+    assert_eq!(done["done_by_an_earlier_undo"], 2, "{done}");
+    left(&ready, "Dana", "office", &[("old", "current")], &done).await;
+    left(&ready, "Dana", "desk", &[("mine", "current")], &done).await;
+}
+
+/// The writer has returned, but the dream has not yet counted the add.
+/// The member already carries a hand mark from a parked alternative, so
+/// the only way to tell the later hand add is by the time of the write.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_hand_add_just_after_the_dreams_add_is_later_than_its_journal_row() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for attr in ["skills", "languages"] {
+        fact(&app, "Dana", attr, "Go", None).await;
+        let args = json!({"entity": "Dana", "attribute": attr, "value": "Rust", "confidence": 0.3});
+        let out = tool(&app, "memory_fact_set", args).await;
+        assert_eq!(out["action"], "contested", "{out}");
+    }
+    let changes =
+        ["skills", "languages"].map(|attr| (claim("Dana", attr, "Rust", Some("add")), None));
+    let (reached, go) = gap::install("member-written");
+    let (id, ()) = tokio::join!(pass_over(&svc, &ready, &[], &changes, &[]), async {
+        reached.notified().await;
+        let before = ready.cortex.snapshot();
+        let added = before
+            .members("Dana", "skills")
+            .into_iter()
+            .find(|m| m.value == "Rust")
+            .unwrap();
+        assert!(added.provenance.iter().any(|p| p == "hand"));
+        member(&app, "Dana", "skills", "Rust").await;
+        let after = ready.cortex.snapshot();
+        let confirmed = after
+            .members("Dana", "skills")
+            .into_iter()
+            .find(|m| m.value == "Rust")
+            .unwrap();
+        assert!(confirmed.last_confirmed > added.last_confirmed);
+        go.notify_one();
+    });
+    let rolled = rollback(&app, Some(json!(id))).await;
+    left(
+        &ready,
+        "Dana",
+        "languages",
+        &[("Go", "current"), ("Rust", "contested")],
+        &rolled,
+    )
+    .await;
+    left(
+        &ready,
+        "Dana",
+        "skills",
+        &[("Go", "current"), ("Rust", "current")],
+        &rolled,
+    )
+    .await;
+    assert_eq!(outcome(&rolled, "skills"), "skipped:also_written_elsewhere");
+}
+
+/// A lost process after its first saved slot, a second one before its
+/// first, and a failed run with nothing saved. Only the first has work.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_orphan_with_work_is_undoable_past_atomic_empty_runs() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let run = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let caller = caller();
+    let change = claim("Dana", "team", "billing", None);
+    pass(&svc, &ready, &caller, run)
+        .claim(&change, None, None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    let orphan = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let failed = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    pass(&svc, &ready, &caller, failed)
+        .finish_run("failed", None)
+        .await;
+
+    fail_slot(&ready, "team").await;
+    let open = rollback(&app, Some(json!(run))).await;
+    mend_slot(&ready).await;
+    assert_eq!(open["run_id"], run, "{open}");
+    assert_eq!(open["finished"], false, "{open}");
+    assert_eq!(open["empty_runs"], json!([failed, orphan]), "{open}");
+    assert!(open.get("warning").is_none(), "{open}");
+    for id in [orphan, failed] {
+        assert_eq!(run_status(&ready, id).await, ("rolled_back".into(), true));
+    }
+    let pruned = crate::maintenance::prune_runs(ready.storage.client(), 0, now()).await;
+    assert_eq!(pruned.unwrap(), 2);
+    let done = rollback(&app, Some(json!(run))).await;
+    assert_eq!(done["reverted"], 1, "{done}");
+    left(&ready, "Dana", "team", &[], &done).await;
+}
+
+/// A process that never reached finish left no proof of the number of
+/// writes on older banks. A bare undo must not silently reach an older run.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_empty_legacy_failure_warns_and_never_undoes_another_run() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let earlier = three_slots(&svc, &ready, &app).await;
+    sql(
+        &ready,
+        "UPDATE dream_runs SET tallies = '{}'; \
+         INSERT INTO dream_runs (started_at, cursor_before, status) \
+         VALUES (1, 0, 'failed'), (2, 0, 'running')",
+    )
+    .await;
+    for id in [earlier + 2, earlier + 1] {
+        let out = rollback(&app, None).await;
+        assert_eq!(out["run_id"], id, "{out}");
+        assert_eq!(out["reverted"], 0, "{out}");
+        assert!(out["warning"].as_str().unwrap().contains("memory_history"));
+        left(&ready, "Dana", "team", &[("new", "current")], &out).await;
+    }
+    let done = rollback(&app, None).await;
+    assert_eq!(done["run_id"], earlier, "{done}");
+    assert!(done.get("warning").is_none(), "{done}");
+    assert_eq!(done["reverted"], 3, "{done}");
+}
+
+/// Simulate history already compacted while a failed run blocked rollback
+/// on an older bank. The displaced record was the only evidence of which
+/// note supplied the value. The journal's text alone cannot bring it back.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let old = "Dana's office is in Sydney.";
+    note(&svc, &ready, old, "agent").await;
+    let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
+    pass_over(&svc, &ready, &[old], &first, &[]).await;
+    let second = [said("Dana", "office", "Perth", 0.9, None)];
+    let id = pass_over(&svc, &ready, &[], &second, &[]).await;
+    sql(&ready, "UPDATE dream_runs SET tallies = '{}'").await;
+    {
+        let _ws = ready.write.lock().await;
+        let removed = ready.cortex.write(|s| s.compact(0, 0.0, now() + 1.0, &[]));
+        assert_eq!(removed, 1);
+        crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    }
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope": "memory", "text": old}),
+    )
+    .await;
+    assert_eq!(out["error"], Value::Null, "{out}");
+    let rolled = rollback(&app, Some(json!(id))).await;
+    assert_eq!(
+        outcome(&rolled, "office"),
+        "skipped:history_gone",
+        "{rolled}"
+    );
+    left(&ready, "Dana", "office", &[("Perth", "current")], &rolled).await;
+}
+
+/// A list the user emptied by hand stays empty, just as one that still
+/// has a member stays a list. Forgetting a dream's source is different.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_leaves_a_list_the_user_emptied_alone() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for attr in ["role", "team"] {
+        fact(&app, "Dana", attr, "harbor", None).await;
+    }
+    let changes = ["role", "team"].map(|attr| said("Dana", attr, "violin", 0.9, None));
+    let id = pass_over(&svc, &ready, &[], &changes, &[]).await;
+    for attr in ["role", "team"] {
+        member(&app, "Dana", attr, "scroll").await;
+        for item in ["violin", "scroll"] {
+            if item == "scroll" && attr == "team" {
+                continue;
+            }
+            let args = json!({"entity": "Dana", "attribute": attr, "member": item});
+            let out = tool(&app, "memory_set_remove", args).await;
+            assert_eq!(out["action"], "member_removed", "{out}");
+        }
+    }
+    let rolled = rollback(&app, Some(json!(id))).await;
+    left(&ready, "Dana", "role", &[], &rolled).await;
+    left(&ready, "Dana", "team", &[("scroll", "current")], &rolled).await;
+    for attr in ["role", "team"] {
+        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
+    }
+}
+
+/// The separate events pass has no claim to open its run. A duplicate
+/// adds no journal row. A forgotten event leaves nothing to remove.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_event_only_pass_never_undoes_the_previous_dream() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let older = three_slots(&svc, &ready, &app).await;
+    let caller = caller();
+    let mut events = pass(&svc, &ready, &caller, older);
+    events.run_id = None;
+    events.write_events(vec![], "fixture").await.unwrap();
+    assert!(events.run_id.is_none());
+    let items = ["Moved office", "Moved office", "Joined the team"]
+        .map(|description| event(description, "Dana", 0).0);
+    events.write_events(items.into(), "fixture").await.unwrap();
+    events.finish_run("committed", Some(0.0)).await;
+    let id = events.run_id.unwrap();
+    assert_ne!(id, older);
+    assert_eq!(journal_rows(&ready, id).await.len(), 2);
+    assert_eq!(chronicle_rows(&ready).await, 2);
+    sql(
+        &ready,
+        "DELETE FROM chronicle_events WHERE description = 'Moved office'",
+    )
+    .await;
+    let rolled = rollback(&app, None).await;
+    assert_eq!(rolled["run_id"], id, "{rolled}");
+    assert_eq!(rolled["skipped"], 1, "{rolled}");
+    assert_eq!(rolled["reverted"], 1, "{rolled}");
+    assert_eq!(chronicle_rows(&ready).await, 0);
+    left(&ready, "Dana", "desk", &[("new", "current")], &rolled).await;
+}
+
+/// No older work remains. Neither a stale ID nor an explicitly named
+/// empty failure should silently choose a different dream.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_named_empty_failure_is_the_only_run_undone() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let stale = rollback(&app, Some(json!(id + 1))).await;
+    assert_eq!(stale["error"], "stale_run_id", "{stale}");
+    assert_eq!(run_status(&ready, id).await, ("running".into(), false));
+    let older = three_slots(&svc, &ready, &app).await;
+    let newest = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let out = rollback(&app, Some(json!(newest))).await;
+    assert_eq!(out["run_id"], newest, "{out}");
+    assert_eq!(out["reverted"], 0, "{out}");
+    assert_eq!(run_status(&ready, older).await, ("committed".into(), false));
+    left(&ready, "Dana", "team", &[("new", "current")], &out).await;
 }

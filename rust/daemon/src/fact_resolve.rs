@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::dream::run::journal::{Journal, Pending};
 use crate::episodes;
-use crate::fact_set::{BeforeWrite, internal, save_cortex};
+use crate::fact_set::internal;
 use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
@@ -33,7 +34,7 @@ pub(crate) struct ResolveArgs {
     pub support: String,
     pub dream: bool,
     pub expect_value: Option<String>,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
     /// none for a rollback.
@@ -51,7 +52,7 @@ impl ResolveArgs {
             support: RESOLVE_SUPPORT.into(),
             dream: false,
             expect_value: None,
-            before_write: None,
+            journal: None,
             source: Default::default(),
         }
     }
@@ -159,10 +160,7 @@ pub(crate) async fn cortex_resolve(
     // accept that finds no contender or is refused still advances it.
     let hlc = a.accept.then(|| ready.tick_hlc());
     let now = episodes::now();
-    let res = ready.cortex.write(|s| {
-        if let Some(look) = &a.before_write {
-            look(s);
-        }
+    let (res, pending) = Pending::apply(ready, a.journal.as_ref(), |s| {
         s.resolve(
             &a.entity,
             &a.attribute,
@@ -174,20 +172,21 @@ pub(crate) async fn cortex_resolve(
             a.expect_value.as_deref(),
             &source,
         )
-    });
+    })?;
     let Some(res) = res else {
         return Ok(a.unresolved_hinted("no_contender", a.no_contender_hint()));
     };
+    let index = Pending::resident_index(&pending, ready, res.record);
     match res.action {
         "refused" => {
-            let value = ready.cortex.snapshot().records[res.record].value.clone();
+            let value = ready.cortex.snapshot().records[index].value.clone();
             return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(&value)));
         }
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
     }
-    save_cortex(svc, ready).await?;
+    Pending::save(pending, svc, ready, "quarantine_promoted", now).await?;
     let snap = ready.cortex.snapshot();
     let policy = &svc.config.memory.search.stale_policy;
     let now = episodes::now();
@@ -196,7 +195,7 @@ pub(crate) async fn cortex_resolve(
         .map_or(Value::Null, |c| {
             Value::Object(record_to_dict(c, policy, now))
         });
-    let record = Value::Object(record_to_dict(&snap.records[res.record], policy, now));
+    let record = Value::Object(record_to_dict(&snap.records[index], policy, now));
     drop(ws);
     Ok(
         json!({"resolved": true, "accepted": a.accept, "action": res.action,

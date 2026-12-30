@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::dream::run::journal::{Journal, Pending};
 use crate::episodes::{self, Caller};
-use crate::fact_set::{BeforeWrite, embed, ensure_subject_entity, internal, save_cortex};
+use crate::fact_set::{embed, ensure_subject_entity, internal};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::service::{Ready, Service};
 use crate::store::py_strip;
@@ -148,7 +149,7 @@ pub(crate) struct SetAddArgs {
     /// The call's `episode` handle, resolved under the write lock: a call
     /// refused before it reopens no closed episode.
     pub handle: Option<String>,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
 }
 
 impl SetAddArgs {
@@ -166,7 +167,7 @@ impl SetAddArgs {
             dream: false,
             confirm_only: false,
             handle: None,
-            before_write: None,
+            journal: None,
         }
     }
 }
@@ -180,7 +181,7 @@ pub(crate) struct SetRemoveArgs {
     pub member: String,
     pub origin: Option<String>,
     pub dream: bool,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
     /// The dream retraction's note (#2377): settled under the write lock,
     /// so a retraction whose note was forgotten mid-pass removes nothing.
     /// `Source::None` (every other caller) is never checked.
@@ -195,7 +196,7 @@ impl SetRemoveArgs {
             member: member.into(),
             origin: None,
             dream: false,
-            before_write: None,
+            journal: None,
             source: crate::stores::sources::Source::None,
         }
     }
@@ -299,12 +300,7 @@ pub(crate) async fn set_add(
     w.session_id = ws
         .resolve_session(&stamp.caller)
         .map_err(ToolError::Invalid)?;
-    let outcome = ready.cortex.write(|s| {
-        if let Some(look) = &a.before_write {
-            look(s);
-        }
-        s.add_member(&w)
-    });
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| s.add_member(&w))?;
     // Every outcome, invalid and capped included, may mint the subject,
     // except a confirm-only add's: it confirms a member the slot holds or
     // writes nothing, and graph names fold differently from slot keys.
@@ -313,7 +309,7 @@ pub(crate) async fn set_add(
             .await
             .map_err(crate::fact_set::internal_cause)?;
     }
-    save_cortex(svc, ready).await?;
+    Pending::save(pending, svc, ready, outcome.action, w.now).await?;
     let count = ready
         .cortex
         .snapshot()
@@ -386,10 +382,7 @@ pub(crate) async fn set_remove(
         ));
     }
     let now = episodes::now();
-    let outcome = ready.cortex.write(|s| {
-        if let Some(look) = &a.before_write {
-            look(s);
-        }
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| {
         s.remove_member(
             &a.entity,
             &a.attribute,
@@ -398,8 +391,8 @@ pub(crate) async fn set_remove(
             a.origin.as_deref(),
             a.dream,
         )
-    });
-    save_cortex(svc, ready).await?;
+    })?;
+    Pending::save(pending, svc, ready, outcome.action, now).await?;
     let count = ready
         .cortex
         .snapshot()

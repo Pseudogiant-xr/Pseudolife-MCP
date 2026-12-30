@@ -171,7 +171,8 @@ def test_dream_rollback_seeds_the_runs_its_recording_names(bank):
     assert runs == [(1, "committed"), (2, "failed")] and scenario.first_run == 1
     answers = [r["json"] for r in run.load_golden("mcp-dream-rollback")["responses"]]
     failed, stale, _, reverted, _ = (a["structuredContent"] for a in answers[:5])
-    assert failed["runs"] == [{"id": 2, "status": "failed"}]
+    assert failed["run_id"] == 2 and failed["status_before_undo"] == "failed"
+    assert "memory_history" in failed["warning"]
     assert stale["latest"] == reverted["run_id"] == scenario.first_run
     assert journal == [(1, seq, action) for seq, action in answers[5]["journal"]]
     assert cursor == answers[5]["cursor"]

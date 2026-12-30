@@ -109,6 +109,7 @@ pub(super) enum Contender {
 pub(super) struct Window {
     pub started_at: f64,
     pub finished_at: Option<f64>,
+    pub legacy: bool,
 }
 
 /// What a restored value keeps of the record it stands for, beside its
@@ -716,6 +717,17 @@ impl<'a> SlotUndo<'a> {
         match self.scalar(row) {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
+            // A later replacement or a list emptied by hand is not the
+            // retirement caused by forgetting this dream's own source.
+            None if self.store.records.iter().any(|r| {
+                r.superseded_at.is_some_and(|at| at > row.at)
+                    && (r.status == "removed"
+                        || (r.status == "superseded"
+                            && norm_value(&r.value) == norm_value(row.written())))
+            }) =>
+            {
+                CHANGED_LATER.into()
+            }
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
             Some(i) if self.holds(i, row.written()) => {
@@ -853,6 +865,20 @@ impl<'a> SlotUndo<'a> {
     /// One journal row's reversal.
     pub fn reverse(&mut self, row: &Slot) -> (String, Contender) {
         let scalar = row.kind == "scalar";
+        // Compaction used to discard the history of runs behind a failed
+        // dream. The journal alone cannot tell whether a forget took the
+        // previous value's only source. Check before changing the slot.
+        if self.window.legacy
+            && row.prev_value.is_some()
+            && (matches!(
+                row.action.as_str(),
+                "superseded" | "quarantine_promoted" | "member_removed"
+            ) || (row.action == "member_added" && row.prev_kind.as_deref() == Some("scalar")))
+            && self.displaced(row).is_none()
+            && !self.deleted_since(row)
+        {
+            return ("skipped:history_gone".into(), Contender::None);
+        }
         let (outcome, settles) = match row.action.as_str() {
             "contested" => (self.unpark(row), false),
             "confirmed" | "member_confirmed" => (self.restore_confirmed_tiers(row), false),

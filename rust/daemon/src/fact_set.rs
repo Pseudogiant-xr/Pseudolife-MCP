@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
+use crate::dream::run::journal::{Journal, Pending};
 use crate::episodes::{self, Caller};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
@@ -75,17 +76,11 @@ impl LabelArg {
     }
 }
 
-/// A look at the cortex that a fact writer (`cortex_write`, `set_add`,
-/// `set_remove`, `cortex_resolve`) runs under the write lock, immediately
-/// before it changes the store, so nothing else can change the slot in
-/// between: the dream journals its rollback pre-image this way.
-pub(crate) type BeforeWrite = Arc<dyn Fn(&crate::stores::cortex::CortexStore) + Send + Sync>;
-
 /// The arguments of `service.cortex_write` (`service.py:3916-3933`) but
 /// `now`, which no caller passes: `memory_fact_set` binds its MCP
 /// arguments (`Self::bind`); the dream's claim writes pass `support`,
 /// `stance`, both labels, `dream=True`, their pre-image capture
-/// (`before_write`) and, to park, `provenance` and `force_contend`
+/// (`journal`) and, to park, `provenance` and `force_contend`
 /// (`service_dream.py:2106-2208`).
 pub(crate) struct CortexWriteArgs {
     pub entity: String,
@@ -107,7 +102,7 @@ pub(crate) struct CortexWriteArgs {
     pub authority: LabelArg,
     pub distortion_tolerance: LabelArg,
     pub dream: bool,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
 }
 
 impl CortexWriteArgs {
@@ -131,7 +126,7 @@ impl CortexWriteArgs {
             authority: LabelArg::auto(),
             distortion_tolerance: LabelArg::auto(),
             dream: false,
-            before_write: None,
+            journal: None,
         }
     }
 
@@ -479,23 +474,17 @@ pub(crate) async fn cortex_write(
         force_contend: a.force_contend,
         dream: a.dream,
     };
-    let outcome = ready
-        .cortex
-        .write(|s| {
-            if let Some(look) = &a.before_write {
-                look(s);
-            }
-            s.write_fact(&w)
-        })
-        .map_err(|_| ToolError::Invalid(SET_SLOT_REFUSAL.into()))?;
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| s.write_fact(&w))?;
+    let outcome = outcome.map_err(|_| ToolError::Invalid(SET_SLOT_REFUSAL.into()))?;
+    let index = Pending::resident_index(&pending, ready, outcome.record);
     if !crate::mutants::active("mcp-fact-set-no-entity-mint") {
         ensure_subject_entity(db, &a.entity)
             .await
             .map_err(internal_cause)?;
     }
-    save_cortex(svc, ready).await?;
+    Pending::save(pending, svc, ready, outcome.action, w.now).await?;
     let snap = ready.cortex.snapshot();
-    let record = &snap.records[outcome.record];
+    let record = &snap.records[index];
     // A handoff rewrite is the session's own progress, not a correction.
     if outcome.action == "superseded"
         && !a.dream
