@@ -530,14 +530,10 @@ fn connect_again(
             Some(Err(_)) => "The address of its bank cannot be read.".to_owned(),
         };
         // An address that was refused may have to change as well.
-        let rest = if this_run {
-            ""
-        } else {
-            "; everything else in it can stay"
-        };
+        let rest = if this_run { "" } else { "; the rest can stay" };
         // A JSON string is a TOML one, so it fits each of the files.
         return Some(format!(
-            "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}{rest}.",
+            "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, correct that as well{rest}.",
             json!(launcher)
         ));
     }
@@ -558,7 +554,8 @@ fn connect_again(
         format!("ops/install.sh --client {name}")
     };
     if let (Some(file), Some(url)) = (&options.token_file, &own) {
-        let file = typed(file, windows);
+        // zsh takes the brackets of an IPv6 address for a pattern.
+        let (file, url) = (typed(file, windows), typed(&url.to_string(), windows));
         again.push_str(&if windows {
             format!(" -ClientOnly -DaemonUrl {url} -TokenFile {file}")
         } else {

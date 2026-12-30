@@ -245,6 +245,8 @@ fn a_self_spawning_registration_is_left_alone() {
 fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it() {
     const HERE: &str = "http://127.0.0.1:8765";
     const FAR: &str = "https://bank.example.com:443";
+    const FAR6: &str = "https://[2001:db8::1]:443";
+    const ALSO: &str = "If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, correct that as well";
     let home = Home::new();
     home.install_native();
     let gone = home.0.join("old-place").join(BINARY);
@@ -350,6 +352,38 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
                 );
             }
         }
+        // zsh takes the brackets of an IPv6 address for a pattern.
+        for (installer, again) in [
+            (
+                "sh",
+                format!(
+                    "ops/install.sh --client {name} --client-only --daemon-url '{FAR6}' --token-file '{run_file}'"
+                ),
+            ),
+            (
+                "ps1",
+                format!(
+                    r"ops\install.ps1 -Client {name} -ClientOnly -DaemonUrl '{FAR6}' -TokenFile '{run_file}'"
+                ),
+            ),
+        ] {
+            let detail = run(
+                client,
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR6}),
+                &[
+                    "--installer",
+                    installer,
+                    "--daemon-url",
+                    FAR6,
+                    "--token-file",
+                    run_file,
+                ],
+            );
+            assert!(
+                detail.contains(&format!("run `{remove}`, then `{again}`.")),
+                "{detail}"
+            );
+        }
         // Any other address: no command that removes the entry, because the
         // installer may refuse the one that would make it again.
         let launcher = json!(home.layout().launcher).to_string();
@@ -384,7 +418,9 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
             let detail = run(client, env, run_of);
             assert!(
                 detail.contains(address)
-                    && detail.contains(&format!("set `command` in that entry to {launcher}")),
+                    && detail.contains(&format!(
+                        "set `command` in that entry to {launcher}. {ALSO}; the rest can stay."
+                    )),
                 "{detail}"
             );
             assert!(
@@ -407,7 +443,9 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
         ] {
             let detail = run(client, env, &sh);
             assert!(
-                detail.contains(bank) && detail.contains("set `command` in that entry to "),
+                detail.contains(bank)
+                    && detail.contains("set `command` in that entry to ")
+                    && detail.ends_with(&format!("{ALSO}.")),
                 "{detail}"
             );
             assert!(
