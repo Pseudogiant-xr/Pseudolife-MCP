@@ -571,7 +571,8 @@ def test_only_a_daemon_on_this_computer_is_checked_past_a_proxy(tmp_path, url, d
     assert proc.returncode == 0, _output(proc)
     [call] = [call for call in ps.logged() if call.startswith("Invoke-RestMethod|")]
     assert f"{url}/health" in call
-    assert f"-NoProxy: {direct}" in call or f"-NoProxy:{direct}" in call
+    # Elsewhere the caller's own proxy settings are left alone.
+    assert ("-NoProxy" in call) is direct
 
 
 def test_an_open_daemon_is_never_reached_over_a_network(tmp_path):

@@ -8,7 +8,7 @@ if your client does not list them, call `memory_toolset(action="expand")`
 (one tier per call) until it reports `current: "full"`, then rediscover
 tools.
 
-1. Fetch `http://127.0.0.1:8765/health` (`curl --noproxy '*'` or WebFetch). If it fails,
+1. Fetch `http://127.0.0.1:8765/health` (`curl -q --noproxy '*'` or WebFetch). If it fails,
    report that the daemon is down and how to start it:
    `docker start pseudolife-mcp-postgres pseudolife-mcp-daemon`, adding
    `pseudolife-mcp-extractor` when that container exists (the extractor sidecar)

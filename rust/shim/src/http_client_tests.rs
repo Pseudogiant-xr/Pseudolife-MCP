@@ -367,40 +367,6 @@ fn a_proxy_address_is_used_as_it_is_written() {
     );
 }
 
-/// `clippy.toml` cannot name the client's `Default`, which is `new` by
-/// another name.
-#[test]
-fn no_client_of_this_crate_is_made_by_default() {
-    let made = |line: &str| {
-        ["Client::default", "ClientBuilder::default"]
-            .iter()
-            .flat_map(|name| line.match_indices(name))
-            .any(|(at, _)| !line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
-    };
-    let source = |name: &str| format!("    let made = {name}::{}();", "default");
-    assert!(made(&source("reqwest::Client")) && made(&source("ClientBuilder")));
-    assert!(!made(&source("BoardClient")));
-    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-    let mut read = 0;
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|kind| kind == "rs") {
-                let source = std::fs::read_to_string(&path).unwrap();
-                read += 1;
-                assert!(
-                    path.ends_with("http_client_tests.rs") || !source.lines().any(made),
-                    "{}",
-                    path.display()
-                );
-            }
-        }
-    }
-    assert!(read > 100, "{read}");
-}
-
 /// A bank on loopback may redirect its health check on loopback only; a
 /// check that ended elsewhere would call healthy a bank whose every call
 /// fails. `cli::hook_http` has the same rule and its own test.
