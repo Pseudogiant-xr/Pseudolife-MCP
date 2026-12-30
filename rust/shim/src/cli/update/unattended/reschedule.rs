@@ -1432,7 +1432,12 @@ pub(crate) fn task_text(xml: &str) -> String {
             .unwrap_or_default()
     };
     let arguments = part("<Arguments>", "</Arguments>");
-    let script = windows_script(&arguments).unwrap_or_default();
+    // Also when the user added something behind it.
+    let script = arguments
+        .split_once("-EncodedCommand ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|encoded| windows_script(&format!("-EncodedCommand {encoded}")))
+        .unwrap_or_default();
     format!("{}\n{arguments}\n{script}", part("<Command>", "</Command>"))
 }
 
