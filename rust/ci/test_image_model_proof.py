@@ -155,3 +155,15 @@ def test_temporary_directory_cleanup_failure_cannot_publish_pass(tmp_path, monke
     finally:
         for directory in owned:
             original.cleanup(directory)
+
+
+@pytest.mark.parametrize("key", ["ordered_rows", "audit", "head", "results"])
+def test_bank_transfer_refuses_changed_or_missing_evidence(key):
+    from rust.daemon.harness.release_bank import compare
+
+    source = {"ordered_rows": "1|text-hash|vector-hash", "audit": "1|previous|hash",
+              "head": "1:hash", "results": [0, 2, 1], "scores": [0.91, 0.6, 0.51]}
+    compare(source, {**source, "scores": [0.910001, 0.6, 0.51]})
+    for changed in (None, [0, 1, 2] if key == "results" else "other"):
+        with pytest.raises(RuntimeError, match=key):
+            compare(source, {**source, key: changed})

@@ -28,7 +28,7 @@ NATIVE_ASSET_JOBS = NATIVE_BUILD_JOBS | {"rust-assets-publish"}
 IMAGE_BUILD_JOB = "rust-image-build"
 DAEMON_BUILDS = {IMAGE_BUILD_JOB, "rust-image-build-arm64"}
 PG_BUILDS = {"pg-image-build", "pg-image-build-arm64"}
-DISPATCH_JOBS = NATIVE_BUILD_JOBS | DAEMON_BUILDS | PG_BUILDS | {"check-indexes"}
+DISPATCH_JOBS = NATIVE_BUILD_JOBS | DAEMON_BUILDS | PG_BUILDS | {"check-indexes", "export-bank", "restore-bank"}
 PROTECTED_PUBLISHERS = {"approve", "images", "rust-image", "release-ready"}
 # The jobs the Python package needed; none may come back.
 RETIRED_JOBS = {"build", "publish", "registry"}
@@ -614,3 +614,17 @@ def test_both_native_builds_report_their_own_digest(jobs, job):
         assert "push" not in _build(build)["with"]
         assert "docker/login-action" not in str(build)
         assert "release-ready" not in _reachable_jobs(jobs, "release", {job + suffix})
+
+
+def test_only_a_dispatch_can_exchange_native_banks(jobs):
+    for job, mode in [("export-bank", "export"), ("restore-bank", "restore")]:
+        assert "github.event_name == 'workflow_dispatch' && inputs.prove_bank" in jobs[job]["if"]
+        assert jobs[job]["permissions"] == {"contents": "read"}
+        assert "docker/login-action" not in str(jobs[job])
+        assert f"release_bank.py {mode}" in str(jobs[job])
+        assert jobs[job]["strategy"]["matrix"]["include"] == [
+            {"os": "ubuntu-latest", "arch": "amd64", "peer": "arm64"},
+            {"os": "ubuntu-24.04-arm", "arch": "arm64", "peer": "amd64"}]
+    assert needs_of(jobs["export-bank"]) == ["check-indexes"]
+    assert needs_of(jobs["restore-bank"]) == ["export-bank"]
+    assert "bank-${{ matrix.peer }}" in str(jobs["restore-bank"])

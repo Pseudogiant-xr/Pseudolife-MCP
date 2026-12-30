@@ -27,6 +27,11 @@ on:
     types: [published]
   # No approval, registry login or publisher on a dispatch.
   workflow_dispatch:
+    inputs:
+      prove_bank:
+        description: Exercise both native banks and exchange their dumps
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -370,6 +375,55 @@ jobs:
           python3 rust/ci/release_image.py assemble --image "ghcr.io/$owner/pseudolife-pg:18-$version" \
             --archive "$RUNNER_TEMP/images/pg-amd64.tar" --digest "$AMD_PG" \
             --arm-archive "$RUNNER_TEMP/images/pg-arm64.tar" --arm-digest "$ARM_PG"
+
+  export-bank:
+    needs: check-indexes
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.prove_bank && needs.check-indexes.result == 'success' }}
+    strategy: &bank-runners
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, arch: amd64, peer: arm64}
+          - {os: ubuntu-24.04-arm, arch: arm64, peer: amd64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - &bank-checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &native-images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: '*-image-${{ matrix.arch }}'
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Store, search, dream, restart and dump
+        run: python3 rust/daemon/harness/release_bank.py export "${{ matrix.arch }}" "$RUNNER_TEMP/bank"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bank-${{ matrix.arch }}
+          path: ${{ runner.temp }}/bank
+          if-no-files-found: error
+          overwrite: true
+
+  restore-bank:
+    needs: export-bank
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.prove_bank && needs.export-bank.result == 'success' }}
+    strategy: *bank-runners
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - *bank-checkout
+      - *native-images
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bank-${{ matrix.peer }}
+          path: ${{ runner.temp }}/bank
+      - name: Verify the other architecture's dump, audit chain and search order
+        run: python3 rust/daemon/harness/release_bank.py restore "${{ matrix.arch }}" "$RUNNER_TEMP/bank"
 
   rust-assets:
     name: Native release / ${{ matrix.target }}
