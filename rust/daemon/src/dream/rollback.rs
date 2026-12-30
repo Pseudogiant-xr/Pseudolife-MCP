@@ -151,8 +151,8 @@ async fn admit(c: &Client, named: Option<Option<i64>>) -> Result<Admission, Tool
 
 /// The answer when nothing is left to undo of the run a caller names: it is
 /// undone, or not on record though a later run is (the retention prune took
-/// it). Neither names another run, because undoing that one instead would
-/// take away a dream nobody asked about.
+/// it). Neither undoes another run. Repeat the advice about an earlier
+/// interrupted dream in case the first answer was lost.
 async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     let sql = "SELECT (SELECT status FROM dream_runs WHERE id = $1), \
                EXISTS (SELECT 1 FROM dream_runs WHERE id > $1)";
@@ -174,9 +174,25 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
         ),
         _ => return Ok(None),
     };
-    Ok(Some(
-        json!({"error": error, "run_id": id, "detail": detail}),
-    ))
+    let mut answer = json!({"error": error, "run_id": id, "detail": detail});
+    if error == "already_undone"
+        && let Some(previous) = earlier_interruption(c, id).await?
+    {
+        answer["detail"] = json!(format!(
+            "Run {id} is undone already. Run {previous} is still on record."
+        ));
+        answer["earlier_run"] = earlier_advice(previous);
+    }
+    Ok(Some(answer))
+}
+
+fn earlier_advice(previous: i64) -> Value {
+    json!({
+        "run_id": previous,
+        "detail": format!("Run {previous} stopped part way through. A value it wrote stays in \
+            place when this run only confirmed or skipped it. To take that change back, use \
+            run_id {previous} on the next undo. Undo any newer dreams first.")
+    })
 }
 
 /// A retry can merely confirm a value saved before a failure, or
@@ -626,10 +642,7 @@ pub(crate) async fn rollback(
         Ok(None) => return Ok(json!({"run_id": id})),
         Ok(Some(true)) => {
             if let Some(previous) = earlier {
-                out.insert("earlier_run".into(), json!({
-                    "run_id": previous,
-                    "detail": format!("Run {previous} stopped part way through. A value it wrote stays in place when this run only confirmed or skipped it. The next undo targets run {previous}.")
-                }));
+                out.insert("earlier_run".into(), earlier_advice(previous));
             }
         }
         Ok(Some(false)) => {
