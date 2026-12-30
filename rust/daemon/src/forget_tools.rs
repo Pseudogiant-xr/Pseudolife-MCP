@@ -863,7 +863,8 @@ async fn forget_entry_ids(
                     "SELECT DISTINCT ev.edge_id FROM edge_evidence ev \
                      JOIN edges g ON g.id = ev.edge_id \
                      WHERE ev.entry_id = ANY($1) AND g.superseded_at IS NULL \
-                     AND g.origin = 'agent' AND NOT EXISTS ( \
+                     AND g.origin = 'agent' AND g.has_unrecorded_support IS NOT TRUE \
+                     AND NOT EXISTS ( \
                       SELECT 1 FROM edge_evidence s \
                       JOIN entries e ON e.id = s.entry_id \
                       WHERE s.edge_id = ev.edge_id \

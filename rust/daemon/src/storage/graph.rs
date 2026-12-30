@@ -419,12 +419,25 @@ pub(crate) async fn upsert_edge_body(client: &Client, edge: Edge<'_>) -> anyhow:
          > CASE EXCLUDED.origin WHEN 'user' THEN 3 WHEN 'action' THEN 2 WHEN 'agent' THEN 1 ELSE 0 END \
          THEN edges.origin ELSE EXCLUDED.origin END"
     };
-    let row = tx.query_one(&format!("INSERT INTO edges(src_id,relation,dst_id,confidence,origin,asserted_at) \
-        VALUES($1,$2,$3,$4::double precision,$5,$6) ON CONFLICT(src_id,relation,dst_id) DO UPDATE SET \
+    // A deliberate revival starts a new assertion. Remove the withdrawn
+    // assertion's sources in this same writer transaction, before reviving it.
+    if revive {
+        tx.execute(
+            "DELETE FROM edge_evidence v USING edges g WHERE v.edge_id=g.id \
+             AND g.src_id=$1 AND g.relation=$2 AND g.dst_id=$3 AND g.superseded_at IS NOT NULL",
+            &[&edge.src_id, &edge.relation, &edge.dst_id],
+        )
+        .await?;
+    }
+    let prior = unrecorded_support("edges");
+    let row = tx.query_one(&format!("INSERT INTO edges(src_id,relation,dst_id,confidence,origin,asserted_at,has_unrecorded_support) \
+        VALUES($1,$2,$3,$4::double precision,$5,$6,$8) ON CONFLICT(src_id,relation,dst_id) DO UPDATE SET \
         confidence=LEAST(0.99,GREATEST(EXCLUDED.confidence,edges.confidence+{bump})), \
+        has_unrecorded_support=CASE WHEN edges.superseded_at IS NULL THEN {prior} OR EXCLUDED.has_unrecorded_support \
+            WHEN $7 THEN EXCLUDED.has_unrecorded_support ELSE edges.has_unrecorded_support END, \
         origin={origin},superseded_at=CASE WHEN $7 THEN NULL ELSE edges.superseded_at END,\
         asserted_at=EXCLUDED.asserted_at RETURNING id,confidence::text::double precision"),
-        &[&edge.src_id, &edge.relation, &edge.dst_id, &edge.confidence, &edge.origin, &now(), &revive]).await?;
+        &[&edge.src_id, &edge.relation, &edge.dst_id, &edge.confidence, &edge.origin, &now(), &revive, &ids.is_empty()]).await?;
     let id: i64 = row.get(0);
     if !ids.is_empty() {
         tx.execute(
@@ -437,6 +450,16 @@ pub(crate) async fn upsert_edge_body(client: &Client, edge: Edge<'_>) -> anyhow:
     // Psycopg's text-format REAL decoder parses PostgreSQL's shortest
     // spelling, rather than widening its binary float32 value.
     Ok(json!({"id": id, "confidence": row.get::<_, f64>(1)}))
+}
+
+/// Check before adding evidence. An older link with notes keeps the old
+/// forgetting rule. A link with no rows (including after eviction) was
+/// independent of any note we are about to add.
+fn unrecorded_support(edge: &str) -> String {
+    format!(
+        "({edge}.has_unrecorded_support IS TRUE OR NOT EXISTS \
+         (SELECT 1 FROM edge_evidence WHERE edge_id={edge}.id))"
+    )
 }
 
 async fn bless_edge_body(
@@ -529,10 +552,9 @@ pub use super::merge_queue::{Guards, MergeCause};
 ///   `agent`, since a forget retires only an `agent` edge. (An upsert ranks
 ///   an unknown origin below `agent`; here that would make an edge a forget
 ///   never touches forgettable.) Confidence: the higher.
-/// - Evidence: the union. Except where both are `agent` edges and one has no
-///   evidence row: its source is unknown and no forget retires it, so the
-///   survivor's edge keeps no row either, and a `moved` record in
-///   `merge_decisions` names the entries it had (`Fold::unsourced_edge`).
+/// - Evidence: the union, including independent support on either side.
+///   For two `agent` edges with evidence on just one side, a `moved` record
+///   names the sources that no longer decide retirement on their own.
 ///
 /// With one retired twin, keep just one row and its own evidence (#2607).
 /// A live `agent` link yields to the removal. Keep other live links, including
@@ -570,21 +592,7 @@ async fn join_duplicate_edges(
         let without = if r.get(3) { folded } else { kept };
         fold.unsourced_edge(kept, folded, without, &r.get::<_, Vec<i64>>(2))
             .await?;
-        tx.execute(
-            "DELETE FROM edge_evidence WHERE edge_id IN ($1,$2)",
-            &[&kept, &folded],
-        )
-        .await?;
     }
-    tx.execute(
-        &format!(
-            "INSERT INTO edge_evidence(edge_id,entry_id) SELECT t.id,v.entry_id \
-             FROM edges f JOIN edges t ON {twins} JOIN edge_evidence v ON v.edge_id=f.id \
-             WHERE {live} ON CONFLICT DO NOTHING"
-        ),
-        &[&from, &into],
-    )
-    .await?;
     let rank = |edge: &str| {
         format!(
             "CASE {edge}.origin WHEN 'user' THEN 3 WHEN 'action' THEN 2 WHEN 'agent' THEN 0 ELSE 1 END"
@@ -593,10 +601,22 @@ async fn join_duplicate_edges(
     tx.execute(
         &format!(
             "UPDATE edges t SET confidence=GREATEST(t.confidence,f.confidence),\
+             has_unrecorded_support={from_support} OR {into_support},\
              origin=CASE WHEN {f}>{t} THEN f.origin ELSE t.origin END \
              FROM edges f WHERE {twins} AND {live}",
+            from_support = unrecorded_support("f"),
+            into_support = unrecorded_support("t"),
             f = rank("f"),
             t = rank("t")
+        ),
+        &[&from, &into],
+    )
+    .await?;
+    tx.execute(
+        &format!(
+            "INSERT INTO edge_evidence(edge_id,entry_id) SELECT t.id,v.entry_id \
+             FROM edges f JOIN edges t ON {twins} JOIN edge_evidence v ON v.edge_id=f.id \
+             WHERE {live} ON CONFLICT DO NOTHING"
         ),
         &[&from, &into],
     )
