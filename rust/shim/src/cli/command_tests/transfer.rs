@@ -229,7 +229,8 @@ async fn lost_commit_answer_calls_for_inspection() {
     archive(&b, 39, &[("episodes", EPISODE)]);
     let out = b.run(&["import", "--force", "bank.zip"], 1);
     let message = String::from_utf8_lossy(&out.stderr);
-    assert!(message.contains("may have been committed") && message.contains("inspect"));
+    assert!(message.contains("may have been committed"));
+    assert!(message.contains("inspect the target bank before retrying"));
     assert!(!message.contains("not committed"));
 }
 
@@ -237,7 +238,40 @@ fn check_export(path: &Path) {
     let mut zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
     let counts = manifest["counts"].as_object().unwrap();
-    for table in ["episodes", "entries", "facts", "relations", "meta"] {
+    // Independent of both the exporter and its manifest. Omitting a
+    // table from both the counts and the ZIP must still fail this check.
+    let portable = [
+        "meta",
+        "episodes",
+        "entries",
+        "entry_reinstatement_decisions",
+        "entities",
+        "entity_aliases",
+        "relations",
+        "edges",
+        "edge_evidence",
+        "edge_proposals",
+        "entity_proposals",
+        "entity_kinds",
+        "dismissed_pairs",
+        "facts",
+        "world_facts",
+        "lessons",
+        "outcome_signals",
+        "communities",
+        "entity_communities",
+        "memory_traces",
+        "memory_trace_invalidations",
+        "entity_sources",
+        "merge_decisions",
+        "chronicle_events",
+        "curation_judgments",
+        "store_decisions",
+        "reference_chunks",
+    ];
+    assert_eq!(counts.len(), portable.len());
+    assert_eq!(zip.len(), portable.len() + 1);
+    for table in portable {
         assert!(counts.contains_key(table), "missing {table}");
     }
     for (table, expected) in counts {
@@ -262,7 +296,17 @@ async fn export_creates_and_replaces_complete_archives() {
     let b = Bank::new(bank_for_tests::CURRENT).await;
     archive(&b, 39, &[("episodes", EPISODE)]);
     load(&b);
-    b.run(&["export"], 0);
+    // Tokyo is UTC+9 year round. A UTC filename would otherwise pass
+    // unnoticed on a runner configured for UTC.
+    let local_second = || chrono::Utc::now().timestamp() + 9 * 3600;
+    let before = local_second();
+    let result = b
+        .command(&["export"])
+        .env("TZ", "Asia/Tokyo")
+        .output()
+        .unwrap();
+    let after = local_second();
+    assert!(result.status.success());
     let file = fs::read_dir(&b.home)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -274,11 +318,12 @@ async fn export_creates_and_replaces_complete_archives() {
                 .starts_with("pseudolife-export-")
         })
         .unwrap();
-    chrono::NaiveDateTime::parse_from_str(
+    let stamp = chrono::NaiveDateTime::parse_from_str(
         file.file_name().unwrap().to_str().unwrap(),
         "pseudolife-export-%Y%m%d-%H%M%S.zip",
     )
     .unwrap();
+    assert!((before..=after).contains(&stamp.and_utc().timestamp()));
     check_export(&file);
     fs::write(b.home.join("bank.zip"), b"previous").unwrap();
     b.run(&["export", "--out", "bank.zip"], 0);
