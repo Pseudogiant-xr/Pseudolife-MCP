@@ -321,6 +321,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::names::the_junk_judge_leaves_an_entity_with_an_alias",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
+    "dream::judge::merge_queue_tests::votes::a_public_model_list_cannot_disqualify_a_keyed_vote",
+    "dream::judge::merge_queue_tests::votes::a_public_model_list_cannot_reopen_a_keyed_reject",
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
     "dream::judge::merge_queue_tests::votes::a_reject_applies_on_one_confident_vote_or_two_agreeing_ones",
     "dream::judge::merge_queue_tests::votes::two_votes_of_one_configured_model_authorise_nothing",
