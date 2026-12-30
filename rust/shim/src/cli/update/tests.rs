@@ -2772,6 +2772,12 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
     };
     // The bank is at another computer's own address.
     quiet("http://192.0.2.7:8765", NOT_IN_THIS_DOCKER, |_| {});
+    // An address with credentials in it is never repeated.
+    quiet(
+        "http://name:secret@0.0.0.0:8765",
+        NOT_IN_THIS_DOCKER,
+        |_| {},
+    );
     // The container is here, or Docker could not say.
     quiet(local, "", |_| {});
     quiet(
