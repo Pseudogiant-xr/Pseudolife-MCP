@@ -24,6 +24,9 @@ reliably — without the agent having to remember:
    the unsure section (the Console's Insight view keeps it), fitted to the
    hook's size budget, so even a cold bank's session starts with the core.
 
+   If the hook says the bank is nearly full or full, ask the bank owner to
+   [raise the note limit](configuration.md#raising-the-note-limit).
+
    A resumed or compacted session is not served the block again: it gets
    the episode-handle line and a pointer to the full briefing (after a
    compaction, also a daemon-side `hook-instructions.md`). It also gets its

@@ -50,7 +50,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_session_title(title, episode?)` | Name THIS session's auto-opened episode (default titles are generic); `episode` is your session handle from the briefing — concurrent sessions share one HTTP connection, so pass it to land the rename on your own episode |
 | `memory_episode_start(title, hint?, episode?)` / `memory_episode_end(episode?)` | Open/close a nested sub-episode for a substantial task; entries stored while open carry its id; `episode` is your session handle so the nest/pop lands in your own tree when several sessions run concurrently |
 | `memory_episode_summary(id)` | Stats + tag/source distribution + recent entries within an episode |
-| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories ripe for consolidation |
+| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories. Use a full episode ID for `episode` to limit candidates to one episode. A short session handle matches nothing. |
 | `memory_consolidate(replaces?, new_text, source?, tags?, entry_ids?)` | Replace selected entries with one canonical note; validate every ID (or unique exact text) before any changes |
 | `memory_graph_relate(src, relation, dst, ...)` | Assert a typed edge (closed relation vocabulary; re-assertion bumps confidence) |
 | `memory_graph_unrelate(src, relation, dst)` | Retract an edge (superseded, kept for audit) |
@@ -68,6 +68,8 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 - Scope `memory` selects by text/substring/source/episode/tag. Several
   filters narrow the match (AND across kinds, like `memory_search`).
+  Supply `episode` only to select notes from one episode. It takes the
+  full episode ID. A short session handle matches nothing.
 - In scope `memory`, a match over `memory.delete_confirm_threshold` entries
   (default 20) is refused with `would_delete` until the call repeats with
   `confirm_bulk=true`.
