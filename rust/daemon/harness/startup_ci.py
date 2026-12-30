@@ -34,8 +34,9 @@ PLATFORM = sys.platform
 # (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
 # inputs are missing panics, and the run must report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_")
-SHADOW_DB_TESTS = 35
+                     "service::shadow_refresh_tests::storable::db_",
+                     "service::shadow_refresh_tests::repeat::db_")
+SHADOW_DB_TESTS = 41
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2

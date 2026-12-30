@@ -232,9 +232,8 @@ pub(crate) async fn embed_write(
 }
 
 /// The body of `service.world_write` with the write lock held, given the
-/// fact's embedding (`embed_write`): the writer's session, one HLC tick,
-/// the store write and the slot save. Returns the action and the answered
-/// record's index.
+/// fact's embedding (`embed_write`): the store write ([`write_on`]) and the
+/// slot save. Returns the action and the answered record's index.
 pub(crate) async fn write_locked(
     svc: &Service,
     ready: &Ready,
@@ -244,10 +243,32 @@ pub(crate) async fn write_locked(
     a: &WorldWriteArgs<'_>,
     embedding: Arc<[f32]>,
 ) -> Result<(&'static str, usize), ToolError> {
+    let out = write_on(ready, ws, caller, writer, a, |w| {
+        ready
+            .world
+            .write(|s| s.write_fact(a.entity, a.attribute, a.value, Some(embedding), w))
+    })?;
+    if !crate::mutants::active("mcp-world-set-no-save") {
+        save_world(svc, ready).await?;
+    }
+    Ok(out)
+}
+
+/// Runs `write` with this write's stamps: the writer's session and one HLC
+/// tick.
+#[allow(clippy::result_large_err)]
+pub(crate) fn write_on<T>(
+    ready: &Ready,
+    ws: &crate::episodes::WriteState,
+    caller: &Caller,
+    writer: &str,
+    a: &WorldWriteArgs<'_>,
+    write: impl FnOnce(&WorldWrite<'_>) -> T,
+) -> Result<T, ToolError> {
     let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
     let hlc = ready.tick_hlc();
     let now = crate::episodes::now();
-    let w = WorldWrite {
+    Ok(write(&WorldWrite {
         confidence: crate::storable::confidence(a.confidence)?,
         source_url: a.source_url,
         source_quote: a.source_quote,
@@ -259,14 +280,7 @@ pub(crate) async fn write_locked(
         hlc,
         writer_id: Some(writer),
         session_id: session.as_deref(),
-    };
-    let (action, idx) = ready
-        .world
-        .write(|s| s.write_fact(a.entity, a.attribute, a.value, Some(embedding), &w));
-    if !crate::mutants::active("mcp-world-set-no-save") {
-        save_world(svc, ready).await?;
-    }
-    Ok((action, idx))
+    }))
 }
 
 /// `_is_safe_source_url`, for the audit-snapshot restore's `world_write`.

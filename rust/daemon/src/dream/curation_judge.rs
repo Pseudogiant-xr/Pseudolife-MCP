@@ -1061,7 +1061,7 @@ async fn apply_slot_duplicate(
     let mut final_stage = survivor_stage.clone();
     let retired = final_stage.retire(
         vs(loser_snap, "entity").unwrap_or(""),
-        vs(loser_snap, "attribute").unwrap_or(""),
+        Some(vs(loser_snap, "attribute").unwrap_or("")),
         stamp,
     );
     let [retired_i] = retired[..] else {

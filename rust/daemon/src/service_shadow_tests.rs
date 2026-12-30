@@ -13,6 +13,9 @@ use crate::shadow::tests::{CLEAR, DB, test_dsn, vector};
 #[path = "storable_tests.rs"]
 mod storable;
 
+#[path = "repeat_tests.rs"]
+mod repeat;
+
 /// The fixture model; the embedder finds the runtime by ORT_DYLIB_PATH.
 pub(crate) fn fixture_model() -> PathBuf {
     for name in ["PL_SHADOW_EMBED_FIXTURE", "ORT_DYLIB_PATH"] {

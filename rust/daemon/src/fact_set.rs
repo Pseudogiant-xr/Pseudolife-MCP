@@ -604,6 +604,21 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
     Ok(())
 }
 
+/// Refuses a change while the outcome of an earlier COMMIT is unknown: the
+/// bank may hold what the resident stores do not, and a slot written from
+/// them would undo it. The caller holds the write lock; the next call reads
+/// the bank again first (`Service::init`).
+#[allow(clippy::result_large_err)]
+pub(crate) fn refuse_in_doubt() -> Result<(), ToolError> {
+    if crate::txn::commit_outcome_unknown() {
+        return Err(internal(
+            "an earlier write may or may not have been saved; nothing was changed, and the \
+             next call reads the bank again first",
+        ));
+    }
+    Ok(())
+}
+
 /// A failed cortex save: counted, logged, and surfaced as Python's
 /// `PersistenceError` with the database's own words.
 pub(crate) fn not_saved(svc: &Service, e: anyhow::Error) -> ToolError {

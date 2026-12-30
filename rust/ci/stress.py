@@ -134,7 +134,8 @@ CARGO_DATABASE_PROFILES = {
     "shadow-refresh": {
         "target": "pseudolife-daemon/bin/pseudolife-daemon",
         "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_"),
+                     "service::shadow_refresh_tests::storable::db_",
+                     "service::shadow_refresh_tests::repeat::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         # startup_ci.py's daemon test environment: no GPU, no model hub.
