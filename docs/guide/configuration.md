@@ -4074,6 +4074,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   continuum bank to flat by changing only the preset: startup rebalancing
   is not the lossless migration path.
 
+  At 80% and above, each fresh, authorised session starts with a warning about permanent deletion and how to raise the limit.
   **Before the first delete**: from 80% of the last band's capacity (the
   only band whose evictions are true drops) `memory_stats()` carries a
   `capacity_warning` and `/health` a `capacity_warning: true` flag. **To
