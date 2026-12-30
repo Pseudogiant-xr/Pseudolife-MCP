@@ -692,7 +692,6 @@ mod tests {
             Ok(Some(MigrateOptions {
                 clients: strings(&["codex"]),
                 json: true,
-                ..Default::default()
             }))
         );
         assert!(
