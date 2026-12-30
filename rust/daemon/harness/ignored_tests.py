@@ -100,7 +100,7 @@ def run_in_ci(program: str, test: str) -> bool:
     import startup_ci
     from board import boundary
     if program == CLIENT:
-        return test in database_tests.CLIENT_TESTS
+        return test in database_tests.CLIENT_TESTS or test in database_tests.CLIENT_COMMANDS
     if program != DAEMON:
         return False
     board = [boundary.SELECTIONS[name] for name in boundary.CI]
