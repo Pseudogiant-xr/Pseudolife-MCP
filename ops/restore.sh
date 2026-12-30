@@ -230,7 +230,7 @@ else
 
     echo "==> Stopping the daemon..."
     if ! docker stop "$DAEMON_CONTAINER" >/dev/null; then
-        echo "Could not confirm that $DAEMON_CONTAINER stopped. The bank is unchanged. Run 'docker stop $DAEMON_CONTAINER' and retry the restore once it succeeds." >&2
+        echo "Could not confirm that $DAEMON_CONTAINER stopped. The bank is unchanged. Run 'docker stop $DAEMON_CONTAINER'. Once it succeeds, retry with the same options and use --backup-file to select this dump: $BACKUP_FILE" >&2
         exit 1
     fi
 

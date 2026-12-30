@@ -126,6 +126,9 @@ function global:docker {
     $a = @($args | ForEach-Object { "$_" })
     Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "docker $($a -join ' ')"
     $global:LASTEXITCODE = 0
+    if (($a[0] -eq "stop" -or $a[2] -eq "rm") -and (Test-Path -LiteralPath "$global:Sandbox/outage")) {
+        throw "Docker unavailable"
+    }
     if ($a[0] -eq "stop" -and (Test-Path -LiteralPath "$global:Sandbox/fail-stop")) {
         $global:LASTEXITCODE = 1
         return
@@ -178,20 +181,28 @@ def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
 
 def _runs(root: Path, suffix: str):
     scenarios = []
+    setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}" if suffix == ".ps1" else _SH_STUB
     for mode in MODES:
         for name in FILES:
             sdir = _stage(root, name, mode, suffix)
             script = (sdir / "repo" / "ops" / f"restore{suffix}").as_posix()
             dump = (sdir / "repo" / "data" / "backups" / NAME).as_posix()
             if suffix == ".ps1":
-                setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}"
-                invoke = f'& "{script}" -BackupFile "{dump}"'
+                invoke = f'& "{script}"'
+                if name != "stop_failed":
+                    invoke += f' -BackupFile "{dump}"'
                 apply = " -Container pgc -Db mydb -Apply -NoStart"
             else:
-                setup = _SH_STUB
-                invoke = f'bash "{script}" --backup-file "{dump}"'
+                invoke = f'bash "{script}"'
+                if name != "stop_failed":
+                    invoke += f' --backup-file "{dump}"'
                 apply = " --container pgc --db mydb --apply --no-start"
             scenarios.append(Scenario(f"{mode}_{name}", setup, invoke + (apply if mode == "apply" else "")))
+    if suffix == ".ps1":
+        sdir = _stage(root, "whole", "outage", suffix)
+        (sdir / "outage").touch()
+        script = (sdir / "repo" / "ops" / "restore.ps1").as_posix()
+        scenarios.append(Scenario("outage_whole", setup, f'& "{script}" -Apply -NoStart'))
     run = run_ps1_batch if suffix == ".ps1" else run_sh_batch
     return run(root, scenarios, env=hermetic_env())
 
@@ -251,6 +262,13 @@ def test_a_whole_dump_is_restored(restore, name, mode):
     assert replayed == SOUND[name][1], f"{len(replayed)} bytes were replayed" + res.detail()
 
 
+def test_a_cleanup_failure_cannot_hide_the_stop_error(ps1_batch):
+    res = ps1_batch["outage_whole"]
+    assert any(" rm -rf " in c for c in res.lines("calls.log")), res.detail()
+    assert res.returncode != 0 and "The bank is unchanged" in res.stderr, res.detail()
+    assert "-BackupFile" in res.stderr and NAME in res.stderr, res.detail()
+
+
 def test_a_failed_stop_keeps_the_bank_and_its_sessions(restore):
     res = restore["apply_stop_failed"]
     calls = res.lines("calls.log")
@@ -260,6 +278,9 @@ def test_a_failed_stop_keeps_the_bank_and_its_sessions(restore):
     said = " ".join(_said(res).split())
     assert res.returncode != 0 and "Restore complete" not in said, res.detail()
     assert "The bank is unchanged" in said and "docker stop pseudolife-mcp-daemon" in said, res.detail()
+    flag = "-BackupFile" if (res.dir / "repo" / "ops" / "restore.ps1").exists() else "--backup-file"
+    retry = res.stderr.split("The bank is unchanged", 1)[-1]
+    assert flag in retry and NAME in retry and "same options" in retry, res.detail()
 
     control = restore["apply_whole"]
     assert control.returncode == 0 and "Restore complete" in _said(control), control.detail()
