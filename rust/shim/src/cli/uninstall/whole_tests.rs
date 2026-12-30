@@ -780,10 +780,9 @@ fn a_program_that_cannot_be_removed_leaves_a_command_or_says_what_to_delete() {
     let (code, text) = home.run(&["--yes"]);
     writable(&current.path, 0o700);
     assert_eq!(code, 1, "{text}");
-    let base = layout.root.parent().unwrap();
+    let folder = format!("delete the folder {} yourself", layout.root.display());
     assert!(
-        text.contains("Pseudolife no longer runs on this computer")
-            && text.contains(&format!("delete the folder {} yourself", base.display())),
+        text.contains("Pseudolife no longer runs on this computer") && text.contains(&folder),
         "{text}"
     );
     assert!(!layout.launcher.exists() && link.symlink_metadata().is_err());

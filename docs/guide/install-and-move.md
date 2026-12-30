@@ -1050,9 +1050,10 @@ It shows what it found, what goes and what stays, and asks once.
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
 settings. If it stops in the middle, run it again. If the command itself is
-gone by then, only files without a use are left: delete the folder
-`~/.local/share/pseudolife-mcp` (Windows: `%LOCALAPPDATA%\pseudolife-mcp`),
-unless this machine once ran the retired lite tier, whose bank is in there.
+gone by then, only files without a use are left: delete the folders `bin`
+and `runtimes` in `~/.local/share/pseudolife-mcp` (Windows:
+`%LOCALAPPDATA%\pseudolife-mcp`). Leave anything else that is in there: on a
+machine that once ran the retired lite tier it is that bank.
 
 It handles one Claude Code profile and one Codex home: the default ones, or
 those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
