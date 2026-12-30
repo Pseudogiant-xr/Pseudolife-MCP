@@ -1,7 +1,8 @@
 //! The session handle on every memory tool (#2437): the session start tells
 //! an agent to pass `episode="<handle>"`, so each tool takes it. A call that
 //! records an episode is attributed to the handle's; anywhere else the
-//! handle changes nothing.
+//! handle changes nothing. The two exact episode filters are exceptions
+//! to the instruction to pass the handle (#2562).
 //!
 //! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`) on a disposable bank with
 //! the offline embedder, through the real binder and tool bodies.
@@ -333,29 +334,78 @@ fn advertised(answer: &str) -> &str {
     rest.split_once('"').unwrap().0
 }
 
+async fn start_session(f: &Fixture, session: &str, source: &str) -> String {
+    let q = SessionStartQuery {
+        principal: Some("default"),
+        session_id: Some(session),
+        source: Some(source),
+        plugin_version: None,
+        plugin_hooks_digest: None,
+        launcher: None,
+        project: None,
+        token_rejected: false,
+    };
+    hook_session_start(&f.app, q).await
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_hook_names_both_exact_episode_filters() {
+    let (f, root_a, _) = two_sessions("handle-exceptions").await;
+    for source in ["startup", "resume", "compact"] {
+        let answer = start_session(&f, "session-a", source).await;
+        assert_eq!(advertised(&answer), &root_a[..12]);
+        assert!(answer.contains("except memory_forget and memory_consolidation_candidates"));
+        assert!(!answer.contains("every memory tool that accepts it."));
+        assert!(!answer.contains("every tool that accepts it."));
+    }
+}
+
+/// These selectors are exact episode ids. Expanding or ignoring the
+/// advertised handle could turn an empty match into a bulk delete.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_session_handle_is_never_a_delete_selector() {
+    let (f, root_a, root_b) = two_sessions("handle-filter").await;
+    let answer = start_session(&f, "session-a", "startup").await;
+    let handle = advertised(&answer);
+    let note = "The heron nests by the north pond";
+    let filter = json!({"scope": "memory", "text": note});
+    for episode in [handle, &root_b] {
+        let out = call_from(&f.app, "memory_forget", with(filter.clone(), episode), A).await;
+        assert_eq!(out["deleted_count"], 0, "{out}");
+        assert!(out["note"].as_str().unwrap().contains("episode"), "{out}");
+    }
+    let out = call_from(
+        &f.app,
+        "memory_consolidation_candidates",
+        json!({"query": "heron", "episode": handle, "min_cluster_size": 1}),
+        A,
+    )
+    .await;
+    assert_eq!(out["count"], 0, "{out}");
+    assert!(out["note"].as_str().unwrap().contains("episode"), "{out}");
+
+    let out = call_from(&f.app, "memory_forget", with(filter, &root_a), A).await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    let out = call_from(
+        &f.app,
+        "memory_forget",
+        json!({"scope": "memory", "episode": root_b}),
+        A,
+    )
+    .await;
+    assert_eq!(out["deleted_count"], 1, "the other session's note survived");
+}
+
 /// A compaction inside a sub-task: the handle it hands out still names the
 /// session, for a read and for a write, while another session is active.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_handle_of_a_session_start_inside_a_sub_task_names_the_session() {
     let (f, root_a, _) = two_sessions("handle-sub-task").await;
-    let start = |session: &'static str, source: &'static str| {
-        let app = &f.app;
-        async move {
-            let q = SessionStartQuery {
-                principal: Some("default"),
-                session_id: Some(session),
-                source: Some(source),
-                plugin_version: None,
-                plugin_hooks_digest: None,
-                launcher: None,
-                project: None,
-                token_rejected: false,
-            };
-            hook_session_start(app, q).await
-        }
-    };
-    let first = start("session-a", "startup").await;
+
+    let first = start_session(&f, "session-a", "startup").await;
     assert_eq!(advertised(&first), &root_a[..12]);
     let sub = call_from(
         &f.app,
@@ -365,12 +415,12 @@ async fn the_handle_of_a_session_start_inside_a_sub_task_names_the_session() {
     )
     .await;
     assert_eq!(sub["parent_id"], json!(root_a), "fixture: {sub}");
-    let compacted = start("session-a", "compact").await;
+    let compacted = start_session(&f, "session-a", "compact").await;
     let handle = advertised(&compacted);
     assert_eq!(handle, &root_a[..12]);
 
     // Another session takes the pointer, and the client sends no header.
-    start("session-b", "startup").await;
+    start_session(&f, "session-b", "startup").await;
     let none = Who::default();
     let search = json!({"query": "heron north pond"});
     call_from(&f.app, "memory_search", with(search, handle), none).await;

@@ -1169,9 +1169,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. The one exception is the session handle `episode`: every
-tool takes it, listed in its schema or not
-([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
+accepted names. Tools accept `episode` even when the schema omits it.
+On `memory_forget` and `memory_consolidation_candidates` it filters notes
+by full episode ID, so omit the [session handle](episodes.md) there. Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1

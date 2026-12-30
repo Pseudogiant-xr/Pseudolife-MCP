@@ -179,7 +179,7 @@ fn mcp_memory_consolidation_candidates<'a>(
         let min_cluster_size = count_arg(a, "min_cluster_size", 2);
         let max_clusters = count_arg(a, "max_clusters", 10);
         let ready = app.service.ensure_init().await.map_err(internal)?;
-        candidates(
+        let mut out = candidates(
             &app.service,
             &ready,
             CandidateArgs {
@@ -193,7 +193,13 @@ fn mcp_memory_consolidation_candidates<'a>(
                 max_clusters,
             },
         )
-        .await
+        .await?;
+        if out["count"] == 0 && out["episode"].as_str().is_some_and(|id| !id.is_empty()) {
+            out["note"] = json!(
+                "No clusters found. The episode filter limits candidates to one full episode ID."
+            );
+        }
+        Ok(out)
     })
 }
 
