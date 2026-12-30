@@ -1755,7 +1755,7 @@ impl Adapter {
     ) -> Result<Arc<Self>, Failure> {
         // A re-entry starts again at the bank check, as each attempt did.
         budget.set(Step::BankCheck);
-        let client = Client::builder().redirect(reqwest::redirect::Policy::none());
+        let client = crate::http_client::builder().redirect(reqwest::redirect::Policy::none());
         let client = if direct { client.no_proxy() } else { client }
             .build()
             .map_err(|_| Failure::local("transport_unavailable"))?;

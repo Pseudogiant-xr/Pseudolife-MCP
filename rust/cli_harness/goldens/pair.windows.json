@@ -4110,12 +4110,12 @@
   "defer-proxy-environment": {
    "home": null,
    "utc_offset": 39600,
-   "exit": 5,
-   "stdout": "",
-   "stderr": "cGFpcjogdGhlIGRhZW1vbiBhdCB7REFFTU9OfSBhY2NlcHRlZCB0aGUgY29kZSBidXQgcmVmdXNlZCB0aGUgbmV3IHRva2VuIG9uIGFuIGF1dGhlbnRpY2F0ZWQgcmVxdWVzdC4ge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbiBpcyBrZXB0OiB0aGUgY29kZSBtYXkgYWxyZWFkeSBiZSBzcGVudCwgYW5kIHRoaXMgZmlsZSBpcyB0aGUgb25seSBjb3B5IG9mIGEgdG9rZW4gdGhlIGRhZW1vbiBtYXkgbm93IGFjY2VwdC4gUmUtcnVuIGBwc2V1ZG9saWZlLW1jcCBjb25uZWN0IDx1cmw+IC0tdG9rZW4tZmlsZSB7SE9NRX1cLnBzZXVkb2xpZmUtbWNwXGJhbmtzXEJBTktcbGFwdG9wLnRva2VuYCBvbmNlIHRoZSBkYWVtb24gYW5zd2VyczsgZGVsZXRlIHRoZSBmaWxlIG9ubHkgaWYgdGhlIG9wZXJhdG9yIHJlLWludml0ZXMgdGhpcyBtYWNoaW5lDQo=",
+   "exit": 0,
+   "stdout": "cGFpcmVkOiBsYXB0b3AgKHRpZXIgd3JpdGVyKSBvbiB7REFFTU9OfQ0KdG9rZW4gZmlsZToge0hPTUV9XC5wc2V1ZG9saWZlLW1jcFxiYW5rc1xCQU5LXGxhcHRvcC50b2tlbg0K",
+   "stderr": "",
    "window": [
-    1798156505.617359,
-    1798156507.7498388
+    1798600535.2754822,
+    1798600535.39032
    ],
    "requests": [
     {
@@ -4131,7 +4131,15 @@
       "content-type": "application/json",
       "x-fixture-digest-of-a-token-file": "matches"
      },
-     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"800e1c21e2764ade807d31957394e8756192ef492a932e0c8352993198a16c78\"}"
+     "body": "{\"code\": \"ABCDEFGHJKMN\", \"token_sha256\": \"5f8d6cbc202dfc56bfef8b3ff87f4e9f6e0de5df20e73928b9ae7451d6853e72\"}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/episodes?limit=1",
+     "headers": {
+      "authorization": "Bearer 58jfEshXXL_rKPVYPxoD6VF60kl6WzwdwkVeE67U-44"
+     },
+     "body": ""
     }
    ],
    "arm": "rust",
@@ -4151,7 +4159,7 @@
     ".pseudolife-mcp/banks": "dir",
     ".pseudolife-mcp/banks/BANK": "dir",
     ".pseudolife-mcp/banks/BANK/.pseudolife-setup.lock": "file:",
-    ".pseudolife-mcp/banks/BANK/laptop.token": "file:S0ZhbUhFSnhjQ2UyQWEzOXZfR1IweHNIQXY0dTF5S0NhWHozNllvTno5UQ==",
+    ".pseudolife-mcp/banks/BANK/laptop.token": "file:NThqZkVzaFhYTF9yS1BWWVB4b0Q2VkY2MGtsNld6d2R3a1ZlRTY3VS00NA==",
     ".pseudolife-mcp/banks/BANK/pseudolife-bank-address": "file:aHR0cDovLzEyNy4wLjAuMTo8cG9ydD4K"
    },
    "modes": {}
@@ -4520,10 +4528,10 @@
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
   "defer-proxy-environment": {
-   "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",
+   "commit": "70198358d8c44d047ef1aeaa5c4eedd366b2e64c",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "5e7af8a68b1ecd453d0645063a0c8308136aa0ae956044c8254e732f2be27827"
+   "candidate_sha256": "12ceecf6e1dc4f525f9aaec0a57235def14227bb9775389e8b1957d98f943869"
   },
   "defer-repeated-option": {
    "commit": "816f2dd54a885e0be6eb7174868ea1797c90d703",

@@ -70,7 +70,7 @@ pub(crate) async fn route(mut req: Request<'_>, maintainer_path: bool) -> Respon
 
 #[cfg(test)]
 #[path = "console_bank_tests.rs"]
-mod bank_tests;
+pub(crate) mod bank_tests;
 
 #[cfg(test)]
 mod tests {

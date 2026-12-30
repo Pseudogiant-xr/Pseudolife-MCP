@@ -364,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 9
+$NativeInstallerProtocol = 10
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -1696,10 +1696,12 @@ function Invoke-ClientOnlyPreflight {
         }
         Assert-ClientTokenFile
     }
-    # A redirect is refused, as curl -f and the shim refuse one.
+    # A redirect is refused, as curl -f and the shim refuse one. A proxy in
+    # the environment cannot reach this computer's own loopback.
     $daemonHealth = $null
+    $here = if (Test-LoopbackUrl $DaemonUrl) { @{ NoProxy = $true } } else { @{} }
     try {
-        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0
+        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0 @here
     } catch { $daemonHealth = $null }
     if (-not $daemonHealth -or ($daemonHealth.status -ne "ok")) {
         Write-Host "client-only install: no healthy daemon answered at $DaemonUrl/health.$clientOnlyVia"
@@ -1831,7 +1833,7 @@ if (-not $ClientOnly) {
         $retiredCode = 0
         $retiredRuns = $false
         try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -MaximumRedirection 0 -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode -ErrorAction SilentlyContinue
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
@@ -2808,6 +2810,8 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
     # file is backed up first); editable, self-spawning and unrecognised
     # registrations stay as they are. $RegisteredPath is accepted for the
     # callers' shape; the native step finds the registration itself.
+    # $script:shimGone says what to correct when the file that the registration
+    # starts is no longer on disk.
     if (-not (Install-ShimOnce)) { return $false }
     try {
         $output = @(& $script:shimInstallPath installer migrate-registrations --client $Client 2>&1)
@@ -2822,6 +2826,10 @@ function Test-ShimRegistrationMigrates($Client, $RegisteredPath = $null) {
             if ("$line" -match 'old Python client.*\)$') { Write-Host ("  " + ("$line" -replace '^[^(]*\(', '' -replace '\)$', '')) }
         }
         return $true
+    }
+    elseif ("$($output | Select-Object -First 1)".StartsWith("$Client has a launcher that is gone: ")) {
+        $script:shimGone = "$($output[0])".Substring("$Client has a launcher that is gone: ".Length)
+        $output = @($output | Select-Object -Skip 1)
     }
     foreach ($line in $output) { Write-Host "  $line" }
     return [bool]$script:shimMigrated
@@ -3136,6 +3144,9 @@ foreach ($selectedClient in $clients) {
             source = "skip"; status = "unavailable"; instructions = "skipped"
             recovery = $null
         }
+        # Put back below with $env:, which takes a variable that was not set away again.
+        # [Environment]::SetEnvironmentVariable leaves an empty one in PowerShell 7.5 and
+        # later, and Compose lets an empty one win over ops/.env.
         $savedCredentialToken = [Environment]::GetEnvironmentVariable(
             "PSEUDOLIFE_MCP_TOKEN", "Process")
         $savedCredentialFile = [Environment]::GetEnvironmentVariable(
@@ -3212,9 +3223,9 @@ foreach ($selectedClient in $clients) {
             } else {
                 "The existing Codex registration names the daemon at $(if ($codexCredentialUrl) { $codexCredentialUrl } else { '(none)' }), not the daemon at $DaemonUrl. Edit it in place in the Codex config.toml: set PSEUDOLIFE_MCP_DAEMON_URL=$DaemonUrl in [mcp_servers.pseudolife-memory.env], then re-run."
             }
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN", $savedCredentialToken, "Process")
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN_FILE", $savedCredentialFile, "Process")
-            [Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_DAEMON_URL", $savedCredentialUrl, "Process")
+            $env:PSEUDOLIFE_MCP_TOKEN = $savedCredentialToken
+            $env:PSEUDOLIFE_MCP_TOKEN_FILE = $savedCredentialFile
+            $env:PSEUDOLIFE_MCP_DAEMON_URL = $savedCredentialUrl
         }
         if ($codexCredentialBootstrapFailed) {
             $codexCredentialFailure = $codexSetup.recovery
@@ -3232,12 +3243,9 @@ foreach ($selectedClient in $clients) {
             } catch {
                 $setupLaunchFailed = $true
             } finally {
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_TOKEN", $savedCredentialToken, "Process")
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_TOKEN_FILE", $savedCredentialFile, "Process")
-                [Environment]::SetEnvironmentVariable(
-                    "PSEUDOLIFE_MCP_DAEMON_URL", $savedCredentialUrl, "Process")
+                $env:PSEUDOLIFE_MCP_TOKEN = $savedCredentialToken
+                $env:PSEUDOLIFE_MCP_TOKEN_FILE = $savedCredentialFile
+                $env:PSEUDOLIFE_MCP_DAEMON_URL = $savedCredentialUrl
             }
             try {
                 if ($setupLaunchFailed) { throw "Codex setup launch failed" }
@@ -3604,6 +3612,7 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
 # >>> client registrations >>>
 function Install-SelectedClient([string]$selectedClient) {
     $PSNativeCommandUseErrorActionPreference = $false
+    $script:shimGone = $null
     if ($selectedClient -eq "antigravity") {
         if ($Transport -ne "shim" -or -not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
             Write-ClientSetupFailure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with -Transport shim."
@@ -3713,7 +3722,6 @@ function Install-SelectedClient([string]$selectedClient) {
             $codexGuardUnverified = $false
             if (($Transport -eq "shim") -and -not (Test-McpHttpRegistration $existingCodexGuard) -and -not (Test-McpHttpRegistration $existingCodex)) {
                 if (-not (Test-NoSpawnGuardEnabled $existingCodexGuard)) {
-                    Write-UnverifiedNoSpawnGuard "Codex" "codex mcp get pseudolife-memory --json"
                     $codexGuardUnverified = $true
                 }
                 $registeredShim = Get-RegisteredStdioCommand $existingCodex
@@ -3777,11 +3785,14 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "codex" "The existing Codex registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "codex" $script:shimGone
                 } else {
                     Write-Warning "The existing Codex stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["codex"] = "present-custom"
                 }
-                if ($codexGuardUnverified) {
+                if ($codexGuardUnverified -and -not $script:shimGone) {
+                    Write-UnverifiedNoSpawnGuard "Codex" "codex mcp get pseudolife-memory --json"
                     Set-ClientSetupFailure "codex" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
@@ -3805,12 +3816,14 @@ function Install-SelectedClient([string]$selectedClient) {
                 # a still-booting Docker Desktop and shadow the real bank
                 # (2026-08-29 incident). Flag repeated per pair: codex's
                 # --env takes one KEY=VALUE per occurrence.
+                # The '--' is quoted: PowerShell keeps a bare one from a .ps1,
+                # which is what npm installs (issue #2788).
                 if ($codexConnectionConfigured -and $codexCredentialFile) {
-                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 $envFlag "PSEUDOLIFE_MCP_DAEMON_URL=$codexCredentialUrl" $envFlag "PSEUDOLIFE_MCP_TOKEN_FILE=$codexCredentialFile" -- $script:shimInstallPath
+                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 $envFlag "PSEUDOLIFE_MCP_DAEMON_URL=$codexCredentialUrl" $envFlag "PSEUDOLIFE_MCP_TOKEN_FILE=$codexCredentialFile" '--' $script:shimInstallPath
                 } elseif ($codexConnectionConfigured) {
-                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 $envFlag "PSEUDOLIFE_MCP_DAEMON_URL=$codexCredentialUrl" -- $script:shimInstallPath
+                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 $envFlag "PSEUDOLIFE_MCP_DAEMON_URL=$codexCredentialUrl" '--' $script:shimInstallPath
                 } else {
-                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 -- $script:shimInstallPath
+                    codex mcp add pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=codex $envFlag PSEUDOLIFE_MCP_NO_SPAWN=1 '--' $script:shimInstallPath
                 }
                 Register-Result "codex" "shim-env" "Wired into Codex via the pseudolife-mcp shim - per-session identity (a Codex session no longer inherits a concurrent Claude session's episode)."
                 if ($mcpState["codex"] -eq "shim-env") { Set-CodexRuntimeDefaults }
@@ -3841,39 +3854,36 @@ function Install-SelectedClient([string]$selectedClient) {
             }
         }
     } elseif ($selectedClient -eq "gemini") {
-        $geminiList = gemini mcp list 2>$null
-        if ("$geminiList" -match "pseudolife-memory") {
-            $geminiRegistration = ("$geminiList" -split "`r?`n" | Where-Object { $_ -match 'pseudolife-memory:' } | Select-Object -First 1)
-            if (-not $geminiRegistration) {
-                Write-ClientSetupFailure "gemini" "Gemini CLI did not return a usable Pseudolife registration. Check gemini mcp list, then rerun the installer."
-                return
-            }
+        # The client reads the entry in Gemini's own settings file. The text of
+        # `gemini mcp list` decides nothing: it went from stdout to stderr
+        # once, and `gemini mcp add` replaces an entry without asking, so only
+        # a file that certainly has none gets one (issue #2789).
+        $script:geminiSettingsFile = if ($env:GEMINI_CLI_HOME) { Join-Path $env:GEMINI_CLI_HOME ".gemini/settings.json" } else { "~/.gemini/settings.json" }
+        $guardOutput = Invoke-NativeHelper credentials gemini-guard --daemon-url $clientDaemonUrl
+        $guardReport = try { $guardOutput -join "`n" | ConvertFrom-Json } catch { $null }
+        if ($guardReport.entry -in "stdio", "http") {
             $geminiGuardUnverified = $false
             $geminiCredential = $null
-            if (($Transport -eq "shim") -and -not (Test-McpHttpRegistration "$geminiRegistration")) {
-                # The CLI list omits env. Inspect only the named registration
-                # and distinguish "missing guard" from "cannot read settings".
-                $geminiSettings = Join-Path $env:USERPROFILE ".gemini\settings.json"
-                $guardOutput = Invoke-NativeHelper credentials gemini-guard --config $geminiSettings 2>$null
-                $guardReport = try { $guardOutput -join "`n" | ConvertFrom-Json } catch { $null }
+            if (($Transport -eq "shim") -and $guardReport.entry -eq "stdio") {
+                # Distinguish "missing guard" from "cannot be read".
                 $geminiCredential = $guardReport.credential
                 switch ($guardReport.status) {
                     "enabled" { }
                     "absent" {
-                        Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in ~/.gemini/settings.json"
                         $geminiGuardUnverified = $true
                     }
                     default {
                         $script:geminiGuardWarning = $true
-                        Write-Warning "The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json."
+                        Write-Warning "The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)."
                     }
                 }
-                $bareRegisteredShim = "$geminiRegistration" -match '(?i)pseudolife-memory:\s*pseudolife-mcp(?:\.exe)?\s*\(stdio\)'
+                $geminiCommand = [string]$guardReport.command
+                $bareRegisteredShim = $geminiCommand -match '(?i)^pseudolife-mcp(?:\.exe)?$'
                 $managedRegisteredShim = $bareRegisteredShim
                 if (-not $managedRegisteredShim) {
                     $knownInstalledShim = Resolve-InstalledShimPath
-                    if ($knownInstalledShim -and ("$geminiRegistration" -match '(?i)pseudolife-memory:\s*(.+?)\s*\(stdio\)')) {
-                        $registeredShim = if (Test-Path -LiteralPath $Matches[1] -PathType Leaf) { (Resolve-Path -LiteralPath $Matches[1]).Path } else { $null }
+                    if ($knownInstalledShim) {
+                        $registeredShim = if (Test-Path -LiteralPath $geminiCommand -PathType Leaf) { (Resolve-Path -LiteralPath $geminiCommand).Path } else { $null }
                         $pathComparison = if ($env:OS -eq "Windows_NT") { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
                         $managedRegisteredShim = $registeredShim -and [string]::Equals($registeredShim, $knownInstalledShim, $pathComparison)
                     }
@@ -3928,30 +3938,51 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "gemini" $script:shimGone
                 } else {
                     Write-Warning "The existing Gemini CLI stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["gemini"] = "present-custom"
                 }
-                if ($geminiGuardUnverified) {
+                if ($geminiGuardUnverified -and -not $script:shimGone) {
+                    Write-UnverifiedNoSpawnGuard "Gemini CLI" "the pseudolife-memory entry in $($script:geminiSettingsFile)"
                     Set-ClientSetupFailure "gemini" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
                 Step "MCP server already wired into Gemini CLI - registration preserved."
                 $mcpState["gemini"] = "present"
             }
-            if ($tokenState -in "minted", "present", "remote" -and (Test-McpHttpRegistration "$geminiRegistration")) {
+            # As for Claude Code below: connect re-points an entry that it can
+            # write; one that still names another daemon is left as it is.
+            if ($ClientOnly -and $guardReport.bank -ne "this" -and -not $script:clientSetupFailures["gemini"]) {
+                if ($guardReport.entry -eq "http") {
+                    # One command: Gemini CLI swaps the entry in one step, and
+                    # a rerun would refuse a pairing code that is spent.
+                    $geminiSwap = "PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile", "PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl", $script:shimInstallPath |
+                        ForEach-Object { if ($_ -match '^[\w=:./\\-]+$') { $_ } else { "'" + "$_".Replace("'", "''") + "'" } }
+                    Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration is an HTTP one for another address than $clientDaemonUrl and was left as it is. To replace it with one for that daemon, run: gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 -e $($geminiSwap[0]) -e $($geminiSwap[1]) pseudolife-memory $($geminiSwap[2])"
+                    return
+                }
+                Write-ClientSetupFailure "gemini" "The existing Gemini CLI registration does not name the daemon at $clientDaemonUrl and was left as it is. Edit it in place in $($script:geminiSettingsFile) and set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile."
+                return
+            }
+            if ($tokenState -in "minted", "present", "remote" -and $guardReport.entry -eq "http") {
                 Write-ClientHttpAuthResult "gemini" -Existing
                 return
             }
             if ($tokenState -in "minted", "present", "remote" -and
                 $script:connectedClients -notcontains "gemini" -and -not $script:clientSetupFailures["gemini"]) {
-                if ($geminiCredential -eq "missing" -and -not ($env:PSEUDOLIFE_MCP_TOKEN -or $env:PSEUDOLIFE_MCP_TOKEN_FILE)) {
-                    Write-ClientSetupFailure "gemini" "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in ~/.gemini/settings.json to a valid token file, then rerun."
+                # An entry at another bank keeps that bank's rules.
+                if ($geminiCredential -eq "missing" -and $guardReport.bank -ne "other" -and -not ($env:PSEUDOLIFE_MCP_TOKEN -or $env:PSEUDOLIFE_MCP_TOKEN_FILE)) {
+                    Write-ClientSetupFailure "gemini" "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in $($script:geminiSettingsFile) to a valid token file, then rerun."
                 } elseif (-not $geminiCredential -and $geminiTokenFile) {
-                    $script:geminiCredentialWarning = "The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile if it has no credential."
+                    $script:geminiCredentialWarning = "The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in $($script:geminiSettingsFile) and set PSEUDOLIFE_MCP_TOKEN_FILE=$geminiTokenFile if it has no credential."
                     Write-Warning $script:geminiCredentialWarning
                 }
             }
+        } elseif ($guardReport.entry -ne "none") {
+            $geminiRecovery = if ($guardReport.recovery) { [string]$guardReport.recovery } else { "The native client could not read the settings file of Gemini CLI, so it was left as it is. Rerun the installer." }
+            Write-ClientSetupFailure "gemini" $geminiRecovery
         } elseif (($Transport -eq "shim") -and (Install-ShimOnce)) {
             # Probe gemini's own spelling (`-e, --env`): the command below
             # emits the short form, so a help listing only `-e` must still
@@ -3990,7 +4021,6 @@ function Install-SelectedClient([string]$selectedClient) {
             $claudeGuardUnverified = $false
             if (($Transport -eq "shim") -and -not (Test-McpHttpRegistration $existingClaude)) {
                 if (-not (Test-NoSpawnGuardEnabled $existingClaude)) {
-                    Write-UnverifiedNoSpawnGuard "Claude Code" "claude mcp get pseudolife-memory"
                     $claudeGuardUnverified = $true
                 }
                 $registeredShim = Get-RegisteredStdioCommand $existingClaude
@@ -4054,11 +4084,15 @@ function Install-SelectedClient([string]$selectedClient) {
                     } else {
                         Write-ClientSetupFailure "claude" "The existing Claude Code registration was preserved, but its pseudolife-mcp native client install failed - see the message above and re-run."
                     }
+                } elseif ($script:shimGone) {
+                    Write-ClientSetupFailure "claude" $script:shimGone
+                    return
                 } else {
                     Write-Warning "The existing Claude Code stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update."
                     $mcpState["claude"] = "present-custom"
                 }
                 if ($claudeGuardUnverified) {
+                    Write-UnverifiedNoSpawnGuard "Claude Code" "claude mcp get pseudolife-memory"
                     Set-ClientSetupFailure "claude" "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 }
             } else {
@@ -4122,9 +4156,9 @@ function Install-SelectedClient([string]$selectedClient) {
                     # state directory that keeps a resumed session's board
                     # address.
                     if ($claudeTokenFile) {
-                        claude mcp add --scope user pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 "PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile" "PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl" "PSEUDOLIFE_AGENT_STATE_DIR=$claudeAgentStateDir" -- $script:shimInstallPath
+                        claude mcp add --scope user pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 "PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile" "PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl" "PSEUDOLIFE_AGENT_STATE_DIR=$claudeAgentStateDir" '--' $script:shimInstallPath
                     } else {
-                        claude mcp add --scope user pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 -- $script:shimInstallPath
+                        claude mcp add --scope user pseudolife-memory $envFlag PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 '--' $script:shimInstallPath
                     }
                     Register-Result "claude" "shim-env" "Wired into Claude Code via the pseudolife-mcp shim - per-session identity (required for correct episodes with concurrent sessions)."
                 } else {
@@ -4351,9 +4385,12 @@ if (-not $ClientOnly) {
         "$(Invoke-NativeHelper published-address 2>$null)".Trim()
     }
     if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
+    # A proxy in the environment cannot reach this computer's own loopback, and
+    # another computer cannot answer for it: no redirect, as curl follows none.
+    $here = if (Test-LoopbackUrl $healthAt) { @{ NoProxy = $true; MaximumRedirection = 0 } } else { @{} }
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {
-            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3 @here
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }
@@ -4808,7 +4845,7 @@ function Get-ClientSetupWarnings {
         "Codex hook setup needs attention. $(Get-CodexHookCompletionReason)"
     }
     if ($script:codexRuntimeDefaults -eq "failed") { "Codex runtime defaults were not confirmed. $script:codexRuntimeRecovery" }
-    if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json." }
+    if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)." }
     if ($script:geminiCredentialWarning) { $script:geminiCredentialWarning }
     if ($script:codexInstructionWarning -or $codexSetup.instructions_error) { "Codex standing instructions could not be written. Check the Codex home and file permissions." }
     foreach ($state in $instrState.Values) {

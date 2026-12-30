@@ -529,11 +529,11 @@ fn register_command(client: &str, ctx: &Ctx) -> Result<String, Refusal> {
     };
     Ok(match client {
         "claude-code" => format!(
-            "claude mcp add --scope user {SERVER} {} -- {shim}",
+            "claude mcp add --scope user {SERVER} {} \"--\" {shim}",
             flags("-e", "claude-code")
         ),
         "codex" => format!(
-            "codex mcp add {SERVER} {} -- {shim}",
+            "codex mcp add {SERVER} {} \"--\" {shim}",
             flags("--env", "codex")
         ),
         "gemini" => format!(
@@ -1062,7 +1062,7 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 }
 
 fn gemini_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
-    let place = json::gemini()?;
+    let place = json::gemini()?.swap_remove(0);
     let (data, error) = data_of(files::read_json(&place.path)?);
     if let Some(error) = error {
         return Ok(vec![manual(

@@ -2347,3 +2347,11 @@ fn a_named_own_backup_that_is_gone_is_refused_as_missing() {
     );
     assert!(site.restores.is_empty());
 }
+
+#[test]
+fn the_check_that_this_computer_reaches_the_moved_bank() {
+    crate::http_client::tests::reaches_the_bank(|url| {
+        let health = get_json(&format!("{url}/health")).unwrap();
+        assert_eq!(health["status"], "ok");
+    });
+}

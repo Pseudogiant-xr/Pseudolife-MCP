@@ -140,7 +140,7 @@ impl Upstream {
     ) -> Result<RunningService<RoleClient, ClientConfig>, ClientInitializeError> {
         // Match Python's per-operation client ownership as well as its fresh
         // MCP initialization: neither sockets nor session state are retained.
-        let http = reqwest::Client::builder()
+        let http = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .default_headers(headers)
@@ -472,7 +472,7 @@ async fn cleanup_failed_initialization(
         .session
         .clone();
     if let Some(session) = session
-        && let Ok(client) = reqwest::Client::builder()
+        && let Ok(client) = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(5))
@@ -515,4 +515,25 @@ fn mapped(
         timed_out,
         observation.credential_failed,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http_client::tests::{reaches_the_bank, wait};
+
+    #[test]
+    fn the_end_of_an_mcp_session() {
+        reaches_the_bank(|url| {
+            let observation = Observation {
+                session: Some("one".into()),
+                ..Default::default()
+            };
+            wait(cleanup_failed_initialization(
+                &format!("{url}/mcp"),
+                &Arc::new(Mutex::new(observation)),
+                Default::default(),
+            ));
+        });
+    }
 }

@@ -295,9 +295,9 @@ prior executable-directory lookup; this follow-up does not claim macOS testing.
   Windows registry (WinINet) and macOS `_scproxy` settings. The native probes
   connect directly and the platform settings are not consulted. A set proxy
   variable is reported by name only in `proxy`; whether the shim proxies the
-  daemon URL is decided with the shim's own rules (hyper-util's matcher:
-  scheme-aware, `NO_PROXY` applied), and only then does a handshake failure
-  name `NO_PROXY`.
+  daemon URL is decided with the shim's own rules (scheme-aware, `NO_PROXY`
+  applied, never for a loopback address), and only then does a handshake
+  failure name `NO_PROXY`.
 - https daemons: TLS trust is the native shim's reqwest/rustls
   configuration, not CPython's default `ssl` context.
 - Closed stdout: the oracle's print raises and CPython exits 120 after a

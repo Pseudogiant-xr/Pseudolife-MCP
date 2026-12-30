@@ -235,6 +235,173 @@ fn a_self_spawning_registration_is_left_alone() {
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
+/// Another bank is no reason to touch an entry, and neither is a
+/// `pseudolife-mcp` that is no longer on disk. The report says what to correct
+/// in the entry, whatever bank it names, and prints no command: one that
+/// removes the entry loses it when the installer then refuses to make a new one.
+#[test]
+fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_what_to_correct() {
+    let home = Home::new();
+    home.install_native();
+    let gone = home.0.join("old-place").join(BINARY);
+    let launcher = json!(home.layout().launcher).to_string();
+    for (client, app, file) in [
+        ("claude-code", "Claude Code", "claude/.claude.json"),
+        ("codex", "Codex", "codex/config.toml"),
+        ("gemini", "Gemini CLI", ".gemini/settings.json"),
+    ] {
+        let file = home.0.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for (address, bank) in [
+            (None, "It names no bank."),
+            (Some(""), "It names no bank."),
+            (
+                Some("http://127.0.0.1:8765"),
+                "It names the bank at http://127.0.0.1:8765.",
+            ),
+            (
+                Some("http://localhost:8766"),
+                "It names the bank at http://localhost:8766.",
+            ),
+            (
+                Some("https://[2001:db8::1]"),
+                "It names the bank at https://[2001:db8::1]:443.",
+            ),
+            (
+                Some("https://me:synthetic@bank.example.com"),
+                "The address of its bank cannot be read.",
+            ),
+        ] {
+            for guard in [true, false] {
+                let mut env = json!({"PSEUDOLIFE_MCP_TOKEN": "synthetic"});
+                if let Some(address) = address {
+                    env["PSEUDOLIFE_MCP_DAEMON_URL"] = json!(address);
+                }
+                if guard {
+                    env["PSEUDOLIFE_MCP_NO_SPAWN"] = json!("1");
+                }
+                let text = if client == "codex" {
+                    // A JSON string is a TOML one.
+                    let command = json!(gone);
+                    let mut text = format!(
+                        "[mcp_servers.pseudolife-memory]\ncommand = {command}\ncwd = \"own\"\n\n[mcp_servers.pseudolife-memory.env]\n"
+                    );
+                    for (key, value) in env.as_object().unwrap() {
+                        text.push_str(&format!("{key} = {value}\n"));
+                    }
+                    text
+                } else {
+                    let entry = json!({"command": gone, "timeout": 7, "cwd": "own", "env": env});
+                    json!({"mcpServers": {"pseudolife-memory": entry}}).to_string()
+                };
+                fs::write(&file, &text).unwrap();
+                let output = home.run(&["migrate-registrations", "--client", client, "--json"]);
+                assert_eq!(output.status.code(), Some(0), "{output:?}");
+                assert_eq!(fs::read_to_string(&file).unwrap(), text);
+                let report = report(&output);
+                assert_eq!(report["registrations"], json!([]), "{report}");
+                assert_eq!(report["old_unregistered"], json!([]), "{report}");
+                assert_eq!(report["left"][0]["state"], "gone", "{report}");
+                let detail = report["left"][0]["detail"].as_str().unwrap();
+                let start = format!(
+                    "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in ",
+                    gone.display()
+                );
+                let end = format!(
+                    " was left as it is. {bank} To start Pseudolife from it again, set `command` in that entry to {launcher}. If its `cwd` or its login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) is gone too, or its bank has another address now (`PSEUDOLIFE_MCP_DAEMON_URL`), correct that as well.{} The rest can stay.",
+                    if guard {
+                        ""
+                    } else {
+                        " It also needs `PSEUDOLIFE_MCP_NO_SPAWN` set to \"1\"."
+                    }
+                );
+                assert!(
+                    detail.starts_with(&start) && detail.ends_with(&end),
+                    "{detail}"
+                );
+                for never in [
+                    " mcp remove",
+                    "ops/install.sh",
+                    r"ops\install.ps1",
+                    "synthetic",
+                ] {
+                    assert!(!detail.contains(never), "{never}: {detail}");
+                }
+            }
+        }
+    }
+}
+
+/// Near misses: the launcher itself, also with a folder of the user's own,
+/// another program that is gone, and a `pseudolife-mcp` that is there but that
+/// nothing here installed, on Windows also written without its `.exe`.
+#[test]
+fn an_entry_that_is_not_gone_is_left_without_that_advice() {
+    let home = Home::new();
+    home.install_native();
+    let file = home.0.join(".gemini").join("settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let foreign = home.0.join("own").join(BINARY);
+    fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+    fs::write(&foreign, "own bridge").unwrap();
+    for (command, state) in [
+        (home.layout().launcher, "current"),
+        (home.0.join("old-place").join("bridge"), "unmanaged"),
+        #[cfg(windows)]
+        (foreign.with_extension(""), "unknown"),
+        (foreign, "unknown"),
+    ] {
+        let entry =
+            json!({"command": command, "cwd": "own", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}});
+        let text = json!({"mcpServers": {"pseudolife-memory": entry}}).to_string();
+        fs::write(&file, &text).unwrap();
+        let output = home.run(&["migrate-registrations", "--client", "gemini", "--json"]);
+        let report = report(&output);
+        let row = if state == "current" {
+            &report["registrations"][0]
+        } else {
+            &report["left"][0]
+        };
+        assert_eq!(row["state"], state, "{report}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_gemini_file_with_comments_is_read_and_never_rewritten() {
+    let home = Home::new();
+    home.install_native();
+    let layout = home.layout();
+    // GEMINI_CLI_HOME takes the place of the home folder.
+    let folder = home.0.join("gemini-home").join(".gemini");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("settings.json");
+    let run = |command: &Path| {
+        let text = format!(
+            "{{\n  // mine\n  \"mcpServers\": {{\"pseudolife-memory\": {{\"command\": {}, \"env\": {{\"PSEUDOLIFE_MCP_NO_SPAWN\": \"1\"}}}}}}\n}}\n",
+            serde_json::to_string(command).unwrap()
+        );
+        fs::write(&file, &text).unwrap();
+        let output = home
+            .command(&["migrate-registrations", "--client", "gemini", "--json"])
+            .env("GEMINI_CLI_HOME", home.0.join("gemini-home"))
+            .output()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        report(&output)
+    };
+    let current = run(&layout.launcher);
+    assert_eq!(current["registrations"][0]["state"], "current", "{current}");
+    let old = run(&layout.root.join("000001").join(BINARY));
+    assert_eq!(old["registrations"][0]["state"], "failed", "{old}");
+    let detail = old["registrations"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("has comments"), "{detail}");
+    assert!(
+        detail.contains(&layout.launcher.display().to_string()),
+        "{detail}"
+    );
+}
+
 #[test]
 fn moves_python_registrations_keeps_editable_ones_and_names_the_old_client() {
     let home = Home::new();

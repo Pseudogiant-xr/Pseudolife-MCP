@@ -720,7 +720,7 @@ impl Board {
     async fn probe_unbounded(&self) -> Option<bool> {
         let snapshot = self.runtime.provider.snapshot().ok()?;
         let token = snapshot.token()?;
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .ok()?;

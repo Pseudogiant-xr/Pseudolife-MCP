@@ -264,10 +264,9 @@ pub(super) fn truthy(value: &Value) -> bool {
 
 /// The proxy variables this environment sets, by name only (a proxy URL
 /// may carry credentials). Doctor's own probes connect to the daemon
-/// directly; the shim it starts, like every client's shim, uses reqwest's
-/// proxy, which is hyper-util's `Matcher::from_system()` (this build has no
-/// system-proxy feature, so it is the environment alone: `HTTP_PROXY`,
-/// `HTTPS_PROXY`, `ALL_PROXY` by scheme, `NO_PROXY` exceptions).
+/// directly; the shim it starts, like every client's shim, follows them as
+/// [`crate::http_client`] does: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` by
+/// scheme, `NO_PROXY` exceptions, and never for a loopback address.
 fn proxy_variables() -> Vec<String> {
     let mut names: Vec<String> = std::env::vars_os()
         .filter(|(name, value)| {
@@ -284,16 +283,6 @@ fn proxy_variables() -> Vec<String> {
     names
 }
 
-/// Whether the shim's own proxy rules send a request for `url` through a
-/// proxy: the same matcher reqwest builds, asked about this daemon URL.
-fn shim_proxies(url: &str) -> bool {
-    url.parse::<http::Uri>().is_ok_and(|uri| {
-        hyper_util::client::proxy::matcher::Matcher::from_system()
-            .intercept(&uri)
-            .is_some()
-    })
-}
-
 /// The report line for set proxy variables (names only).
 fn proxy_note(names: &[String], routes: bool) -> String {
     let names = names.join(", ");
@@ -303,7 +292,7 @@ fn proxy_note(names: &[String], routes: bool) -> String {
         )
     } else {
         format!(
-            "{names} set: not used for this daemon (its scheme has no proxy set, or NO_PROXY names its host), so doctor's probes and the shim both connect directly."
+            "{names} set: not used for this daemon (its address is this computer's own loopback, its scheme has no proxy set, or NO_PROXY names its host), so doctor's probes and the shim both connect directly."
         )
     }
 }
@@ -1067,7 +1056,7 @@ async fn diagnose(
             .map_or(Value::Null, |token| json!(token_hash_prefix(token))),
     );
     // Only a URL that validated can be proxied; nothing is sent otherwise.
-    let proxy_routes = url.as_deref().is_some_and(shim_proxies);
+    let proxy_routes = url.as_deref().is_some_and(crate::http_client::proxied);
     if url.is_some()
         && proxy_names
             .iter()

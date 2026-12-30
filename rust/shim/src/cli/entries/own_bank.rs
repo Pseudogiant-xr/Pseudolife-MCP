@@ -146,7 +146,10 @@ impl Container {
             &self.endpoint,
             "exec",
             name,
+            // Docker can give the container a proxy for other computers.
             "curl",
+            "--noproxy",
+            "*",
             "-s",
             "--max-time",
             "5",
@@ -489,7 +492,11 @@ mod tests {
             assert_eq!(arguments[..2], ["--host", self.endpoint]);
             match arguments[2] {
                 "inspect" => self.container.clone(),
-                "exec" => (0, self.health.borrow_mut().remove(0).to_string()),
+                "exec" => {
+                    // The bank inside is never asked for through a proxy.
+                    assert_eq!(arguments[4..7], ["curl", "--noproxy", "*"]);
+                    (0, self.health.borrow_mut().remove(0).to_string())
+                }
                 other => panic!("{other}"),
             }
         }

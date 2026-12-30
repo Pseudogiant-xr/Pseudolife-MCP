@@ -29,6 +29,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -313,6 +314,8 @@ function global:docker {
     return
 }
 function global:Invoke-RestMethod {
+    if ($args -notcontains '-NoProxy') { throw 'through the proxy' }
+    if ("$args" -notlike '*-MaximumRedirection 0*') { throw 'follows a redirect' }
     Add-Content -LiteralPath "$ScenarioDir\calls.log" -Value "health"
     return [pscustomobject]@{ status = "ok"; schema = 52; db = "ok" }
 }
@@ -323,6 +326,35 @@ _REVOKE_FAILS_PS1_STUB = _APPLY_PS1_STUB.replace(
     '    $global:LASTEXITCODE = 0\n',
     '    $global:LASTEXITCODE = if (($a -join " ") -cmatch "REVOKE CONNECT") { 1 } else { 0 }\n')
 
+
+
+@requires_pwsh
+@pytest.mark.parametrize("answers, code, asked", [
+    ("ok", 0, 1), ("redirect,silent,ok", 0, 3), ("redirect", 1, 3)])
+def test_the_pg18_cutover_waits_for_the_daemon_on_this_computer(tmp_path, answers, code, asked):
+    """The last step of migrate-pg18.ps1. A redirect to another computer's
+    healthy daemon is no answer, and neither is anything through a proxy."""
+    text = (REPO / "ops" / "migrate-pg18.ps1").read_text(encoding="utf-8")
+    script = tmp_path / "wait.ps1"
+    script.write_text(r"""
+$answers = '%s' -split ','; $script:asked = 0
+function Fail($why) { "ABORT $why asked=$script:asked"; exit 1 }
+function Get-Date { [datetime]::new(2026, 1, 1).AddSeconds(40 * $script:asked) }
+function Start-Sleep { }
+function Invoke-RestMethod($Uri, [switch]$NoProxy, $MaximumRedirection = 5, $TimeoutSec) {
+    $answer = $answers[[Math]::Min($script:asked++, $answers.Count - 1)]
+    if (-not $NoProxy -or $answer -eq 'silent') { throw 'no answer' }
+    if ($answer -eq 'redirect' -and $MaximumRedirection -eq 0) { throw 'redirect' }
+    [pscustomobject]@{ status = 'ok'; schema = $answer; storage = 's'; db = 'd' }
+}
+""" % answers + text[text.rindex("$deadline = "):] + '\n"asked=$script:asked"\n', encoding="utf-8")
+    proc = subprocess.run([PWSH, "-NoProfile", "-File", str(script)], capture_output=True,
+                          text=True, timeout=60)
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    assert f"asked={asked}" in proc.stdout
+    assert ("daemon healthy: schema ok" in proc.stdout) == (code == 0), proc.stdout
+
+
 _APPLY_SH_STUB = """
 docker() {
     echo "docker $*" >> "$SCENARIO_DIR/calls.log"
@@ -330,6 +362,7 @@ docker() {
     return 0
 }
 curl() {
+    case " $* " in *" --noproxy * "*) ;; *) return 7 ;; esac
     echo "health" >> "$SCENARIO_DIR/calls.log"
     echo '{"status": "ok"}'
 }

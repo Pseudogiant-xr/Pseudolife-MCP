@@ -28,7 +28,8 @@ pub(super) struct Reply {
     /// The I/O cause, when available, of a failed body read.
     pub(super) body_io_error: Option<io::ErrorKind>,
     /// [`get_bounded`] only: a redirect this port does not follow where
-    /// urllib would (an `ftp:` target, a target that is not text).
+    /// urllib would (an `ftp:` target, a target that is not text, one from
+    /// loopback to another computer).
     pub(super) unsupported: bool,
 }
 
@@ -50,10 +51,12 @@ pub(super) type Limits = (Option<usize>, Option<usize>);
 ///   Authorization value already encoded as Latin-1;
 /// - with `follow`, 301/302/303/307/308 are followed under
 ///   `HTTPRedirectHandler`'s limits (a URL at most four times, at most ten
-///   distinct targets); otherwise a 3xx comes back as the reply.
+///   distinct targets), and never from a loopback address to another
+///   ([`crate::http_client::redirects`]); otherwise a 3xx comes back as the
+///   reply.
 ///
 /// https verifies against the system trust store, as CPython's default
-/// context does; proxy settings are not consulted (declared deferral). `None` is a
+/// context does; it connects directly, whatever proxy the environment names. `None` is a
 /// transport failure, a malformed or short reply, or a redirect past the
 /// limits.
 pub(super) async fn get(
@@ -237,6 +240,9 @@ async fn request(
             _ => return stop(reply, false),
         }
         let next: String = next.into();
+        if crate::http_client::leaves_loopback(origin, &next) {
+            return stop(reply, true);
+        }
         if visited.get(&next).copied().unwrap_or(0) >= 4 || visited.len() >= 10 {
             return stop(reply, false);
         }
@@ -954,11 +960,14 @@ mod tests {
         assert!(get(&origin, "/a", None, timeout, true).await.is_none());
         task.abort();
         target_task.abort();
-        // No target, a refused scheme, the repeat limit: the 3xx itself.
+        // No target, a refused scheme, the repeat limit, a target off this
+        // computer: the 3xx itself.
         for (extra, unsupported) in [
             ("", false),
             ("Location: gopher://x/y\r\n", false),
             ("Location: /a\r\n", false),
+            // Another computer cannot answer for the bank on this one.
+            ("Location: http://192.0.2.1:8765/b\r\n", true),
             ("Location: ftp://x/y\r\n", true),
         ] {
             let (port, task) =

@@ -25,6 +25,7 @@ use tokio_postgres::Client;
 use super::cursors::{self, Failure, Policy};
 use super::token;
 use crate::config::{Config, DreamConfig};
+use crate::episodes::{Episode, EpisodeLog};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::Ready;
 
@@ -493,22 +494,20 @@ pub(super) fn by_float(a: f64, b: f64) -> std::cmp::Ordering {
     a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// `len(_pending_inference_candidates())` (`service_dream.py:3167-3195`).
-async fn infer_pending(
+/// The pass and its status select the same sessions under the writer lock.
+/// Only the pass needs to build their extractor context.
+pub(super) async fn inference_sessions<'a>(
     ready: &Ready,
-    log: &crate::episodes::EpisodeLog,
+    log: &'a EpisodeLog,
     cursor_ts: f64,
-) -> Result<usize, ToolError> {
-    let counts = episode_entry_counts(ready);
+) -> Result<Vec<(&'a Episode, Vec<String>)>, ToolError> {
     let mut roots = closed_roots(log, |e| e.ended_at.is_some_and(|t| t > cursor_ts));
     roots.sort_by(|a, b| by_float(a.ended_at.unwrap_or(0.0), b.ended_at.unwrap_or(0.0)));
     if roots.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
-    // Every episode with an outcome, read once: the cursor passes only
-    // sessions inference looked at, so where every session logs its own
-    // outcomes all of them stay past it, and one count each held the write
-    // lock through this whole list for every Overview (#2549).
+    // Sessions that report their own outcomes can stay past the cursor
+    // indefinitely. Read the signals once for all of them (#2549, #2553).
     let signalled: std::collections::HashSet<String> =
         crate::txn::with_client(ready.storage.client(), |c| async move {
             c.query(
@@ -522,22 +521,32 @@ async fn infer_pending(
         .iter()
         .map(|r| r.get(0))
         .collect();
-    let mut out = 0;
+    let counts = episode_entry_counts(ready);
+    // Walk down from each disjoint root instead of scanning the log per
+    // root. Only membership matters here: context uses log order for titles.
+    let mut children: std::collections::HashMap<&str, Vec<String>> = Default::default();
+    for ep in &log.episodes {
+        if let Some(parent) = ep.parent_id.as_deref() {
+            children.entry(parent).or_default().push(ep.id.clone());
+        }
+    }
+    let mut out = Vec::new();
     for root in roots {
-        let ids = subtree(log, &root.id);
-        if ids
-            .iter()
-            .map(|i| counts.get(i).copied().unwrap_or(0))
-            .sum::<usize>()
-            == 0
+        let mut ids = vec![root.id.clone()];
+        let mut i = 0;
+        while i < ids.len() {
+            if let Some(descendants) = children.remove(ids[i].as_str()) {
+                ids.extend(descendants);
+            }
+            i += 1;
+        }
+        if ids.iter().any(|id| signalled.contains(id))
+            || !ids.iter().any(|id| counts.contains_key(id))
         {
             continue;
         }
-        if ids.iter().any(|id| signalled.contains(id)) {
-            continue;
-        }
-        out += 1;
-        if out >= INFER_CANDIDATE_LIMIT {
+        out.push((root, ids));
+        if out.len() >= INFER_CANDIDATE_LIMIT {
             break;
         }
     }
@@ -916,7 +925,7 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
         && has_extractor
     {
         let (ts, retry, _) = load_cursor(client, INFER_CURSOR_KEY).await?;
-        (infer_pending(ready, &ws.log, ts).await?, retry)
+        (inference_sessions(ready, &ws.log, ts).await?.len(), retry)
     } else {
         (0, 0)
     };
