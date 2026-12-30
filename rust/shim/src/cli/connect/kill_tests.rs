@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Codex's app-server, as far as `connect` uses it: the user's file and one
 /// write of a server's variables.
@@ -321,7 +322,19 @@ pub(super) fn hash(token: &str) -> String {
         .collect()
 }
 
-fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io::Result<()> {
+// Each parallel row starts its own banks and children on the same thread.
+// Record only phases and ephemeral peer ports, never request data.
+type Events = Arc<Mutex<Vec<(Instant, u16, &'static str)>>>;
+thread_local! {
+    static EVENTS: Events = Events::default();
+}
+
+fn serve(
+    stream: std::net::TcpStream,
+    id: &str,
+    shown: &Mutex<Shown>,
+    note: impl Fn(&'static str),
+) -> std::io::Result<()> {
     let mut stream = stream;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
@@ -346,6 +359,12 @@ fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io
     let mut body = vec![0; length];
     std::io::Read::read_exact(&mut reader, &mut body)?;
     let asks_the_board = path.starts_with("/api/hook/coordination-start");
+    note(match path.as_str() {
+        "/health" => "health read",
+        "/api/pair" => "pair read",
+        _ if asks_the_board => "board read",
+        _ => "other request read",
+    });
     let (status, body, board) = {
         let mut bank = shown.lock().unwrap();
         let board = match &bank.board {
@@ -407,7 +426,9 @@ fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io
         stream,
         "HTTP/1.1 {status} X\r\n{board}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
-    )
+    )?;
+    note("answered");
+    Ok(())
 }
 
 pub(super) fn bank(id: &'static str, tokens: &[&str]) -> Bank {
@@ -419,14 +440,22 @@ pub(super) fn bank(id: &'static str, tokens: &[&str]) -> Bank {
         ..Shown::default()
     }));
     let state = Arc::clone(&shown);
+    let events = EVENTS.with(Arc::clone);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             if state.lock().is_ok_and(|bank| bank.closed) {
                 break;
             }
             let state = Arc::clone(&state);
+            let events = events.clone();
+            let port = stream.peer_addr().map_or(0, |peer| peer.port());
+            let note = move |phase: &'static str| {
+                events.lock().unwrap().push((Instant::now(), port, phase))
+            };
+            note("accepted");
             std::thread::spawn(move || {
-                let _ = serve(stream, id, &state);
+                let _ = serve(stream, id, &state, &note);
+                note("closed");
             });
         }
     });
@@ -654,10 +683,24 @@ fn a_connect_that_the_kill_table_stops() {
             std::fs::write(of("file"), of("text")).unwrap();
         })));
     }
-    if let Ok(later) = std::fs::read(BETWEEN) {
-        let later: Value = serde_json::from_slice(&later).unwrap();
-        let skip = std::cell::Cell::new(later["skip"].as_u64().unwrap_or(0));
-        crate::fault::watch(Some(Box::new(move || {
+    let between = std::fs::read(BETWEEN)
+        .ok()
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap());
+    let skip = Cell::new(
+        between
+            .as_ref()
+            .and_then(|later| later["skip"].as_u64())
+            .unwrap_or(0),
+    );
+    let started = Instant::now();
+    let last = Arc::new(Mutex::new((0_u32, Duration::ZERO)));
+    let writes = last.clone();
+    crate::fault::watch(Some(Box::new(move || {
+        {
+            let mut point = writes.lock().unwrap();
+            *point = (point.0 + 1, started.elapsed());
+        }
+        if let Some(later) = &between {
             let of = |key: &str| later[key].as_str().unwrap();
             let there = std::fs::read_to_string(of("seen"));
             let there = there.is_ok_and(|text| text.contains(of("text_there")));
@@ -668,10 +711,16 @@ fn a_connect_that_the_kill_table_stops() {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, of("text")).unwrap();
             }
-        })));
-    }
-    std::thread::spawn(|| {
+        }
+    })));
+    std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(60));
+        let point = last.try_lock().ok().map(|point| *point);
+        let _ = writeln!(
+            std::io::stderr(),
+            "\nconnect watchdog after {:?}, last write (number, elapsed) {point:?}",
+            started.elapsed()
+        );
         std::process::exit(TOO_LONG);
     });
     // The runtime has this one thread, so the stand-ins hold for all of it.
@@ -742,7 +791,45 @@ fn run(home: &Home, stop: Option<u32>, arguments: &[&str]) -> (i32, String) {
     if let Some(stop) = stop {
         child.env(crate::fault::STOP_AT, stop.to_string());
     }
+    EVENTS.with(|events| events.lock().unwrap().clear());
+    let start = Instant::now();
+    // A late watchdog alone cannot tell us whether the parent stalled too.
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let sampler = std::thread::spawn(move || {
+        let mut previous = start;
+        let mut longest = (Duration::ZERO, Duration::ZERO);
+        loop {
+            let result = finished.recv_timeout(Duration::from_secs(1));
+            let now = Instant::now();
+            longest = longest.max((now.duration_since(previous), previous.duration_since(start)));
+            if result != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                return longest;
+            }
+            previous = now;
+        }
+    });
     let output = child.output().unwrap();
+    drop(done);
+    let (longest, at) = sampler.join().unwrap();
+    if output.status.code() == Some(TOO_LONG) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let watchdog = stderr
+            .lines()
+            .find(|line| line.starts_with("connect watchdog"))
+            .unwrap_or("missing child watchdog report");
+        let events = EVENTS.with(|events| {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(at, port, phase)| (at.saturating_duration_since(start), *port, *phase))
+                .collect::<Vec<_>>()
+        });
+        panic!(
+            "{watchdog}, stop {stop:?}, parent elapsed {:?}, longest sample gap {longest:?} at {at:?}, bank events {events:?}",
+            start.elapsed()
+        );
+    }
     let text = [output.stdout, output.stderr].concat();
     let text = String::from_utf8_lossy(&text).replace("\r\n", "\n");
     (output.status.code().unwrap(), text)
