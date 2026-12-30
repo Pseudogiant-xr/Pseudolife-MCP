@@ -600,8 +600,9 @@ An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
 is no longer on disk. The installer leaves it as it is too, and says what to do.
 For the bank that you are installing for, it prints two commands: the app's own
 command that removes the entry, and the installer again. Removing the entry also
-removes your own settings in it. For any other bank it names the bank and the
-path to set as `command` in the entry. An entry that names one of the client's
+removes your own settings in it. For any other bank, or when Docker does not
+publish this computer's bank at that address, it prints no command that removes
+the entry, and names the path to set as `command` in it. An entry that names one of the client's
 numbered versions directly (a folder under `runtimes`) counts as an old
 launcher, also when that version is no longer on disk: the installer backs the
 file up, sets `command` to the installed launcher and removes `cwd`.

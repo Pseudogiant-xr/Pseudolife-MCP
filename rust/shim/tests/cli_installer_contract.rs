@@ -1,5 +1,6 @@
 //! `pseudolife-mcp installer migrate-registrations`: the installers' move of
 //! Python client registrations to the native launcher, in a private home.
+mod common;
 mod native_binary_fixture;
 use pseudolife_stdio::runtime::{self, BINARY, Layout, UpdateLock};
 use serde_json::{Value, json};
@@ -68,6 +69,7 @@ impl Home {
             .env("PSEUDOLIFE_SHIM_RUNTIMES", layout.root)
             .env("PSEUDOLIFE_SHIM_LAUNCHER", layout.launcher)
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:1")
+            .envs(common::docker::environment(&self.0))
             .arg("installer")
             .args(args)
             .current_dir(&self.0);
@@ -295,6 +297,7 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
     let sh = ["--installer", "sh", "--daemon-url", HERE];
     let ps1 = ["--installer", "ps1", "--daemon-url", HERE];
     let far_run = ["--daemon-url", FAR, "--token-file", run_file];
+    common::docker::stand_in(&home.0, 8765, None);
     // The bank of this run, named or not: two commands. The second one gives
     // an own token file only for a bank on another computer.
     for (client, name, remove) in [
@@ -389,6 +392,31 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
                 "{detail}"
             );
         }
+    }
+    // The installer gives an app this computer's token only at the address at
+    // which Docker publishes the daemon, so it would refuse the second command
+    // here. A bank on another computer is not asked about.
+    common::docker::stand_in(&home.0, 8766, None);
+    for client in ["claude-code", "codex", "gemini"] {
+        for (env, bank) in [
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE}),
+                "names the bank at http://127.0.0.1:8765",
+            ),
+            (json!({}), "names no bank"),
+        ] {
+            let detail = run(client, env, &sh);
+            assert!(
+                detail.contains(bank) && detail.contains("set `command` in that entry to "),
+                "{detail}"
+            );
+            assert!(
+                !detail.contains(" mcp remove") && !detail.contains("ops/install.sh"),
+                "{detail}"
+            );
+        }
+        let far = json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR});
+        assert!(run(client, far, &far_run).contains(" mcp remove "));
     }
 }
 

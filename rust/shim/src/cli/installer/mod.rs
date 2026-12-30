@@ -473,9 +473,12 @@ fn left_detail(kind: &str) -> &'static str {
 /// that removes an entry.
 ///
 /// The two commands that replace the entry come only when it names no bank or
-/// the one of this run, because this run has just passed the checks that the
-/// second command makes. Of any other bank that is not known: once the first
-/// command has removed the entry, a refusal of the second would lose it.
+/// the one of this run, and the second command would not be refused: it runs
+/// the checks that this run has just passed, and for this computer's bank also
+/// the one of the address, which is asked here because an installer goes on to
+/// the entries that are there when it fails. Of any other bank that is not
+/// known: once the first command has removed the entry, a refusal of the
+/// second would lose it.
 fn connect_again(
     registration: &Registration,
     options: &MigrateOptions,
@@ -511,23 +514,39 @@ fn connect_again(
         .as_str()
         .filter(|value| !value.trim().is_empty())
         .map(Address::parse);
+    let this_run = match &named {
+        None => true,
+        Some(Ok(url)) => reached && own.as_ref() == Some(url),
+        Some(Err(_)) => false,
+    };
+    let accepted = || {
+        let url = options.daemon_url.as_deref().unwrap_or(DEFAULT_URL);
+        options.token_file.is_some() || crate::cli::update::own_address(url, None).is_ok()
+    };
+    if !this_run || !accepted() {
+        let bank = match named {
+            None => "It names no bank.".to_owned(),
+            Some(Ok(url)) => format!("It names the bank at {url}."),
+            Some(Err(_)) => "The address of its bank cannot be read.".to_owned(),
+        };
+        // An address that was refused may have to change as well.
+        let rest = if this_run {
+            ""
+        } else {
+            "; everything else in it can stay"
+        };
+        // A JSON string is a TOML one, so it fits each of the files.
+        return Some(format!(
+            "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}{rest}.",
+            json!(launcher)
+        ));
+    }
     let bank = match named {
-        None => "The entry names no bank, and the second command connects to the one of this run."
-            .to_owned(),
-        Some(Ok(url)) if reached && own.as_ref() == Some(&url) => format!(
+        Some(Ok(url)) => format!(
             "The entry names the bank at {url}, and the second command connects to the same one."
         ),
-        other => {
-            let bank = match other {
-                Some(Ok(url)) => format!("It names the bank at {url}."),
-                _ => "The address of its bank cannot be read.".to_owned(),
-            };
-            // A JSON string is a TOML one, so it fits each of the files.
-            return Some(format!(
-                "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}; everything else in it can stay.",
-                json!(launcher)
-            ));
-        }
+        _ => "The entry names no bank, and the second command connects to the one of this run."
+            .to_owned(),
     };
     let windows = options
         .installer
