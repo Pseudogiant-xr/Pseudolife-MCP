@@ -10470,14 +10470,15 @@ The LongMemEval measurements cited in this section came from the Python engine.
   structurally inert with one band. It only bit on a multi-band preset
   with `recency_boost_enabled = true`, and those presets are retired.
 - **MIRAS preset `flat`** (default since 2026-08-15) — one band named
-  `flat` at capacity 5,250 (the previous continuum's summed total), with
-  a `balanced` retention policy. Eviction is a retention-scored **true
-  drop** that only fires at genuine capacity: it permanently deletes the
-  entry's row (superseded entries go first), is counted
-  (`memory_stats().true_drops` since start; `true_drops_total` and
-  `last_true_drop` all-time, kept in the `meta` table) and logged as a
-  WARNING naming the entry. A bank under real pressure is visible, never
-  silent.
+  `flat` at capacity 10,000 (5,250 up to release 0.34, the previous
+  continuum's summed total), with a `balanced` retention policy. A limit
+  you set yourself with the `custom` preset stays as you set it.
+  Eviction is a retention-scored **true drop** that only fires at
+  genuine capacity: it permanently deletes the entry's row (superseded
+  entries go first), is counted (`memory_stats().true_drops` since
+  start; `true_drops_total` and `last_true_drop` all-time, kept in the
+  `meta` table) and logged as a WARNING naming the entry. A bank under
+  real pressure is visible, never silent.
 
   This is the arm the preregistered flat-band verdict measured as tying
   the 8-band continuum on every gate (ranking, forced-eviction retention
@@ -10552,9 +10553,12 @@ The LongMemEval measurements cited in this section came from the Python engine.
      eviction.
 
   IDs, timestamps, supersession, episode links and other entry fields stay
-  unchanged, including rows in unrecognized bands. Capacity is at least
-  the old total, the complete row count and 5,250; larger banks use the
-  single-band custom layout below.
+  unchanged, including rows in unrecognized bands. When the old total and
+  the row count are both at most 5,250, the bank gets the default preset
+  and its limit of 10,000. A larger one gets the single-band custom layout
+  below, with the greater of the two as its limit; raise it if that leaves
+  too little room. The `capacity>=` in the command's report is the least
+  the config must hold from then on, not the limit.
 
   Banks that have not run this migration still accept existing presets on
   the retired Python daemon. A migrated bank must keep its matching flat
@@ -10602,7 +10606,9 @@ The LongMemEval measurements cited in this section came from the Python engine.
   (by default `<data_dir>/config.yaml`) and restart the daemon. Set
   `max_entries` above both numbers in the warning. For a custom preset,
   raise it on the existing band. For the default preset, merge this example
-  under the existing `memory:` key, keeping the band name `flat`:
+  under the existing `memory:` key, keeping the band name `flat`. Going
+  from 5,000 to 10,000 notes, with as many facts, cost about 110 MiB of
+  memory and 60 MiB of database in one test on made-up data:
 
   ```yaml
   memory:
@@ -10610,7 +10616,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
       preset: custom
       bands:
         - name: flat
-          max_entries: 10000   # size to the daemon's RAM and latency budget
+          max_entries: 20000   # size to the daemon's RAM and latency budget
           update_interval: 1000000000
           promotion_access_count: 1000000000
           promotion_surprise: 1.1
