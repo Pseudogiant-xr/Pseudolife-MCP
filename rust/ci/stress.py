@@ -396,17 +396,20 @@ def parse(selection: str) -> tuple[str, list[str]]:
         raise ValueError(f"selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; a selection "
                          f"holds one kind, so dispatch the {token_kind(stray)} item separately")
     nodes = tokens
+    prefix = "cargo:"
     if any(node.startswith("cargo-no-default:") for node in nodes):
-        if not all(node.startswith("cargo-no-default:") for node in nodes):
+        prefix = "cargo-no-default:"
+        if not all(node.startswith(prefix) for node in nodes):
             raise ValueError("select cargo-no-default: items separately from default features and other kinds")
-        nodes = ["cargo:" + node.removeprefix("cargo-no-default:") for node in nodes]
+        nodes = ["cargo:" + node.removeprefix(prefix) for node in nodes]
     if any(node.startswith("cargo:") for node in nodes):
         if not all(CARGO.fullmatch(node) for node in nodes):
-            raise ValueError(f"cargo selection {selection!r}: expected {CARGO_FORM} items, "
-                             "or cargo:<package>/lib[::<test>] (test/lib for an integration target named lib), "
+            form = CARGO_FORM.replace("cargo:", prefix)
+            raise ValueError(f"cargo selection {selection!r}: expected {form} items, "
+                             f"or {prefix}<package>/lib[::<test>] (test/lib for an integration target named lib), "
                              "separated by spaces and not mixed with other kinds")
         if any(cargo_item(node[6:])[1] == "bin/lib" for node in nodes):
-            raise ValueError("lib is reserved for library unit tests: use cargo:<package>/lib[::<test>]; "
+            raise ValueError(f"lib is reserved for library unit tests: use {prefix}<package>/lib[::<test>]; "
                              "a binary target named lib cannot be selected with bin/lib")
         database_profile([node[6:] for node in nodes])
         return "cargo", [node[6:] for node in nodes]

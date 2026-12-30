@@ -227,8 +227,10 @@ def test_no_default_features_apply_to_the_whole_archive(tmp_path, monkeypatch):
     assert stress.parse(selection) == ("cargo", names)
     with pytest.raises(ValueError, match="separately"):
         stress.parse(selection + " cargo:pseudolife-stdio/lib")
-    with pytest.raises(ValueError):
-        stress.parse("cargo-no-default:pseudolife-stdio/../bad")
+    for suffix in ("", "/../bad", "/bin/lib"):
+        with pytest.raises(ValueError, match="cargo-no-default:<package>/") as error:
+            stress.parse("cargo-no-default:pseudolife-stdio" + suffix)
+        assert "cargo:<package>/" not in str(error.value)
     calls = []
     monkeypatch.setattr(stress.subprocess, "run",
                         lambda argv, cwd: calls.append(argv) or SimpleNamespace(returncode=0))
