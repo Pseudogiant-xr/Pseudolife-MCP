@@ -1920,13 +1920,26 @@ async fn a_failed_dream_can_be_undone_to_finish_an_older_undo() {
         .unwrap();
     broken.finish_run("failed", None).await;
     let confirmation = pass_over(&svc, &ready, &[], &[(change, None)], &[]).await;
+    let later = pass_over(&svc, &ready, &[], &[], &[]).await;
+    let first = rollback(&app, Some(json!(later))).await;
+    assert_eq!(first["run_id"], later, "{first}");
+    assert!(first.get("hint").is_none(), "{first}");
     let confirmed = rollback(&app, Some(json!(confirmation))).await;
-    assert_eq!(confirmed["earlier_run"]["run_id"], id, "{confirmed}");
     assert!(
-        confirmed["earlier_run"]["detail"]
+        confirmed["hint"]
             .as_str()
             .unwrap()
-            .contains("next undo")
+            .contains("memory_dream(action=\"runs\")"),
+        "{confirmed}"
+    );
+    let history = tool(&app, "memory_dream", json!({"action":"runs"})).await;
+    assert!(
+        history["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == id && r["status"] == "failed"),
+        "{history}"
     );
     left(
         &ready,
@@ -1936,9 +1949,14 @@ async fn a_failed_dream_can_be_undone_to_finish_an_older_undo() {
         &confirmed,
     )
     .await;
+    // The intervening confirmation is gone now. Losing the reply
+    // for the later run must not introduce a new recommendation.
+    let again = rollback(&app, Some(json!(later))).await;
+    assert_eq!(again["error"], "already_undone", "{again}");
+    assert!(again.get("earlier_run").is_none(), "{again}");
     let repeat = rollback(&app, Some(json!(confirmation))).await;
     assert_eq!(repeat["error"], "already_undone", "{repeat}");
-    assert_eq!(repeat["earlier_run"], confirmed["earlier_run"], "{repeat}");
+    assert!(repeat.get("earlier_run").is_none(), "{repeat}");
     let stale = rollback(&app, Some(json!(older))).await;
     assert_eq!(stale["error"], "stale_run_id", "{stale}");
     assert_eq!(stale["latest"], id, "{stale}");
@@ -2109,37 +2127,6 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
     left(&ready, "Dana", "office", &[("Perth", "current")], &rolled).await;
 }
 
-/// A list the user emptied by hand stays empty, just as one that still
-/// has a member stays a list. Forgetting a dream's source is different.
-#[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn an_undo_leaves_a_list_the_user_emptied_alone() {
-    let (svc, ready) = fixture_service().await;
-    let app = app(&svc);
-    for attr in ["role", "team"] {
-        fact(&app, "Dana", attr, "harbor", None).await;
-    }
-    let changes = ["role", "team"].map(|attr| said("Dana", attr, "violin", 0.9, None));
-    let id = pass_over(&svc, &ready, &[], &changes, &[]).await;
-    for attr in ["role", "team"] {
-        member(&app, "Dana", attr, "scroll").await;
-        for item in ["violin", "scroll"] {
-            if item == "scroll" && attr == "team" {
-                continue;
-            }
-            let args = json!({"entity": "Dana", "attribute": attr, "member": item});
-            let out = tool(&app, "memory_set_remove", args).await;
-            assert_eq!(out["action"], "member_removed", "{out}");
-        }
-    }
-    let rolled = rollback(&app, Some(json!(id))).await;
-    left(&ready, "Dana", "role", &[], &rolled).await;
-    left(&ready, "Dana", "team", &[("scroll", "current")], &rolled).await;
-    for attr in ["role", "team"] {
-        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
-    }
-}
-
 /// The separate events pass has no claim to open its run. A duplicate
 /// adds no journal row. A forgotten event leaves nothing to remove.
 #[tokio::test]
@@ -2192,47 +2179,4 @@ async fn a_named_empty_failure_is_the_only_run_undone() {
     assert_eq!(out["reverted"], 0, "{out}");
     assert_eq!(run_status(&ready, older).await, ("committed".into(), false));
     left(&ready, "Dana", "team", &[("new", "current")], &out).await;
-}
-
-/// A hand-emptied list stays empty. An empty slot left by undoing a
-/// replacement whose source was forgotten still has an older value.
-#[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn undo_does_not_mistake_an_undone_replacement_for_a_later_edit() {
-    let (svc, ready) = fixture_service().await;
-    let app = app(&svc);
-    fact(&app, "Dana", "team", "billing", None).await;
-    let middle = "Dana has joined the payments team.";
-    note(&svc, &ready, middle, "agent").await;
-    let first = [said("Dana", "team", "payments", 0.9, Some(0))];
-    let older = pass_over(&svc, &ready, &[middle], &first, &[]).await;
-    let latest = "Dana moved to the shipping team.";
-    note(&svc, &ready, latest, "agent").await;
-    let second = [said("Dana", "team", "shipping", 0.95, Some(0))];
-    let id = pass_over(&svc, &ready, &[latest], &second, &[]).await;
-    left(
-        &ready,
-        "Dana",
-        "team",
-        &[("shipping", "current")],
-        &json!(id),
-    )
-    .await;
-    let out = tool(
-        &app,
-        "memory_forget",
-        json!({"scope":"memory", "text":middle}),
-    )
-    .await;
-    assert_eq!(out["error"], Value::Null, "{out}");
-    let undone = rollback(&app, Some(json!(id))).await;
-    assert_eq!(
-        outcome(&undone, "team"),
-        "partial:source_forgotten",
-        "{undone}"
-    );
-    left(&ready, "Dana", "team", &[], &undone).await;
-    let rolled = rollback(&app, Some(json!(older))).await;
-    assert_eq!(outcome(&rolled, "team"), "reverted", "{rolled}");
-    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
 }

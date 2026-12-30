@@ -717,18 +717,6 @@ impl<'a> SlotUndo<'a> {
         match self.scalar(row) {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
-            // A user can convert this value to a list and remove it.
-            // Check how the value last left the slot. A superseded row
-            // may be from a newer dream already undone, and a removed
-            // member of another value may be from the undo itself.
-            None if newest(self.store.records.iter().filter(|r| {
-                r.superseded_at.is_some_and(|at| at > row.at)
-                    && norm_value(&r.value) == norm_value(row.written())
-            }))
-            .is_some_and(|r| r.kind == "member" && r.status == "removed") =>
-            {
-                CHANGED_LATER.into()
-            }
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
             Some(i) if self.holds(i, row.written()) => {

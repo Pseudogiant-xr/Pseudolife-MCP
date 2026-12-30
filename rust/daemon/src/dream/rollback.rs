@@ -151,8 +151,7 @@ async fn admit(c: &Client, named: Option<Option<i64>>) -> Result<Admission, Tool
 
 /// The answer when nothing is left to undo of the run a caller names: it is
 /// undone, or not on record though a later run is (the retention prune took
-/// it). Neither undoes another run. Repeat the advice about an earlier
-/// interrupted dream in case the first answer was lost.
+/// it). Neither undoes another run.
 async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     let sql = "SELECT (SELECT status FROM dream_runs WHERE id = $1), \
                EXISTS (SELECT 1 FROM dream_runs WHERE id > $1)";
@@ -174,41 +173,23 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
         ),
         _ => return Ok(None),
     };
-    let mut answer = json!({"error": error, "run_id": id, "detail": detail});
-    if error == "already_undone"
-        && let Some(previous) = earlier_interruption(c, id).await?
-    {
-        answer["detail"] = json!(format!(
-            "Run {id} is undone already. Run {previous} is still on record."
-        ));
-        answer["earlier_run"] = earlier_advice(previous);
-    }
-    Ok(Some(answer))
-}
-
-fn earlier_advice(previous: i64) -> Value {
-    json!({
-        "run_id": previous,
-        "detail": format!("Run {previous} stopped part way through. A value it wrote stays in \
-            place when this run only confirmed or skipped it. To take that change back, use \
-            run_id {previous} on the next undo. Undo any newer dreams first.")
-    })
+    Ok(Some(
+        json!({"error": error, "run_id": id, "detail": detail}),
+    ))
 }
 
 /// A retry can merely confirm a value saved before a failure, or
 /// skip it because its trace is already present. In both cases it is
 /// the earlier run that owns the change. Look past empty failures by
 /// the same rule as admission, but never past another committed run.
-async fn earlier_interruption(c: &Client, id: i64) -> Result<Option<i64>, ToolError> {
+async fn earlier_interruption(c: &Client, id: i64) -> Result<bool, ToolError> {
     let row = c.query_opt(
-        "SELECT id, status FROM dream_runs r WHERE id < $1 AND (status = 'committed' OR \
+        "SELECT status FROM dream_runs r WHERE id < $1 AND (status = 'committed' OR \
           (status IN ('failed', 'running') AND (NOT tallies @> jsonb_build_object('journal_atomic', true) \
             OR EXISTS (SELECT 1 FROM dream_run_slots WHERE run_id = r.id)))) \
          ORDER BY id DESC LIMIT 1", &[&id],
     ).await.map_err(internal)?;
-    Ok(row
-        .filter(|r| r.get::<_, &str>(1) != "committed")
-        .map(|r| r.get(0)))
+    Ok(row.is_some_and(|r| r.get::<_, &str>(0) != "committed"))
 }
 
 /// The run's journal rows an earlier, unfinished undo has not done yet, and
@@ -641,8 +622,11 @@ pub(crate) async fn rollback(
     match marked {
         Ok(None) => return Ok(json!({"run_id": id})),
         Ok(Some(true)) => {
-            if let Some(previous) = earlier {
-                out.insert("earlier_run".into(), earlier_advice(previous));
+            if earlier {
+                out.insert("hint".into(), json!(
+                    "An earlier unfinished dream may still have changes in place. Check recent \
+                     runs and their status with memory_dream(action=\"runs\"). Increase limit for older runs."
+                ));
             }
         }
         Ok(Some(false)) => {

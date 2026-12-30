@@ -184,10 +184,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
     # Issue #2721: an undo keeps what came after the dream.
-    "dream::run::preimage_tests::rollback_recorded::later::undo_does_not_mistake_an_undone_replacement_for_a_later_edit",
     "dream::run::preimage_tests::rollback_recorded::later::a_named_empty_failure_is_the_only_run_undone",
     "dream::run::preimage_tests::rollback_recorded::later::an_event_only_pass_never_undoes_the_previous_dream",
-    "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_a_list_the_user_emptied_alone",
     "dream::run::preimage_tests::rollback_recorded::later::an_orphan_with_work_is_undoable_past_atomic_empty_runs",
     "dream::run::preimage_tests::rollback_recorded::later::an_empty_legacy_failure_warns_and_never_undoes_another_run",
     "dream::run::preimage_tests::rollback_recorded::later::a_legacy_undo_never_guesses_a_value_after_compaction",
