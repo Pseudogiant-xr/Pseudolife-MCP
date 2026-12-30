@@ -266,7 +266,7 @@ async fn a_search_alone_does_not_checkpoint_counters() {
 /// documents-reingest, documents-zero-clock
 #[tokio::test]
 #[ignore = "startup_ci.py gives each test a disposable bank and offline embedder"]
-async fn reingest_updates_the_first_chunk_and_preserves_the_old_tail() {
+async fn reingest_updates_the_first_chunk_and_removes_the_old_tail() {
     let root = std::env::temp_dir();
     let config = format!(
         "memory:\n  reference:\n    chunk_size: 50\n    chunk_overlap: 0\n    ingest_roots: [{}]",
@@ -274,7 +274,7 @@ async fn reingest_updates_the_first_chunk_and_preserves_the_old_tail() {
     );
     let f = open("reference-update", &config).await;
     let path = f.svc.data_dir.join("guide.txt");
-    // The chunk ID includes the first 100 characters. Change its end.
+    // Keep the header and change the end of the first chunk.
     let prefix = "Guide to restoring the bank. ".repeat(4);
     std::fs::write(
         &path,
@@ -295,7 +295,7 @@ async fn reingest_updates_the_first_chunk_and_preserves_the_old_tail() {
     assert_eq!(next["chunks_stored"], 1);
     f.expect_count(1, "SELECT count(*) FROM reference_chunks WHERE created_at=1 AND ingested_at>2 AND text LIKE '%revised.'").await;
     f.expect_count(
-        chunks - 1,
+        0,
         "SELECT count(*) FROM reference_chunks WHERE ingested_at=2",
     )
     .await;
@@ -309,7 +309,8 @@ async fn reingest_updates_the_first_chunk_and_preserves_the_old_tail() {
     )
     .await;
     let end = now();
-    assert_eq!(out["count"], chunks);
+    assert_eq!(out["count"], 1);
+    assert_eq!(next["chunks_replaced"], chunks);
     for hit in out["entries"].as_array().unwrap() {
         assert!((start..=end).contains(&hit["timestamp"].as_f64().unwrap()));
     }

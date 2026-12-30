@@ -1781,7 +1781,6 @@ dependencies = [
  "hyper",
  "indexmap",
  "libc",
- "md-5",
  "ndarray",
  "ort",
  "pdfium-render",
