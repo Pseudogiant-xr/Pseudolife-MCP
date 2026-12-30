@@ -1184,9 +1184,9 @@ search for the text first, or remove a copy with `memory_forget`.
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the
-accepted names. The one exception is the session handle `episode`: every
-tool takes it, listed in its schema or not
-([Episodes](episodes.md)). Before 0.17.0 such an argument was dropped without a word
+accepted names. Tools accept `episode` even when the schema omits it.
+On `memory_forget` and `memory_consolidation_candidates` it filters notes
+by full episode ID, so omit the [session handle](episodes.md) there. Before 0.17.0 such an argument was dropped without a word
 (`memory_search(limit=3)` returned the default 8 hits), so a caller that
 passed stray arguments now gets an error. Values are range-checked too:
 `top_k`, `memory_recent` `n` and the other counts must be at least 1
@@ -1199,6 +1199,10 @@ is `invalid_argument` naming the parameter, never echoing its value.
 The REST route `POST /api/facts/set` answers `400` with the same code and
 message to text that cannot be stored. It also answers `400` to `null` or an
 object in place of text, and to a confidence that its column cannot hold.
+On `/api/facts/set`, `/api/facts/resolve` and `/api/facts/forget`, supply
+the entity and attribute names as JSON strings. Other types return `400`
+with the field to correct. To forget all facts for an entity, omit
+`attribute` entirely. An explicit `null` is refused.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:

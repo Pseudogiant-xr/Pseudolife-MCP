@@ -209,6 +209,13 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
             &json!({"error":"method_not_allowed", "path":req.path}),
         ));
     }
+    if matches!(
+        req.path,
+        "/api/facts/set" | "/api/facts/resolve" | "/api/facts/forget"
+    ) && let Some(error) = req.invalid_name(&["entity", "attribute"])
+    {
+        return Some(error);
+    }
     Some(match answer(req).await {
         Ok(v) => json_response(200, &v),
         Err(Failure(status, text)) => json_response(status, &json!({"error":text})),
@@ -224,23 +231,20 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
     match path.as_str() {
         "/api/facts/set" => {
             let confidence = float(b.get("confidence").unwrap_or(&json!(0.8)))?;
-            let mut raw = Map::new();
-            for key in ["entity", "attribute", "value"] {
-                let v = match &b[key] {
-                    Value::String(_) => continue,
-                    // The bank keeps no text for these two.
-                    v @ (Value::Null | Value::Object(_)) => {
-                        let not = if v.is_null() { "null" } else { "an object" };
-                        let code = crate::storable::CODE;
-                        let text = format!("{code}: {key} must be text, not {not}");
-                        return Err(Failure(400, text));
-                    }
-                    // Zero as stored, however small it was written.
-                    v @ Value::Number(_) if kind(v) == "float" => json!(float(v)?),
-                    v => v.clone(),
-                };
-                raw.insert(key.into(), v);
-            }
+            // Only a value can retain a non-text JSON representation in memory.
+            let value = match &b["value"] {
+                Value::String(_) => None,
+                v @ (Value::Null | Value::Object(_)) => {
+                    let kind = if v.is_null() { "null" } else { "an object" };
+                    let code = crate::storable::CODE;
+                    return Err(Failure(
+                        400,
+                        format!("{code}: value must be text, not {kind}"),
+                    ));
+                }
+                v @ Value::Number(_) if kind(v) == "float" => Some(json!(float(v)?)),
+                v => Some(v.clone()),
+            };
             let authority = label(&b, "authority")?;
             let distortion = label(&b, "distortion_tolerance")?;
             let mut a = crate::fact_set::CortexWriteArgs::new(
@@ -248,7 +252,9 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                 &strip(&b["attribute"])?,
                 &strip(&b["value"])?,
             );
-            a.raw = raw;
+            if let Some(value) = value {
+                a.raw.insert("value".into(), value);
+            }
             a.confidence = confidence;
             a.support = Some(strip(&defaulted(&b, "origin", "agent"))?);
             a.freshness_class = strip(&defaulted(&b, "freshness_class", "auto"))?;
@@ -336,13 +342,9 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                 }
                 "/api/facts/forget" => {
                     let entity = strip(&b["entity"])?;
-                    let attribute = b
-                        .get("attribute")
-                        .filter(|v| !v.is_null())
-                        .map(strip)
-                        .transpose()?;
+                    let attribute = b.get("attribute").and_then(Value::as_str);
                     let mut result =
-                        crate::forget_tools::cortex_forget(&svc, &r, &entity, attribute.as_deref())
+                        crate::forget_tools::cortex_forget(&svc, &r, &entity, attribute)
                             .await
                             .map_err(service_error)?;
                     result["entity"] = b["entity"].clone();

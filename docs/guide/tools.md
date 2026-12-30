@@ -50,7 +50,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_session_title(title, episode?)` | Name THIS session's auto-opened episode (default titles are generic); `episode` is your session handle from the briefing — concurrent sessions share one HTTP connection, so pass it to land the rename on your own episode |
 | `memory_episode_start(title, hint?, episode?)` / `memory_episode_end(episode?)` | Open/close a nested sub-episode for a substantial task; entries stored while open carry its id; `episode` is your session handle so the nest/pop lands in your own tree when several sessions run concurrently |
 | `memory_episode_summary(id)` | Stats + tag/source distribution + recent entries within an episode |
-| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories ripe for consolidation |
+| `memory_consolidation_candidates(query?, episode?, ...)` | Cluster near-duplicate memories. Use a full episode ID for `episode` to limit candidates to one episode. A short session handle matches nothing. |
 | `memory_consolidate(replaces?, new_text, source?, tags?, entry_ids?)` | Replace selected entries with one canonical note; validate every ID (or unique exact text) before any changes |
 | `memory_graph_relate(src, relation, dst, ...)` | Assert a typed edge (closed relation vocabulary; re-assertion bumps confidence) |
 | `memory_graph_unrelate(src, relation, dst)` | Retract an edge (superseded, kept for audit) |
@@ -68,6 +68,8 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 - Scope `memory` selects by text/substring/source/episode/tag. Several
   filters narrow the match (AND across kinds, like `memory_search`).
+  Supply `episode` only to select notes from one episode. It takes the
+  full episode ID. A short session handle matches nothing.
 - In scope `memory`, a match over `memory.delete_confirm_threshold` entries
   (default 20) is refused with `would_delete` until the call repeats with
   `confirm_bulk=true`.
@@ -217,7 +219,9 @@ memory_supersede(
 
 `old_text=` still selects by the full stored text when that text is exactly
 unique among live entries; it is the legacy selector. Ambiguous or missing
-targets change nothing.
+targets change nothing. Superseding or consolidating notes also removes
+their dated events from search. The result gives `events_invalidated_count`
+when it hides any.
 
 **Hygiene** — `memory_forget` takes a scope:
 
@@ -240,6 +244,16 @@ targets change nothing.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - Forgetting a note deletes the dated events that name it as their
+    source. Forgetting a replacement clears its preview on older notes
+    once no other note holds the same text. Those older notes stay
+    superseded. The result includes `events_deleted_count` and
+    `previews_cleared_count` when the respective counts are positive.
+    These changes apply to new corrections and deletions. Upgrading leaves
+    events and previews from earlier operations untouched.
+  - Earlier lessons and the audit history of reinstatement decisions can
+    still contain the text. Forgetting cannot recall prompts already sent
+    or erase bytes from PostgreSQL dead tuples, write-ahead logs or backups.
   - A fact whose sources are not fully known (recorded before 0.30.0, or
     written or merged with a claim of unknown source, such as a dream
     claim or promotion made with `memory.traces.enabled` off) is never

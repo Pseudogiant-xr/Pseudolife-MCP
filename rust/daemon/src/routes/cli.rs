@@ -180,13 +180,11 @@ async fn episode_start(req: &mut Request<'_>) -> Response {
         (Ok(k), Ok(h)) => (k, h),
         (Err(m), _) | (_, Err(m)) => return refused(m),
     };
-    // `b.get("title") or "session"`: any falsy title is the default.
     let title = match body.get("title") {
-        Some(v) if crate::board::store::py_truthy(v) => match v {
-            Value::String(s) => s.clone(),
-            other => return refused(not_a_string("title", other)),
-        },
-        _ => "session".to_string(),
+        None => "session".to_string(),
+        Some(Value::String(s)) if s.is_empty() => "session".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => return refused(not_a_string("title", other)),
     };
     let principal = principal(req);
     let ready = match req.app.service.ensure_init().await {

@@ -45,7 +45,10 @@ SHADOW_TIMEOUT_S = 600
 # The writer guard's own two tests.
 WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
 HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
+# Random operations against a small model; random_bank.py runs more of them.
+RANDOM_BANK_TEST = "dream::run::preimage_tests::rollback_recorded::random_bank::bank_operations"
 BANK_IDENTITY_CHECKS = (
+    RANDOM_BANK_TEST,
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
@@ -64,6 +67,35 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # Memory writes, search and Console requests on isolated banks.
+    "store::gate_tests::behaviour_tests::disabled_lessons_refuse_the_signal_even_with_usable_ids",
+    "store::gate_tests::behaviour_tests::disabling_the_log_keeps_signals_and_explicit_reinforcement",
+    "store::gate_tests::behaviour_tests::a_correction_bypasses_the_novelty_gate",
+    "store::gate_tests::behaviour_tests::rejected_replacements_leave_all_sources_and_traces_live",
+    "store::gate_tests::behaviour_tests::hiding_traces_still_invalidates_the_replaced_source",
+    "store::gate_tests::behaviour_tests::a_zero_confirmation_limit_forgets_every_match_only",
+    "store::gate_tests::behaviour_tests::candidate_groups_respect_the_anchor_and_filters",
+    "store::gate_tests::behaviour_tests::a_search_alone_does_not_checkpoint_counters",
+    "store::gate_tests::behaviour_tests::reingest_updates_the_first_chunk_and_preserves_the_old_tail",
+    "store::gate_tests::behaviour_tests::a_lesson_joins_history_even_when_search_does_not_log",
+    "store::gate_tests::behaviour_tests::the_last_hop_survives_a_wide_first_hop",
+    "store::gate_tests::behaviour_tests::small_expansion_and_entity_budgets_bound_the_walk",
+    "store::gate_tests::behaviour_tests::a_total_search_ceiling_reports_the_cutoff",
+    "store::gate_tests::behaviour_tests::zero_search_limits_allow_the_walk_to_finish",
+    "store::gate_tests::behaviour_tests::fetching_a_note_shows_its_facts_and_credits_one_search_once",
+    "store::gate_tests::behaviour_tests::stats_count_queries_reads_interactions_and_frequently_served_notes",
+    "routes::console::bank_tests::behaviour_tests::non_text_fact_values_keep_their_types",
+    "routes::console::bank_tests::behaviour_tests::a_null_fact_never_replaces_the_value_or_enters_its_history",
+    "routes::console::bank_tests::behaviour_tests::forgetting_a_slot_clears_only_its_own_read_count",
+    "routes::console::bank_tests::behaviour_tests::corrections_and_merges_validate_every_selector_before_retirement",
+    "routes::console::bank_tests::behaviour_tests::a_merge_checks_content_before_converting_its_source",
+    "routes::console::bank_tests::behaviour_tests::malformed_graph_edits_do_not_reach_the_graph",
+    "routes::console::bank_tests::behaviour_tests::a_disabled_board_shows_neither_peers_nor_maintainer_mail",
+    "routes::console::bank_tests::behaviour_tests::maintainer_reads_require_board_admission",
+    "routes::console::bank_tests::behaviour_tests::searches_still_answer_with_logging_and_facts_disabled",
+    "routes::console::bank_tests::behaviour_tests::each_search_logs_one_event_on_either_side_of_the_confidence_floor",
+    "routes::console::bank_tests::behaviour_tests::an_expired_pointer_yields_to_request_session_headers",
+    "routes::signin::tests::a_browser_session_cannot_report_an_agent_wake",
     # A full band drops a note only with the commit that saves the next one.
     "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
@@ -74,6 +106,8 @@ BANK_IDENTITY_CHECKS = (
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
+    "mcp::handle_tests::the_hook_names_both_exact_episode_filters",
+    "mcp::handle_tests::the_session_handle_is_never_a_delete_selector",
     "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
     "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
     "mcp::handle_tests::the_board_list_ignores_the_handle",
@@ -121,6 +155,12 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_the_members_it_never_supplied",
     "dream::run::preimage_tests::forgetting_the_only_source_of_dreamed_members_retires_them",
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand",
+    "dream::run::preimage_tests::forget_sources::copies::forget_removes_the_event_and_undo_tolerates_its_absence",
+    "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
+    "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
+    "dream::run::preimage_tests::forget_sources::copies::a_refused_event_delete_leaves_the_note_and_event_together",
+    "dream::run::preimage_tests::forget_sources::copies::a_forget_between_event_and_journal_leaves_no_actor_or_description",
+    "dream::run::preimage_tests::forget_sources::copies::an_undo_waiting_on_a_forget_never_names_the_actor",
     "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
     "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
     "dream::run::preimage_tests::forget_sources::a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_say",
@@ -245,6 +285,11 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2608: a link decision is atomic and a batch reports each result.
+    "dream::judge::merge_queue_tests::accepts::a_failed_link_accept_leaves_no_edge_and_can_be_retried",
+    "dream::judge::merge_queue_tests::accepts::a_batch_reports_the_failure_between_two_settled_links",
+    "dream::judge::merge_queue_tests::accepts::a_failed_pair_dismissal_does_not_strengthen_the_link",
+    "dream::judge::merge_queue_tests::accepts::a_failed_rejection_keeps_the_automatic_decision_active",
     # Issue #2289: an accept is recorded, applied and settled together or not
     # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
     "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
@@ -253,6 +298,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
     "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # Issue #2607: a removed twin cannot erase an explicit statement.
+    "dream::judge::merge_queue_tests::accepts::a_removed_twin_yields_only_to_a_stated_link_in_either_direction",
     # What the deep dream merges on its own, what it queues instead, and what
     # its junk delete leaves alone.
     "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",
@@ -321,6 +368,14 @@ def shadow_fixture(root: Path) -> dict:
     return {"PL_SHADOW_EMBED_FIXTURE": str(model), "ORT_DYLIB_PATH": str(runtime)}
 
 
+def print_partial(expired: subprocess.TimeoutExpired) -> None:
+    """What a run printed before its time was up."""
+    for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
+        if stream:
+            print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
+                  end="", file=sink)
+
+
 def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     """Run the shadow refresh database tests on their own disposable bank."""
     name = pg.name(pg.PREFIX + "shadow_" + str(time.time_ns()))
@@ -334,10 +389,7 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
-                for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
-                    if stream:
-                        print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
-                              end="", file=sink)
+                print_partial(expired)
                 print(f"shadow refresh tests timed out after {SHADOW_TIMEOUT_S} s", file=sys.stderr)
                 return {"exit_code": None, "timed_out": True, "accepted": False}
             passed = re.search(r"test result: ok\. (\d+) passed", run.stdout)
@@ -360,9 +412,18 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
         try:
             with tempfile.TemporaryDirectory(prefix="pl-pgs-identity-") as scratch:
                 child = dict(env, PL_BANK_IDENTITY_TEST_DSN=dsn, **shadow_fixture(Path(scratch)))
+                if test.endswith("::an_expired_pointer_yields_to_request_session_headers"):
+                    child["PSEUDOLIFE_LEGACY_TRANSPORT_SESSION"] = "1"
+                    child["PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS"] = "1"
                 child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-                run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
-                                     cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                try:
+                    run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
+                                         cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                except subprocess.TimeoutExpired as expired:
+                    print_partial(expired)
+                    print(f"{test} timed out after 60 s", file=sys.stderr)
+                    result[test] = {"exit_code": None, "timed_out": True, "accepted": False}
+                    continue
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
                 result[test] = {"exit_code": run.returncode, "accepted": accepted}
                 if not accepted:

@@ -256,3 +256,6 @@ pub async fn dispatch_episode(mode: Option<&str>) -> Option<ExitCode> {
         _ => None,
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod command_tests;

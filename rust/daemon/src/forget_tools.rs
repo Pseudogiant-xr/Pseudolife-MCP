@@ -102,7 +102,13 @@ async fn forget(
         }
     };
     let (count_key, note) = if scope == "memory" {
-        ("deleted_count", NOTHING_DELETED)
+        let note = if opt_str(a, "episode").is_some() {
+            "Nothing deleted. The episode filter requires the full episode ID, and an entry \
+             must match every filter."
+        } else {
+            NOTHING_DELETED
+        };
+        ("deleted_count", note)
     } else {
         ("removed", NOTHING_REMOVED)
     };
@@ -214,12 +220,11 @@ pub(crate) async fn delete(
             "hint": "pass confirm_bulk=true to remove them",
         }));
     }
-    let (retained, lessons_retired, facts_retired, kept_unattributed, forgotten) =
-        if matches.is_empty() {
-            (HashSet::new(), false, Vec::new(), Vec::new(), Vec::new())
-        } else {
-            forget_entries(svc, ready, &ws, &matches).await?
-        };
+    let (retained, changed, facts_retired, kept_unattributed, forgotten) = if matches.is_empty() {
+        Default::default()
+    } else {
+        forget_entries(svc, ready, &ws, &matches).await?
+    };
     let removed: Vec<&Doomed> = matches
         .iter()
         .filter(|d| !retained.contains(&d.id))
@@ -233,13 +238,15 @@ pub(crate) async fn delete(
         for i in (0..bank.entries.len()).rev() {
             if gone.contains(&bank.entries[i].id) {
                 bank.remove(i);
+            } else if changed.previews.contains(&bank.entries[i].id) {
+                bank.entries[i].superseded_by_text = Some(String::new());
             }
         }
     }
     // `_refresh_source_retired_lessons_locked` after the resident delete: a
     // failure never fails the committed forget; the refresh stays pending
     // and runs before the next lesson read or save.
-    if lessons_retired && !crate::mutants::active("mcp-forget-lessons-stale") {
+    if changed.lessons_retired && !crate::mutants::active("mcp-forget-lessons-stale") {
         LESSON_REFRESH_PENDING.store(true, Ordering::SeqCst);
         if let Err(e) = ensure_lessons_refreshed(ready).await {
             eprintln!("forget committed; lesson refresh pending ({e})");
@@ -247,6 +254,12 @@ pub(crate) async fn delete(
     }
     let texts: Vec<&str> = removed.iter().take(20).map(|d| d.text.as_str()).collect();
     let mut out = json!({"deleted_count": removed.len(), "deleted_texts": texts});
+    if changed.events_deleted > 0 {
+        out["events_deleted_count"] = json!(changed.events_deleted);
+    }
+    if !changed.previews.is_empty() {
+        out["previews_cleared_count"] = json!(changed.previews.len());
+    }
     // The facts the forget left without a source and retired (#2377), named
     // so the caller sees what left its lists and slots; absent when none.
     if !facts_retired.is_empty() {
@@ -341,7 +354,10 @@ fn digest_cursor(raw: Option<Value>, regenerate: &BTreeSet<String>) -> Result<Va
 }
 
 /// What the forget transaction changed.
+#[derive(Default)]
 struct Forgotten {
+    events_deleted: u64,
+    previews: HashSet<i64>,
     /// Whether any lesson retired (`_lesson_source_refresh`).
     lessons_retired: bool,
 }
@@ -606,7 +622,7 @@ async fn forget_entries(
     ready: &Arc<Ready>,
     ws: &WriteState,
     matches: &[Doomed],
-) -> Result<(HashSet<i64>, bool, Vec<Value>, Vec<Value>, Vec<i64>), ToolError> {
+) -> Result<(HashSet<i64>, Forgotten, Vec<Value>, Vec<Value>, Vec<i64>), ToolError> {
     let root_of = |episode_id: Option<&str>| -> Option<String> {
         let mut ep = episode_id.and_then(|id| ws.log.get(id))?;
         let mut seen = HashSet::new();
@@ -643,7 +659,7 @@ async fn forget_entries(
         .map(|d| d.id)
         .collect();
     if ids.is_empty() {
-        return Ok((HashSet::new(), false, Vec::new(), Vec::new(), Vec::new()));
+        return Ok(Default::default());
     }
     let client = ready.storage.client();
     let matched: HashSet<i64> = matches.iter().map(|d| d.id).collect();
@@ -775,7 +791,7 @@ async fn forget_entries(
     }
     Ok((
         retained,
-        changed.lessons_retired,
+        changed,
         plan.named,
         plan.kept_unattributed,
         forgotten_ids,
@@ -957,13 +973,49 @@ async fn forget_entry_ids(
                 &[&DIGEST_CURSOR_KEY, cursor],
             )
             .await?;
-            let deleted = c
-                .execute("DELETE FROM entries WHERE id = ANY($1)", &[ids])
+            // Keep the journal's event id so an undo can report an absent
+            // event without retaining its actor or description.
+            c.execute(
+                "UPDATE dream_run_slots SET entity = '', entity_norm = '', new_value = '' \
+                 WHERE kind = 'event' AND src_entry_id = ANY($1)",
+                &[&lock],
+            )
+            .await?;
+            let events_deleted = c
+                .execute(
+                    "DELETE FROM chronicle_events WHERE src_entry_id = ANY($1)",
+                    &[&lock],
+                )
                 .await?;
-            if deleted != ids.len() as u64 {
+            let deleted = c
+                .query(
+                    "DELETE FROM entries WHERE id = ANY($1) RETURNING text",
+                    &[ids],
+                )
+                .await?;
+            if deleted.len() != ids.len() {
                 return Err(Fail::Runtime("forget entry delete was incomplete"));
             }
-            Ok(Forgotten { lessons_retired })
+            // A replacement is linked by exact text. Other copies still
+            // resolve, and superseded_at still retires the predecessor.
+            let texts: Vec<&str> = deleted.iter().map(|r| r.get(0)).collect();
+            let previews = c
+                .query(
+                    "UPDATE entries e SET superseded_by_text = '' \
+                     WHERE e.superseded_at IS NOT NULL AND e.superseded_by_text = ANY($1) \
+                     AND NOT EXISTS (SELECT 1 FROM entries s WHERE s.text = e.superseded_by_text) \
+                     RETURNING e.id",
+                    &[&texts],
+                )
+                .await?
+                .iter()
+                .map(|r| r.get(0))
+                .collect();
+            Ok(Forgotten {
+                lessons_retired,
+                events_deleted,
+                previews,
+            })
         }
     })
     .await
