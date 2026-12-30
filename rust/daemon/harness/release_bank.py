@@ -112,11 +112,17 @@ class Bank(Proof):
         # Binary vector output checks all 1024 components. Hash the text
         # separately so a collation change cannot hide behind a row count.
         rows = self.sql("SELECT id, md5(text), md5(vector_send(embedding)) FROM entries ORDER BY text")
-        head = self.sql("SELECT seq || ':' || hash FROM coordination_events ORDER BY seq DESC LIMIT 1")
-        audit = self.sql("SELECT seq, prev_hash, hash FROM coordination_events ORDER BY seq")
-        if len(rows.splitlines()) != len(NOTES) or len(audit.splitlines()) < 2:
+        # The audit CLI accepts TCP or a JSON Lines archive. Keep PostgreSQL
+        # offline and feed the verifier the complete rows in chain order.
+        export = self.sql("SELECT row_to_json(e) FROM coordination_events e ORDER BY seq")
+        audit = [[e["seq"], e["prev_hash"], e["hash"]] for e in map(json.loads, export.splitlines())]
+        if len(rows.splitlines()) != len(NOTES) or len(audit) < 2:
             raise RuntimeError("missing bank rows or audit events")
-        self.docker("exec", cid, "pseudolife-mcp", "board-audit", "verify", "--expect-head", head)
+        head = f"{audit[-1][0]}:{audit[-1][2]}"
+        self.docker("exec", "-i", cid, "sh", "-c", "umask 077 && cat > /tmp/audit.jsonl",
+                    body=(export + "\n").encode())
+        self.docker("exec", cid, "pseudolife-mcp", "board-audit", "verify",
+                    "--input", "/tmp/audit.jsonl", "--expect-head", head)
         return {"ordered_rows": rows, "head": head, "audit": audit}
 
     def exercise(self, stub: StubExtractor, mode: str, folder: Path) -> None:

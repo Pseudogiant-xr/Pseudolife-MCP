@@ -181,3 +181,28 @@ def test_release_dream_has_a_claim_to_journal():
     claim, = json.loads(content)["claims"]
     note = release_bank.NOTES[claim["source"] - 1]
     assert claim["entity"] in note and claim["value"] in note
+
+
+def test_socket_only_bank_verifies_the_ordered_audit_export(tmp_path, monkeypatch):
+    from rust.daemon.harness.release_bank import Bank
+
+    bank = Bank("daemon", "pg", tmp_path, tmp_path, False)
+    events = [{"seq": 1, "prev_hash": "", "hash": "a" * 64},
+              {"seq": 2, "prev_hash": "a" * 64, "hash": "b" * 64}]
+    lines = "\n".join(map(json.dumps, events))
+    calls = []
+
+    def query(statement):
+        if "FROM entries" in statement:
+            return "1\n2\n3\n4"
+        assert "row_to_json" in statement and "ORDER BY seq" in statement
+        return lines
+
+    monkeypatch.setattr(bank, "sql", query)
+    monkeypatch.setattr(bank, "docker", lambda *args, **kw: calls.append((args, kw)))
+    receipt = bank.snapshot("cid")
+    assert calls[0][0][:3] == ("exec", "-i", "cid")
+    assert calls[0][1]["body"].decode().splitlines() == lines.splitlines()
+    assert calls[1][0] == ("exec", "cid", "pseudolife-mcp", "board-audit", "verify",
+                           "--input", "/tmp/audit.jsonl", "--expect-head", "2:" + "b" * 64)
+    assert receipt["head"] == "2:" + "b" * 64
