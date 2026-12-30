@@ -839,15 +839,15 @@ impl Update {
             "docker is installed but did not answer: start Docker and retry. Nothing was changed",
         ))
     }
-    /// The bank's server answered at an address of this computer, and the
-    /// Docker in use says it has no container of it (issue #2766): another
+    /// The bank's server answered at an address of this computer, loopback or
+    /// its own, and the Docker in use has no such container (issue #2766): another
     /// context or a rootless engine may hold it, or a tunnel leads to it. The
     /// run that takes this computer for a client says so once; a computer
     /// without Docker, or with its bank elsewhere, hears nothing.
     pub(super) fn note_server_elsewhere(&mut self) {
         if self.o.clients_only
             || self.o.handoff.from.is_some()
-            || !crate::daemon_url::is_loopback(&self.o.daemon_url)
+            || !crate::daemon_url::is_this_computer(&self.o.daemon_url)
             || (self.docker == "docker"
                 && crate::cli::program_lookup::find_program_path("docker").is_none())
         {
@@ -858,7 +858,7 @@ impl Update {
             return;
         }
         self.step(format!(
-            "the bank's server at {} was not updated: the Docker in use here has no container of it. If it runs on this computer in another Docker, switch to that one (docker context ls lists them) and run pseudolife-mcp update again; if it runs on another computer, run pseudolife-mcp update there",
+            "the bank's server at {} was not updated: the Docker in use here has no container named {DAEMON_CONTAINER}. If it runs on this computer in another Docker, switch to that one (docker context ls lists them) and run pseudolife-mcp update again; if it runs on another computer, run pseudolife-mcp update there",
             self.o.daemon_url
         ));
     }

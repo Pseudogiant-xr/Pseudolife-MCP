@@ -162,10 +162,9 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
     if crate::pg::resolution::says_no_container(&output.err) {
         return Ok(Tier::Local);
     }
-    Err(Error::refused(format!(
-        "docker did not answer ({}), so whether the daemon is the {CONTAINER} container cannot be told: start Docker (or run this as a user who can use it) and run this again",
-        output.detail()
-    )))
+    Err(Error::refused(
+        crate::pg::resolution::Missing::Silent(output.detail()).say(""),
+    ))
 }
 fn scoped_inspect(docker: &std::ffi::OsStr, container: &str, engine: bool) -> Vec<OsString> {
     let mut command = if engine {

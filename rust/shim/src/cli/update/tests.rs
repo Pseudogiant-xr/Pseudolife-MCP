@@ -2746,6 +2746,8 @@ fn a_server_on_this_computer_that_docker_does_not_have_is_told_in_one_line() {
         "http://127.0.0.1:8765",
         "http://localhost:9000",
         "http://[::1]:8765",
+        // Not loopback, and still an address of this computer.
+        "http://0.0.0.0:8765",
     ] {
         let steps = told_of_a_server_elsewhere(url, NOT_IN_THIS_DOCKER, |_| {});
         assert_eq!(steps.len(), 1, "{steps:?}");
@@ -2769,7 +2771,7 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
         assert!(steps.is_empty(), "{url} {said:?}: {steps:?}");
     };
     // The bank is at another computer's own address.
-    quiet("https://bank.example.com", NOT_IN_THIS_DOCKER, |_| {});
+    quiet("http://192.0.2.7:8765", NOT_IN_THIS_DOCKER, |_| {});
     // The container is here, or Docker could not say.
     quiet(local, "", |_| {});
     quiet(

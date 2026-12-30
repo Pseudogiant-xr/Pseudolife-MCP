@@ -5,10 +5,12 @@
   computer has no Pseudolife container". `maintainer setup`, `invite`, `lease`,
   `telemetry report`, `board-audit`, `restore` and the installers could then
   name the wrong cause, or go on as if nothing were installed. They now say
-  that Docker did not answer and what to do. Only Docker's own "no such
-  container" counts as none.
-- `pseudolife-mcp update` on a computer whose memory server answers at a local
-  address, while the Docker in use has no container of it, updated the apps and
-  said nothing about the server. It now adds one line: the server was not
-  updated, and how to update it, in another Docker on this computer or on
-  another computer behind a tunnel. The apps are updated as before.
+  that Docker did not answer and what to do, also where an old lite folder is
+  left on the computer. Only Docker's own "no such container" counts as none.
+- `invite` no longer calls the server's image too old when the container went
+  away while it asked.
+- `pseudolife-mcp update` on a computer whose memory server answers at one of
+  its own addresses, while the Docker in use has no container of it, updated
+  the apps and said nothing about the server. It now adds one line: the server
+  was not updated, and how to update it, in another Docker on this computer or
+  on another computer behind a tunnel. The apps are updated as before.

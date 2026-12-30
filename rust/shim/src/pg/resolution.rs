@@ -125,22 +125,22 @@ async fn probe(command: &[OsString]) -> std::io::Result<std::process::Output> {
 }
 
 /// Why no command can run in a daemon container here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Missing {
     /// No Docker here, or its engine says that no such container runs.
     NoContainer,
-    /// Docker is here and did not say.
-    Silent,
+    /// Docker is here and did not say; these are its own words.
+    Silent(String),
 }
 impl Missing {
     /// What to tell the user: `none` is the caller's own words for a computer
     /// without the container.
-    pub fn say(self, none: &str) -> &str {
+    pub fn say(&self, none: &str) -> String {
         match self {
-            Self::NoContainer => none,
-            Self::Silent => {
-                "docker did not answer, so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker (or run this as a user who can use it) and run this again"
-            }
+            Self::NoContainer => none.into(),
+            Self::Silent(said) => format!(
+                "docker did not answer ({said}), so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker, run this as a user who can use it, or choose a Docker context that works (docker context ls lists them), and run this again"
+            ),
         }
     }
 }
@@ -157,11 +157,20 @@ pub async fn running(docker: &std::ffi::OsStr) -> Result<(), Missing> {
                 Err(Missing::NoContainer)
             }
         }
-        Ok(output) if says_no_container(&String::from_utf8_lossy(&output.stderr)) => {
-            Err(Missing::NoContainer)
+        Ok(output) => {
+            let said = String::from_utf8_lossy(&output.stderr);
+            Err(if says_no_container(&said) {
+                Missing::NoContainer
+            } else {
+                let line = said.lines().map(str::trim).find(|line| !line.is_empty());
+                Missing::Silent(line.map_or_else(|| output.status.to_string(), str::to_owned))
+            })
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Missing::NoContainer),
-        _ => Err(Missing::Silent),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            Err(Missing::Silent("no answer in 30 seconds".into()))
+        }
+        Err(error) => Err(Missing::Silent(error.to_string())),
     }
 }
 
@@ -231,7 +240,7 @@ pub async fn run_in_daemon(
         .kill_on_drop(true)
         .status()
         .await
-        .map_err(|_| Missing::Silent)?;
+        .map_err(|error| Missing::Silent(error.to_string()))?;
     Ok(exit_code(status))
 }
 

@@ -127,7 +127,7 @@ pub(super) fn stats(stats: &Stats) -> u8 {
             Err(error) => Err(error),
         };
         match output {
-            Err(_) => no_bank(resolution::Missing::Silent),
+            Err(error) => no_bank(resolution::Missing::Silent(error.to_string())),
             Ok(output) if !output.status.success() => resolution::exit_code(output.status) as u8,
             Ok(output) => stats::emit(stats,String::from_utf8_lossy(&output.stdout).as_bytes()),
         }

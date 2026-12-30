@@ -11,7 +11,7 @@ use std::{
 };
 
 fn no_bank(missing: resolution::Missing) -> i32 {
-    say(missing.say(
+    say(&missing.say(
         "no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL (Docker tier: start the daemon, or run `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...` on its host)",
     ));
     1
@@ -97,8 +97,10 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
             let remote = crate::cli::retired::leftover_of_remote_client();
             if let Some(url) = &remote {
                 let note = crate::cli::retired::containers_bank_line("lease", url);
-                if let Ok(code) = container(arguments, Some(note)).await {
-                    return code;
+                match container(arguments, Some(note)).await {
+                    Ok(code) => return code,
+                    Err(resolution::Missing::NoContainer) => {}
+                    Err(silent) => return no_bank(silent),
                 }
             }
             let bank = pgdata.parent().unwrap_or(&pgdata);

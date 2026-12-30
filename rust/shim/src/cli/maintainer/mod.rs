@@ -162,7 +162,10 @@ pub fn run(arguments: Vec<OsString>) -> Option<i32> {
             Ok(code) => return Some(code),
             Err(missing) => missing,
         };
-        if let Some(bank) = crate::cli::retired::find_lite_bank(None) {
+        // A Docker that did not answer may hold the bank a lite folder moved to.
+        if missing == crate::pg::resolution::Missing::NoContainer
+            && let Some(bank) = crate::cli::retired::find_lite_bank(None)
+        {
             crate::stderrln!("error: {}", crate::cli::retired::found_lite_refusal(&bank, "maintainer"));
             return Some(2);
         }

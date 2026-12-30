@@ -27,18 +27,19 @@ impl Home {
         Self(path)
     }
 
-    /// A `docker` whose every call fails with `said` on stderr.
+    /// A `docker` whose every call fails with `said` on stderr; with
+    /// `FAKE_RUNNING` set, it says that every container runs.
     fn docker(&self, said: &str) -> PathBuf {
         fs::write(self.0.join("said"), cli::native_text(&format!("{said}\n"))).unwrap();
         #[cfg(windows)]
         let (name, script) = (
             "failing-docker.cmd",
-            "@echo off\r\ntype \"%FAKE_SAID%\" 1>&2\r\nexit /b 1\r\n",
+            "@echo off\r\nif defined FAKE_RUNNING if \"%~1\"==\"inspect\" (echo true& exit /b 0)\r\ntype \"%FAKE_SAID%\" 1>&2\r\nexit /b 1\r\n",
         );
         #[cfg(unix)]
         let (name, script) = (
             "failing-docker",
-            "#!/bin/sh\nIFS= read -r line < \"$FAKE_SAID\"\nprintf '%s\\n' \"$line\" >&2\nexit 1\n",
+            "#!/bin/sh\nif [ -n \"$FAKE_RUNNING\" ] && [ \"$1\" = inspect ]; then echo true; exit 0; fi\nIFS= read -r line < \"$FAKE_SAID\"\nprintf '%s\\n' \"$line\" >&2\nexit 1\n",
         );
         let path = self.0.join("bin").join(name);
         #[cfg(windows)]
@@ -62,8 +63,20 @@ impl Home {
         path
     }
 
+    /// The folder of a stopped lite bank, as its move to Docker leaves it.
+    fn lite_bank(&self, folder: &str) {
+        let folder = self.0.join(folder).join("embedded_pg");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("PG_VERSION"), "18\n").unwrap();
+    }
+
     fn run(&self, docker: &Path, arguments: &[String]) -> Output {
-        cli::cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")))
+        self.command(docker, arguments).output().unwrap()
+    }
+
+    fn command(&self, docker: &Path, arguments: &[String]) -> std::process::Command {
+        let mut command = cli::cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
+        command
             .args(arguments)
             .current_dir(&self.0)
             .env("HOME", &self.0)
@@ -76,9 +89,8 @@ impl Home {
             .env("PSEUDOLIFE_MCP_DATA_DIR", self.0.join("data"))
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
             .env("PSEUDOLIFE_DOCKER", docker)
-            .env("FAKE_SAID", self.0.join("said"))
-            .output()
-            .unwrap()
+            .env("FAKE_SAID", self.0.join("said"));
+        command
     }
 }
 
@@ -126,7 +138,14 @@ fn commands(home: &Home, port: u16) -> Vec<(Vec<String>, Option<&'static str>)> 
         .as_secs()
         - 86_400;
     let yesterday = yesterday.to_string();
-    let all: [(&[&str], Option<&str>); 8] = [
+    let dump = home.0.join("dump.sql.gz");
+    let mut zipped = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    zipped
+        .write_all(b"-- PostgreSQL database dump complete\n")
+        .unwrap();
+    fs::write(&dump, zipped.finish().unwrap()).unwrap();
+    let dump = dump.display().to_string();
+    let all: [(&[&str], Option<&str>); 9] = [
         (&["board-audit", "stats"], Some("no bank found")),
         (
             &["telemetry", "report", "--since", &yesterday],
@@ -141,14 +160,19 @@ fn commands(home: &Home, port: u16) -> Vec<(Vec<String>, Option<&'static str>)> 
             Some("psql in pseudolife-mcp-postgres"),
         ),
         (&["installer", "engine", "foreign", "--repo", &repo], None),
+        (
+            &["restore", "--backup-file", &dump, "--yes"],
+            Some("does not exist"),
+        ),
     ];
     all.into_iter()
         .map(|(arguments, none)| (arguments.iter().map(|a| (*a).to_owned()).collect(), none))
         .collect()
 }
 
-const SILENT: [&str; 2] = [
+const SILENT: [&str; 3] = [
     "docker did not answer",
+    "the Docker engine is not answering",
     "Cannot inspect the existing daemon container",
 ];
 
@@ -171,6 +195,10 @@ fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
                 SILENT.iter().any(|words| stderr.contains(words)),
                 "{arguments:?} after {said:?}: {stderr}"
             );
+            // Docker's own words, because they name the cause.
+            if stderr.contains(SILENT[0]) {
+                assert!(stderr.contains(said), "{arguments:?}: {stderr}");
+            }
             if let Some(none) = none {
                 assert!(
                     !stderr.contains(none),
@@ -205,5 +233,93 @@ fn a_docker_without_our_container_still_says_so() {
                 );
             }
         }
+    }
+}
+
+/// A lite bank's folder stays behind when the bank moves to Docker, so the
+/// folder speaks for the bank only when Docker says that it has no container.
+#[test]
+fn a_leftover_lite_folder_does_not_speak_for_a_docker_that_does_not_answer() {
+    let home = Home::new();
+    home.lite_bank("data");
+    let port = health();
+    for (said, silent) in [
+        ("Cannot connect to the Docker daemon. Is it running?", true),
+        ("Error: No such object: pseudolife-mcp-daemon", false),
+    ] {
+        let docker = home.docker(said);
+        for (arguments, _) in commands(&home, port) {
+            if !matches!(
+                (arguments[0].as_str(), arguments[1].as_str()),
+                ("maintainer", "list") | ("invite", "laptop") | ("restore", _)
+            ) {
+                continue;
+            }
+            let output = home.run(&docker, &arguments);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{arguments:?} after {said:?}");
+            assert_eq!(
+                SILENT.iter().any(|words| stderr.contains(words)),
+                silent,
+                "{arguments:?} after {said:?}: {stderr}"
+            );
+            assert_eq!(
+                stderr.contains("lite-tier bank"),
+                !silent,
+                "{arguments:?} after {said:?}: {stderr}"
+            );
+        }
+        // `lease` asks Docker past a folder only on a client of a bank
+        // elsewhere, and only past one that nobody named.
+        for folder in [
+            "share/pseudolife-mcp",
+            "local/pseudolife-mcp",
+            "Library/Application Support/pseudolife-mcp",
+        ] {
+            home.lite_bank(folder);
+        }
+        let output = home
+            .command(&docker, &["lease", "break", "fixture"].map(str::to_owned))
+            .env_remove("PSEUDOLIFE_MCP_DATA_DIR")
+            .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://192.0.2.7:8765")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.contains(SILENT[0]), silent, "{said:?}: {stderr}");
+        assert_eq!(
+            stderr.contains("lite-tier bank"),
+            !silent,
+            "{said:?}: {stderr}"
+        );
+    }
+}
+
+/// `invite` first asks the image in the container what it knows. Docker's own
+/// refusal to run that, as while an update replaces the container, says
+/// nothing about the image.
+#[test]
+fn a_container_that_went_during_invite_is_not_an_old_image() {
+    let home = Home::new();
+    for (said, old) in [
+        (
+            "Error response from daemon: No such container: pseudolife-mcp-daemon",
+            false,
+        ),
+        ("error: unknown mode 'invite'", true),
+    ] {
+        let docker = home.docker(said);
+        let output = home
+            .command(&docker, &["invite", "laptop"].map(str::to_owned))
+            .env("FAKE_RUNNING", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{said:?}: {stderr}");
+        assert_eq!(stderr.contains("predates"), old, "{said:?}: {stderr}");
+        assert_eq!(
+            stderr.contains("did not run the check"),
+            !old,
+            "{said:?}: {stderr}"
+        );
     }
 }
