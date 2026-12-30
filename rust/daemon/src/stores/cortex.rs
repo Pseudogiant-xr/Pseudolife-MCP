@@ -144,6 +144,20 @@ pub struct CortexRecord {
 }
 
 impl CortexRecord {
+    pub(crate) fn cleared_list_at(&self) -> Option<f64> {
+        if self.status == "removed"
+            && self.kind == "member"
+            && self
+                .provenance
+                .iter()
+                .any(|t| t == super::sources::LIST_CLEARED)
+        {
+            self.superseded_at
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn field(&self, key: &str, fallback: &str) -> Value {
         self.raw
             .get(key)
@@ -300,6 +314,28 @@ impl CortexStore {
         replayable: &[(f64, f64)],
     ) -> usize {
         let before = self.records.len();
+        let replayed = |at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi);
+        // A clear can be later than every dream. Keep the most recent
+        // one in a slot if an undo can still put back an earlier scalar.
+        let mut clears = HashMap::<SlotKey, f64>::new();
+        for r in &self.records {
+            if let Some(at) = r.cleared_list_at() {
+                let last = clears.entry(r.key.clone()).or_insert(at);
+                *last = last.max(at);
+            }
+        }
+        let needed: BTreeSet<_> = self
+            .records
+            .iter()
+            .filter_map(|r| {
+                let at = r.superseded_at?;
+                (r.kind == "scalar"
+                    && r.status == "superseded"
+                    && at < *clears.get(r.key())?
+                    && replayed(at))
+                .then(|| r.key.clone())
+            })
+            .collect();
         let purged = crate::maintenance::compact_records_sparing(
             &mut self.records,
             // Grouped by the record's key, as Python's `r.key` and this
@@ -318,8 +354,10 @@ impl CortexStore {
             min_age_days,
             now,
             |r| {
-                r.superseded_at
-                    .is_some_and(|at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi))
+                r.superseded_at.is_some_and(replayed)
+                    || r.cleared_list_at().is_some_and(|at| {
+                        needed.contains(r.key()) && clears.get(r.key()) == Some(&at)
+                    })
             },
         );
         let count = before - self.records.len();

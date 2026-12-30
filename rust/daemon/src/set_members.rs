@@ -390,14 +390,26 @@ pub(crate) async fn set_remove(
         if let Some(look) = &a.before_write {
             look(s);
         }
-        s.remove_member(
+        let removed = s.remove_member(
             &a.entity,
             &a.attribute,
             &a.member,
             now,
             a.origin.as_deref(),
             a.dream,
-        )
+        );
+        // Only the direct call knows that the user emptied this list.
+        // A dream can remove a member too, as can reversing a conversion.
+        if !a.dream
+            && removed.action == "member_removed"
+            && let Some(i) = removed.record
+            && s.members(&a.entity, &a.attribute).is_empty()
+        {
+            s.records[i]
+                .provenance
+                .push(crate::stores::sources::LIST_CLEARED.into());
+        }
+        removed
     });
     save_cortex(svc, ready).await?;
     let count = ready

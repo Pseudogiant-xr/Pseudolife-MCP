@@ -45,6 +45,9 @@ use std::collections::BTreeSet;
 
 use super::cortex_write::add_unique;
 
+/// The removal that emptied a list by hand. It describes the removal,
+/// not a source of the member, so an undo never carries it forward.
+pub const LIST_CLEARED: &str = "list_cleared";
 pub const HAND: &str = "hand";
 pub const UNATTRIBUTED: &str = "unattributed";
 pub const ENTRY_PREFIX: &str = "entry:";
@@ -104,6 +107,7 @@ pub fn entry_id(token: &str) -> Option<i64> {
 pub fn is_reserved(token: &str) -> bool {
     token == HAND
         || token == UNATTRIBUTED
+        || token == LIST_CLEARED
         || token == SOURCES_FORGOTTEN
         || token.starts_with(ENTRY_PREFIX)
 }
@@ -133,7 +137,7 @@ fn is_marker(token: &str) -> bool {
 pub fn source_tokens(provenance: &[String]) -> Vec<String> {
     provenance
         .iter()
-        .filter(|t| is_reserved(t))
+        .filter(|t| is_reserved(t) && *t != LIST_CLEARED)
         .cloned()
         .collect()
 }

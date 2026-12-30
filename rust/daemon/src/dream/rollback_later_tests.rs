@@ -1845,8 +1845,9 @@ async fn an_undo_leaves_a_list_the_user_emptied_alone() {
     left(&ready, "Dana", "role", &[], &rolled).await;
     left(&ready, "Dana", "desk", &[], &rolled).await;
     left(&ready, "Dana", "team", &[("scroll", "current")], &rolled).await;
-    for attr in ["role", "team", "desk"] {
-        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
+    assert_eq!(outcome(&rolled, "team"), "skipped:superseded_by_later");
+    for attr in ["role", "desk"] {
+        assert_eq!(outcome(&rolled, attr), "skipped:already_gone");
     }
 }
 
@@ -1910,4 +1911,101 @@ async fn an_undone_list_conversion_does_not_block_an_older_undo() {
     left(&ready, "Dana", "team", &[("payments", "current")], &newest).await;
     let rolled = rollback(&app, Some(json!(older))).await;
     left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+}
+
+/// A later dream can remove a member whose note disappears before undo.
+/// Undoing the conversion leaves nothing but no one cleared the list.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_removing_a_member_does_not_count_as_a_hand_clear() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    let middle = "Dana has joined the payments team.";
+    note(&svc, &ready, middle, "agent").await;
+    let first = [said("Dana", "team", "payments", 0.9, Some(0))];
+    let older = pass_over(&svc, &ready, &[middle], &first, &[]).await;
+    let second = [
+        (claim("Dana", "team", "shipping", Some("add")), None),
+        (claim("Dana", "team", "payments", Some("remove")), None),
+    ];
+    let newer = pass_over(&svc, &ready, &[], &second, &[]).await;
+    left(
+        &ready,
+        "Dana",
+        "team",
+        &[("shipping", "current")],
+        &json!(newer),
+    )
+    .await;
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope":"memory", "text":middle}),
+    )
+    .await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    let undone = rollback(&app, Some(json!(newer))).await;
+    left(&ready, "Dana", "team", &[], &undone).await;
+    let rolled = rollback(&app, Some(json!(older))).await;
+    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+}
+
+/// Hide a manual clear behind an insertion undone more recently or
+/// let maintenance compact the history while the first run is undoable.
+async fn clear_then_undo(compact: bool) {
+    let f = crate::store::gate_tests::open(
+        "list-clear",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
+    ).await;
+    let (svc, ready, app) = (&f.svc, &f.ready, &f.app);
+    fact(app, "Dana", "team", "billing", None).await;
+    let first = [said("Dana", "team", "payments", 0.9, None)];
+    let older = pass_over(svc, ready, &[], &first, &[]).await;
+    member(app, "Dana", "team", "shipping").await;
+    for item in ["shipping", "payments"] {
+        let args = json!({"entity": "Dana", "attribute": "team", "member": item});
+        let out = tool(app, "memory_set_remove", args).await;
+        assert_eq!(out["action"], "member_removed", "{out}");
+    }
+    if compact {
+        let _ws = ready.write.lock().await;
+        let replayable = crate::dream::rollback::replayable_windows(ready)
+            .await
+            .unwrap();
+        let later = now() + 31.0 * 86400.0;
+        let purged = ready
+            .cortex
+            .write(|s| s.compact(0, 30.0, later, &replayable));
+        assert!(purged > 0);
+        crate::fact_set::save_cortex(svc, ready).await.unwrap();
+    } else {
+        let newer = pass_over(svc, ready, &[], &first, &[]).await;
+        left(
+            ready,
+            "Dana",
+            "team",
+            &[("payments", "current")],
+            &json!(newer),
+        )
+        .await;
+        let undone = rollback(app, Some(json!(newer))).await;
+        left(ready, "Dana", "team", &[], &undone).await;
+    }
+    let f = Box::pin(f.reopen()).await;
+    let rolled = rollback(&f.app, Some(json!(older))).await;
+    left(&f.ready, "Dana", "team", &[], &rolled).await;
+    assert_eq!(outcome(&rolled, "team"), "skipped:already_gone");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_hand_clear_survives_an_undone_insert() {
+    Box::pin(clear_then_undo(false)).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_hand_clear_survives_compaction() {
+    Box::pin(clear_then_undo(true)).await;
 }

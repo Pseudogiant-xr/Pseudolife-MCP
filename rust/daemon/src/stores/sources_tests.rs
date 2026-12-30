@@ -44,6 +44,7 @@ fn the_reserved_namespace_and_its_near_misses() {
         "hand",
         "unattributed",
         "sources_forgotten",
+        "list_cleared",
         "entry:7",
         "entry:",
         "entry:x",
@@ -51,6 +52,9 @@ fn the_reserved_namespace_and_its_near_misses() {
     ] {
         assert!(is_reserved(t), "{t:?} is reserved");
     }
+    let marked = prov(&["entry:7", LIST_CLEARED]);
+    assert!(!names_a_note(LIST_CLEARED));
+    assert_eq!(source_tokens(&marked), ["entry:7"]);
     // Caller text that only looks like a reserved token stays the caller's.
     for t in [
         "handbook",
