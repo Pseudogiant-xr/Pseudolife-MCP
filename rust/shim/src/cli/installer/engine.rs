@@ -417,7 +417,7 @@ fn preflight_disk() -> Result<()> {
 
 /// Use Docker's architecture even for a translated shell on Apple silicon.
 /// An accepted activation keeps its own release on a rerun.
-fn arm_images(version: &str) -> Result<Option<ArmImages>> {
+fn arm_images(version: &str, accepted: bool) -> Result<Option<ArmImages>> {
     let info = docker(&["info", "--format", "{{.Architecture}}"], true, 60)?;
     let arch = if info.code == 0 && !info.stdout.trim().is_empty() {
         info.stdout.trim()
@@ -432,9 +432,16 @@ fn arm_images(version: &str) -> Result<Option<ArmImages>> {
     }
     let images = ArmImages::download(version)
         .map_err(|e| refusal(e.message))?
-        .ok_or_else(|| refusal(format!(
-            "Release {version} has no native ARM server images. Choose a release with both images or connect to a bank on x86_64 Linux with --client-only. Nothing was started."
-        )))?;
+        .ok_or_else(|| {
+            if accepted {
+                return refusal(format!(
+                    "The installer keeps the installed release {version}, which has no native ARM server images. If the bank is stopped, start it with its original deployment first. Run pseudolife-mcp update --clients-only to get the current client, then pseudolife-mcp update to move the running bank to a release with both ARM images. Then rerun the installer. Nothing was started."
+                ));
+            }
+            refusal(format!(
+                "Release {version} has no native ARM server images. Choose a release with both images or connect to a bank on x86_64 Linux with --client-only. Nothing was started."
+            ))
+        })?;
     Ok(Some(images))
 }
 
@@ -446,6 +453,30 @@ fn verify(images: &ArmImages, image: &str) -> Result<()> {
                 .unwrap_or_default()
         })
         .map_err(|e| refusal(e.message))
+}
+
+/// A rerun can start from the local pins while the registry is down.
+/// Only a missing image justifies a pull. Never replace a failed check.
+fn ensure_accepted_image(images: &ArmImages, pinned: &str) -> Result<()> {
+    let local = docker(
+        &["image", "inspect", "--format", "{{.Id}}", pinned],
+        true,
+        60,
+    )?;
+    if local.code != 0 {
+        let error = local.stderr.to_ascii_lowercase();
+        if !error.contains("no such image") && !error.contains("no such object") {
+            return Err(refusal(format!(
+                "Cannot inspect {pinned}. Check docker info and rerun. Nothing was started."
+            )));
+        }
+        if docker(&["pull", pinned], false, 7200)?.code != 0 {
+            return Err(refusal(format!(
+                "Cannot pull {pinned}. Check the network and registry access and rerun. Nothing was started."
+            )));
+        }
+    }
+    verify(images, pinned)
 }
 
 fn pull_postgres(images: &ArmImages) -> Result<()> {
@@ -616,21 +647,17 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     if let Some(kept) = kept {
         let image = kept["image"].as_str().unwrap_or_default().to_owned();
         let labels = kept["labels"].as_object().cloned().unwrap_or_default();
-        let arm = arm_images(kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default())?;
+        let arm = arm_images(
+            kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default(),
+            true,
+        )?;
         let image = if let Some(images) = &arm {
             let pinned = images.daemon_ref();
             if image != pinned && image != images.daemon {
                 return Err(refusal(BAD_OVERLAY));
             }
-            // An accepted selection survives removing the containers and
-            // pruning unused images. Recover its exact release on a rerun.
-            if docker(&["pull", &pinned], false, 7200)?.code != 0 {
-                return Err(refusal(format!(
-                    "Cannot pull {pinned}. Check the network and registry access and rerun. Nothing was started."
-                )));
-            }
-            verify(images, &pinned)?;
-            pull_postgres(images)?;
+            ensure_accepted_image(images, &pinned)?;
+            ensure_accepted_image(images, &images.postgres_ref())?;
             pinned
         } else {
             image
@@ -642,7 +669,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         let version = checkout_version(repo)?;
         refuse_foreign_unaccepted(found.as_ref(), &version)?;
         let image = format!("{}:{version}", crate::cli::update::release::RUST_IMAGE);
-        let arm = arm_images(&version)?;
+        let arm = arm_images(&version, false)?;
         let image = provision(&image, arm.as_ref())?;
         Ok((image, version, arm))
     })();

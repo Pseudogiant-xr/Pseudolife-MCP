@@ -1,6 +1,7 @@
 """ARM daemon installs need a release carrying both native server images.
 
-Each case runs the architecture check alone with a staged helper stand-in.
+The shell checks use a staged helper stand-in. The native cases run the
+installer helper against a local release server and a scripted Docker CLI.
 Client-only installs and Intel machines need no server image check.
 """
 from __future__ import annotations
@@ -235,7 +236,10 @@ def test_ps_arm_needs_the_selected_releases_images(tmp_path, ps_script, platform
     assert _run_ps(tmp_path, ps_script, platform).returncode == 1
 
 
-@pytest.mark.parametrize("fault", ["", "amd64", "wrong-postgres", "old-release", "pruned"])
+@pytest.mark.parametrize("fault", [
+    "", "amd64", "wrong-postgres", "old-release",
+    "cached", "pruned", "pg-pruned", "pull-failed", "wrong-cache", "inspect-failed", "old-accepted",
+])
 def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -249,8 +253,7 @@ def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault
     repo = _fixture_repo(tmp_path, "1.2.3")
     calls = tmp_path / "calls"
     env = _fixture_env(tmp_path / "env")
-    env.update(PSEUDOLIFE_DOCKER=_fake_docker(tmp_path, None, calls),
-               PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
+    env["PSEUDOLIFE_MCP_DATA_DIR"] = str(tmp_path / "data")
     daemon = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust"
     pg = "ghcr.io/pseudogiant-xr/pseudolife-pg"
     digests = {"pseudolife-daemon-rust": "sha256:" + "1" * 64, "pseudolife-pg": "sha256:" + "2" * 64}
@@ -260,26 +263,48 @@ def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault
     assets = tmp_path / "assets"
     (assets / "v1.2.3").mkdir(parents=True)
     (assets / "v1.2.3" / "RELEASE-READY.json").write_text(json.dumps(marker), encoding="utf-8")
-    if fault == "pruned":
+    overlay_path = tmp_path / "data/update-engine/docker-compose.engine-installer.yml"
+    labels = None
+    rerun = fault not in ("", "amd64", "wrong-postgres", "old-release")
+    missing = {"pruned": daemon, "pg-pruned": pg, "pull-failed": pg}.get(fault)
+    if rerun:
+        version = "1.2.2" if fault == "old-accepted" else "1.2.3"
+        if fault == "old-accepted":
+            old = dict(marker, version=version)
+            del old["platforms"]
+            (assets / "v1.2.2").mkdir()
+            (assets / "v1.2.2" / "RELEASE-READY.json").write_text(json.dumps(old), encoding="utf-8")
+        labels = {"org.pseudolife.engine": "rust", "org.pseudolife.release": version,
+                  "org.pseudolife.activation": "accepted"}
+        image = f"{daemon}@{digests['pseudolife-daemon-rust']}"
+        if fault in ("old-accepted", "pruned"):
+            image = f"{daemon}:{version}"
         accepted = tmp_path / "data/update-engine/docker-compose.release-accepted.json"
         accepted.parent.mkdir(parents=True)
-        accepted.write_text(json.dumps({"services": {"pseudolife-daemon": {
-            "image": f"{daemon}:1.2.3",
-            "labels": {"org.pseudolife.engine": "rust", "org.pseudolife.release": "1.2.3",
-                       "org.pseudolife.activation": "accepted"}}}}), encoding="utf-8")
+        record = json.dumps({"services": {"pseudolife-daemon": {"image": image, "labels": labels}}})
+        accepted.write_text(record, encoding="utf-8")
+        overlay_path.write_text("# last working overlay", encoding="utf-8")
+    # A stopped container still has its labels. A removed one has only the record.
+    env["PSEUDOLIFE_DOCKER"] = _fake_docker(tmp_path, None if missing else labels, calls)
     script = tmp_path / "fake_docker.py"
     stub = script.read_text(encoding="utf-8").split("sys.exit('fake docker:")[0]
     script.write_text(stub + f"""
 if sys.argv[1] == "info":
     print("aarch64")
+elif sys.argv[1] == "inspect":
+    print(json.dumps([{{"Config": {{"Labels": labels}}, "State": {{"Running": False}}}}]))
+elif sys.argv[1] == "pull" and {fault!r} in ("cached", "pull-failed"):
+    sys.exit("registry unavailable")
 elif sys.argv[1] == "exec":
     sys.exit(1)
 elif sys.argv[1:3] == ["image", "inspect"]:
     repo = sys.argv[-1].split("@")[0].split(":")[0]
-    if {fault!r} == "pruned" and repo == {daemon!r} and "docker|pull " + repo not in open({str(calls)!r}).read():
+    if {fault!r} == "inspect-failed":
+        sys.exit("cannot connect to Docker")
+    if repo == {missing!r} and "docker|pull " + repo not in open({str(calls)!r}).read():
         sys.exit("No such image")
     digest = {digests!r}[repo.split("/")[-1]]
-    if repo == {pg!r} and {fault!r} == "wrong-postgres":
+    if repo == {pg!r} and {fault!r} in ("wrong-postgres", "wrong-cache"):
         digest = "sha256:" + "4" * 64
     print("linux/{'amd64' if fault == 'amd64' else 'arm64'}", json.dumps([repo + "@" + digest]))
 elif sys.argv[1] not in ("volume", "pull", "run"):
@@ -301,20 +326,35 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
     assert probe.returncode == 0, probe.stderr
     assert probe.stdout.strip() == ("unsupported" if fault == "old-release" else "ready")
     log = calls.read_text(encoding="utf-8")
-    if fault not in ("", "pruned"):
+    if rerun:
+        assert accepted.read_text(encoding="utf-8") == record
+        pulls = [line for line in log.splitlines() if line.startswith("docker|pull ")]
+        if fault == "old-accepted":
+            assert "1.2.2" in proc.stderr and "pseudolife-mcp update" in proc.stderr, proc.stderr
+            assert "stopped" in proc.stderr and "original deployment" in proc.stderr
+        expected = [f"docker|pull {missing}@{digests[missing.split('/')[-1]]}"] if missing else []
+        assert pulls == expected
+    if fault not in ("", "cached", "pruned", "pg-pruned"):
         assert proc.returncode == 1 and "docker|run" not in log, (proc, log)
         assert "docker|volume" not in log
-        assert ("docker|pull" not in log) == (fault == "old-release")
+        if rerun:
+            assert overlay_path.read_text(encoding="utf-8") == "# last working overlay"
+        else:
+            assert ("docker|pull" not in log) == (fault == "old-release")
         return
     assert proc.returncode == 0, (proc.stderr, log)
-    overlay = (tmp_path / "data/update-engine/docker-compose.engine-installer.yml").read_text(encoding="utf-8")
+    overlay = overlay_path.read_text(encoding="utf-8")
     for repository in (daemon, pg):
         digest = digests[repository.split("/")[-1]]
         assert f'image: "{repository}@{digest}"' in overlay
-        pull = log.index(f"docker|pull {repository}")
-        if fault == "pruned":
+        if rerun:
             assert '"org.pseudolife.activation": "accepted"' in overlay
+            checks = [line for line in log.splitlines() if line.startswith("docker|image inspect ")
+                      and line.endswith(f" {repository}@{digest}")]
+            assert checks
+            if repository == missing:
+                assert log.index(checks[0]) < log.index(pulls[0]) < log.rindex(checks[-1])
         else:
-            assert pull < log.index("docker|run")
+            assert log.index(f"docker|pull {repository}") < log.index("docker|run")
     assert overlay.count("platform: linux/arm64") == 2
     assert overlay.count("build: !reset null") == 2
