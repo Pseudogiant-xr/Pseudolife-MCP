@@ -101,7 +101,13 @@ async fn forget(
         }
     };
     let (count_key, note) = if scope == "memory" {
-        ("deleted_count", NOTHING_DELETED)
+        let note = if opt_str(a, "episode").is_some() {
+            "Nothing deleted. The episode filter requires the full episode ID, and an entry \
+             must match every filter."
+        } else {
+            NOTHING_DELETED
+        };
+        ("deleted_count", note)
     } else {
         ("removed", NOTHING_REMOVED)
     };

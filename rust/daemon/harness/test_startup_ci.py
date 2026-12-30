@@ -195,10 +195,10 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.run_tests(outcome)[0]["accepted"])
 
-    def test_the_groups_hold_the_52_tests_once_each(self):
-        tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
-        self.assertEqual(len(tests), 52)
-        self.assertEqual(len(set(tests)), 52)
+    def test_the_groups_hold_the_73_tests_once_each(self):
+        tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS, *database_tests.CLIENT_COMMANDS]
+        self.assertEqual(len(tests), 73)
+        self.assertEqual(len(set(tests)), 73)
 
     def run_all(self, binaries=(Path("daemon"), Path("client")), **broken):
         seen = []
@@ -232,11 +232,16 @@ class DatabaseTests(unittest.TestCase):
 
     def test_every_group_runs_on_the_bank_it_needs(self):
         result, seen = self.run_all()
+        commands = [("client", (database_tests.BLANK_IMPORT,), "PL_W1A_EMPTY_DSN", "w1a")]
+        for test in database_tests.CLIENT_COMMANDS[1:]:
+            commands.extend([("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
+                             ("client", (test,), "PL_W1A_TEST_DSN", "w1a")])
         self.assertEqual(seen, [
             ("daemon", "none"), ("client", "none"),
             ("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
             ("daemon", database_tests.BANK_TESTS, "PL_W1A_TEST_DSN", "w1a"),
             ("client", database_tests.CLIENT_TESTS, "PL_W1A_TEST_DSN", "w1a"),
+            *commands,
             ("daemon", database_tests.ROLE_TESTS, "PL_W1A_TEST_DSN", "roles"),
             ("daemon", database_tests.EMPTY_TESTS, "PL_W1A_EMPTY_DSN", "w1a"),
             ("daemon", database_tests.TRACE_TESTS, "PL_W2D_GUARD_DSN", "w2d")])
@@ -260,7 +265,7 @@ class DatabaseTests(unittest.TestCase):
             self.run_all(writer_session=cut_off)
         self.assertEqual(set(json.loads(self.output.read_text(encoding="utf-8"))),
                          {"daemon_without_a_database", "client_without_a_database", "bank_created", "bank_tests",
-                          "client_tests", "role_tests", "empty_tests", "trace_tests"})
+                          "client_tests", "client_commands", "role_tests", "empty_tests", "trace_tests"})
 
     def test_a_runnable_executable_is_left_alone(self):
         with patch.object(Path, "chmod", side_effect=PermissionError(1, "not the owner")):
@@ -293,9 +298,10 @@ class DatabaseTests(unittest.TestCase):
         with patch.object(Path, "chmod", refuse), \
                 patch.object(database_tests.subprocess, "run", side_effect=run):
             result, _ = self.run_all(run_tests=database_tests.run_tests, binaries=(daemon, client))
-        self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["client_tests"])
+        self.assertEqual([name for name, value in result.items() if not value["accepted"]],
+                         ["client_tests", "client_commands"])
         self.assertEqual(set(result), {"daemon_without_a_database", "client_without_a_database", "bank_created",
-                                       "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests",
+                                       "bank_tests", "client_tests", "client_commands", "role_tests", "empty_tests", "trace_tests",
                                        "writer_tests"})
         missing = self.scratch / "absent"
         self.assertFalse(self.run_tests(libtest("a::one", "a::two"), binary=missing)[0]["accepted"])
