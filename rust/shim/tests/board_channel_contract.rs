@@ -28,11 +28,8 @@ async fn board_channel_metadata_lazy_multi_thread_parent_and_invalid_matrix() {
     let home = Home::new();
     let runtime = board_fixture::runtime(&fixture, true);
     let process_session = runtime.session.uid.clone();
-    let board = Board::attach_options(
-        runtime.clone(),
-        board_fixture::options(&runtime, &home, "1"),
-    )
-    .await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     assert_eq!(fixture.count("/register"), 0);
     assert!(
         !board
@@ -98,11 +95,8 @@ async fn board_channel_parent_parameter_fallback_and_registry_failure_hints_pres
     );
     let home = Home::new();
     let runtime = board_fixture::runtime(&fixture, true);
-    let board = Board::attach_options(
-        runtime.clone(),
-        board_fixture::options(&runtime, &home, "1"),
-    )
-    .await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     let call=prepared(&board,json!({"threadId":BANK,"x-codex-turn-metadata":{"thread_id":BANK,"thread_source":"subagent","parent_thread_id":OTHER}})).await;
     assert!(call.operation.headers.contains_key("x-pl-agent"));
     let state = pseudolife_stdio::board::identity::bound_state_path(
@@ -161,7 +155,7 @@ async fn board_channel_default_probe_status_byte_and_redirect_matrix() {
         let runtime = board_fixture::runtime(&fixture, false);
         let board = Board::attach_options(
             runtime.clone(),
-            board_fixture::options(&runtime, &home, "off"),
+            registration_options(&runtime, &home, "off"),
         )
         .await;
         fixture.answer("coordination-start", Answer::text(status, bytes));
@@ -228,7 +222,7 @@ async fn board_channel_default_opt_out_no_bearer_and_failed_checkin_matrix() {
             let home = Home::new();
             let runtime = board_fixture::runtime(&fixture, codex);
             let board =
-                Board::attach_options(runtime.clone(), board_fixture::options(&runtime, &home, ""))
+                Board::attach_options(runtime.clone(), registration_options(&runtime, &home, ""))
                     .await;
             assert_eq!(board.board_checkin().await, ready);
             assert_eq!(fixture.count("/register"), usize::from(ready && !codex));
@@ -244,7 +238,7 @@ async fn board_channel_default_opt_out_no_bearer_and_failed_checkin_matrix() {
     let home = Home::new();
     let runtime = board_fixture::runtime(&fixture, false);
     let board =
-        Board::attach_options(runtime.clone(), board_fixture::options(&runtime, &home, "")).await;
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "")).await;
     assert!(!board.board_checkin().await);
     assert_eq!(fixture.count("/register"), 0);
     board.close().await;
@@ -271,7 +265,8 @@ async fn board_channel_refused_default_and_no_bearer_are_quiet() {
             instructions_note: String::new(),
             cache: None,
         });
-        let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "")).await;
+        let board =
+            Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "")).await;
         assert!(!board.board_checkin().await);
         assert_eq!(fixture.count("coordination-start"), usize::from(!bare));
         assert_eq!(fixture.count("/register"), 0);
@@ -291,7 +286,7 @@ async fn board_channel_fixed_state_refusal_and_missing_reused_bridge_fall_back_p
         let fixture = Fixture::new(0);
         let home = Home::new();
         let runtime = runtime(&fixture, true);
-        let mut options = options(&runtime, &home, "1");
+        let mut options = registration_options(&runtime, &home, "1");
         if mode == "fixed" {
             options.state = Some(home.0.join("fixed.json"));
         } else {
@@ -361,12 +356,7 @@ async fn board_channel_bounded_probe_and_explicit_codex_checkin() {
         );
         let home = Home::new();
         let runtime = board_fixture::runtime(&fixture, true);
-        // Registration is the subject here, not its budgets: give the check
-        // and the thread registration room for a loaded runner (200x on the
-        // Windows dev VM under CPU load missed the 3 s default 6 times).
-        let mut options = board_fixture::options(&runtime, &home, "1");
-        options.timing.startup = Duration::from_secs(30);
-        options.timing.probe = Duration::from_secs(30);
+        let options = registration_options(&runtime, &home, "1");
         let board = Board::attach_options(runtime.clone(), options).await;
         assert_eq!(board.board_checkin().await, ready);
         assert_eq!(fixture.count("coordination-start"), 1);
@@ -381,15 +371,17 @@ async fn board_channel_eager_channel_keeps_adapter_and_wake_capability() {
     let fixture = Fixture::new(0);
     let home = Home::new();
     let runtime = board_fixture::runtime(&fixture, true);
-    let options = pseudolife_stdio::board::Options::from_lookup(&runtime, true, |key| match key {
-        "PSEUDOLIFE_AGENT_COORDINATION" => Some("1".into()),
-        "PSEUDOLIFE_AGENT_WAKE" => Some("1".into()),
-        "PSEUDOLIFE_AGENT_STATE_DIR" => Some(home.0.join("agents").to_string_lossy().into()),
-        "PSEUDOLIFE_DIGEST_DIR" => Some(home.0.join("digests").to_string_lossy().into()),
-        "CLAUDE_CODE_SESSION_ID" => Some(BANK.into()),
-        _ => None,
-    });
+    let mut options =
+        pseudolife_stdio::board::Options::from_lookup(&runtime, true, |key| match key {
+            "PSEUDOLIFE_AGENT_COORDINATION" => Some("1".into()),
+            "PSEUDOLIFE_AGENT_WAKE" => Some("1".into()),
+            "PSEUDOLIFE_AGENT_STATE_DIR" => Some(home.0.join("agents").to_string_lossy().into()),
+            "PSEUDOLIFE_DIGEST_DIR" => Some(home.0.join("digests").to_string_lossy().into()),
+            "CLAUDE_CODE_SESSION_ID" => Some(BANK.into()),
+            _ => None,
+        });
     assert!(!options.codex);
+    options.timing.startup = Duration::from_secs(30);
     let board = Board::attach_options(runtime, options).await;
     assert_eq!(fixture.count("/register"), 1);
     {
@@ -453,11 +445,8 @@ async fn board_channel_registry_unavailable_fails_before_dispatch_and_reuses_fai
     fixture.answer("context", Answer::json(503, json!({})));
     let home = Home::new();
     let runtime = board_fixture::runtime(&fixture, true);
-    let board = Board::attach_options(
-        runtime.clone(),
-        board_fixture::options(&runtime, &home, "1"),
-    )
-    .await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     for _ in 0..2 {
         let error = board
             .prepare_call(
@@ -565,7 +554,7 @@ async fn board_channel_cached_hint_finish_performs_no_network_and_preserves_resu
                     let runtime = board_fixture::runtime(&fixture, false);
                     let board = Board::attach_options(
                         runtime.clone(),
-                        board_fixture::options(&runtime, &home, if enabled { "1" } else { "0" }),
+                        registration_options(&runtime, &home, if enabled { "1" } else { "0" }),
                     )
                     .await;
                     let call = prepared(&board, json!({})).await;

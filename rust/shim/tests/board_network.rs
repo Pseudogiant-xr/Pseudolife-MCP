@@ -9,7 +9,8 @@ async fn board_opted_in_shim_injects_private_instance_identity_and_detaches() {
     let fixture = Fixture::new(0);
     let home = Home::new();
     let runtime = runtime(&fixture, false);
-    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "1")).await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     assert!(board.board_checkin().await);
     let Preparation::Forward(call) = board
         .prepare_call(
@@ -48,7 +49,11 @@ async fn board_context_mismatch_omits_identity_and_blocks_coordination_tool() {
     let fixture = Fixture::new(0);
     let home = Home::new();
     let runtime = runtime(&fixture, false);
-    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "yes")).await;
+    let board = Board::attach_options(
+        runtime.clone(),
+        registration_options(&runtime, &home, "yes"),
+    )
+    .await;
     *fixture.bank.lock().unwrap() = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".into();
     let optional = board.operation_context().await.unwrap();
     assert!(!optional.headers.contains_key("x-pl-agent-key"));
@@ -195,7 +200,8 @@ async fn board_codex_pull_registry_attaches_metadata_thread_lazily_and_closes_id
     let fixture = Fixture::new(0);
     let home = Home::new();
     let runtime = runtime(&fixture, true);
-    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "1")).await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     assert_eq!(fixture.count("/register"), 0);
     let Preparation::Forward(call) = board
         .prepare_call(
@@ -228,7 +234,8 @@ async fn board_default_reads_checkin_route_and_registers_only_after_ready_answer
     let fixture = Fixture::new(0);
     let home = Home::new();
     let runtime = runtime(&fixture, false);
-    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "")).await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "")).await;
     assert!(board.board_checkin().await);
     {
         let requests = fixture.requests.lock().unwrap();
@@ -247,7 +254,8 @@ async fn board_explicit_opt_out_is_quiet_and_opt_in_does_not_probe() {
     assert!(!board.board_checkin().await);
     assert!(fixture.requests.lock().unwrap().is_empty());
     board.close().await;
-    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "1")).await;
+    let board =
+        Board::attach_options(runtime.clone(), registration_options(&runtime, &home, "1")).await;
     assert!(board.board_checkin().await);
     assert_eq!(fixture.count("coordination-start"), 0);
     assert_eq!(fixture.count("/register"), 1);
