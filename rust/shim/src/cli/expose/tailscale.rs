@@ -413,6 +413,13 @@ pub(super) async fn tailnet_ipv4(
         .find(|word| is_ipv4(word))
 }
 
+/// Whether `Self.TailscaleIPs` lists `ip`.
+pub(super) fn holds(status: &Dict, ip: std::net::IpAddr) -> bool {
+    let own = dict(pyjson::get(status, "Self")).and_then(|own| pyjson::get(own, "TailscaleIPs"));
+    matches!(own, Some(J::List(held))
+        if held.iter().any(|held| held.as_str().and_then(|held| held.parse().ok()) == Some(ip)))
+}
+
 // ── the port's state ─────────────────────────────────────────────────────────
 
 /// `_port_state`'s first element.

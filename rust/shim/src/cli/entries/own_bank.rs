@@ -6,8 +6,13 @@
 //! the caller asks before it changes an entry). The fingerprint alone proves
 //! nothing: anybody can read one, and a restored copy of a bank shows the
 //! same. A stopped container is not started for this.
+//!
+//! An installer asks before it has a daemon that answers: [`leads`] goes by
+//! the port alone, and what answers can only speak against it. Only the
+//! address that `expose` set up needs an answer of this bank.
 use super::folders::Health;
 use serde_json::Value;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 /// Docker's command line; the exit code and what it printed.
@@ -54,16 +59,53 @@ impl std::fmt::Debug for Local {
 
 const DAEMON_PORT: &str = "8765/tcp";
 
-impl Local {
-    /// Ask Docker about the container named `container`. `pause` waits
-    /// between two looks at a daemon that is still finding its identity.
-    pub(in crate::cli) fn find(
-        docker: &impl Docker,
-        container: &str,
-        mut pause: impl FnMut(Duration),
-    ) -> Self {
+/// Why an address is not known to lead to this computer's own bank.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum Why {
+    NoDocker,
+    /// The program that `PSEUDOLIFE_DOCKER` names does not start.
+    NotStarted,
+    /// Docker works on another computer.
+    Elsewhere,
+    /// Docker does not say on which computer it works.
+    Unplaced,
+    /// Docker says nothing about its container.
+    Silent,
+    NoContainer,
+    /// The container publishes no port at an address that this computer has;
+    /// one that is stopped or restarts publishes none.
+    NoPort,
+    /// The container publishes another address: this one.
+    At(String),
+    /// `localhost` means this address too, and something else answers there;
+    /// the container's own is the second one.
+    Shared(IpAddr, String),
+    /// The bank that answers shows another fingerprint.
+    AnotherBank,
+}
+
+/// What this computer's network says about an address.
+pub(in crate::cli) trait Network {
+    /// Whether it is one of this computer's addresses.
+    fn holds(&self, ip: IpAddr) -> bool;
+    /// Whether nobody listens there.
+    fn closed(&self, ip: IpAddr, port: u16) -> bool;
+    /// Whether it is this computer's, and passed on to the same port of
+    /// 127.0.0.1, as `expose` sets it up.
+    fn forwards(&self, ip: IpAddr, port: u16) -> bool;
+}
+
+/// The container as Docker describes it.
+struct Container {
+    endpoint: String,
+    running: bool,
+    own: OwnBank,
+}
+
+impl Container {
+    fn inspect(docker: &impl Docker, name: &str) -> Result<Self, Why> {
         if !docker.installed() {
-            return Self::None;
+            return Err(Why::NoDocker);
         }
         // A remote engine publishes its ports on its own machine. The local
         // one is named in every call, so that a context changed in between
@@ -73,22 +115,129 @@ impl Local {
         let endpoint = endpoint.trim().to_owned();
         match on_this_machine(&endpoint).filter(|_| code == 0) {
             Some(true) => {}
-            Some(false) => return Self::None,
-            None => return Self::Unknown,
+            Some(false) => return Err(Why::Elsewhere),
+            None if endpoint == crate::cli::update::seams::MISSING => return Err(Why::NotStarted),
+            None => return Err(Why::Unplaced),
         }
-        let (code, told) = docker.call(&["--host", &endpoint, "inspect", container]);
+        let (code, told) = docker.call(&["--host", &endpoint, "inspect", name]);
         if code != 0 {
             let absent = crate::cli::update::seams::says_no_container(&told);
-            return if absent { Self::None } else { Self::Unknown };
+            return Err(if absent {
+                Why::NoContainer
+            } else {
+                Why::Silent
+            });
         }
-        let Some(told) = serde_json::from_str::<Value>(&told)
+        let told = serde_json::from_str::<Value>(&told)
             .ok()
             .and_then(|all| all.get(0).cloned())
-        else {
-            return Self::Unknown;
+            .ok_or(Why::Silent)?;
+        Ok(Self {
+            running: told["State"]["Running"] == true,
+            own: OwnBank::read(&told),
+            endpoint,
+        })
+    }
+
+    /// `/health`, asked inside the container; the exit code and the answer.
+    fn health(&self, docker: &impl Docker, name: &str) -> (i32, Value) {
+        let (code, health) = docker.call(&[
+            "--host",
+            &self.endpoint,
+            "exec",
+            name,
+            "curl",
+            "-s",
+            "--max-time",
+            "5",
+            "http://127.0.0.1:8765/health",
+        ]);
+        let health = serde_json::from_str(health.trim()).unwrap_or(Value::Null);
+        (code, health)
+    }
+}
+
+/// Whether `url` leads to the bank in this computer's container, so that an
+/// installer may give an app this bank's token for it. Docker's word about
+/// the port decides. `health` asks what answers at `url`, and only when the port
+/// is right: nothing does while the container starts. At the address that
+/// `expose` set up, this computer's bank has to answer.
+pub(in crate::cli) fn leads(
+    docker: &impl Docker,
+    network: &impl Network,
+    name: &str,
+    url: &str,
+    health: impl FnOnce() -> Option<Health>,
+) -> Result<(), Why> {
+    let container = Container::inspect(docker, name)?;
+    let own = &container.own;
+    let at = Why::At(own.address(network).ok_or(Why::NoPort)?);
+    let (hosts, port) = meant(url).ok_or(at.clone())?;
+    let direct = |ip: IpAddr| own.publishes(ip, port, |ip| network.holds(ip));
+    let (ours, others): (Vec<IpAddr>, Vec<IpAddr>) = hosts.into_iter().partition(|ip| {
+        direct(*ip)
+            || (own.publishes(Ipv4Addr::LOCALHOST.into(), port, |ip| ip.is_loopback())
+                && network.forwards(*ip, port))
+    });
+    let Some(ip) = ours.first() else {
+        return Err(at);
+    };
+    if let Some(other) = others.into_iter().find(|ip| !network.closed(*ip, port)) {
+        return Err(Why::Shared(other, origin(*ip, port)));
+    }
+    let mut same = false;
+    if let Some(shown) = health().and_then(|health| health.bank) {
+        let (_, health) = container.health(docker, name);
+        match health["bank"].as_str() {
+            Some(bank) if bank != shown => return Err(Why::AnotherBank),
+            bank => same = bank.is_some(),
+        }
+    }
+    if same || direct(*ip) { Ok(()) } else { Err(at) }
+}
+
+/// Where this computer's Docker publishes the container.
+pub(in crate::cli) fn published(
+    docker: &impl Docker,
+    network: &impl Network,
+    name: &str,
+) -> Option<String> {
+    Container::inspect(docker, name).ok()?.own.address(network)
+}
+
+/// The addresses that `url` means, and its port. A name other than
+/// `localhost` can mean another computer tomorrow, and the container speaks
+/// plain HTTP: `None` for both.
+fn meant(url: &str) -> Option<(Vec<IpAddr>, u16)> {
+    let url = reqwest::Url::parse(url).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    let hosts = match url.host_str()? {
+        "localhost" => vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()],
+        host => {
+            let bare = host.trim_start_matches('[').trim_end_matches(']');
+            vec![bare.parse::<IpAddr>().ok()?.to_canonical()]
+        }
+    };
+    Some((hosts, url.port_or_known_default()?))
+}
+
+impl Local {
+    /// Ask Docker about the container named `container_name`. `pause` waits
+    /// between two looks at a daemon that is still finding its identity.
+    pub(in crate::cli) fn find(
+        docker: &impl Docker,
+        container_name: &str,
+        mut pause: impl FnMut(Duration),
+    ) -> Self {
+        let container = match Container::inspect(docker, container_name) {
+            Ok(container) => container,
+            Err(Why::NoDocker | Why::Elsewhere | Why::NoContainer) => return Self::None,
+            Err(_) => return Self::Unknown,
         };
-        let mut own = OwnBank::read(&told);
-        if told["State"]["Running"] == true {
+        let mut own = container.own.clone();
+        if container.running {
             // Not measured; the daemon tries its identity again after 5 to 60
             // seconds, and an update that waited longer would look stuck.
             const LOOKS: u32 = 30;
@@ -96,18 +245,7 @@ impl Local {
                 if look > 0 {
                     pause(Duration::from_secs(2));
                 }
-                let (code, health) = docker.call(&[
-                    "--host",
-                    &endpoint,
-                    "exec",
-                    container,
-                    "curl",
-                    "-s",
-                    "--max-time",
-                    "5",
-                    "http://127.0.0.1:8765/health",
-                ]);
-                let health: Value = serde_json::from_str(health.trim()).unwrap_or(Value::Null);
+                let (code, health) = container.health(docker, container_name);
                 own.bank = health["bank"].as_str().map(str::to_owned);
                 let waiting = health["pending"]
                     .as_array()
@@ -195,25 +333,53 @@ impl OwnBank {
         }
     }
 
+    /// Whether `url` is a loopback address of the container. `localhost` can
+    /// mean either address; the fingerprint says which answered.
     fn published(&self, url: &str) -> bool {
-        let Ok(parsed) = reqwest::Url::parse(url) else {
-            return false;
-        };
-        if parsed.scheme() != "http" || !crate::daemon_url::is_loopback(url) {
-            return false;
-        }
-        let host = parsed.host_str().unwrap_or_default();
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
-        let on: &[&str] = match bare {
-            // The name can mean either; the fingerprint says which answered.
-            "localhost" => &["127.0.0.1", "0.0.0.0", "", "::1", "::"],
-            _ if bare.contains(':') => &[bare, "::"],
-            _ => &[bare, "0.0.0.0", ""],
-        };
-        self.ports.iter().any(|(host, port)| {
-            on.contains(&host.as_str()) && Some(*port) == parsed.port_or_known_default()
+        crate::daemon_url::is_loopback(url)
+            && meant(url).is_some_and(|(hosts, port)| {
+                hosts
+                    .iter()
+                    .any(|ip| self.publishes(*ip, port, |ip| ip.is_loopback()))
+            })
+    }
+
+    /// Whether Docker publishes the daemon at this address and port, and
+    /// `held` knows the address as this computer's.
+    fn publishes(&self, ip: IpAddr, port: u16, held: impl Fn(IpAddr) -> bool) -> bool {
+        self.ports.iter().any(|(host, on)| {
+            *on == port
+                && match host.parse::<IpAddr>() {
+                    Ok(all) if all.is_unspecified() => all.is_ipv4() == ip.is_ipv4() && held(ip),
+                    Ok(host) => host.to_canonical() == ip && (ip.is_loopback() || held(ip)),
+                    Err(_) => host.is_empty() && ip.is_ipv4() && held(ip),
+                }
         })
     }
+
+    /// An address of this computer at which Docker publishes the daemon, a
+    /// loopback one if there is one.
+    fn address(&self, network: &impl Network) -> Option<String> {
+        let mut found: Vec<(IpAddr, u16)> = self
+            .ports
+            .iter()
+            .map(|(host, port)| {
+                let ip = match host.parse::<IpAddr>() {
+                    Ok(IpAddr::V6(all)) if all.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+                    Ok(ip) if !ip.is_unspecified() => ip,
+                    _ => Ipv4Addr::LOCALHOST.into(),
+                };
+                (ip, *port)
+            })
+            .filter(|(ip, _)| ip.is_loopback() || network.holds(*ip))
+            .collect();
+        found.sort_by_key(|(ip, _)| (!ip.is_loopback(), ip.is_ipv6()));
+        found.first().map(|(ip, port)| origin(*ip, *port))
+    }
+}
+
+fn origin(ip: IpAddr, port: u16) -> String {
+    format!("http://{}", std::net::SocketAddr::new(ip, port))
 }
 
 /// `PSEUDOLIFE_MCP_TOKENS` (`token:principal,...`) as Python's
@@ -290,7 +456,7 @@ impl OwnBank {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     const HERE: &str = "unix:///var/run/docker.sock";
 
@@ -407,6 +573,151 @@ mod tests {
                 .iter()
                 .all(|call| !call.contains("start") && !call.contains("exec"))
         );
+    }
+
+    /// `::1` is open or not; `10.0.0.5` is this computer's, and so is
+    /// `100.64.0.7`, which `expose` forwards at 8765.
+    struct Net {
+        open: bool,
+    }
+    impl Network for Net {
+        fn holds(&self, ip: IpAddr) -> bool {
+            ip.is_loopback() || ip.to_string() == "10.0.0.5"
+        }
+        fn closed(&self, ip: IpAddr, port: u16) -> bool {
+            assert_eq!(ip, IpAddr::from(Ipv6Addr::LOCALHOST));
+            assert!([8765, 8766].contains(&port));
+            !self.open
+        }
+        fn forwards(&self, ip: IpAddr, port: u16) -> bool {
+            ip.to_string() == "100.64.0.7" && port == 8765
+        }
+    }
+
+    #[test]
+    fn an_address_leads_to_the_container_by_its_port() {
+        const AT: &str = "http://127.0.0.1:8765";
+        let at = || Err(Why::At(AT.into()));
+        let one: &[(&str, &str)] = &[("127.0.0.1", "8765")];
+        let all: &[(&str, &str)] = &[("0.0.0.0", "8765"), ("::", "8765")];
+        let lan: &[(&str, &str)] = &[("10.0.0.5", "8765"), ("127.0.0.1", "8765")];
+        let gone: &[(&str, &str)] = &[("10.0.0.6", "8765"), ("127.0.0.1", "8765")];
+        let no_port = Err(Why::NoPort);
+        let another = Err(Why::AnotherBank);
+        let (own, other, none) = (Some("aa"), Some("bb"), None);
+        let shared = Err(Why::Shared(Ipv6Addr::LOCALHOST.into(), AT.into()));
+        for (ports, url, shown, open, expected) in [
+            (one, AT, own, true, Ok(())),
+            // A first install: the container starts, and nothing answers.
+            (one, AT, none, true, Ok(())),
+            (one, "http://[::ffff:127.0.0.1]:8765", none, true, Ok(())),
+            (one, "http://localhost:8765/", own, false, Ok(())),
+            (one, "http://localhost:8765", own, true, shared),
+            (one, AT, other, true, another.clone()),
+            // Any address that is not its own.
+            (one, "http://127.0.0.1:9000", own, true, at()),
+            (one, "http://localhost:9000", own, true, at()),
+            (one, "http://127.0.0.2:8765", own, true, at()),
+            (one, "http://[::1]:8765", own, true, at()),
+            (one, "http://10.0.0.5:8765", own, true, at()),
+            (one, "http://0.0.0.0:8765", own, true, at()),
+            (one, "https://127.0.0.1:8765", own, true, at()),
+            (one, "http://bank.example.com:8765", own, true, at()),
+            // What `expose` set up leads to 127.0.0.1, once the bank answers.
+            (one, "http://100.64.0.7:8765", own, true, Ok(())),
+            (one, "http://100.64.0.7:8765", none, true, at()),
+            (one, "http://100.64.0.7:8765", other, true, another),
+            (one, "http://100.64.0.7:9000", own, true, at()),
+            (
+                &[("127.0.0.1", "8766")],
+                "http://100.64.0.7:8765",
+                own,
+                true,
+                Err(Why::At("http://127.0.0.1:8766".into())),
+            ),
+            // Another port or more addresses, set by hand.
+            (
+                &[("127.0.0.1", "8766")],
+                "http://127.0.0.1:8766",
+                own,
+                true,
+                Ok(()),
+            ),
+            (
+                &[("127.0.0.1", "8766")],
+                "http://localhost:8766",
+                own,
+                true,
+                Err(Why::Shared(
+                    Ipv6Addr::LOCALHOST.into(),
+                    "http://127.0.0.1:8766".into(),
+                )),
+            ),
+            // Published at an address that this computer has, or has not.
+            (lan, "http://10.0.0.5:8765", own, true, Ok(())),
+            (gone, "http://10.0.0.6:8765", own, true, at()),
+            (gone, "http://10.0.0.6:8765", none, true, at()),
+            (gone, "http://10.0.0.5:8765", own, true, at()),
+            (gone, AT, own, true, Ok(())),
+            (&gone[..1], "http://10.0.0.6:8765", own, true, no_port),
+            (all, "http://localhost:8765", own, true, Ok(())),
+            (all, "http://[::1]:8765", own, true, Ok(())),
+            (all, "http://10.0.0.5:8765", own, true, Ok(())),
+            (all, "http://10.0.0.9:8765", own, true, at()),
+            (&[("", "8765")], AT, own, true, Ok(())),
+            (&[], AT, own, true, Err(Why::NoPort)),
+        ] {
+            let mut told = container(true);
+            told["NetworkSettings"]["Ports"]["8765/tcp"] = ports
+                .iter()
+                .map(|(ip, port)| json!({"HostIp": ip, "HostPort": port}))
+                .collect();
+            let fake = Fake::new(told, vec![json!({"bank": "aa"})]);
+            let asked = Cell::new(false);
+            let found = leads(&fake, &Net { open }, "daemon", url, || {
+                asked.set(true);
+                shown.map(|shown| health(Some(shown)))
+            });
+            assert_eq!(found, expected, "{ports:?} {url} {shown:?} {open}");
+            // Another address is not even asked.
+            let exposed = ports == one && url == "http://100.64.0.7:8765";
+            let right = exposed || matches!(found, Ok(()) | Err(Why::AnotherBank));
+            assert_eq!(asked.get(), right, "{ports:?} {url}");
+        }
+        // The container has not said yet which bank it is.
+        let fake = Fake::new(container(true), vec![json!({"bank": null})]);
+        let answered = || Some(health(Some("aa")));
+        let url = "http://100.64.0.7:8765";
+        let found = leads(&fake, &Net { open: true }, "daemon", url, answered);
+        assert_eq!(found, at());
+    }
+
+    #[test]
+    fn an_address_leads_nowhere_without_dockers_word() {
+        let found = |fake: &Fake| {
+            let url = "http://127.0.0.1:8765";
+            leads(fake, &Net { open: true }, "daemon", url, || {
+                unreachable!("nothing is asked at the address")
+            })
+        };
+        let mut fake = Fake::new(container(true), vec![]);
+        for (endpoint, why) in [
+            ("ssh://user@other.example.com", Why::Elsewhere),
+            ("tcp://127.0.0.1:2375", Why::Unplaced),
+            ("", Why::Unplaced),
+            (crate::cli::update::seams::MISSING, Why::NotStarted),
+        ] {
+            fake.endpoint = endpoint;
+            assert_eq!(found(&fake), Err(why), "{endpoint}");
+        }
+        fake.endpoint = HERE;
+        for (said, why) in [
+            ("Error: No such object: daemon", Why::NoContainer),
+            ("Cannot connect to the Docker daemon", Why::Silent),
+        ] {
+            fake.container = (1, said.into());
+            assert_eq!(found(&fake), Err(why), "{said}");
+        }
     }
 
     #[test]

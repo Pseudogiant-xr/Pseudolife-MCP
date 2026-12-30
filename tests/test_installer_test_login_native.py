@@ -40,9 +40,9 @@ def _block(name: str, script: str) -> str:
 
 @pytest.mark.parametrize("script,call,health", [
     ("install-native.sh", '\n    if [ -n "${TEST_LOGIN:-}" ]; then\n        setup_test_login\n    fi\n',
-     'step "Healthy: http://127.0.0.1:8765/health'),
+     'step "Healthy: '),
     ("install-native.ps1", "\n    if ($TestLogin) { Invoke-TestLoginSetup }\n",
-     'Step "Healthy: http://127.0.0.1:8765/health'),
+     'Step "Healthy: '),
 ])
 def test_it_runs_once_the_local_stack_is_healthy_and_only_when_asked(script, call, health):
     text = _text(script)

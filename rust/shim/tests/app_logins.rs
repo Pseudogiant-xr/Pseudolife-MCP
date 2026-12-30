@@ -86,7 +86,8 @@ fn bank(tokens: &'static [(&'static str, &'static str)]) -> Bank {
             let (status, body) = match (path.as_str(), name) {
                 ("/health", _) => (
                     200,
-                    json!({"status": "ok", "auth": true, "bank": PRINT, "ready": true, "pending": []}),
+                    json!({"status": "ok", "auth": true, "bank": PRINT, "ready": true, "pending": [],
+                           "version": "1.0.0", "schema": 57}),
                 ),
                 // As the bank does it: a name has one token, the last one.
                 ("/api/pair", _) => {
@@ -170,11 +171,7 @@ impl Home {
             .env("XDG_CONFIG_HOME", self.at(".config"))
             .env("XDG_DATA_HOME", self.at(".local/share"))
             .env("CODEX_HOME", self.at(".codex"))
-            .env(
-                "PSEUDOLIFE_DOCKER",
-                self.at("fake-docker").with_extension(DOCKER),
-            )
-            .env("FAKE_DOCKER", self.at("docker"))
+            .envs(common::docker::environment(&self.0))
             .envs(more.iter().copied())
             .args(arguments)
             .stdin(Stdio::piped())
@@ -222,53 +219,11 @@ impl Home {
     }
     /// Docker with this computer's bank at `port`.
     fn docker(&self, port: u16) {
-        let folder = self.at("docker");
-        fs::create_dir_all(&folder).unwrap();
-        let host = if cfg!(windows) {
-            "npipe:////./pipe/docker_engine"
-        } else {
-            "unix:///var/run/docker.sock"
-        };
-        fs::write(folder.join("context"), format!("{host}\n")).unwrap();
-        let container = json!([{
-            "State": {"Running": true},
-            "Config": {"Env": ["PSEUDOLIFE_MCP_TOKENS=l-claude:claude-code",
-                               "PSEUDOLIFE_MCP_TOKEN=l-all"]},
-            "NetworkSettings": {"Ports": {"8765/tcp": [
-                {"HostIp": "127.0.0.1", "HostPort": port.to_string()}]}}
-        }]);
-        fs::write(folder.join("inspect"), format!("{container}\n")).unwrap();
-        fs::write(
-            folder.join("exec"),
-            format!("{}\n", json!({"status": "ok", "bank": PRINT})),
-        )
-        .unwrap();
-        let script = self.at("fake-docker").with_extension(DOCKER);
-        #[cfg(windows)]
-        fs::write(
-            &script,
-            "@echo off\r\nset WHAT=%~1\r\nset NEXT=%~2\r\nif \"%WHAT%\"==\"--host\" set NEXT=%~4\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif exist \"%FAKE_DOCKER%\\%WHAT%.reason\" goto reason\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n:reason\r\nif \"%NEXT%\"==\"-f\" (echo.) else (echo [])\r\ntype \"%FAKE_DOCKER%\\%WHAT%.reason\" 1>&2\r\nexit /b 1\r\n",
-        )
-        .unwrap();
-        // A shell writes it, so no descriptor of this process names the file
-        // when it runs (ETXTBSY).
-        #[cfg(unix)]
-        {
-            let text = "#!/bin/sh\n[ \"$1\" != --host ] || shift 2\nwhat=$1\nif [ -f \"$FAKE_DOCKER/$what.reason\" ]; then\n    if [ \"$2\" = -f ]; then echo; else echo '[]'; fi\n    IFS= read -r line < \"$FAKE_DOCKER/$what.reason\"\n    printf '%s\\n' \"$line\" >&2\n    exit 1\nfi\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
-            assert!(
-                std::process::Command::new("/bin/sh")
-                    .args([
-                        "-c",
-                        "printf '%s' \"$2\" > \"$1\" && chmod 700 \"$1\"",
-                        "sh"
-                    ])
-                    .arg(&script)
-                    .arg(text)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
+        common::docker::stand_in(&self.0, port, Some(PRINT));
+    }
+    /// The same, with a bank that says nothing yet.
+    fn docker_starting(&self, port: u16) {
+        common::docker::stand_in(&self.0, port, None);
     }
     /// Docker that has no answer about a container, for this `reason`. As
     /// Docker 29.9.3 says it: `[]` on stdout, or an empty line for `inspect
@@ -381,7 +336,6 @@ impl Drop for Home {
     }
 }
 
-const DOCKER: &str = if cfg!(windows) { "cmd" } else { "sh" };
 const CLAUDE: &str = "/mcpServers/pseudolife-memory/env";
 const PROJECT: &str = "/projects/~1work/mcpServers/pseudolife-memory/env";
 
@@ -509,6 +463,7 @@ fn an_installer_gives_an_entry_both_halves_or_neither() {
     const HERE: &str = "http://127.0.0.1:8765";
     const FAR: &str = "https://bank.example.com:8765";
     let home = Home::new();
+    home.docker_starting(8765);
     let token = [
         ("PSEUDOLIFE_INSTALLER_TOKEN", "l-all"),
         ("PSEUDOLIFE_INSTALLER_TOKENS", "l-claude:claude-code"),
@@ -534,8 +489,7 @@ fn an_installer_gives_an_entry_both_halves_or_neither() {
         assert_eq!(fs::read_to_string(address).unwrap(), format!("{HERE}\n"));
     }
 
-    // An address that is not this computer's own gets its token only when
-    // this computer's bank answers there, which nothing does here.
+    // An address that is not the container's does not get its token.
     let words = [
         "installer",
         "credentials",
@@ -552,7 +506,7 @@ fn an_installer_gives_an_entry_both_halves_or_neither() {
         &token,
     );
     let line = String::from_utf8(output.stdout).unwrap();
-    assert!(line.contains("not confirmed"), "{line}");
+    assert!(line.contains(&format!("bank is at {HERE}")), "{line}");
     let stored = fs::read_dir(home.at(".pseudolife-mcp/banks")).unwrap();
     assert_eq!(stored.count(), 1);
 
@@ -746,6 +700,7 @@ fn a_typed_path_in_the_folder_of_another_address_is_refused_first() {
 fn an_installer_run_again_keeps_a_login_that_works() {
     let here = bank(&[("p-laptop", "laptop"), ("l-all", "default")]);
     let home = Home::new();
+    home.docker(here.port);
     let step = |url: &str, token: &str| -> (PathBuf, String) {
         let output = home.client_with(
             &[
@@ -784,7 +739,9 @@ fn an_installer_run_again_keeps_a_login_that_works() {
     // No answer is no refusal.
     let silent = {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
+        let address = listener.local_addr().unwrap();
+        home.docker_starting(address.port());
+        format!("http://{address}")
     };
     let (file, _) = step(&silent, "p-laptop");
     assert_eq!(step(&silent, "l-all"), (file, "p-laptop".into()));
@@ -840,6 +797,7 @@ fn an_installer_does_not_share_a_login_between_apps() {
         ("g-own", "g-own", "l-all"),
     ] {
         let home = Home::new();
+        home.docker(here.port);
         let claude = home.at(".pseudolife-mcp/claude-code.token");
         home.token(&claude, theirs);
         home.json(
@@ -876,6 +834,204 @@ fn an_installer_does_not_share_a_login_between_apps() {
     }
 }
 
+/// The installer's last look at the daemon it started goes to the port that
+/// the container publishes, and so does the token of its authenticated read.
+#[test]
+fn an_installed_daemon_is_accepted_at_the_port_docker_publishes() {
+    let own = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    home.docker(own.port);
+    let labels = json!({"org.pseudolife.engine": "rust", "org.pseudolife.activation": "a1",
+                        "org.pseudolife.release": "1.0.0"});
+    for (call, answer) in [
+        ("labels", labels.to_string()),
+        ("env", json!(["PSEUDOLIFE_MCP_TOKEN=l-all"]).to_string()),
+        ("run", "57".into()),
+    ] {
+        fs::write(home.at("docker").join(call), format!("{answer}\n")).unwrap();
+    }
+    let selection = home.at(".pseudolife-mcp/update-engine");
+    fs::create_dir_all(&selection).unwrap();
+    let mut overlay =
+        String::from("services:\n  pseudolife-mcp:\n    image: \"i:1\"\n    labels:\n");
+    for (key, value) in labels.as_object().unwrap() {
+        overlay += &format!("      \"{key}\": {value}\n");
+    }
+    fs::write(
+        selection.join("docker-compose.engine-installer.yml"),
+        overlay,
+    )
+    .unwrap();
+    // The installers wait for its health there first.
+    let output = home.client(&["installer", "published-address"], "");
+    assert_eq!(output.stdout, format!("{}\n", own.url).as_bytes());
+    let output = home.client(&["installer", "engine", "accept"], "");
+    assert_eq!(output.stdout, b"accepted\n", "{output:?}");
+    assert_eq!(own.saw(), BTreeSet::from(["l-all".to_owned()]));
+    home.docker_without_answer("Cannot connect to the Docker daemon");
+    let output = home.client(&["installer", "published-address"], "");
+    assert_eq!(
+        (output.status.code(), &output.stdout[..]),
+        (Some(1), &b""[..])
+    );
+}
+
+/// The address that the container publishes gets the token, also while nothing
+/// answers there. Another one gets nothing, and an entry that is there stays as
+/// it is.
+#[test]
+fn an_installer_uses_this_computers_token_at_the_containers_address_only() {
+    let own = bank(&[("l-all", "default")]);
+    let copy = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    fs::create_dir_all(home.desktop().parent().unwrap()).unwrap();
+    let typed = home.at("typed.token");
+    let step = |what: &str, url: &str| -> (bool, String) {
+        let output = match what {
+            "desktop" => desktop_step(&home, url, &["--own-bank"]),
+            "desktop, typed file" => desktop_step(
+                &home,
+                url,
+                &[
+                    "--default-token-file",
+                    typed.to_str().unwrap(),
+                    "--token-from-env",
+                    "PSEUDOLIFE_INSTALLER_TOKEN",
+                ],
+            ),
+            _ => {
+                let words: &[&str] = match what {
+                    "board" => &["board"],
+                    app => &["bank-login", "--principal", app],
+                };
+                let words = [&["installer", "credentials"], words, &["--daemon-url", url]];
+                let token = [("PSEUDOLIFE_INSTALLER_TOKEN", "l-all")];
+                home.client_with(&words.concat(), "", &token)
+            }
+        };
+        let done = output.status.success();
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (done && !said.contains("off - "), said)
+    };
+    let banks = home.at(".pseudolife-mcp/banks");
+    let folders = || fs::read_dir(&banks).map_or(0, Iterator::count);
+    let entry = json!({"mcpServers": {"pseudolife-desktop":
+        server(json!({URL_KEY: copy.url}))}});
+    for what in [
+        "gemini",
+        "antigravity",
+        "board",
+        "desktop",
+        "desktop, typed file",
+    ] {
+        let _ = fs::remove_dir_all(&banks);
+        let _ = fs::remove_file(&typed);
+        home.json(&home.desktop(), json!({}));
+        home.docker(own.port);
+
+        let (done, said) = step(what, &copy.url);
+        assert!(!done, "{what}: {said}");
+        let reason = format!("this computer's bank is at {}.", own.url);
+        assert!(said.contains(&reason), "{what}: {said}");
+        // For the apps that are set up already, which this step leaves.
+        let moves = format!(
+            "connect {} --leaving {} --only-leaving --yes",
+            own.url, copy.url
+        );
+        assert!(said.contains(&moves), "{what}: {said}");
+        // Every shell on Windows starts it so, Git Bash too.
+        let way = if cfg!(windows) {
+            "pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
+        } else {
+            "--client <app> --daemon-url <address> --pairing-code <code>"
+        };
+        // That command leaves an Antigravity entry of another bank as it is.
+        let guide = "docs/guide/providers.md";
+        let found = (said.contains(way), said.contains(guide));
+        let antigravity = what == "antigravity";
+        assert_eq!(found, (!antigravity, antigravity), "{what}: {said}");
+        assert!(copy.saw().is_empty(), "{what}: {:?}", copy.saw());
+        assert_eq!((folders(), typed.exists()), (0, false), "{what}");
+        assert_eq!(fs::read(home.desktop()).unwrap(), b"{}", "{what}");
+        home.json(&home.desktop(), entry.clone());
+        assert!(!step(what, &copy.url).0, "{what}");
+        let held: Value = serde_json::from_slice(&fs::read(home.desktop()).unwrap()).unwrap();
+        assert_eq!(held, entry, "{what}");
+        home.json(&home.desktop(), json!({}));
+
+        let (done, said) = step(what, &own.url);
+        assert!(done, "{what}: {said}");
+        if what == "board" {
+            continue;
+        }
+        assert_eq!(folders() + usize::from(typed.exists()), 1, "{what}");
+        // A first install: the container starts, and nothing answers yet.
+        let _ = fs::remove_dir_all(&banks);
+        let _ = fs::remove_file(&typed);
+        home.json(&home.desktop(), json!({}));
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        home.docker_starting(port);
+        let (done, said) = step(what, &format!("http://127.0.0.1:{port}"));
+        assert!(done, "{what}: {said}");
+    }
+}
+
+/// Of the addresses that Docker gives, it is one of this computer's.
+#[test]
+fn an_installer_uses_an_address_that_this_computer_has() {
+    let own = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    let banks = home.at(".pseudolife-mcp/banks");
+    let step = |url: &str| {
+        let words = [
+            "installer",
+            "credentials",
+            "bank-login",
+            "--principal",
+            "gemini",
+        ];
+        let token = [("PSEUDOLIFE_INSTALLER_TOKEN", "l-all")];
+        let output = home.client_with(&[&words[..], &["--daemon-url", url]].concat(), "", &token);
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (output.status.success(), said)
+    };
+    let published = || {
+        let output = home.client(&["installer", "published-address"], "");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // An address for documentation (RFC 5737), which no computer has.
+    let gone = format!("http://192.0.2.7:{}", own.port);
+    let bound = |ip: &str| json!({"HostIp": ip, "HostPort": own.port.to_string()});
+    let publish = |bound: Value| {
+        home.docker(own.port);
+        let file = home.at("docker/inspect");
+        let mut told: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        told[0]["NetworkSettings"]["Ports"]["8765/tcp"] = bound;
+        fs::write(file, format!("{told}\n")).unwrap();
+    };
+
+    publish(json!([bound("192.0.2.7"), bound("127.0.0.1")]));
+    let (done, said) = step(&gone);
+    assert!(!done && !banks.exists(), "{said}");
+    let reason = format!("this computer's bank is at {}.", own.url);
+    assert!(said.contains(&reason), "{said}");
+    assert_eq!(published(), format!("{}\n", own.url));
+    let (done, said) = step(&own.url);
+    assert!(done && banks.exists(), "{said}");
+    fs::remove_dir_all(&banks).unwrap();
+
+    // Docker gives no other address.
+    publish(json!([bound("192.0.2.7")]));
+    let (done, said) = step(&gone);
+    assert!(!done && !banks.exists(), "{said}");
+    let reason = "publishes no port at an address of this computer";
+    assert!(said.contains(reason), "{said}");
+    assert_eq!(published(), "");
+}
+
 fn desktop_step(home: &Home, url: &str, more: &[&str]) -> Output {
     let program = env!("CARGO_BIN_EXE_pseudolife-stdio");
     let mut arguments = vec![
@@ -896,6 +1052,7 @@ fn desktop_step(home: &Home, url: &str, more: &[&str]) -> Output {
 fn an_installer_run_again_makes_a_lost_token_file_again() {
     let here = bank(&[("l-all", "default")]);
     let home = Home::new();
+    home.docker(here.port);
     let saved = || -> Value { serde_json::from_slice(&fs::read(home.desktop()).unwrap()).unwrap() };
     let named = || {
         let env = saved()["mcpServers"]["pseudolife-desktop"]["env"].clone();

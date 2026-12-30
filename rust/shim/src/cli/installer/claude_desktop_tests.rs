@@ -88,6 +88,7 @@ impl Run {
             windows: false,
             macos: false,
             probe: &probe,
+            own_address: &|_| Ok(()),
         };
         register(&options, &host)
     }
@@ -182,6 +183,7 @@ fn without_config_the_resolved_path_is_used_and_the_other_windows_copy_named() {
         windows: true,
         macos: false,
         probe: &probe,
+        own_address: &|_| Ok(()),
     };
     let options = parse(&["--command".into(), COMMAND.into()])
         .unwrap()
@@ -245,6 +247,7 @@ fn command_and_token_files_must_be_absolute_and_nothing_is_touched() {
             windows: false,
             macos: false,
             probe: &probe,
+            own_address: &|_| Ok(()),
         },
     );
     assert_eq!(outcome.code, EXIT_REFUSED);

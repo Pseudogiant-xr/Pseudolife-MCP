@@ -540,6 +540,26 @@ fn permission_refused(proc: &Proc) -> bool {
     !proc.succeeded() && !proc.timed_out && pattern.is_match(&proc.err)
 }
 
+/// Whether `ip` is an address of this computer in the tailnet, and Tailscale
+/// passes its `port` on to the same port of 127.0.0.1, as `expose` sets it up.
+pub(super) async fn forwards_here(ip: std::net::IpAddr, port: u16) -> bool {
+    forwarded(&Real::default(), ip, port).await
+}
+
+async fn forwarded(host: &impl Host, ip: std::net::IpAddr, port: u16) -> bool {
+    let Some(binary) = host.find() else {
+        return false;
+    };
+    let Ok(status) = tailscale::running(host, &binary).await else {
+        return false;
+    };
+    if !tailscale::holds(&status, ip) {
+        return false;
+    }
+    let config = tailscale::serve_config(host, &binary).await;
+    config.is_ok_and(|config| tailscale::port_state(&config, port).0 == State::Ours)
+}
+
 /// `_permission_fix()`: what lets this user change the serve config, worded
 /// once for `expose` and `maintainer setup`
 /// ([`crate::cli::maintainer::setup::tailscale_permission_fix`]).

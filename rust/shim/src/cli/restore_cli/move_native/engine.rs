@@ -2050,17 +2050,10 @@ fn planned_follow_ups(record: &Record) -> Vec<String> {
     steps
 }
 
-/// The command that points this machine's clients of the moved bank at it: it
-/// works as it stands, because it says where the bank was. A client of
-/// another bank stays there.
+/// The command that points this machine's clients of the moved bank at it.
 fn repoint_line(record: &Record, detail: &str) -> String {
-    use crate::cli::connect::argument;
-    format!(
-        "pseudolife-mcp connect {}{} --only-leaving --yes   # {detail}",
-        argument(&record.target_url),
-        leaving(&record.source)
-            .map_or_else(String::new, |old| format!(" --leaving {}", argument(old)))
-    )
+    let command = crate::cli::connect::moving(&record.target_url, leaving(&record.source));
+    format!("{command}   # {detail}")
 }
 
 /// The address the bank's container published here, for `connect --leaving`.

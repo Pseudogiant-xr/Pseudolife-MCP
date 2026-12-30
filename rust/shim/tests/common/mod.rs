@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 pub mod cli;
+pub mod docker;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
