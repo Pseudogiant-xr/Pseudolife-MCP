@@ -28,7 +28,8 @@ NATIVE_ASSET_JOBS = NATIVE_BUILD_JOBS | {"rust-assets-publish"}
 IMAGE_BUILD_JOB = "rust-image-build"
 DAEMON_BUILDS = {IMAGE_BUILD_JOB, "rust-image-build-arm64"}
 PG_BUILDS = {"pg-image-build", "pg-image-build-arm64"}
-DISPATCH_JOBS = NATIVE_BUILD_JOBS | DAEMON_BUILDS | PG_BUILDS | {"check-indexes", "export-bank", "restore-bank"}
+PG_DISPATCH = {"pg-dispatch", "pg-dispatch-arm64"}
+DISPATCH_JOBS = NATIVE_BUILD_JOBS | DAEMON_BUILDS | PG_DISPATCH | {"check-indexes", "export-bank", "restore-bank"}
 PROTECTED_PUBLISHERS = {"approve", "images", "rust-image", "release-ready"}
 # The jobs the Python package needed; none may come back.
 RETIRED_JOBS = {"build", "publish", "registry"}
@@ -36,16 +37,13 @@ RETIRED_JOBS = {"build", "publish", "registry"}
 EXPECTED_GATES = {
     **{
         name: "github.event_name == 'release'"
-        for name in ("guards", "approve", "images", "rust-image")
+        for name in ("guards", "approve", "images", "rust-image", *PG_BUILDS)
     },
     **{
         name: "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))"
         for name in ("rust-assets", *DAEMON_BUILDS)
     },
-    **{
-        name: "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.approve.result == 'success'))"
-        for name in PG_BUILDS
-    },
+    **{name: "github.event_name == 'workflow_dispatch'" for name in PG_DISPATCH},
     "rust-assets-intel-mac": "!cancelled() && needs.rust-assets.result == 'success'",
     "rust-assets-bundle": "!cancelled() && needs.rust-assets.result == 'success'",
     "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' && needs.rust-assets-intel-mac.result == 'success'",
@@ -199,7 +197,7 @@ def test_both_images_are_built_by_the_buildkit_the_provenance_form_was_read_from
     assert buildkit_problems(workflow, release_image.FORM_BUILDKIT) == []
     builders = [name for name, job in workflow["jobs"].items() for step in job.get("steps") or []
                 if str(step.get("uses", "")).startswith("docker/setup-buildx-action@")]
-    assert set(builders) == PG_BUILDS | DAEMON_BUILDS
+    assert set(builders) == PG_BUILDS | PG_DISPATCH | DAEMON_BUILDS
 
 
 def _action(job, action):
@@ -404,7 +402,7 @@ def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs)
     assert jobs["rust-image"]["outputs"] == {"digest": "${{ steps.publish.outputs.digest }}"}
     builds = {name for name, job in jobs.items() for s in job["steps"]
               if s.get("uses", "").startswith("docker/build-push-action@")}
-    assert builds == PG_BUILDS | DAEMON_BUILDS
+    assert builds == PG_BUILDS | PG_DISPATCH | DAEMON_BUILDS
     for name in builds | {"images", "rust-image"}:
         assert "continue-on-error" not in jobs[name]
         assert not any("continue-on-error" in s for s in jobs[name]["steps"])
@@ -628,3 +626,13 @@ def test_only_a_dispatch_can_exchange_native_banks(jobs):
     assert needs_of(jobs["export-bank"]) == ["check-indexes"]
     assert needs_of(jobs["restore-bank"]) == ["export-bank"]
     assert "bank-${{ matrix.peer }}" in str(jobs["restore-bank"])
+
+def test_dispatch_checks_both_postgres_archives_without_waiting_for_the_clients(jobs):
+    assert set(needs_of(jobs["check-indexes"])) == DAEMON_BUILDS | PG_DISPATCH
+    assert not PG_DISPATCH & _reachable_jobs(jobs, "release")
+    for name in PG_DISPATCH:
+        dispatch = jobs[name]
+        assert not needs_of(dispatch)
+        release = jobs[name.replace("dispatch", "image-build")]
+        for key in ("steps", "runs-on", "env", "permissions", "outputs"):
+            assert dispatch[key] == release[key]

@@ -229,9 +229,13 @@ def assemble(directory: Path, archives: list[Path], digests: list[str], image: s
     return digest
 
 
-def publish(directory: Path, image: str, digest: str) -> None:
+def copy_index(directory: Path, destination: str) -> None:
     subprocess.run(["skopeo", "copy", "--all", "--preserve-digests",
-                    f"oci:{directory}", f"docker://{image}"], check=True)
+                    f"oci:{directory}", destination], check=True)
+
+
+def publish(directory: Path, image: str, digest: str) -> None:
+    copy_index(directory, f"docker://{image}")
     verify_published(image, digest)
     print(f"{image} names {digest}, the checked two-platform index")
 
@@ -259,7 +263,14 @@ def main(argv: list[str] | None = None) -> int:
                 directory = Path(temp)
                 digest = assemble(directory, [args.archive, args.arm_archive],
                                   [args.digest, args.arm_digest], args.image)
-                if args.command == "push":
+                if args.command == "assemble":
+                    # Traverse the whole graph with the publisher's copy flags,
+                    # including every layer and attestation, without a registry.
+                    with tempfile.TemporaryDirectory() as target:
+                        copy_index(directory, f"oci:{target}")
+                        if sha(raw_manifest(f"oci:{target}")) != digest:
+                            raise Refused("the copied index differs from the assembled one")
+                else:
                     publish(directory, args.image, digest)
                     if args.alias:
                         publish(directory, args.alias, digest)

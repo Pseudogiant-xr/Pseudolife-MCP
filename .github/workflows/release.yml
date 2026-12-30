@@ -5,11 +5,11 @@
 # (rust/shim/Cargo.toml) and every field the version cut writes. Then
 # the clients and the Rust daemon image are built side by side: the native
 # jobs build, verify and attach the five native CLI archives, the Compose
-# bundle and SHA256SUMS to the release, and `rust-image-build` builds the
-# image into a workflow artifact, with no registry login.
+# bundle and SHA256SUMS to the release, and the two native daemon builds each
+# produce a workflow artifact, with no registry login.
 #
 # The `approve` job is the one human approval. It waits for that attachment
-# and that image, then the protected `release` environment (Settings → Environments →
+# and both builds, then the protected `release` environment (Settings → Environments →
 # Required reviewers, deployments limited to release tags) pauses it for the
 # maintainer. The jobs that publish the images wait for `approve`, and `release-ready` attaches
 # RELEASE-READY.json, the marker native discovery reads, only after the
@@ -227,15 +227,14 @@ jobs:
 
   pg-image-build:
     needs: approve
-    # As rust-assets: the build-only dispatch, or a release past approval.
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.approve.result == 'success')) }}
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
-    outputs:
+    outputs: &pg-outputs
       digest: ${{ steps.image.outputs.digest }}
-    env:
+    env: &pg-amd64
       ARCH: amd64
       ARTIFACT: pg-image-amd64
       ARCHIVE: pg-amd64.tar
@@ -294,15 +293,13 @@ jobs:
 
   pg-image-build-arm64:
     needs: approve
-    # As rust-assets: the build-only dispatch, or a release past approval.
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.approve.result == 'success')) }}
+    if: github.event_name == 'release'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
-    outputs:
-      digest: ${{ steps.image.outputs.digest }}
-    env:
+    outputs: *pg-outputs
+    env: &pg-arm64
       ARCH: arm64
       ARTIFACT: pg-image-arm64
       ARCHIVE: pg-arm64.tar
@@ -343,12 +340,34 @@ jobs:
             --archive "$RUNNER_TEMP/images/pg-amd64.tar" --digest "$AMD_DIGEST" \
             --arm-archive "$RUNNER_TEMP/images/pg-arm64.tar" --arm-digest "$ARM_DIGEST"
 
+  # A dispatch can start the same read-only builds alongside the clients.
+  # On a release PostgreSQL still waits for the maintainer's approval.
+  pg-dispatch:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: *pg-outputs
+    env: *pg-amd64
+    steps: *pg-steps
+
+  pg-dispatch-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: *pg-outputs
+    env: *pg-arm64
+    steps: *pg-steps
+
   check-indexes:
     if: >-
       ${{ !cancelled() && github.event_name == 'workflow_dispatch'
       && needs.rust-image-build.result == 'success' && needs.rust-image-build-arm64.result == 'success'
-      && needs.pg-image-build.result == 'success' && needs.pg-image-build-arm64.result == 'success' }}
-    needs: [rust-image-build, rust-image-build-arm64, pg-image-build, pg-image-build-arm64]
+      && needs.pg-dispatch.result == 'success' && needs.pg-dispatch-arm64.result == 'success' }}
+    needs: [rust-image-build, rust-image-build-arm64, pg-dispatch, pg-dispatch-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -364,8 +383,8 @@ jobs:
         env:
           AMD_DAEMON: ${{ needs.rust-image-build.outputs.digest }}
           ARM_DAEMON: ${{ needs.rust-image-build-arm64.outputs.digest }}
-          AMD_PG: ${{ needs.pg-image-build.outputs.digest }}
-          ARM_PG: ${{ needs.pg-image-build-arm64.outputs.digest }}
+          AMD_PG: ${{ needs.pg-dispatch.outputs.digest }}
+          ARM_PG: ${{ needs.pg-dispatch-arm64.outputs.digest }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           version="$(python3 rust/ci/release_assets.py version)"

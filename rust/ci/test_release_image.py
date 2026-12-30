@@ -81,8 +81,13 @@ class Skopeo:
         self.calls.append(command[1])
         ref = command[-1]
         if command[1] == "copy":
-            assert command == ["skopeo", "copy", "--all", "--preserve-digests",
-                               f"oci:{self.directory}", f"docker://{IMAGE}"]
+            assert command[:-1] == ["skopeo", "copy", "--all", "--preserve-digests", f"oci:{self.directory}"]
+            if ref.startswith("oci:"):
+                import shutil
+
+                shutil.copytree(self.directory, Path(ref[4:]), dirs_exist_ok=True)
+                return subprocess.CompletedProcess(command, 0)
+            assert ref == f"docker://{IMAGE}"
             if self.copy_fails:
                 raise subprocess.CalledProcessError(1, command)
             self.tag = self.changed or self.joined
@@ -345,3 +350,10 @@ def test_readiness_checks_the_served_index_and_each_child(monkeypatch, damage):
         release_image.verify_published(IMAGE, OTHER if damage == "wrong-index" else found)
     if damage == "wrong-index":
         release_image.verify_published(IMAGE, found)
+
+
+def test_dispatch_exercises_digest_preserving_copy_entirely_offline(run):
+    code, output, skopeo, _ = run("assemble")
+    assert (code, output) == (0, None)
+    assert skopeo.calls == ["inspect"] * 3 + ["copy", "inspect"]
+    assert skopeo.tag is None

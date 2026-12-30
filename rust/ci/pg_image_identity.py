@@ -8,6 +8,10 @@ before tagging it:
 
     python rust/ci/pg_image_identity.py check <candidate> [<previous> ...]
 
+The release runs this check independently on each native runner. The
+``previous`` command checks its candidate and returns the previous index
+digest for the caller to pull and probe if that architecture was present.
+
 Each image is run (``docker run --pull never``: pull them first) with the
 same probe `pseudolife-mcp update` runs before it moves a host
 (``IMAGE_FACTS`` in ``rust/shim/src/cli/update/postgres.rs``), and must

@@ -310,7 +310,7 @@ FETCHES = {
     (".github/workflows/hosted-acceptance.yml", "summary", "Fetch summary tooling anonymously",
      "git fetch"): OWN_REPOSITORY,
     **{(".github/workflows/release.yml", job, "Check the pg image keeps the banks' collation libraries",
-        "docker pull"): OWN_IMAGES for job in ("pg-image-build", "pg-image-build-arm64")},
+        "docker pull"): OWN_IMAGES for job in ("pg-image-build", "pg-image-build-arm64", "pg-dispatch", "pg-dispatch-arm64")},
 }
 DOWNLOADERS = {"curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
 LOOPBACK = re.compile(r"(?i)^(?:https?://)?(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?(?:/.*)?$")
