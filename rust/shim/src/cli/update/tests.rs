@@ -2715,3 +2715,73 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)
         .unwrap();
     assert!(status.success());
 }
+
+/// The steps of a client machine's run whose bank answered at `url` and whose
+/// Docker said `said` when asked for the daemon container.
+fn told_of_a_server_elsewhere(
+    url: &str,
+    said: &'static str,
+    set: impl FnOnce(&mut Update),
+) -> Vec<String> {
+    let mut update =
+        Update::new(Options::parse(vec![format!("--daemon-url={url}").into()]).unwrap());
+    update.o.as_json = true;
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(move |args| {
+        assert_eq!(args[0], "inspect", "it only looks");
+        (i32::from(!said.is_empty()), said.into())
+    }));
+    set(&mut update);
+    update.note_server_elsewhere();
+    assert!(update.report.ok);
+    assert_eq!(update.report.exit_code, 0);
+    update.report.steps
+}
+
+const NOT_IN_THIS_DOCKER: &str = "Error: No such object: pseudolife-mcp-daemon";
+
+#[test]
+fn a_server_on_this_computer_that_docker_does_not_have_is_told_in_one_line() {
+    for url in [
+        "http://127.0.0.1:8765",
+        "http://localhost:9000",
+        "http://[::1]:8765",
+    ] {
+        let steps = told_of_a_server_elsewhere(url, NOT_IN_THIS_DOCKER, |_| {});
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        let line = &steps[0];
+        assert!(
+            line.contains(url) && line.contains("was not updated"),
+            "{line}"
+        );
+        // Another Docker here, or a tunnel to another computer: both hold.
+        assert!(line.contains("docker context ls"), "{line}");
+        assert!(line.contains("another computer"), "{line}");
+        assert!(!line.contains('\n'), "{line}");
+    }
+}
+
+#[test]
+fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
+    let local = "http://127.0.0.1:8765";
+    let quiet = |url: &str, said: &'static str, set: fn(&mut Update)| {
+        let steps = told_of_a_server_elsewhere(url, said, set);
+        assert!(steps.is_empty(), "{url} {said:?}: {steps:?}");
+    };
+    // The bank is at another computer's own address.
+    quiet("https://bank.example.com", NOT_IN_THIS_DOCKER, |_| {});
+    // The container is here, or Docker could not say.
+    quiet(local, "", |_| {});
+    quiet(
+        local,
+        "failed to connect to the docker API at unix:///var/run/docker.sock: connect: no such file or directory",
+        |_| {},
+    );
+    // The program that PSEUDOLIFE_DOCKER names is not there.
+    quiet(local, seams::MISSING, |_| {});
+    // The user asked for the apps alone, or a run that said it handed over.
+    quiet(local, NOT_IN_THIS_DOCKER, |u| u.o.clients_only = true);
+    quiet(local, NOT_IN_THIS_DOCKER, |u| {
+        u.o.handoff = clients::handoff::inherited(Some("42".into()), None, None);
+    });
+}

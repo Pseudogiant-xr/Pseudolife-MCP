@@ -262,8 +262,7 @@ impl Stage {
             .and_then(|v| v.as_array().and_then(|a| a.first()).cloned())
             .filter(|_| code == 0);
         let Some(container) = container else {
-            let none = out.trim() == "[]" || out.to_ascii_lowercase().contains("no such");
-            if code != 0 && none {
+            if code != 0 && crate::cli::update::seams::says_no_container(&out) {
                 // Compose finds the service's container by its labels, not
                 // its name: one under another name would be replaced by the
                 // whole stack's `up`.

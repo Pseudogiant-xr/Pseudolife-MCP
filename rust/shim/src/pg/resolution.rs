@@ -104,38 +104,75 @@ pub fn container_exec_for_engine(
 
 /// Bounded, noninteractive Docker probes; failed labels retain the Python route.
 pub async fn inspect(command: &[OsString]) -> Option<std::process::Output> {
+    probe(command).await.ok()
+}
+async fn probe(command: &[OsString]) -> std::io::Result<std::process::Output> {
     let child = tokio::process::Command::new(&command[0])
         .args(&command[1..])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
-        .await
-        .ok()?
-        .ok()
+        .spawn()?;
+    tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output()).await?
+}
+
+/// Why no command can run in a daemon container here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// No Docker here, or its engine says that no such container runs.
+    NoContainer,
+    /// Docker is here and did not say.
+    Silent,
+}
+impl Missing {
+    /// What to tell the user: `none` is the caller's own words for a computer
+    /// without the container.
+    pub fn say(self, none: &str) -> &str {
+        match self {
+            Self::NoContainer => none,
+            Self::Silent => {
+                "docker did not answer, so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker (or run this as a user who can use it) and run this again"
+            }
+        }
+    }
+}
+
+/// Whether the daemon container runs here. Only Docker's own "no such
+/// container" says that there is none: whatever else it says, it did not
+/// answer.
+pub async fn running(docker: &std::ffi::OsStr) -> Result<(), Missing> {
+    match probe(&container_inspect(docker)).await {
+        Ok(output) if output.status.success() => {
+            if String::from_utf8_lossy(&output.stdout).trim() == "true" {
+                Ok(())
+            } else {
+                Err(Missing::NoContainer)
+            }
+        }
+        Ok(output) if crate::cli::says_no_container(&String::from_utf8_lossy(&output.stderr)) => {
+            Err(Missing::NoContainer)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Missing::NoContainer),
+        _ => Err(Missing::Silent),
+    }
 }
 
 /// Resolve a running local daemon without ever nesting a container invocation.
-pub async fn daemon() -> Option<(OsString, bool)> {
+pub async fn daemon() -> Result<(OsString, bool), Missing> {
     if std::env::var_os("PSEUDOLIFE_DAEMON_EXEC").is_some_and(|v| !v.is_empty()) {
-        return None;
+        return Err(Missing::NoContainer);
     }
     let docker = std::env::var_os("PSEUDOLIFE_DOCKER")
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "docker".into());
-    let output = inspect(&container_inspect(&docker)).await?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "true" {
-        return None;
-    }
+    running(&docker).await?;
     let rust = inspect(&container_engine_inspect(&docker))
         .await
         .is_some_and(|output| {
             output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "rust"
         });
-    Some((docker, rust))
+    Ok((docker, rust))
 }
 
 /// Python's SystemExit(subprocess.returncode), including POSIX signals.
@@ -163,7 +200,7 @@ pub async fn run_in_daemon(
     stdin: Option<std::process::Stdio>,
     stdout: Option<std::process::Stdio>,
     note: Option<&str>,
-) -> Option<i32> {
+) -> Result<i32, Missing> {
     use std::io::{IsTerminal, Write};
     let (docker, rust) = daemon().await?;
     let terminal = stdin.is_none()
@@ -187,8 +224,8 @@ pub async fn run_in_daemon(
         .kill_on_drop(true)
         .status()
         .await
-        .ok()?;
-    Some(exit_code(status))
+        .map_err(|_| Missing::Silent)?;
+    Ok(exit_code(status))
 }
 
 #[cfg(test)]

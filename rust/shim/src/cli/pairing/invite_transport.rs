@@ -279,8 +279,10 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         ));
     }
     let docker = docker();
-    let running = resolution::inspect(&resolution::container_inspect(&docker)).await;
-    if !running.is_some_and(|o| o.status.success() && text(&o.stdout).trim() == "true") {
+    if let Err(missing) = resolution::running(&docker).await {
+        if missing == resolution::Missing::Silent {
+            return Ok(report.fail(EXIT_REFUSED, missing.say("")));
+        }
         if args.list || args.revoke.is_some() {
             return through_postgres(args, report).await;
         }
@@ -311,10 +313,13 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         .then(|| image_version(&checked.stdout))
         .flatten();
     let Some(version) = version else {
-        let message = if checked.code == 127 || checked.stderr.contains("No such container") {
-            "no database here (PSEUDOLIFE_MCP_DATABASE_URL is unset) and no pseudolife-mcp-daemon container: run this on the daemon's host"
-        } else {
-            "the daemon's image predates `invite`: update the daemon first (pseudolife-mcp update), then re-run"
+        // The container is asked again: Docker or the container may have gone
+        // since, which says nothing about its image.
+        let message = match resolution::running(&docker).await {
+            Err(missing) => missing.say(
+                "no database here (PSEUDOLIFE_MCP_DATABASE_URL is unset) and no pseudolife-mcp-daemon container: run this on the daemon's host",
+            ),
+            Ok(()) => "the daemon's image predates `invite`: update the daemon first (pseudolife-mcp update), then re-run",
         };
         return Ok(report.fail(EXIT_REFUSED, message));
     };

@@ -1,0 +1,14 @@
+### Fixed (2026-12-31 — A Docker that does not answer is told as that) [#2764] [#2766]
+
+- When Docker was installed but could not be reached (not started, no
+  permission, a context that is gone), several commands read its words as "this
+  computer has no Pseudolife container". `maintainer setup`, `invite`, `lease`,
+  `telemetry report`, `board-audit`, `restore` and the installers could then
+  name the wrong cause, or go on as if nothing were installed. They now say
+  that Docker did not answer and what to do. Only Docker's own "no such
+  container" counts as none.
+- `pseudolife-mcp update` on a computer whose memory server answers at a local
+  address, while the Docker in use has no container of it, updated the apps and
+  said nothing about the server. It now adds one line: the server was not
+  updated, and how to update it, in another Docker on this computer or on
+  another computer behind a tunnel. The apps are updated as before.

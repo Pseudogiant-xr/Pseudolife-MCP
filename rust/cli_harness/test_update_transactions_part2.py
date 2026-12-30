@@ -2872,7 +2872,7 @@ if a[:1]==["compose"]:
  with pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]).with_name("installer-compose.jsonl").open("a") as log:
   log.write(json.dumps({k.upper():v for k,v in os.environ.items() if k.upper().startswith(kept)})+"\n")
  sys.exit(0 if "up" in a else 1)
-if a[:1]==["inspect"]:print("[]");sys.exit(1)
+if a[:1]==["inspect"]:print("[]");sys.exit("Error: No such object: "+a[-1])
 '''
 
 

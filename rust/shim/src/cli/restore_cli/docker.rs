@@ -27,6 +27,8 @@ pub(super) struct Ran {
     pub stderr: Vec<u8>,
     /// The command never ran, or was killed at its timeout or interrupt.
     pub failed: bool,
+    /// Killed at its timeout.
+    pub late: bool,
     /// Killed because the user interrupted restore.
     pub interrupted: bool,
     /// Why a `failed` command never ran or never finished, for messages
@@ -288,6 +290,7 @@ impl Docker for Real {
             Ran {
                 code: 1,
                 failed: true,
+                late: !interrupted,
                 interrupted,
                 fault: (!interrupted).then(|| {
                     let seconds = timeout.as_secs();
@@ -341,6 +344,7 @@ impl Docker for Real {
             failed: false,
             interrupted: false,
             fault: None,
+            late: false,
         }
     }
 }

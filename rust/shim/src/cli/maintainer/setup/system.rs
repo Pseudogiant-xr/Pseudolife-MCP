@@ -159,10 +159,7 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
     if selected.is_some() {
         return Err(scoped_refusal());
     }
-    if format!("{}{}", output.out, output.err)
-        .to_lowercase()
-        .contains("no such")
-    {
+    if crate::cli::update::seams::says_no_container(&output.err) {
         return Ok(Tier::Local);
     }
     Err(Error::refused(format!(

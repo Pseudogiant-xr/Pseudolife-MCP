@@ -1304,6 +1304,26 @@
     "cwd": "0o755"
    }
   },
+  "state-pax-name": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHJlc3RvcmUgcmVwbGFjZXMgdGhlIGV4aXN0aW5nIGJhbms7IHJlcnVuIHdpdGggLS15ZXMgdG8gY29uZmlybS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
+   "window": [
+    1794540203.1673744,
+    1794540203.3863423
+   ],
+   "arm": "python",
+   "docker": [],
+   "fixtures": "unchanged",
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {
+    "cwd": "0o755"
+   }
+  },
   "state-not-gzip": {
    "home": null,
    "utc_offset": 39600,
@@ -1904,26 +1924,6 @@
     "cwd": "0o755"
    }
   },
-  "state-pax-name": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 2,
-   "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHJlc3RvcmUgcmVwbGFjZXMgdGhlIGV4aXN0aW5nIGJhbms7IHJlcnVuIHdpdGggLS15ZXMgdG8gY29uZmlybS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
-   "window": [
-    1794540203.1673744,
-    1794540203.3863423
-   ],
-   "arm": "python",
-   "docker": [],
-   "fixtures": "unchanged",
-   "files": {
-    "cwd": "dir"
-   },
-   "modes": {
-    "cwd": "0o755"
-   }
-  },
   "state-before-confirmation": {
    "home": null,
    "utc_offset": 39600,
@@ -2126,15 +2126,15 @@
   },
   "valid-yes": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540207.1763637,
-    1794540207.4373672
+    1798653809.6596217,
+    1798653809.7618043
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2155,15 +2155,15 @@
   },
   "valid-yes-state": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540207.4380262,
-    1794540207.7073748
+    1798653810.585654,
+    1798653810.7812192
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2184,15 +2184,15 @@
   },
   "valid-every-option": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBnLXggYW5kIGRvY2tlciBsb2dzIGRhZW1vbi14LCB0aGVuIHJldHJ5Cg==",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540207.7080152,
-    1794540207.972588
+    1798653811.7055867,
+    1798653811.9237673
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2213,15 +2213,15 @@
   },
   "valid-yes-repeated": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540207.9731252,
-    1794540208.2282276
+    1798653813.1210322,
+    1798653813.1905775
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2242,15 +2242,15 @@
   },
   "valid-port-out-of-range": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540208.228885,
-    1794540208.5108376
+    1798653814.3368638,
+    1798653814.4776087
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2271,15 +2271,15 @@
   },
   "valid-dump-trailing-slash": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmc7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBydW4gdGhpcyBhcyBhIHVzZXIgd2hvIGNhbiB1c2UgaXQsIHRoZW4gcmV0cnkuIE5vdGhpbmcgd2FzIHJlc3RvcmVkCg==",
    "window": [
-    1794540208.5117502,
-    1794540208.7963789
+    1798653815.2337582,
+    1798653815.2885904
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -3758,6 +3758,44 @@
     ".pseudolife-mcp/update.lock.pid": "0o644",
     "cwd": "0o755"
    }
+  }
+ },
+ "recorded_from_candidate": {
+  "valid-dump-trailing-slash": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
+  },
+  "valid-every-option": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
+  },
+  "valid-port-out-of-range": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
+  },
+  "valid-yes": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
+  },
+  "valid-yes-repeated": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
+  },
+  "valid-yes-state": {
+   "commit": "e0f1c9b57f7ef8a43a6790a0c944dae10b1860d4",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "35b010167f9af7885f68a019c4f890c96e0ff282ceb81c50125e1d7439894863"
   }
  }
 }

@@ -17,10 +17,10 @@ fn add(args: &mut Vec<OsString>, flag: &str, value: Option<impl ToString>) {
         args.extend([flag.into(), value.to_string().into()]);
     }
 }
-fn no_bank() -> u8 {
-    stats::error(
+fn no_bank(missing: resolution::Missing) -> u8 {
+    stats::error(missing.say(
         "no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL (Docker tier: start the daemon, or run `docker exec -it pseudolife-mcp-daemon pseudolife-mcp board-audit ...` on its host)",
-    )
+    ))
 }
 /// An explicit unsupported database setting must never select another bank.
 fn local_answer() -> Option<u8> {
@@ -110,7 +110,7 @@ pub(super) fn stats(stats: &Stats) -> u8 {
         return super::failed();
     };
     runtime.block_on(async {
-        let Some((docker,rust)) = resolution::daemon().await else { return no_bank(); };
+        let (docker, rust) = match resolution::daemon().await { Ok(found) => found, Err(missing) => return no_bank(missing) };
         let mut args = vec!["stats".into()];
         add(&mut args,"--since",stats.since.map(crate::pytext::float_repr));
         add(&mut args,"--until",stats.until.map(crate::pytext::float_repr));
@@ -127,7 +127,7 @@ pub(super) fn stats(stats: &Stats) -> u8 {
             Err(error) => Err(error),
         };
         match output {
-            Err(_) => no_bank(),
+            Err(_) => no_bank(resolution::Missing::Silent),
             Ok(output) if !output.status.success() => resolution::exit_code(output.status) as u8,
             Ok(output) => stats::emit(stats,String::from_utf8_lossy(&output.stdout).as_bytes()),
         }
