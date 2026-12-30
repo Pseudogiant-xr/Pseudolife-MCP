@@ -476,11 +476,13 @@ impl Model {
                     && back.members(c.slot) == [w]
                 {
                     let single = c.before.clone().unwrap();
-                    if c.unsure || c.mixed {
+                    if possible && (c.unsure || c.mixed) {
                         out.push(back.clone());
                     }
                     back.slots.insert(c.slot, single);
-                    if c.touched && c.mixed && !there {
+                    // Open: the entry was removed by hand before the undo.
+                    // The other value stays, as a list or as it was.
+                    if !there {
                         out.push(back.clone());
                     }
                 }
@@ -597,12 +599,6 @@ impl Model {
             }
             Remove(k, v) => {
                 m.touch(k, Some(v));
-                // Open: the dream made a list of one value by adding an entry,
-                // the entry was removed by hand, and the dream is undone. The
-                // value stays, as a list or as it was.
-                for c in m.runs.iter_mut().flat_map(|r| &mut r.changes) {
-                    c.mixed |= c.slot == k && c.claim == Did::Added(v);
-                }
                 m.remove(k, v);
             }
             Challenge => match self.value(CHOICE) {
@@ -655,6 +651,20 @@ impl Model {
             Save | Restart | Legacy => {}
         }
         vec![m]
+    }
+
+    /// The states after a dream that was answered although a write of it was
+    /// refused: that was the one that marks it as finished. Its claims are
+    /// there, and the guide has only finished dreams undone.
+    pub fn unmarked(&self, op: Op) -> Vec<Model> {
+        let mut out = self.after(op);
+        for mut m in out.clone() {
+            if let Some(run) = m.runs.last_mut() {
+                run.failed = true;
+            }
+            out.push(m);
+        }
+        out
     }
 
     /// The states after a call that failed is made once more.

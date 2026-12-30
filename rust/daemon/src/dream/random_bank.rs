@@ -517,6 +517,8 @@ struct Bench {
     held: [Vec<Row>; 2],
     /// By the last call, if it failed.
     kept: Kept,
+    /// Two overlapping calls were not seen in their order.
+    unordered: bool,
 }
 
 impl Bench {
@@ -658,9 +660,16 @@ impl Bench {
         let sure = |out: &Option<Result<Value, Value>>| matches!(out, Some(Ok(_)));
         // The second call waited behind the first, unless one of them does not
         // wait for that lock once.
+        self.unordered |= at.beside.is_some() && !ordered;
         let in_line = ordered && at.beside.is_some_and(|op| !long(op) && !long(at.op));
-        let next =
-            |op: Op, sure: bool| move |m: &Model| if sure { m.after(op) } else { m.between(op) };
+        let calm = at.fault == Fault::None;
+        let next = |op: Op, sure: bool| {
+            move |m: &Model| match (sure, op) {
+                (false, _) => m.between(op),
+                (true, Dream(..)) if !calm => m.unmarked(op),
+                (true, _) => m.after(op),
+            }
+        };
         // A plain call that is refused is still held to the new state: only a
         // fault or a second call can excuse the old one.
         let undisturbed = at.fault == Fault::None && at.beside.is_none();
@@ -738,8 +747,17 @@ impl Bench {
                 .map(|v| value(v).to_string())
         };
         let mut wrong = Vec::new();
-        // Rows alike, the models left differ only in what a later undo does.
+        // Rows alike, the models left differ in what a later undo does and in
+        // whether a refused forget of an empty slot took its history.
         let m = &self.may[0];
+        let gone_from = |slot: &str, v: &str| {
+            let gone = |m: &Model| {
+                m.erased
+                    .iter()
+                    .any(|(k, all)| *k == slot && all.contains(v))
+            };
+            self.may.iter().all(gone)
+        };
         for slot in [ROLE, CHOICE, DESK] {
             let want = m.value(slot).map(String::from);
             for entity in [ENTITY, OTHER] {
@@ -752,12 +770,12 @@ impl Bench {
                 }
             }
         }
-        for (slot, gone) in &m.erased {
+        for slot in m.erased.keys() {
             let args = json!({"entity": ENTITY, "attribute": slot});
             let past = call(f, "memory_history", args).await.unwrap();
             for v in past["versions"].as_array().unwrap() {
                 let v = value(v["value"].as_str().unwrap());
-                if gone.contains(v) {
+                if gone_from(slot, v) {
                     wrong.push(row(slot, "history", v));
                 }
             }
@@ -766,15 +784,15 @@ impl Bench {
                           "rerank": false, "verbose": true});
         let found = call(f, "memory_search", args).await.unwrap();
         for e in found["entries"].as_array().unwrap() {
-            if m.forgotten.iter().any(|i| e["text"] == text(*i)) {
+            let gone = |m: &Model| m.forgotten.iter().any(|i| e["text"] == text(*i));
+            if self.may.iter().all(gone) {
                 wrong.push(row("note", "search", e["text"].as_str().unwrap()));
             }
         }
         for r in found["cortex"].as_array().into_iter().flatten() {
-            if let Some((slot, gone)) = m.erased.iter().find(|(k, _)| r["attribute"] == **k)
-                && gone.contains(value(r["value"].as_str().unwrap()))
-            {
-                wrong.push(row(slot, "search", value(r["value"].as_str().unwrap())));
+            let v = value(r["value"].as_str().unwrap());
+            if let Some(slot) = r["attribute"].as_str().filter(|k| gone_from(k, v)) {
+                wrong.push(row(slot, "search", v));
             }
         }
         match wrong.is_empty() {
@@ -798,6 +816,8 @@ struct Runner {
     until: Instant,
     f: Option<Fixture>,
     blank: Blank,
+    /// Of the last sequence played.
+    unordered: bool,
 }
 
 impl Runner {
@@ -812,6 +832,7 @@ impl Runner {
             until,
             f: Some(f),
             blank,
+            unordered: false,
         }
     }
 
@@ -823,6 +844,7 @@ impl Runner {
             may: vec![Model::default()],
             held: Default::default(),
             kept: Kept::Nothing,
+            unordered: false,
         };
         let mut kept = Vec::new();
         let mut out = None;
@@ -838,6 +860,7 @@ impl Runner {
             kept.push(std::mem::take(&mut bench.kept));
         }
         self.f = bench.f.take();
+        self.unordered = bench.unordered;
         out
     }
 
@@ -1135,6 +1158,11 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         ForgetWorld => k == CITED,
         _ => false,
     };
+    // The bank before the last step, without a fault.
+    let held = || {
+        ops.iter()
+            .fold(Model::default(), |m, op| m.after(*op).remove(0))
+    };
     let failed = last.fault != Fault::None;
     // Not when only the answer was lost: then the forget is in the bank.
     let unsaved = matches!(last.fault, Fault::Refused(_) | Fault::Cancelled(_));
@@ -1159,11 +1187,7 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         && d.when == "repeated"
         && d.missing.is_empty()
     {
-        let mut held = Model::default();
-        for op in &ops {
-            held = held.after(*op).remove(0);
-        }
-        let mut facts = held.rows();
+        let mut facts = held().rows();
         facts.retain(|r| {
             [OLD, ROLE, LIST, CHOICE]
                 .iter()
@@ -1269,8 +1293,8 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
             return Some(2552);
         }
     }
-    // #2809: a dream replaced a value, the slot was made a list and
-    // emptied by hand, and the undo of the dream brings the old value back.
+    // #2809: a dream replaced a value, the slot was made a list and all of it
+    // removed by hand, and the undo of the dream brings the old value back.
     if let [
         Set(ROLE, old),
         Store(i),
@@ -1281,11 +1305,10 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         && calm
         && *last == plain_like(*last)
         && last.op == Undo
-        && !rest.is_empty()
+        && held().empty(ROLE)
         && rest
             .iter()
             .all(|op| matches!(op, Add(ROLE, _) | Remove(ROLE, _)))
-        && matches!(rest.last(), Some(Remove(..)))
         && shown == ("answered", "resident")
         && only(&[row(ROLE, "scalar", old)], &[])
     {
@@ -1362,6 +1385,9 @@ async fn bank_operations() {
     let mut found = Vec::new();
     for (issue, steps) in witnesses() {
         match Box::pin(runner.play(&steps)).await {
+            None if runner.unordered => {
+                eprintln!("known #{issue} was not tried: the two calls came in another order")
+            }
             None => eprintln!("known #{issue} does not show any more"),
             Some((_, d)) if known(&steps, &d) == Some(issue) => {}
             Some((_, d)) => found.push(format!("known #{issue} changed: {d:#?}")),
@@ -1377,4 +1403,54 @@ async fn bank_operations() {
         Box::pin(check(&mut runner, seed, steps, &mut found)).await;
     }
     assert!(found.is_empty(), "{}", found.join("\n\n"));
+}
+
+#[test]
+fn only_an_emptied_list_is_2809() {
+    let mut steps = vec![
+        plain(Set(ROLE, "granite")),
+        plain(Store(1)),
+        plain(Dream(1, Claims::Value("spruce"))),
+        plain(Add(ROLE, "violin")),
+        plain(Remove(ROLE, "spruce")),
+        plain(Undo),
+    ];
+    let d = Difference {
+        at: plain(Undo),
+        when: "answered",
+        view: "resident",
+        missing: vec![],
+        extra: vec![row(ROLE, "scalar", "granite")],
+        kept: vec![],
+    };
+    assert_eq!(known(&steps, &d), None);
+    steps.insert(5, plain(Remove(ROLE, "violin")));
+    assert_eq!(known(&steps, &d), Some(2809));
+}
+
+#[test]
+fn an_undo_leaves_an_entry_that_was_put_back() {
+    let after = |ops: &[Op]| {
+        let one = |ms: Vec<Model>, op: &Op| each(&ms, |m| m.after(*op));
+        let mut roles: Vec<Vec<Row>> = ops
+            .iter()
+            .fold(vec![Model::default()], one)
+            .iter()
+            .map(|m| m.rows().into_iter().filter(|r| r.0 == ROLE).collect())
+            .collect();
+        roles.sort();
+        roles
+    };
+    let mut ops = vec![
+        Set(ROLE, "granite"),
+        Store(1),
+        Dream(1, Claims::Entry(ROLE, "violin")),
+        Remove(ROLE, "violin"),
+        Undo,
+    ];
+    let left = |kind| vec![row(ROLE, kind, "granite")];
+    assert_eq!(after(&ops), [left("member"), left("scalar")]);
+    ops.insert(4, Add(ROLE, "violin"));
+    let both = ["granite", "violin"].map(|v| row(ROLE, "member", v));
+    assert_eq!(after(&ops), [both.to_vec()]);
 }
