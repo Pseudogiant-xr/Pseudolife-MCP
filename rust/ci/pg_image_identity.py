@@ -21,6 +21,7 @@ previous image this compares against.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -94,12 +95,35 @@ def check(images: list[str], expected: dict[str, str], read=None) -> list[str]:
     return lines
 
 
+def has_previous(manifests: list[dict], arch: str) -> bool:
+    """The release before ARM support has no ARM cluster to compare."""
+    platforms = [entry.get("platform") for entry in manifests
+                 if entry.get("platform") != {"os": "unknown", "architecture": "unknown"}]
+    amd64 = {"os": "linux", "architecture": "amd64"}
+    arm64 = {"os": "linux", "architecture": "arm64"}
+    if platforms == [amd64]:
+        return arch == "amd64"
+    if platforms != [amd64, arm64]:
+        raise Refused(f"unexpected previous PostgreSQL platforms: {platforms}")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("check",))
+    parser.add_argument("command", choices=("check", "previous"))
     parser.add_argument("images", nargs="+")
     args = parser.parse_args(argv)
     try:
+        if args.command == "previous":
+            archive, previous, arch = args.images
+            subprocess.run(["skopeo", "copy", f"oci-archive:{archive}", "docker-daemon:checked-pg:18"],
+                           stdout=sys.stderr, check=True)
+            for line in check(["checked-pg:18"], baseline()):
+                print(line, file=sys.stderr)
+            raw = subprocess.check_output(["skopeo", "inspect", "--raw", f"docker://{previous}"])
+            if has_previous(json.loads(raw)["manifests"], arch):
+                print("sha256:" + hashlib.sha256(raw).hexdigest())
+            return 0
         for line in check(args.images, baseline()):
             print(line)
     except Refused as refused:
