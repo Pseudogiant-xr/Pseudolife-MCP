@@ -247,7 +247,14 @@ try {
             -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
-        docker stop $DaemonContainer | Out-Null
+        $stopFailed = "Could not confirm that $DaemonContainer stopped. The bank is unchanged. Run 'docker stop $DaemonContainer' and retry the restore once it succeeds."
+        try {
+            docker stop $DaemonContainer | Out-Null
+        } catch {
+            # A native error can throw when the caller has opted in.
+            throw "$stopFailed $_"
+        }
+        if ($LASTEXITCODE -ne 0) { throw $stopFailed }
 
         Write-Host "==> Dropping + recreating $Db..."
         # Evict leftover sessions first: DROP DATABASE fails outright while
