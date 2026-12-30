@@ -185,6 +185,54 @@ async fn a_session_is_not_an_agent_credential() {
 }
 
 #[tokio::test]
+#[ignore = "startup_ci.py with an isolated bank"]
+async fn a_browser_session_cannot_report_an_agent_wake() {
+    let f = crate::store::gate_tests::open("browser-wake", "{}").await;
+    let view = Arc::new(SessionSnapshot::new());
+    view.finish_refresh(view.begin_refresh(), vec![env_row()], vec![]);
+    let tokens = EnvTokens {
+        single: Some(ENV_TOKEN.into()),
+        map: vec![],
+    };
+    let app = Arc::new(
+        App::new(
+            f.svc.clone(),
+            tokens,
+            f.app.store.clone(),
+            None,
+            f.app.board.clone(),
+        )
+        .with_sessions(Some(view)),
+    );
+    let c = f.ready.storage.client();
+    assert_eq!(
+        call(&app, bearer("GET", "/api/nope", SESSION_TOKEN, None))
+            .await
+            .0,
+        404
+    );
+    // A real agent distinguishes a refused browser from an unknown agent.
+    let agent = "a".repeat(32);
+    c.execute("INSERT INTO coordination_agents(agent_id,principal,credential_hash,created_at,last_activity)
+        VALUES ($1,'default','fixture',1,1)",&[&agent]).await.unwrap();
+    let path = format!("/api/hook/woke?agent={agent}");
+    for (token, expected) in [(SESSION_TOKEN, ""), (ENV_TOKEN, "ok\n")] {
+        let (status, _, out) = call(&app, bearer("POST", &path, token, None)).await;
+        assert_eq!(status, 200);
+        assert_eq!(out, expected.as_bytes());
+    }
+    let n: i64 = c
+        .query_one(
+            "SELECT count(*) FROM coordination_events WHERE event='woke' AND agent_id=$1",
+            &[&agent],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 1);
+}
+
+#[tokio::test]
 async fn the_hooks_treat_a_session_as_unauthorized() {
     let app = app(vec![env_row()]);
     let (status, headers, out) = call(
@@ -348,14 +396,12 @@ async fn a_sessions_use_is_noted_under_its_principal() {
 #[tokio::test]
 async fn an_unknown_console_route_is_not_found_and_a_wrong_verb_names_its_path() {
     let app = app(vec![]);
-    let (status, _, out) = call(&app, bearer("GET", "/api/console/nope", ENV_TOKEN, None)).await;
-    assert_eq!(
-        (status, json_of(&out)),
-        (
-            404,
-            json!({"error": "not_found", "path": "/api/console/nope"})
-        )
-    );
+    // The bare Console prefix has the same result as an unknown subroute.
+    for path in ["/api/console", "/api/console/nope"] {
+        let (status, _, out) = call(&app, bearer("GET", path, ENV_TOKEN, None)).await;
+        assert_eq!(status, 404);
+        assert_eq!(json_of(&out), json!({"error":"not_found","path":path}));
+    }
     let (status, _, out) = call(&app, bearer("GET", "/api/console/link", ENV_TOKEN, None)).await;
     assert_eq!(
         (status, json_of(&out)),
