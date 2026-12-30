@@ -176,20 +176,10 @@ async fn hiding_traces_still_invalidates_the_replaced_source() {
 async fn a_zero_confirmation_limit_forgets_every_match_only() {
     let f = open("forget-matches", "memory:\n  delete_confirm_threshold: 0").await;
     remember(&f, "Keep the release notes.").await;
-    for text in [
-        "Status probe one.",
-        "Status probe two.",
-        "Status probe three.",
-    ] {
-        assert_eq!(
-            call(
-                &f.app,
-                "memory_store",
-                json!({"text":text,"source":"status"})
-            )
-            .await["stored"],
-            true
-        );
+    // One more match than the default confirmation threshold.
+    for i in 0..21 {
+        let args = json!({"text":format!("Status probe {i}."),"source":"status"});
+        assert_eq!(call(&f.app, "memory_store", args).await["stored"], true);
     }
     let out = call(
         &f.app,
@@ -197,7 +187,7 @@ async fn a_zero_confirmation_limit_forgets_every_match_only() {
         json!({"scope":"memory","source":"status"}),
     )
     .await;
-    assert_eq!(out["deleted_count"], 3);
+    assert_eq!(out["deleted_count"], 21);
     assert_eq!(resident_texts(&f.ready), ["Keep the release notes."]);
     assert_eq!(
         super::stored_texts(&f.ready).await,
@@ -398,12 +388,7 @@ async fn walk(yaml: &str, width: usize) -> Value {
     }
     link(&f, "Leaf 00", "Deep Store").await;
     fact(&f, "Deep Store", "tier", "cold").await;
-    call(
-        &f.app,
-        "memory_recall",
-        json!({"query":"switch hub","hops":3,"verbose":true}),
-    )
-    .await
+    recall(&f, "switch hub").await
 }
 
 fn reaches_store(out: &Value) -> bool {
@@ -422,14 +407,67 @@ async fn the_last_hop_survives_a_wide_first_hop() {
     assert!(reaches_store(&out), "missing Deep Store and its tier");
 }
 
+async fn recall(f: &Fixture, query: &str) -> Value {
+    call(
+        &f.app,
+        "memory_recall",
+        json!({"query":query,"hops":3,"verbose":true}),
+    )
+    .await
+}
+
+// Gateway is the seed. Switch Hub is the only way to reach the seven racks.
+async fn gateway(f: &Fixture, annotated: bool) -> Value {
+    remember(f, "The gateway links the switch hub.").await;
+    link(f, "Gateway", "Switch Hub").await;
+    for i in 0..7 {
+        link(f, "Switch Hub", &format!("Rack {i}")).await;
+    }
+    let args = json!({"entity":"Gateway","attribute":"policy","value":"deny","distortion_tolerance":"constraint"});
+    call(&f.app, "memory_fact_set", args).await;
+    execute(
+        &f.ready,
+        "INSERT INTO memory_trace_invalidations
+        SELECT 'gateway','policy',id,1e12,'source_superseded' FROM entries",
+    )
+    .await;
+    let out = recall(f, "gateway").await;
+    assert_eq!(out["seeds"], json!(["Gateway"]));
+    let policy = &out["entities"][0]["facts"][0];
+    assert_eq!(policy["value"], "deny", "{out}");
+    for mark in ["pinned", "re_verify"] {
+        assert_eq!(policy[mark] == true, annotated, "{mark}: {policy}");
+    }
+    out
+}
+
 /// recall-caps
 #[tokio::test]
 #[ignore = "startup_ci.py gives each test a disposable bank and offline embedder"]
 async fn small_expansion_and_entity_budgets_bound_the_walk() {
-    let out = walk("memory:\n  recall:\n    hub_floor: 2\n    hub_percentile: 50\n    expand_budget: 1\n    max_searches_per_hop: 1\n    max_total_searches: 2\n    max_entities: 4", 3).await;
-    assert_eq!(out["entities"].as_array().unwrap().len(), 4, "{out}");
+    let f = open("caps", "memory:\n  recall:\n    hub_floor: 3\n    hub_percentile: 50\n    expand_budget: 1\n    max_searches_per_hop: 1\n    max_total_searches: 2\n    max_entities: 9").await;
+    let out = gateway(&f, true).await;
+    assert_eq!(out["entities"].as_array().unwrap().len(), 2, "{out}");
+    // As the seed, the hub expands. The entity cap ends this walk after one hop.
+    let out = recall(&f, "switch hub").await;
     assert_eq!(out["iterations"], 1);
-    assert!(!reaches_store(&out), "{out}");
+    assert_eq!(out["entities"].as_array().unwrap().len(), 9);
+    // Both branches are below the hub threshold. The budget picks just East.
+    for (branch, end) in [("East", "Primary"), ("West", "Standby")] {
+        link(&f, "Router", branch).await;
+        link(&f, branch, end).await;
+    }
+    let out = recall(&f, "router").await;
+    let entities = out["entities"].as_array().unwrap();
+    assert_eq!(entities.len(), 4, "{out}");
+    assert!(entities.iter().any(|e| e["entity"] == "Primary"));
+    assert_eq!(out["searches_issued"], 2);
+    assert_eq!(out["truncated"], true);
+    f.expect_count(
+        1,
+        "SELECT count(*) FROM retrieval_events WHERE query_text='router East'",
+    )
+    .await;
 }
 
 /// recall-ceiling
@@ -445,9 +483,16 @@ async fn a_total_search_ceiling_reports_the_cutoff() {
 #[tokio::test]
 #[ignore = "startup_ci.py gives each test a disposable bank and offline embedder"]
 async fn zero_search_limits_allow_the_walk_to_finish() {
-    let out = walk("memory:\n  recall:\n    hub_gate: false\n    max_searches_per_hop: 0\n    max_total_searches: 0\n    time_budget_seconds: 0\n  cortex:\n    pin_constraints: false\n  traces:\n    enabled: false", 4).await;
-    assert!(reaches_store(&out), "missing Deep Store and its tier");
+    let f = open("ungated", "memory:\n  recall:\n    hub_gate: false\n    hub_floor: 3\n    hub_percentile: 50\n    max_searches_per_hop: 0\n    max_total_searches: 0\n    time_budget_seconds: 0\n  cortex:\n    pin_constraints: false\n  traces:\n    enabled: false").await;
+    let out = gateway(&f, false).await;
+    assert_eq!(out["entities"].as_array().unwrap().len(), 9, "{out}");
     assert_ne!(out["truncated"], true);
+    f.expect_count(
+        1,
+        "SELECT count(*) FROM retrieval_events WHERE query_text='gateway Switch Hub'",
+    )
+    .await;
+    f.expect_count(7, "SELECT count(DISTINCT query_text) FROM retrieval_events WHERE query_text LIKE 'gateway Rack %'").await;
 }
 
 /// mcp-get
