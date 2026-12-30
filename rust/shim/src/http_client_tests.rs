@@ -249,30 +249,34 @@ fn the_board_registration() {
 fn a_loopback_address_is_never_asked_for_through_a_proxy() {
     let request = |_: &str| {};
     if std::env::var(BANK).is_ok() {
-        let get = |url: &str| {
-            wait(async {
-                let client = builder().timeout(Duration::from_millis(500)).build();
-                client.unwrap().get(url).send().await.is_ok()
-            })
+        let get = |url: String| async move {
+            let client = builder().timeout(Duration::from_secs(5)).build();
+            client.unwrap().get(url).send().await.is_ok()
         };
-        for host in [
-            "127.0.0.1",
-            "localhost",
-            "LOCALHOST",
-            "127.0.0.2",
-            "127.1",
-            "[::1]",
-            "[::ffff:127.0.0.1]",
-        ] {
-            // Whether something listens there does not matter here.
-            for scheme in ["http", "https"] {
-                let url = format!("{scheme}://{host}:9/health");
-                assert!(!proxied(&url), "{url}");
-                get(&url);
+        // Whether something listens there does not matter here. All at once,
+        // because Windows takes two seconds to refuse a connection.
+        wait(async {
+            let mut asked = tokio::task::JoinSet::new();
+            for host in [
+                "127.0.0.1",
+                "localhost",
+                "LOCALHOST",
+                "127.0.0.2",
+                "127.1",
+                "[::1]",
+                "[::ffff:127.0.0.1]",
+            ] {
+                for scheme in ["http", "https"] {
+                    let url = format!("{scheme}://{host}:9/health");
+                    assert!(!proxied(&url), "{url}");
+                    asked.spawn(get(url));
+                }
             }
-        }
+            asked.join_all().await;
+        });
         assert!(proxied(ELSEWHERE));
-        assert!(get(ELSEWHERE), "the proxy did not answer for elsewhere");
+        let elsewhere = wait(get(ELSEWHERE.to_owned()));
+        assert!(elsewhere, "the proxy did not answer for elsewhere");
         return;
     }
     let proxy = Server::healthy();
