@@ -8,7 +8,7 @@ read only after that, once ``/data`` has been emptied, so the restore then
 stopped with the bank replaced and the state gone.
 
 The real restore and backup scripts run from a temp repo. ``docker`` is a stub
-whose ``run`` knows the scripts' two container commands, word for word. It
+whose ``run`` knows the scripts' container commands, word for word. It
 runs the archive check and the unpacking with this machine's ``tar`` and
 ``awk`` on a throwaway folder, clears that folder itself and refuses any other
 command, so neither a delete nor a file name is ever run by a shell.
@@ -63,6 +63,11 @@ SCENARIOS = {
     # Without a state archive: the database alone.
     "old_database_only": (22, None),
     "fresh_database_only": (1, None),
+    "stopped": (1, None),
+    "stopped_database_only": (1, None),
+    "helper_failed": (1, None),
+    "missing_copy": (1, None),
+    "unpack_failed": (1, None),
 }
 DAMAGED = [name for name, (_, damage) in SCENARIOS.items() if damage]
 # Sound backups whose file names a shell would split, expand or run.
@@ -124,6 +129,8 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
     (sdir / "volume" / "config.yaml").write_text("live", encoding="utf-8")
     if name in {"stop_failed", "outage"}:
         (sdir / name).touch()
+    if name.startswith("stopped") or name in {"helper_failed", "missing_copy", "unpack_failed"}:
+        (sdir / "stopped").touch()
     then = time.time() - age * DAY
     for folder in (sdir / "repo" / "data" / "backups", sdir / "mirror"):
         folder.mkdir(parents=True)
@@ -133,12 +140,14 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
             (folder / dump).write_bytes(_DUMP)
             (folder / state).write_bytes(_state(damage if stamp == STAMP else None))
             for file in (dump, state):
-                when = then - DAY if name == "stop_failed" and stamp == OTHER else then
+                when = then - DAY if name in {"stop_failed", "helper_failed"} and stamp == OTHER else then
                 os.utime(folder / file, (when, when))
     return sdir
 
 
-# The scripts' two container commands. Each takes the archive's path as $1.
+# Only run these exact commands, with the paths redirected into the sandbox.
+SAVE = "tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null"
+SAVE_LOCAL = SAVE.replace("/pl_state", '"$1"').replace("/data", '"$2"')
 CONTAINER_COMMANDS = {
     ".sh": ('tar tzf "$1" > /dev/null && tar tzRf "$1" '
             '| awk "END { exit !(NR > 1 && /Block of NULs/) }"',
@@ -161,18 +170,35 @@ function global:docker {
         $global:LASTEXITCODE = 1
         return
     }
+    if ($global:Case -eq "helper_failed" -and $line -like "exec * rm -rf */tmp/pl_restore-*") {
+        throw "Docker unavailable during cleanup"
+    }
     if ($a[0] -eq "inspect") { return "daemon:test" }
+    if ($line -like "exec * tar czf *" -and (Test-Path "$global:Sandbox/stopped")) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     if ($a[0] -eq "cp" -and $a[1] -like "*:/tmp/pl_*") {
         Copy-Item -LiteralPath "$global:Sandbox/artifact.sql.gz" -Destination $a[2]
         return
     }
     if ($line -like "exec * psql -tA *") { return "5" }
     if ($a[0] -ne "run") { return }
+    if ($a[-1] -ceq $global:Save) {
+        if ($global:Case -eq "helper_failed") { $global:LASTEXITCODE = 1; return }
+        if ($global:Case -eq "missing_copy") { return }
+        $file = ($a | Where-Object { $_ -like "*:/pl_state" }) -replace ':/pl_state$', ''
+        Push-Location -LiteralPath "$global:Sandbox/repo/data/backups"
+        try { & $global:Bash -c "$global:GnuTar $global:SaveLocal" _ (Split-Path $file -Leaf) ../../../volume }
+        finally { Pop-Location }
+        return
+    }
     $folder = @($a | Where-Object { $_ -like "*:/pl_backup:ro" })[0] -replace ':/pl_backup:ro$', ''
     $command, $zero, $path = $a[-3..-1]
     if ($zero -cne "_" -or -not $path.StartsWith("/pl_backup/")) { throw "refused to run: $line" }
     if ($command -ceq $global:Unpack) {
         Remove-Item "$global:Sandbox/volume/*" -Force
+        if ($global:Case -eq "unpack_failed") { $global:LASTEXITCODE = 1; return }
         $command = 'set -f; IFS=; tar xzf $1 -C ../../../volume'
     } elseif ($command -cne $global:Check) { throw "refused to run: $line" }
     Push-Location -LiteralPath $folder
@@ -187,16 +213,27 @@ docker() {
     case "$1" in
         stop) if [ -e "$SCENARIO_DIR/stop_failed" ] || [ -e "$SCENARIO_DIR/outage" ]; then return 1; fi ;;
         inspect) echo "daemon:test" ;;
-        exec) if [ -e "$SCENARIO_DIR/outage" ] && [[ "$*" == *" rm -f /tmp/pl_restore-"* ]]; then return 1; fi
-            case "$*" in *"cat >"*) cat > /dev/null ;; *"psql -tA"*) echo 5 ;; esac ;;
+        exec) case "$*" in
+            *" rm -f /tmp/pl_restore-"*) if [ -e "$SCENARIO_DIR/outage" ]; then return 1; fi ;;
+            *"cat >"*) cat > /dev/null ;;
+            *"psql -tA"*) echo 5 ;;
+            *" tar czf "*) if [ -e "$SCENARIO_DIR/stopped" ]; then return 1; fi ;;
+        esac ;;
         cp) case "$2" in *:/tmp/pl_*) cp "$SCENARIO_DIR/artifact.sql.gz" "$3" ;; esac ;;
         run)
-            local folder="" command="${*: -3:1}" path="${*: -1}" a
+            local folder="" file="" command="${*: -3:1}" path="${*: -1}" a
             for a in "$@"; do
                 case "$a" in *:/pl_backup:ro) folder="${a%:/pl_backup:ro}" ;; esac
+                case "$a" in *:/pl_state) file="${a%:/pl_state}" ;; esac
             done
-            if [ "$command" = "$UNPACK" ]; then
+            if [ "$path" = "$SAVE" ]; then
+                [ "$CASE" != helper_failed ] || return 1
+                [ "$CASE" != missing_copy ] || return 0
+                bash -c "$GNU_TAR $SAVE_LOCAL" _ "$file" "$SCENARIO_DIR/volume"
+                return
+            elif [ "$command" = "$UNPACK" ]; then
                 rm -f "$SCENARIO_DIR"/volume/*
+                [ "$CASE" != unpack_failed ] || return 1
                 command='tar xzf "$1" -C ../../../volume'
             elif [ "$command" != "$CHECK" ]; then
                 echo "refused to run: $*" >&2; return 1
@@ -241,6 +278,8 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
         mirror = (sdir / "mirror").as_posix()
         if ps1:
             setup = (f"$global:Bash = '{BASH}'\n$global:GnuTar = {quote(_GNU_TAR)}\n"
+                     f"$global:Case = '{name}'\n$global:Save = {quote(SAVE)}\n"
+                     f"$global:SaveLocal = {quote(SAVE_LOCAL)}\n"
                      f"$global:Check = {check}\n$global:Unpack = {unpack}\n{_PS1_STUB}\n"
                      f"$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n"
                      "$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null")
@@ -248,10 +287,11 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
             option, apply = f" -StateArchive {state}", " -Apply -NoStart"
         else:
             setup = (f"export GNU_TAR={quote(_GNU_TAR)} CHECK={check} UNPACK={unpack}\n"
+                     f"export CASE={name} SAVE={quote(SAVE)} SAVE_LOCAL={quote(SAVE_LOCAL)}\n"
                      f"{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'")
             invoke = f'bash "{script}" --backup-file {dump}'
             option, apply = f" --state-archive {state}", " --apply --no-start"
-        if name == "stop_failed":
+        if name in {"stop_failed", "helper_failed"}:
             # The automatic choice can change after the safety backup.
             invoke = f'& "{script}"' if ps1 else f'bash "{script}"'
         if not name.endswith("_database_only"):
@@ -327,7 +367,7 @@ def test_a_restore_puts_the_state_back(restore, name):
     assert not list(res.dir.rglob("ran")), res.detail()
 
 
-@pytest.mark.parametrize("name", ["old_database_only", "fresh_database_only"])
+@pytest.mark.parametrize("name", ["old_database_only", "fresh_database_only", "stopped_database_only"])
 def test_a_database_restore_leaves_the_state_alone(restore, name):
     res = restore[name]
     assert res.returncode == 0, res.detail()
@@ -335,12 +375,47 @@ def test_a_database_restore_leaves_the_state_alone(restore, name):
     assert not any(c.startswith("docker run") for c in res.lines("calls.log")), res.detail()
 
 
+@pytest.mark.parametrize("name", ["fresh", "stopped", "unpack_failed"])
+def test_the_stopped_state_can_be_recovered_even_after_a_failed_unpack(restore, name):
+    res = restore[name]
+    failed = name == "unpack_failed"
+    assert (res.returncode != 0) == failed, res.detail()
+    assert _volume(res) == ("<emptied>" if failed else "restored"), res.detail()
+    saved = list(_folders(res)[0].glob("pseudolife_safety_state-*.tgz"))
+    assert len(saved) == 1 and saved[0].name in res.stdout, res.detail()
+    assert not saved[0].match("pseudolife_state-*.tgz"), res.detail()
+    with tarfile.open(saved[0]) as archive:
+        assert archive.extractfile("./config.yaml").read() == b"live", res.detail()
+    calls = res.lines("calls.log")
+    save = next(i for i, c in enumerate(calls) if "--volumes-from pseudolife-mcp-daemon:ro" in c)
+    assert calls.index("docker stop pseudolife-mcp-daemon") < save < next(
+        i for i, c in enumerate(calls) if "pg_terminate_backend" in c), res.detail()
+    if failed:
+        assert "STATE RESTORE FAILED" in res.stderr and saved[0].name in res.stderr, res.detail()
+
+
+@pytest.mark.parametrize("name", ["helper_failed", "missing_copy"])
+def test_without_a_safety_copy_neither_database_nor_state_is_replaced(restore, name):
+    res = restore[name]
+    assert res.returncode != 0 and _volume(res) == "live", res.detail()
+    assert not any("pg_terminate_backend" in c or "DROP DATABASE" in c or "tar xzf" in c
+                   for c in res.lines("calls.log")), res.detail()
+    assert "could not save" in (res.stdout + res.stderr).lower(), res.detail()
+    ps1 = (res.dir / "repo" / "ops" / "restore.ps1").exists()
+    retry = res.stderr.split("Could not save", 1)[-1]
+    assert ("-BackupFile" if ps1 else "--backup-file") in retry and "same options" in retry, res.detail()
+    assert _pair(STAMP)[0] in retry, res.detail()
+    assert "Safety state archive:" not in res.stdout, res.detail()
+    assert not list(_folders(res)[0].glob("pseudolife_safety_state-*")), res.detail()
+
+
 @pytest.mark.parametrize("name", ["old", "fresh", "old_database_only", "fresh_database_only"])
 def test_the_safety_backup_is_still_complete(restore, name):
     """Its dump, state and manifest, in both folders, and the daemon's record."""
     res = restore[name]
     for folder in _folders(res):
-        new = [p.name for p in folder.iterdir() if STAMP not in p.name and OTHER not in p.name]
+        new = [p.name for p in folder.iterdir() if STAMP not in p.name and OTHER not in p.name
+               and not p.name.startswith("pseudolife_safety_state-")]
         assert sorted(n.split("-")[0] for n in new) == [
             "pseudolife_manifest", "pseudolife_memory", "pseudolife_state"], res.detail()
     assert any(line.endswith(":/data/last-backup.json") for line in res.lines("calls.log")), res.detail()
