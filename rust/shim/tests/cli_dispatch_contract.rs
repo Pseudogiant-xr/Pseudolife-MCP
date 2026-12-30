@@ -279,7 +279,7 @@ fn completed_modes_answer_help_and_argument_errors_without_deferring() {
 #[cfg(target_os = "linux")]
 #[test]
 fn client_messages_name_known_modes() {
-    use std::{collections::BTreeSet, fs, path::Path};
+    use std::{collections::BTreeMap, fs, path::Path};
 
     let command = regex::Regex::new(r"pseudolife-mcp\s+([a-zA-Z_-][\w-]*)").unwrap();
     // The product name also occurs in prose, file markers and protocol replies.
@@ -308,8 +308,9 @@ fn client_messages_name_known_modes() {
         "native-update-v1\"",
         "installer-protocol {",
     ];
-    let mut modes = BTreeSet::new();
-    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut modes = BTreeMap::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![root.join("src")];
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
@@ -318,20 +319,24 @@ fn client_messages_name_known_modes() {
                 dirs.push(path);
                 continue;
             }
-            let text = fs::read_to_string(path).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
             for hit in command.captures_iter(&text) {
                 let tail = &text[hit.get(1).unwrap().start()..];
                 if !non_commands.iter().any(|phrase| tail.starts_with(phrase)) {
-                    modes.insert(hit[1].to_owned());
+                    modes.entry(hit[1].to_owned()).or_insert_with(|| {
+                        let file = path.strip_prefix(root).unwrap().display();
+                        let start: String = tail.lines().next().unwrap().chars().take(80).collect();
+                        format!("{file}: pseudolife-mcp {start}")
+                    });
                 }
             }
         }
     }
-    assert!(modes.contains("doctor") && modes.contains("move-target"));
+    assert!(modes.contains_key("doctor") && modes.contains_key("move-target"));
     let home = std::env::temp_dir().join(format!("pl-advice-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&home).unwrap();
     let mut unknown = Vec::new();
-    for mode in modes {
+    for (mode, example) in modes {
         let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
             .args([&mode, "--help"])
             .env_clear()
@@ -343,12 +348,14 @@ fn client_messages_name_known_modes() {
             .unwrap();
         assert!(output.status.code().is_some(), "{mode}");
         if String::from_utf8_lossy(&output.stderr).contains("unknown mode") {
-            unknown.push(mode);
+            unknown.push(example);
         }
     }
     fs::remove_dir_all(home).unwrap();
     assert!(
         unknown.is_empty(),
-        "unknown modes in client messages: {unknown:?}"
+        "unknown modes in client messages:\n{}\n\
+         Name a mode the client has, or for prose add the phrase to non_commands.",
+        unknown.join("\n")
     );
 }
