@@ -380,10 +380,10 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
         try:
             with tempfile.TemporaryDirectory(prefix="pl-pgs-identity-") as scratch:
                 child = dict(env, PL_BANK_IDENTITY_TEST_DSN=dsn, **shadow_fixture(Path(scratch)))
-                child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
                 if test.endswith("::an_expired_pointer_yields_to_request_session_headers"):
                     child["PSEUDOLIFE_LEGACY_TRANSPORT_SESSION"] = "1"
                     child["PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS"] = "1"
+                child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
                 run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
                                      cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
