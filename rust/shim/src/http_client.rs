@@ -21,13 +21,15 @@ pub fn builder() -> reqwest::ClientBuilder {
     // Read once per client, as reqwest itself reads the environment.
     let environment = Arc::new(Matcher::from_system());
     // One rule per scheme, because reqwest takes the user part of a proxy's
-    // address beside the rule. Asking for any other host shows it.
+    // address beside the rule.
+    let addresses = proxies();
     ["http", "https"]
         .into_iter()
         .fold(reqwest::Client::builder(), |client, scheme| {
-            let user = Url::parse(&format!("{scheme}://host.invalid/"))
+            let user = format!("{scheme}://host.invalid/")
+                .parse()
                 .ok()
-                .and_then(|other| proxy_for(&environment, &other))
+                .and_then(|any| addresses.intercept(&any))
                 .and_then(|proxy| proxy.basic_auth().cloned());
             let environment = environment.clone();
             let rule = Proxy::custom(move |url| {
@@ -76,6 +78,21 @@ fn proxy_for(environment: &Matcher, url: &Url) -> Option<Intercept> {
         return None;
     }
     environment.intercept(&url.as_str().parse().ok()?)
+}
+
+/// The environment's proxies without `NO_PROXY`, which can exclude any host
+/// that would be asked about (`*` excludes every name, but no IP address).
+fn proxies() -> Matcher {
+    let read = |name: &str| {
+        std::env::var(name)
+            .or_else(|_| std::env::var(name.to_lowercase()))
+            .unwrap_or_default()
+    };
+    Matcher::builder()
+        .all(read("ALL_PROXY"))
+        .http(read("HTTP_PROXY"))
+        .https(read("HTTPS_PROXY"))
+        .build()
 }
 
 /// The proxy's address. reqwest would take one that is no URL (a mistyped

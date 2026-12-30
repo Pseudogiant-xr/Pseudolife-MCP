@@ -314,6 +314,7 @@ function global:docker {
 }
 function global:Invoke-RestMethod {
     if ($args -notcontains '-NoProxy') { throw 'through the proxy' }
+    if ("$args" -notlike '*-MaximumRedirection 0*') { throw 'follows a redirect' }
     Add-Content -LiteralPath "$ScenarioDir\calls.log" -Value "health"
     return [pscustomobject]@{ status = "ok"; schema = 52; db = "ok" }
 }

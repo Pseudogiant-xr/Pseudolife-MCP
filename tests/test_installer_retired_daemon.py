@@ -136,6 +136,7 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
                  if health is None else
                  "function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; "
                  "if ($args -notcontains '-NoProxy') { throw 'through the proxy' }; "
+                 "if (\"$args\" -notlike '*-MaximumRedirection 0*') { throw 'follows a redirect' }; "
                  "$i = [array]::IndexOf($args, '-StatusCodeVariable'); "
                  f"if ($i -ge 0) {{ Set-Variable -Name $args[$i + 1] -Value {code} -Scope 1 }}; "
                  f"if ({code} -ge 400 -and $args -notcontains '-SkipHttpErrorCheck') {{ throw 'HTTP {code}' }}; "

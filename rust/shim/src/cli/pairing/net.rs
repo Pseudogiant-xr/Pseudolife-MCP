@@ -1,8 +1,7 @@
 //! The pairing commands' daemon traffic, as urllib makes it: no proxy and
-//! no redirect followed for `/health` and `POST /api/pair`; the token check
-//! (`codex_connection.installer_credential_valid`) uses a no-redirect opener
-//! that honours environment proxies as [`crate::http_client`] does. HTTPS
-//! uses system trust.
+//! no redirect followed for `/health` and `POST /api/pair`; the check after
+//! pairing follows no redirect and is made as [`crate::http_client`] says.
+//! HTTPS uses system trust.
 use super::pyjson::{self, J};
 use crate::bank_store::TokenFor;
 use std::time::Duration;

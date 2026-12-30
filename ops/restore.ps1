@@ -301,7 +301,7 @@ try {
         $h = $null
         for ($i = 0; $i -lt 30; $i++) {
             try {
-                $h = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -TimeoutSec 3
+                $h = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -MaximumRedirection 0 -TimeoutSec 3
                 if ($h.status -eq "ok") { break }
             } catch { Start-Sleep -Milliseconds 1500 }
             $h = $null

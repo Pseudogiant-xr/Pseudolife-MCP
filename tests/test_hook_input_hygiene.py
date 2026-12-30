@@ -310,7 +310,10 @@ def _run_beside_a_proxy(tmp_path, hook, bank, proxy):
     key = hashlib.sha256(SESSION.encode()).hexdigest()
     (digests / f"{key}.agent").write_text("a" * 32 + "\n")
     env = {key: value for key, value in _env(tmp_path, bank).items() if "proxy" not in key.lower()}
+    # The user's own curl settings count before the environment.
+    (tmp_path / ".curlrc").write_text('noproxy = "example.com"\n')
     env.update({"ALL_PROXY": proxy, "http_proxy": proxy, "NO_PROXY": "example.com",
+                "CURL_HOME": str(tmp_path),
                 "PSEUDOLIFE_AGENT_WAKE_HOOK_WAIT": "0"})
     command = ["bash", str(HOOKS / hook[0]), *hook[1:]]
     if hook[0].endswith(".ps1"):
@@ -348,10 +351,16 @@ def test_the_bash_hooks_agree_on_which_addresses_are_this_computers(tmp_path):
     elsewhere = ["10.0.0.6", "128.0.0.1", "127.example.com", "127.0.0.1.example.com",
                  "localhost.example.com", "bank", "[::2]", "[fd00::1]", "[::ffff:10.0.0.6]",
                  "[::ffff:7f:1]"]
+    asked = [f"{scheme}://{host}{port}" for host in here + elsewhere
+             for scheme in ("http", "https") for port in ("", ":8765")]
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\necho "$*"\n')
+    curl.chmod(0o755)
+    # Each address in turn in one shell: none keeps the answer of the one before.
     script = function + "".join(
-        f"(loopback_is_direct '{scheme}://{host}{port}'; echo \"$NO_PROXY $no_proxy\")\n"
-        for host in here + elsewhere for scheme in ("http", "https") for port in ("", ":8765"))
-    env = {**os.environ, "NO_PROXY": "mine", "no_proxy": "mine"}
+        f"loopback_is_direct '{url}'; curl -s it\n" for pair in zip(asked, reversed(asked)) for url in pair)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
     said = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
                           timeout=30, check=True).stdout.splitlines()
-    assert said == ["* *"] * 4 * len(here) + ["mine mine"] * 4 * len(elsewhere)
+    direct = dict(zip(asked, ["--noproxy * -s it"] * 4 * len(here) + ["-s it"] * 4 * len(elsewhere)))
+    assert said == [direct[url] for pair in zip(asked, reversed(asked)) for url in pair]

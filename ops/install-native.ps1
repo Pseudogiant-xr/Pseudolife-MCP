@@ -1833,7 +1833,7 @@ if (-not $ClientOnly) {
         $retiredCode = 0
         $retiredRuns = $false
         try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -MaximumRedirection 0 -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode -ErrorAction SilentlyContinue
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
@@ -4353,11 +4353,13 @@ if (-not $ClientOnly) {
         "$(Invoke-NativeHelper published-address 2>$null)".Trim()
     }
     if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
-    # A proxy in the environment cannot reach this computer's own loopback.
+    # A proxy in the environment cannot reach this computer's own loopback, and
+    # another computer cannot answer for it: no redirect, as curl follows none.
     $direct = Test-LoopbackUrl $healthAt
+    $redirects = if ($direct) { 0 } else { 5 }
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {
-            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3 -NoProxy:$direct
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3 -NoProxy:$direct -MaximumRedirection $redirects
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }

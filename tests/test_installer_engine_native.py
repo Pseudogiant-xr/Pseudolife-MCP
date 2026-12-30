@@ -372,7 +372,7 @@ def test_the_install_waits_where_docker_publishes_the_daemon(tmp_path, script, p
             "function Invoke-NativeHelper {\n"
             f"    if (\"$args\" -ne 'published-address') {{ throw 'step' }}\n    $global:LASTEXITCODE = {0 if published else 2}\n"
             f"    '{published}'\n}}\n"
-            f"function Invoke-RestMethod($Uri, $TimeoutSec, [switch]$NoProxy) {{ if ($Uri -ne '{origin}/health' -or $NoProxy -ne ${here}) {{ throw 'nothing answers' }}\n"
+            f"function Invoke-RestMethod($Uri, $TimeoutSec, [switch]$NoProxy, $MaximumRedirection) {{ if ($Uri -ne '{origin}/health' -or $NoProxy -ne ${here} -or $MaximumRedirection -ne {0 if here else 5}) {{ throw 'nothing answers' }}\n"
             "    [pscustomobject]@{ status = 'ok'; ready = $true }\n}\n"
             "function Test-LoopbackUrl($url) { $url -notlike '*192.0.2.7*' }\n"
             "function Start-Sleep { if (++$script:tries -gt 4) { exit 3 } }\n"

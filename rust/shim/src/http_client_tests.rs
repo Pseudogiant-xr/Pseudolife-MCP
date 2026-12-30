@@ -328,39 +328,77 @@ fn a_proxy_address_is_used_as_it_is_written() {
         assert_eq!(asked.is_ok(), case == "user part", "{asked:?}");
         return;
     }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let proxy = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = Vec::new();
-        let mut byte = [0];
-        while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
-            request.push(byte[0]);
-        }
-        let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
-        String::from_utf8(request).unwrap()
-    });
     let test = test_of(&request);
-    let http = format!("http://us%3Aer:p%40ss@{address}");
-    ask(
-        test,
-        "user part",
-        &[
-            ("HTTP_PROXY", &http),
-            ("HTTPS_PROXY", "http://other:one@127.0.0.1:9"),
-        ],
-    );
-    // us:er:p@ss
-    let seen = proxy.join().unwrap().to_lowercase();
-    assert!(
-        seen.contains("\r\nproxy-authorization: basic dxm6zxi6cebzcw==\r\n"),
-        "{seen}"
-    );
+    // `*` excludes every name but no IP address, so the proxy is still asked.
+    for excluded in ["example.com", "*"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                request.push(byte[0]);
+            }
+            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            String::from_utf8(request).unwrap()
+        });
+        let http = format!("http://us%3Aer:p%40ss@{address}");
+        ask(
+            test,
+            "user part",
+            &[
+                ("HTTP_PROXY", &http),
+                ("HTTPS_PROXY", "http://other:one@127.0.0.1:9"),
+                ("NO_PROXY", excluded),
+            ],
+        );
+        // us:er:p@ss
+        let seen = proxy.join().unwrap().to_lowercase();
+        assert!(
+            seen.contains("\r\nproxy-authorization: basic dxm6zxi6cebzcw==\r\n"),
+            "{excluded}: {seen}"
+        );
+    }
     ask(
         test,
         "mistyped",
         &[("HTTP_PROXY", "http://10.0.0.300:3128")],
     );
+}
+
+/// `clippy.toml` cannot name the client's `Default`, which is `new` by
+/// another name.
+#[test]
+fn no_client_of_this_crate_is_made_by_default() {
+    let made = |line: &str| {
+        ["Client::default", "ClientBuilder::default"]
+            .iter()
+            .flat_map(|name| line.match_indices(name))
+            .any(|(at, _)| !line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+    };
+    let source = |name: &str| format!("    let made = {name}::{}();", "default");
+    assert!(made(&source("reqwest::Client")) && made(&source("ClientBuilder")));
+    assert!(!made(&source("BoardClient")));
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                read += 1;
+                assert!(
+                    path.ends_with("http_client_tests.rs") || !source.lines().any(made),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(read > 100, "{read}");
 }
 
 /// A bank on loopback may redirect its health check on loopback only; a

@@ -7,8 +7,9 @@
   until the user set `NO_PROXY`.
   The client, the installers and the restore scripts now ask a daemon on this
   computer directly. There is nothing to set.
-- A daemon at any other address, and every download, uses the proxy as before.
+- A daemon at any other address, and a download from any other address, uses
+  the proxy as before.
 - A health check of a daemon on this computer no longer follows a redirect to
-  another computer. `doctor` and `connect` report such a daemon as not
-  answering instead of healthy.
+  another computer. `doctor` and `connect` no longer report such a daemon as
+  healthy, and ask for its direct address instead.
 - `doctor` no longer advises `NO_PROXY` for a daemon on this computer.

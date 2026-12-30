@@ -494,11 +494,12 @@ token_for_address() (
     exit 1
 )
 
-# A bank on this computer is asked without the proxy that the environment
-# names, which cannot reach it. $1: the bank's address. Sets both variables,
-# for the requests this hook makes; any other address keeps the user's own.
+# A bank on this computer is asked without the proxy that the environment or
+# the user's .curlrc names, which cannot reach it. $1: the bank's address, for
+# the requests that follow; any other address keeps the user's own settings.
 loopback_is_direct() {
     local host=${1#*://}
+    unset -f curl
     case "$host" in \[*) host="${host%%]*}]" ;; *) host=${host%%:*} ;; esac
     case "$host" in
         127.*[!0123456789.]*) return ;;
@@ -506,7 +507,7 @@ loopback_is_direct() {
         "[::"[Ff][Ff][Ff][Ff]":127."*|"[::"[Ff][Ff][Ff][Ff]":7"[Ff]??":"*) ;;
         *) return ;;
     esac
-    export NO_PROXY='*' no_proxy='*'
+    curl() { command curl --noproxy '*' "$@"; }
 }
 
 # Sets GATE_URL to $1 without its trailing slash when it is a bare http(s)

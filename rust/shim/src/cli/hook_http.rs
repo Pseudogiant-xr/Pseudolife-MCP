@@ -28,7 +28,8 @@ pub(super) struct Reply {
     /// The I/O cause, when available, of a failed body read.
     pub(super) body_io_error: Option<io::ErrorKind>,
     /// [`get_bounded`] only: a redirect this port does not follow where
-    /// urllib would (an `ftp:` target, a target that is not text).
+    /// urllib would (an `ftp:` target, a target that is not text, one from
+    /// loopback to another computer).
     pub(super) unsupported: bool,
 }
 
@@ -240,7 +241,7 @@ async fn request(
         }
         let next: String = next.into();
         if crate::http_client::leaves_loopback(origin, &next) {
-            return stop(reply, false);
+            return stop(reply, true);
         }
         if visited.get(&next).copied().unwrap_or(0) >= 4 || visited.len() >= 10 {
             return stop(reply, false);
@@ -966,7 +967,7 @@ mod tests {
             ("Location: gopher://x/y\r\n", false),
             ("Location: /a\r\n", false),
             // Another computer cannot answer for the bank on this one.
-            ("Location: http://192.0.2.1:8765/b\r\n", false),
+            ("Location: http://192.0.2.1:8765/b\r\n", true),
             ("Location: ftp://x/y\r\n", true),
         ] {
             let (port, task) =
