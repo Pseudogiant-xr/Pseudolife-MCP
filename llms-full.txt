@@ -1044,10 +1044,28 @@ Keep one daemon for one bank.
 
 ## Remove Pseudolife
 
-There is no command that removes an install, so removal is by hand. Do the
-steps in this order. An agent that still has a hook or a registration for a
-program that is gone reports an error in every session, and Codex can fail
-to start.
+On a machine that only connects to a bank elsewhere (a client-only
+install), one command removes everything:
+
+```bash
+pseudolife-mcp uninstall
+```
+
+It shows what it found, what goes and what stays, and asks once.
+`--dry-run` only shows it, and `--yes` does not ask. The bank and its
+machine are not touched. An entry that you changed yourself stays and is
+named with its file, and so do the copies that earlier runs kept of your
+settings. If it stops in the middle, run it again.
+
+On the machine that runs the bank, that command does not remove the bank's
+containers yet. `pseudolife-mcp uninstall --clients-only` does steps 2, 3
+and 7 and the logins of step 8 there; the rest is by hand. Take the backup
+of step 1 first, because it needs the client, and switch off a Tailscale
+forward (`expose off` in step 2), because `--clients-only` leaves it.
+
+Do the steps in this order. An agent that still has a hook or a
+registration for a program that is gone reports an error in every session,
+and Codex can fail to start.
 
 Nothing here deletes your memory until step 9, and step 9 is optional.
 
@@ -1077,10 +1095,6 @@ On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
 another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
 you connected several Claude Code profiles, do the Claude Code part of
 step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
-
-On a machine that only connects to a bank elsewhere (a client-only
-install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
-of Pseudolife.
 
 ### 1. Take a last backup and write down the volume names
 
@@ -1564,8 +1578,10 @@ If a step fails: [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Uninstall
 
-Removal is by hand, and nothing in it deletes your memory unless you say so.
-What an install leaves on a machine:
+On a computer that uses a bank elsewhere, `pseudolife-mcp uninstall` removes
+everything: it shows what goes and what stays, and asks once. On the
+computer that runs the bank, removal is by hand, and nothing in it deletes
+your memory unless you say so. What an install leaves there:
 
 - **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
   `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and

@@ -23,9 +23,9 @@
 //! `mailbox_approval_notice` and
 //! `instructions_path`. Exit 0 when ready or the instructions are present or
 //! appended, 1 otherwise (still a valid report), 2 for a usage error.
-mod definitions;
+pub(in crate::cli) mod definitions;
 mod instructions;
-mod manual;
+pub(in crate::cli) mod manual;
 mod plugin;
 mod trust;
 mod verify;

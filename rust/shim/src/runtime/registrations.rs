@@ -441,7 +441,7 @@ pub(crate) fn gemini_json(bytes: &[u8]) -> Result<Value> {
 }
 /// `bytes` with every comment outside a string blanked, so that each line and
 /// column stays where it was.
-fn without_comments(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn without_comments(bytes: &[u8]) -> Vec<u8> {
     let mut out = bytes.to_vec();
     let (mut at, mut quoted) = (0, false);
     while at < bytes.len() {

@@ -26,8 +26,8 @@ pub(crate) const NAMES: Names<'static> = Names {
 #[path = "reschedule.rs"]
 mod reschedule;
 pub(crate) use reschedule::{
-    Blocker, Installed, Stop, TARGET, Task, installed, installed_kind, load_units, preflight,
-    reschedule, retoken, task, task_again,
+    Blocker, Installed, Stop, TARGET, Task, installed, installed_kind, load_units, own_launcher,
+    preflight, reschedule, retoken, task, task_again, task_text, windows_tasks,
 };
 
 const LAYOUT: &[&str] = &[
@@ -608,6 +608,21 @@ fn windows_removal_check(task: &str) -> Result<String> {
         task_lock_functions(),
         lock_read(task)?
     ))
+}
+
+/// Why this shell may not remove `task`, with the way around it; `None` when
+/// it may. It changes nothing.
+pub(crate) fn windows_removal_refused(task: &str) -> Option<String> {
+    let checked = windows_removal_check(task).and_then(|script| run_windows_script(&script));
+    match checked {
+        Ok((0, _)) => None,
+        Ok((code, output)) => Some(script_failure(
+            code,
+            &output,
+            &format!("could not check who owns the scheduled task '{task}'"),
+        )),
+        Err(why) => Some(why.to_string()),
+    }
 }
 
 /// What a Windows task script exiting [`TASK_LOCKED`] printed: its last line.

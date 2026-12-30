@@ -1,0 +1,472 @@
+//! `pseudolife-mcp uninstall`: takes Pseudolife off this computer.
+//!
+//! It looks first, shows what goes and what stays, and asks once. Then it
+//! works in this order, so that a run that stops anywhere leaves a computer
+//! that works, or one that a second run finishes:
+//!
+//! 1. what runs by itself (it could put things back meanwhile);
+//! 2. the apps, Codex first: Codex opens no session while a server it
+//!    requires has lost its program (#2739);
+//! 3. the logins and the working files;
+//! 4. the program, the launcher after everything that needs it.
+//!
+//! Every step looks at the computer again when its turn comes, and finds
+//! nothing to do where an earlier run already did it. A step that fails ends
+//! the run: what comes after it can be what the app still needs, and the
+//! same command goes on from there.
+//!
+//! What it takes away is recognised by what it is, never by a similar name;
+//! an entry the user changed stays, and is named with its file.
+mod apps;
+mod background;
+mod codex;
+mod cut;
+mod files;
+mod program;
+
+use crate::runtime::{self, Layout};
+use std::ffi::OsString;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "usage: pseudolife-mcp uninstall [--dry-run] [--yes] [--clients-only]
+
+Removes Pseudolife from this computer: its entries in your apps, what it runs
+in the background, its logins and the program. It shows what it found first
+and asks once. Your settings files keep everything else in them.
+
+  --dry-run       only show what would be removed
+  --yes           do not ask
+  --clients-only  leave everything in Docker as it is
+";
+
+const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
+
+/// Finished, or there was nothing to do.
+const DONE: u8 = 0;
+/// Something is left to do, or the question was answered with no.
+const NOT_DONE: u8 = 1;
+/// Nothing was changed, and why.
+const REFUSED: u8 = 2;
+
+/// This computer, as every part of the command sees it.
+pub(super) struct Machine {
+    /// The user's home folder.
+    home: PathBuf,
+    /// Where the program is.
+    layout: Layout,
+    /// `~/.pseudolife-mcp`, or the folder set in its place.
+    data: PathBuf,
+}
+
+impl Machine {
+    fn here() -> Result<Self, String> {
+        Ok(Self {
+            home: runtime::home(),
+            layout: runtime::default_layout()?,
+            data: crate::cli::update::data_dir(),
+        })
+    }
+
+    /// Whether `command`, as a settings file names it, is this program.
+    fn runs_us(&self, command: &str) -> bool {
+        let path = Path::new(command);
+        if runtime::same_path(path, &self.layout.launcher)
+            || runtime::registrations::runtime_path(path, &self.layout).is_some()
+        {
+            return true;
+        }
+        let bare = Path::new(runtime::BINARY);
+        (path == bare || Some(path.as_os_str()) == bare.file_stem())
+            && runtime::registrations::absolute_command("pseudolife-mcp")
+                .is_none_or(|found| runtime::same_path(&found, &self.layout.launcher))
+    }
+
+    /// A path as the plan shows it.
+    fn shown(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(below) if !self.home.as_os_str().is_empty() && !below.as_os_str().is_empty() => {
+                Path::new("~").join(below).display().to_string()
+            }
+            _ => path.display().to_string(),
+        }
+    }
+}
+
+/// One thing to remove. `run` looks at the computer again and does nothing
+/// where nothing is left to do.
+struct Step<'a> {
+    /// The word at the left of the plan.
+    group: &'static str,
+    /// What goes, as the plan says it.
+    what: String,
+    run: Box<dyn Fn() -> Result<(), String> + 'a>,
+}
+
+/// What was found.
+#[derive(Default)]
+struct Plan<'a> {
+    steps: Vec<Step<'a>>,
+    /// What stays although it has to do with Pseudolife, and why.
+    stays: Vec<(&'static str, String)>,
+    /// Why nothing can be changed.
+    refused: Vec<String>,
+    /// What the user may notice afterwards.
+    notes: Vec<String>,
+}
+
+impl<'a> Plan<'a> {
+    fn step(
+        &mut self,
+        group: &'static str,
+        what: impl Into<String>,
+        run: impl Fn() -> Result<(), String> + 'a,
+    ) {
+        self.steps.push(Step {
+            group,
+            what: what.into(),
+            run: Box::new(run),
+        });
+    }
+
+    fn stays(&mut self, group: &'static str, why: impl Into<String>) {
+        self.stays.push((group, why.into()));
+    }
+
+    fn refuse(&mut self, why: impl Into<String>) {
+        self.refused.push(why.into());
+    }
+
+    /// The plan's text: what goes, what stays, what stands in the way.
+    fn text(&self) -> String {
+        let mut out = String::new();
+        let mut list = |title: &str, lines: &[(&str, &str)]| {
+            if lines.is_empty() {
+                return;
+            }
+            out.push_str(title);
+            out.push('\n');
+            let mut last = "";
+            for (group, line) in lines {
+                let group = if *group == last { "" } else { *group };
+                out.push_str(&format!("  {group:<14}{line}\n"));
+                if !group.is_empty() {
+                    last = group;
+                }
+            }
+            out.push('\n');
+        };
+        let steps: Vec<_> = self
+            .steps
+            .iter()
+            .map(|step| (step.group, step.what.as_str()))
+            .collect();
+        list("Will be removed", &steps);
+        let stays: Vec<_> = self
+            .stays
+            .iter()
+            .map(|(group, why)| (*group, why.as_str()))
+            .collect();
+        list("Stays", &stays);
+        for note in &self.notes {
+            out.push_str(&format!("Note: {note}\n"));
+        }
+        if !self.notes.is_empty() {
+            out.push('\n');
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct Options {
+    yes: bool,
+    dry_run: bool,
+    clients_only: bool,
+}
+
+fn options(arguments: &[OsString]) -> Result<Option<Options>, String> {
+    let mut options = Options::default();
+    for argument in arguments {
+        match argument.to_str() {
+            Some("--yes" | "-y") => options.yes = true,
+            Some("--dry-run") => options.dry_run = true,
+            Some("--clients-only") => options.clients_only = true,
+            Some("--help" | "-h") => return Ok(None),
+            _ => {
+                return Err(format!(
+                    "unknown option {}. Nothing was changed",
+                    argument.to_string_lossy()
+                ));
+            }
+        }
+    }
+    Ok(Some(options))
+}
+
+fn say(text: &str) {
+    let mut out = io::stdout().lock();
+    let _ = out
+        .write_all(&super::text_bytes(text))
+        .and_then(|()| out.flush());
+}
+
+fn complain(text: &str) {
+    let _ = io::stderr()
+        .lock()
+        .write_all(&super::text_bytes(&format!("uninstall: {text}\n")));
+}
+
+pub(super) fn run(arguments: Vec<OsString>) -> u8 {
+    match options(&arguments) {
+        Ok(Some(options)) => uninstall(&options),
+        Ok(None) => {
+            say(USAGE);
+            DONE
+        }
+        Err(why) => {
+            complain(&why);
+            let _ = io::stderr().lock().write_all(&super::text_bytes(USAGE));
+            REFUSED
+        }
+    }
+}
+
+/// Everything there is to remove, in the order in which it goes.
+fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
+    let mut plan = Plan::default();
+    let bank = bank(machine);
+    if options.clients_only {
+        if let Some(bank) = &bank {
+            plan.stays("Docker", bank.stays());
+        }
+    } else if let Some(bank) = &bank {
+        plan.refuse(bank.refusal());
+    }
+    background::add(machine, &mut plan);
+    codex::add(machine, &mut plan);
+    apps::add(machine, &mut plan);
+    files::add(machine, &mut plan);
+    program::add(machine, &mut plan);
+    plan
+}
+
+/// A bank of this computer's own.
+enum Bank {
+    /// These containers, or none where only its record is left.
+    Here(Vec<String>),
+    /// An app uses one here, and Docker does not answer.
+    Silent(String),
+}
+
+impl Bank {
+    fn refusal(&self) -> String {
+        let ways_on = format!(
+            "To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. To remove the bank's program as well, follow {GUIDE}"
+        );
+        match self {
+            Self::Here(_) => format!(
+                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. {ways_on}"
+            ),
+            Self::Silent(why) => format!(
+                "your apps use a memory bank on this computer, and Docker does not answer ({why}). Start Docker and run this again. {ways_on}"
+            ),
+        }
+    }
+
+    fn stays(&self) -> String {
+        match self {
+            Self::Here(names) if !names.is_empty() => format!(
+                "the memory bank with everything in it: the container(s) {}, their volumes and images",
+                names.join(", ")
+            ),
+            Self::Here(_) => {
+                "whatever is left there of the memory bank that this computer ran".into()
+            }
+            Self::Silent(why) => {
+                format!("the memory bank with everything in it (Docker does not answer: {why})")
+            }
+        }
+    }
+}
+
+/// The bank of this computer, when it is not only a client of one elsewhere.
+fn bank(machine: &Machine) -> Option<Bank> {
+    let record = machine
+        .data
+        .join("update-engine")
+        .join("docker-compose.release-accepted.json");
+    let found = files::containers();
+    match found {
+        Ok(names) if record.is_file() || !names.is_empty() => Some(Bank::Here(names)),
+        Ok(_) => None,
+        // Without an answer from Docker its record says that there is one, or
+        // an app that uses a bank at this computer's own address.
+        Err(why) => (record.is_file() || apps::local_bank()).then_some(Bank::Silent(why)),
+    }
+}
+
+fn uninstall(options: &Options) -> u8 {
+    let machine = match Machine::here() {
+        Ok(machine) => machine,
+        Err(why) => {
+            complain(&format!("{why}. Nothing was changed"));
+            return REFUSED;
+        }
+    };
+    let found = plan(&machine, options);
+    if found.steps.is_empty() && found.refused.is_empty() {
+        // A run that was stopped at its very end leaves only its locks.
+        if !options.dry_run && program::locks_left(&machine) {
+            match locks(&machine) {
+                Ok(locks) => drop(locks),
+                Err(why) => {
+                    complain(&why);
+                    return REFUSED;
+                }
+            }
+            let _ = program::finish(&machine);
+            say("Pseudolife was removed before; its last lock files are gone now, too.\n");
+            return DONE;
+        }
+        say("Pseudolife is not installed here; nothing was changed.\n");
+        return DONE;
+    }
+    say(&format!("Found on this computer:\n\n{}", found.text()));
+    if !found.refused.is_empty() {
+        let mut why = String::from("nothing was changed, because:");
+        for reason in &found.refused {
+            why.push_str(&format!("\n  - {reason}"));
+        }
+        complain(&why);
+        return REFUSED;
+    }
+    if options.dry_run {
+        say("Nothing was changed (--dry-run).\n");
+        return DONE;
+    }
+    if !options.yes {
+        if !crate::cli::connect::terminal::interactive() {
+            let only = if options.clients_only {
+                " --clients-only"
+            } else {
+                ""
+            };
+            complain(&format!(
+                "nobody is there to answer, so nothing was changed. To remove all of this without a question, run: pseudolife-mcp uninstall --yes{only}"
+            ));
+            return REFUSED;
+        }
+        say(if options.clients_only {
+            "Remove this? Everything in Docker stays. [y/N]: "
+        } else {
+            "Remove Pseudolife from this computer? [y/N]: "
+        });
+        let mut answer = String::new();
+        let _ = io::stdin().lock().read_line(&mut answer);
+        if !is_yes(&answer) {
+            say("Nothing was changed.\n");
+            return NOT_DONE;
+        }
+    }
+    // Both locks are held to the end: no update puts the program back while
+    // it goes. The lock files go last.
+    let locks = match locks(&machine) {
+        Ok(locks) => locks,
+        Err(why) => {
+            complain(&why);
+            return REFUSED;
+        }
+    };
+    let (program, before): (Vec<_>, Vec<_>) = found
+        .steps
+        .iter()
+        .partition(|step| step.group == program::GROUP);
+    for step in before {
+        if let Err(why) = (step.run)() {
+            complain(&format!(
+                "stopped at {}, {}: {why}. What the list names before it is gone; the rest is as it was, and the program still works. Once this is solved, run the same command again; it goes on from here",
+                step.group, step.what
+            ));
+            return NOT_DONE;
+        }
+        crate::fault::point();
+    }
+    // The background jobs are stopped by now, so these are open sessions.
+    let running = program::others_running(&machine.layout);
+    for step in program {
+        if let Err(why) = (step.run)() {
+            complain(&format!(
+                "the program could not be removed: {why}. Everything else is gone. Run the same command again"
+            ));
+            return NOT_DONE;
+        }
+    }
+    drop(locks);
+    let left = program::finish(&machine);
+    say("Pseudolife is removed from this computer.\n");
+    if !found.stays.is_empty() {
+        say("What stays is listed above.\n");
+    }
+    if running > 0 {
+        say(&format!(
+            "{running} program(s) of Pseudolife still run in open sessions of your apps. They end when you close those sessions; until then they can write files to {} again, which you can delete.\n",
+            machine.shown(&machine.data)
+        ));
+    }
+    if let Some(left) = left {
+        say(&format!("{left}\n"));
+    }
+    DONE
+}
+
+/// Only a plain yes is one: an empty line, or none at all, changes nothing.
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+struct Locks {
+    _update: crate::cli::update::UpdateLock,
+    _runtimes: Option<runtime::UpdateLock>,
+}
+
+fn locks(machine: &Machine) -> Result<Locks, String> {
+    let update = crate::cli::update::UpdateLock::acquire().map_err(|why| why.to_string())?;
+    let runtimes = if machine.layout.root.is_dir() {
+        Some(
+            runtime::UpdateLock::acquire(&machine.layout)
+                .map_err(|why| format!("{why}. Nothing was changed"))?,
+        )
+    } else {
+        None
+    };
+    Ok(Locks {
+        _update: update,
+        _runtimes: runtimes,
+    })
+}
+
+#[cfg(test)]
+mod whole_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_misspelled_option_never_removes_anything() {
+        let parse = |words: &[&str]| {
+            options(&words.iter().map(OsString::from).collect::<Vec<_>>()).map(|o| o.is_some())
+        };
+        assert_eq!(parse(&["--yes", "--clients-only", "--dry-run"]), Ok(true));
+        assert_eq!(parse(&["--help"]), Ok(false));
+        assert!(parse(&["--yes", "--dryrun"]).is_err());
+        assert!(parse(&["everything"]).is_err());
+    }
+
+    #[test]
+    fn only_a_plain_yes_is_an_answer() {
+        assert!(["y\n", "Y", "yes\r\n", " Yes "].into_iter().all(is_yes));
+        assert!(!["", "\n", "n", "no", "yep", "--yes"].into_iter().any(is_yes));
+    }
+}

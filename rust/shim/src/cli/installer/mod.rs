@@ -4,7 +4,7 @@
 //! Nothing here starts an interpreter, pip or pipx.
 mod claude_desktop;
 mod codex_config;
-mod codex_hooks;
+pub(in crate::cli) mod codex_hooks;
 mod codex_token_copy;
 pub(in crate::cli) mod credentials;
 mod engine;

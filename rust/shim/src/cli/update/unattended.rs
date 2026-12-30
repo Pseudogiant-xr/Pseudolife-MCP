@@ -15,7 +15,8 @@ use std::{
 mod schedule;
 pub(crate) use schedule::{
     Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
-    preflight, reschedule, retoken, schedule, task, task_again, unschedule,
+    own_launcher, preflight, reschedule, retoken, schedule, task, task_again, task_text,
+    unschedule, windows_removal_refused, windows_tasks,
 };
 
 pub(crate) const LOG_NAME: &str = "unattended-update.log";

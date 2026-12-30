@@ -214,8 +214,10 @@ If a step fails: [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Uninstall
 
-Removal is by hand, and nothing in it deletes your memory unless you say so.
-What an install leaves on a machine:
+On a computer that uses a bank elsewhere, `pseudolife-mcp uninstall` removes
+everything: it shows what goes and what stays, and asks once. On the
+computer that runs the bank, removal is by hand, and nothing in it deletes
+your memory unless you say so. What an install leaves there:
 
 - **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
   `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and

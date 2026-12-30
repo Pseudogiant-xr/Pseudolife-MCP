@@ -1235,6 +1235,16 @@ fn powershell_text(script: &str) -> Option<(String, &str)> {
 /// are the ones of the shell that wrote it, so they are not compared with this
 /// one's.
 fn own_action(xml: &str) -> Option<(String, Option<String>)> {
+    own_task(xml).map(|(_, url, file)| (url, file))
+}
+
+/// The launcher that a task starts, when `--schedule` writes exactly this
+/// action.
+pub(crate) fn own_launcher(xml: &str) -> Option<PathBuf> {
+    own_task(xml).map(|(launcher, _, _)| PathBuf::from(launcher))
+}
+
+fn own_task(xml: &str) -> Option<(String, String, Option<String>)> {
     if actions(xml) != (1, 0) || xml.contains("<WorkingDirectory>") {
         return None;
     }
@@ -1245,7 +1255,7 @@ fn own_action(xml: &str) -> Option<(String, Option<String>)> {
     let ours = |launcher: &str| launcher.ends_with("\\pseudolife-mcp.exe");
     let Some(script) = windows_script(&arguments) else {
         let same = windows_arguments(&scheduled(&program, &url)).ok()? == arguments;
-        return (ours(&program) && same).then_some((url, None));
+        return (ours(&program) && same).then_some((program, url, None));
     };
     let mut rest = script.as_str();
     let mut set = Vec::new();
@@ -1266,7 +1276,7 @@ fn own_action(xml: &str) -> Option<(String, Option<String>)> {
         && windows_wrapper(&set, &scheduled(&launcher, &url)).ok()? == script
         && wrapper_arguments(&script) == arguments;
     let file = set.pop().filter(|(key, _)| !LAYOUT.contains(key));
-    same.then_some((url, file.map(|(_, file)| file)))
+    same.then_some((launcher, url, file.map(|(_, file)| file)))
 }
 
 /// How many programs a task starts, and how many other actions it has. Every
@@ -1372,6 +1382,44 @@ fn windows_definition(host: &Host, task: &str) -> Option<String> {
     String::from_utf8(decode_base64(&text)?)
         .ok()
         .filter(|xml| code == 0 && !xml.is_empty())
+}
+
+/// The name and definition of every task in the root folder of Task Scheduler
+/// that this user can read, as [`windows_definition`] reads one.
+pub(crate) fn windows_tasks() -> std::result::Result<Vec<(String, String)>, String> {
+    const SCRIPT: &str = "$ErrorActionPreference='Stop';$all=@(Get-ScheduledTask -TaskPath '\\');foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{continue};$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))}";
+    let (code, said) = seams::run_cli(
+        &crate::windows_powershell::encoded(SCRIPT)?,
+        None,
+        60,
+        false,
+    );
+    if code != 0 {
+        let why = said.lines().next().unwrap_or_default();
+        return Err(format!("Task Scheduler did not list its tasks ({why})"));
+    }
+    let text = |encoded: &str| String::from_utf8(decode_base64(encoded)?).ok();
+    said.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let (name, xml) = line.trim().split_once(' ')?;
+            Some((text(name)?, text(xml)?))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| "the list of scheduled tasks could not be read".to_owned())
+}
+
+/// What a task runs, in clear text: its program, its arguments, and the
+/// script in them when they hold an encoded one.
+pub(crate) fn task_text(xml: &str) -> String {
+    let part = |open, close| {
+        between(xml, open, close)
+            .map(xml_unescape)
+            .unwrap_or_default()
+    };
+    let arguments = part("<Arguments>", "</Arguments>");
+    let script = windows_script(&arguments).unwrap_or_default();
+    format!("{}\n{arguments}\n{script}", part("<Command>", "</Command>"))
 }
 
 /// Whether a daily task that starts at `start` misses a run that one of
