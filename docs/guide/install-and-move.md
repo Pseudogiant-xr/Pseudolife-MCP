@@ -1049,7 +1049,9 @@ It shows what it found, what goes and what stays, and asks once.
 `--dry-run` only shows it, and `--yes` does not ask. The bank and its
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
-settings. If it stops in the middle, run it again. If the command itself is
+settings. A Windows scheduled task stays only when you changed what it runs:
+one with another start time goes, because it could only fail without the
+program. If it stops in the middle, run it again. If the command itself is
 gone by then, only files without a use are left:
 
 - **Linux and macOS:** delete the folders `bin` and `runtimes` in
