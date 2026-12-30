@@ -934,6 +934,7 @@ impl Update {
                 plan.image
             )));
         }
+        self.verify_arm_image(&plan.image)?;
         if let Some(why) = self.postgres_probe(plan)? {
             self.postgres_leave(why.update_text(&plan.image));
             return Ok(false);

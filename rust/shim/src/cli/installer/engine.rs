@@ -7,6 +7,8 @@
 //!   selection, also when its container was removed), `rust-unaccepted` (a
 //!   Rust container whose selection was never accepted) or `rust-checkout`
 //!   (one made by checkout-mode update).
+//! - `arm-images --repo R` prints `ready` when the checkout's release
+//!   publishes both ARM server images, `unsupported` for older releases.
 //! - `prepare --repo R --engine python|rust|rust-checkout [--default]` prints
 //!   the Compose overlay files the stack is brought up with, one per line.
 //!   For Rust it writes the installer's daemon overlay: the accepted
@@ -26,6 +28,7 @@ use crate::cli::update::engine::{
     ACTIVATION_LABEL, CHECKOUT_LABEL, ENGINE_LABEL, PYTHON_ACCEPTED, RELEASE_LABEL, SELECTION,
     record_choice, release_accepted, selection,
 };
+use crate::cli::update::images::ArmImages;
 use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, truthy,
 };
@@ -51,7 +54,7 @@ const NO_DOCKER: &str =
     "Cannot reach Docker; start Docker and rerun the installer. Nothing was started.";
 const BAD_OVERLAY: &str =
     "Cannot read the installer's engine overlay; rerun the installer. Nothing was started.";
-const USAGE: &str = "usage: pseudolife-mcp installer engine {detect,prepare,accept,choose,foreign} [--repo REPO] [--engine {python,rust,rust-checkout}] [--default]";
+const USAGE: &str = "usage: pseudolife-mcp installer engine {detect,prepare,accept,choose,foreign,arm-images} [--repo REPO] [--engine {python,rust,rust-checkout}] [--default]";
 
 /// A refusal; `unavailable` marks Rust unavailable for this checkout (no
 /// release version, image or models), on which alone a defaulted engine
@@ -301,8 +304,12 @@ fn quoted(text: &str) -> String {
 /// build. The models volume and the documents folder match
 /// `docker-compose.rust-ghcr.yml`, which later release updates apply, so
 /// both keep the models outside /data.
-fn write_overlay(image: &str, labels: &Map<String, Value>) -> io::Result<PathBuf> {
-    let body = overlay_body(image, labels);
+fn write_overlay(
+    image: &str,
+    labels: &Map<String, Value>,
+    arm: Option<&ArmImages>,
+) -> io::Result<PathBuf> {
+    let body = overlay_body(image, labels, arm);
     let path = overlay_path();
     fs::create_dir_all(path.parent().expect("overlay directory"))?;
     // Python's read_text/write_text: compared as text (universal newlines),
@@ -324,12 +331,26 @@ fn write_overlay(image: &str, labels: &Map<String, Value>) -> io::Result<PathBuf
 }
 
 /// The installer overlay's text (`write_overlay`).
-fn overlay_body(image: &str, labels: &Map<String, Value>) -> String {
+fn overlay_body(image: &str, labels: &Map<String, Value>, arm: Option<&ArmImages>) -> String {
     let mut lines = vec![
         "# Written by the installer from the accepted engine selection; rerunning rewrites it."
             .to_owned(),
         "services:".to_owned(),
-        format!("  {DAEMON_SERVICE}:"),
+    ];
+    if let Some(images) = arm {
+        // read_overlay records the last image as the accepted daemon.
+        lines.extend([
+            "  pseudolife-pg:".to_owned(),
+            format!("    image: {}", quoted(&images.postgres)),
+            "    build: !reset null".to_owned(),
+            "    pull_policy: never".to_owned(),
+        ]);
+    }
+    lines.push(format!("  {DAEMON_SERVICE}:"));
+    if arm.is_some() {
+        lines.push("    pull_policy: never".to_owned());
+    }
+    lines.extend([
         format!("    image: {}", quoted(image)),
         "    build: !reset null".to_owned(),
         "    environment:".to_owned(),
@@ -345,7 +366,7 @@ fn overlay_body(image: &str, labels: &Map<String, Value>) -> String {
         ),
         format!("      - {}", quoted(DOCUMENTS_MOUNT)),
         "    labels:".to_owned(),
-    ];
+    ]);
     let mut sorted: Vec<_> = labels.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     for (key, value) in sorted {
@@ -392,7 +413,50 @@ fn preflight_disk() -> Result<()> {
         .map_err(|e| refusal(format!("{e} Nothing was started.")))
 }
 
-fn provision(image: &str) -> Result<()> {
+/// Use Docker's architecture even for a translated shell on Apple silicon.
+/// An accepted activation keeps its own release on a rerun.
+fn arm_images(version: &str) -> Result<Option<ArmImages>> {
+    let info = docker(&["info", "--format", "{{.Architecture}}"], true, 60)?;
+    let arch = if info.code == 0 && !info.stdout.trim().is_empty() {
+        info.stdout.trim()
+    } else {
+        std::env::consts::ARCH
+    };
+    if !matches!(arch, "arm64" | "aarch64") {
+        return Ok(None);
+    }
+    if !crate::cli::update::plain_release(version) {
+        return Err(refusal(BAD_OVERLAY));
+    }
+    let images = ArmImages::download(version)
+        .map_err(|e| refusal(e.message))?
+        .ok_or_else(|| refusal(format!(
+            "Release {version} has no native ARM server images. Choose a release with both images or connect to a bank on x86_64 Linux with --client-only. Nothing was started."
+        )))?;
+    Ok(Some(images))
+}
+
+fn verify(images: &ArmImages, image: &str) -> Result<()> {
+    images
+        .verify(image, |args| {
+            docker(args, true, 60)
+                .map(|ran| (ran.code, ran.stdout))
+                .unwrap_or_default()
+        })
+        .map_err(|e| refusal(e.message))
+}
+
+fn pull_postgres(images: &ArmImages) -> Result<()> {
+    if docker(&["pull", &images.postgres], false, 7200)?.code != 0 {
+        return Err(refusal(format!(
+            "Cannot pull {}. Check the network and registry access and rerun. Nothing was started.",
+            images.postgres
+        )));
+    }
+    verify(images, &images.postgres)
+}
+
+fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     preflight_disk()?;
     let _ = writeln!(
         io::stderr().lock(),
@@ -404,6 +468,10 @@ fn provision(image: &str) -> Result<()> {
         return Err(unavailable(format!(
             "Cannot pull {image}: check the network and registry access, or check out a release that publishes its Rust daemon image, then rerun. Nothing was started."
         )));
+    }
+    if let Some(images) = arm {
+        verify(images, image)?;
+        pull_postgres(images)?;
     }
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
@@ -543,17 +611,23 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     if let Some(kept) = kept {
         let image = kept["image"].as_str().unwrap_or_default().to_owned();
         let labels = kept["labels"].as_object().cloned().unwrap_or_default();
+        let arm = arm_images(kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default())?;
+        if let Some(images) = &arm {
+            verify(images, &image)?;
+            pull_postgres(images)?;
+        }
         documents_folder(&image)?;
-        return written(write_overlay(&image, &labels));
+        return written(write_overlay(&image, &labels, arm.as_ref()));
     }
-    let attempt = (|| -> Result<(String, String)> {
+    let attempt = (|| -> Result<(String, String, Option<ArmImages>)> {
         let version = checkout_version(repo)?;
         refuse_foreign_unaccepted(found.as_ref(), &version)?;
         let image = format!("{}:{version}", crate::cli::update::release::RUST_IMAGE);
-        provision(&image)?;
-        Ok((image, version))
+        let arm = arm_images(&version)?;
+        provision(&image, arm.as_ref())?;
+        Ok((image, version, arm))
     })();
-    let (image, version) = match attempt {
+    let (image, version, arm) = match attempt {
         Ok(found) => found,
         Err(refused) if refused.unavailable && default => {
             // The default engine falls back to Python; an explicit --engine
@@ -572,7 +646,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     labels.insert(ACTIVATION_LABEL.into(), json!(activation()));
     labels.insert(RELEASE_LABEL.into(), json!(version));
     documents_folder(&image)?;
-    written(write_overlay(&image, &labels))
+    written(write_overlay(&image, &labels, arm.as_ref()))
 }
 
 /// The documents folder the overlay mounts, created once
@@ -909,7 +983,15 @@ fn parse(args: &[String]) -> std::result::Result<Arguments, String> {
             "--default" => parsed.default = true,
             action
                 if parsed.action.is_empty()
-                    && ["detect", "prepare", "accept", "choose", "foreign"].contains(&action) =>
+                    && [
+                        "detect",
+                        "prepare",
+                        "accept",
+                        "choose",
+                        "foreign",
+                        "arm-images",
+                    ]
+                    .contains(&action) =>
             {
                 parsed.action = action.to_owned();
             }
@@ -917,7 +999,9 @@ fn parse(args: &[String]) -> std::result::Result<Arguments, String> {
         }
     }
     if parsed.action.is_empty() {
-        return Err("an action is required: detect, prepare, accept, choose or foreign".into());
+        return Err(
+            "an action is required: detect, prepare, accept, choose, foreign or arm-images".into(),
+        );
     }
     Ok(parsed)
 }
@@ -949,6 +1033,23 @@ pub(crate) fn run(args: &[String]) -> u8 {
             (Some(repo), Some(engine)) => prepare(repo, engine, arguments.default)
                 .map(|paths| paths.iter().map(|p| p.display().to_string()).collect()),
             _ => Err(refusal("prepare needs --repo and --engine.")),
+        },
+        "arm-images" => match &arguments.repo {
+            Some(repo) => checkout_version(repo).and_then(|version| {
+                ArmImages::download(&version)
+                    .map(|images| {
+                        vec![
+                            if images.is_some() {
+                                "ready"
+                            } else {
+                                "unsupported"
+                            }
+                            .to_owned(),
+                        ]
+                    })
+                    .map_err(|e| refusal(e.message))
+            }),
+            None => Err(refusal("arm-images needs --repo.")),
         },
         "foreign" => match &arguments.repo {
             Some(repo) => foreign(repo).map(|()| vec![]),
@@ -1332,7 +1433,7 @@ mod tests {
     #[test]
     fn the_overlay_mounts_the_documents_folder_the_release_overlay_names() {
         // The release overlay names the same two (tests/test_update_engine.py).
-        let body = overlay_body("img", &Map::new());
+        let body = overlay_body("img", &Map::new(), None);
         let lines: Vec<&str> = body.lines().collect();
         assert!(
             lines.contains(&r#"      PSEUDOLIFE_DAEMON_DOCUMENT_ROOTS: "/documents""#),

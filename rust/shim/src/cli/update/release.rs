@@ -778,20 +778,7 @@ impl Update {
         ))
     }
     fn release_compose(&self, target: &str) -> Result<PathBuf> {
-        let base = std::env::var("PSEUDOLIFE_RELEASE_BASE_URL").unwrap_or_else(|_| {
-            "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download".into()
-        });
-        let parsed = reqwest::Url::parse(&base)
-            .map_err(|_| UpdateError::usage("invalid release asset URL"))?;
-        if parsed.scheme() != "https"
-            && !(parsed.scheme() == "http"
-                && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1")))
-        {
-            return Err(UpdateError::usage(
-                "release assets require HTTPS (or a loopback fixture endpoint)",
-            ));
-        }
-        let base = format!("{}/v{target}", base.trim_end_matches('/'));
+        let base = images::asset_base(target)?;
         let sums = seams::download(&format!("{base}/SHA256SUMS"))?
             .ok_or_else(|| self.missing_release_asset(target))?;
         let archive = seams::download(&format!("{base}/pseudolife-compose-{target}.tar.gz"))?
@@ -1199,7 +1186,7 @@ impl Update {
             self.clients(None, &format!("pseudolife-mcp=={target}"), before.as_ref());
             return Ok(());
         }
-        self.refuse_unsupported_daemon_host()?;
+        self.check_daemon_images(&target)?;
         let labels = engine::host_labels(self, DAEMON_CONTAINER);
         let selected = if labels[engine::ENGINE_LABEL].as_str() == Some("rust") {
             "rust"
@@ -1300,7 +1287,7 @@ impl Update {
     }
     /// Refuses, before anything is pulled or changed, a release update of the
     /// daemon on a host its published images cannot run (issue #1872).
-    fn refuse_unsupported_daemon_host(&self) -> Result<()> {
+    fn check_daemon_images(&mut self, target: &str) -> Result<()> {
         #[cfg(test)]
         let (os, own_arch) = self
             .platform_probe
@@ -1317,10 +1304,14 @@ impl Update {
         } else {
             own_arch
         };
-        match unsupported_daemon_host(os, arch) {
-            Some(refusal) => Err(UpdateError::new(refusal)),
-            None => Ok(()),
+        if let Some(refusal) = unsupported_daemon_host(os, arch) {
+            #[cfg(test)]
+            let ready = images::ArmImages::parse(target, self.marker_probe.as_deref())?;
+            #[cfg(not(test))]
+            let ready = images::ArmImages::download(target)?;
+            self.arm_images = Some(ready.ok_or_else(|| UpdateError::new(refusal))?);
         }
+        Ok(())
     }
     /// The way out for a Python daemon that runs without a bearer: adding
     /// one changes its bearer settings, which only the explicit handover
@@ -1442,6 +1433,11 @@ impl Update {
                 .inspect_err(|_| self.legacy_attempt = true)?;
             if bank.pending() {
                 self.legacy_attempt = true;
+                if self.arm_images.is_some() {
+                    return Err(UpdateError::usage(
+                        "the archived Python importer runs only on Linux amd64. Finish the import on an amd64 host, then restore a verified backup on this host. Nothing was deployed",
+                    ));
+                }
                 let schema = bank.schema.ok_or_else(|| UpdateError::usage(
                     "the bank's schema version is unreadable; restore a verified backup of this bank before retrying; nothing was deployed",
                 ))?;
@@ -1712,6 +1708,7 @@ impl Update {
             }
             return Err(UpdateError::new(message));
         }
+        self.verify_arm_image(image)?;
         if fresh {
             self.default_pulled = Some(image.into());
         }
@@ -1873,6 +1870,7 @@ impl Update {
                 .ok_or_else(|| UpdateError::new(NO_PUBLISHED_RELEASE))?;
             self.report.target = Some(target.clone());
             self.refuse_downgrade(Some(IMPORT_VERSION), &target)?;
+            self.check_daemon_images(&target)?;
             let before = self.daemon_health();
             let previous = previous.or_else(|| {
                 before
@@ -2271,7 +2269,7 @@ impl Update {
                 "--no-deps".into(),
                 "--no-build".into(),
             ]);
-            if !matches!(stage, ReleaseStage::Ordinary) {
+            if self.arm_images.is_some() || !matches!(stage, ReleaseStage::Ordinary) {
                 args.extend(["--pull".into(), "never".into()]);
             }
             args.push(DAEMON_SERVICE.into());
@@ -2898,14 +2896,10 @@ fn config_check_args(config: &Value, volume_exists: impl Fn(&str) -> bool) -> Ve
 /// The engine a Docker host that never chose one gets (G2). A host chose when
 /// it runs Rust or recorded an accepted selection (`--engine python` leaves one).
 pub(super) const DEFAULT_ENGINE: &str = "rust";
-/// The daemon and PostgreSQL images are published for linux/amd64 only, so
-/// an arm64 Linux host cannot run the daemon (issue #1872; the maintainer
-/// left arm64 daemon hosts unsupported on 23 November 2026). The refusal for
-/// such a host, or nothing for any other: `os` is this build's (macOS and
-/// Windows are not this case) and `arch` the Docker engine's. Updating this
-/// machine's client alone (`--clients-only`) never reaches this check.
+/// Advice for a release without native ARM images. A client-only
+/// update never reaches the server image check.
 pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
-    (os == "linux" && matches!(arch, "aarch64" | "arm64")).then(|| {
+    (matches!(os, "linux" | "macos") && matches!(arch, "aarch64" | "arm64")).then(|| {
         format!("this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux {arch}. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed")
     })
 }
