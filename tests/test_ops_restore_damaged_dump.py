@@ -79,7 +79,6 @@ SOUND = {
     "zeros_after_the_end": (_GZ + bytes(512), WHOLE),
 }
 FAULTS = {
-    "stop_failed": _GZ,
     # The check reads a whole file; the read for the replay then fails.
     "replay_cannot_unpack": _GZ,
     "check_cannot_run": _GZ,
@@ -107,7 +106,6 @@ _SH_STUB = r'''
 export SCENARIO_DIR
 docker() (
     echo "docker $*" >> "$SCENARIO_DIR/calls.log"
-    if [ "$1" = stop ] && [ -e "$SCENARIO_DIR/fail-stop" ]; then return 1; fi
     [ "$1" = exec ] || return 0
     shift
     local a interactive=0 args=()
@@ -126,13 +124,6 @@ function global:docker {
     $a = @($args | ForEach-Object { "$_" })
     Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "docker $($a -join ' ')"
     $global:LASTEXITCODE = 0
-    if (($a[0] -eq "stop" -or $a[2] -eq "rm") -and (Test-Path -LiteralPath "$global:Sandbox/outage")) {
-        throw "Docker unavailable"
-    }
-    if ($a[0] -eq "stop" -and (Test-Path -LiteralPath "$global:Sandbox/fail-stop")) {
-        $global:LASTEXITCODE = 1
-        return
-    }
     if ($a[0] -eq "cp") {
         Copy-Item -LiteralPath $a[1] -Destination "$global:Sandbox/container/$($a[2] -replace '^[^:]+:/tmp/', '')"
         return
@@ -164,8 +155,6 @@ def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
                           encoding="utf-8", newline="\n")
         backup.chmod(0o755)
     (backups / NAME).write_bytes(FILES[name])
-    if name == "stop_failed":
-        (sdir / "fail-stop").touch()
     stubs = {"psql": _PSQL}
     if name == "replay_cannot_unpack":
         stubs["gunzip"] = _GUNZIP_FAILS_ONCE_CHECKED
@@ -181,28 +170,20 @@ def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
 
 def _runs(root: Path, suffix: str):
     scenarios = []
-    setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}" if suffix == ".ps1" else _SH_STUB
     for mode in MODES:
         for name in FILES:
             sdir = _stage(root, name, mode, suffix)
             script = (sdir / "repo" / "ops" / f"restore{suffix}").as_posix()
             dump = (sdir / "repo" / "data" / "backups" / NAME).as_posix()
             if suffix == ".ps1":
-                invoke = f'& "{script}"'
-                if name != "stop_failed":
-                    invoke += f' -BackupFile "{dump}"'
+                setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}"
+                invoke = f'& "{script}" -BackupFile "{dump}"'
                 apply = " -Container pgc -Db mydb -Apply -NoStart"
             else:
-                invoke = f'bash "{script}"'
-                if name != "stop_failed":
-                    invoke += f' --backup-file "{dump}"'
+                setup = _SH_STUB
+                invoke = f'bash "{script}" --backup-file "{dump}"'
                 apply = " --container pgc --db mydb --apply --no-start"
             scenarios.append(Scenario(f"{mode}_{name}", setup, invoke + (apply if mode == "apply" else "")))
-    if suffix == ".ps1":
-        sdir = _stage(root, "whole", "outage", suffix)
-        (sdir / "outage").touch()
-        script = (sdir / "repo" / "ops" / "restore.ps1").as_posix()
-        scenarios.append(Scenario("outage_whole", setup, f'& "{script}" -Apply -NoStart'))
     run = run_ps1_batch if suffix == ".ps1" else run_sh_batch
     return run(root, scenarios, env=hermetic_env())
 
@@ -260,31 +241,6 @@ def test_a_whole_dump_is_restored(restore, name, mode):
     assert ("Restore complete" if mode == "apply" else "Rehearsal PASSED") in _said(res), res.detail()
     replayed = (res.dir / "container" / "replayed.sql").read_bytes()
     assert replayed == SOUND[name][1], f"{len(replayed)} bytes were replayed" + res.detail()
-
-
-def test_a_cleanup_failure_cannot_hide_the_stop_error(ps1_batch):
-    res = ps1_batch["outage_whole"]
-    assert any(" rm -rf " in c for c in res.lines("calls.log")), res.detail()
-    assert res.returncode != 0 and "The bank is unchanged" in res.stderr, res.detail()
-    assert "-BackupFile" in res.stderr and NAME in res.stderr, res.detail()
-
-
-def test_a_failed_stop_keeps_the_bank_and_its_sessions(restore):
-    res = restore["apply_stop_failed"]
-    calls = res.lines("calls.log")
-    assert "docker stop pseudolife-mcp-daemon" in calls, res.detail()
-    assert not any("pg_terminate_backend" in c or "DROP DATABASE" in c for c in calls), res.detail()
-    assert not (res.dir / "container" / "replayed.sql").exists(), res.detail()
-    said = " ".join(_said(res).split())
-    assert res.returncode != 0 and "Restore complete" not in said, res.detail()
-    assert "The bank is unchanged" in said and "docker stop pseudolife-mcp-daemon" in said, res.detail()
-    flag = "-BackupFile" if (res.dir / "repo" / "ops" / "restore.ps1").exists() else "--backup-file"
-    retry = res.stderr.split("The bank is unchanged", 1)[-1]
-    assert flag in retry and NAME in retry and "same options" in retry, res.detail()
-
-    control = restore["apply_whole"]
-    assert control.returncode == 0 and "Restore complete" in _said(control), control.detail()
-    assert any("DROP DATABASE" in c for c in control.lines("calls.log")), control.detail()
 
 
 def test_an_unpacking_that_fails_during_the_replay_names_the_way_back(restore):

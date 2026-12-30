@@ -50,6 +50,8 @@ DAY = 86400
 SCENARIOS = {
     "old": (22, None),
     "fresh": (1, None),
+    "stop_failed": (1, None),
+    "outage": (1, None),
     "cut_short": (1, "cut"),
     "not_an_archive": (1, "text"),
     # These pass `tar tzf` alone: a tar cut between two files and compressed
@@ -120,6 +122,8 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
     (sdir / "artifact.sql.gz").write_bytes(_DUMP)
     (sdir / "volume").mkdir()
     (sdir / "volume" / "config.yaml").write_text("live", encoding="utf-8")
+    if name in {"stop_failed", "outage"}:
+        (sdir / name).touch()
     then = time.time() - age * DAY
     for folder in (sdir / "repo" / "data" / "backups", sdir / "mirror"):
         folder.mkdir(parents=True)
@@ -129,7 +133,8 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
             (folder / dump).write_bytes(_DUMP)
             (folder / state).write_bytes(_state(damage if stamp == STAMP else None))
             for file in (dump, state):
-                os.utime(folder / file, (then, then))
+                when = then - DAY if name == "stop_failed" and stamp == OTHER else then
+                os.utime(folder / file, (when, when))
     return sdir
 
 
@@ -150,6 +155,12 @@ function global:docker {
     $line = $a -join " "
     Add-Content -LiteralPath "$global:Sandbox/calls.log" -Value "docker $line"
     $global:LASTEXITCODE = 0
+    if (($a[0] -eq "stop" -or $line -like "exec * rm -rf */tmp/pl_restore-*") -and
+        (Test-Path "$global:Sandbox/outage")) { throw "Docker unavailable" }
+    if ($a[0] -eq "stop" -and (Test-Path "$global:Sandbox/stop_failed")) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     if ($a[0] -eq "inspect") { return "daemon:test" }
     if ($a[0] -eq "cp" -and $a[1] -like "*:/tmp/pl_*") {
         Copy-Item -LiteralPath "$global:Sandbox/artifact.sql.gz" -Destination $a[2]
@@ -174,8 +185,10 @@ export SCENARIO_DIR
 docker() {
     echo "docker $*" >> "$SCENARIO_DIR/calls.log"
     case "$1" in
+        stop) if [ -e "$SCENARIO_DIR/stop_failed" ] || [ -e "$SCENARIO_DIR/outage" ]; then return 1; fi ;;
         inspect) echo "daemon:test" ;;
-        exec) case "$*" in *"cat >"*) cat > /dev/null ;; *"psql -tA"*) echo 5 ;; esac ;;
+        exec) if [ -e "$SCENARIO_DIR/outage" ] && [[ "$*" == *" rm -f /tmp/pl_restore-"* ]]; then return 1; fi
+            case "$*" in *"cat >"*) cat > /dev/null ;; *"psql -tA"*) echo 5 ;; esac ;;
         cp) case "$2" in *:/tmp/pl_*) cp "$SCENARIO_DIR/artifact.sql.gz" "$3" ;; esac ;;
         run)
             local folder="" command="${*: -3:1}" path="${*: -1}" a
@@ -238,6 +251,9 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
                      f"{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'")
             invoke = f'bash "{script}" --backup-file {dump}'
             option, apply = f" --state-archive {state}", " --apply --no-start"
+        if name == "stop_failed":
+            # The automatic choice can change after the safety backup.
+            invoke = f'& "{script}"' if ps1 else f'bash "{script}"'
         if not name.endswith("_database_only"):
             invoke += option
         if name not in REHEARSALS:
@@ -282,6 +298,24 @@ def test_a_restore_removes_no_backup(restore, name):
     for folder in _folders(res):
         for file in (*_pair(STAMP, name), *_pair(OTHER, name), LEFTOVER):
             assert (folder / file).exists(), f"{folder.name}/{file} is gone" + res.detail()
+
+
+@pytest.mark.parametrize("name", ["stop_failed", "outage"])
+def test_a_failed_stop_keeps_the_bank_and_its_sessions(restore, name):
+    res = restore[name]
+    calls = res.lines("calls.log")
+    assert "docker stop pseudolife-mcp-daemon" in calls, res.detail()
+    assert not any("pg_terminate_backend" in c or "DROP DATABASE" in c or "tar xzf" in c
+                   for c in calls), res.detail()
+    assert res.returncode != 0 and "Restore complete" not in res.stdout, res.detail()
+    assert _volume(res) == "live", res.detail()
+    ps1 = (res.dir / "repo" / "ops" / "restore.ps1").exists()
+    if ps1 and name == "outage":
+        assert any(" rm -rf " in c and "/tmp/pl_restore-" in c for c in calls), res.detail()
+    assert "The bank is unchanged" in res.stderr and "docker stop pseudolife-mcp-daemon" in res.stderr, res.detail()
+    retry = res.stderr.split("The bank is unchanged", 1)[1]
+    assert ("-BackupFile" if ps1 else "--backup-file") in retry and "same options" in retry, res.detail()
+    assert _pair(STAMP)[0] in retry, res.detail()
 
 
 @pytest.mark.parametrize("name", ["old", "fresh", *NAMES])
