@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "46b64f3644c555e0",
+  "fingerprint": "9c60cfb048d6b991",
+  "reason": "The same job runs three board test binaries after the client and updater test builds. The estimate in ci_budget.json adds 0.8 minute for their compilation and execution. No other step changes."
+}

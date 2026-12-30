@@ -1045,6 +1045,13 @@ jobs:
           interrupted_first_publication_needs_no_cleanup_to_be_readable
           first_upgrade_distinguishes_a_visible_choice_from_a_failed_save
 
+      - name: Exercise board doorbell delivery and pending notices
+        working-directory: rust
+        run: >-
+          cargo test --locked -p pseudolife-stdio -j 4
+          --test board_doorbell --test board_doorbell_completion --test board_state
+          -- --test-threads=2
+
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,
         # ps -o lstart=) execute only here. No Postgres is started, so the
