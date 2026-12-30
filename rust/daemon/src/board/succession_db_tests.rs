@@ -337,6 +337,102 @@ async fn takeover(f: &Fixture, thread: u32) -> (Row, Row, Value) {
     (a, b, taken)
 }
 
+/// The earlier address can read its own mail while it is attached. A
+/// duplicate offer on that same thread must not undo the last takeover.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_refused_return_keeps_the_predecessor_until_it_takes_over() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let foreign = f.register("bob", "foreign", claude()).await;
+    let (a, b, taken) = takeover(&f, 202).await;
+    let back = f.attach(&a, 'c', Some(route(202))).await;
+    assert_eq!(
+        back["host"],
+        json!({"kind":"t3", "refused":"duplicate_route"})
+    );
+    let sent = f.send(&peer, &a.id, "attached").await;
+    assert_eq!(sent["recipient_agent_id"], a.id);
+    for view in [
+        sent.clone(),
+        f.listed(&peer, &a.id).await,
+        f.listed(&foreign, &a.id).await,
+    ] {
+        let text = view.to_string();
+        assert!(
+            !text.contains("mcp:00000000") && !text.contains(ENV),
+            "{view}"
+        );
+    }
+    assert_eq!(f.receive(&a).await[0]["message_id"], sent["message_id"]);
+    f.call(
+        "ack",
+        json!({"message_id": sent["message_id"]}),
+        &a.h,
+        "alice",
+    )
+    .await;
+    let unread = f.send(&peer, &a.id, "waiting").await["message_id"].clone();
+    f.heartbeat(&b, &taken, 'b').await;
+    assert!(f.receive(&b).await.is_empty());
+    assert_eq!(f.mail_on(&unread).await, (a.id.clone(), 0));
+
+    f.detach(&a, &back, 'c').await;
+    let (code, detail) = refused(f.try_send(&peer, &a.id, "late").await);
+    assert_eq!(code, "recipient_superseded");
+    assert!(detail.contains(&b.id), "{detail}");
+    let (_, detail) = refused(f.try_send(&foreign, &a.id, "foreign").await);
+    assert!(!detail.contains(&b.id), "{detail}");
+    f.heartbeat(&b, &taken, 'b').await;
+    let got = f.receive(&b).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["message_id"], unread);
+    assert_eq!(got[0]["addressed_to"], a.id);
+    assert_eq!(f.mail_on(&unread).await, (b.id.clone(), 1));
+
+    f.lapse(&b.id).await;
+    let reclaimed = f.attach(&a, 'd', Some(route(202))).await;
+    assert_eq!(reclaimed["host"], json!({"kind":"t3", "generation":2}));
+    let (_, detail) = refused(f.try_send(&peer, &b.id, "reversed").await);
+    assert!(detail.contains(&a.id), "{detail}");
+}
+
+/// A duplicate offer alone establishes no link. An earlier address on a
+/// different route cannot carry its old link over to the route it offered.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_refused_offer_does_not_create_or_transfer_a_link() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let holder = f.register("alice", "holder", claude()).await;
+    f.attach(&holder, 'a', Some(route(203))).await;
+    let mut other_env = route(205);
+    other_env["env"] = json!("other-environment");
+    let other = f.register("alice", "other environment", claude()).await;
+    f.attach(&other, 'a', Some(other_env.clone())).await;
+    let (thread, old_thread, _) = takeover(&f, 204).await;
+    let (env, old_env, _) = takeover(&f, 205).await;
+    let never = f.register("alice", "never held", claude()).await;
+    let foreign = f.register("bob", "foreign", claude()).await;
+    for (row, offer) in [
+        (&never, route(203)),
+        (&foreign, route(203)),
+        (&thread, route(203)),
+        (&env, other_env),
+    ] {
+        let back = f.attach(row, 'c', Some(offer)).await;
+        assert_eq!(back["host"]["refused"], "duplicate_route");
+        f.detach(row, &back, 'c').await;
+        let sent = f.send(&peer, &row.id, &row.id).await;
+        assert_eq!(sent["recipient_agent_id"], row.id);
+    }
+    for row in [&holder, &other, &old_thread, &old_env] {
+        assert!(f.receive(row).await.is_empty());
+    }
+}
+
 /// Slice 1's starting failure: a send to the earlier address of a thread
 /// another row of the same principal took over was accepted and never read.
 /// Now it is refused with the cause and the address to use, and writes

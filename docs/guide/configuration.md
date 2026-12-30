@@ -3392,9 +3392,10 @@ Pseudolife settings, and a T3 release can change them.
     the thread again and the newer session is no longer live, it is admitted
     and reads its own address, and the newer row becomes the earlier one.
     While the newer session is live, that attach gets `duplicate_route`
-    instead, and the board then no longer links the two addresses: the
-    session reads mail at its own address while it runs, and mail sent there
-    after it ends is accepted and waits there (#2499). A takeover is never
+    instead. The earlier address stays marked `superseded`. It can still
+    receive direct mail while attached. Once its attachment lapses, the
+    board again refuses new sends there and the current session can pick
+    up unread mail as above. A takeover is never
     inferred for a Codex session, which holds no route, or across
     principals, threads or environments. The earlier row is pruned after
     seven days like any row, and not while unmoved mail names it; after that
