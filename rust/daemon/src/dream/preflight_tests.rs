@@ -347,7 +347,7 @@ fn the_automatic_pause_grows_to_an_hour_and_resets() {
         }
         at = next;
     }
-    cfg.extractor_model = Some("replacement".into());
+    cfg.revision = Arc::new(());
     assert_eq!(
         state.paused_for(&cfg, Trigger::Sweep, at - Duration::from_secs(1)),
         None

@@ -120,13 +120,19 @@ three such failures on a lone memory the dream sets it aside and moves on.
 It reports the count in `quarantined` and the memory IDs in
 `quarantined_ids`. The notes remain searchable.
 
-With several memories, the third failed batch can be tried one note at a
-time. An unexplained HTTP 400 or 500 can also trigger this check. Alone it
-never costs a note its turn. Two such refusals before any success stop
-the check, and a definite service failure stops it immediately. If no
-note works the batch stays pending. If another note works, the dream
-can set aside the one that repeatedly failed, so one unreadable note
-cannot block the queue.
+With several memories, the third input failure on the same batch triggers
+a separate try for each note. An unexplained HTTP 400 or 500 also counts
+towards this check. On its own, a note that gets this response stays
+pending. In a batch the dream keeps going past these refusals to reach
+later notes. A definite service failure stops the check immediately.
+
+If no note works, the whole batch stays pending. The automatic delay
+also applies when these individual calls get unexplained refusals.
+With the default batch of 40 notes this can mean 41 extraction calls
+in one attempt, then a pause before the next attempt. If at least one
+note works and the check finishes, the dream sets aside the notes that
+failed their individual tries. This lets a readable note through even
+when several earlier notes fail.
 
 There is no regex fallback either way. The extractor timeout defaults to
 **240s** in code; the Docker stack ships **480s**

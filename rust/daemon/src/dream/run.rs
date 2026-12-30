@@ -113,22 +113,12 @@ pub struct RunState {
 const MAX_RETRY_SECONDS: f64 = 3600.0;
 
 struct Retry {
-    settings: DreamConfig,
+    revision: Arc<()>,
     delay: f64,
     until: Instant,
 }
 
 impl Retry {
-    // A malformed sweep interval is represented as NaN. SessionEnd can
-    // still run: use the default for its timer and for settings equality.
-    fn settings(cfg: &DreamConfig) -> DreamConfig {
-        let mut settings = cfg.clone();
-        if settings.sweep_interval_seconds.is_nan() {
-            settings.sweep_interval_seconds = DreamConfig::default().sweep_interval_seconds;
-        }
-        settings
-    }
-
     fn remaining(&self, at: Instant) -> Option<f64> {
         (at < self.until).then(|| (self.until - at).as_secs_f64())
     }
@@ -138,7 +128,8 @@ impl RunState {
     fn paused_for(&self, cfg: &DreamConfig, trigger: Trigger, at: Instant) -> Option<f64> {
         let mut retry = self.retry.lock().expect("extractor retry");
         let last = retry.as_ref()?;
-        if matches!(trigger, Trigger::Rest | Trigger::Mcp) || last.settings != Retry::settings(cfg)
+        if matches!(trigger, Trigger::Rest | Trigger::Mcp)
+            || !Arc::ptr_eq(&last.revision, &cfg.revision)
         {
             *retry = None;
             return None;
@@ -151,7 +142,7 @@ impl RunState {
     pub(crate) fn add_retry(&self, cfg: &DreamConfig, stall: &mut Map<String, Value>) {
         let retry = self.retry.lock().expect("extractor retry");
         if let Some(last) = retry.as_ref()
-            && last.settings == Retry::settings(cfg)
+            && Arc::ptr_eq(&last.revision, &cfg.revision)
             && let Some(left) = last.remaining(Instant::now())
         {
             stall.insert("retry_at".into(), json!(now() + left));
@@ -160,14 +151,20 @@ impl RunState {
 
     fn pause(&self, cfg: &DreamConfig, at: Instant) -> f64 {
         let mut retry = self.retry.lock().expect("extractor retry");
-        let settings = Retry::settings(cfg);
+        // SessionEnd can still run with a malformed sweep interval.
+        let interval = if cfg.sweep_interval_seconds.is_nan() {
+            DreamConfig::default().sweep_interval_seconds
+        } else {
+            cfg.sweep_interval_seconds
+        };
         let delay = retry
             .as_ref()
-            .map_or(settings.sweep_interval_seconds, |r| r.delay * 2.0)
+            .filter(|r| Arc::ptr_eq(&r.revision, &cfg.revision))
+            .map_or(interval, |r| r.delay * 2.0)
             .clamp(1.0, MAX_RETRY_SECONDS);
         let until = at + Duration::from_secs_f64(delay);
         *retry = Some(Retry {
-            settings,
+            revision: cfg.revision.clone(),
             delay,
             until,
         });
@@ -2757,7 +2754,7 @@ async fn run_locked(
             } else {
                 flight.advance(|p| p.phase = "extract_each");
                 let mut succeeded = false;
-                let mut ambiguous = 0;
+                let mut hold_reason = failure;
                 for (i, entry) in pass.entries.iter().enumerate() {
                     let one = std::slice::from_ref(&entry.text);
                     let (v, facts, slots) = hints(ready, one, kf_n, km_n).await;
@@ -2775,16 +2772,13 @@ async fn run_locked(
                             }));
                         }
                         Err(e) => {
+                            // Any number of notes can trigger an unexplained
+                            // 400 or 500 before the first readable one.
                             match e.fault() {
                                 Fault::Service => return Ok(pass.hold_extraction(&e)),
-                                Fault::Ambiguous => {
-                                    ambiguous += 1;
-                                    // Two probes distinguish one bad note from an
-                                    // outage without retrying the whole queue.
-                                    if !succeeded && ambiguous == 2 {
-                                        return Ok(pass.hold_extraction(&e));
-                                    }
-                                }
+                                // If no note works, keep the service pause even
+                                // if the original batch was simply too long.
+                                Fault::Ambiguous => hold_reason = e,
                                 Fault::Input => {}
                             }
                             quarantined_ids.push(entry.db_id);
@@ -2792,7 +2786,7 @@ async fn run_locked(
                     }
                 }
                 if !succeeded {
-                    return Ok(pass.hold_extraction(&failure));
+                    return Ok(pass.hold_extraction(&hold_reason));
                 }
             }
             pass.c.quarantined = quarantined_ids.len();

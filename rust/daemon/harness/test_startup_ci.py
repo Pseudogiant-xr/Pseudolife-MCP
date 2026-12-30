@@ -33,7 +33,12 @@ def fake_run(command, *, env, **kwargs):
     if "PL_BANK_IDENTITY_TEST_DSN" in env:
         assert command[1:3] == ["--ignored", "--exact"]
         assert command[3] in startup_ci.BANK_IDENTITY_CHECKS
-        return subprocess.CompletedProcess(command, 0, "test result: ok. 1 passed; 0 failed\n", "")
+        stdout = "test result: ok. 1 passed; 0 failed\n"
+        stderr = ""
+        if command[3].endswith("::a_lost_acknowledgement_does_not_confirm_a_quarantine"):
+            stdout += "fixture note ID: 42\n"
+            stderr = "dream: quarantine candidate memory IDs [42] awaiting acknowledgement\n"
+        return subprocess.CompletedProcess(command, 0, stdout, stderr)
     if "PL_SHADOW_REFRESH_DSN" in env:
         assert command[1] == "--ignored"
         assert all(f in command for f in startup_ci.SHADOW_DB_FILTERS)

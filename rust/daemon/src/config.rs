@@ -681,6 +681,10 @@ pub struct UpdatesConfig {
 /// extractor is configured (`memory/dream.py:1984-2038`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DreamConfig {
+    /// A new identity on each live settings change, even if the next save
+    /// restores the old values. The unit value keeps settings equality
+    /// independent of the identity used by the extractor retry timer.
+    pub(crate) revision: std::sync::Arc<()>,
     pub enabled: bool,
     pub extractor_source: String,
     pub extractor_base_url: Option<String>,
@@ -1082,6 +1086,7 @@ impl Default for UpdatesConfig {
 impl Default for DreamConfig {
     fn default() -> Self {
         DreamConfig {
+            revision: Default::default(),
             enabled: true,
             extractor_source: "env".to_string(),
             extractor_base_url: None,
@@ -2937,6 +2942,7 @@ fn read_dream(d: &[(Node, Node)]) -> Result<DreamConfig, ConfigError> {
     let p = "memory.dream";
     let def = DreamConfig::default();
     let dream = DreamConfig {
+        revision: Default::default(),
         enabled: want_bool(d, "enabled", p, def.enabled)?,
         extractor_source: want_str(d, "extractor_source", p, &def.extractor_source)?,
         extractor_base_url: want_opt_str(d, "extractor_base_url", p)?,

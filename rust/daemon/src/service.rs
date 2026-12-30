@@ -296,9 +296,17 @@ impl Service {
     /// Replace the running settings with `next`. Only the Console's save
     /// calls it, under its write lock and after the file was replaced, so
     /// nothing here can fail. A run that is going keeps the snapshot it took.
-    pub(crate) fn publish_config(&self, next: Config) {
+    pub(crate) fn publish_config(&self, mut next: Config) {
+        let current = self.runtime_config();
+        // An in-flight dream keeps its old revision. Its failure cannot
+        // pause a repaired extractor, even after a disable/enable cycle.
+        next.dream.revision = if current.dream == next.dream {
+            current.dream.revision.clone()
+        } else {
+            Arc::new(())
+        };
         let schedule = |c: &Config| (c.dream.enabled, c.dream.sweep_interval_seconds);
-        if schedule(&self.runtime_config()) != schedule(&next) {
+        if schedule(&current) != schedule(&next) {
             // Before the new interval can be read: the overdue rule must not
             // hold the time waited under the old schedule against the new one.
             self.dream_run

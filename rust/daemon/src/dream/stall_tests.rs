@@ -1190,7 +1190,7 @@ fn the_stall_and_notice_say_when_the_pending_notes_can_retry() {
         assert!(text.contains(&minute(retry)), "{text}");
         assert!(text.contains("still waiting"), "{text}");
     }
-    cfg.extractor_model = Some("replacement".into());
+    cfg.revision = std::sync::Arc::new(());
     let (_, mut notice) = tracker.take_notice(0.0).unwrap();
     state.add_retry(&cfg, &mut notice);
     assert_eq!(notice["since"], 100.0);
