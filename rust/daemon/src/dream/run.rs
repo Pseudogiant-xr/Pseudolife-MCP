@@ -2914,6 +2914,15 @@ async fn run_locked(
         let before = ready.cortex.snapshot().dream_cursor;
         pass.finish_run("committed", Some(before)).await;
     }
+    // SessionEnd discards the reply and even a committed acknowledgement
+    // can lose its answer. Name candidates before sending it, without
+    // claiming that the cursor passed them.
+    if !quarantined_ids.is_empty() {
+        eprintln!(
+            "dream: quarantine candidate memory IDs {} awaiting acknowledgement",
+            json!(quarantined_ids)
+        );
+    }
     let ack = {
         let _ws = ready.write.lock().await;
         super::service::commit(ready, cfg, &svc.persist_errors, &token).await?
@@ -2942,11 +2951,6 @@ async fn run_locked(
         m.insert("traces".into(), json!(c.traces));
         counters_tail(&mut m, c, false);
         return Ok(m);
-    }
-    // SessionEnd discards the reply, and follow-up stages can fail.
-    // Only an acknowledged batch actually passed these notes.
-    if !quarantined_ids.is_empty() {
-        eprintln!("dream: quarantined memory IDs {quarantined_ids:?} after extraction failed");
     }
     let newest = ack.get("dream_cursor").cloned().unwrap_or(Value::Null);
     flight.advance(|p| p.phase = "follow_up");

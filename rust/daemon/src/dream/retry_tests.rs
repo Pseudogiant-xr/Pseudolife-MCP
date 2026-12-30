@@ -168,3 +168,30 @@ async fn only_an_explicit_input_refusal_can_set_aside_a_lone_note() {
     let out = f.dream().await;
     assert_eq!(out.get("quarantined_ids"), Some(&json!([id])), "{out:?}");
 }
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_lost_acknowledgement_does_not_confirm_a_quarantine() {
+    let mut calls = 0;
+    let f = with_replies(move |_| {
+        calls += 1;
+        if calls == 3 {
+            // No claims to write, so the next transaction acknowledges the note.
+            crate::txn::lost_answer::arm(1);
+        }
+        (200, json!("not valid JSON"))
+    })
+    .await;
+    let id = f.note(BETA).await;
+    for _ in 0..2 {
+        assert_eq!(f.dream().await["hold_phase"], "extract");
+    }
+    let out = f.dream().await;
+    assert_eq!(out["error"], "dream_ack_persist_failed", "{out:?}");
+    assert!(!out.contains_key("quarantined_ids"));
+    assert_eq!(
+        f.rows(&format!("SELECT dream_state FROM entries WHERE id={id}"))
+            .await,
+        ["acknowledged"]
+    );
+}

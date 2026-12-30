@@ -304,6 +304,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::storable_claims::retry::two_failed_probes_hold_the_batch_until_one_note_works",
     "dream::run::preimage_tests::storable_claims::retry::automatic_dreams_share_a_pause_and_a_manual_run_can_recover",
     "dream::run::preimage_tests::storable_claims::retry::only_an_explicit_input_refusal_can_set_aside_a_lone_note",
+    "dream::run::preimage_tests::storable_claims::retry::a_lost_acknowledgement_does_not_confirm_a_quarantine",
     "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
     "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
     "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
