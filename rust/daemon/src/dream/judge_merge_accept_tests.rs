@@ -441,12 +441,15 @@ const PAIRS: [(&str, Twin, Twin); 9] = [
     ),
     ("the kept one stated", dreamed(&[0]), stated(Some("action"))),
     (
-        "the deleted one retired",
+        "the deleted one retired beside a stated link",
         Twin {
             retired: true,
             ..dreamed(&[0])
         },
-        dreamed(&[1]),
+        Twin {
+            notes: &[1],
+            ..stated(Some("action"))
+        },
     ),
 ];
 
@@ -515,6 +518,79 @@ async fn sides(c: &Client, tag: &str) -> (i64, i64) {
         edge(c, kept, hub).await;
     }
     (folded, kept)
+}
+
+/// A removal meets a live link on either side of a merge (#2607).
+/// Only the winning row's evidence belongs to the resulting link.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let notes = [
+        store_note(&app, "The pilot keeps a compass on the ferry.").await,
+        store_note(&app, "A tailor found silver thread in the market.").await,
+    ];
+    let (folded, kept) = sides(c, "twin").await;
+    let mut cases = Vec::new();
+    for origin in ["user", "action", "agent"] {
+        for live_on_kept in [false, true] {
+            for outgoing in [false, true] {
+                let tag = format!("{origin} kept={live_on_kept} outgoing={outgoing}");
+                let peer = entity(c, &format!("Peer {tag}")).await;
+                let ends = |own| if outgoing { (own, peer) } else { (peer, own) };
+                let (a, b) = if live_on_kept { (kept, folded) } else { (folded, kept) };
+                let (src, dst) = ends(a);
+                let current = Twin {
+                    origin: Some(origin),
+                    ..dreamed(&[0])
+                };
+                twin(c, src, dst, current, &notes).await;
+                let (src, dst) = ends(b);
+                let removed = Twin {
+                    notes: &[1],
+                    ..stated(Some("user"))
+                };
+                twin(c, src, dst, removed, &notes).await;
+                assert!(graph::supersede_edge(c, src, "uses", dst).await.unwrap());
+                cases.push((tag, ends(kept), origin, current, removed));
+            }
+        }
+    }
+    let id = entity_prop(c, "merge", folded, Some(kept), false).await;
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "accept_merge", "proposal_id": id}),
+    )
+    .await;
+    assert_eq!(out["accepted"], true, "{out}");
+    assert!(!entity_exists(c, folded).await);
+    let mut failures = Vec::new();
+    for (tag, (src, dst), origin, current, removed) in cases {
+        let row = crate::txn::with_client(c, |c| async move {
+            c.query_one(
+                "SELECT id, origin, confidence, superseded_at IS NULL FROM edges \
+                 WHERE src_id = $1 AND relation = 'uses' AND dst_id = $2",
+                &[&src, &dst],
+            )
+            .await
+        })
+        .await
+        .unwrap();
+        let stated = origin != "agent";
+        let want = if stated { current } else { removed };
+        let have = sources(c, row.get(0)).await;
+        if row.get::<_, bool>(3) != stated
+            || row.get::<_, Option<String>>(1).as_deref() != want.origin
+            || row.get::<_, f32>(2) != want.confidence
+            || have != [notes[want.notes[0]]]
+        {
+            failures.push(tag);
+        }
+    }
+    assert!(failures.is_empty(), "wrong twin kept for {failures:?}");
 }
 
 /// One pair, joined by the merge, beside the same pair left alone.
