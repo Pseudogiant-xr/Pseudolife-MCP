@@ -1990,7 +1990,9 @@ memory_supersede(
 
 `old_text=` still selects by the full stored text when that text is exactly
 unique among live entries; it is the legacy selector. Ambiguous or missing
-targets change nothing.
+targets change nothing. Superseding or consolidating notes also removes
+their dated events from search. The result gives `events_invalidated_count`
+when it hides any.
 
 **Hygiene** — `memory_forget` takes a scope:
 
@@ -2013,6 +2015,16 @@ targets change nothing.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - Forgetting a note deletes the dated events that name it as their
+    source. Forgetting a replacement clears its preview on older notes
+    once no other note holds the same text. Those older notes stay
+    superseded. The result includes `events_deleted_count` and
+    `previews_cleared_count` when the respective counts are positive.
+    These changes apply to new corrections and deletions. Upgrading leaves
+    events and previews from earlier operations untouched.
+  - Earlier lessons and the audit history of reinstatement decisions can
+    still contain the text. Forgetting cannot recall prompts already sent
+    or erase bytes from PostgreSQL dead tuples, write-ahead logs or backups.
   - A fact whose sources are not fully known (recorded before 0.30.0, or
     written or merged with a claim of unknown source, such as a dream
     claim or promotion made with `memory.traces.enabled` off) is never
@@ -5308,15 +5320,19 @@ section above).
   date information — otherwise the event stores undated with the
   source's verbatim `occurred_phrase` ("a while back") and sorts behind
   dated rows. A date is never fabricated.
-- **Additive-only.** Nothing updates a stored event; contradiction
-  handling sets `invalidated_at` (invalidated rows stop serving but stay
-  auditable). Exact restatements dedup against the live row.
+- **Corrections and deletions.** An exact restatement reuses the live
+  event. Superseding or consolidating its recorded source sets
+  `invalidated_at` on the event. It stays in the bank for audit and
+  disappears from date searches. Forgetting the source deletes the event,
+  even if it was already invalidated, and clears its actor and description
+  from the dream journal. A dream still processing the source skips the
+  event if the note is gone or superseded when it comes to write it.
+  These rules depend on the event having a recorded source entry.
 - **Gated like claims.** The literal gate applies to event descriptions
   (batch scope, same `enforce`/`log`/`off` modes and counters).
 - **Journaled like claims.** Event writes journal into the run's
   pre-image journal (kind `event`), so `memory_dream(action="rollback")`
-  deletes exactly the rows that pass created — safe precisely because
-  records are additive-only.
+  deletes the events that pass created and skips any already gone.
 - **Serving.** A temporally-cued `memory_search` (when/first/before…, or
   an explicit year-first calendar date like `2026-08-08`) adds an
   `events` block: matching live events, oldest first, each with

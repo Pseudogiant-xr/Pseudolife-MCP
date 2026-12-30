@@ -201,6 +201,8 @@ pub(super) struct Model {
     /// Notes no dream has read yet.
     pub fresh: BTreeSet<u32>,
     pub forgotten: BTreeSet<u32>,
+    /// The replacement text still visible on each retired note.
+    previews: BTreeMap<u32, u32>,
     slots: BTreeMap<Name, Slot>,
     contender: bool,
     other: Option<Name>,
@@ -222,6 +224,9 @@ impl Model {
             let kind = if *current { "live" } else { "past" };
             let copies = 1 + usize::from(self.twice.contains(id));
             out.extend(vec![row("note", kind, &id.to_string()); copies]);
+            if let Some(new) = self.previews.get(id) {
+                out.push(row("preview", &id.to_string(), &new.to_string()));
+            }
         }
         for (k, slot) in &self.slots {
             match slot {
@@ -347,6 +352,7 @@ impl Model {
         self.fresh.remove(&id);
         self.twice.remove(&id);
         self.forgotten.insert(id);
+        self.previews.retain(|old, new| *old != id && *new != id);
         let notes = self.notes.clone();
         let orphan = |held: &mut Held| {
             held.notes.remove(&id) && !held.hand && !held.notes.iter().any(|n| notes[n])
@@ -588,6 +594,7 @@ impl Model {
             }
             Correct(id, new) => {
                 m.notes.insert(id, false);
+                m.previews.insert(id, new);
                 return m.after(Store(new));
             }
             ForgetNote(id) => m.forget_note(id),

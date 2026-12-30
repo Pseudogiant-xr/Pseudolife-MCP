@@ -217,7 +217,9 @@ memory_supersede(
 
 `old_text=` still selects by the full stored text when that text is exactly
 unique among live entries; it is the legacy selector. Ambiguous or missing
-targets change nothing.
+targets change nothing. Superseding or consolidating notes also removes
+their dated events from search. The result gives `events_invalidated_count`
+when it hides any.
 
 **Hygiene** — `memory_forget` takes a scope:
 
@@ -240,6 +242,16 @@ targets change nothing.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - Forgetting a note deletes the dated events that name it as their
+    source. Forgetting a replacement clears its preview on older notes
+    once no other note holds the same text. Those older notes stay
+    superseded. The result includes `events_deleted_count` and
+    `previews_cleared_count` when the respective counts are positive.
+    These changes apply to new corrections and deletions. Upgrading leaves
+    events and previews from earlier operations untouched.
+  - Earlier lessons and the audit history of reinstatement decisions can
+    still contain the text. Forgetting cannot recall prompts already sent
+    or erase bytes from PostgreSQL dead tuples, write-ahead logs or backups.
   - A fact whose sources are not fully known (recorded before 0.30.0, or
     written or merged with a claim of unknown source, such as a dream
     claim or promotion made with `memory.traces.enabled` off) is never
