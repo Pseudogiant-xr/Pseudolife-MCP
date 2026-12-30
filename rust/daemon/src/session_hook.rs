@@ -647,7 +647,8 @@ fn capacity_notice(size: usize, memory: &crate::config::MemoryConfig) -> Option<
     };
     Some(format!(
         "Pseudolife-MCP: the bank ({size}/{capacity} notes) {state}. Ask the bank owner to \
-         {edit} above {} in config.yaml and restart the daemon.",
+         {edit} above {} in the daemon's config (PSEUDOLIFE_MCP_CONFIG if set, otherwise \
+         <data_dir>/config.yaml) and restart the daemon.",
         size.max(capacity)
     ))
 }
@@ -780,6 +781,8 @@ mod tests {
         assert!(warning.contains("4200/5250"));
         assert!(warning.contains("memory.miras.preset to custom"));
         assert!(warning.contains("named flat"));
+        assert!(warning.contains("PSEUDOLIFE_MCP_CONFIG"));
+        assert!(warning.contains("<data_dir>/config.yaml"));
         assert!(warning.contains("restart the daemon"));
 
         memory.preset = "custom".into();

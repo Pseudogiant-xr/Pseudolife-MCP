@@ -372,13 +372,13 @@ async fn a_full_band_drops_the_cheapest_source_and_never_the_new_entry() {
             3,
         ),
     ];
-    let start = |principal, source| {
+    let start = |principal, session_id, source| {
         crate::session_hook::hook_session_start(
             &f.app,
             crate::session_hook::SessionStartQuery {
                 principal,
-                source: Some(source),
-                session_id: None,
+                source,
+                session_id,
                 plugin_version: None,
                 plugin_hooks_digest: None,
                 launcher: None,
@@ -406,7 +406,8 @@ async fn a_full_band_drops_the_cheapest_source_and_never_the_new_entry() {
         .await;
         assert_eq!(counted, drops, "drops counted after {text:?}");
 
-        let body = start(Some("fixture"), "startup").await;
+        // The fallback briefing command sends neither a session id nor a source.
+        let body = start(Some("fixture"), None, None).await;
         let warnings: Vec<_> = body.lines().filter(|l| l.contains("max_entries")).collect();
         assert_eq!(warnings.len(), usize::from(held.len() >= 4));
         if let [line] = warnings.as_slice() {
@@ -418,12 +419,19 @@ async fn a_full_band_drops_the_cheapest_source_and_never_the_new_entry() {
             assert!(line.contains("permanently delete"));
         }
     }
+    let body = start(Some("fixture"), Some("plugin"), Some("startup")).await;
+    assert_eq!(body.matches("max_entries").count(), 1);
+    for id in ["plugin", "fallback"] {
+        let prompt = crate::memory_changes::hook_memory_changes(&f.app, Some(id), None).await;
+        assert!(!prompt.is_empty() && !prompt.contains("max_entries"));
+    }
     for (who, source) in [
         (None, "startup"),
         (Some("fixture"), "resume"),
         (Some("fixture"), "compact"),
     ] {
-        assert!(!start(who, source).await.contains("max_entries"));
+        let body = start(who, Some("plugin"), Some(source)).await;
+        assert!(!body.contains("max_entries"));
     }
     let last = crate::txn::with_client(f.ready.storage.client(), |c| async move {
         c.query_one(
