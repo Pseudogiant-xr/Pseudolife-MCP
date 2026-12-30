@@ -750,12 +750,21 @@ impl Update {
         let current_hash = label(CONFIG_HASH);
         let working = label("com.docker.compose.project.working_dir");
         let working = (!working.is_empty()).then_some(working.as_str());
-        let release_args = args(
-            inputs.project,
-            working,
-            inputs.env_files,
-            &release_files(&labelled, inputs.archive),
-        );
+        let mut files = release_files(&labelled, inputs.archive);
+        if let Some(images) = &self.arm_images {
+            // Put the pin beside the shipped image, before user overrides.
+            // A conflicting override is refused before the pull.
+            let ghcr = inputs.archive.join("docker-compose.ghcr.yml");
+            let at = files
+                .iter()
+                .rposition(|p| p == &ghcr)
+                .expect("release_files includes GHCR");
+            files.insert(
+                at + 1,
+                images.postgres_overlay(&data_dir().join("update-engine"))?,
+            );
+        }
+        let release_args = args(inputs.project, working, inputs.env_files, &files);
         let previous_args = args(inputs.project, working, inputs.env_files, &labelled);
         let release_hash = self.postgres_hash(&release_args, inputs.env);
         let (Some(release_hash), false) = (release_hash, current_hash.is_empty()) else {
@@ -920,6 +929,13 @@ impl Update {
     /// either cannot be read: the bank's text indexes are sorted by those
     /// collations, so that move is a migration, not an update (#2224).
     pub(crate) fn postgres_pull(&mut self, plan: &Plan) -> Result<bool> {
+        if let Some(images) = &self.arm_images
+            && plan.image != images.postgres_ref()
+        {
+            return Err(UpdateError::new(
+                "the PostgreSQL override replaces the verified ARM image. Remove the image override and retry. Nothing was deployed",
+            ));
+        }
         self.step(format!(
             "pulling {} (this release's PostgreSQL image)...",
             plan.image

@@ -341,14 +341,16 @@ fn overlay_body(image: &str, labels: &Map<String, Value>, arm: Option<&ArmImages
         // read_overlay records the last image as the accepted daemon.
         lines.extend([
             "  pseudolife-pg:".to_owned(),
-            format!("    image: {}", quoted(&images.postgres)),
+            format!("    image: {}", quoted(&images.postgres_ref())),
             "    build: !reset null".to_owned(),
             "    pull_policy: never".to_owned(),
+            "    platform: linux/arm64".to_owned(),
         ]);
     }
     lines.push(format!("  {DAEMON_SERVICE}:"));
     if arm.is_some() {
         lines.push("    pull_policy: never".to_owned());
+        lines.push("    platform: linux/arm64".to_owned());
     }
     lines.extend([
         format!("    image: {}", quoted(image)),
@@ -456,7 +458,7 @@ fn pull_postgres(images: &ArmImages) -> Result<()> {
     verify(images, &images.postgres)
 }
 
-fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
+fn provision(image: &str, arm: Option<&ArmImages>) -> Result<String> {
     preflight_disk()?;
     let _ = writeln!(
         io::stderr().lock(),
@@ -469,10 +471,13 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
             "Cannot pull {image}: check the network and registry access, or check out a release that publishes its Rust daemon image, then rerun. Nothing was started."
         )));
     }
-    if let Some(images) = arm {
+    let image = if let Some(images) = arm {
         verify(images, image)?;
         pull_postgres(images)?;
-    }
+        images.daemon_ref()
+    } else {
+        image.to_owned()
+    };
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
         // Created the way Compose would, so `up` adopts it quietly.
@@ -508,7 +513,7 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
         &mount,
         "--entrypoint",
         "pseudolife-daemon",
-        image,
+        &image,
         "provision",
         "models",
         "--if-missing",
@@ -518,7 +523,7 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
             "Cannot provision the Rust daemon's models; check network access and disk space, then rerun. Nothing was started.",
         ));
     }
-    Ok(())
+    Ok(image)
 }
 
 /// Only this checkout's own unfinished Rust install may be redone here:
@@ -612,10 +617,24 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         let image = kept["image"].as_str().unwrap_or_default().to_owned();
         let labels = kept["labels"].as_object().cloned().unwrap_or_default();
         let arm = arm_images(kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default())?;
-        if let Some(images) = &arm {
-            verify(images, &image)?;
+        let image = if let Some(images) = &arm {
+            let pinned = images.daemon_ref();
+            if image != pinned && image != images.daemon {
+                return Err(refusal(BAD_OVERLAY));
+            }
+            // An accepted selection survives removing the containers and
+            // pruning unused images. Recover its exact release on a rerun.
+            if docker(&["pull", &pinned], false, 7200)?.code != 0 {
+                return Err(refusal(format!(
+                    "Cannot pull {pinned}. Check the network and registry access and rerun. Nothing was started."
+                )));
+            }
+            verify(images, &pinned)?;
             pull_postgres(images)?;
-        }
+            pinned
+        } else {
+            image
+        };
         documents_folder(&image)?;
         return written(write_overlay(&image, &labels, arm.as_ref()));
     }
@@ -624,7 +643,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         refuse_foreign_unaccepted(found.as_ref(), &version)?;
         let image = format!("{}:{version}", crate::cli::update::release::RUST_IMAGE);
         let arm = arm_images(&version)?;
-        provision(&image, arm.as_ref())?;
+        let image = provision(&image, arm.as_ref())?;
         Ok((image, version, arm))
     })();
     let (image, version, arm) = match attempt {

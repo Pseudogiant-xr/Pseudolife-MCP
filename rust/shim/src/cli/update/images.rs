@@ -81,15 +81,38 @@ impl ArmImages {
         }))
     }
 
+    pub(crate) fn daemon_ref(&self) -> String {
+        format!("{RUST_IMAGE}@{}", self.daemon_digest)
+    }
+
+    pub(crate) fn postgres_ref(&self) -> String {
+        format!("{PG_IMAGE}@{}", self.pg_digest)
+    }
+
+    /// Compose records this path on the PostgreSQL container. Keep each
+    /// digest's definition available for rollback and the next hash check.
+    pub(super) fn postgres_overlay(
+        &self,
+        directory: &std::path::Path,
+    ) -> Result<std::path::PathBuf> {
+        let digest = self.pg_digest.trim_start_matches("sha256:");
+        let path = directory.join(format!("docker-compose.engine-pg-{digest}.json"));
+        let overlay = json!({"services":{(super::postgres::PG_SERVICE):{
+            "image": self.postgres_ref(), "platform": "linux/arm64"
+        }}});
+        seams::write_atomic(&path, overlay.to_string().as_bytes())?;
+        Ok(path)
+    }
+
     pub(crate) fn verify(
         &self,
         image: &str,
         inspect: impl FnOnce(&[&str]) -> (i32, String),
     ) -> Result<()> {
-        let expected = if image == self.daemon {
-            format!("{RUST_IMAGE}@{}", self.daemon_digest)
-        } else if image == self.postgres {
-            format!("{PG_IMAGE}@{}", self.pg_digest)
+        let expected = if image == self.daemon || image == self.daemon_ref() {
+            self.daemon_ref()
+        } else if image == self.postgres || image == self.postgres_ref() {
+            self.postgres_ref()
         } else {
             return Err(UpdateError::new(
                 "the requested image is not one of this release's native ARM images. Select a release with both ARM images and retry. Nothing was deployed",
@@ -165,6 +188,30 @@ mod tests {
             *invalid.pointer_mut(path).unwrap() = value;
             assert!(parse(invalid).is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn postgres_pin_stays_available_to_restore_the_previous_definition() {
+        let dir = seams::temp_root()
+            .join(format!("pl-arm-{}", uuid::Uuid::new_v4()))
+            .join("update-engine");
+        let mut marker = marker();
+        let previous = ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes()))
+            .unwrap()
+            .unwrap();
+        let old = previous.postgres_overlay(&dir).unwrap();
+        marker["images"]["pseudolife-pg"] = json!(format!("sha256:{}", "3".repeat(64)));
+        let next = ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes()))
+            .unwrap()
+            .unwrap();
+        assert_ne!(next.postgres_overlay(&dir).unwrap(), old);
+        let service: Value = serde_json::from_slice(&std::fs::read(&old).unwrap()).unwrap();
+        assert_eq!(
+            service["services"]["pseudolife-pg"]["image"],
+            previous.postgres_ref()
+        );
+        assert!(super::super::release::engine_overlay(&old));
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]

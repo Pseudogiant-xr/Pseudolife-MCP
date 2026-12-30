@@ -1491,7 +1491,7 @@ impl Update {
         };
         let image = format!("{repository}:{target}");
         let pg = self.release_disk(&prepared)?;
-        self.pull_release_image(&image, choice, target)?;
+        let image = self.pull_release_image(&image, choice, target)?;
         // Beside the daemon's pull, before the backup: nothing slow sits
         // between the board re-read after the backup and the recreate. A
         // release image PostgreSQL cannot move to leaves it as it is.
@@ -1666,7 +1666,7 @@ impl Update {
         Ok(pg)
     }
 
-    fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<()> {
+    fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<String> {
         let fresh = self.defaulted_engine && image != IMPORT_IMAGE && {
             let (code, out) = self.docker_call(&["image", "inspect", image]);
             code != 0 && out.to_lowercase().contains("no such image")
@@ -1712,7 +1712,12 @@ impl Update {
         if fresh {
             self.default_pulled = Some(image.into());
         }
-        Ok(())
+        // A concurrent pull can move the local tag during backup. Use the
+        // verified immutable reference for every probe and the activation.
+        Ok(self
+            .arm_images
+            .as_ref()
+            .map_or_else(|| image.to_owned(), images::ArmImages::daemon_ref))
     }
 
     fn release_image_schema(&self, image: &str, choice: &str) -> Result<i64> {
@@ -1900,7 +1905,7 @@ impl Update {
             self.schema_before = Some(IMPORT_SCHEMA);
             let pg = self.release_disk(&rust)?;
             let image = format!("{RUST_IMAGE}:{target}");
-            self.pull_release_image(&image, "rust", &target)?;
+            let image = self.pull_release_image(&image, "rust", &target)?;
             let schema = self.release_image_schema(&image, "rust")?;
             if schema < IMPORT_SCHEMA {
                 return Err(UpdateError::usage(format!(
@@ -2244,6 +2249,9 @@ impl Update {
         };
         let activation = uuid::Uuid::new_v4().simple().to_string();
         let mut service = json!({"image":image});
+        if self.arm_images.is_some() {
+            service["platform"] = json!("linux/arm64");
+        }
         if token.is_some() {
             service["labels"] = json!({(engine::ENGINE_LABEL):choice,(engine::ACTIVATION_LABEL):activation,(engine::RELEASE_LABEL):version});
         }
@@ -3556,6 +3564,32 @@ mod retired_image_tests {
             text.contains("--checkout <that checkout> --daemon-only --allow-auth-change --env-file <that checkout>/ops/.env"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn arm_activation_uses_the_verified_index_even_if_the_tag_moves() {
+        let mut update = Update::new(Options::default());
+        let digest = format!("sha256:{}", "1".repeat(64));
+        let marker = json!({
+            "version":"1.2.3", "commit":"a".repeat(40),
+            "platforms":["linux/amd64","linux/arm64"],
+            "images":{"pseudolife-daemon-rust":digest, "pseudolife-pg":format!("sha256:{}", "2".repeat(64))}
+        });
+        update.arm_images =
+            images::ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes())).unwrap();
+        update.command_probe = Some(|args| match args[0].as_str() {
+            "pull" => (0, String::new()),
+            "image" => (
+                0,
+                format!(r#"linux/arm64 ["{RUST_IMAGE}@sha256:{}"]"#, "1".repeat(64)),
+            ),
+            _ => panic!("unexpected docker call {args:?}"),
+        });
+        let tag = format!("{RUST_IMAGE}:1.2.3");
+        let image = update.pull_release_image(&tag, "rust", "1.2.3").unwrap();
+        assert_eq!(image, format!("{RUST_IMAGE}@{digest}"));
+        update.command_probe = Some(|_| (0, "linux/amd64 []".into()));
+        assert!(update.pull_release_image(&tag, "rust", "1.2.3").is_err());
     }
 
     #[test]
