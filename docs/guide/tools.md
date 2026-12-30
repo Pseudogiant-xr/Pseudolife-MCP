@@ -247,6 +247,8 @@ when it hides any.
     once no other note holds the same text. Those older notes stay
     superseded. The result includes `events_deleted_count` and
     `previews_cleared_count` when the respective counts are positive.
+    These changes apply to new corrections and deletions. Upgrading leaves
+    events and previews from earlier operations untouched.
   - Earlier lessons and the audit history of reinstatement decisions can
     still contain the text. Forgetting cannot recall prompts already sent
     or erase bytes from PostgreSQL dead tuples, write-ahead logs or backups.
