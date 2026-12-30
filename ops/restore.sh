@@ -281,6 +281,7 @@ else
         exit 1
     fi
 
+    document_notice=""
     if [ -n "$STATE_ARCHIVE" ]; then
         # Replace /data (the state volume) while the daemon is stopped.
         # Runs the daemon's own image (already local, has tar) with
@@ -293,10 +294,27 @@ else
             echo "STATE RESTORE FAILED; daemon left stopped. The previous state is in $part.tgz." >&2
             exit 1
         fi
+
+        # The Python importer leaves the file behind. Only its marker confirms
+        # the import. Check before startup, but never block access to notes.
+        document_notice="WARNING: Could not check whether this backup has documents awaiting import. See docs/guide/configuration.md#recover-documents-from-an-old-backup."
+        if store=$(docker run --rm --network none --user 0 --entrypoint sh --volumes-from "$DAEMON_CONTAINER:ro" "$img" \
+            -c 'test -d /data || exit 1; if [ -f /data/chromadb/chroma.sqlite3 ]; then echo present; else echo absent; fi' 2>/dev/null); then
+            if [ "$store" = absent ]; then
+                document_notice=""
+            elif [ "$store" = present ] && imported=$(docker exec "$CONTAINER" psql -XAt -U "$DB_USER" -d "$DB" \
+                -c "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'reference_chroma_import' AND value::jsonb->>'status' = 'done')" 2>/dev/null); then
+                case "$imported" in
+                    t) document_notice="" ;;
+                    f) document_notice="WARNING: Your notes are back. Documents in this backup's old store are not readable yet. Nothing was lost. Keep the original dump and state archive. See docs/guide/configuration.md#recover-documents-from-an-old-backup." ;;
+                esac
+            fi
+        fi
     fi
 
     if [ "$NO_START" -eq 1 ]; then
-        echo "==> Restore complete; the daemon was left stopped (--no-start). Start it with 'docker start $DAEMON_CONTAINER' (or ops/update.sh) once the restored bank has been checked."
+        echo "==> Restore complete; the daemon was left stopped (--no-start). Start it with 'docker start $DAEMON_CONTAINER' once the restored bank has been checked."
+        [ -z "$document_notice" ] || echo "$document_notice"
         exit 0
     fi
 
@@ -316,4 +334,5 @@ else
         exit 1
     fi
     echo "==> Restore complete. /health reports ok."
+    [ -z "$document_notice" ] || echo "$document_notice"
 fi

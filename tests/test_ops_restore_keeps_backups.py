@@ -68,6 +68,11 @@ SCENARIOS = {
     "helper_failed": (1, None),
     "missing_copy": (1, None),
     "unpack_failed": (1, None),
+    "legacy": (1, None),
+    "legacy_start": (1, None),
+    "imported": (1, None),
+    "store_error": (1, None),
+    "marker_error": (1, None),
 }
 DAMAGED = [name for name, (_, damage) in SCENARIOS.items() if damage]
 # Sound backups whose file names a shell would split, expand or run.
@@ -159,6 +164,7 @@ CONTAINER_COMMANDS = {
 
 _PS1_STUB = r'''
 $global:Sandbox = $ScenarioDir
+function global:Invoke-RestMethod { return [pscustomobject]@{status="ok"} }
 function global:docker {
     $a = @($args | ForEach-Object { "$_" })
     $line = $a -join " "
@@ -183,7 +189,17 @@ function global:docker {
         return
     }
     if ($line -like "exec * psql -tA *") { return "5" }
+    if ($a[0] -eq "exec" -and $line -like "*reference_chroma_import*") {
+        if ($global:Case -eq "marker_error") { $global:LASTEXITCODE = 1; return }
+        if ($global:Case -eq "imported") { return "t" }
+        return "f"
+    }
     if ($a[0] -ne "run") { return }
+    if ($a[-1] -like "*/data/chromadb/chroma.sqlite3*") {
+        if ($global:Case -eq "store_error") { throw "Docker unavailable" }
+        if ($global:Case -in "legacy", "legacy_start", "imported", "marker_error") { return "present" }
+        return "absent"
+    }
     if ($a[-1] -ceq $global:Save) {
         if ($global:Case -eq "helper_failed") { $global:LASTEXITCODE = 1; return }
         if ($global:Case -eq "missing_copy") { return }
@@ -208,6 +224,8 @@ function global:docker {
 
 _SH_STUB = r'''
 export SCENARIO_DIR
+curl() { echo '{"status":"ok"}'; }
+export -f curl
 docker() {
     echo "docker $*" >> "$SCENARIO_DIR/calls.log"
     case "$1" in
@@ -216,6 +234,9 @@ docker() {
         exec) case "$*" in
             *" rm -f /tmp/pl_restore-"*) if [ -e "$SCENARIO_DIR/outage" ]; then return 1; fi ;;
             *"cat >"*) cat > /dev/null ;;
+            *"reference_chroma_import"*)
+                [ "$CASE" != marker_error ] || return 1
+                if [ "$CASE" = imported ]; then echo t; else echo f; fi ;;
             *"psql -tA"*) echo 5 ;;
             *" tar czf "*) if [ -e "$SCENARIO_DIR/stopped" ]; then return 1; fi ;;
         esac ;;
@@ -226,7 +247,14 @@ docker() {
                 case "$a" in *:/pl_backup:ro) folder="${a%:/pl_backup:ro}" ;; esac
                 case "$a" in *:/pl_state) file="${a%:/pl_state}" ;; esac
             done
-            if [ "$path" = "$SAVE" ]; then
+            if [[ $path == *"/data/chromadb/chroma.sqlite3"* ]]; then
+                case "$CASE" in
+                    store_error) return 1 ;;
+                    legacy|legacy_start|imported|marker_error) echo present ;;
+                    *) echo absent ;;
+                esac
+                return
+            elif [ "$path" = "$SAVE" ]; then
                 [ "$CASE" != helper_failed ] || return 1
                 [ "$CASE" != missing_copy ] || return 0
                 bash -c "$GNU_TAR $SAVE_LOCAL" _ "$file" "$SCENARIO_DIR/volume"
@@ -284,13 +312,13 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
                      f"$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n"
                      "$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null")
             invoke = f'& "{script}" -BackupFile {dump}'
-            option, apply = f" -StateArchive {state}", " -Apply -NoStart"
+            option, apply, no_start = f" -StateArchive {state}", " -Apply", " -NoStart"
         else:
             setup = (f"export GNU_TAR={quote(_GNU_TAR)} CHECK={check} UNPACK={unpack}\n"
                      f"export CASE={name} SAVE={quote(SAVE)} SAVE_LOCAL={quote(SAVE_LOCAL)}\n"
                      f"{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'")
             invoke = f'bash "{script}" --backup-file {dump}'
-            option, apply = f" --state-archive {state}", " --apply --no-start"
+            option, apply, no_start = f" --state-archive {state}", " --apply", " --no-start"
         if name in {"stop_failed", "helper_failed"}:
             # The automatic choice can change after the safety backup.
             invoke = f'& "{script}"' if ps1 else f'bash "{script}"'
@@ -298,6 +326,8 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
             invoke += option
         if name not in REHEARSALS:
             invoke += apply
+            if name != "legacy_start":
+                invoke += no_start
         scenarios.append(Scenario(name, setup, invoke))
     return scenarios
 
@@ -447,3 +477,29 @@ def test_a_rehearsal_refuses_what_a_restore_refuses(restore, name):
     assert res.returncode != 0, res.detail()
     said = res.stdout + res.stderr
     assert "cannot read the state archive" in said and "PASSED" not in said, res.detail()
+
+
+@pytest.mark.parametrize("name", [
+    "legacy", "legacy_start", "fresh", "imported", "store_error", "marker_error",
+])
+def test_restore_reports_documents_still_outside_the_bank(restore, name):
+    res = restore[name]
+    assert res.returncode == 0 and _volume(res) == "restored", res.detail()
+    calls = res.lines("calls.log")
+    probe = next(i for i, c in enumerate(calls) if "/data/chromadb/chroma.sqlite3" in c)
+    assert next(i for i, c in enumerate(calls) if "tar xzf" in c) < probe, res.detail()
+    assert "--volumes-from pseudolife-mcp-daemon:ro" in calls[probe], res.detail()
+    marker = [i for i, c in enumerate(calls) if "reference_chroma_import" in c]
+    assert bool(marker) == (name not in {"fresh", "store_error"}), res.detail()
+    starts = [i for i, c in enumerate(calls) if c.startswith("docker start ")]
+    assert bool(starts) == (name == "legacy_start"), res.detail()
+    if starts:
+        assert probe < marker[0] < starts[0], res.detail()
+    assert "Restore complete" in res.stdout, res.detail()
+    tail = res.stdout.split("Restore complete", 1)[1]
+    assert ("notes are back" in tail) == name.startswith("legacy"), res.detail()
+    assert ("Could not check" in tail) == name.endswith("_error"), res.detail()
+    if name.startswith("legacy"):
+        assert "not readable yet" in tail and "Nothing was lost" in tail, res.detail()
+    if name.startswith("legacy") or name.endswith("_error"):
+        assert "configuration.md#recover-documents-from-an-old-backup" in tail, res.detail()
