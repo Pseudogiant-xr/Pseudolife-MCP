@@ -1085,6 +1085,18 @@ fn witnesses() -> Vec<(u32, Vec<Step>)> {
                 with(Resolve(false), Fault::Refused(1), Then::Repeat),
             ],
         ),
+        (
+            2809,
+            vec![
+                plain(Set(ROLE, "granite")),
+                plain(Store(1)),
+                plain(Dream(1, Claims::Value("spruce"))),
+                plain(Add(ROLE, "violin")),
+                plain(Remove(ROLE, "spruce")),
+                plain(Remove(ROLE, "violin")),
+                plain(Undo),
+            ],
+        ),
     ]
 }
 
@@ -1256,6 +1268,28 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         if stored == 1 && steps == 1 && prior.len() <= 1 && only(&extra, &missing) {
             return Some(2552);
         }
+    }
+    // #2809: a dream replaced a value, the slot was made a list and
+    // emptied by hand, and the undo of the dream brings the old value back.
+    if let [
+        Set(ROLE, old),
+        Store(i),
+        Dream(j, Claims::Value(_)),
+        rest @ ..,
+    ] = &ops[..]
+        && i == j
+        && calm
+        && *last == plain_like(*last)
+        && last.op == Undo
+        && !rest.is_empty()
+        && rest
+            .iter()
+            .all(|op| matches!(op, Add(ROLE, _) | Remove(ROLE, _)))
+        && matches!(rest.last(), Some(Remove(..)))
+        && shown == ("answered", "resident")
+        && only(&[row(ROLE, "scalar", old)], &[])
+    {
+        return Some(2809);
     }
     // #2778: a forget that waited behind a save whose answer was lost.
     if ops.is_empty()
