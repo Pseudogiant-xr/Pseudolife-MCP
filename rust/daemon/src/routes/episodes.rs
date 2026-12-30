@@ -298,6 +298,29 @@ fn new_target_hint(hint: &Value) -> Result<Option<String>, Failure> {
     }
 }
 
+/// The parent of a merge's target. A target below one of the sources takes
+/// the place of the topmost of these: that source goes, and what lay between
+/// may move under the target, which must never come to lie below itself.
+fn place_of_target(
+    log: &crate::episodes::EpisodeLog,
+    target: &Episode,
+    sources: &[String],
+) -> Option<String> {
+    let mut place = target.parent_id.clone();
+    let mut above = place.clone();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(ep) = above.and_then(|id| log.get(&id)) {
+        if ep.id == target.id || !seen.insert(&ep.id) {
+            break;
+        }
+        if sources.contains(&ep.id) {
+            place = ep.parent_id.clone();
+        }
+        above = ep.parent_id.clone();
+    }
+    place.filter(|id| *id != target.id)
+}
+
 /// `episode_merge`: fold closed source episodes into `into` or into a new
 /// closed rollup titled `title`. Every row the merge changes is saved in one
 /// transaction, and memory takes the change only once that is committed: a
@@ -381,9 +404,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
     }
     let in_source =
         |ep: &Episode| (ep.parent_id.as_ref()).is_some_and(|parent| src_ids.contains(parent));
-    if in_source(&target) {
-        target.parent_id = Some(target.id.clone());
-    }
+    target.parent_id = place_of_target(&ws.log, &target, &src_ids);
     // The target's row, then those of the sources' sub-episodes, which move
     // under it: each episode once, as the merge leaves it.
     let mut rows = vec![target];

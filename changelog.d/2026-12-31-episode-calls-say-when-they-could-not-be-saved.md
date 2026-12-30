@@ -2,3 +2,4 @@
 
 - When the database refused part of an episode merge in the Console, the merge still answered success: the source episodes were deleted while their notes kept pointing at them, and after a restart those notes belonged to no episode. A merge now happens completely or not at all. When it fails it says so, and the same merge can be made again.
 - Renaming an episode, and `memory_session_title`, answered success when the notes' copies of the title were not saved, and removing empty episodes answered success when they were still in the database and came back at the next restart. Both now answer with an error and change nothing, and repeating them works. Renaming an episode to the title it already has also repairs notes that kept an old one.
+- Merging a session into one of its own sub-episodes made that episode its own parent, so neither of them counted as a session any more. It now takes the place of the session.

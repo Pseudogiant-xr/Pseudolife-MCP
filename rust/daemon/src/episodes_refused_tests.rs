@@ -437,6 +437,51 @@ async fn a_waiting_episode_call_changes_nothing_after_an_unanswered_commit() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// A merge into an episode that lies below one of its sources puts it where
+/// the topmost of these stood, not below itself, where it would not count as
+/// a session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_merge_into_an_episode_below_a_source_takes_the_place_of_the_source() {
+    let side = Side::open().await;
+    let f = super::open("episode-merge-below", YAML).await;
+    // The sources among a chain of episodes, each below the one before; the
+    // last one is the target.
+    for (n, (chain, sources, parents)) in [
+        (2, &[0][..], &[(1, None)][..]),
+        (3, &[0, 1], &[(2, None)]),
+        (3, &[0], &[(2, None), (1, Some(2))]),
+        (3, &[1], &[(0, None), (2, Some(0))]),
+        (4, &[0, 2], &[(3, None), (1, Some(3))]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key = format!("chain-{n}");
+        let mut ids = vec![session(&f, &key, true).await];
+        for i in 1..chain {
+            let sub = json!({"title": format!("{key} sub {i}")});
+            let sub = tool(&f, "memory_episode_start", sub, &key).await;
+            ids.push(sub["id"].as_str().expect("an id").to_string());
+        }
+        close(&f, &key).await;
+        let from: Vec<&String> = sources.iter().map(|&i| &ids[i]).collect();
+        let body = json!({"sources": from, "into": ids[chain - 1]});
+        let out = post(&f, "/api/episodes/merge", body).await;
+        assert_eq!(out["ok"], true, "{key}: {out}");
+        let sql = "SELECT id, parent_id FROM episodes WHERE id = ANY($1)";
+        let rows = side.client.query(sql, &[&ids]).await.unwrap();
+        let left: BTreeSet<(String, Option<String>)> =
+            rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+        let right = parents
+            .iter()
+            .map(|&(i, p): &(usize, Option<usize>)| (ids[i].clone(), p.map(|p| ids[p].clone())))
+            .collect();
+        assert_eq!(left, right, "{key}");
+        assert_bank_is_resident(&side, &f.ready, &key).await;
+    }
+}
+
 /// Renaming an episode to the title it already has repairs the notes that an
 /// earlier version left under an old one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
