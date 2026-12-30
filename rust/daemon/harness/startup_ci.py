@@ -44,7 +44,10 @@ SHADOW_TIMEOUT_S = 600
 # The writer guard's own two tests.
 WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
 HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
+# Random operations against a small model; random_bank.py runs more of them.
+RANDOM_BANK_TEST = "dream::run::preimage_tests::rollback_recorded::random_bank::bank_operations"
 BANK_IDENTITY_CHECKS = (
+    RANDOM_BANK_TEST,
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
@@ -351,6 +354,14 @@ def shadow_fixture(root: Path) -> dict:
     return {"PL_SHADOW_EMBED_FIXTURE": str(model), "ORT_DYLIB_PATH": str(runtime)}
 
 
+def print_partial(expired: subprocess.TimeoutExpired) -> None:
+    """What a run printed before its time was up."""
+    for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
+        if stream:
+            print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
+                  end="", file=sink)
+
+
 def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     """Run the shadow refresh database tests on their own disposable bank."""
     name = pg.name(pg.PREFIX + "shadow_" + str(time.time_ns()))
@@ -364,10 +375,7 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
-                for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
-                    if stream:
-                        print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
-                              end="", file=sink)
+                print_partial(expired)
                 print(f"shadow refresh tests timed out after {SHADOW_TIMEOUT_S} s", file=sys.stderr)
                 return {"exit_code": None, "timed_out": True, "accepted": False}
             passed = re.search(r"test result: ok\. (\d+) passed", run.stdout)
@@ -394,8 +402,14 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
                     child["PSEUDOLIFE_LEGACY_TRANSPORT_SESSION"] = "1"
                     child["PSEUDOLIFE_ACTIVE_SESSION_TTL_SECONDS"] = "1"
                 child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-                run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
-                                     cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                try:
+                    run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
+                                         cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                except subprocess.TimeoutExpired as expired:
+                    print_partial(expired)
+                    print(f"{test} timed out after 60 s", file=sys.stderr)
+                    result[test] = {"exit_code": None, "timed_out": True, "accepted": False}
+                    continue
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
                 result[test] = {"exit_code": run.returncode, "accepted": accepted}
                 if not accepted:
