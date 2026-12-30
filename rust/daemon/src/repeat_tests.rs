@@ -879,10 +879,7 @@ impl Waiting {
 
     /// The other call and then this one, this one waiting for the write lock
     /// before the other changes anything.
-    async fn race(
-        &self,
-        bank: &Bank,
-    ) -> [Result<Value, crate::mcp::dispatch::ToolError>; 2] {
+    async fn race(&self, bank: &Bank) -> [Result<Value, crate::mcp::dispatch::ToolError>; 2] {
         let held = bank.ready.write.lock().await;
         let mut first = Box::pin(self.erase(bank));
         waits_for_the_lock(bank, &mut first).await;
@@ -897,7 +894,11 @@ fn waiting_saves() -> Vec<Waiting> {
     let case = |name, scope: &str, entity: &str, attribute: &str, tool, args| Waiting {
         name,
         erase: json!({"scope": scope, "entity": entity, "attribute": attribute}),
-        table: if scope == "world" { "world_facts" } else { "facts" },
+        table: if scope == "world" {
+            "world_facts"
+        } else {
+            "facts"
+        },
         tool,
         args,
     };
@@ -1054,9 +1055,7 @@ async fn db_a_waiting_save_is_refused_while_a_change_is_unconfirmed() {
             }
             let held = rows_and_notes(&bank).await;
             if held != after {
-                failed.push(format!(
-                    "{at}: after the repeat {held:#?}, not {after:#?}"
-                ));
+                failed.push(format!("{at}: after the repeat {held:#?}, not {after:#?}"));
             }
             let bank = bank.restart(&dsn, &model).await;
             if rows_and_notes(&bank).await != held {
@@ -1097,7 +1096,9 @@ async fn db_every_store_refuses_its_save_while_a_change_is_unconfirmed() {
         s.meta_dirty = false;
     });
     ready.world.write(|s| s.retire("Outside", None, 1.0));
-    ready.lessons.write(|s| s.retire("Run the press", None, 1.0));
+    ready
+        .lessons
+        .write(|s| s.retire("Run the press", None, 1.0));
     assert_eq!(save().await, [false; 3], "a changed slot each");
     assert_eq!(bank.rows().await, before);
     // The next call reads the bank again: what was refused is gone.
