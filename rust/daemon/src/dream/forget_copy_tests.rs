@@ -1,6 +1,6 @@
 //! Check what a second reader can still see after a correction or deletion.
 use super::*;
-use crate::store::gate_tests::{Who, call, count, execute, try_call};
+use crate::store::gate_tests::{Who, call, count, execute, open, try_call};
 
 const NOTE: &str = "The club adopted a greyhound on 2026-10-04.";
 const REPLACEMENT: &str = "The club adopted a spaniel on 2026-11-20.";
@@ -55,7 +55,10 @@ async fn forget_removes_the_event_and_undo_tolerates_its_absence() {
     );
     assert_eq!(out["events_deleted_count"], 1);
     assert!(!shows_event(&app).await);
-    assert_eq!(count(&ready, "SELECT count(*) FROM dream_run_slots WHERE kind='event' AND chronicle_event_id IS NOT NULL AND entity='' AND entity_norm='' AND new_value=''").await, 1);
+    let stripped = "SELECT count(*) FROM dream_run_slots WHERE kind='event' \
+                    AND chronicle_event_id IS NOT NULL AND entity='' AND entity_norm='' \
+                    AND new_value=''";
+    assert_eq!(count(&ready, stripped).await, 1);
     let rolled = roll_back(&svc, &ready).await;
     assert_eq!(outcomes(&rolled), ["skipped:already_gone"], "{rolled}");
     // A different extraction started while the source was still present.
@@ -104,23 +107,37 @@ async fn correction_invalidates_the_date_and_blocks_late_events() {
 #[tokio::test]
 #[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
 async fn forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview() {
-    let (svc, ready) = fixture_service().await;
-    let app = test_app(&svc);
-    let id = store_note(&svc, &ready, &caller(), NOTE).await;
+    let f = open("forget-preview", "").await;
+    let id = store_note(&f.svc, &f.ready, &caller(), NOTE).await;
+    store_note(&f.svc, &f.ready, &caller(), REPLACEMENT).await;
     let args = json!({"entry_id":id,"new_text":REPLACEMENT});
     assert_eq!(
-        call(&app, "memory_supersede", args).await["superseded_count"],
+        call(&f.app, "memory_supersede", args).await["superseded_count"],
         1
     );
-    let get = || call(&app, "memory_get", json!({"entry_id":id}));
-    assert_eq!(get().await["replaced_by"]["preview"], REPLACEMENT);
-    let out = post(&svc, "/api/delete", json!({"text":REPLACEMENT})).await;
+    // The earlier, independently stored copy still resolves.
+    let args = json!({"scope":"memory","text":REPLACEMENT,"source":"correction"});
+    let out = call(&f.app, "memory_forget", args).await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    assert!(out.get("previews_cleared_count").is_none());
+    let get = json!({"entry_id":id});
+    let old = call(&f.app, "memory_get", get.clone()).await;
+    assert_eq!(old["replaced_by"]["preview"], REPLACEMENT);
+    let out = post(&f.svc, "/api/delete", json!({"text":REPLACEMENT})).await;
     assert_eq!(out["deleted_count"], 1);
-    let old = get().await;
+    let old = call(&f.app, "memory_get", get.clone()).await;
     assert_eq!(old["superseded"], true);
     assert!(!old.to_string().contains("spaniel"), "{old}");
     assert_eq!(out["previews_cleared_count"], 1);
-    let found = call(&app, "memory_search", json!({"query":"greyhound"})).await;
+    let query = json!({"query":"greyhound"});
+    let found = call(&f.app, "memory_search", query.clone()).await;
+    assert_eq!(found["entries"][0]["superseded"], true, "{found}");
+    assert!(!found.to_string().contains("spaniel"), "{found}");
+    let restarted = f.reopen().await;
+    let old = call(&restarted.app, "memory_get", get).await;
+    assert_eq!(old["superseded"], true);
+    assert!(!old.to_string().contains("spaniel"), "{old}");
+    let found = call(&restarted.app, "memory_search", query).await;
     assert_eq!(found["entries"][0]["superseded"], true, "{found}");
     assert!(!found.to_string().contains("spaniel"), "{found}");
 }
@@ -132,7 +149,23 @@ async fn a_refused_event_delete_leaves_the_note_and_event_together() {
     let app = test_app(&svc);
     let id = store_note(&svc, &ready, &caller(), NOTE).await;
     dated(&svc, &ready, id).await;
-    execute(&ready, "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked'; END $$; CREATE TRIGGER refuse BEFORE DELETE ON chronicle_events FOR EACH ROW EXECUTE FUNCTION refuse()").await;
+    execute(
+        &ready,
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'blocked'; END $$; \
+         CREATE TRIGGER refuse BEFORE DELETE ON chronicle_events \
+         FOR EACH ROW EXECUTE FUNCTION refuse(); \
+         CREATE TRIGGER refuse BEFORE INSERT ON entries \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .await;
+    let change = json!({"entry_id":id,"new_text":REPLACEMENT});
+    assert!(
+        try_call(&app, "memory_supersede", change, Who::default())
+            .await
+            .is_err()
+    );
+    assert!(shows_event(&app).await);
     let args = json!({"scope":"memory","text":NOTE});
     assert!(
         try_call(&app, "memory_forget", args, Who::default())
