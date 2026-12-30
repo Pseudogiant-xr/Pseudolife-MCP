@@ -1864,7 +1864,10 @@ client_only_preflight() {
         exit 1
     fi
     daemon_health=""
-    if ! daemon_health="$(curl -fsS --max-time 5 "$DAEMON_URL/health" 2>/dev/null)" ||
+    # A proxy in the environment cannot reach this computer's own loopback.
+    curl_direct=""
+    if is_loopback_url "$DAEMON_URL"; then curl_direct="*"; fi
+    if ! daemon_health="$(curl ${curl_direct:+--noproxy "$curl_direct"} -fsS --max-time 5 "$DAEMON_URL/health" 2>/dev/null)" ||
             ! printf '%s' "$daemon_health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
         echo "client-only install: no healthy daemon answered at $DAEMON_URL/health.${CLIENT_ONLY_VIA:-}" >&2
         echo "  The daemon must be exposed to this machine, for example through the tailnet: check the host and port, that the daemon listens beyond loopback on its host, and that this machine reaches it (curl $DAEMON_URL/health)." >&2
@@ -1976,7 +1979,7 @@ if [ -z "$CLIENT_ONLY" ]; then
                 # (so no -f): it runs but update cannot move it until it is healthy.
                 # -q first: a user's .curlrc (include, say) must not change what
                 # the probe reads.
-                if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
+                if ! retired_health="$(curl -q --noproxy '*' -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
                     echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
                     exit 1
                 fi
@@ -4565,8 +4568,11 @@ if [ -z "$CLIENT_ONLY" ]; then
     # Where Docker publishes it. A client without this step looks at the default.
     health_at="$(native_helper published-address 2>/dev/null)" || health_at=""
     health_at="${health_at:-http://127.0.0.1:8765}"
+    # A proxy in the environment cannot reach this computer's own loopback.
+    curl_direct=""
+    if is_loopback_url "$health_at"; then curl_direct="*"; fi
     for _ in $(seq 1 "$health_tries"); do
-        if health_body="$(curl -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
+        if health_body="$(curl ${curl_direct:+--noproxy "$curl_direct"} -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
             && printf '%s' "$health_body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' \
             && printf '%s' "$health_body" | grep -q "$health_ready"; then
             healthy=1; break

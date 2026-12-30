@@ -113,6 +113,8 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
          f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; "
+         # The daemon here is asked directly, whatever proxy is set.
+         "case \" $* \" in *' --noproxy * '*) ;; *) return 7 ;; esac; "
          f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; "
          # As a user's .curlrc with include would, unless -q comes first.
          f"[ \"$1\" = -q ] || printf 'HTTP/1.1 {code} X\r\n\r\n'; printf '%s' '{health}'; "
@@ -133,6 +135,7 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
     health_fn = ("function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; throw 'refused' }"
                  if health is None else
                  "function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; "
+                 "if ($args -notcontains '-NoProxy') { throw 'through the proxy' }; "
                  "$i = [array]::IndexOf($args, '-StatusCodeVariable'); "
                  f"if ($i -ge 0) {{ Set-Variable -Name $args[$i + 1] -Value {code} -Scope 1 }}; "
                  f"if ({code} -ge 400 -and $args -notcontains '-SkipHttpErrorCheck') {{ throw 'HTTP {code}' }}; "

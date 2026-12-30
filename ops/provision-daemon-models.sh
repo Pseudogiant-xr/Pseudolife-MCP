@@ -28,7 +28,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --healthcheck ]; then
     # check instead: downloads never mark the service healthy, and init gets
     # its own full budget after provisioning. Later checks are quick probes.
     while :; do
-        body=$(curl --fail --silent --max-time 3 http://127.0.0.1:8765/health) || body=
+        body=$(curl --noproxy '*' --fail --silent --max-time 3 http://127.0.0.1:8765/health) || body=
         if printf '%s\n' "$body" | grep -Eq '"ready"[[:space:]]*:[[:space:]]*true'; then
             # The daemon account owns the marker in sticky /tmp, which a root
             # check without CAP_FOWNER cannot unlink; a kept marker is inert

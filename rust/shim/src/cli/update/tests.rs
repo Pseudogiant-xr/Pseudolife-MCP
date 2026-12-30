@@ -300,7 +300,10 @@ async fn discovery_reply_with_headers(
         response = response.header(*name, *value);
     }
     let response = response.body(body).unwrap();
-    fetch_latest_with(&reqwest::Client::new(), |_| async { Ok(response.into()) }).await
+    fetch_latest_with(&crate::http_client::builder().build().unwrap(), |_| async {
+        Ok(response.into())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -339,7 +342,9 @@ async fn github_discovery_bounds_a_body_that_never_finishes() {
             .unwrap();
         let error = tokio::time::timeout(
             Duration::from_secs(2),
-            fetch_latest_with(&reqwest::Client::new(), |_| async { Ok(response.into()) }),
+            fetch_latest_with(&crate::http_client::builder().build().unwrap(), |_| async {
+                Ok(response.into())
+            }),
         )
         .await
         .expect("discovery waited for the oversized body's end")
@@ -556,19 +561,22 @@ fn the_docker_engines_architecture_decides() {
 
 #[tokio::test]
 async fn github_discovery_requests_fixed_unauthenticated_endpoint() {
-    let result = fetch_latest_with(&reqwest::Client::new(), |request| async move {
-        assert_eq!(request.method(), reqwest::Method::GET);
-        assert_eq!(
-            request.url().as_str(),
-            "https://api.github.com/repos/Pseudogiant-xr/Pseudolife-MCP/releases/latest"
-        );
-        assert!(request.body().is_none());
-        assert!(request.headers().get("authorization").is_none());
-        assert_eq!(request.headers()["accept"], "application/vnd.github+json");
-        assert_eq!(request.headers()["user-agent"], "pseudolife-mcp");
-        assert_eq!(request.timeout(), Some(&std::time::Duration::from_secs(5)));
-        Ok(http::Response::new(github_release().to_string()).into())
-    })
+    let result = fetch_latest_with(
+        &crate::http_client::builder().build().unwrap(),
+        |request| async move {
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(
+                request.url().as_str(),
+                "https://api.github.com/repos/Pseudogiant-xr/Pseudolife-MCP/releases/latest"
+            );
+            assert!(request.body().is_none());
+            assert!(request.headers().get("authorization").is_none());
+            assert_eq!(request.headers()["accept"], "application/vnd.github+json");
+            assert_eq!(request.headers()["user-agent"], "pseudolife-mcp");
+            assert_eq!(request.timeout(), Some(&std::time::Duration::from_secs(5)));
+            Ok(http::Response::new(github_release().to_string()).into())
+        },
+    )
     .await
     .unwrap();
     assert_eq!(result.as_deref(), Some("0.25.0"));
@@ -877,6 +885,18 @@ fn native_update_proxy_child() {
         // The fixture refuses CONNECT without contacting a release host.
         assert!(error.message.contains("could not reach GitHub"), "{error}");
     }
+}
+
+/// A mirror on this computer (`PSEUDOLIFE_RELEASE_BASE_URL`) and one elsewhere.
+#[test]
+fn a_release_download() {
+    crate::http_client::tests::reaches_the_bank(|url| {
+        assert!(
+            seams::download(&format!("{url}/archive"))
+                .unwrap()
+                .is_some()
+        );
+    });
 }
 
 #[test]

@@ -1696,10 +1696,12 @@ function Invoke-ClientOnlyPreflight {
         }
         Assert-ClientTokenFile
     }
-    # A redirect is refused, as curl -f and the shim refuse one.
+    # A redirect is refused, as curl -f and the shim refuse one. A proxy in
+    # the environment cannot reach this computer's own loopback.
     $daemonHealth = $null
+    $direct = Test-LoopbackUrl $DaemonUrl
     try {
-        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0
+        $daemonHealth = Invoke-RestMethod -Uri "$DaemonUrl/health" -TimeoutSec 5 -MaximumRedirection 0 -NoProxy:$direct
     } catch { $daemonHealth = $null }
     if (-not $daemonHealth -or ($daemonHealth.status -ne "ok")) {
         Write-Host "client-only install: no healthy daemon answered at $DaemonUrl/health.$clientOnlyVia"
@@ -1831,7 +1833,7 @@ if (-not $ClientOnly) {
         $retiredCode = 0
         $retiredRuns = $false
         try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -NoProxy -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
@@ -4351,9 +4353,11 @@ if (-not $ClientOnly) {
         "$(Invoke-NativeHelper published-address 2>$null)".Trim()
     }
     if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
+    # A proxy in the environment cannot reach this computer's own loopback.
+    $direct = Test-LoopbackUrl $healthAt
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {
-            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3 -NoProxy:$direct
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }

@@ -519,6 +519,17 @@ def test_the_banner_says_when_the_environment_implied_client_only(bash, tmp_path
 
 
 @BASH
+@pytest.mark.parametrize("url, direct", [
+    ("http://127.0.0.1:8765", "--noproxy * "), ("http://[::1]:8765", "--noproxy * "),
+    ("http://10.0.0.6:8765", "")])
+def test_only_a_daemon_on_this_computer_is_checked_past_a_proxy(bash, tmp_path, url, direct):
+    shell = _Shell(bash, tmp_path)
+    proc = _preflight(shell, daemon_url=url, token_file=shell.path(_token(shell)))
+    assert proc.returncode == 0, proc.stderr
+    assert f"curl|{direct}-fsS --max-time 5 {url}/health" in shell.logged()
+
+
+@BASH
 def test_read_token_creates_an_owner_only_token_file_from_stdin(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
     target = tmp_path / "keys" / "new.token"

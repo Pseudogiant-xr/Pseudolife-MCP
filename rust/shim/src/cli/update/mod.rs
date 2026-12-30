@@ -84,7 +84,7 @@ fn discovery_transport_error(error: reqwest::Error) -> UpdateError {
 }
 
 fn discovery_client() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
 }

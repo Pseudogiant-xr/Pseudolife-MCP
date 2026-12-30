@@ -1,7 +1,8 @@
 //! The pairing commands' daemon traffic, as urllib makes it: no proxy and
 //! no redirect followed for `/health` and `POST /api/pair`; the token check
 //! (`codex_connection.installer_credential_valid`) uses a no-redirect opener
-//! that honours environment proxies. HTTPS uses system trust.
+//! that honours environment proxies as [`crate::http_client`] does. HTTPS
+//! uses system trust.
 use super::pyjson::{self, J};
 use crate::bank_store::TokenFor;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 const MAX_RESPONSE_BYTES: usize = 65536;
 
 fn client(url: &str, timeout: Duration, use_proxies: bool) -> Option<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .pool_max_idle_per_host(0);
@@ -178,6 +179,15 @@ pub(super) async fn credential_valid(pair: &TokenFor) -> bool {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn the_check_after_pairing() {
+        use crate::http_client::tests::{reaches_the_bank, wait};
+        reaches_the_bank(|url| {
+            let pair = crate::bank_store::given(&url, "fixture-token");
+            assert!(wait(credential_valid(&pair)));
+        });
+    }
 
     #[tokio::test]
     async fn credential_verification_does_not_follow_redirects() {

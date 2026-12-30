@@ -131,7 +131,7 @@ $deadline = (Get-Date).AddSeconds(120)
 $health = $null
 do {
     Start-Sleep -Seconds 3
-    try { $health = Invoke-RestMethod "http://127.0.0.1:8765/health" -TimeoutSec 3 } catch { $health = $null }
+    try { $health = Invoke-RestMethod "http://127.0.0.1:8765/health" -NoProxy -TimeoutSec 3 } catch { $health = $null }
 } while ((-not $health -or $health.status -ne "ok") -and (Get-Date) -lt $deadline)
 if (-not $health -or $health.status -ne "ok") { Fail "daemon did not report healthy — check its logs; the bank itself verified clean." }
 Write-Host ("daemon healthy: schema {0}, storage {1}, db {2}" -f $health.schema, $health.storage, $health.db) -ForegroundColor Green

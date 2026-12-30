@@ -313,6 +313,7 @@ function global:docker {
     return
 }
 function global:Invoke-RestMethod {
+    if ($args -notcontains '-NoProxy') { throw 'through the proxy' }
     Add-Content -LiteralPath "$ScenarioDir\calls.log" -Value "health"
     return [pscustomobject]@{ status = "ok"; schema = 52; db = "ok" }
 }
@@ -330,6 +331,7 @@ docker() {
     return 0
 }
 curl() {
+    case " $* " in *" --noproxy * "*) ;; *) return 7 ;; esac
     echo "health" >> "$SCENARIO_DIR/calls.log"
     echo '{"status": "ok"}'
 }
