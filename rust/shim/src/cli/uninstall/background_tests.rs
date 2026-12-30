@@ -1,7 +1,7 @@
 use super::*;
 use crate::runtime::Layout;
 
-fn machine() -> Machine {
+pub(in crate::cli::uninstall) fn machine() -> Machine {
     let base = if cfg!(windows) { "C:\\p" } else { "/p" };
     let base = PathBuf::from(base);
     Machine {
@@ -41,10 +41,33 @@ fn a_service_is_known_by_what_it_starts() {
         Job::Other
     );
     // A person's own service that uses the program in another way.
-    assert_eq!(
-        service(&format!("ExecStart=\"{us}\" \"wait-mail\"")),
-        Job::Other
-    );
+    for theirs in [
+        format!("ExecStart=\"{us}\" \"backup\" \"--keep-days\" \"9\""),
+        format!("ExecStart=/usr/bin/nice \"{us}\" \"update\""),
+    ] {
+        assert_eq!(service(&theirs), Job::More, "{theirs}");
+    }
+}
+
+/// One line of the user's own in a service or timer of ours keeps it.
+#[test]
+fn a_service_with_one_added_or_changed_line_is_the_users() {
+    let service = "[Unit]\nDescription=Pseudolife-MCP unattended client update\n\n[Service]\nType=oneshot\nEnvironment=\"XDG_DATA_HOME=/d\"\nEnvironment=\"PSEUDOLIFE_MCP_TOKEN_FILE=/t\"\nExecStart=\"/p/bin/x\" \"update\"\nSuccessExitStatus=3 4\n";
+    let timer = "[Unit]\nDescription=Pseudolife-MCP unattended client update (daily)\n\n[Timer]\nOnCalendar=*-*-* 04:30:00\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\n";
+    let extractor = "[Unit]\nDescription=Native codex extractor CLI shim\nAfter=network-online.target\n\n[Service]\nExecStart=\"/p/bin/x\"\nRestart=on-failure\nRestartSec=60\nStandardOutput=null\nStandardError=journal\n\n[Install]\nWantedBy=default.target\n";
+    for text in [service, timer, extractor] {
+        assert!(as_written(text), "{text}");
+    }
+    for line in [
+        "Nice=5",
+        "# mine",
+        "Environment=\"HTTPS_PROXY=http://proxy.example.com\"",
+        "RestartSec=1",
+        "OnCalendar=Mon *-*-* 04:30:00",
+        "After=docker.service",
+    ] {
+        assert!(!as_written(&format!("{service}{line}\n")), "{line}");
+    }
 }
 
 #[test]
@@ -53,10 +76,25 @@ fn a_mac_job_is_known_by_what_it_starts() {
     let (label, words) = agent(text).unwrap();
     assert_eq!(label, "org.example.a&b");
     assert_eq!(words, ["/p/bin/pseudolife-mcp", "backup"]);
-    if !cfg!(windows) {
-        assert!(runs_a_job(&machine(), &words));
-    }
     assert!(agent("bplist00").is_none());
+    if cfg!(windows) {
+        return;
+    }
+    let whose = |text: &str| mac_job(&machine(), text).unwrap().1;
+    assert_eq!(whose(text), Job::More, "the user's own backup");
+    // What the retired tunnel's setup wrote.
+    let tunnel = text.replace("<string>backup<", "<string>tunnel<").replace(
+        "<key>Label</key>",
+        "<key>RunAtLoad</key><true/><key>PseudolifeTunnelOwner</key><string>x</string><key>Label</key>",
+    );
+    assert_eq!(whose(&tunnel), Job::Ours);
+    let changed = tunnel.replace(
+        "<key>RunAtLoad",
+        "<key>Nice</key><integer>5</integer><key>RunAtLoad",
+    );
+    assert_eq!(whose(&changed), Job::More);
+    let other = text.replace("/p/bin/pseudolife-mcp", "/other");
+    assert_eq!(whose(&other), Job::Other);
 }
 
 #[test]

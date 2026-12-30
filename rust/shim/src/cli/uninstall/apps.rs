@@ -271,7 +271,12 @@ fn entries<'a>(
 }
 
 /// Runs `change` under the lock that setup takes beside the settings file
-/// `path`, and removes the lock's file afterwards.
+/// `path`, and removes the lock's file.
+///
+/// Two programs never hold it at once because of that. Whoever opened the
+/// file before it went gets the lock only once this one lets go, looks for
+/// the file then, and gives up. Windows removes no file that somebody has
+/// open, so there it goes afterwards, and only if nobody waits for it.
 pub(super) fn locked(
     path: &Path,
     client: &str,
@@ -280,9 +285,24 @@ pub(super) fn locked(
     use crate::setup::files::{LOCK_NAME, TransactionLock};
     let lock = TransactionLock::acquire_for(path, client).map_err(|why| why.to_string())?;
     let done = change();
-    drop(lock);
-    let _ = std::fs::remove_file(path.with_file_name(LOCK_NAME));
+    let file = path.with_file_name(LOCK_NAME);
+    if cfg!(windows) {
+        drop(lock);
+        let _ = std::fs::remove_file(file);
+    } else {
+        let _ = std::fs::remove_file(file);
+        drop(lock);
+    }
     done
+}
+
+/// Whether an earlier run kept a settings file under `name`, or left one
+/// there when it was stopped.
+pub(super) fn is_copy(name: &str) -> bool {
+    name.contains(".bak-pseudolife-")
+        || name.contains(".bak-20")
+        || name.starts_with(".client-native-backup-")
+        || name.starts_with(".client-native-pending-")
 }
 
 /// The copies that earlier runs of the installer and of `connect` kept of
@@ -293,6 +313,7 @@ fn copies(machine: &Machine, plan: &mut Plan) {
         registrations::claude_config_dir(),
         registrations::claude_config_dir().join("plugins"),
         registrations::codex_home(),
+        registrations::codex_home().join("pseudolife"),
         machine.home.join(".gemini"),
     ];
     let desktop = json::claude_desktop().unwrap_or_default();
@@ -311,11 +332,7 @@ fn copies(machine: &Machine, plan: &mut Plan) {
             .into_iter()
             .flatten()
             .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
-            .filter(|name| {
-                name.contains(".bak-pseudolife-")
-                    || name.contains(".bak-20")
-                    || name.starts_with(".client-native-backup-")
-            })
+            .filter(|name| is_copy(name))
             .count();
         if copies > 0 {
             let shown = if folder == machine.home {
@@ -330,72 +347,146 @@ fn copies(machine: &Machine, plan: &mut Plan) {
         plan.stays(
             "Copies",
             format!(
-                "earlier copies of your settings in {}. They are named *.bak-* and .client-native-backup-*. They can hold old logins, so delete them once you do not need them",
+                "earlier copies of your settings in {}. They are named *.bak-* and .client-native-*. They can hold old logins, so delete them once you do not need them",
                 places.join(", ")
             ),
         );
     }
 }
 
-/// The commands that installers wrote into an app's hooks themselves, before
-/// the plugin did that, for Claude Code and Codex.
-pub(super) fn hook_commands() -> Vec<String> {
-    const SCRIPT: &str = include_str!("../../../../../ops/install-hook.sh");
-    let line = |name: &str| {
-        let start = format!("{name}=\"");
-        SCRIPT
-            .lines()
-            .find_map(|line| line.trim_start().strip_prefix(start.as_str()))
-            .and_then(|rest| rest.rfind('"').map(|end| rest[..end].to_owned()))
-            .unwrap_or_default()
-    };
-    let discipline = line("DISCIPLINE_LINE");
-    let earlier = discipline
-        .strip_suffix(" with used_ids.")
-        .map(|start| format!("{start}."));
-    let coordination = line("COORDINATION_LINE");
-    let mut commands: Vec<String> = [
-        "pseudolife-mcp briefing --hook-json",
-        "docker exec pseudolife-mcp-daemon pseudolife-mcp briefing --hook-json",
-    ]
-    .iter()
-    .flat_map(|command| [(*command).to_owned(), format!("{command} --coordination")])
-    .collect();
-    commands.extend(
-        [
-            "pseudolife-mcp prompt-hook",
-            "docker exec -i pseudolife-mcp-daemon pseudolife-mcp prompt-hook",
-            "pseudolife-mcp episode-start",
-            "pseudolife-mcp episode-end",
-        ]
-        .map(str::to_owned),
-    );
-    for text in [Some(discipline), earlier, Some(coordination)]
-        .into_iter()
-        .flatten()
-        .filter(|text| !text.is_empty())
-    {
-        commands.push(format!("echo '{text}'"));
-        commands.push(format!("Write-Output '{text}'"));
-    }
-    commands
+/// The hooks that a release of ours wrote into an app's settings: each
+/// command, and the time limits that it was written with.
+pub(super) struct Shipped<'a> {
+    machine: &'a Machine,
+    commands: Vec<(String, Vec<Option<u64>>)>,
 }
 
-/// The hooks in `data` whose commands are all in `known`, as ways to cut: a
-/// whole group where nothing else is in it, and the whole event where
-/// nothing else is in that. With them the place (event, group, handler) of
-/// each one, and of every foreign hook that comes after one in its event.
+/// What the hooks of the installers run, after the program's name.
+const HOOK_MODES: [(&str, u64); 5] = [
+    ("briefing --hook-json", 15),
+    ("briefing --hook-json --coordination", 5),
+    ("prompt-hook", 5),
+    ("episode-start", 5),
+    ("episode-end", 5),
+];
+
+impl<'a> Shipped<'a> {
+    /// The hooks that installers wrote themselves, before the plugin did
+    /// that, for Claude Code (without a time limit) and Codex.
+    pub(super) fn new(machine: &'a Machine) -> Self {
+        const SCRIPT: &str = include_str!("../../../../../ops/install-hook.sh");
+        let line = |name: &str| {
+            let start = format!("{name}=\"");
+            SCRIPT
+                .lines()
+                .find_map(|line| line.trim_start().strip_prefix(start.as_str()))
+                .and_then(|rest| rest.rfind('"').map(|end| rest[..end].to_owned()))
+                .unwrap_or_default()
+        };
+        let mut found = Self {
+            machine,
+            commands: Vec::new(),
+        };
+        for (mode, limit) in HOOK_MODES {
+            let docker = if mode == "prompt-hook" {
+                "docker exec -i pseudolife-mcp-daemon "
+            } else {
+                "docker exec pseudolife-mcp-daemon "
+            };
+            let limits = [None, Some(limit)];
+            found.add(format!("pseudolife-mcp {mode}"), &limits);
+            if !mode.starts_with("episode") {
+                found.add(format!("{docker}pseudolife-mcp {mode}"), &limits);
+            }
+        }
+        let discipline = line("DISCIPLINE_LINE");
+        let earlier = discipline
+            .strip_suffix(" with used_ids.")
+            .map(|start| format!("{start}."));
+        for text in [Some(discipline), earlier, Some(line("COORDINATION_LINE"))]
+            .into_iter()
+            .flatten()
+            .filter(|text| !text.is_empty())
+        {
+            for command in ["echo", "Write-Output"] {
+                found.add(format!("{command} '{text}'"), &[None, Some(5)]);
+            }
+        }
+        found
+    }
+
+    pub(super) fn add(&mut self, command: String, limits: &[Option<u64>]) {
+        self.commands.push((command, limits.to_vec()));
+    }
+
+    /// The time limits that `command` was written with, when it is ours.
+    fn limits(&self, command: &str) -> Option<&[Option<u64>]> {
+        let known = |command: &str| {
+            self.commands
+                .iter()
+                .find(|(ours, _)| ours == command)
+                .map(|(_, limits)| limits.as_slice())
+        };
+        known(command).or_else(|| {
+            // A client without the plugin got the program by its path, with
+            // forward slashes and without `.exe`.
+            let (program, mode) = command.split_once(' ')?;
+            let path = Path::new(program);
+            let ours = path.is_absolute()
+                && (self.machine.runs_us(program)
+                    || self
+                        .machine
+                        .runs_us(&format!("{program}{}", std::env::consts::EXE_SUFFIX)));
+            known(&format!("pseudolife-mcp {mode}")).filter(|_| ours)
+        })
+    }
+
+    /// Whether the hook is one that we wrote, with nothing changed in it.
+    fn wrote(&self, hook: &Dict) -> bool {
+        const KEYS: [&str; 4] = ["type", "command", "commandWindows", "timeout"];
+        let text = |key| pyjson::get(hook, key).map(J::as_str);
+        let Some(Some(limits)) = text("command").map(|command| self.limits(command?)) else {
+            return false;
+        };
+        hook.iter().all(|(key, _)| KEYS.contains(&key.as_str()))
+            && text("type") == Some(Some("command"))
+            && text("commandWindows")
+                .is_none_or(|command| command.is_some_and(|c| self.limits(c).is_some()))
+            && limits
+                .iter()
+                .any(|limit| match (limit, pyjson::get(hook, "timeout")) {
+                    (None, None) => true,
+                    (Some(limit), Some(J::Int(set))) => *set == limit.to_string(),
+                    _ => false,
+                })
+    }
+
+    /// Whether the hook has to do with us, whoever wrote it.
+    fn concerns(&self, hook: &Dict) -> bool {
+        pyjson::get(hook, "command")
+            .and_then(J::as_str)
+            .is_some_and(|command| self.limits(command).is_some() || mentions_us(command))
+    }
+}
+
+/// The hooks in `data` that are ours, as ways to cut: a whole group where
+/// nothing else is in it, and the whole event where nothing else is in that.
+/// With them the place (event, group, handler) of each one, and of every
+/// foreign hook that comes after one in its event.
 pub(super) struct Hooks {
     pub ways: Vec<Vec<At>>,
     pub places: Vec<(String, usize, usize)>,
     pub moved: Vec<(String, usize, usize)>,
+    /// How many name us and are not as we wrote them.
+    pub changed: usize,
 }
 
-pub(super) fn hooks(data: &J, known: &[String]) -> Hooks {
+pub(super) fn hooks(data: &J, shipped: &Shipped) -> Hooks {
     let mut found = Hooks {
         ways: Vec::new(),
         places: Vec::new(),
         moved: Vec::new(),
+        changed: 0,
     };
     let none = Dict::new();
     let events = data
@@ -403,37 +494,26 @@ pub(super) fn hooks(data: &J, known: &[String]) -> Hooks {
         .and_then(|data| pyjson::get(data, "hooks"))
         .and_then(J::as_dict)
         .unwrap_or(&none);
-    let is_ours = |hook: &J| {
-        let Some(hook) = hook.as_dict() else {
-            return false;
-        };
-        let is = |value: Option<&J>| {
-            value.is_none_or(|value| {
-                value
-                    .as_str()
-                    .is_some_and(|text| known.iter().any(|k| k == text))
-            })
-        };
-        pyjson::get(hook, "type").and_then(J::as_str) == Some("command")
-            && pyjson::get(hook, "command").is_some()
-            && is(pyjson::get(hook, "command"))
-            && is(pyjson::get(hook, "commandWindows"))
-    };
     for (event, groups) in events {
         let J::List(groups) = groups else { continue };
         let mut ways = Vec::new();
         let mut whole_groups = 0;
         for (g, group) in groups.iter().enumerate() {
-            let handlers = match group
-                .as_dict()
-                .and_then(|group| pyjson::get(group, "hooks"))
-            {
+            let group = group.as_dict().unwrap_or(&none);
+            let handlers = match pyjson::get(group, "hooks") {
                 Some(J::List(handlers)) => handlers.as_slice(),
                 _ => &[],
             };
+            // Our groups hold their hooks alone; a condition is the user's.
+            let plain = group.iter().all(|(key, _)| key == "hooks");
+            let is =
+                |h: usize, test: &dyn Fn(&Dict) -> bool| handlers[h].as_dict().is_some_and(test);
             let mine: Vec<usize> = (0..handlers.len())
-                .filter(|h| is_ours(&handlers[*h]))
+                .filter(|h| plain && is(*h, &|hook| shipped.wrote(hook)))
                 .collect();
+            found.changed += (0..handlers.len())
+                .filter(|h| !mine.contains(h) && is(*h, &|hook| shipped.concerns(hook)))
+                .count();
             let at = |more: &[At]| {
                 let mut way = way(&["hooks", event]);
                 way.push(At::Item(g));
@@ -482,38 +562,11 @@ fn mentions_us(command: &str) -> bool {
     .any(|mark| command.contains(mark))
 }
 
-/// Hooks that name us and are not exactly one we wrote.
-pub(super) fn changed_hooks(data: &J, ours: &Hooks) -> usize {
-    let count = |hook: &J| {
-        hook.as_dict()
-            .and_then(|hook| pyjson::get(hook, "command")?.as_str())
-            .is_some_and(mentions_us)
-    };
-    let events = data
-        .as_dict()
-        .and_then(|data| pyjson::get(data, "hooks"))
-        .and_then(J::as_dict);
-    let all = events
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, groups)| match groups {
-            J::List(groups) => Some(groups),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|group| match pyjson::get(group.as_dict()?, "hooks")? {
-            J::List(handlers) => Some(handlers),
-            _ => None,
-        })
-        .flatten()
-        .filter(|hook| count(hook))
-        .count();
-    let mine = ours.places.iter().filter(|(event, g, h)| {
-        let mut at = way(&["hooks", event]);
-        at.extend([At::Item(*g), At::Key("hooks".into()), At::Item(*h)]);
-        cut::value(data, &at).is_some_and(count)
-    });
-    all - mine.count()
+/// How the plan names hooks that stay because the user changed them.
+pub(super) fn changed_hooks(count: usize, shown: &str) -> String {
+    format!(
+        "{count} hook(s) in {shown} that name Pseudolife (you wrote or changed them). They cannot work any more, so delete them"
+    )
 }
 
 fn claude_code<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -536,18 +589,14 @@ fn claude_code<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let shown = machine.shown(&settings);
     match read(&settings) {
         Ok(Some(data)) => {
-            let hooks = hooks(&data, &hook_commands());
-            let changed = changed_hooks(&data, &hooks);
+            let changed = hooks(&data, &Shipped::new(machine)).changed;
             if changed > 0 {
-                plan.stays(
-                    GROUP,
-                    format!("{changed} hook(s) in {shown} that name Pseudolife (you changed them)"),
-                );
+                plan.stays(GROUP, changed_hooks(changed, &shown));
             }
-            if !settings_ways(&data).is_empty() {
+            if !settings_ways(machine, &data).is_empty() {
                 plan.step(GROUP, format!("its settings in {shown}"), move || {
                     rewrite(App::ClaudeCode, &settings, |text| {
-                        cut::json_without(text, &settings_ways(&cut::json(text)?))
+                        cut::json_without(text, &settings_ways(machine, &cut::json(text)?))
                     })
                 });
             }
@@ -556,11 +605,78 @@ fn claude_code<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         Err(why) => plan.stays(GROUP, format!("{shown}, which could not be read: {why}")),
     }
     plugin(machine, plan, GROUP);
+    profiles(machine, plan, GROUP);
+}
+
+/// The folders in the user's home whose name starts with `start`.
+pub(super) fn siblings(machine: &Machine, start: &str) -> Vec<PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(&machine.home)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(start))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// `command` with the variable `name` set to `folder`, for the user's shell.
+pub(super) fn with_variable(name: &str, folder: &Path, command: &str) -> String {
+    let folder = folder.display();
+    if cfg!(windows) {
+        format!("$env:{name}='{folder}'; {command}")
+    } else {
+        format!("{name}='{folder}' {command}")
+    }
+}
+
+/// The other Claude Code profiles that use us. This run changes only the one
+/// that `CLAUDE_CONFIG_DIR` names, or the default one.
+fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
+    let current = registrations::claude_config_dir();
+    for folder in siblings(machine, ".claude") {
+        if crate::runtime::same_path(&folder, &current) {
+            continue;
+        }
+        let registration = if folder == machine.home.join(".claude") {
+            machine.home.join(".claude.json")
+        } else {
+            folder.join(".claude.json")
+        };
+        let held = |path: &Path| read(path).ok().flatten().unwrap_or(J::Null);
+        let entry = cut::value(&held(&registration), &way(&["mcpServers", SERVER]))
+            .is_some_and(|entry| !matches!(whose(entry, |c| machine.runs_us(c)), Whose::Other(_)));
+        let settings = held(&folder.join("settings.json"));
+        let plugin = cut::value(&settings, &way(&["enabledPlugins", PLUGIN])).is_some();
+        let mut commands = Vec::new();
+        if entry {
+            commands.push(format!("claude mcp remove --scope user {SERVER}"));
+        }
+        if plugin {
+            commands.push(format!("claude plugin uninstall {PLUGIN}"));
+        }
+        if !commands.is_empty() {
+            let commands: Vec<_> = commands
+                .iter()
+                .map(|command| with_variable("CLAUDE_CONFIG_DIR", &folder, command))
+                .collect();
+            plan.stays(
+                group,
+                format!(
+                    "its part of your other profile {}. To remove it: {}",
+                    machine.shown(&folder),
+                    commands.join(" and then ")
+                ),
+            );
+        }
+    }
 }
 
 /// What is ours in Claude Code's `settings.json`: the connection its hooks
 /// use, the hooks of earlier installers, and the plugin's two entries.
-fn settings_ways(data: &J) -> Vec<Vec<At>> {
+fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
     let mut ways: Vec<_> = [URL_KEY, FILE_KEY, TOKEN_KEY]
         .iter()
         .map(|key| way(&["env", key]))
@@ -568,7 +684,7 @@ fn settings_ways(data: &J) -> Vec<Vec<At>> {
     ways.push(way(&["enabledPlugins", PLUGIN]));
     ways.push(way(&["extraKnownMarketplaces", MARKETPLACE]));
     ways.retain(|way| cut::value(data, way).is_some());
-    ways.extend(hooks(data, &hook_commands()).ways);
+    ways.extend(hooks(data, &Shipped::new(machine)).ways);
     ways
 }
 
@@ -641,6 +757,40 @@ pub(super) fn remove_file(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Removes the file `path` while it still holds `expected`. It gets a name of
+/// its own first, so what an app saves in that moment is not lost. A link is
+/// the user's, and stays.
+pub(super) fn remove_unchanged(path: &Path, expected: &[u8]) -> Result<(), String> {
+    let named = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(named(&error)),
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let aside = path.with_file_name(format!(
+        "{name}.bak-pseudolife-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    crate::runtime::rename_retry(path, &aside).map_err(|error| named(&error))?;
+    crate::fault::point();
+    if registrations::read_optional(&aside)?.as_deref() == Some(expected) {
+        return remove_file(&aside);
+    }
+    // Back to its name, unless the app has made a new file there meanwhile.
+    match std::fs::hard_link(&aside, path) {
+        Ok(()) => {
+            remove_file(&aside)?;
+            Err(named(&"it changed meanwhile"))
+        }
+        Err(_) => Err(named(&format!(
+            "it changed meanwhile; what it held is in {}",
+            aside.display()
+        ))),
+    }
+}
+
 /// The memory block in the files that agents read at every start.
 fn instructions<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let codex = registrations::codex_home();
@@ -671,10 +821,9 @@ fn instructions<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                         Block::None | Block::Changed => None,
                     })
                 })?;
-                // A file that held nothing but the block was made for it. A
-                // link was made by the user.
-                match std::fs::symlink_metadata(&path) {
-                    Ok(meta) if meta.is_file() && meta.len() == 0 => remove_file(&path),
+                // A file that held nothing but the block was made for it.
+                match std::fs::metadata(&path) {
+                    Ok(meta) if meta.len() == 0 => remove_unchanged(&path, b""),
                     _ => Ok(()),
                 }
             }),

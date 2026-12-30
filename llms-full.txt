@@ -1055,13 +1055,26 @@ It shows what it found, what goes and what stays, and asks once.
 `--dry-run` only shows it, and `--yes` does not ask. The bank and its
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
-settings. If it stops in the middle, run it again.
+settings. If it stops in the middle, run it again. If the command itself is
+gone by then, only files without a use are left: delete the folder
+`~/.local/share/pseudolife-mcp` (Windows: `%LOCALAPPDATA%\pseudolife-mcp`),
+unless this machine once ran the retired lite tier, whose bank is in there.
+
+It handles one Claude Code profile and one Codex home: the default ones, or
+those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
+finds other profiles beside them in your home folder (`~/.claude-work`, for
+example) and shows the commands that disconnect them.
 
 On the machine that runs the bank, that command does not remove the bank's
-containers yet. `pseudolife-mcp uninstall --clients-only` does steps 2, 3
-and 7 and the logins of step 8 there; the rest is by hand. Take the backup
-of step 1 first, because it needs the client, and switch off a Tailscale
-forward (`expose off` in step 2), because `--clients-only` leaves it.
+containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
+the extractors' autostarts and the scheduled update of step 2, the programs
+and the command of step 7, and the logins of step 8. By hand remain:
+
+- step 1, first, because the backup needs the client;
+- in step 2, the Tailscale forward and the Console's tailnet address, and
+  the jobs that you registered with the scripts in `ops`;
+- steps 4 to 6;
+- in step 7, the folder `compose`, and the rest of step 8.
 
 Do the steps in this order. An agent that still has a hook or a
 registration for a program that is gone reports an error in every session,

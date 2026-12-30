@@ -170,7 +170,7 @@ impl Home {
             );
             self.write(
                 &format!("{units}/pseudolife-client-update.timer"),
-                "[Timer]\nOnCalendar=daily\n",
+                "[Timer]\nOnCalendar=*-*-* 04:30:00\n",
             );
             #[cfg(unix)]
             {
@@ -207,8 +207,11 @@ impl Home {
         }
         let mut found = Files::new();
         walk(&self.0, &self.0, &mut found);
-        // The stand-in for `systemctl` and its record.
-        found.retain(|name, _| !name.starts_with("stand-in/"));
+        // The stand-in for `systemctl` and its record, and what PowerShell
+        // itself keeps in the folder for programs' data.
+        found.retain(|name, _| {
+            !name.starts_with("stand-in/") && !name.starts_with("AppData/Local/Microsoft/")
+        });
         found
     }
 
@@ -416,6 +419,24 @@ fn stopped_at(stop: u32, before: &Files) -> bool {
     }
     if starts {
         assert!(runtime::current_runtime(&layout).is_some(), "stop {stop}");
+    } else {
+        // The user has no command any more to finish it with. What is left
+        // is of no use: the program's folder, the way to it, and locks.
+        let base = layout.root.parent().unwrap();
+        let base = base.strip_prefix(&home.0).unwrap().to_string_lossy();
+        let base = format!("{}/", base.replace('\\', "/"));
+        for name in home
+            .files()
+            .keys()
+            .filter(|name| !before.contains_key(*name))
+        {
+            assert!(
+                name.starts_with(&base)
+                    || name == ".local/bin/pseudolife-mcp"
+                    || name.starts_with(".pseudolife-mcp/update.lock"),
+                "stop {stop}: {name}"
+            );
+        }
     }
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "stop {stop}: {text}");
@@ -423,7 +444,7 @@ fn stopped_at(stop: u32, before: &Files) -> bool {
     // Between the exchange of a file and the removal of its earlier copy,
     // that copy is left; the next run names it.
     left.retain(|name, _| {
-        let copy = name.contains(".client-native-backup-");
+        let copy = name.contains(".client-native-") || name.contains(".bak-pseudolife-");
         assert!(
             !copy || text.contains("earlier copies"),
             "stop {stop}: {text}"
@@ -588,7 +609,7 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
         ),
         (
             "echo 'cannot connect'; exit 1",
-            "Start Docker and run this again",
+            "of its own, and Docker does not answer (cannot connect). Start Docker",
             "(Docker does not answer: cannot connect)",
         ),
     ] {
@@ -604,8 +625,166 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
         assert!(text.contains(stays), "{text}");
         assert_eq!(home.files(), before);
     }
+    // An app's address alone proves nothing: it can be an SSH tunnel's.
+    #[cfg(unix)]
+    {
+        let elsewhere = Home::new();
+        elsewhere.install();
+        elsewhere.change(".claude.json", "bank.example.com", "127.0.0.1");
+        let docker = home.path("stand-in/docker");
+        std::fs::create_dir_all(elsewhere.path("stand-in")).unwrap();
+        std::fs::copy(docker, elsewhere.path("stand-in/docker")).unwrap();
+        let (code, text) = elsewhere.run(&["--yes"]);
+        assert_eq!(code, 2, "{text}");
+        assert!(
+            text.contains("cannot tell whether the bank runs here") && text.contains("SSH tunnel"),
+            "{text}"
+        );
+    }
     let (code, text) = home.run(&["--yes", "--clients-only"]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(home.read(record), "{}");
     assert!(!home.layout().launcher.exists());
+}
+
+/// What a project adds counts over what is left of the user's entry, and who
+/// trusts the home folder has their own settings there.
+#[test]
+fn a_projects_settings_count_as_codex_will_see_them() {
+    let home = Home::new();
+    home.install();
+    let trust = |name: &str| {
+        // As Codex writes a folder, without a separator at its end.
+        let folder: PathBuf = home.path(name).components().collect();
+        let folder = serde_json::json!(folder);
+        let config = home.read(".codex/config.toml");
+        home.write(
+            ".codex/config.toml",
+            &format!("{config}\n[projects.{folder}]\ntrust_level = \"trusted\"\n"),
+        );
+    };
+    trust("");
+    let (code, text) = home.run(&["--dry-run"]);
+    assert_eq!(code, 0, "{text}");
+    // The user's changed entry stays, and with it this line would keep
+    // Codex from starting.
+    home.change(
+        ".codex/config.toml",
+        "required = true\n",
+        "required = true\ncwd = \"/w\"\n",
+    );
+    let project = "work/.codex/config.toml";
+    home.write(
+        project,
+        "[mcp_servers.pseudolife-memory]\nrequired = true\n",
+    );
+    trust("work");
+    let before = home.files();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains("requires Pseudolife's program. Delete line(s) 1-2"),
+        "{text}"
+    );
+    assert_eq!(home.files(), before);
+    // Without it, what the project adds changes nothing.
+    home.write(
+        project,
+        "[mcp_servers.pseudolife-memory]\nstartup_timeout_sec = 9\n",
+    );
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+}
+
+/// One run changes one profile of an app; the others are named, and one that
+/// Codex could not open any more stops it.
+#[test]
+fn another_profile_that_uses_us_is_named() {
+    let home = Home::new();
+    home.install();
+    let program = serde_json::json!(home.layout().launcher);
+    home.write(
+        ".claude-work/.claude.json",
+        &format!("{{\"mcpServers\": {{\"pseudolife-memory\": {{\"command\": {program}}}}}}}"),
+    );
+    home.write(".claude-other/.claude.json", "{\"mcpServers\": {}}");
+    let entry = format!("[mcp_servers.pseudolife-memory]\ncommand = {program}\n");
+    home.write(
+        ".codex-work/config.toml",
+        &format!("{entry}required = true\n"),
+    );
+    let before = home.files();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains(".codex-work") && text.contains("codex mcp remove pseudolife-memory, then"),
+        "{text}"
+    );
+    assert_eq!(home.files(), before);
+    home.write(".codex-work/config.toml", &entry);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    for named in [
+        "claude mcp remove --scope user",
+        "its entry in your other Codex home",
+    ] {
+        assert!(text.contains(named), "{named}: {text}");
+    }
+    assert!(
+        text.contains(".claude-work") && !text.contains(".claude-other"),
+        "{text}"
+    );
+    assert_eq!(home.read(".codex-work/config.toml"), entry);
+}
+
+/// An app that saves its file while it goes loses nothing.
+#[test]
+fn a_file_that_changed_meanwhile_keeps_what_it_holds() {
+    let home = Home::new();
+    home.write("a", "what the app saved");
+    let file = home.path("a");
+    assert!(apps::remove_unchanged(&file, b"what we read").is_err());
+    assert_eq!(home.read("a"), "what the app saved");
+    apps::remove_unchanged(&file, b"what the app saved").unwrap();
+    assert!(!file.exists());
+    assert!(!home.files().keys().any(|name| name.starts_with("a.")));
+}
+
+/// Until the launcher is gone, the same command is the way on. After that
+/// there is none, so the run does the rest and names what it could not do.
+#[cfg(unix)]
+#[test]
+fn a_program_that_cannot_be_removed_leaves_a_command_or_says_what_to_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    home.install();
+    let layout = home.layout();
+    let writable = |folder: &Path, mode| {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let bin = layout.launcher.parent().unwrap();
+    writable(bin, 0o500);
+    if std::fs::write(bin.join("probe"), "").is_ok() {
+        // An administrator writes everywhere.
+        return;
+    }
+    let (code, text) = home.run(&["--yes"]);
+    writable(bin, 0o700);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("the program still works"), "{text}");
+    let current = runtime::current_runtime(&layout).expect("a version to start");
+    let link = home.path(".local/bin/pseudolife-mcp");
+    assert!(layout.launcher.exists() && link.exists());
+
+    writable(&current.path, 0o500);
+    let (code, text) = home.run(&["--yes"]);
+    writable(&current.path, 0o700);
+    assert_eq!(code, 1, "{text}");
+    let base = layout.root.parent().unwrap();
+    assert!(
+        text.contains("Pseudolife no longer runs on this computer")
+            && text.contains(&format!("delete the folder {} yourself", base.display())),
+        "{text}"
+    );
+    assert!(!layout.launcher.exists() && link.symlink_metadata().is_err());
 }

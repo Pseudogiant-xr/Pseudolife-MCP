@@ -145,4 +145,10 @@ fn a_shipped_block_goes_and_an_edited_one_stays() {
         assert_eq!(block(edited.as_bytes(), separated), Block::Changed);
     }
     assert_eq!(block(own.as_bytes(), true), Block::None);
+    // The file had no line end, and the user wrote on right below.
+    let file = format!("mine\n\n{shipped}more\n");
+    assert_eq!(
+        block(file.as_bytes(), true),
+        Block::Ours(b"mine\nmore\n".to_vec())
+    );
 }

@@ -1385,9 +1385,12 @@ fn windows_definition(host: &Host, task: &str) -> Option<String> {
 }
 
 /// The name and definition of every task in the root folder of Task Scheduler
-/// that this user can read, as [`windows_definition`] reads one.
-pub(crate) fn windows_tasks() -> std::result::Result<Vec<(String, String)>, String> {
-    const SCRIPT: &str = "$ErrorActionPreference='Stop';$all=@(Get-ScheduledTask -TaskPath '\\');foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{continue};$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))}";
+/// that this user can see, as [`windows_definition`] reads one. A task that
+/// is there and cannot be read has no definition; an empty folder is not an
+/// error, though PowerShell reports it as one.
+pub(crate) type WindowsTasks = Vec<(String, Option<String>)>;
+pub(crate) fn windows_tasks() -> std::result::Result<WindowsTasks, String> {
+    const SCRIPT: &str = "$ErrorActionPreference='Stop';$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};try{$all=@(Get-ScheduledTask -TaskPath '\\')}catch{if($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*'){$all=@()}else{throw}};foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{$x=''};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))}";
     let (code, said) = seams::run_cli(
         &crate::windows_powershell::encoded(SCRIPT)?,
         None,
@@ -1398,15 +1401,20 @@ pub(crate) fn windows_tasks() -> std::result::Result<Vec<(String, String)>, Stri
         let why = said.lines().next().unwrap_or_default();
         return Err(format!("Task Scheduler did not list its tasks ({why})"));
     }
+    listed_tasks(&said).ok_or_else(|| "the list of scheduled tasks could not be read".to_owned())
+}
+
+/// The lines that [`windows_tasks`] has PowerShell write.
+fn listed_tasks(said: &str) -> Option<WindowsTasks> {
     let text = |encoded: &str| String::from_utf8(decode_base64(encoded)?).ok();
     said.lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let (name, xml) = line.trim().split_once(' ')?;
-            Some((text(name)?, text(xml)?))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.split_once(' ') {
+            Some((name, xml)) => Some((text(name)?, Some(text(xml)?))),
+            None => Some((text(line)?, None)),
         })
-        .collect::<Option<_>>()
-        .ok_or_else(|| "the list of scheduled tasks could not be read".to_owned())
+        .collect()
 }
 
 /// What a task runs, in clear text: its program, its arguments, and the
@@ -1999,6 +2007,16 @@ mod tests {
             .collect::<Result<Vec<_>>>()?
             .join(" ");
         Ok((argv[0].clone(), arguments))
+    }
+
+    /// A task whose definition cannot be read is one that is there.
+    #[test]
+    fn a_task_that_cannot_be_read_is_listed_without_its_definition() {
+        let listed = listed_tasks("YQ== PHgvPg==\r\nYg== \r\n").unwrap();
+        let task = |name: &str, xml: Option<&str>| (name.to_owned(), xml.map(str::to_owned));
+        assert_eq!(listed, [task("a", Some("<x/>")), task("b", None)]);
+        assert_eq!(listed_tasks(""), Some(Vec::new()));
+        assert_eq!(listed_tasks("not base64"), None);
     }
 
     #[test]

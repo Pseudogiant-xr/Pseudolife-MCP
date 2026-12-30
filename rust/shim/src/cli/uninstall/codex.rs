@@ -11,7 +11,7 @@
 //! the user's entry is gone ("invalid transport", Codex 0.180.0,
 //! 30 December 2026): the file is the user's, so nothing is changed until
 //! those lines are gone.
-use super::apps::{self, NAMES, hook_commands, remove_folder, rewrite};
+use super::apps::{self, NAMES, Shipped, remove_folder, rewrite};
 use super::cut::{self, toml_value};
 use super::{Machine, Plan};
 use crate::bank_store::App;
@@ -52,6 +52,17 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
         "tool_timeout_sec",
         "enabled",
     ];
+    // What setup writes there, in any spelling of the number.
+    let number = |value: &toml::Value| {
+        value
+            .as_float()
+            .or_else(|| value.as_integer().map(|number| number as f64))
+    };
+    let chosen = table.iter().find(|(name, value)| match name.as_str() {
+        "required" | "enabled" => value.as_bool() != Some(true),
+        "startup_timeout_sec" | "tool_timeout_sec" => number(value) != Some(240.0),
+        _ => false,
+    });
     match table.get("command").and_then(toml::Value::as_str) {
         Some(command) if runs_us(command) => known.extend(["command", "args", "env", "tools"]),
         Some(_) => return Entry::Other,
@@ -60,6 +71,9 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
     }
     if let Some(name) = table.keys().find(|name| !known.contains(&name.as_str())) {
         return Entry::Changed(format!("it has a \"{name}\" setting"));
+    }
+    if let Some((name, _)) = chosen {
+        return Entry::Changed(format!("its \"{name}\" is not what setup wrote"));
     }
     if let Some(args) = table.get("args").and_then(toml::Value::as_array)
         && !(args.is_empty() || (args.len() == 1 && args[0].as_str() == Some("shim")))
@@ -120,13 +134,15 @@ fn settings(machine: &Machine, data: &toml::Value) -> Vec<Vec<String>> {
     ways
 }
 
-/// Every hook command that Pseudolife wrote for this Codex home.
-fn known_hooks(home: &Path) -> Vec<String> {
-    let mut known = hook_commands();
+/// Every hook that Pseudolife wrote for this Codex home.
+fn known_hooks<'a>(machine: &'a Machine, home: &Path) -> Shipped<'a> {
+    let mut known = Shipped::new(machine);
     let mut add = |definitions: serde_json::Map<String, serde_json::Value>| {
         for definition in definitions.values() {
             for field in ["command", "commandWindows"] {
-                known.extend(definition[field].as_str().map(str::to_owned));
+                if let Some(command) = definition[field].as_str() {
+                    known.add(command.to_owned(), &[definition["timeout"].as_u64()]);
+                }
             }
         }
     };
@@ -218,29 +234,54 @@ fn ranges(numbers: &[usize]) -> String {
         .join(", ")
 }
 
+/// What becomes of the user's own entry, over which a project's lies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Nothing,
+    /// The user's, and it starts this program.
+    WithUs,
+    /// It works without this program, or there is none already.
+    Apart,
+}
+
+fn left(machine: &Machine, data: &toml::Value) -> Left {
+    let Some(server) = toml_value(data, &server()) else {
+        return Left::Apart;
+    };
+    match entry(server, |command| machine.runs_us(command)) {
+        Entry::Ours => Left::Nothing,
+        Entry::Changed(_) if server.get("command").is_some() => Left::WithUs,
+        Entry::Changed(_) | Entry::Other => Left::Apart,
+    }
+}
+
 /// The settings for our server in the projects that Codex trusts. The files
 /// are the user's: nothing of ours writes there. Where Codex would not start
 /// any more they stand in the way (`Err`); the others stay and are named.
-fn projects(
-    machine: &Machine,
-    data: &toml::Value,
-    entry_goes: bool,
-) -> Vec<Result<String, String>> {
+/// `config` is the user's own `config.toml`, which holds `data`.
+fn projects(machine: &Machine, config: &Path, data: &toml::Value) -> Vec<Result<String, String>> {
+    let user = left(machine, data);
+    let own = config;
     let config = serde_json::to_value(data).unwrap_or_default();
     let found = folders(&config, &Starts::default(), &|| false).unwrap_or_default();
     found
         .iter()
         .filter_map(|folder| {
             let path = folder.join(".codex").join("config.toml");
+            // Who trusts the home folder has the user's own settings there.
+            if runtime::same_path(&path, own) {
+                return None;
+            }
             let text = text(&path).ok()??;
             let project = cut::toml(&text).ok()?;
             let ours = toml_value(&project, &server())?.as_table()?;
+            let required = ours.get("required").and_then(toml::Value::as_bool) == Some(true);
             let why = if let Some(command) = ours.get("command") {
                 // It stands alone, and fails only where it must not.
                 if !command.as_str().is_some_and(|c| machine.runs_us(c)) {
                     return None;
                 }
-                if ours.get("required").and_then(toml::Value::as_bool) != Some(true) {
+                if !required {
                     return Some(Ok(format!(
                         "the project's own entry in {}, line(s) {} (Codex says in that folder that it cannot start; delete them to stop that)",
                         machine.shown(&path),
@@ -248,7 +289,11 @@ fn projects(
                     )));
                 }
                 "requires Pseudolife's program"
-            } else if ours.contains_key("url") || !entry_goes {
+            } else if ours.contains_key("url") {
+                return None;
+            } else if user == Left::WithUs && required {
+                "requires Pseudolife's program"
+            } else if user != Left::Nothing {
                 return None;
             } else {
                 "has settings for Pseudolife that only work together with its entry in your own settings"
@@ -277,6 +322,55 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let found_hooks = hooks_plan(machine, plan, &home, &hooks);
     config_plan(machine, plan, &home, &hooks, found_hooks);
     folder_plan(machine, plan, &home);
+    homes(machine, plan, &home);
+}
+
+/// The other Codex homes whose settings use us. This run changes only the one
+/// that `CODEX_HOME` names, or the default one, and in a home whose entry
+/// requires our program Codex would open no session without it.
+fn homes(machine: &Machine, plan: &mut Plan, current: &Path) {
+    for folder in apps::siblings(machine, ".codex") {
+        let config = folder.join("config.toml");
+        if runtime::same_path(&folder, current) || !config.is_file() {
+            continue;
+        }
+        let Some(data) = text(&config)
+            .ok()
+            .flatten()
+            .and_then(|text| cut::toml(&text).ok())
+        else {
+            continue;
+        };
+        let Some(found) = toml_value(&data, &server()) else {
+            continue;
+        };
+        let uses_us = found
+            .get("command")
+            .and_then(toml::Value::as_str)
+            .is_some_and(|command| machine.runs_us(command));
+        if !uses_us {
+            continue;
+        }
+        let command = apps::with_variable(
+            "CODEX_HOME",
+            &folder,
+            &format!("codex mcp remove {}", NAMES[0]),
+        );
+        if found.get("required").and_then(toml::Value::as_bool) == Some(true) {
+            plan.refuse(format!(
+                "your other Codex home {} requires Pseudolife's program, and Codex would open no session there without it. Run {command}, then run this again",
+                folder.display()
+            ));
+        } else {
+            plan.stays(
+                GROUP,
+                format!(
+                    "its entry in your other Codex home {}. To remove it: {command}",
+                    machine.shown(&folder)
+                ),
+            );
+        }
+    }
 }
 
 /// `hooks.json`. Returns the places of our hooks, whose approvals go too.
@@ -298,14 +392,9 @@ fn hooks_plan<'a>(
             return Vec::new();
         }
     };
-    let known = known_hooks(home);
-    let found = apps::hooks(&data, &known);
-    let changed = apps::changed_hooks(&data, &found);
-    if changed > 0 {
-        plan.stays(
-            GROUP,
-            format!("{changed} hook(s) in {shown} that name Pseudolife (you changed them)"),
-        );
+    let found = apps::hooks(&data, &known_hooks(machine, home));
+    if found.changed > 0 {
+        plan.stays(GROUP, apps::changed_hooks(found.changed, &shown));
     }
     if !found.moved.is_empty() {
         plan.notes.push(format!(
@@ -361,9 +450,7 @@ fn config_plan<'a>(
             }
             Some(Entry::Ours) | None => {}
         }
-        // A changed entry stays, and with it what a project adds to it.
-        let entry_goes = ways.contains(&server());
-        for found in projects(machine, data, entry_goes) {
+        for found in projects(machine, &config, data) {
             match found {
                 Ok(what) => plan.stays(GROUP, what),
                 Err(why) => plan.refuse(why),
@@ -386,11 +473,18 @@ fn config_plan<'a>(
                     .ok()
                     .flatten()
                     .and_then(|text| cut::json(&text).ok())
-                    .map(|data| apps::hooks(&data, &known_hooks(&home)).places)
+                    .map(|data| apps::hooks(&data, &known_hooks(machine, &home)).places)
                     .unwrap_or_default();
                 apps::locked(&config, "Codex", || {
                     rewrite(App::Codex, &config, |text| {
                         let data = cut::toml(text)?;
+                        // A project can have got its settings since the plan.
+                        if let Some(why) = projects(machine, &config, &data)
+                            .into_iter()
+                            .find_map(Result::err)
+                        {
+                            return Err(why);
+                        }
                         let mut ways = settings(machine, &data);
                         ways.extend(approvals(&data, &hooks, &places));
                         cut::toml_without(text, &ways)
@@ -407,13 +501,15 @@ fn config_plan<'a>(
             format!("its hooks in {}", machine.shown(&hooks)),
             move || {
                 let cut = |text: &str| {
-                    let known = known_hooks(&home);
+                    let known = known_hooks(machine, &home);
                     cut::json_without(text, &apps::hooks(&cut::json(text)?, &known).ways)
                 };
                 // Setup made the file where Codex had none.
-                let left = text(&hooks)?.map(|text| cut(&text)).transpose()?.flatten();
-                if left.is_some_and(|left| no_hooks(&left)) {
-                    return apps::remove_file(&hooks);
+                if let Some(before) = text(&hooks)?
+                    && cut(&before)?.is_some_and(|left| no_hooks(&left))
+                    && hooks.symlink_metadata().is_ok_and(|meta| meta.is_file())
+                {
+                    return apps::remove_unchanged(&hooks, before.as_bytes());
                 }
                 rewrite(App::Codex, &hooks, cut)
             },
@@ -430,16 +526,14 @@ fn no_hooks(text: &str) -> bool {
 /// Whether setup writes a file or folder of this name into
 /// `<Codex home>/pseudolife`.
 fn written_by_setup(name: &str) -> bool {
-    let first = name.split(".bak-pseudolife-").next().unwrap_or_default();
     matches!(
-        first,
+        name,
         "hooks"
             | "agents"
             | "token"
             | "connection.json"
             | "hook-trust.json"
             | "hook-reapproval-pending.json"
-            | LOCK_NAME
     )
 }
 
@@ -450,6 +544,8 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
         .into_iter()
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
+        // The copies are named with all others.
+        .filter(|name| name != LOCK_NAME && !apps::is_copy(name))
         .collect();
     let (mine, others): (Vec<_>, Vec<_>) = names.iter().partition(|name| written_by_setup(name));
     if !others.is_empty() {
@@ -464,14 +560,18 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
             .join("data")
             .join("pseudolife-memory-pseudolife-mcp"),
         home.join(".tmp").join("marketplaces").join(MARKETPLACE),
-        home.join(LOCK_NAME),
     ]
     .into_iter()
     .filter(|path| path.symlink_metadata().is_ok())
     .collect();
     let mut shown: Vec<String> = paths.iter().map(|path| machine.shown(path)).collect();
-    if others.is_empty() && own.symlink_metadata().is_ok() || !mine.is_empty() {
+    let empty = std::fs::read_dir(&own).is_ok_and(|mut names| names.next().is_none());
+    if !mine.is_empty() || empty || own.join(LOCK_NAME).exists() {
         shown.insert(0, machine.shown(&own));
+    }
+    let lock = home.join(LOCK_NAME);
+    if lock.exists() {
+        shown.push(machine.shown(&lock));
     }
     if shown.is_empty() {
         return;
@@ -481,12 +581,24 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
         GROUP,
         format!("its files in {}", shown.join(", ")),
         move || {
-            for path in &paths {
-                remove_folder(path)?;
-                crate::fault::point();
+            let remove = || {
+                paths.iter().try_for_each(|path| {
+                    remove_folder(path)?;
+                    crate::fault::point();
+                    Ok(())
+                })
+            };
+            // Setup writes that folder under a lock in it.
+            if own.is_dir() {
+                apps::locked(&own.join("connection.json"), "Codex", remove)?;
+            } else {
+                remove()?;
             }
             // It stays while anything else is in it.
             let _ = std::fs::remove_dir(&own);
+            if lock.exists() {
+                apps::locked(&lock, "Codex", || Ok(()))?;
+            }
             Ok(())
         },
     );

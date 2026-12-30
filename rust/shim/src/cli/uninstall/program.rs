@@ -1,8 +1,10 @@
-//! The program: its earlier versions first, then the way to it from the
-//! command line, the launcher, and the version that is running this.
+//! The program: its earlier versions first, then the launcher, the version
+//! that is running this, and the way to it from the command line.
 //!
-//! In this order a run that stops keeps a launcher that starts, or leaves no
-//! launcher at all: never one that finds no version to start.
+//! Until the launcher goes, the same command goes on from where a run
+//! stopped. After it nothing starts Pseudolife any more, and what a run that
+//! stops there leaves is files without a use: the guide names their folder,
+//! and an install or the next run of any copy of this program finishes it.
 //!
 //! A program that runs keeps its file on Windows. The file can be renamed,
 //! so it moves into a folder of its own beside the others, and a small
@@ -119,25 +121,6 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 .try_for_each(|path| remove_version(layout, path))
         });
     }
-    if let Some(link) = link(layout) {
-        plan.step(
-            GROUP,
-            format!("the command {}", machine.shown(&link)),
-            move || {
-                // Looked at again: it can lead elsewhere by now.
-                match self::link(layout) {
-                    Some(link) => remove_file(&link),
-                    None => Ok(()),
-                }
-            },
-        );
-    }
-    #[cfg(windows)]
-    if layout.user_path && path::listed(layout) {
-        plan.step(GROUP, "its folder in your PATH", move || {
-            path::remove(layout)
-        });
-    }
     if (launcher && launcher_is_ours(layout))
         || current(layout).is_some()
         || !entries(bin, |name| beside_launcher(layout, name)).is_empty()
@@ -159,6 +142,25 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 Ok(())
             },
         );
+    }
+    if let Some(link) = link(layout) {
+        plan.step(
+            GROUP,
+            format!("the command {}", machine.shown(&link)),
+            move || {
+                // Looked at again: it can lead elsewhere by now.
+                match self::link(layout) {
+                    Some(link) => remove_file(&link),
+                    None => Ok(()),
+                }
+            },
+        );
+    }
+    #[cfg(windows)]
+    if layout.user_path && path::listed(layout) {
+        plan.step(GROUP, "its folder in your PATH", move || {
+            path::remove(layout)
+        });
     }
 }
 

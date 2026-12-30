@@ -123,6 +123,12 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     const GROUP: &str = "Files";
     let all = found(&machine.data);
     let shown = machine.shown(&machine.data);
+    if machine.data.join("tunnel").is_dir() {
+        plan.notes.push(format!(
+            "The folder of the earlier ChatGPT tunnel goes, too. It can hold an OpenAI key that still works, so delete that key at {}.",
+            crate::cli::tunnel::KEYS_URL
+        ));
+    }
     let mut remove = |what: String, wanted: Item| {
         if all.iter().any(|(_, item)| *item == wanted) {
             plan.step(GROUP, what, move || {

@@ -52,19 +52,25 @@ fn hook(command: &str) -> String {
 
 #[test]
 fn only_the_hooks_that_an_installer_wrote_go() {
-    let known = hook_commands();
-    let ours = known[0].clone();
-    assert!(known.iter().any(|command| command.starts_with("echo '")));
+    let machine = crate::cli::uninstall::background::tests::machine();
+    let shipped = Shipped::new(&machine);
+    let ours = "pseudolife-mcp briefing --hook-json";
+    assert!(
+        shipped
+            .commands
+            .iter()
+            .any(|(command, _)| command.starts_with("echo 'Pseudolife coordination:"))
+    );
     let file = format!(
         "{{\"hooks\":{{\"SessionStart\":[{{\"hooks\":[{}]}},{{\"hooks\":[{},{}]}}],\"SessionEnd\":[{{\"hooks\":[{}]}}],\"Stop\":[{{\"hooks\":[{}]}}]}}}}",
-        hook(&ours),
+        hook(ours),
         hook("mine"),
-        hook(&ours),
+        hook(ours),
         hook("pseudolife-mcp episode-end"),
         hook("pseudolife-mcp briefing | tee log"),
     );
     let data = cut::json(&file).unwrap();
-    let found = hooks(&data, &known);
+    let found = hooks(&data, &shipped);
     assert_eq!(
         found.places,
         [
@@ -74,7 +80,7 @@ fn only_the_hooks_that_an_installer_wrote_go() {
         ]
     );
     assert_eq!(found.moved, [("SessionStart".to_owned(), 1, 0)]);
-    assert_eq!(changed_hooks(&data, &found), 1);
+    assert_eq!(found.changed, 1);
     let left = cut::json_without(&file, &found.ways).unwrap().unwrap();
     assert_eq!(
         left,
@@ -84,4 +90,46 @@ fn only_the_hooks_that_an_installer_wrote_go() {
             hook("pseudolife-mcp briefing | tee log")
         )
     );
+}
+
+/// The same command, by name, by the program's path as a client without the
+/// plugin gets it, and with one thing changed.
+#[test]
+fn a_hook_with_one_changed_setting_is_the_users() {
+    let machine = crate::cli::uninstall::background::tests::machine();
+    let mut shipped = Shipped::new(&machine);
+    shipped.add("bash /c/run.sh session-start.sh".into(), &[Some(15)]);
+    let path = machine.layout.launcher.with_extension("");
+    let path = path.display().to_string().replace('\\', "/");
+    let of = |group: &str| {
+        let text = format!("{{\"hooks\":{{\"SessionStart\":[{group}]}}}}");
+        let found = hooks(&cut::json(&text).unwrap(), &shipped);
+        (found.places.len(), found.changed)
+    };
+    let group = |hook: &str| format!("{{\"hooks\":[{hook}]}}");
+    for command in [
+        "pseudolife-mcp briefing --hook-json".to_owned(),
+        format!("{path} briefing --hook-json"),
+        format!("{path} briefing --hook-json --coordination"),
+        format!("{path} prompt-hook"),
+        "docker exec -i pseudolife-mcp-daemon pseudolife-mcp prompt-hook".to_owned(),
+    ] {
+        assert_eq!(of(&group(&hook(&command))), (1, 0), "{command}");
+    }
+    let codex = |timeout: &str| {
+        format!("{{\"type\":\"command\",\"command\":\"bash /c/run.sh session-start.sh\"{timeout}}}")
+    };
+    assert_eq!(of(&group(&codex(",\"timeout\":15"))), (1, 0));
+    let plain = hook("pseudolife-mcp briefing --hook-json");
+    for changed in [
+        group(&codex(",\"timeout\":60")),
+        group(&codex("")),
+        group(&codex(",\"timeout\":15,\"async\":true")),
+        format!("{{\"matcher\":\"startup\",\"hooks\":[{plain}]}}"),
+        group(&hook(&format!("{path} briefing --hook-json --max-world 1"))),
+    ] {
+        assert_eq!(of(&changed), (0, 1), "{changed}");
+    }
+    // Another program that has the same words after its name.
+    assert_eq!(of(&group(&hook("/other/tool prompt-hook"))), (0, 0));
 }

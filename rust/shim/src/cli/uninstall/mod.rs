@@ -8,7 +8,8 @@
 //! 2. the apps, Codex first: Codex opens no session while a server it
 //!    requires has lost its program (#2739);
 //! 3. the logins and the working files;
-//! 4. the program, the launcher after everything that needs it.
+//! 4. the program, whose launcher goes after everything that needs it. Until
+//!    then the same command can be run again.
 //!
 //! Every step looks at the computer again when its turn comes, and finds
 //! nothing to do where an earlier run already did it. A step that fails ends
@@ -255,21 +256,24 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
 enum Bank {
     /// These containers, or none where only its record is left.
     Here(Vec<String>),
-    /// An app uses one here, and Docker does not answer.
+    /// Its record is here, and Docker does not answer.
     Silent(String),
+    /// Docker does not answer, and an app names this computer's own address,
+    /// which can also lead to another computer.
+    Perhaps(String),
 }
 
 impl Bank {
     fn refusal(&self) -> String {
-        let ways_on = format!(
-            "To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. To remove the bank's program as well, follow {GUIDE}"
-        );
         match self {
             Self::Here(_) => format!(
-                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. {ways_on}"
+                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. To remove the bank's program as well, follow {GUIDE}"
             ),
             Self::Silent(why) => format!(
-                "your apps use a memory bank on this computer, and Docker does not answer ({why}). Start Docker and run this again. {ways_on}"
+                "this computer runs a memory bank of its own, and Docker does not answer ({why}). Start Docker and run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
+            ),
+            Self::Perhaps(why) => format!(
+                "your apps reach their memory bank at this computer's own address, and Docker does not answer ({why}), so this command cannot tell whether the bank runs here. If it does, start Docker and run this again. If the address leads to another computer, for example through an SSH tunnel, run: pseudolife-mcp uninstall --clients-only"
             ),
         }
     }
@@ -285,6 +289,9 @@ impl Bank {
             }
             Self::Silent(why) => {
                 format!("the memory bank with everything in it (Docker does not answer: {why})")
+            }
+            Self::Perhaps(why) => {
+                format!("a memory bank, if one runs here (Docker does not answer: {why})")
             }
         }
     }
@@ -302,7 +309,8 @@ fn bank(machine: &Machine) -> Option<Bank> {
         Ok(_) => None,
         // Without an answer from Docker its record says that there is one, or
         // an app that uses a bank at this computer's own address.
-        Err(why) => (record.is_file() || apps::local_bank()).then_some(Bank::Silent(why)),
+        Err(why) if record.is_file() => Some(Bank::Silent(why)),
+        Err(why) => apps::local_bank().then_some(Bank::Perhaps(why)),
     }
 }
 
@@ -394,16 +402,36 @@ fn uninstall(options: &Options) -> u8 {
     }
     // The background jobs are stopped by now, so these are open sessions.
     let running = program::others_running(&machine.layout);
+    let mut failed = Vec::new();
     for step in program {
-        if let Err(why) = (step.run)() {
+        let Err(why) = (step.run)() else { continue };
+        if machine.layout.launcher.exists() {
             complain(&format!(
-                "the program could not be removed: {why}. Everything else is gone. Run the same command again"
+                "the program could not be removed: {why}. Everything else is gone, and the program still works. Once this is solved, run the same command again"
             ));
             return NOT_DONE;
         }
+        // Without the launcher there is no second run, so this one goes on.
+        failed.push(why);
     }
-    drop(locks);
+    // Windows deletes no file that is open, so there the locks end first.
+    let locks = if cfg!(windows) {
+        drop(locks);
+        None
+    } else {
+        Some(locks)
+    };
     let left = program::finish(&machine);
+    drop(locks);
+    if !failed.is_empty() {
+        let base = machine.layout.root.parent().unwrap_or(&machine.layout.root);
+        complain(&format!(
+            "Pseudolife no longer runs on this computer, but this is left: {}. Once that is solved, delete the folder {} yourself",
+            failed.join("; "),
+            base.display()
+        ));
+        return NOT_DONE;
+    }
     say("Pseudolife is removed from this computer.\n");
     if !found.stays.is_empty() {
         say("What stays is listed above.\n");
@@ -467,6 +495,10 @@ mod tests {
     #[test]
     fn only_a_plain_yes_is_an_answer() {
         assert!(["y\n", "Y", "yes\r\n", " Yes "].into_iter().all(is_yes));
-        assert!(!["", "\n", "n", "no", "yep", "--yes"].into_iter().any(is_yes));
+        assert!(
+            !["", "\n", "n", "no", "yep", "--yes"]
+                .into_iter()
+                .any(is_yes)
+        );
     }
 }

@@ -579,6 +579,10 @@ pub(super) fn block(bytes: &[u8], separated: bool) -> Block {
             for gap in [b"\r\n\r\n".as_slice(), b"\n\n"] {
                 if out[..start].ends_with(gap) {
                     start -= gap.len();
+                    // What the user wrote right below stays a line of its own.
+                    if start > 0 && out[start - 1] != b'\n' && range.end < out.len() {
+                        start += gap.len() / 2;
+                    }
                     break;
                 }
             }

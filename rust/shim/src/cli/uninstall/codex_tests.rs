@@ -13,11 +13,20 @@ fn an_entry_with_one_added_setting_is_the_users() {
         ("cwd = \"/w\"\n", "cwd"),
         ("args = [\"-v\"]\n", "arguments"),
         ("disabled_tools = [\"memory_forget\"]\n", "disabled_tools"),
+        ("tool_timeout_sec = 60\n", "tool_timeout_sec"),
+        ("enabled = false\n", "enabled"),
     ] {
         match whose(&format!("{added}{OURS}")) {
             Entry::Changed(why) => assert!(why.contains(named), "{why}"),
             other => panic!("{added}: {other:?}"),
         }
+    }
+    // Setup keeps a number that it finds, and Codex can write ours without
+    // its decimals.
+    assert_eq!(whose(&OURS.replace("240.0", "240")), Entry::Ours);
+    for (from, to) in [("240.0", "20"), ("required = true", "required = false")] {
+        let chosen = whose(&OURS.replace(from, to));
+        assert!(matches!(chosen, Entry::Changed(_)), "{to}");
     }
     let more = OURS.replace("[env]\n", "[env]\nHTTP_PROXY = \"p\"\n");
     assert!(matches!(whose(&more), Entry::Changed(_)));

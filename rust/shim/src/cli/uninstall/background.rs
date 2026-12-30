@@ -9,12 +9,78 @@ use std::path::{Path, PathBuf};
 
 const GROUP: &str = "Background";
 
-/// The commands of this program that run without a person.
-const VERBS: [&str; 4] = ["extractor-shim", "update", "backup", "tunnel"];
+/// The commands of this program that a job of ours runs. A job of the user's
+/// can run others.
+const VERBS: [&str; 3] = ["extractor-shim", "update", "tunnel"];
+
+/// The lines that our releases wrote into a service or its timer, beside the
+/// program, the time and the variables.
+const WRITTEN: [&str; 18] = [
+    "[Unit]",
+    "[Service]",
+    "[Timer]",
+    "[Install]",
+    "After=network-online.target",
+    "Type=oneshot",
+    "Type=simple",
+    "Restart=on-failure",
+    "RestartSec=5",
+    "RestartSec=60",
+    "StandardOutput=null",
+    "StandardError=journal",
+    "SuccessExitStatus=3 4",
+    "UMask=0077",
+    "Persistent=true",
+    "RandomizedDelaySec=300",
+    "WantedBy=default.target",
+    "WantedBy=timers.target",
+];
+
+/// How the lines begin that name a job of ours.
+const TITLES: [&str; 5] = [
+    "Description=Native claude extractor CLI shim",
+    "Description=Native codex extractor CLI shim",
+    "Description=Pseudolife-MCP unattended ",
+    "Description=Optional Pseudolife MCP tunnel (",
+    "# PseudolifeTunnelOwner:",
+];
+
+/// Whether a release of ours wrote each line of the service or timer `text`.
+/// With any other line in it the user changed it.
+fn as_written(text: &str) -> bool {
+    let variables = |value: &str| {
+        crate::extractor_shim::restart::systemd_words(value).is_some_and(|words| {
+            words
+                .iter()
+                .all(|word| word.starts_with("PSEUDOLIFE_") || word.starts_with("XDG_DATA_HOME="))
+        })
+    };
+    let daily = |time: &str| {
+        let digits: Vec<_> = time.split(':').collect();
+        digits.len() == 3
+            && digits[2] == "00"
+            && digits
+                .iter()
+                .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    text.lines().map(str::trim_end).all(|line| {
+        line.is_empty()
+            || WRITTEN.contains(&line)
+            || line.starts_with("ExecStart=")
+            || TITLES.iter().any(|title| line.starts_with(title))
+            || line.strip_prefix("Environment=").is_some_and(variables)
+            || line.strip_prefix("OnCalendar=*-*-* ").is_some_and(daily)
+    })
+}
 
 fn runs_a_job(machine: &Machine, words: &[String]) -> bool {
     matches!(words, [program, verb, ..]
         if machine.runs_us(program) && VERBS.contains(&verb.as_str()))
+}
+
+/// Whether a job names this program anywhere.
+fn uses_us(machine: &Machine, words: &[String]) -> bool {
+    words.iter().any(|word| machine.runs_us(word))
 }
 
 pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -30,9 +96,9 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 /// Whose a job is.
 #[derive(Debug, PartialEq, Eq)]
 enum Job {
-    /// It only starts this program.
+    /// It is as an installer of ours wrote it.
     Ours,
-    /// It starts this program, and something else belongs to it.
+    /// It uses this program, and the user wrote or changed it.
     More,
     Other,
 }
@@ -63,9 +129,25 @@ fn unit(machine: &Machine, text: &str) -> Job {
         })
         .collect();
     match starts.as_slice() {
-        [("ExecStart", words)] if runs_a_job(machine, words) => Job::Ours,
-        all if all.iter().any(|(_, words)| runs_a_job(machine, words)) => Job::More,
+        [("ExecStart", words)] if runs_a_job(machine, words) && as_written(text) => Job::Ours,
+        all if all.iter().any(|(_, words)| uses_us(machine, words)) => Job::More,
         _ => Job::Other,
+    }
+}
+
+/// Whose the service `name` is, with the timer that starts it. One of the
+/// two can be gone after a run that stopped in the middle.
+fn unit_and_timer(machine: &Machine, folder: &Path, name: &str) -> Job {
+    let service = folder.join(format!("{name}.service"));
+    let whose = match std::fs::read_to_string(&service) {
+        Ok(text) => unit(machine, &text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Job::Ours,
+        Err(_) => Job::Other,
+    };
+    let clock = timer(folder, name).and_then(|path| std::fs::read_to_string(path).ok());
+    match whose {
+        Job::Ours if clock.is_some_and(|text| !as_written(&text)) => Job::More,
+        whose => whose,
     }
 }
 
@@ -145,17 +227,17 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     for service in services {
         let shown = machine.shown(&service);
         let name = stem(&service);
-        let whose = std::fs::read_to_string(&service)
-            .map_or_else(|_| Job::Other, |text| unit(machine, &text));
-        let gone = !service.exists();
-        match whose {
+        match unit_and_timer(machine, &folder, &name) {
             Job::Ours => {}
-            Job::Other if gone => {}
             Job::More => {
+                let clock = match timer(&folder, &name) {
+                    Some(_) => format!("{name}.timer "),
+                    None => String::new(),
+                };
                 plan.stays(
                     GROUP,
                     format!(
-                        "the service {shown} (it does more than start Pseudolife; you wrote that)"
+                        "the service {shown} (you wrote or changed it). It cannot start Pseudolife any more; to switch it off: systemctl --user disable --now {clock}{name}.service"
                     ),
                 );
                 continue;
@@ -187,14 +269,8 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 /// last: while it is there, another run knows what else belongs to it.
 fn remove_unit(machine: &Machine, folder: &Path, name: &str) -> Result<(), String> {
     let service = folder.join(format!("{name}.service"));
-    match std::fs::read_to_string(&service) {
-        Ok(text) if unit(machine, &text) != Job::Ours => {
-            return Err(format!("{} changed meanwhile", service.display()));
-        }
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {error}", service.display()));
-        }
-        _ => {}
+    if unit_and_timer(machine, folder, name) != Job::Ours {
+        return Err(format!("{} changed meanwhile", service.display()));
     }
     let timer = timer(folder, name);
     if timer.is_none() && !service.exists() {
@@ -273,12 +349,43 @@ fn agent(text: &str) -> Option<(String, Vec<String>)> {
     Some((label, words))
 }
 
+/// Whose a LaunchAgent is, with its label. The only ones that a release of
+/// ours wrote started the tunnel, which is retired.
+fn mac_job(machine: &Machine, text: &str) -> Option<(String, Job)> {
+    const KEYS: [&str; 7] = [
+        "Label",
+        "PseudolifeTunnelOwner",
+        "ProgramArguments",
+        "RunAtLoad",
+        "KeepAlive",
+        "SuccessfulExit",
+        "ProcessType",
+    ];
+    let (label, words) = agent(text)?;
+    let mut keys = text
+        .split("<key>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</key>").next());
+    let job = if runs_a_job(machine, &words)
+        && text.contains("<key>PseudolifeTunnelOwner</key>")
+        && keys.all(|key| KEYS.contains(&key))
+    {
+        Job::Ours
+    } else if uses_us(machine, &words) {
+        Job::More
+    } else {
+        Job::Other
+    };
+    Some((label, job))
+}
+
 fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let folder = machine.home.join("Library").join("LaunchAgents");
-    let ours = move |path: &Path| {
-        let (label, words) = agent(&std::fs::read_to_string(path).ok()?)?;
-        runs_a_job(machine, &words).then_some(label)
-    };
+    let whose = move |path: &Path| mac_job(machine, &std::fs::read_to_string(path).ok()?);
+    #[cfg(unix)]
+    let user = rustix::process::geteuid().as_raw();
+    #[cfg(not(unix))]
+    let user = 0;
     let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
         .into_iter()
         .flatten()
@@ -287,7 +394,18 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         .collect();
     files.sort();
     for path in files {
-        let Some(label) = ours(&path) else {
+        let (label, job) = whose(&path).unwrap_or_else(|| (String::new(), Job::Other));
+        if job == Job::More {
+            plan.stays(
+                GROUP,
+                format!(
+                    "the job {} (you wrote or changed it). It cannot start Pseudolife any more; to switch it off: launchctl bootout gui/{user}/{label}",
+                    machine.shown(&path)
+                ),
+            );
+            continue;
+        }
+        if job == Job::Other {
             if stem(&path).contains("pseudolife") {
                 plan.stays(
                     GROUP,
@@ -298,15 +416,11 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 );
             }
             continue;
-        };
+        }
         plan.step(GROUP, format!("the job {label}"), move || {
-            if ours(&path).as_ref() != Some(&label) {
+            if whose(&path) != Some((label.clone(), Job::Ours)) {
                 return Ok(());
             }
-            #[cfg(unix)]
-            let user = rustix::process::geteuid().as_raw();
-            #[cfg(not(unix))]
-            let user = 0;
             let job = format!("gui/{user}/{label}");
             let run = |verb: &str| {
                 let argv = ["launchctl", verb, &job].map(str::to_owned);
@@ -352,12 +466,24 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
     let launcher = machine.layout.launcher.to_string_lossy().to_lowercase();
     if runs.contains(&launcher)
         || runs.contains(&launcher.replace('\'', "''"))
-        || name.to_lowercase().starts_with("pseudolife")
+        || named_like_us(name)
     {
         Task::More
     } else {
         Task::Other
     }
+}
+
+fn named_like_us(name: &str) -> bool {
+    name.to_lowercase().starts_with("pseudolife")
+}
+
+/// The step that shows why a task cannot be read.
+fn look_at(name: &str) -> String {
+    format!(
+        "Run Export-ScheduledTask -TaskName '{}' in PowerShell to see why",
+        name.replace('\'', "''")
+    )
 }
 
 fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -371,6 +497,22 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         }
     };
     for (name, xml) in all {
+        let Some(xml) = xml else {
+            if named_like_us(&name) {
+                plan.refuse(format!(
+                    "the scheduled task '{name}' could not be read, so nobody can tell what it starts. {}, then run this again",
+                    look_at(&name)
+                ));
+            } else {
+                plan.stays(
+                    GROUP,
+                    format!(
+                        "the scheduled task '{name}', which could not be read. If it starts Pseudolife, remove it: schtasks /Delete /TN \"{name}\""
+                    ),
+                );
+            }
+            continue;
+        };
         match task(machine, &name, &xml) {
             Task::Other => {}
             Task::More => plan.stays(
@@ -395,9 +537,15 @@ fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), Stri
     let now = crate::cli::update::schedules::windows_tasks()?
         .into_iter()
         .find(|(other, _)| other == name);
-    match now.map(|(_, xml)| task(machine, name, &xml)) {
+    match now.map(|(_, xml)| xml.map(|xml| task(machine, name, &xml))) {
         None => return Ok(()),
-        Some(now) if now == *planned => {}
+        Some(None) => {
+            return Err(format!(
+                "the scheduled task '{name}' could not be read. {}",
+                look_at(name)
+            ));
+        }
+        Some(Some(now)) if now == *planned => {}
         Some(_) => return Err(format!("the scheduled task '{name}' changed meanwhile")),
     }
     if let Task::Extractor(kind) = planned {
@@ -415,4 +563,4 @@ fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), Stri
 
 #[cfg(test)]
 #[path = "background_tests.rs"]
-mod tests;
+pub(super) mod tests;
