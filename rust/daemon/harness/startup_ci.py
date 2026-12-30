@@ -158,6 +158,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
     "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
     "dream::run::preimage_tests::forget_sources::copies::a_refused_event_delete_leaves_the_note_and_event_together",
+    "dream::run::preimage_tests::forget_sources::copies::a_forget_between_event_and_journal_leaves_no_actor_or_description",
+    "dream::run::preimage_tests::forget_sources::copies::an_undo_waiting_on_a_forget_never_names_the_actor",
     "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
     "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
     "dream::run::preimage_tests::forget_sources::a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_say",

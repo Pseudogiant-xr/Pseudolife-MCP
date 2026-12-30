@@ -522,6 +522,8 @@ pub(crate) async fn rollback(
                 .collect()
         };
         let done = if row.kind == "event" {
+            #[cfg(test)]
+            gap::pause("event-undo").await;
             undo.event(row).await
         } else {
             undo.slot(&key, &unit).await

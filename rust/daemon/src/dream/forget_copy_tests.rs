@@ -186,3 +186,47 @@ async fn a_refused_event_delete_leaves_the_note_and_event_together() {
         1
     );
 }
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_forget_between_event_and_journal_leaves_no_actor_or_description() {
+    let (svc, ready) = fixture_service().await;
+    let app = test_app(&svc);
+    let id = store_note(&svc, &ready, &caller(), NOTE).await;
+    let events = "SELECT count(*) FROM chronicle_events";
+    let journal = "SELECT count(*) FROM dream_run_slots WHERE kind='event'";
+    let (reached, go) = crate::dream::rollback::gap::install("event-journal");
+    tokio::join!(dated(&svc, &ready, id), async {
+        reached.notified().await;
+        assert_eq!(count(&ready, events).await, 1);
+        assert_eq!(count(&ready, journal).await, 0);
+        let args = json!({"scope":"memory","text":NOTE});
+        assert_eq!(call(&app, "memory_forget", args).await["deleted_count"], 1);
+        go.notify_one();
+    });
+    assert_eq!(count(&ready, events).await, 0);
+    assert_eq!(count(&ready, journal).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn an_undo_waiting_on_a_forget_never_names_the_actor() {
+    let (svc, ready) = fixture_service().await;
+    let id = store_note(&svc, &ready, &caller(), NOTE).await;
+    dated(&svc, &ready, id).await;
+    let (reached, go) = crate::dream::rollback::gap::install("event-undo");
+    let (rolled, ()) = tokio::join!(roll_back(&svc, &ready), async {
+        reached.notified().await;
+        let out = post(&svc, "/api/delete", json!({"text":NOTE})).await;
+        assert_eq!(out["events_deleted_count"], 1);
+        go.notify_one();
+    });
+    assert_eq!(outcomes(&rolled), ["skipped:already_gone"]);
+    assert_eq!(rolled["details"][0]["entity"], "", "{rolled}");
+    // An ordinary undo still names the actor.
+    let id = store_note(&svc, &ready, &caller(), NOTE).await;
+    dated(&svc, &ready, id).await;
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["reverted"]);
+    assert_eq!(rolled["details"][0]["entity"], "Dog club");
+}

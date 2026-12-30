@@ -1754,6 +1754,8 @@ impl Pass<'_> {
             return Ok(());
         }
         self.c.events_inserted += 1;
+        #[cfg(test)]
+        super::rollback::gap::pause("event-journal").await;
         if let Some(run_id) = self.run_id {
             let row = SlotRow {
                 seq: self.c.run_seq,
