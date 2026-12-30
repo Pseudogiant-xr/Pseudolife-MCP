@@ -1186,6 +1186,19 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
         row.prev.as_ref().map_or("", |p| p.0.as_str()),
     ])?;
     let _ws = ready.write.lock().await;
+    if let Some(id) = row.chronicle_event_id {
+        // A forget can land between event insertion and journaling.
+        let gone = crate::txn::with_client(ready.storage.client(), |db| async move {
+            db.query_opt("SELECT 1 FROM chronicle_events WHERE id=$1", &[&id])
+                .await
+        })
+        .await
+        .map_err(internal)?
+        .is_none();
+        if gone {
+            return Ok(());
+        }
+    }
     let entity_norm = norm_key(&row.entity);
     let attribute_norm = row
         .attribute_norm
@@ -1234,7 +1247,9 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
     .map_err(internal)
 }
 
-/// `add_chronicle_event` (`storage/postgres.py:3315-3344`): `(id, inserted)`.
+/// Return the event id and whether it was inserted. A dream can finish
+/// extracting after a correction or deletion. Recheck the source under
+/// the write lock and skip stale results before looking for duplicates.
 async fn add_chronicle_event(
     ready: &Ready,
     occurred_at: Option<&str>,
@@ -1243,14 +1258,23 @@ async fn add_chronicle_event(
     description: &str,
     episode: Option<&str>,
     src_entry_id: Option<i64>,
-) -> Result<(i64, bool), ToolError> {
+) -> Result<Option<(i64, bool)>, ToolError> {
     encodable(&[
         actor,
         description,
         phrase.unwrap_or(""),
         occurred_at.unwrap_or(""),
     ])?;
-    let _ws = ready.write.lock().await;
+    let ws = ready.write.lock().await;
+    if let Some(id) = src_entry_id {
+        let states = crate::fact_set::entry_states(ready, &ws, vec![id]).await?;
+        if !matches!(
+            crate::fact_set::state_of(&states, &ws, id),
+            crate::stores::sources::EntryState::Live
+        ) {
+            return Ok(None);
+        }
+    }
     let actor_norm = norm_key(actor);
     let description_norm = norm_value(description);
     let recorded = now();
@@ -1289,6 +1313,7 @@ async fn add_chronicle_event(
         Ok::<_, tokio_postgres::Error>((r.get::<_, i64>(0), true))
     })
     .await
+    .map(Some)
     .map_err(internal)
 }
 
@@ -1711,7 +1736,7 @@ impl Pass<'_> {
             .date
             .clone()
             .filter(|d| self.batch_has_date && d.is_ascii());
-        let (ev_id, inserted) = add_chronicle_event(
+        let Some((ev_id, inserted)) = add_chronicle_event(
             self.ready,
             occurred.as_deref(),
             ev.date_phrase.as_deref(),
@@ -1720,7 +1745,10 @@ impl Pass<'_> {
             episode.as_deref(),
             src_id,
         )
-        .await?;
+        .await?
+        else {
+            return Ok(());
+        };
         if !inserted {
             self.c.events_duplicate += 1;
             return Ok(());
