@@ -1,0 +1,9 @@
+# A client built here would ask this computer's own bank through the proxy
+# that the environment names, which cannot reach it. clippy cannot name the
+# `Default` of these types, which is `new`.
+disallowed-methods = [
+    { path = "reqwest::Client::builder", reason = "use crate::http_client::builder(), which reaches a loopback address without a proxy" },
+    { path = "reqwest::Client::new", reason = "use crate::http_client::builder(), which reaches a loopback address without a proxy" },
+    { path = "reqwest::ClientBuilder::new", reason = "use crate::http_client::builder(), which reaches a loopback address without a proxy" },
+    { path = "reqwest::get", reason = "use crate::http_client::builder(), which reaches a loopback address without a proxy" },
+]

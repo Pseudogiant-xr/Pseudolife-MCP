@@ -154,7 +154,7 @@ pub(crate) async fn wait_for_credential(
 
 pub(crate) async fn verify_installer_credential(pair: &TokenFor) -> Result<(), SetupError> {
     let url = pair.url();
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| SetupError("The installer could not start the credential check. Check the HTTPS and proxy settings, then rerun the installer."))?;
@@ -423,6 +423,15 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::time::Duration;
+
+    #[test]
+    fn the_installers_check_of_a_codex_app() {
+        use crate::http_client::tests::{reaches_the_bank, wait};
+        reaches_the_bank(|url| {
+            let pair = crate::bank_store::given(&url, "fixture-token");
+            wait(verify_installer_credential(&pair)).unwrap();
+        });
+    }
     use tokio::time::{Instant, sleep};
 
     const URL: &str = "https://daemon.example.com";

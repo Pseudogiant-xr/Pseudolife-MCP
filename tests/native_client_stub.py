@@ -10,8 +10,9 @@ block defines these stand-ins after the slice. Environment:
 - ``FAKE_LAUNCHER``: where the stub launcher is written and found.
 - ``FAKE_MIGRATE_EXIT``: the launcher's ``installer migrate-registrations
   --client X`` reports ``moved X ...`` for ``0``, ``X already runs the native
-  client ...`` for ``4``, and otherwise (default ``3``) that it left the
-  registration alone, as the real step does for a bare or custom command.
+  client ...`` for ``4``, ``X has a launcher that is gone: ...`` for
+  ``5``, and otherwise (default ``3``) that it left the registration alone, as
+  the real step does for a bare or custom command.
 - ``FAKE_KEEP_LAUNCHER``: set, a launcher the test already wrote at
   ``FAKE_LAUNCHER`` is kept (a test's own stub that answers ``connect`` or
   ``pair``) instead of being replaced by the stub launcher.
@@ -68,6 +69,7 @@ if [ "$1" = installer ] && [ "$2" = migrate-registrations ]; then
     case "${FAKE_MIGRATE_EXIT:-3}" in
         0) echo "moved $4 to the native client at $0 (each changed file has a private backup)" ;;
         4) echo "$4 already runs the native client; nothing changed" ;;
+        5) echo "$4 has a launcher that is gone: correct the fixture entry" ;;
         *) echo "no registration moved; nothing changed ($4 still runs another command: left as it is)" ;;
     esac
 fi
@@ -115,7 +117,7 @@ function Install-NativeClient {
             '@echo off',
             'if defined CALL_LOG echo launcher^|%*>>"%CALL_LOG%"',
             'if "%1 %2"=="installer migrate-registrations" (',
-            '  if "%FAKE_MIGRATE_EXIT%"=="0" (echo moved %4 to the native client at %~f0 ^(each changed file has a private backup^)) else if "%FAKE_MIGRATE_EXIT%"=="4" (echo %4 already runs the native client; nothing changed) else (echo no registration moved; nothing changed)',
+            '  if "%FAKE_MIGRATE_EXIT%"=="0" (echo moved %4 to the native client at %~f0 ^(each changed file has a private backup^)) else if "%FAKE_MIGRATE_EXIT%"=="4" (echo %4 already runs the native client; nothing changed) else if "%FAKE_MIGRATE_EXIT%"=="5" (echo %4 has a launcher that is gone: correct the fixture entry) else (echo no registration moved; nothing changed)',
             ')',
             'if "%1 %2"=="update --native-capability" echo pseudolife-mcp native-update-v1',
             'exit /b 0'

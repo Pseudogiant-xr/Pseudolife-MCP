@@ -397,3 +397,39 @@ fn optional_instruction_fetch_stall_is_bounded_and_next_list_recovers() {
     );
     fixture.assert_deleted();
 }
+
+/// The environment names a proxy where nothing answers. A bank on this
+/// computer needs none, so the session starts and works.
+#[test]
+fn a_session_with_a_bank_here_works_whatever_proxy_the_environment_names() {
+    let fixture = Fixture::start_with(Setup {
+        calls: vec![Reply::Result(
+            json!({"content":[{"type":"text","text":"live answer"}]}),
+        )],
+        ..Setup::default()
+    });
+    let nowhere = "http://127.0.0.1:9";
+    let mut shim = Shim::start_with_env(
+        &fixture.url,
+        &[
+            ("HTTP_PROXY", nowhere),
+            ("ALL_PROXY", nowhere),
+            ("NO_PROXY", "example.com"),
+        ],
+    );
+    let opened = initialize(&mut shim);
+    assert!(opened["result"]["instructions"].is_string(), "{opened}");
+    assert_eq!(
+        list(&mut shim)["result"]["tools"][0]["name"],
+        "fixture",
+        "the bank's own tools"
+    );
+    shim.send(json!({"jsonrpc":"2.0","id":"live","method":"tools/call","params":{"name":"fixture","arguments":{}}}));
+    let answer = shim.receive();
+    assert_eq!(
+        answer["result"]["content"][0]["text"], "live answer",
+        "{answer}"
+    );
+    shim.finish();
+    fixture.assert_deleted();
+}

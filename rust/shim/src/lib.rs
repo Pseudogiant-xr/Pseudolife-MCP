@@ -24,6 +24,7 @@ mod fault;
 #[cfg(test)]
 #[path = "../../shared/float_repr_cases.rs"]
 mod float_repr_cases;
+pub mod http_client;
 pub mod lifecycle;
 mod owned_transport;
 pub mod pg;

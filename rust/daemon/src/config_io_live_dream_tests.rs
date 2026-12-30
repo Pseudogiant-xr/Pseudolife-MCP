@@ -731,3 +731,6 @@ async fn the_deep_dream_settings_reach_the_next_run() {
     deep().await;
     assert_eq!(count(&f.ready, STRAY).await, 0, "orphan_sweep");
 }
+
+#[path = "dream/sweep_tests.rs"]
+mod sweeps;

@@ -1128,12 +1128,16 @@ fn assert_no_proxy_secret(output: &Output) {
     }
 }
 
+/// Not on Windows, where 0.0.0.0 is no address to connect to: elsewhere it
+/// reaches this fixture and yet is no loopback address, so the shim follows
+/// the proxy settings for it.
+#[cfg(not(windows))]
 #[test]
 fn a_proxy_the_shim_uses_is_named_and_every_check_still_runs() {
     let home = Home::new();
     let fixture = healthy_fixture();
     let proxy = refusing_proxy();
-    let output = diagnose(&home, &fixture.url)
+    let output = diagnose(&home, &fixture.url.replace("127.0.0.1", "0.0.0.0"))
         .env("HTTP_PROXY", secret_proxy(&proxy))
         .output()
         .unwrap();
@@ -1157,9 +1161,16 @@ fn a_proxy_the_shim_uses_is_named_and_every_check_still_runs() {
 fn a_proxy_the_shim_does_not_use_never_takes_the_blame() {
     let proxy = refusing_proxy();
     let proxy_url = secret_proxy(&proxy);
-    // An https proxy only (an http daemon), and an http proxy whose
-    // NO_PROXY names the daemon: the shim connects directly either way.
-    let cases: [&[(&str, &str)]; 2] = [
+    // An http proxy for a daemon on this computer, with no NO_PROXY and with
+    // one that names other hosts; an https proxy only (an http daemon); and
+    // an http proxy whose NO_PROXY names the daemon: the shim connects
+    // directly every time.
+    let cases: [&[(&str, &str)]; 4] = [
+        &[("HTTP_PROXY", proxy_url.as_str())],
+        &[
+            ("ALL_PROXY", proxy_url.as_str()),
+            ("NO_PROXY", "example.com"),
+        ],
         &[("HTTPS_PROXY", proxy_url.as_str())],
         &[
             ("HTTP_PROXY", proxy_url.as_str()),

@@ -7036,10 +7036,24 @@ three settings to that registration in place (a backup of `~/.claude.json`
 is taken first) and keeps any credential the registration already has; restart
 Claude Code sessions to load them. A custom or HTTP registration is left alone
 with a warning: a token-gated daemon refuses an HTTP registration, which cannot
-carry a token file, so register the stdio shim instead. An existing Gemini CLI
-registration is always left alone with a warning naming the fix, since
-`gemini mcp list` shows no environment and the installer cannot tell whether it
-already carries a token.
+carry a token file, so register the stdio shim instead. The installer reads an
+existing Gemini CLI registration in Gemini CLI's own settings file
+(`~/.gemini/settings.json`, or the one under `GEMINI_CLI_HOME`) and keeps it,
+also when it names another bank. It changes only how the entry starts the client
+(`command`, `args` and `cwd`), and only when that is an old launcher of
+Pseudolife. If the entry has no token for this computer's bank, or the file
+cannot be read, the installer leaves both as they are and names the fix.
+
+An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
+is no longer on disk. The installer leaves it as it is too. It names the bank in
+the entry and the path to set as `command`, and what else may need correcting
+there: a `cwd` or a login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) that is gone too,
+the address of the bank, or a missing `PSEUDOLIFE_MCP_NO_SPAWN`. Do not remove
+the entry for this: your own settings in it would go with it. An entry that
+names one of the client's numbered versions directly (a folder under `runtimes`)
+counts as an old launcher, also when that version is no longer on disk: the
+installer backs the file up, sets `command` to the installed launcher and
+removes `cwd`.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token
@@ -10522,6 +10536,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   continuum bank to flat by changing only the preset: startup rebalancing
   is not the lossless migration path.
 
+  At 80% and above, authorised session starts warn about permanent deletion and how to raise the limit. The plugin skips resumes and compactions. The fallback `briefing --hook-json` cannot distinguish them and warns on every start.
   **Before the first delete**: from 80% of the last band's capacity (the
   only band whose evictions are true drops) `memory_stats()` carries a
   `capacity_warning` and `/health` a `capacity_warning: true` flag. **To
@@ -14888,9 +14903,11 @@ you keep your own configuration. In each of them:
 claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_WRITER_ID=claude-code -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
   -e PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
-  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 "--" <launcher>
 ```
 
+Keep the quotes around `"--"`: without them, PowerShell does not pass the
+`--` on to an app that npm installed. The same holds for Codex below.
 `--scope user` registers it for every project; drop it to register for the
 current project only. The installer also sets
 `PSEUDOLIFE_AGENT_STATE_DIR=~/.pseudolife-mcp/claude-code-agents`, which
@@ -14981,7 +14998,7 @@ client's file would make Codex act as that client.
 codex mcp add pseudolife-memory \
   --env PSEUDOLIFE_WRITER_ID=codex --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
   --env PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
-  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 "--" <launcher>
 ```
 
 Over HTTP, with no client on the machine, Codex sends the bearer from an
@@ -17443,17 +17460,19 @@ claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
   -e PSEUDOLIFE_MCP_TOKEN_FILE=<path> \
   -e PSEUDOLIFE_MCP_DAEMON_URL=<url> \
-  -- <shim path>
+  "--" <shim path>
 
 codex mcp add pseudolife-memory \
   --env PSEUDOLIFE_WRITER_ID=codex \
   --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
   --env PSEUDOLIFE_MCP_TOKEN_FILE=<path> \
   --env PSEUDOLIFE_MCP_DAEMON_URL=<url> \
-  -- <shim path>
+  "--" <shim path>
 ```
 
-`<shim path>` is the absolute path of the native client's launcher
+Keep the quotes around `"--"`: without them, PowerShell does not pass the
+`--` on to an app that npm installed. `<shim path>` is the absolute path of
+the native client's launcher
 (`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
 `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), `<url>`
 an origin such as `http://100.64.0.2:8765` (no `/mcp`, no

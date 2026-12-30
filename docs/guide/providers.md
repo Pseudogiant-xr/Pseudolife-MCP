@@ -1038,9 +1038,11 @@ you keep your own configuration. In each of them:
 claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_WRITER_ID=claude-code -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
   -e PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
-  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 "--" <launcher>
 ```
 
+Keep the quotes around `"--"`: without them, PowerShell does not pass the
+`--` on to an app that npm installed. The same holds for Codex below.
 `--scope user` registers it for every project; drop it to register for the
 current project only. The installer also sets
 `PSEUDOLIFE_AGENT_STATE_DIR=~/.pseudolife-mcp/claude-code-agents`, which
@@ -1131,7 +1133,7 @@ client's file would make Codex act as that client.
 codex mcp add pseudolife-memory \
   --env PSEUDOLIFE_WRITER_ID=codex --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
   --env PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
-  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- <launcher>
+  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 "--" <launcher>
 ```
 
 Over HTTP, with no client on the machine, Codex sends the bearer from an

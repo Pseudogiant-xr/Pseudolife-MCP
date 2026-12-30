@@ -1209,34 +1209,20 @@ def test_native_probe_failure_makes_todays_request(tmp_path, prelude):
 
 
 @WINDOWS_ONLY
-def test_native_prompt_hook_through_a_proxy_is_not_probed(tmp_path):
-    """With HTTP_PROXY set, .NET sends a loopback request to the proxy, so a
-    refusal at the daemon's port says nothing about it: the hook asks the
-    proxy as before. The daemon's port is closed; the proxy answers."""
-    proxy = _HookDaemon()
+def test_native_prompt_hook_beside_a_proxy_is_probed(tmp_path):
+    """With HTTP_PROXY set, the hook still asks a loopback daemon directly, so
+    it probes it as without a proxy: the daemon sees the silent probe and then
+    the request itself, and the proxy sees nothing."""
+    daemon, proxy = _HookDaemon(), _HookDaemon()
     try:
-        _, result = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{_closed_loopback_port()}",
-                                   tmp_path, env_extra={"HTTP_PROXY": proxy.url})
-    finally:
-        proxy.close()
-    assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
-    assert [r[1] for r in proxy.requests] == ["/api/hook/memory-changes"]
-
-
-@WINDOWS_ONLY
-def test_native_prompt_hook_that_bypasses_the_proxy_is_probed(tmp_path):
-    """With HTTP_PROXY set and NO_PROXY naming the daemon's host, .NET sends
-    the request straight to the daemon, so the hook probes it as without a
-    proxy: the daemon sees the silent probe and then the request itself.
-    The proxy names a closed port, so a request sent there would fail."""
-    daemon = _HookDaemon()
-    try:
-        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path, env_extra={
-            "HTTP_PROXY": f"http://127.0.0.1:{_closed_loopback_port()}", "NO_PROXY": "127.0.0.1"})
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path,
+                                   env_extra={"HTTP_PROXY": proxy.url})
     finally:
         daemon.close()
+        proxy.close()
     assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
     assert sorted(daemon.first_lines) == [b"", b"GET /api/hook/memory-changes"]
+    assert proxy.first_lines == []
 
 
 @WINDOWS_ONLY
@@ -1362,9 +1348,8 @@ def test_native_session_end_without_a_session_is_not_probed(tmp_path):
 
 def test_native_probe_is_scoped_to_the_tight_hooks():
     """The probe is called in two places, each just before the request of
-    UserPromptSubmit or SessionEnd and with that request's own URL, so the
-    proxy decision it reads is the request's; the behavioural tests above
-    pin what each event does."""
+    UserPromptSubmit or SessionEnd and with that request's own URL; the
+    behavioural tests above pin what each event does."""
     lines = [line.strip() for line in LIFECYCLE.read_text(encoding="utf-8").splitlines()]
     calls = [i for i, line in enumerate(lines) if "Test-LoopbackRefused $" in line]
     assert [lines[i] for i in calls] == ["if (Test-LoopbackRefused $promptUri) { exit 0 }",

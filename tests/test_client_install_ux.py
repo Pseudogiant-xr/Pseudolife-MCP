@@ -68,10 +68,10 @@ def test_docker_tier_shim_registrations_disable_the_spawn_fallback() -> None:
             'PSEUDOLIFE_MCP_NO_SPAWN=1 -- "$SHIM_PATH"') in sh
     assert ("claude mcp add --scope user pseudolife-memory $envFlag "
             "PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 "
-            "-- $script:shimInstallPath") in ps
+            "'--' $script:shimInstallPath") in ps
     assert ("codex mcp add pseudolife-memory $envFlag "
             "PSEUDOLIFE_WRITER_ID=codex $envFlag "
-            "PSEUDOLIFE_MCP_NO_SPAWN=1 -- $script:shimInstallPath") in ps
+            "PSEUDOLIFE_MCP_NO_SPAWN=1 '--' $script:shimInstallPath") in ps
 
 
 def test_compose_writer_default_is_client_neutral() -> None:
@@ -314,7 +314,10 @@ def test_installers_wire_gemini_via_shim_and_http() -> None:
                               (ps, "gemini mcp add", "gemini mcp add")):
         assert f"{stdio} -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory " in text
         assert f"{http} -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp" in text
-        assert "gemini mcp list" in text  # idempotency: there is no `gemini mcp get`
+        # Idempotency: the client reads Gemini CLI's settings file, never the
+        # printed list, which moved from stdout to stderr (issue #2789).
+        assert "credentials gemini-guard" in text
+        assert not re.search(r"(?m)^[^#\n]*gemini mcp list", text)
 
 
 def test_installers_pass_writer_id_and_refuse_flagless_registration() -> None:
@@ -336,6 +339,46 @@ def test_installers_pass_writer_id_and_refuse_flagless_registration() -> None:
     assert ("claude mcp add --scope user pseudolife-memory -- "
             "$script:shimInstallPath") not in ps
     assert "codex mcp add pseudolife-memory -- $script:shimInstallPath" not in ps
+
+
+# A client CLI called by its bare name, or as the .ps1 that npm installs, with
+# an unquoted `--` among its arguments: PowerShell keeps that `--` for itself.
+_BARE_SEPARATOR = re.compile(
+    r"""(?mix)^(?!\s*\#) .*? (?<![\w./\\$-]) ["']?(?:claude|codex|gemini)(?:\.ps1)?["']?
+        \s (?:[^\n;|\#]*\s)? -- (?=\s|$)""")
+
+
+def _bare_separators(text: str) -> list[str]:
+    return [found.group(0).strip() for found in _BARE_SEPARATOR.finditer(text.replace("`\r\n", " ").replace("`\n", " "))]
+
+
+def test_powershell_scripts_quote_the_separator_for_a_client_cli() -> None:
+    """Issue #2788: `claude mcp add ... -- <path>` reaches a claude.ps1
+    without its `--`; quoted it reaches every kind of program."""
+    scripts = sorted((ROOT / "ops").glob("*.ps1"))
+    assert ROOT / "ops" / "install-native.ps1" in scripts
+    for script in scripts:
+        assert _bare_separators(script.read_text(encoding="utf-8")) == [], script.name
+
+
+@pytest.mark.parametrize("line,refused", [
+    ("claude mcp add x --env A=1 -- $path", True),
+    ("    $out = codex mcp add x -- $path", True),
+    ("& 'claude.ps1' mcp add x -- $path", True),
+    ("if ($ok) { gemini mcp add x -- $path }", True),
+    ("claude mcp add x `\n    -- $path", True),
+    ("claude mcp add x --env A=1 '--' $path", False),
+    ('claude mcp add x "--" $path', False),
+    ("claude mcp add --scope user x $path", False),
+    ("claude.exe mcp add x -- $path", False),
+    ("claude.cmd mcp add x -- $path", False),
+    ("docker exec $Container rm -rf -- $stage", False),
+    ("docker exec claude-shim rm -rf -- $stage", False),
+    ("claude --version; docker exec $Container rm -rf -- $stage", False),
+    ("# claude mcp add x -- $path", False),
+])
+def test_the_separator_guard_refuses_only_a_client_cli_with_a_bare_one(line: str, refused: bool) -> None:
+    assert bool(_bare_separators(line)) == refused
 
 
 def test_installers_support_codex_hook_on_windows() -> None:

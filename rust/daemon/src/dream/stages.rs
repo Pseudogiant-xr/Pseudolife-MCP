@@ -37,8 +37,6 @@ use crate::service::{Ready, Service};
 /// `_INFER_CURSOR_KEY` / `_DIGEST_CURSOR_KEY`.
 const INFER_CURSOR_KEY: &str = "outcome_inference_cursor";
 const DIGEST_CURSOR_KEY: &str = "session_digest_cursor";
-/// `_pending_inference_candidates`' default `limit`.
-const INFER_CANDIDATE_LIMIT: usize = 8;
 
 fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
@@ -281,31 +279,13 @@ async fn inference_candidates(
     log: &EpisodeLog,
 ) -> Result<Vec<InferCandidate>, ToolError> {
     let cur = Cursor::load(ready, INFER_CURSOR_KEY, false).await?;
-    let counts = episode_entry_counts(ready);
-    let mut roots = closed_roots(log, |e| e.ended_at.is_some_and(|t| t > cur.ts));
-    roots.sort_by(|a, b| by_float(a.ended_at.unwrap_or(0.0), b.ended_at.unwrap_or(0.0)));
     let mut out = Vec::new();
-    for root in roots {
-        let ids = subtree(log, &root.id);
-        if ids
-            .iter()
-            .map(|i| counts.get(i).copied().unwrap_or(0))
-            .sum::<usize>()
-            == 0
-        {
-            continue;
-        }
-        if count_signals(ready, &ids).await? > 0 {
-            continue;
-        }
+    for (root, ids) in super::service::inference_sessions(ready, log, cur.ts).await? {
         out.push(InferCandidate {
             root_id: root.id.clone(),
             ended_at: root.ended_at.unwrap_or(0.0),
             context: inference_context(ready, &svc.config.memory.bands, log, &root.id, &ids),
         });
-        if out.len() >= INFER_CANDIDATE_LIMIT {
-            break;
-        }
     }
     Ok(out)
 }
@@ -752,6 +732,68 @@ mod tests {
             cur.to_json(),
             json!({"ts": 0.0, "retry": {}, "regenerate": ["x"], "context_deferred": []})
         );
+    }
+
+    /// #2553: sessions that report their own outcomes stay past the cursor.
+    /// Counting table reads catches a query per session without a clock.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+    async fn inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions() {
+        use crate::routes::console::bank_tests::{
+            add_ended_sessions, add_outcomes, bank, count_statements, table_reads,
+        };
+        let (svc, ready) = bank(|_| {}).await;
+        count_statements(&ready).await;
+        let select = async || {
+            let ws = ready.write.lock().await;
+            let before = table_reads(&ready, &["outcome_signals"]).await;
+            let candidates = inference_candidates(&svc, &ready, &ws.log).await.unwrap();
+            let reads = table_reads(&ready, &["outcome_signals"]).await - before;
+            let ids = candidates
+                .into_iter()
+                .map(|c| c.root_id)
+                .collect::<Vec<_>>();
+            (reads, ids)
+        };
+        add_ended_sessions(&ready, "few", 10).await;
+        add_outcomes(&ready, "few", 10).await;
+        let few = select().await;
+        add_ended_sessions(&ready, "many", 390).await;
+        add_outcomes(&ready, "many", 390).await;
+        let many = select().await;
+        assert!(few.1.is_empty() && many.1.is_empty());
+
+        add_ended_sessions(&ready, "a", 10).await;
+        add_ended_sessions(&ready, "b", 3).await;
+        add_ended_sessions(&ready, "leaf", 1).await;
+        {
+            let mut ws = ready.write.lock().await;
+            let open = ws.log.index("a-0").unwrap();
+            let child = ws.log.index("a-8").unwrap();
+            let leaf = ws.log.index("leaf-0").unwrap();
+            ws.log.episodes[open].ended_at = None;
+            ws.log.episodes[child].parent_id = Some("a-1".into());
+            ws.log.episodes[leaf].parent_id = Some("a-8".into());
+        }
+        let (reads, first) = select().await;
+        assert_eq!(
+            first,
+            ["b-0", "a-1", "b-1", "a-2", "b-2", "a-3", "a-4", "a-5"]
+        );
+
+        // Between snapshots a session ends and a grandchild gets an outcome.
+        {
+            let mut ws = ready.write.lock().await;
+            let open = ws.log.index("a-0").unwrap();
+            ws.log.episodes[open].ended_at = Some(1.7e9);
+            add_outcomes(&ready, "leaf", 1).await;
+        }
+        let (next_reads, next) = select().await;
+        assert_eq!(
+            next,
+            ["a-0", "b-0", "b-1", "a-2", "b-2", "a-3", "a-4", "a-5"]
+        );
+        assert_eq!([few.0, many.0, reads, next_reads], [1; 4]);
     }
 
     /// A digest is saved as a note is: one that fails drops no older note.

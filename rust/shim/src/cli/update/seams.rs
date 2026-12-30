@@ -404,7 +404,7 @@ pub(crate) fn authenticated_read(pair: &crate::bank_store::TokenFor) -> bool {
 }
 pub(crate) fn download(url: &str) -> Result<Option<Vec<u8>>> {
     block_on(async {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .user_agent("pseudolife-mcp")
             .https_only(crate::runtime::https_only_for(url))
             .timeout(Duration::from_secs(120))

@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=9
+NATIVE_INSTALLER_PROTOCOL=10
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1864,7 +1864,10 @@ client_only_preflight() {
         exit 1
     fi
     daemon_health=""
-    if ! daemon_health="$(curl -fsS --max-time 5 "$DAEMON_URL/health" 2>/dev/null)" ||
+    # A proxy in the environment cannot reach this computer's own loopback.
+    curl_direct=""
+    if is_loopback_url "$DAEMON_URL"; then curl_direct="*"; fi
+    if ! daemon_health="$(curl ${curl_direct:+--noproxy "$curl_direct"} -fsS --max-time 5 "$DAEMON_URL/health" 2>/dev/null)" ||
             ! printf '%s' "$daemon_health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
         echo "client-only install: no healthy daemon answered at $DAEMON_URL/health.${CLIENT_ONLY_VIA:-}" >&2
         echo "  The daemon must be exposed to this machine, for example through the tailnet: check the host and port, that the daemon listens beyond loopback on its host, and that this machine reaches it (curl $DAEMON_URL/health)." >&2
@@ -1976,7 +1979,7 @@ if [ -z "$CLIENT_ONLY" ]; then
                 # (so no -f): it runs but update cannot move it until it is healthy.
                 # -q first: a user's .curlrc (include, say) must not change what
                 # the probe reads.
-                if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
+                if ! retired_health="$(curl -q --noproxy '*' -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
                     echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
                     exit 1
                 fi
@@ -2915,7 +2918,8 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
     # launcher (each changed file is backed up first); editable, self-spawning
     # and unrecognised registrations stay as they are. Status 0 once it runs
     # the launcher, with SHIM_MIGRATED=moved (now) or current (already); 1
-    # leaves it as it was.
+    # leaves it as it was, with SHIM_GONE=what to correct when the file it starts
+    # is no longer on disk.
     ensure_shim
     if [ -z "$SHIM_OK" ]; then return 1; fi
     SHIM_MIGRATED=""
@@ -2927,6 +2931,11 @@ shim_registration_migrates() {  # $1 = client id (claude-code, codex, gemini); s
             # Where the old Python client stays is said even when the
             # registration needed no edit (it named the stable launcher).
             case "$migrate_output" in *"old Python client"*) echo "  ${migrate_output#*(}" | sed 's/)$//' ;; esac ;;
+        "$1 has a launcher that is gone: "*)
+            SHIM_GONE="${migrate_output%%$'\n'*}"
+            SHIM_GONE="${SHIM_GONE#"$1 has a launcher that is gone: "}"
+            case "$migrate_output" in *$'\n'*) printf '%s\n' "${migrate_output#*$'\n'}" ;; esac
+            return 1 ;;
         *) [ -z "$migrate_output" ] || printf '%s\n' "$migrate_output"; return 1 ;;
     esac
     return 0
@@ -3685,6 +3694,7 @@ fi
 # <<< client token files <<<
 # >>> client registrations >>>
 for selected_client in $CLIENTS; do
+    SHIM_GONE=""
     [ -z "$(client_setup_failure "$selected_client")" ] || continue
     case "$selected_client" in claude|codex|gemini)
         if ! command -v "$selected_client" >/dev/null 2>&1; then
@@ -3800,7 +3810,6 @@ for selected_client in $CLIENTS; do
             codex_guard_unverified=""
             if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$existing_codex_guard" && ! registration_is_http "$existing_codex"; then
                 if ! no_spawn_guard_is_enabled "$existing_codex_guard"; then
-                    warn_unverified_no_spawn_guard "Codex" "codex mcp get pseudolife-memory --json"
                     codex_guard_unverified=1
                 fi
                 managed_registered_shim=""
@@ -3874,11 +3883,14 @@ for selected_client in $CLIENTS; do
                     else
                         warn_client_failure codex "the existing Codex registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                     fi
+                elif [ -n "${SHIM_GONE:-}" ]; then
+                    warn_client_failure codex "$SHIM_GONE"
                 else
                     echo "WARNING: the existing Codex stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                     MCP_CODEX=present-custom
                 fi
-                if [ -n "$codex_guard_unverified" ]; then
+                if [ -n "$codex_guard_unverified" ] && [ -z "${SHIM_GONE:-}" ]; then
+                    warn_unverified_no_spawn_guard "Codex" "codex mcp get pseudolife-memory --json"
                     record_client_failure codex "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 fi
             else
@@ -3947,38 +3959,38 @@ for selected_client in $CLIENTS; do
             fi
         fi
     elif [ "$selected_client" = gemini ]; then
-        if existing_gemini=$(gemini mcp list 2>/dev/null) && printf '%s' "$existing_gemini" | grep -q pseudolife-memory; then
-            gemini_registration=$(printf '%s\n' "$existing_gemini" | awk '/pseudolife-memory:/ && !found { print; found = 1 }')
-            if [ -z "$gemini_registration" ]; then
-                warn_client_failure gemini "Gemini CLI did not return a usable Pseudolife registration. Check gemini mcp list, then rerun the installer."
-                continue
-            fi
+        # The client reads the entry in Gemini's own settings file. The text
+        # of `gemini mcp list` decides nothing: it went from stdout to stderr
+        # once, and `gemini mcp add` replaces an entry without asking, so only
+        # a file that certainly has none gets one (issue #2789).
+        GEMINI_SETTINGS_FILE="${GEMINI_CLI_HOME:-~}/.gemini/settings.json"
+        gemini_settings_check=$(native_helper credentials gemini-guard --daemon-url "$CLIENT_DAEMON_URL") || gemini_settings_check=""
+        gemini_entry=$(native_helper json-field entry <<< "$gemini_settings_check" 2>/dev/null) || gemini_entry=""
+        if [ "$gemini_entry" = stdio ] || [ "$gemini_entry" = http ]; then
             gemini_guard_unverified=""
             gemini_credential=""
-            if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$gemini_registration"; then
-                # The CLI list omits env. Inspect only the named registration
-                # and distinguish "missing guard" from "cannot read settings".
-                gemini_settings_check=$(native_helper credentials gemini-guard --config "$HOME/.gemini/settings.json" 2>/dev/null) || gemini_settings_check=""
+            gemini_bank=$(native_helper json-field bank <<< "$gemini_settings_check" 2>/dev/null) || gemini_bank=""
+            if [ "$TRANSPORT" = "shim" ] && [ "$gemini_entry" = stdio ]; then
+                # Distinguish "missing guard" from "cannot be read".
                 gemini_guard_status=$(native_helper json-field status <<< "$gemini_settings_check" 2>/dev/null) || gemini_guard_status=""
                 gemini_credential=$(native_helper json-field credential <<< "$gemini_settings_check" 2>/dev/null) || gemini_credential=""
+                gemini_command=$(native_helper json-field command <<< "$gemini_settings_check" 2>/dev/null) || gemini_command=""
                 case "$gemini_guard_status" in
                     enabled) ;;
-                    absent)
-                        warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in ~/.gemini/settings.json"
-                        gemini_guard_unverified=1 ;;
+                    absent) gemini_guard_unverified=1 ;;
                     *)
                         GEMINI_GUARD_WARNING=1
-                        echo "WARNING: The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json." >&2 ;;
+                        echo "WARNING: The existing Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $GEMINI_SETTINGS_FILE." >&2 ;;
                 esac
                 managed_registered_shim=""
                 bare_registered_shim=""
                 # Set here, not left from the Codex branch: the warning below
                 # names it, and the installer runs under set -u.
                 registered_shim=""
-                if printf '%s' "$gemini_registration" | grep -Eqi 'pseudolife-memory:[[:space:]]*pseudolife-mcp(\.exe)?[[:space:]]*\(stdio\)'; then
+                if printf '%s' "$gemini_command" | grep -Eqi '^pseudolife-mcp(\.exe)?$'; then
                     managed_registered_shim=1; bare_registered_shim=1
                     registered_shim=pseudolife-mcp
-                elif resolve_installed_shim && printf '%s' "$gemini_registration" | grep -Fq "pseudolife-memory: $SHIM_PATH (stdio)"; then
+                elif resolve_installed_shim && [ "$gemini_command" = "$SHIM_PATH" ]; then
                     managed_registered_shim=1
                     registered_shim=$SHIM_PATH
                 fi
@@ -4041,30 +4053,51 @@ for selected_client in $CLIENTS; do
                     else
                         warn_client_failure gemini "the existing Gemini CLI registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                     fi
+                elif [ -n "${SHIM_GONE:-}" ]; then
+                    warn_client_failure gemini "$SHIM_GONE"
                 else
                     echo "WARNING: the existing Gemini CLI stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                     MCP_GEMINI=present-custom
                 fi
-                if [ -n "$gemini_guard_unverified" ]; then
+                if [ -n "$gemini_guard_unverified" ] && [ -z "${SHIM_GONE:-}" ]; then
+                    warn_unverified_no_spawn_guard "Gemini CLI" "the pseudolife-memory entry in $GEMINI_SETTINGS_FILE"
                     record_client_failure gemini "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
                 fi
             else
                 step "MCP server already wired into Gemini CLI — registration preserved."
                 MCP_GEMINI=present
             fi
-            if client_requires_bearer && registration_is_http "$gemini_registration"; then
+            # As for Claude Code below: connect re-points an entry that it can
+            # write; one that still names another daemon is left as it is.
+            if [ -n "${CLIENT_ONLY:-}" ] && [ "$gemini_bank" != this ] && [ -z "$(client_setup_failure gemini)" ]; then
+                if [ "$gemini_entry" = http ]; then
+                    # One command: Gemini CLI swaps the entry in one step, and
+                    # a rerun would refuse a pairing code that is spent.
+                    printf -v gemini_swap ' %q' -e "PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}" -e "PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL" pseudolife-memory "${SHIM_PATH:-pseudolife-mcp}"
+                    warn_client_failure gemini "The existing Gemini CLI registration is an HTTP one for another address than $CLIENT_DAEMON_URL and was left as it is. To replace it with one for that daemon, run: gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1$gemini_swap"
+                    continue
+                fi
+                warn_client_failure gemini "The existing Gemini CLI registration does not name the daemon at $CLIENT_DAEMON_URL and was left as it is. Edit it in place in $GEMINI_SETTINGS_FILE and set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=${GEMINI_TOKEN_FILE:-}."
+                continue
+            fi
+            if client_requires_bearer && [ "$gemini_entry" = http ]; then
                 check_client_http_auth gemini existing
                 continue
             fi
             case " ${CONNECTED_CLIENTS:-} " in *" gemini "*) gemini_connected=1 ;; *) gemini_connected="" ;; esac
             if client_requires_bearer && [ -z "$gemini_connected" ] && [ -z "$(client_setup_failure gemini)" ]; then
-                if [ "$gemini_credential" = missing ] && [ -z "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
-                    warn_client_failure gemini "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in ~/.gemini/settings.json to a valid token file, then rerun."
+                # An entry at another bank keeps that bank's rules.
+                if [ "$gemini_credential" = missing ] && [ "$gemini_bank" != other ] && [ -z "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
+                    warn_client_failure gemini "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in its settings or this launch environment. Set PSEUDOLIFE_MCP_TOKEN_FILE in $GEMINI_SETTINGS_FILE to a valid token file, then rerun."
                 elif [ -z "$gemini_credential" ] && [ -n "${GEMINI_TOKEN_FILE:-}" ]; then
-                    GEMINI_CREDENTIAL_WARNING="The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in ~/.gemini/settings.json and set PSEUDOLIFE_MCP_TOKEN_FILE=$GEMINI_TOKEN_FILE if it has no credential."
+                    GEMINI_CREDENTIAL_WARNING="The daemon requires a bearer token. Verify the existing Gemini CLI registration. Edit it in place in $GEMINI_SETTINGS_FILE and set PSEUDOLIFE_MCP_TOKEN_FILE=$GEMINI_TOKEN_FILE if it has no credential."
                     printf 'WARNING: %s\n' "$GEMINI_CREDENTIAL_WARNING" >&2
                 fi
             fi
+        elif [ "$gemini_entry" != none ]; then
+            gemini_recovery=$(native_helper json-field recovery <<< "$gemini_settings_check" 2>/dev/null) || gemini_recovery=""
+            [ -n "$gemini_recovery" ] || gemini_recovery="The native client could not read the settings file of Gemini CLI, so it was left as it is. Rerun the installer."
+            warn_client_failure gemini "$gemini_recovery"
         elif [ "$TRANSPORT" = "shim" ]; then
             ensure_shim
             if [ -n "$SHIM_OK" ]; then
@@ -4109,7 +4142,6 @@ for selected_client in $CLIENTS; do
         claude_guard_unverified=""
         if [ "$TRANSPORT" = "shim" ] && ! registration_is_http "$existing_claude"; then
             if ! no_spawn_guard_is_enabled "$existing_claude"; then
-                warn_unverified_no_spawn_guard "Claude Code" "claude mcp get pseudolife-memory"
                 claude_guard_unverified=1
             fi
             managed_registered_shim=""
@@ -4183,11 +4215,15 @@ for selected_client in $CLIENTS; do
                 else
                     warn_client_failure claude "the existing Claude Code registration was preserved, but its pseudolife-mcp native client install failed — see the message above and re-run."
                 fi
+            elif [ -n "${SHIM_GONE:-}" ]; then
+                warn_client_failure claude "$SHIM_GONE"
+                continue
             else
                 echo "WARNING: the existing Claude Code stdio registration uses a custom registered command or interpreter; it was preserved and may need a separate update." >&2
                 MCP_CLAUDE=present-custom
             fi
             if [ -n "$claude_guard_unverified" ]; then
+                warn_unverified_no_spawn_guard "Claude Code" "claude mcp get pseudolife-memory"
                 record_client_failure claude "The existing stdio registration has no verifiable no-spawn guard. Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
             fi
         else
@@ -4565,8 +4601,11 @@ if [ -z "$CLIENT_ONLY" ]; then
     # Where Docker publishes it. A client without this step looks at the default.
     health_at="$(native_helper published-address 2>/dev/null)" || health_at=""
     health_at="${health_at:-http://127.0.0.1:8765}"
+    # A proxy in the environment cannot reach this computer's own loopback.
+    curl_direct=""
+    if is_loopback_url "$health_at"; then curl_direct="*"; fi
     for _ in $(seq 1 "$health_tries"); do
-        if health_body="$(curl -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
+        if health_body="$(curl ${curl_direct:+--noproxy "$curl_direct"} -gfsS --max-time 3 "$health_at/health" 2>/dev/null)" \
             && printf '%s' "$health_body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' \
             && printf '%s' "$health_body" | grep -q "$health_ready"; then
             healthy=1; break
@@ -4993,7 +5032,7 @@ client_setup_warnings() {
         esac
     fi
     if [ "${CODEX_RUNTIME_DEFAULTS:-}" = failed ]; then printf 'Codex runtime defaults were not confirmed. %s\n' "$CODEX_RUNTIME_RECOVERY"; fi
-    if [ -n "${GEMINI_GUARD_WARNING:-}" ]; then echo "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ~/.gemini/settings.json."; fi
+    if [ -n "${GEMINI_GUARD_WARNING:-}" ]; then echo "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ${GEMINI_SETTINGS_FILE:-~/.gemini/settings.json}."; fi
     if [ -n "${GEMINI_CREDENTIAL_WARNING:-}" ]; then printf '%s\n' "$GEMINI_CREDENTIAL_WARNING"; fi
     if [ -n "${CODEX_INSTRUCTION_WARNING:-}" ]; then echo "Codex standing instructions could not be written. Check the Codex home and file permissions."; fi
     for state in "${INSTR_CLAUDE:-}" "${INSTR_CODEX:-}" "${INSTR_GEMINI:-}" "${INSTR_GENERIC:-}"; do
