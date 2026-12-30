@@ -757,10 +757,9 @@ async fn db_a_waiting_call_changes_nothing_after_an_unanswered_commit() {
         waits_for_the_lock(&bank, &mut second).await;
         crate::txn::lost_answer::arm(1);
         drop(held);
-        for answer in <[_; 2]>::from(tokio::join!(first, second)) {
-            if let Ok(v) = answer {
-                failed.push(format!("{name}, landed: answered {v}"));
-            }
+        let (first, second) = tokio::join!(first, second);
+        for v in [first, second].into_iter().flatten() {
+            failed.push(format!("{name}, landed: answered {v}"));
         }
         if bank.rows().await != after {
             failed.push(format!("{name}, landed: not the change, once"));
@@ -779,8 +778,9 @@ async fn db_a_waiting_call_changes_nothing_after_an_unanswered_commit() {
 }
 
 /// Compaction purged a slot's last records from memory and its save failed,
-/// so the bank still holds them. A forget that covers the slot erases them
-/// too, also when nothing else matches.
+/// so the bank still holds them. A forget of the whole entity erases them
+/// with the rest. A forget of that slot alone finds nothing, says so and
+/// writes nothing: the slot still waits for the next save.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_forget_erases_history_that_waits_to_be_purged() {
@@ -788,24 +788,30 @@ async fn db_a_forget_erases_history_that_waits_to_be_purged() {
     let model = fixture_model();
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
-    for (attribute, removed) in [(None, 4), (Some("color"), 0)] {
-        let bank = filled(&dsn, &model, false).await;
-        // What a purge whose save failed leaves: gone here, the slot dirty.
-        bank.ready
-            .cortex
-            .write(|c| c.forget("Sample", Some("color")));
-        let mut args = json!({"scope": "fact", "entity": "Sample"});
-        if let Some(a) = attribute {
-            args["attribute"] = json!(a);
-        }
-        let out = bank.call("memory_forget", args).await;
-        assert_eq!(out["removed"], removed, "{out}");
-        let rows = bank.rows().await;
-        assert!(
-            !rows.iter().any(|r| r.starts_with("facts: Sample|color|")),
-            "{attribute:?}: {rows:#?}"
-        );
-        bank.agrees("after the forget").await;
-        bank.close().await;
-    }
+    let bank = filled(&dsn, &model, false).await;
+    // What a purge whose save failed leaves: gone here, the slot dirty.
+    bank.ready
+        .cortex
+        .write(|c| c.forget("Sample", Some("color")));
+    let before = bank.rows().await;
+    let color = |rows: &[String]| {
+        let of_slot = rows
+            .iter()
+            .filter(|r| r.starts_with("facts: Sample|color|"));
+        of_slot.count()
+    };
+    assert_ne!(color(&before), 0, "{before:#?}");
+    let slot = json!({"scope": "fact", "entity": "Sample", "attribute": "color"});
+    let out = bank.call("memory_forget", slot).await;
+    assert_eq!(out["removed"], 0, "{out}");
+    assert_eq!(bank.rows().await, before);
+    assert_eq!(bank.ready.cortex.snapshot().dirty_slots.len(), 1);
+
+    let entity = json!({"scope": "fact", "entity": "Sample"});
+    let out = bank.call("memory_forget", entity).await;
+    assert_eq!(out["removed"], 4, "{out}");
+    let rows = bank.rows().await;
+    assert_eq!(color(&rows), 0, "{rows:#?}");
+    bank.agrees("after the forget").await;
+    bank.close().await;
 }
