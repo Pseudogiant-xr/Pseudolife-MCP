@@ -50,6 +50,7 @@
 
   // ---- data ----------------------------------------------------------------
   const ov = $derived(store.overview.data);
+  const overviewError = $derived(ov ? null : store.overview.error);
   const counts = $derived(ov?.counts);
   const stats = $derived(ov?.stats);
   // /api/overview swallows a dream_status failure into {}: that is unknown,
@@ -428,9 +429,9 @@
 </script>
 
 <div class="page">
-  {#if store.overview.error && !ov}
+  {#if overviewError}
     <section class="panel hero-state">
-      <ErrorState explained={explainError(store.overview.error, "The overview")} />
+      <ErrorState explained={explainError(overviewError, "The overview")} />
     </section>
   {:else}
     <!-- hero -->
@@ -662,8 +663,10 @@
     </section>
 
     <ObservatoryDetails {counts} {stats} {health} {sources} {sourcesFailed} />
+  {/if}
 
-    <!-- board and recent writes -->
+  <!-- The board can answer from storage even if the bank fails to initialize. -->
+  {#if !overviewError || overviewError.code === "bank_unavailable"}
     <section class="panel cols" aria-label="Activity">
       <div class="col">
         <div class="panel-head">
@@ -707,30 +710,32 @@
         {/if}
       </div>
 
-      <div class="col">
-        <div class="panel-head">
-          <h3 class="panel-title">Recent writes</h3>
-          <a class="head-link" href="#/stream">Open the stream</a>
+      {#if !overviewError}
+        <div class="col">
+          <div class="panel-head">
+            <h3 class="panel-title">Recent writes</h3>
+            <a class="head-link" href="#/stream">Open the stream</a>
+          </div>
+          {#if recentError}
+            <p class="unavailable">{explainError(recentError, "Recent writes").title}.</p>
+          {:else if recent === null}
+            <p class="unavailable">Reading recent writes.</p>
+          {:else if recent.length === 0}
+            <p class="unavailable">Nothing has been written yet.</p>
+          {:else}
+            <ul class="list">
+              <!-- An entry not yet persisted has a null id. -->
+              {#each recent as e, i (e.id ?? `t${i}`)}
+                <li class="write-row">
+                  <span class="mono src {sourceTone(e.source)}">{e.source ?? "memory"}</span>
+                  <span class="ellipsis" title={e.text}>{e.text}</span>
+                  <span class="age">{fmtAgeShort(e.timestamp, now)}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
         </div>
-        {#if recentError}
-          <p class="unavailable">{explainError(recentError, "Recent writes").title}.</p>
-        {:else if recent === null}
-          <p class="unavailable">Reading recent writes.</p>
-        {:else if recent.length === 0}
-          <p class="unavailable">Nothing has been written yet.</p>
-        {:else}
-          <ul class="list">
-            <!-- An entry not yet persisted has a null id. -->
-            {#each recent as e, i (e.id ?? `t${i}`)}
-              <li class="write-row">
-                <span class="mono src {sourceTone(e.source)}">{e.source ?? "memory"}</span>
-                <span class="ellipsis" title={e.text}>{e.text}</span>
-                <span class="age">{fmtAgeShort(e.timestamp, now)}</span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+      {/if}
     </section>
   {/if}
 </div>

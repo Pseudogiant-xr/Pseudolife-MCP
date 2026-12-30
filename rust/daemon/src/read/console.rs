@@ -149,10 +149,9 @@ pub(crate) async fn route(
 ) -> Response {
     let ready = match app.service.ensure_init().await {
         Ok(r) => r,
-        // `_overview` reaches the bank only inside each `_safe` layer, so a
-        // failed init serves every layer's default, not a 500.
+        // A missing bank is different from one failed layer of a readable bank.
         Err(_) if path == "/api/overview" => {
-            return json_response(200, &overview_defaults(&app.service));
+            return json_response(503, &json!({"error": "bank_unavailable"}));
         }
         Err(e) => return json_response(500, &json!({"error": e})),
     };
@@ -361,22 +360,6 @@ fn overview_health(svc: &Service) -> Value {
         "storage": "postgres",
         "writer_id": crate::mcp::identity::env_writer().unwrap_or_else(|| "unknown".into()),
         "persist_errors": svc.persist_errors.load(std::sync::atomic::Ordering::Relaxed),
-    })
-}
-
-/// `_overview` when every layer's `_safe` read raised (the bank never
-/// initialized): the health block, zero counts and each layer's default.
-fn overview_defaults(svc: &Service) -> Value {
-    json!({
-        "health": overview_health(svc),
-        "counts": {
-            "entries": 0, "facts": 0, "facts_contested": 0, "facts_by_origin": {},
-            "world": 0, "world_stale": 0, "lessons": 0, "episodes": 0,
-            "sources": 0, "tags": 0,
-        },
-        "stats": {},
-        "dream": {},
-        "loop": {"available": false},
     })
 }
 
@@ -947,20 +930,6 @@ mod tests {
         assert!(hook_session_key(hook));
         assert!(!hook_session_key("0123ABCD-0000-4000-8000-00000000abcd"));
         assert!(!hook_session_key("not-a-uuid"));
-    }
-
-    #[tokio::test]
-    async fn overview_defaults_follow_safe() {
-        let app = crate::http::tests::mcp_refusal_app();
-        let v = overview_defaults(&app.service);
-        assert_eq!(v["counts"]["facts_contested"], json!(0));
-        assert_eq!(v["counts"]["facts_by_origin"], json!({}));
-        assert_eq!(v["loop"], json!({"available": false}));
-        assert_eq!(v["stats"], json!({}));
-        assert_eq!(v["dream"], json!({}));
-        assert_eq!(v["health"]["status"], json!("ok"));
-        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["health", "counts", "stats", "dream", "loop"]);
     }
 
     #[test]

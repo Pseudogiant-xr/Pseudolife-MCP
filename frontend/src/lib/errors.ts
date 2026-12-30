@@ -55,6 +55,12 @@ export function explainError(e: ApiError, what = "This view"): Explained {
         body: "Its database is not answering, so it cannot confirm invited machines' tokens, and nothing ran. Refresh to check again.",
         token: false,
       };
+    case "bank_unavailable":
+      return {
+        title: "The daemon could not open the bank",
+        body: "The counts are unavailable. Check the daemon logs for the cause, then refresh to try again.",
+        token: false,
+      };
     case "coordination_unavailable":
       return {
         title: "The board's storage is unavailable",

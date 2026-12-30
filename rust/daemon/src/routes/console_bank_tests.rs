@@ -865,3 +865,25 @@ async fn a_lessons_page_marks_the_lessons_whose_facts_changed() {
     briefed.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(briefed, want, "the session-start briefing");
 }
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn overview_distinguishes_an_empty_bank_from_one_it_cannot_open() {
+    let (svc, _) = bank(|_| {}).await;
+    let (status, body) = get(&app(&svc, None), "/api/overview").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["counts"]["entries"], 0);
+    assert_eq!(body["counts"]["facts"], 0);
+
+    let refused = crate::http::tests::mcp_refusal_app();
+    let (status, body) = send(
+        &refused,
+        "GET",
+        "/api/overview",
+        &[("authorization", "Bearer fixture-token")],
+        "",
+    )
+    .await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body, json!({"error": "bank_unavailable"}));
+}
