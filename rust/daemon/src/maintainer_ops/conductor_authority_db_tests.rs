@@ -17,12 +17,12 @@
 //! paragraph (a live lease with a matching operator or maintainer grant
 //! record for its current fence), `lease conductor` and the reserved names
 //! (`reserved_lease`), the one-role rule (`already_conductor`) and the
-//! rename notes, and the board harness's scripted cases
+//! rename notes, and the retired board scenarios
 //! (`harness/board/conductor_wake.py`, `ConductorLegacy` in
-//! `harness/board/scenarios.py`), whose receipts these tests repeat: a
-//! conductor's mail is `rung` with `conductor`, anyone else's ordinary mail
-//! to a park waiting on the maintainer is `withheld` with
-//! `need_not_cleared`.
+//! `harness/board/scenarios.py`, both at `d473cac44`), whose receipts
+//! these tests repeat: a conductor's mail is `rung` with `conductor`,
+//! anyone else's ordinary mail to a park waiting on the maintainer is
+//! `withheld` with `need_not_cleared`.
 //!
 //! Each near miss is seeded as the passing grant with one field changed,
 //! and where the order allows, the same test then supplies the missing

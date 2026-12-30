@@ -4342,9 +4342,18 @@ if (-not $ClientOnly) {
     $h = $null
     # Rust verifies its provisioned models before it serves: allow it longer.
     $healthTries = if ($composeEngine -and $composeEngine -ne 'python') { 120 } else { 40 }
+    # Where Docker publishes it. A client without this step looks at the default.
+    $healthAt = & {
+        # No answer never stops the wait, whatever the caller prefers. Continue:
+        # before 7.2 redirected native stderr is an error under Stop.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $ErrorActionPreference = 'Continue'
+        "$(Invoke-NativeHelper published-address 2>$null)".Trim()
+    }
+    if ($LASTEXITCODE -ne 0 -or -not $healthAt) { $healthAt = "http://127.0.0.1:8765" }
     for ($i = 0; $i -lt $healthTries; $i++) {
         try {
-            $h = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3
+            $h = Invoke-RestMethod -Uri "$healthAt/health" -TimeoutSec 3
             # Rust answers "ok" while it still initializes: wait for ready.
             if ($h.status -eq "ok" -and ($composeEngine -eq 'python' -or -not $composeEngine -or $h.ready -eq $true)) { break }
         } catch { }
@@ -4355,7 +4364,7 @@ if (-not $ClientOnly) {
         Write-Warning "Daemon not healthy yet. Logs: docker logs pseudolife-mcp-daemon"
         exit 1
     }
-    Step "Healthy: http://127.0.0.1:8765/health (Console: http://127.0.0.1:8765/ui/)"
+    Step "Healthy: $healthAt/health (Console: $healthAt/ui/)"
     # >>> engine record >>>
     if ($composeEngine -eq 'rust') {
         # Recorded only now, as update records its own after its health gate.

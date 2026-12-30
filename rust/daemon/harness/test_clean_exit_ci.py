@@ -16,8 +16,6 @@ daemon built with ``--features mutants`` in ``PL_CLEAN_EXIT_DAEMON``.
 from __future__ import annotations
 
 import os
-import signal
-import subprocess
 import sys
 from pathlib import Path
 
@@ -25,6 +23,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from ci_scripts import daemon_from, run_script  # noqa: E402
 
 DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"
 CHECKS = {
@@ -42,12 +41,7 @@ LIMIT, GRACE = 420, 60
 
 @pytest.fixture(scope="module")
 def daemon():
-    in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
-    value = os.environ.get(DAEMON_ENV, "").strip()
-    if value and Path(value).is_file():
-        return Path(value).resolve()
-    message = f"{DAEMON_ENV} names no daemon binary"
-    pytest.fail(message) if in_actions else pytest.skip(message)
+    return daemon_from(DAEMON_ENV)
 
 
 @pytest.fixture(scope="module")
@@ -64,29 +58,6 @@ def environment(tmp_path_factory):
 
 @pytest.mark.parametrize("name", CHECKS)
 def test_clean_exit(daemon, environment, tmp_path, name):
-    script, *arguments = CHECKS[name]
-    command = [sys.executable, str(HERE / script), *arguments, "--rust-bin", str(daemon),
-               "--out", str(tmp_path / "result.json")]
-    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8") as process:
-        try:
-            output, ended = process.communicate(timeout=LIMIT)[0], True
-        except subprocess.TimeoutExpired:
-            # Interrupted, not killed: the script's own ``finally`` blocks stop
-            # its daemon and drop its banks.
-            process.send_signal(signal.SIGINT)
-            try:
-                output, ended = process.communicate(timeout=GRACE)[0], False
-            except subprocess.TimeoutExpired:
-                # If PostgreSQL itself hangs through the cleanup, this leaves
-                # the script's test banks (``pl_cf_w2e_*``) behind: a known
-                # limit, accepted by the maintainer on 24 December 2026. The
-                # same happens when this test runs as a shell's background job,
-                # because the script then ignores the interrupt. CI runs it in
-                # the foreground.
-                process.kill()
-                output, ended = process.communicate()[0], False
-    sys.stdout.write(output)
-    what = f"{script} {' '.join(arguments)}"
-    assert ended, f"{what} did not end within {LIMIT} s: {output[-1500:]}"
-    assert process.returncode == 0, f"{what} exited {process.returncode}: {output[-1500:]}"
+    arguments = [*CHECKS[name], "--rust-bin", str(daemon), "--out", str(tmp_path / "result.json")]
+    code, output = run_script(arguments, environment, limit=LIMIT, grace=GRACE)
+    assert code == 0, f"{' '.join(CHECKS[name])} exited {code}: {output[-1500:]}"

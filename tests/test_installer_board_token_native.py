@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 
-from tests.native_helper_standin import skip_if_a_step_was_not_built
+from tests.native_helper_standin import docker_with_the_daemon, skip_if_a_step_was_not_built
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token
@@ -49,7 +49,7 @@ class _Shell:
     def __init__(self, bash: str, tmp_path: Path):
         self.bash = bash
         self.tmp = tmp_path
-        self.env = _fixture_env(tmp_path / "env")
+        self.env = _fixture_env(tmp_path / "env") | docker_with_the_daemon(tmp_path / "docker")
         self.home = Path(self.env["HOME"])
 
     def path(self, path: Path | str) -> str:

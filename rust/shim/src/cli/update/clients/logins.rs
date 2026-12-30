@@ -8,8 +8,9 @@ use crate::cli::connect::starts::Starts;
 use crate::cli::entries;
 use crate::cli::entries::asking::Http;
 use crate::cli::entries::folders::{Asked, Bank, Folders, HeldUp, Named, Report, Standing};
-use crate::cli::entries::own_bank::{Docker, Local};
+use crate::cli::entries::own_bank::{self, Docker, Local, Network, Why};
 use serde_json::{Value, json};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::RecvTimeoutError;
@@ -147,26 +148,136 @@ fn docker() -> Cli {
         .unwrap_or_else(|| "docker".into()))
 }
 
-/// Whether an installer may store this computer's own token for `url`. A
-/// loopback address is its own. Another one comes from the installation's
-/// settings, and can name another bank by now: what answers there has to
-/// show the fingerprint of the bank in this computer's container.
-pub(in crate::cli) fn own_address(url: &str) -> Result<(), String> {
-    if crate::daemon_url::is_loopback(url) {
-        return Ok(());
+/// Whether an installer may give `app` this computer's own token for `url`,
+/// asked before it is stored or sent: `url` has to lead to this computer's
+/// container ([`own_bank::leads`]). Else the reason and the way on.
+pub(in crate::cli) fn own_address(url: &str, app: Option<App>) -> Result<(), String> {
+    let runtime = runtime().map_err(|error| error.to_string())?;
+    let here = Here(runtime);
+    let health = || here.0.block_on(Http.health(url));
+    own_bank::leads(&docker(), &here, DAEMON_CONTAINER, url, health)
+        .map_err(|why| refusal(url, app, &why))
+}
+
+/// The address of this computer's own daemon as Docker publishes it, if it is
+/// this computer's Docker and says one.
+pub(in crate::cli) fn published_address() -> Option<String> {
+    own_bank::published(&docker(), &Here(runtime().ok()?), DAEMON_CONTAINER)
+}
+
+/// This computer's network.
+struct Here(tokio::runtime::Runtime);
+
+impl Network for Here {
+    /// A connection to an own address comes from that address. Linux takes
+    /// the first one of a network instead: a further one is own when a socket
+    /// can have it, unless this computer lets a socket have any address
+    /// (`ip_nonlocal_bind`), as one for documentation shows. These are UDP
+    /// sockets, which send nothing.
+    fn holds(&self, ip: IpAddr) -> bool {
+        let (any, nobodys): (IpAddr, IpAddr) = if ip.is_ipv4() {
+            (
+                Ipv4Addr::UNSPECIFIED.into(),
+                Ipv4Addr::new(192, 0, 2, 1).into(),
+            )
+        } else {
+            let nobodys = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+            (Ipv6Addr::UNSPECIFIED.into(), nobodys.into())
+        };
+        if ip.is_unspecified() || ip.is_multicast() {
+            return false;
+        }
+        let has = |ip: IpAddr| UdpSocket::bind((ip, 0));
+        let from = has(any).and_then(|socket| {
+            socket.connect((ip, 9))?;
+            socket.local_addr()
+        });
+        from.is_ok_and(|from| from.ip() == ip) || (has(ip).is_ok() && has(nobodys).is_err())
     }
-    let health = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()
-        .and_then(|runtime| runtime.block_on(Http.health(url)));
-    let find = || Local::find(&docker(), DAEMON_CONTAINER, std::thread::sleep);
-    if health.is_some_and(|health| find().shows(&health)) {
-        return Ok(());
+    fn closed(&self, ip: IpAddr, port: u16) -> bool {
+        TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_err()
     }
-    Err(format!(
-        "this installation's settings name the bank at {url}, and it was not confirmed that this computer's own bank answers there, so its token was not stored for that address. Check PSEUDOLIFE_MCP_DAEMON_URL in ops/.env, or start the daemon and rerun. For a bank on another computer, run the installer with --client-only --daemon-url {url}"
-    ))
+    fn forwards(&self, ip: IpAddr, port: u16) -> bool {
+        self.0.block_on(crate::cli::expose::forwards_here(ip, port))
+    }
+}
+
+fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
+    let rerun = "then run the installer again";
+    // A login of the app's own, which works wherever the bank is. The app is
+    // named, as the installer connects every app it finds otherwise. The
+    // Windows form starts in PowerShell, cmd and Git Bash.
+    let pair = if app == Some(App::Antigravity) {
+        // That command leaves its entry of another bank as it is.
+        "follow the steps for Antigravity and a bank on another computer in docs/guide/providers.md"
+            .to_owned()
+    } else {
+        let command = if cfg!(windows) {
+            "pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code>"
+        } else {
+            "ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code>"
+        };
+        format!(
+            "run {command} in the checkout's folder, with the address at which this computer reaches that bank. <app> is claude, claude-desktop, codex or gemini. The code comes from pseudolife-mcp invite <name>, run on that bank's computer"
+        )
+    };
+    // Not --daemon-url: with it the installer leaves its recorded choices aside.
+    // The variable of the shell, which our own setup gives to Claude Code's
+    // sessions, comes before the file. The installer leaves most entries
+    // that are there, so after a change of port they need the second command.
+    let named = |own: &str| {
+        format!(
+            "To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env, unset that variable in the shell if it is set there, and run the installer again without naming another address. If {url} was this bank's address before, also run {}, which moves the apps that are already set up there",
+            crate::cli::connect::moving(own, Some(url))
+        )
+    };
+    let (why, way) = match why {
+        Why::NoDocker => (
+            "Docker was not found".to_owned(),
+            format!("Put docker on PATH, {rerun}"),
+        ),
+        Why::NotStarted => (
+            "the program that PSEUDOLIFE_DOCKER names could not be started".into(),
+            format!("Unset it, or set it to the docker program's full path, {rerun}"),
+        ),
+        Why::Elsewhere => (
+            "Docker works on another computer here".into(),
+            format!("To use the bank there, {pair}"),
+        ),
+        Why::Unplaced => (
+            "Docker did not say that it works on this computer (docker context inspect)".into(),
+            format!("To use the bank, {pair}"),
+        ),
+        Why::Silent => (
+            "Docker did not answer".into(),
+            format!("Check docker info, {rerun}"),
+        ),
+        Why::NoContainer => (
+            format!("Docker has no container {DAEMON_CONTAINER}"),
+            "Run the installer again".into(),
+        ),
+        Why::NoPort => (
+            format!(
+                "the container {DAEMON_CONTAINER} is not running, or publishes no port at an address of this computer"
+            ),
+            format!(
+                "Start it (docker start {DAEMON_CONTAINER}), or if it runs, give it its port back at 127.0.0.1 in the compose override, {rerun}"
+            ),
+        ),
+        Why::At(own) => (
+            format!("this computer's bank is at {own}"),
+            format!("{}. To use a bank on another computer, {pair}", named(own)),
+        ),
+        Why::Shared(other, own) => (
+            format!("localhost also means {other}, where something else answers"),
+            named(own),
+        ),
+        Why::AnotherBank => (
+            "another bank answers there".into(),
+            format!("Stop what else listens on that port, {rerun}"),
+        ),
+    };
+    format!("the token of this computer's own bank was not used for {url}: {why}. {way}")
 }
 
 /// What an installer does with `pair`, the login that `app` has in `file`, in
@@ -232,6 +343,100 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computers_addresses_are_told_from_others() {
+        let here = Here(runtime().unwrap());
+        // An address of this computer, where it has a network at all.
+        let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+            socket.connect("192.0.2.1:9")?;
+            Ok(socket.local_addr()?.ip())
+        });
+        if let Ok(own) = own {
+            assert!(here.holds(own), "{own}");
+        }
+        assert!(here.holds(Ipv4Addr::LOCALHOST.into()));
+        // A further address of a network that has a first one. macOS has only
+        // the first one of this network.
+        if !cfg!(target_os = "macos") {
+            assert!(here.holds(Ipv4Addr::new(127, 0, 0, 2).into()));
+        }
+        for other in [
+            "192.0.2.1",
+            "192.0.2.7",
+            "2001:db8::1",
+            "0.0.0.0",
+            "224.0.0.1",
+        ] {
+            assert!(!here.holds(other.parse().unwrap()), "{other}");
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!here.closed(Ipv4Addr::LOCALHOST.into(), port));
+        drop(listener);
+        assert!(here.closed(Ipv4Addr::LOCALHOST.into(), port));
+    }
+
+    /// The installer takes `--daemon-url` with an address that is not
+    /// loopback for a client without a bank of its own.
+    #[test]
+    fn a_refusal_names_the_setting_that_leads_to_the_own_bank() {
+        let set = |own: &str| {
+            format!("To use this computer's bank, set PSEUDOLIFE_MCP_DAEMON_URL={own} in ops/.env")
+        };
+        for own in ["http://127.0.0.1:8766", "http://10.0.0.5:8765"] {
+            let said = refusal("http://127.0.0.1:9000", None, &Why::At(own.into()));
+            assert!(said.contains(&set(own)), "{said}");
+            // The installer leaves an entry of another address as it is, so
+            // the apps that are set up already have a step of their own.
+            let moves = format!(
+                "pseudolife-mcp connect {own} --leaving http://127.0.0.1:9000 --only-leaving --yes,"
+            );
+            assert!(said.contains(&moves), "{said}");
+        }
+        // Brackets are a pattern to some shells.
+        let said = refusal(
+            "http://[::1]:9000",
+            None,
+            &Why::At("http://[::1]:8766".into()),
+        );
+        let moves =
+            r#"connect "http://[::1]:8766" --leaving "http://[::1]:9000" --only-leaving --yes"#;
+        assert!(said.contains(moves), "{said}");
+        // Only the address that leads there, not the one just refused.
+        let own = "http://127.0.0.1:8766";
+        let shared = Why::Shared(Ipv6Addr::LOCALHOST.into(), own.into());
+        let said = refusal("http://localhost:8766", None, &shared);
+        assert!(
+            said.contains(&set(own)) && !said.contains("[::1]"),
+            "{said}"
+        );
+        // Another bank is on another computer, so no text gives the address
+        // that was just refused for it.
+        let words = if cfg!(windows) {
+            "run pwsh -File ops/install.ps1 -ClientOnly -Client <app> -DaemonUrl <address> -PairingCode <code> in the checkout's folder"
+        } else {
+            "run ops/install.sh --client-only --client <app> --daemon-url <address> --pairing-code <code> in the checkout's folder"
+        };
+        let refused = "http://127.0.0.1:9000";
+        for (why, lead) in [
+            (Why::At(own.into()), "To use a bank on another computer, "),
+            (Why::Elsewhere, "To use the bank there, "),
+            (Why::Unplaced, "To use the bank, "),
+        ] {
+            let said = refusal(refused, None, &why);
+            assert!(said.contains(&format!("{lead}{words}")), "{said}");
+            assert!(
+                said.contains("claude, claude-desktop, codex or gemini"),
+                "{said}"
+            );
+            let (_, there) = said.split_once(lead).unwrap();
+            assert!(!there.contains(refused), "{said}");
+        }
+        // The container can run without a port.
+        let said = refusal(refused, None, &Why::NoPort);
+        assert!(said.contains("give it its port back"), "{said}");
+    }
 
     /// A step that never ends is left behind, and what it did is still said.
     #[test]

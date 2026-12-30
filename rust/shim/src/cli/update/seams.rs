@@ -138,6 +138,9 @@ fn no_answer(stdout: &[u8]) -> bool {
     matches!(stdout.trim_ascii(), b"" | b"[]")
 }
 
+/// What [`run_cli`] says of a program that is not there.
+pub(crate) const MISSING: &str = "missing executable";
+
 /// Whether Docker's own words, from [`run_cli`], say that its engine has no
 /// such container. Not any "no such": an engine that is not there says "no
 /// such file or directory" of its socket.
@@ -222,7 +225,7 @@ fn run_cli_output(
                 return (
                     1,
                     if e.kind() == std::io::ErrorKind::NotFound {
-                        "missing executable"
+                        MISSING
                     } else {
                         "cannot start the requested command"
                     }

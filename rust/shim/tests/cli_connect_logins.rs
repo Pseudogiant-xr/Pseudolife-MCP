@@ -589,6 +589,57 @@ fn a_bank_at_a_new_address_takes_every_app_along() {
     );
 }
 
+/// After a change of port an installer names the command that moves the apps.
+/// An app of another bank stays there, also when the installer has stored a
+/// login of this bank for it, and the others move before and after that.
+#[test]
+fn the_command_of_an_installer_leaves_an_app_of_another_bank_there() {
+    for stored in [true, false] {
+        let (old, new) = (nobody(), bank(Some(ONE), &[&ALL[..], &["t-own"]].concat()));
+        let other = bank(Some(TWO), &["t-other"]);
+        let home = Home::all_at(&old);
+        let file = home.token("other.token", "t-other");
+        home.register("claude-code", json!({URL: other.url, FILE: file}));
+        home.write(
+            &home.settings(),
+            &json!({"env": {URL: other.url, FILE: file}}),
+        );
+        let port = new.url.rsplit(':').next().unwrap().parse().unwrap();
+        common::docker::stand_in(&home.0, port, Some(ONE));
+        let docker = common::docker::environment(&home.0);
+        let mut shell: Vec<(&str, &str)> = docker
+            .iter()
+            .map(|(name, value)| (*name, value.to_str().unwrap()))
+            .collect();
+        shell.push(("PSEUDOLIFE_INSTALLER_TOKEN", "t-own"));
+        let step = |app: &str, url: &str| {
+            let words = ["--principal", app, "--daemon-url", url];
+            let words = [&["installer", "credentials", "bank-login"], &words[..]].concat();
+            home.run_from(&shell, &words, "")
+        };
+        let refused = out(&step("gemini", &old));
+        let (_, named) = refused.split_once("also run ").unwrap();
+        let (named, _) = named.split_once(", which moves").unwrap();
+        if stored {
+            for (app, _) in APPS {
+                exits(&step(app, &new.url), 0);
+            }
+        }
+        let done = home.literally(named);
+        exits(&done, 0);
+        for (app, _) in APPS {
+            let place = home.at(app);
+            if app == "claude-code" {
+                assert_eq!(place, (other.url.clone(), "t-other".into()), "{named}");
+            } else {
+                assert_eq!(place.0, new.url, "{app}: {named}");
+            }
+        }
+        let settings: Value = serde_json::from_slice(&fs::read(home.settings()).unwrap()).unwrap();
+        assert_eq!(settings["env"], json!({URL: other.url, FILE: file}));
+    }
+}
+
 // -- another bank ---------------------------------------------------------------
 
 /// Another bank with a code, the way back, and there again: only the code is

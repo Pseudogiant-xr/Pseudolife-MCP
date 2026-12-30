@@ -178,6 +178,10 @@
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
     },
+    "rust/daemon/harness/test_recorded_scenarios_ci.py": {
+      "kind": "native",
+      "reason": "Runs run.py's recorded daemon scenarios on the harness daemon and the parity job's own PostgreSQL. It fails rather than skips in Actions and belongs only to the Linux cli-store parity lane."
+    },
     "rust/daemon/harness/test_schema_executor.py": {
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
