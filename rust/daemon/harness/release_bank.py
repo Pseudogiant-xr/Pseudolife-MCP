@@ -29,6 +29,16 @@ QUERY = "Who replaces the lighthouse lantern?"
 ARCH = {"x86_64": "amd64", "aarch64": "arm64"}
 
 
+def scripted_extractor() -> StubExtractor:
+    # A pass with no actionable claim advances the cursor without opening a
+    # dream_runs journal row. Give the first note one fact to consolidate.
+    claim = {"entity": "lantern", "attribute": "colour", "value": "blue", "confidence": 0.9, "source": 1}
+    stub = StubExtractor({"served_model": "stub-model", "replies": [
+        {"kind": "claims", "content": json.dumps({"claims": [claim]})}]}, "release")
+    stub.default_content = '{"events":[],"relations":[]}'
+    return stub
+
+
 def compare(source: dict, restored: dict) -> None:
     for key in ("ordered_rows", "head", "audit", "results"):
         if not source.get(key) or source[key] != restored[key]:
@@ -124,8 +134,10 @@ class Bank(Proof):
             self.tool(cid, session, "memory_store", {"text": text, "source": "fixture"})
         before = self.search(cid)
         self.tool(cid, session, "memory_dream", {"action": "run"})
-        if (not any(r["path"] == "/v1/chat/completions" and r["answered"] for r in stub.drain())
-                or self.sql("SELECT count(*) FROM dream_runs WHERE status='committed'") == "0"):
+        if not any(r["path"] == "/v1/chat/completions" and r["answered"] and not r.get("defaulted")
+                   for r in stub.drain()):
+            raise RuntimeError("the scripted extractor did not answer a claims request")
+        if self.sql("SELECT count(*) FROM dream_runs WHERE status='committed'") == "0":
             raise RuntimeError("the scripted dream did not commit")
         self.docker("restart", "--time", "30", cid)
         self.wait_ready(cid)
@@ -154,8 +166,7 @@ def main(mode: str, arch: str, folder: Path) -> None:
             raise RuntimeError(f"{kind} image is not native")
     with tempfile.TemporaryDirectory() as tmp:
         bank = Bank(*images, Path(tmp), Path(tmp), False)
-        stub = StubExtractor({"served_model": "stub-model"}, "release").start()
-        stub.default_content = '{"claims":[],"events":[],"relations":[]}'
+        stub = scripted_extractor().start()
         try:
             bank.exercise(stub, mode, folder)
         finally:

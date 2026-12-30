@@ -167,3 +167,17 @@ def test_bank_transfer_refuses_changed_or_missing_evidence(key):
     for changed in (None, [0, 1, 2] if key == "results" else "other"):
         with pytest.raises(RuntimeError, match=key):
             compare(source, {**source, key: changed})
+
+
+def test_release_dream_has_a_claim_to_journal():
+    from rust.daemon.harness import release_bank
+
+    stub = release_bank.scripted_extractor()
+    prompt = {"messages": [{"role": "system", "content": "You consolidate numbered notes into claims."},
+                           {"role": "user", "content": "1. " + release_bank.NOTES[0]}]}
+    status, reply, answered, _ = stub._route("POST", "/v1/chat/completions", json.dumps(prompt).encode())
+    assert status == 200 and answered
+    content = json.loads(reply)["choices"][0]["message"]["content"]
+    claim, = json.loads(content)["claims"]
+    note = release_bank.NOTES[claim["source"] - 1]
+    assert claim["entity"] in note and claim["value"] in note
