@@ -661,3 +661,83 @@ async fn the_status_says_when_the_endpoint_serves_another_model() {
     let live = status(&shim.url, "gpt-6.1-terra", None).await;
     assert!(!live.contains_key("primary_model_note"));
 }
+
+#[tokio::test]
+async fn a_keyed_endpoint_gets_the_named_model_and_conditional_advice() {
+    for (name, successor) in [
+        ("extractor", "gpt-6.1-terra"),
+        ("gpt-5.6-terra", "gpt-6.1-terra"),
+        ("gpt-5.6-sol", "gpt-6.2-sol"),
+    ] {
+        let shim = older_shim(Cli::Works);
+        let mut cfg = config(&shim.url, name, None);
+        cfg.extractor_api_key = Some("fixture".into());
+        let (ex, _, _) = build(&cfg).await;
+        let error = dream(ex.as_compat().unwrap()).await.unwrap_err();
+        let (cause, _, _) = failure_cause(&error);
+        let line = |cfg: &DreamConfig, probe: Option<&PrimaryProbe>| {
+            use crate::dream::{run, stall_text};
+            let result = if probe.is_some() {
+                json!({"pulled":1})
+            } else {
+                json!({"pulled":1,"extractor_failed":true,"extractor_error":{"cause":cause}})
+            };
+            let mut tracker = run::StallTracker::default();
+            let which = if probe.is_some() {
+                "fallback"
+            } else {
+                "primary"
+            };
+            for _ in 0..2 {
+                run::record_auto_pass(
+                    &mut tracker,
+                    stall_settings(cfg, &|_| None),
+                    result.as_object().unwrap(),
+                    which,
+                    probe,
+                    None,
+                );
+            }
+            let stall = tracker.snapshot().0;
+            assert_eq!(stall["cause"], probe.map_or(cause, |p| p.cause.as_str()));
+            let public = stall_text::public_stall_line(stall.as_object());
+            let private = stall_text::stall_line(stall.as_object(), None);
+            assert_eq!(
+                private.contains("older Codex shim"),
+                public.contains("older Codex shim")
+            );
+            assert!(!public.contains("fixture") && !private.contains("fixture"));
+            public
+        };
+        let advice = line(&cfg, None);
+        let mut unkeyed = cfg.clone();
+        unkeyed.extractor_api_key = None;
+        assert!(!line(&unkeyed, None).contains("older Codex shim"));
+        for part in ["PSEUDOLIFE_DREAM_API_KEY", "older Codex shim", successor] {
+            assert!(advice.contains(part), "{name}: {advice}");
+        }
+        let fallback = endpoint(NO_PAGE, None, Cli::Works);
+        cfg.fallback_base_url = Some(fallback.url.clone());
+        cfg.fallback_model = Some("backup".into());
+        let (_, which, probe) = build(&cfg).await;
+        assert_eq!(which, "fallback");
+        let advice = line(&cfg, probe.as_ref());
+        assert!(
+            advice.contains(successor) && advice.contains("launch model"),
+            "{advice}"
+        );
+        cfg.extractor_model_override = Some(successor.into());
+        let (_, which, probe) = build(&cfg).await;
+        assert_eq!(which, "fallback");
+        assert!(line(&cfg, probe.as_ref()).contains("launch model"));
+        cfg.fallback_base_url = None;
+        let (fixed, _, _) = build(&cfg).await;
+        dream(fixed.as_compat().unwrap()).await.unwrap();
+        cfg.extractor_model_override = Some(name.into());
+        let gateway = endpoint((200, &shim_0_31("gpt-5.6-terra")), None, Cli::Works);
+        cfg.extractor_base_url = Some(gateway.url.clone());
+        let (live, _, _) = build(&cfg).await;
+        dream(live.as_compat().unwrap()).await.unwrap();
+        assert_eq!(gateway.seen(), [format!("{name} -> {name}")]);
+    }
+}

@@ -146,6 +146,9 @@ fn serve(script: Vec<(&'static str, Vec<Reply>)>) -> (String, Arc<Mutex<Log>>) {
                 .and_then(|t| t.strip_suffix("/v1/chat/completions"))
             {
                 Some(endpoint) => answer(&mut script, endpoint, &body, &seen),
+                None if target == "GET /first/v1/models" && script.contains_key("public-list") => {
+                    (200, json!({"data":[{"id":"public-model"}]}).to_string())
+                }
                 // The daemon may look for a model list after a failed call.
                 None => (404, String::new()),
             };
@@ -1927,5 +1930,39 @@ async fn a_same_words_pair_is_never_accepted_by_the_judge() {
             assert!(super::entity_exists(b.client(), b.entities["Alpha Service"]).await);
         },
     )
+    .await;
+}
+
+/// A gateway's public list and its keyed chat route can name different
+/// models. The list remains evidence on the unkeyed route only.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_public_model_list_cannot_disqualify_a_keyed_vote() {
+    let script = vec![
+        ("public-list", vec![]),
+        ("first", vec![votes("private-model", [("A", accept(0.9))])]),
+    ];
+    let set = Judges {
+        second: "",
+        ..judges("shadow")
+    };
+    scenario("judge-keyed-alias", set, script, async |b| {
+        b.propose(&["A"]).await;
+        let mut cfg = (*b.fixture().svc.runtime_config()).clone();
+        cfg.deep_dream.judge_url = None;
+        cfg.dream.extractor_source = "config".into();
+        cfg.dream.extractor_mode = "primary".into();
+        cfg.dream.extractor_base_url = Some(format!("{}/first/v1", b.url));
+        cfg.dream.extractor_model = Some("judge".into());
+        cfg.dream.extractor_api_key = None;
+        b.fixture().svc.publish_config(cfg.clone());
+        b.tick(&["first A"], &[("judged", 0)]).await;
+        b.holds(&["A pending"]).await;
+        cfg.dream.extractor_api_key = Some("fixture".into());
+        b.fixture().svc.publish_config(cfg);
+        b.tick(&["first A"], &[("judged", 1)]).await;
+        b.holds(&["A pending: accept 0.9 private-model"]).await;
+        b.idle_tick().await;
+    })
     .await;
 }
