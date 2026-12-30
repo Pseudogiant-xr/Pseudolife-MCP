@@ -229,7 +229,10 @@ else
         --daemon-container "$DAEMON_CONTAINER" --no-rotate
 
     echo "==> Stopping the daemon..."
-    docker stop "$DAEMON_CONTAINER" >/dev/null
+    if ! docker stop "$DAEMON_CONTAINER" >/dev/null; then
+        echo "Could not confirm that $DAEMON_CONTAINER stopped. The bank is unchanged. Run 'docker stop $DAEMON_CONTAINER'. Once it succeeds, retry with the same options and use --backup-file to select this dump: $BACKUP_FILE" >&2
+        exit 1
+    fi
 
     echo "==> Dropping + recreating $DB..."
     # Evict leftover sessions first: DROP DATABASE fails outright while ANY
