@@ -7,14 +7,15 @@ database tests", ``test_database_tests_ci.py``) from the executables the
 Fixtures job built, and a group passes only when exactly the tests it names
 ran and passed. By hand, with the test login's environment set:
 
+  cargo build --locked --release --manifest-path rust/Cargo.toml --bin pseudolife-stdio
   python rust/daemon/harness/schema_ci.py --build-only --test-bin-out daemon.txt
   python rust/daemon/harness/schema_ci.py --build-only --client --test-bin-out client.txt
   python rust/daemon/harness/database_tests.py --rust-test-bin "$(cat daemon.txt)" \
       --client-test-bin "$(cat client.txt)" --out database-tests.json
 
-The tests of one group share a bank and run one after another: they take the
-same writer lease and change the same passkeys, so in parallel processes 19
-of 38 failed (23 December 2026, #2504).
+The command tests each need a fresh target. Other groups share a bank within
+the group and run serially. They take the same writer lease and change the
+same passkeys, so in parallel processes 19 of 38 failed (23 December 2026, #2504).
 """
 from __future__ import annotations
 
@@ -89,6 +90,31 @@ CLIENT_TESTS = (
     "cli::pairing::invite_db::tests::db_re_inviting_a_revoked_name_ends_its_console_sessions",
     "cli::pairing::invite_db::tests::db_revoking_a_principal_ends_its_console_sessions",
     "cli::pairing::invite_db::tests::db_the_list_shows_a_listed_machine_as_someone_elses",
+)
+# Each command test starts from its own bank. One needs no schema at all.
+BLANK_IMPORT = "cli::command_tests::transfer::busy_blank_target_stays_blank"
+CLIENT_COMMANDS = (
+    BLANK_IMPORT,
+    "cli::command_tests::passkey_changes_end_only_the_affected_sign_ins",
+    "cli::command_tests::suite_reservations_count_in_both_folders",
+    "cli::command_tests::pairing::invites_work_without_config_or_an_address",
+    "cli::command_tests::pairing::changing_ownership_keeps_a_paired_machine",
+    "cli::command_tests::pairing::reinvitation_preserves_ownership_by_default",
+    "cli::command_tests::pairing::pairing_checks_the_trust_store_only_for_https",
+    "cli::command_tests::recovery::recovery_keeps_mail_and_audits_each_change",
+    "cli::command_tests::recovery::recovery_works_before_the_audit_log",
+    "cli::command_tests::recovery::rebind_needs_a_revoked_mailbox_and_its_admitted_owner",
+    "cli::command_tests::recovery::a_changed_reservation_rolls_back_the_rebind",
+    "cli::command_tests::transfer::import_distinguishes_local_and_portable_state",
+    "cli::command_tests::transfer::the_exported_flag_replaces_the_targets",
+    "cli::command_tests::transfer::numeric_values_survive_different_column_sets",
+    "cli::command_tests::transfer::missing_invalidations_are_rebuilt",
+    "cli::command_tests::transfer::empty_invalidations_stay_empty",
+    "cli::command_tests::transfer::legacy_notes_keep_the_supplied_invalidations",
+    "cli::command_tests::transfer::busy_target_stays_unchanged",
+    "cli::command_tests::transfer::lost_commit_answer_calls_for_inspection",
+    "cli::command_tests::transfer::export_creates_and_replaces_complete_archives",
+    "cli::command_tests::transfer::output_failure_does_not_undo_a_transfer",
 )
 # These create a database role, so they get a login that may, on a server of
 # its own (``role_bank``).
@@ -259,6 +285,21 @@ def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str
                     "bank_tests": run_tests(binary, BANK_TESTS, env, "PL_W1A_TEST_DSN", dsn),
                     "client_tests": run_tests(client, CLIENT_TESTS, env, "PL_W1A_TEST_DSN", dsn)}
 
+    def client_commands():
+        # The parity job already downloads the client. By hand, point
+        # PL_CLIENT_UNDER_TEST at the matching build if it lives elsewhere.
+        command = env.get("PL_CLIENT_UNDER_TEST", REPO / "rust/target/release/pseudolife-stdio")
+        child = dict(env, PL_CLIENT_UNDER_TEST=str(Path(command).resolve()))
+        checks = {}
+        for test in CLIENT_COMMANDS:
+            with bank(pg, "w1a") as dsn:
+                variable = "PL_W1A_EMPTY_DSN"
+                if test != BLANK_IMPORT:
+                    checks[test + ":setup"] = run_tests(binary, (CREATE_BANK,), env, "PL_W1A_OPEN_DSN", dsn)
+                    variable = "PL_W1A_TEST_DSN"
+                checks[test] = run_tests(client, (test,), child, variable, dsn)
+        return {"client_commands": {"accepted": all(r["accepted"] for r in checks.values()), "cases": checks}}
+
     def role_tests():
         with role_bank() as dsn:
             return {"role_tests": run_tests(binary, ROLE_TESTS, env, "PL_W1A_TEST_DSN", dsn)}
@@ -275,7 +316,8 @@ def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str
         return {"writer_tests": writer_session(binary, env)}
 
     result: dict[str, dict] = {}
-    for group in (daemon_without_a_database, client_without_a_database, shared_bank, role_tests, empty_tests,
+    for group in (daemon_without_a_database, client_without_a_database, shared_bank, client_commands,
+                  role_tests, empty_tests,
                   trace_tests, writer_tests):
         try:
             result.update(group())
