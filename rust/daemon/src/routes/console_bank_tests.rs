@@ -25,6 +25,9 @@ use crate::http::{App, handle};
 use crate::read::fact_get::alias_tests::call;
 use crate::service::{Ready, Service};
 
+#[path = "console_behaviour_tests.rs"]
+mod behaviour_tests;
+
 const DREAM: &str = "/api/dream/run";
 const TOKEN: &str = "fixture-token";
 
