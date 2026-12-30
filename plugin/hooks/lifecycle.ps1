@@ -507,18 +507,13 @@ function Get-PseudolifeConnection {
 # open port accepts in 0-3 ms.
 # The host must be positively loopback: an IP literal, or a name the URI
 # parser itself classes loopback (localhost) whose every address is one. Any
-# other name is never resolved here. The request must go straight to that
-# host: when .NET's default proxy, which Invoke-WebRequest uses, does not
-# bypass the URL and names a proxy for it (HTTP_PROXY without a matching
-# NO_PROXY, the Windows proxy settings), the request goes to the proxy
-# instead, so a refusal here says nothing about it. That is asked in the
-# order .NET's handler asks it, and only once the host is known to be
-# loopback, so a remote name never reaches a proxy script. Each
+# other name is never resolved here. The request itself goes straight to that
+# host too: no proxy is used for a loopback URL (see DefaultProxy below). Each
 # address is connected and closed; no byte is sent and no credential is
 # involved. Every outcome but a refusal on every address (an accept, no
 # answer in time, another error, the option unsupported, anything thrown, a
-# proxied request, a platform other than Windows) returns false, and the
-# caller makes its request as before.
+# platform other than Windows) returns false, and the caller makes its
+# request as before.
 function Test-LoopbackRefused([string]$RequestUri) {
     if (-not $IsWindows) { return $false }
     # How long the whole probe may take before the hook stops asking and
@@ -541,8 +536,6 @@ function Test-LoopbackRefused([string]$RequestUri) {
         foreach ($address in $addresses) {
             if (-not [Net.IPAddress]::IsLoopback($address)) { return $false }
         }
-        $proxy = [Net.Http.HttpClient]::DefaultProxy
-        if ($proxy -and -not $proxy.IsBypassed($Url) -and $null -ne $proxy.GetProxy($Url)) { return $false }
         # SIO_TCP_INITIAL_RTO = _WSAIOW(IOC_VENDOR, 17); its input is
         # TCP_INITIAL_RTO_PARAMETERS { USHORT Rtt = 0xFFFF (unspecified);
         # UCHAR MaxSynRetransmissions = 0xFE (none); one pad byte }.
@@ -750,6 +743,10 @@ try {
         $parsedUrl.AbsolutePath -ne '/') {
         throw 'The configured memory daemon URL is invalid.'
     }
+    # A bank on this computer is asked without the proxy that the environment
+    # or Windows names, which cannot reach it. Every request below takes this
+    # process's default; any other address keeps the user's own.
+    if ($parsedUrl.IsLoopback) { [Net.Http.HttpClient]::DefaultProxy = [Net.WebProxy]::new() }
     $tokenFile = if ($explicitTokenFile) {
         $explicitTokenFile
     } elseif ($connection) {

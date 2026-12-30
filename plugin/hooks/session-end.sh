@@ -219,6 +219,21 @@ token_for_address() (
     printf '%s\n' "pseudolife-mcp: not sending the token in $file to $url: $beside beside it does not hold that address, and no native client answered whether it means the same one; fix: update the native client (rerun the installer)." >&2
     exit 1
 )
+
+# A bank on this computer is asked without the proxy that the environment
+# names, which cannot reach it. $1: the bank's address. Sets both variables,
+# for the requests this hook makes; any other address keeps the user's own.
+loopback_is_direct() {
+    local host=${1#*://}
+    case "$host" in \[*) host="${host%%]*}]" ;; *) host=${host%%:*} ;; esac
+    case "$host" in
+        127.*[!0123456789.]*) return ;;
+        127.*|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|"[::1]"|"[0:0:0:0:0:0:0:1]") ;;
+        "[::"[Ff][Ff][Ff][Ff]":127."*|"[::"[Ff][Ff][Ff][Ff]":7"[Ff]??":"*) ;;
+        *) return ;;
+    esac
+    export NO_PROXY='*' no_proxy='*'
+}
 # Whether the saved connection holds an address and a login for it that can both
 # be read. It was saved as a whole, so it then counts before every variable that
 # Codex inherited. Anything else is for the checks below.
@@ -426,6 +441,7 @@ case "$AUTHORITY" in ""|*@*) CONNECTION_ERROR=1 ;; esac
 case "$URL" in *\?*|*\#*) CONNECTION_ERROR=1 ;; esac
 URL_REST="${URL#*://}"
 case "$URL_REST" in */*) CONNECTION_ERROR=1 ;; esac
+loopback_is_direct "$URL"
 
 TOKEN=""
 if [ -z "$MANAGED_TOKENLESS" ]; then TOKEN="${PSEUDOLIFE_MCP_TOKEN:-}"; fi

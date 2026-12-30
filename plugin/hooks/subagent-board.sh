@@ -325,6 +325,21 @@ token_for_address() (
     exit 1
 )
 
+# A bank on this computer is asked without the proxy that the environment
+# names, which cannot reach it. $1: the bank's address. Sets both variables,
+# for the requests this hook makes; any other address keeps the user's own.
+loopback_is_direct() {
+    local host=${1#*://}
+    case "$host" in \[*) host="${host%%]*}]" ;; *) host=${host%%:*} ;; esac
+    case "$host" in
+        127.*[!0123456789.]*) return ;;
+        127.*|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|"[::1]"|"[0:0:0:0:0:0:0:1]") ;;
+        "[::"[Ff][Ff][Ff][Ff]":127."*|"[::"[Ff][Ff][Ff][Ff]":7"[Ff]??":"*) ;;
+        *) return ;;
+    esac
+    export NO_PROXY='*' no_proxy='*'
+}
+
 # Claude Code's daemon, read the way the other hooks read it: a bare http(s)
 # origin, and PSEUDOLIFE_MCP_TOKEN or a private PSEUDOLIFE_MCP_TOKEN_FILE.
 URL=${PSEUDOLIFE_MCP_DAEMON_URL:-http://127.0.0.1:8765}
@@ -333,6 +348,7 @@ case "$URL" in http://*|https://*) ;; *) exit 0 ;; esac
 case "$URL" in *\?*|*\#*|*@*) exit 0 ;; esac
 REST=${URL#*://}
 case "$REST" in ''|*/*) exit 0 ;; esac
+loopback_is_direct "$URL"
 TOKEN="${PSEUDOLIFE_MCP_TOKEN:-}"
 if [ -n "${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]; then
     private_regular "$PSEUDOLIFE_MCP_TOKEN_FILE" 4096 || exit 0

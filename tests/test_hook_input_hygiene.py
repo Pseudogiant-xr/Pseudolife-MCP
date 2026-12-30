@@ -8,14 +8,18 @@
   installers put it (%LOCALAPPDATA%), by its drive path with forward slashes.
 - lifecycle.ps1 reads a credential file below a link only when the native
   client's ``private-path-check`` answers with its exact trusted line.
+- A bank on this computer is asked without the proxy that the environment
+  names, by every hook; a bank elsewhere is asked as the user's settings say.
 
 POSIX bash runs these; the Git Bash branch is reached through OSTYPE, which
 bash takes from the environment, and a stand-in cygpath.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +52,7 @@ class _Daemon:
                 body = self.rfile.read(length) if length else b""
                 parts = urlsplit(self.path)
                 daemon.requests.append({
+                    "host": parts.netloc,
                     "path": parts.path,
                     "query": parse_qs(parts.query),
                     "auth": self.headers.get("Authorization"),
@@ -280,3 +285,73 @@ def test_lifecycle_follows_a_link_the_client_trusts_and_a_plain_path(tmp_path, d
                         PSEUDOLIFE_SHIM_LAUNCHER=str(tmp_path / "absent-launcher")))
     sent = daemon.paths("/api/hook/session-start")
     assert [r["auth"] for r in sent] == ["Bearer fixture-token"] * 2, daemon.requests
+
+
+# ── a proxy in the environment ──────────────────────────────────────────────
+
+SESSION = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
+BESIDE_A_PROXY = [
+    (["session-start.sh"], "/api/hook/session-start"),
+    (["session-start.sh", "memory-policy"], "/api/hook/memory-policy"),
+    (["session-start.sh", "memory-changes"], "/api/hook/memory-changes"),
+    (["coordination-start.sh"], "/api/hook/coordination-start"),
+    (["session-end.sh"], "/api/hook/session-end"),
+    (["stop-wake.sh"], "/api/hook/park-gate"),
+    (["subagent-board.sh", "start"], "/api/hook/subagent"),
+] + [(["lifecycle.ps1", event], f"/api/hook/{path}") for event, path in [
+    ("SessionStart", "session-start"), ("MemoryPolicy", "memory-policy"),
+    ("UserPromptSubmit", "memory-changes"), ("CoordinationStart", "coordination-start"),
+    ("SessionEnd", "session-end"), ("Stop", "park-gate")]]
+
+
+def _run_beside_a_proxy(tmp_path, hook, bank, proxy):
+    digests = tmp_path / "digests"
+    digests.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256(SESSION.encode()).hexdigest()
+    (digests / f"{key}.agent").write_text("a" * 32 + "\n")
+    env = {key: value for key, value in _env(tmp_path, bank).items() if "proxy" not in key.lower()}
+    env.update({"ALL_PROXY": proxy, "http_proxy": proxy, "NO_PROXY": "example.com",
+                "PSEUDOLIFE_AGENT_WAKE_HOOK_WAIT": "0"})
+    command = ["bash", str(HOOKS / hook[0]), *hook[1:]]
+    if hook[0].endswith(".ps1"):
+        command = [_pwsh(), "-NoProfile", "-File", str(HOOKS / hook[0]), "-Event", hook[1]]
+    else:
+        env.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": SESSION})
+    payload = {"session_id": SESSION, "source": "startup", "prompt": "hi",
+               "agent_id": "ab12", "agent_type": "general-purpose"}
+    subprocess.run(command, input=json.dumps(payload), env=env, capture_output=True,
+                   text=True, timeout=60, check=True)
+
+
+@pytest.mark.parametrize("hook, path", BESIDE_A_PROXY, ids=lambda value: "-".join(value)
+                         if isinstance(value, list) else "")
+def test_a_hook_asks_only_a_bank_elsewhere_through_a_proxy(tmp_path, daemon, hook, path):
+    proxy = _Daemon()
+    try:
+        _run_beside_a_proxy(tmp_path, hook, daemon.url, proxy.url)
+        assert [r["path"] for r in daemon.requests] == [path]
+        assert proxy.requests == []
+        _run_beside_a_proxy(tmp_path, hook, "http://10.0.0.6:8765", proxy.url)
+        assert [(r["host"], r["path"]) for r in proxy.requests] == [("10.0.0.6:8765", path)]
+    finally:
+        proxy.close()
+
+
+def test_the_bash_hooks_agree_on_which_addresses_are_this_computers(tmp_path):
+    functions = {hook: re.search(r"(?ms)^loopback_is_direct\(\) \{.*?^\}\n", text)
+                 for hook in sorted(path.name for path in HOOKS.glob("*.sh"))
+                 if "curl -" in (text := (HOOKS / hook).read_text(encoding="utf-8"))}
+    assert len(functions) == 5 and all(functions.values()), functions
+    [function] = {match[0] for match in functions.values()}
+    here = ["127.0.0.1", "127.0.0.2", "127.1", "localhost", "LocalHost", "[::1]",
+            "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]", "[::FFFF:7f00:1]"]
+    elsewhere = ["10.0.0.6", "128.0.0.1", "127.example.com", "127.0.0.1.example.com",
+                 "localhost.example.com", "bank", "[::2]", "[fd00::1]", "[::ffff:10.0.0.6]",
+                 "[::ffff:7f:1]"]
+    script = function + "".join(
+        f"(loopback_is_direct '{scheme}://{host}{port}'; echo \"$NO_PROXY $no_proxy\")\n"
+        for host in here + elsewhere for scheme in ("http", "https") for port in ("", ":8765"))
+    env = {**os.environ, "NO_PROXY": "mine", "no_proxy": "mine"}
+    said = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                          timeout=30, check=True).stdout.splitlines()
+    assert said == ["* *"] * 4 * len(here) + ["mine mine"] * 4 * len(elsewhere)

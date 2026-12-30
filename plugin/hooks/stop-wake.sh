@@ -494,6 +494,21 @@ token_for_address() (
     exit 1
 )
 
+# A bank on this computer is asked without the proxy that the environment
+# names, which cannot reach it. $1: the bank's address. Sets both variables,
+# for the requests this hook makes; any other address keeps the user's own.
+loopback_is_direct() {
+    local host=${1#*://}
+    case "$host" in \[*) host="${host%%]*}]" ;; *) host=${host%%:*} ;; esac
+    case "$host" in
+        127.*[!0123456789.]*) return ;;
+        127.*|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|"[::1]"|"[0:0:0:0:0:0:0:1]") ;;
+        "[::"[Ff][Ff][Ff][Ff]":127."*|"[::"[Ff][Ff][Ff][Ff]":7"[Ff]??":"*) ;;
+        *) return ;;
+    esac
+    export NO_PROXY='*' no_proxy='*'
+}
+
 # Sets GATE_URL to $1 without its trailing slash when it is a bare http(s)
 # origin (no path, query, fragment or userinfo).
 gate_url() {
@@ -503,6 +518,7 @@ gate_url() {
     case "$GATE_URL" in *\?*|*\#*|*@*) return 1 ;; esac
     rest=${GATE_URL#*://}
     case "$rest" in ''|*/*) return 1 ;; esac
+    loopback_is_direct "$GATE_URL"
 }
 
 # Sets GATE_AUTH from $1 (a bearer, or empty) or, when $2 names a file, its
