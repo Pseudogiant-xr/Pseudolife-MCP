@@ -371,9 +371,12 @@ def test_ctrl_c_on_a_terminal_interrupts_pytest_once(tmp_path):
     ints, ready = tmp_path / "ints", tmp_path / "ready"
     (venv_bin / "python").write_text(
         "#!/bin/bash\n"
-        f"trap 'echo int >> {ints}' INT\n"
+        "interrupted=0\n"
+        f"trap 'interrupted=1; echo int >> {ints}' INT\n"
         f"touch {ready}\n"
-        "sleep 60 & wait $!\n"
+        # The trap may already have run between touch and the first wait.
+        "limit=$((SECONDS + 50))\n"
+        "while (( !interrupted && SECONDS < limit )); do sleep 0.1 & wait $!; done\n"
         "end=$((SECONDS + 2))\n"
         "while (( SECONDS < end )); do sleep 0.1 & wait $!; done\n"
         "exit 0\n", encoding="utf-8")
