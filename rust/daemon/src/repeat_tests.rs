@@ -1011,7 +1011,7 @@ fn waiting_saves() -> Vec<Waiting> {
 /// The bank's rows without the ids of notes, which differ from run to run,
 /// and the notes.
 async fn rows_and_notes(bank: &Bank) -> Vec<String> {
-    let id = regex::Regex::new(r"entry:\d+").unwrap();
+    let id = regex::Regex::new(r"entry[: ]\d+").unwrap();
     let mut out: Vec<String> = bank
         .rows()
         .await
@@ -1049,7 +1049,9 @@ async fn db_a_waiting_save_is_refused_while_a_change_is_unconfirmed() {
             let between = rows_and_notes(&bank).await;
             case.ask(&bank).await.unwrap();
             let after = rows_and_notes(&bank).await;
-            assert_ne!(between, after, "{at}: the control changed nothing");
+            // The erased list has no member left to remove.
+            let nothing_left = landed && case.tool == "memory_set_remove";
+            assert_eq!(between == after, nothing_left, "{at}: the control");
             bank.close().await;
 
             let bank = case.bank(&dsn, &model).await;
