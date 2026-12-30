@@ -491,6 +491,11 @@ pub async fn payload(
     {
         p.insert("counters_import_required".into(), json!(step));
     }
+    // The daemon serves the bank as the version before did.
+    // Known once the bank is open, also when the model cannot be loaded.
+    if let Some(notice) = snap.storage.as_ref().and_then(|s| s.old_names) {
+        p.insert("old_names_warning".into(), json!(notice));
+    }
     let memory = memory_headroom(Path::new("/sys/fs/cgroup"), Path::new("/proc/self"));
     if memory["near_limit"] == json!(true) {
         warn_near_memory_limit(&memory);

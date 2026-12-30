@@ -4871,6 +4871,10 @@ the writable bank's fingerprint is still `null`, `bank_identity_failed` is
 cause. Memory tools can serve as soon as their own initialization finishes,
 including while the identity retries in the background.
 
+`old_names_warning` appears only when a start could not correct names that
+the retired Python daemon stored ([Troubleshooting](troubleshooting.md#the-daemon)).
+`status` stays `"ok"`: the bank is served as the version before served it.
+
 During `init`, memory requests wait on the service or fail initialization.
 During `principals`, a bearer the environment does not match is refused
 with `503 principals_unavailable`. Readiness leaves `status` and the HTTP

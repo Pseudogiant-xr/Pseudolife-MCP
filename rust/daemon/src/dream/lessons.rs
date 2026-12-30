@@ -238,7 +238,7 @@ async fn batch_status(
 
 /// `lesson_lineage_sources(entity_norm, attribute_norm, lesson,
 /// asserted_at)`: the trusted source entries of one exact lesson.
-async fn lineage_sources(
+pub(crate) async fn lineage_sources(
     c: &Client,
     key: (&str, &str),
     lesson: &str,
