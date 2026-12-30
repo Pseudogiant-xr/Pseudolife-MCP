@@ -99,6 +99,11 @@ will follow.
 - **A behaviour blocker at round three or later stops the work.** Give the
   maintainer the failing case, the evidence and the options before another
   fix. The owner corrects a wording or evidence fault and goes on.
+  The conductor may allow one repair and one more full review without asking,
+  when the fault cannot lose data or bring erased data back, touches no login
+  or other security boundary, and the repair makes the change smaller or
+  simpler. The pull request records it. A blocker in that extra round goes to
+  the maintainer.
 - For the higher risks above, every follow-up keeps the first round's
   reviewer mix and traces the guarantee end to end.
 - A CI wait, an unchanged candidate, or a merge of master without a
