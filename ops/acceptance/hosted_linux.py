@@ -290,6 +290,8 @@ def image_observation(container_id, existing_images):
         "architecture": architecture if architecture in ("arm64", "amd64") else None,
         "os": operating_system if operating_system in ("linux", "windows") else None,
         "has_repository_digest": bool(image.get("RepoDigests")),
+        "repository_digests": [ref for ref in image.get("RepoDigests") or []
+                               if OFFICIAL_IMAGE.fullmatch(ref) and "@sha256:" in ref],
         "present_before_install": container["Image"].removeprefix("sha256:") in existing_images,
         "build_source": source if source in ("checkout", "release") else None,
         "engine_from_image": engine,
@@ -395,6 +397,17 @@ def native_images(images):
     )
 
 
+def published_images(images, release):
+    """Both running containers must come from the indexes named by this release."""
+    expected = {DAEMON: f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}",
+                POSTGRES: f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}"}
+    return (len(images) == 2 and {image["container"] for image in images} == expected.keys()
+            and all(image["architecture"] == "arm64" and image["os"] == "linux"
+                    and expected[image["container"]] in image["repository_digests"] for image in images)
+            and any(image["container"] == DAEMON and image["build_source"] == "release"
+                    and image["engine_from_image"] == "rust" for image in images))
+
+
 def stock_connection(release, profile, repo, scratch, engine, *, legacy=False):
     if engine not in matrix.DAEMON_ENGINES:
         raise Unavailable("The stock daemon engine was not identified from the running image.")
@@ -413,7 +426,8 @@ def stock_connection(release, profile, repo, scratch, engine, *, legacy=False):
     env = profile.env | {TOKEN_FILE: str(token_file), DAEMON_URL: LOOPBACK, "PSEUDOLIFE_MCP_NO_SPAWN": "1"}
     if legacy:
         env["PATH"] += os.pathsep + os.environ["PATH"]
-    peer = Peer(DAEMONS[1], LOOPBACK, token_file, str(profile.installed_launcher), env, repo, engine)
+    kind = DAEMONS[2] if release.pg_digest else DAEMONS[1]
+    peer = Peer(kind, LOOPBACK, token_file, str(profile.installed_launcher), env, repo, engine)
     require(peer.sample()["status"] == 200, "The stock daemon accepted its disposable token.")
     return peer
 
@@ -513,7 +527,7 @@ def first_session(receipt, profile, repo, template=None):
 
 def clean_install(receipt, release, repo, profile, peer, scratch):
     first, session_template = matrix.commands(receipt.scenario, receipt.platform)
-    if peer.kind == DAEMONS[1]:
+    if peer.kind in (DAEMONS[1], DAEMONS[2]):
         first_session(receipt, profile, repo, session_template)
         return
     paired_install(receipt, repo, profile, peer, template=first, release=release)
@@ -784,7 +798,7 @@ def stock_upgrade(receipt, release, repo, profile, peer, scratch):
 
 
 def ordinary(receipt, release, repo, profile, peer, scratch):
-    if peer.kind == DAEMONS[1]:
+    if peer.kind in (DAEMONS[1], DAEMONS[2]):
         start = monotonic()
         with session(peer.owner_executable, [], peer.owner_env, repo) as mcp:
             mcp.tool("memory_agents", action="update", project="hosted-acceptance", status="fixture")
@@ -902,7 +916,7 @@ def displaced_archive(release, profile, scratch):
 
 
 def failure(receipt, release, repo, profile, peer, scratch):
-    local = peer.kind == DAEMONS[1]
+    local = peer.kind in (DAEMONS[1], DAEMONS[2])
     if local:
         flags = DOCKER_FLAGS
         docker_before = DockerFixture.inventory()
@@ -1045,7 +1059,7 @@ def diagnostic_note(error):
 
 
 def probe_stock(release, provenance, result, repo, profile, scratch, by_name, output):
-    """The stock clean install row. The client rows use the test peer instead."""
+    """Use the stock stack for client probes once both release images are identified."""
     clean = by_name["clean-install"]
     clean.fixture_notes.append(STOCK_CODEX_NOTE)
     clean.client_engine = client_engine(result, profile, release)
@@ -1058,13 +1072,17 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
         clean.note = ("The stock installer exited non-zero." if provenance["daemon_healthy"]
                       else "The stock installer did not leave a healthy daemon.")
         return
-    if not native_images(provenance["running_containers"]):
+    if release.pg_digest:
+        if not published_images(provenance["running_containers"], release):
+            clean.status, clean.note = "fail", "The native containers did not match both published arm64 images."
+            return
+    elif not native_images(provenance["running_containers"]):
         clean.note = "The stock installer did not produce the identified native arm64 checkout stack."
         return
     try:
         engine = next(image["engine_from_image"] for image in provenance["running_containers"]
                       if image["container"] == DAEMON)
-        clean.daemon, clean.daemon_engine = DAEMONS[1], engine
+        clean.daemon, clean.daemon_engine = DAEMONS[2] if release.pg_digest else DAEMONS[1], engine
         peer = stock_connection(release, profile, repo, scratch, engine)
     except Unavailable as error:
         clean.note = str(error)
@@ -1077,15 +1095,19 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
     scope.mkdir()
     run_case(clean, lambda: clean_install(clean, release, repo, profile, peer, scope))
     clean.checkpoint(output, release)
+    if release.pg_digest:
+        for scenario, probe in zip(CLIENT_ROWS, (ordinary, failure, bank_recovery), strict=True):
+            row = by_name[scenario]
+            row.daemon, row.daemon_engine = peer.kind, peer.engine
+            row.fixture_notes.append(STOCK_CODEX_NOTE)
+            scope = scratch / scenario
+            scope.mkdir()
+            run_case(row, lambda: probe(row, release, repo, profile, peer, scope))
+            row.checkpoint(output, release)
 
 
-# The maintainer's decision of 23 November 2026: the daemon is not supported
-# on Linux arm64 for now (no arm64 daemon image, issue #1872), so these
-# client rows are not run here. A client on arm64 against a daemon on a
-# supported host is not ruled out. The two stock rows stay as witnesses.
 CLIENT_ROWS = ("ordinary-native-use", "failure-and-retry", "bank-recovery")
-NOT_SUPPORTED = ("Not run: the daemon is not supported on Linux arm64 for now, because no arm64 daemon image is "
-                 "published (issue #1872).")
+NOT_SUPPORTED = "The selected release has no verified pair of Linux arm64 server images."
 
 
 def run(tag, platform, output):
@@ -1106,6 +1128,10 @@ def run(tag, platform, output):
             REDACTOR.path(scratch, "<scratch>")
             free_space(scratch)
             release = published_release(tag, platform, scratch / "release")
+            if release.pg_digest:
+                for receipt in receipts:
+                    if receipt.scenario in CLIENT_ROWS:
+                        receipt.note = "The native stock installation could not be verified."
             path = native_path(scratch, prepare_codex(platform, scratch))
             before_docker = DockerFixture()
             by_name = {row.scenario: row for row in receipts}

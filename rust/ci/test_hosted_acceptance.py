@@ -379,7 +379,7 @@ def test_failed_stock_install_does_not_hide_the_upgrade_row(tmp_path, monkeypatc
     def not_run(*_):
         raise hosted.Unavailable("fixture")
 
-    candidate = SimpleNamespace(tag="v0.25.0", commit="0" * 40, digest="0" * 64,
+    candidate = SimpleNamespace(tag="v0.25.0", pg_digest=None, commit="0" * 40, digest="0" * 64,
                                 archive=Path("pseudolife-mcp-0.25.0-aarch64-unknown-linux-gnu.tar.gz"))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(machine="aarch64"))
@@ -1646,3 +1646,52 @@ def test_the_summary_refuses_an_installed_client_outside_its_vocabulary(tmp_path
     (target / "clean-install.json").write_text(json.dumps(payload), encoding="utf-8")
     hosted.summary("macos-arm64", tmp_path)
     assert "| clean-install | not selected | not selected | invalid result |" in capsys.readouterr().out
+
+
+def test_arm_stack_requires_both_release_indexes_for_the_same_tag():
+    images = {"pseudolife-daemon-rust": "sha256:" + "1" * 64, "pseudolife-pg": "sha256:" + "2" * 64}
+    commit = "3" * 40
+    old = {"version": "1.2.3", "commit": commit, "images": images}
+    current = {**old, "platforms": ["linux/amd64", "linux/arm64"]}
+    assert hosted.release_images(old, "v1.2.3", commit) == (images["pseudolife-daemon-rust"], None)
+    assert hosted.release_images(current, "v1.2.3", commit) == tuple(images.values())
+    for change in ({"version": "1.2.4"}, {"commit": "4" * 40}, {"platforms": ["linux/arm64"]},
+                   {"images": {"pseudolife-daemon-rust": images["pseudolife-daemon-rust"]}},
+                   {"images": {**images, "pseudolife-pg": "bad"}}):
+        with pytest.raises(hosted.Failed):
+            hosted.release_images(current | change, "v1.2.3", commit)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
+def test_arm_acceptance_runs_the_client_rows_only_on_the_named_release_images(tmp_path, monkeypatch):
+    from ops.acceptance import hosted_linux as linux
+
+    release = SimpleNamespace(daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
+    def observed(name, repo, digest):
+        return {"container": name, "architecture": "arm64", "os": "linux", "build_source": "release",
+                "engine_from_image": "rust", "repository_digests": [f"ghcr.io/pseudogiant-xr/{repo}@{digest}"]}
+
+    daemon = observed(linux.DAEMON, "pseudolife-daemon-rust", release.daemon_digest)
+    pg = observed(linux.POSTGRES, "pseudolife-pg", release.pg_digest)
+    assert linux.published_images([daemon, pg], release)
+    for changed in (daemon | {"architecture": "amd64"}, daemon | {"repository_digests": []},
+                    daemon | {"build_source": "checkout"}, pg | {"repository_digests": daemon["repository_digests"]}):
+        other = pg if changed["container"] == linux.DAEMON else daemon
+        assert not linux.published_images([other, changed], release)
+    by_name = {scenario: hosted.Receipt(scenario, "linux-arm64") for scenario in matrix.SCENARIOS}
+    called = []
+    def record(row, *args):
+        called.append((row.scenario, row.daemon, row.daemon_engine))
+        raise hosted.Unavailable("This test covers row selection.")
+    for probe in ("ordinary", "failure", "bank_recovery", "clean_install"):
+        monkeypatch.setattr(linux, probe, record)
+    monkeypatch.setattr(linux, "client_engine", lambda *_: {})
+    monkeypatch.setattr(linux, "stock_connection", lambda *_: SimpleNamespace(kind=hosted.DAEMONS[2], engine="rust"))
+    monkeypatch.setattr(hosted.Receipt, "checkpoint", lambda *_: None)
+    def run(images):
+        linux.probe_stock(release, {"running_containers": images, "daemon_healthy": True}, hosted.Result(0, b"", 0),
+                          tmp_path, None, tmp_path, by_name, tmp_path)
+    run([daemon, pg | {"repository_digests": []}])
+    assert not called and by_name["clean-install"].status == "fail"
+    run([daemon, pg])
+    assert called == [(name, hosted.DAEMONS[2], "rust") for name in ("clean-install", *linux.CLIENT_ROWS)]
