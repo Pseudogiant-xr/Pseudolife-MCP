@@ -481,9 +481,11 @@ impl SlotChange {
         crate::fact_set::refuse_in_doubt()?;
         // Readers mirror a forget's lesson retirements without the write
         // lock; done first, none is pending while the copy is out.
-        crate::forget_tools::ensure_lessons_refreshed(ready)
-            .await
-            .map_err(internal)?;
+        if matches!(store, Store::Lesson) {
+            crate::forget_tools::ensure_lessons_refreshed(ready)
+                .await
+                .map_err(internal)?;
+        }
         let mut copy = Staged::of(ready, store);
         let waiting = std::mem::take(copy.dirty_slots());
         Ok(SlotChange { copy, waiting })
@@ -558,6 +560,8 @@ async fn restore(
     entity: &str,
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
+    // Before any look at the bank, which may be ahead of the stores.
+    crate::fact_set::refuse_in_doubt()?;
     // `_ensure_init`'s read barrier for committed cascade retirements.
     crate::forget_tools::ensure_lessons_refreshed(ready)
         .await

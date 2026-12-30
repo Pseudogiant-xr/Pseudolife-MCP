@@ -1172,15 +1172,16 @@ pub(crate) async fn cortex_forget(
     let _ws = ready.write.lock().await;
     crate::fact_set::refuse_in_doubt()?;
     let (ne, na) = (norm_key(entity), attribute.map(norm_key));
-    let slots: BTreeSet<crate::stores::cortex::SlotKey> = ready
-        .cortex
-        .snapshot()
-        .records()
-        .iter()
-        .map(|r| r.key())
-        .filter(|k| k.0 == ne && na.as_ref().is_none_or(|a| k.1 == *a))
-        .cloned()
-        .collect();
+    // Waiting slots too: compaction purges a slot's last records from memory
+    // before the bank, which still holds them when that save failed.
+    let slots: BTreeSet<crate::stores::cortex::SlotKey> = {
+        let resident = ready.cortex.snapshot();
+        let held = resident.records().iter().map(|r| r.key());
+        held.chain(&resident.dirty_slots)
+            .filter(|k| k.0 == ne && na.as_ref().is_none_or(|a| k.1 == *a))
+            .cloned()
+            .collect()
+    };
     let mut removed = 0;
     if !slots.is_empty() {
         crate::stores::cortex_sync::delete_slots(ready.storage.client(), &slots)

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 /// What a call touches in the bank, in rows a test can compare. Times, ids
 /// and clocks differ from run to run and are left out.
-const ROWS: [(&str, &str); 6] = [
+const ROWS: [(&str, &str); 7] = [
     (
         "facts",
         "SELECT concat_ws('|', entity, attribute, value, status, kind, support, provenance, \
@@ -33,6 +33,10 @@ const ROWS: [(&str, &str); 6] = [
         "edges",
         "SELECT concat_ws('|', a.canonical, relation, b.canonical) FROM edges \
          JOIN entities AS a ON a.id = src_id JOIN entities AS b ON b.id = dst_id",
+    ),
+    (
+        "entities",
+        "SELECT concat_ws('|', canonical, etype) FROM entities",
     ),
     (
         "the audit log",
@@ -72,7 +76,7 @@ impl Bank {
     async fn open(dsn: &str, model: &std::path::Path) -> Bank {
         crate::txn::set_commit_outcome_unknown_for_test(false);
         let shadow = Shadow::open_writer(dsn, model).await;
-        for (table, _) in &ROWS[..5] {
+        for (table, _) in &ROWS[..6] {
             shadow
                 .exec(&format!(
                     "DROP TRIGGER IF EXISTS refuse ON {table}; DROP TRIGGER IF EXISTS \
@@ -345,7 +349,7 @@ fn cases() -> Vec<Case> {
             "restore one lesson",
             "lesson",
             "Old task|order",
-            &["lessons", "store_decisions", "edges"],
+            &["lessons", "store_decisions", "edges", "entities"],
         ),
         restore(
             "restore every lesson of a task",
@@ -657,6 +661,19 @@ async fn db_a_lesson_retired_in_the_bank_alone_is_caught_up_with_first() {
         )
         .await;
     crate::forget_tools::set_lesson_refresh_pending_for_test();
+    // While the lessons cannot be read, a world fact is no concern of theirs.
+    let rename = "ALTER TABLE lessons RENAME COLUMN";
+    bank.shadow
+        .exec(&format!("{rename} superseded_by_value TO unreadable"))
+        .await;
+    let forget = |entity: &str| json!({"scope": "world", "entity": entity});
+    let nobody = try_call(&bank.app, "memory_forget", forget("Nobody")).await;
+    let outside = try_call(&bank.app, "memory_forget", forget("Outside")).await;
+    bank.shadow
+        .exec(&format!("{rename} unreadable TO superseded_by_value"))
+        .await;
+    assert_eq!(nobody.unwrap()["removed"], 0);
+    assert_eq!(outside.unwrap()["removed"], 2);
     let out = bank
         .call(
             "memory_forget",
@@ -675,9 +692,28 @@ async fn db_a_lesson_retired_in_the_bank_alone_is_caught_up_with_first() {
     bank.close().await;
 }
 
+/// `ask` until it is past its init and in the task that takes the write
+/// lock, which the test holds.
+async fn waits_for_the_lock<T>(bank: &Bank, ask: &mut (impl Future<Output = T> + Unpin)) {
+    let others = bank.ready.writes.running();
+    let started = async {
+        while bank.ready.writes.running() == others {
+            tokio::select! {
+                _ = &mut *ask => panic!("the call did not wait"),
+                () = tokio::time::sleep(Duration::from_millis(5)) => (),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), started)
+        .await
+        .expect("the call reaches the write lock");
+}
+
 /// A call that was already waiting when another one's COMMIT went
 /// unanswered changes nothing: memory may be behind the bank until the next
-/// call has read it again.
+/// call has read it again. That next call does the work when the COMMIT did
+/// not arrive. When it did, the change is there once, and the answer is that
+/// of a call with nothing left to do.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn db_a_waiting_call_changes_nothing_after_an_unanswered_commit() {
@@ -687,27 +723,89 @@ async fn db_a_waiting_call_changes_nothing_after_an_unanswered_commit() {
     let _flag = crate::txn::tests::TESTS.lock().await;
     let mut failed = Vec::new();
     for case in cases() {
+        let name = case.name;
         let bank = filled(&dsn, &model, case.purged).await;
         let before = bank.rows().await;
         let held = bank.ready.write.lock().await;
         let mut ask = Box::pin(case.ask(&bank));
-        // Past its init, it waits for the write lock.
-        tokio::time::timeout(Duration::from_millis(300), &mut ask)
-            .await
-            .expect_err("the call did not wait");
+        waits_for_the_lock(&bank, &mut ask).await;
         crate::txn::set_commit_outcome_unknown_for_test(true);
         drop(held);
-        let answered = ask.await.is_ok();
-        if answered || bank.rows().await != before {
-            failed.push(format!("{}: wrote (answered: {answered})", case.name));
-            bank.close().await;
-            continue;
+        if let Ok(v) = ask.await {
+            failed.push(format!("{name}, waiting: answered {v}"));
         }
-        // The next call reads the bank again and does the work.
-        case.ask(&bank).await.unwrap();
-        assert_ne!(bank.rows().await, before, "{}", case.name);
-        bank.agrees(case.name).await;
+        if bank.rows().await != before {
+            failed.push(format!("{name}, waiting: changed the bank"));
+        }
+        if let Err(e) = case.ask(&bank).await {
+            failed.push(format!("{name}, the next call: {e:?}"));
+        }
+        let after = bank.rows().await;
+        if after == before {
+            failed.push(format!("{name}, the next call changed nothing"));
+        }
+        bank.agrees(name).await;
+        let nothing_left = timeless(&case.ask(&bank).await.unwrap());
+        bank.close().await;
+
+        // Two such calls: the first one's COMMIT arrives, its answer does not.
+        let bank = filled(&dsn, &model, case.purged).await;
+        let held = bank.ready.write.lock().await;
+        let mut first = Box::pin(case.ask(&bank));
+        waits_for_the_lock(&bank, &mut first).await;
+        let mut second = Box::pin(case.ask(&bank));
+        waits_for_the_lock(&bank, &mut second).await;
+        crate::txn::lost_answer::arm(1);
+        drop(held);
+        for answer in <[_; 2]>::from(tokio::join!(first, second)) {
+            if let Ok(v) = answer {
+                failed.push(format!("{name}, landed: answered {v}"));
+            }
+        }
+        if bank.rows().await != after {
+            failed.push(format!("{name}, landed: not the change, once"));
+        }
+        match case.ask(&bank).await {
+            Ok(v) if timeless(&v) == nothing_left => (),
+            other => failed.push(format!("{name}, landed: the repeat answered {other:?}")),
+        }
+        if bank.rows().await != after {
+            failed.push(format!("{name}, landed: the repeat changed the bank"));
+        }
+        bank.agrees(name).await;
         bank.close().await;
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Compaction purged a slot's last records from memory and its save failed,
+/// so the bank still holds them. A forget that covers the slot erases them
+/// too, also when nothing else matches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_forget_erases_history_that_waits_to_be_purged() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    for (attribute, removed) in [(None, 4), (Some("color"), 0)] {
+        let bank = filled(&dsn, &model, false).await;
+        // What a purge whose save failed leaves: gone here, the slot dirty.
+        bank.ready
+            .cortex
+            .write(|c| c.forget("Sample", Some("color")));
+        let mut args = json!({"scope": "fact", "entity": "Sample"});
+        if let Some(a) = attribute {
+            args["attribute"] = json!(a);
+        }
+        let out = bank.call("memory_forget", args).await;
+        assert_eq!(out["removed"], removed, "{out}");
+        let rows = bank.rows().await;
+        assert!(
+            !rows.iter().any(|r| r.starts_with("facts: Sample|color|")),
+            "{attribute:?}: {rows:#?}"
+        );
+        bank.agrees("after the forget").await;
+        bank.close().await;
+    }
 }
