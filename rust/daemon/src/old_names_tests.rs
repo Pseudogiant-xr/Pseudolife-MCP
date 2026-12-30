@@ -656,6 +656,9 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
     };
     let out = bank.call(tool, args).await;
     assert_eq!(out.get("error").is_some(), refused, "{text}: {out}");
+    // A set is refused beside entries, so the advice must not name it.
+    let advice = out.to_string();
+    assert_eq!(advice.contains("memory_forget"), refused, "{advice}");
     let table = bank.shows(c.table, text).await;
     assert_eq!(table, expected, "{text}: {out}");
     table
