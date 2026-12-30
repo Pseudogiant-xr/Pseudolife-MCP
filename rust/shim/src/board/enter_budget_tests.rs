@@ -2301,9 +2301,10 @@ async fn a_stuck_ring_write_does_not_hide_the_armed_lease_from_the_heartbeat() {
         .await
         .unwrap();
     let expiry = super::liveness::now() + 30.0;
-    std::fs::write(
-        digest.with_extension("wait-armed"),
-        format!("token\n{expiry}\n"),
+    state::atomic_write(
+        &digest.with_extension("wait-armed"),
+        format!("token\n{expiry}\n").as_bytes(),
+        None,
     )
     .unwrap();
     let _stuck = stuck_queue(&digest).await;
