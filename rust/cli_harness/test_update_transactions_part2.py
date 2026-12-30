@@ -1687,7 +1687,7 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         assert result.returncode == code, result.stdout + result.stderr
         report = json.loads(result.stdout)
         told = [step for step in report["steps"] if "was not updated: the Docker in use here has no container" in step]
-        assert len(told) == 1 and env["PSEUDOLIFE_MCP_DAEMON_URL"] in told[0], report["steps"]
+        assert len(told) == 1 and env["PSEUDOLIFE_MCP_DAEMON_URL"] not in told[0], report["steps"]
         assert report["tier"] == "client"
         if not unattended:
             assert report["ok"] and report["clients"]["ok"], report

@@ -156,15 +156,17 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
         }
         return Ok(Tier::Docker(docker, container.into()));
     }
-    if selected.is_some() {
-        return Err(scoped_refusal());
-    }
     if crate::pg::resolution::says_no_container(&output.err) {
-        return Ok(Tier::Local);
+        return if selected.is_some() {
+            Err(scoped_refusal())
+        } else {
+            Ok(Tier::Local)
+        };
     }
-    Err(Error::refused(
-        crate::pg::resolution::Missing::Silent(output.detail()).say(""),
-    ))
+    Err(Error::refused(crate::pg::resolution::silent(
+        &output.detail(),
+        container,
+    )))
 }
 fn scoped_inspect(docker: &std::ffi::OsStr, container: &str, engine: bool) -> Vec<OsString> {
     let mut command = if engine {

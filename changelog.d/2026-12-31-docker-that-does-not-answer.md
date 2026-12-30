@@ -10,9 +10,8 @@
   Docker's own "no such container" counts as none.
 - `invite` no longer calls the server's image too old when the container went
   away while it asked.
-- `pseudolife-mcp update` on a computer whose memory server answers at one of
-  its own addresses updated the apps and said nothing about the server when the
-  Docker in use has no container of it, or at an address other than loopback
-  does not answer. It now adds one line: the server was not updated, and how to
-  update it, in another Docker on this computer or on another computer behind a
-  tunnel. The apps are updated as before.
+- `pseudolife-mcp update` on a computer whose apps reach the memory server at
+  `127.0.0.1` updated the apps and said nothing about the server when the
+  Docker in use has no container of it. It now adds one line: the server was
+  not updated, and how to update it, in another Docker on this computer or on
+  another computer behind a tunnel. The apps are updated as before.

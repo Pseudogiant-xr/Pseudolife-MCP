@@ -138,11 +138,16 @@ impl Missing {
     pub fn say(&self, none: &str) -> String {
         match self {
             Self::NoContainer => none.into(),
-            Self::Silent(said) => format!(
-                "docker did not answer ({said}), so whether the bank runs here in the pseudolife-mcp-daemon container cannot be told: start Docker, run this as a user who can use it, or switch to the Docker that holds the bank (docker context ls lists them), and run this again. If the bank is on another computer, run this there"
-            ),
+            Self::Silent(said) => silent(said, "pseudolife-mcp-daemon"),
         }
     }
+}
+/// What to tell the user of a Docker that only `said` this when it was asked
+/// for `container`.
+pub fn silent(said: &str, container: &str) -> String {
+    format!(
+        "docker did not answer ({said}), so whether the bank runs here in the {container} container cannot be told: start Docker, run this as a user who can use it, or switch to the Docker that holds the bank (docker context ls lists them), and run this again. If the bank is on another computer, run this there"
+    )
 }
 
 /// Whether the daemon container runs here. Only Docker's own "no such

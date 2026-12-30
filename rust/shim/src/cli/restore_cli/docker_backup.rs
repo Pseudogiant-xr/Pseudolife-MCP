@@ -57,6 +57,7 @@ fn failed(host: &mut impl Host, message: &str) {
 /// message naming a file left under its final name keeps its own ending.
 fn ours(message: &str) -> String {
     let message = message
+        .replace("the bank you are restoring", "the bank")
         .replace("Nothing was restored", NOTHING)
         .replace("Nothing was changed", NOTHING);
     if message.ends_with(NOTHING) || message.contains(safety::LEFT_BEHIND) {
@@ -1749,6 +1750,13 @@ mod tests {
         assert!(!message.contains(NOTHING), "{message}");
         // Nothing left: the ordinary ending.
         assert!(ours(&safety::with_leftovers("x".into(), &[])).ends_with(NOTHING));
+        // The question to Docker is restore's, and so were its words.
+        assert_eq!(
+            ours(
+                "switch to the Docker that holds the bank you are restoring, then retry. Nothing was restored"
+            ),
+            "switch to the Docker that holds the bank, then retry. No backup was written"
+        );
     }
 
     #[test]

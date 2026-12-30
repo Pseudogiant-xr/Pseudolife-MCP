@@ -145,7 +145,7 @@ fn commands(home: &Home, port: u16) -> Vec<(Vec<String>, Option<&'static str>)> 
         .unwrap();
     fs::write(&dump, zipped.finish().unwrap()).unwrap();
     let dump = dump.display().to_string();
-    let all: [(&[&str], Option<&str>); 9] = [
+    let all: [(&[&str], Option<&str>); 10] = [
         (&["board-audit", "stats"], Some("no bank found")),
         (
             &["telemetry", "report", "--since", &yesterday],
@@ -154,6 +154,17 @@ fn commands(home: &Home, port: u16) -> Vec<(Vec<String>, Option<&'static str>)> 
         (&["lease", "break", "fixture"], Some("no bank found")),
         (&["maintainer", "list"], Some("no bank found")),
         (&["maintainer", "setup", "--port", &port], None),
+        (
+            &[
+                "maintainer",
+                "setup",
+                "--container",
+                "bank-two",
+                "--port",
+                &port,
+            ],
+            Some("cannot read running container bank-two; use docker ps"),
+        ),
         (&["invite", "laptop"], Some("container is not running")),
         (
             &["invite", "--list"],

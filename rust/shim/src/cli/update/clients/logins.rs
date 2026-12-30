@@ -165,11 +165,6 @@ pub(in crate::cli) fn published_address() -> Option<String> {
     own_bank::published(&docker(), &Here(runtime().ok()?), DAEMON_CONTAINER)
 }
 
-/// Whether `ip` is one of this computer's addresses.
-pub(in crate::cli) fn held_here(ip: IpAddr) -> bool {
-    ip.is_loopback() || runtime().is_ok_and(|runtime| Here(runtime).holds(ip))
-}
-
 /// This computer's network.
 struct Here(tokio::runtime::Runtime);
 
@@ -205,19 +200,6 @@ impl Network for Here {
     fn forwards(&self, ip: IpAddr, port: u16) -> bool {
         self.0.block_on(crate::cli::expose::forwards_here(ip, port))
     }
-}
-
-/// Whether `url` leads to this computer: by loopback, or by an address that
-/// it has. A name is looked up, so ask only about a server that has just
-/// answered. An address that `validate` refuses, as one with credentials in
-/// it, leads nowhere.
-pub(in crate::cli) fn leads_here(url: &str) -> bool {
-    crate::daemon_url::is_loopback(url)
-        || crate::daemon_url::validate(url)
-            .ok()
-            .and_then(|origin| reqwest::Url::parse(&origin).ok())
-            .and_then(|url| url.socket_addrs(|| None).ok())
-            .is_some_and(|found| found.iter().any(|at| held_here(at.ip())))
 }
 
 fn refusal(url: &str, app: Option<App>, why: &Why) -> String {
@@ -359,39 +341,18 @@ impl Update {
 }
 
 #[cfg(test)]
-pub(in crate::cli::update) mod tests {
+mod tests {
     use super::*;
-
-    /// An address of this computer other than loopback, where it has a
-    /// network at all.
-    pub(in crate::cli::update) fn network_address() -> Option<IpAddr> {
-        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-        socket.connect("192.0.2.1:9").ok()?;
-        Some(socket.local_addr().ok()?.ip())
-    }
-
-    #[test]
-    fn a_url_leads_here_by_loopback_or_an_own_address() {
-        for here in [
-            "http://127.0.0.1:8765",
-            "http://localhost:9",
-            "http://[::1]:8765",
-        ] {
-            assert!(leads_here(here), "{here}");
-        }
-        for elsewhere in ["http://192.0.2.7:8765", "http://0.0.0.0:8765", "nothing"] {
-            assert!(!leads_here(elsewhere), "{elsewhere}");
-        }
-        if let Some(own) = network_address() {
-            assert!(leads_here(&format!("http://{own}:8765")), "{own}");
-            assert!(!leads_here(&format!("http://name:secret@{own}:8765")));
-        }
-    }
 
     #[test]
     fn this_computers_addresses_are_told_from_others() {
         let here = Here(runtime().unwrap());
-        if let Some(own) = network_address() {
+        // An address of this computer, where it has a network at all.
+        let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+            socket.connect("192.0.2.1:9")?;
+            Ok(socket.local_addr()?.ip())
+        });
+        if let Ok(own) = own {
             assert!(here.holds(own), "{own}");
         }
         assert!(here.holds(Ipv4Addr::LOCALHOST.into()));

@@ -12509,6 +12509,12 @@ pseudolife-mcp update --daemon-url https://bank.example.com
 - A local daemon container, even a stopped one, keeps the Docker update path.
   Docker with only other containers does not. If Docker is installed but
   unavailable, only a remote connection can take the client path.
+- A server that answers at a loopback address such as `127.0.0.1` while the
+  Docker in use has no container of it is in another Docker, or on another
+  computer behind a tunnel. The update then updates the apps and says in one
+  line that it did not update that server, and how to do so. If your apps reach
+  your own server by this computer's network address instead, the update does
+  not say it.
 
 **An older client may need one of these once**, after the bank has the new
 release:
