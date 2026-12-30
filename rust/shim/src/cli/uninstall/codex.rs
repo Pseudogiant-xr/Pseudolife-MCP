@@ -353,14 +353,14 @@ fn homes(machine: &Machine, plan: &mut Plan, current: &Path) {
         };
         if entry.as_ref().is_some_and(required) {
             plan.refuse(format!(
-                "your other Codex home {} requires Pseudolife's program, and Codex would open no session there without it. Disconnect that home first (step 3 of {GUIDE}), then run this again",
+                "your other Codex home {} requires Pseudolife's program, and Codex would open no session there without it. Disconnect that home first, as the guide says, then run this again: {GUIDE}",
                 folder.display()
             ));
         } else if entry.is_some() || hooks || folder.join("pseudolife").is_dir() {
             plan.stays(
                 GROUP,
                 format!(
-                    "your other Codex home {}, which uses Pseudolife, too. Step 3 of the guide disconnects it: {GUIDE}",
+                    "your other Codex home {}, which uses Pseudolife, too. The guide says how to disconnect it: {GUIDE}",
                     machine.shown(&folder)
                 ),
             );

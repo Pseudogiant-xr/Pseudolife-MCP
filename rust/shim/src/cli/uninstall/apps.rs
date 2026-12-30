@@ -652,7 +652,7 @@ fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
             plan.stays(
                 group,
                 format!(
-                    "your other profile {}, which uses Pseudolife, too. Step 3 of the guide disconnects it: {}",
+                    "your other profile {}, which uses Pseudolife, too. The guide says how to disconnect it: {}",
                     machine.shown(&folder),
                     super::GUIDE
                 ),

@@ -142,7 +142,10 @@ fn a_hook_with_one_changed_setting_is_the_users() {
     };
     let command = "pseudolife-mcp briefing --hook-json";
     assert_eq!(codex(&timed(command)), (1, 0));
-    assert_eq!(codex(&timed(&format!("{path} briefing --hook-json"))), (0, 1));
+    assert_eq!(
+        codex(&timed(&format!("{path} briefing --hook-json"))),
+        (0, 1)
+    );
     // Another program that has the same words after its name.
     assert_eq!(of(&group(&hook("/other/tool prompt-hook"))), (0, 0));
 }

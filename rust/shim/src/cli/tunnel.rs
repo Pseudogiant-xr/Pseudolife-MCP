@@ -17,8 +17,7 @@ use serde_json::{Value, json};
 const STORE: [&str; 2] = [".pseudolife-mcp", "tunnel"];
 
 /// The OpenAI and ChatGPT pages where the access the tunnel used is revoked.
-const KEYS_URL: &str =
-    "https://platform.openai.com/settings/organization/api-keys";
+const KEYS_URL: &str = "https://platform.openai.com/settings/organization/api-keys";
 const TUNNELS_URL: &str = "https://platform.openai.com/settings/organization/tunnels";
 const APPS_URL: &str = "https://chatgpt.com/plugins";
 pub(in crate::cli) const GUIDE_URL: &str =

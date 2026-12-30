@@ -154,12 +154,31 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
     );
     for (changed, from, to) in [
         ("another program", launcher, r"C:\mine\log-it.exe"),
-        ("an added argument", "</Arguments>", " \"--now\"</Arguments>"),
-        ("a second program", "</Actions>", "<Exec><Command>calc.exe</Command></Exec></Actions>"),
-        ("a second action", "</Actions>", "<ComHandler><ClassId>x</ClassId></ComHandler></Actions>"),
-        ("a folder", "</Exec>", "<WorkingDirectory>C:\\mine</WorkingDirectory></Exec>"),
+        (
+            "an added argument",
+            "</Arguments>",
+            " \"--now\"</Arguments>",
+        ),
+        (
+            "a second program",
+            "</Actions>",
+            "<Exec><Command>calc.exe</Command></Exec></Actions>",
+        ),
+        (
+            "a second action",
+            "</Actions>",
+            "<ComHandler><ClassId>x</ClassId></ComHandler></Actions>",
+        ),
+        (
+            "a folder",
+            "</Exec>",
+            "<WorkingDirectory>C:\\mine</WorkingDirectory></Exec>",
+        ),
     ] {
-        for (task, own) in [(&update, Task::Update), (&extractor, Task::Extractor("claude"))] {
+        for (task, own) in [
+            (&update, Task::Update),
+            (&extractor, Task::Extractor("claude")),
+        ] {
             let changed_task = task.replace(from, to);
             if changed_task == *task {
                 // The extractor's program is only in its encoded script.
