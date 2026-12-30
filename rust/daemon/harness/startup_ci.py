@@ -323,6 +323,14 @@ def shadow_fixture(root: Path) -> dict:
     return {"PL_SHADOW_EMBED_FIXTURE": str(model), "ORT_DYLIB_PATH": str(runtime)}
 
 
+def print_partial(expired: subprocess.TimeoutExpired) -> None:
+    """What a run printed before its time was up."""
+    for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
+        if stream:
+            print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
+                  end="", file=sink)
+
+
 def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     """Run the shadow refresh database tests on their own disposable bank."""
     name = pg.name(pg.PREFIX + "shadow_" + str(time.time_ns()))
@@ -336,10 +344,7 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
-                for stream, sink in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
-                    if stream:
-                        print(stream if isinstance(stream, str) else stream.decode(errors="replace"),
-                              end="", file=sink)
+                print_partial(expired)
                 print(f"shadow refresh tests timed out after {SHADOW_TIMEOUT_S} s", file=sys.stderr)
                 return {"exit_code": None, "timed_out": True, "accepted": False}
             passed = re.search(r"test result: ok\. (\d+) passed", run.stdout)
@@ -363,8 +368,14 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
             with tempfile.TemporaryDirectory(prefix="pl-pgs-identity-") as scratch:
                 child = dict(env, PL_BANK_IDENTITY_TEST_DSN=dsn, **shadow_fixture(Path(scratch)))
                 child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-                run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
-                                     cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                try:
+                    run = subprocess.run([str(binary), "--ignored", "--exact", test, "--nocapture"],
+                                         cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
+                except subprocess.TimeoutExpired as expired:
+                    print_partial(expired)
+                    print(f"{test} timed out after 60 s", file=sys.stderr)
+                    result[test] = {"exit_code": None, "timed_out": True, "accepted": False}
+                    continue
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
                 result[test] = {"exit_code": run.returncode, "accepted": accepted}
                 if not accepted:

@@ -268,6 +268,8 @@ python rust/daemon/harness/random_bank.py --seeds 1000..100000 --seconds 1800
 ```
 
 A seed always gives the same sequence, so `--seeds 1234..1235` runs one again.
+Only a call that is cancelled may stop at another point, because that depends on
+the speed of the machine; run such a seed a few times.
 A difference is shortened to the fewest steps that still show it. `known #<n>`
 is a fault with an open issue, matched by its exact steps and rows in
 `known()`; `NEW` fails the run. Replay a new one through ordinary tool calls

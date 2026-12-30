@@ -41,7 +41,17 @@ const SEEDS: [u64; 4] = [17, 201, 464, 796];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// What a failed call left behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Kept {
+    #[default]
+    Nothing,
+    /// Only in the resident copy, for the next save.
+    Unsaved,
+    Saved,
+}
 
 /// What the bank held instead of the closest state the model allows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +62,8 @@ struct Difference {
     view: &'static str,
     missing: Vec<Row>,
     extra: Vec<Row>,
+    /// For each step before: what a call that failed had changed all the same.
+    kept: Vec<Kept>,
 }
 
 fn text(id: u32) -> String {
@@ -500,6 +512,11 @@ struct Bench {
     f: Option<Fixture>,
     /// What the bank may hold.
     may: Vec<Model>,
+    /// The resident rows, and those that a fresh start read, when they were
+    /// last compared.
+    held: [Vec<Row>; 2],
+    /// By the last call, if it failed.
+    kept: Kept,
 }
 
 impl Bench {
@@ -536,12 +553,14 @@ impl Bench {
                     view,
                     missing,
                     extra,
+                    kept: vec![],
                 });
             }
             if settled {
                 self.may.retain(|m| m.rows() == seen.rows);
             }
         }
+        self.held = [views[0].1.rows.clone(), views[1].1.rows.clone()];
         let (missing, extra) = apart(&views[0].1.full, &views[1].1.full);
         if settled && !(missing.is_empty() && extra.is_empty()) {
             return Err(Difference {
@@ -550,6 +569,7 @@ impl Bench {
                 view: "copy",
                 missing,
                 extra,
+                kept: vec![],
             });
         }
         Ok(())
@@ -573,6 +593,7 @@ impl Bench {
         }
         let f = self.f();
         let first = prepare(f, at.op).await;
+        let mut ordered = false;
         let (one, two) = match at.beside {
             None => {
                 arm(f, at.fault).await;
@@ -589,9 +610,17 @@ impl Bench {
                 let second = prepare(f, op).await;
                 let lock = f.ready.write.lock().await;
                 let (mut one, mut two) = (start(f, &first), start(f, &second));
-                let (early, late) = (poll(&mut one, 12).await, poll(&mut two, 12).await);
+                let early = poll(&mut one, 25).await;
+                // The lock serves in turn. If this place, taken before the
+                // second call started, does not get it at once, the first
+                // call is ahead. On a slow machine it may not be there yet.
+                let mut place = Box::pin(f.ready.write.lock());
+                assert!(futures::poll!(place.as_mut()).is_pending());
+                let late = poll(&mut two, 12).await;
                 arm(f, at.fault).await;
                 drop(lock);
+                ordered = early.is_some() || futures::poll!(place.as_mut()).is_pending();
+                drop(place);
                 if let (Fault::Cancelled(n), None) = (at.fault, &early) {
                     let gone = poll(&mut one, n).await;
                     // A caller that went away holds nothing.
@@ -629,7 +658,7 @@ impl Bench {
         let sure = |out: &Option<Result<Value, Value>>| matches!(out, Some(Ok(_)));
         // The second call waited behind the first, unless one of them does not
         // wait for that lock once.
-        let in_line = at.beside.is_some_and(|op| !long(op) && !long(at.op));
+        let in_line = ordered && at.beside.is_some_and(|op| !long(op) && !long(at.op));
         let next =
             |op: Op, sure: bool| move |m: &Model| if sure { m.after(op) } else { m.between(op) };
         // A plain call that is refused is still held to the new state: only a
@@ -655,6 +684,12 @@ impl Bench {
             return self.read(at, "answered").await;
         }
         self.compare(at, "failed", false).await?;
+        let was = before[0].rows();
+        self.kept = match &self.held {
+            [_, stored] if *stored != was => Kept::Saved,
+            [resident, _] if *resident != was => Kept::Unsaved,
+            _ => Kept::Nothing,
+        };
         match at.then {
             Then::Repeat => {
                 let mut again = vec![(at.op, first.1, ok)];
@@ -681,6 +716,9 @@ impl Bench {
                 self.read(at, "saved").await
             }
             Then::Restart => {
+                // What was saved by now is what the new daemon starts with.
+                let stored = self.held[1].clone();
+                self.may.retain(|m| m.rows() == stored);
                 self.restart(false).await;
                 self.read(at, "restart").await
             }
@@ -747,6 +785,7 @@ impl Bench {
                 view: "read",
                 missing: vec![],
                 extra: wrong,
+                kept: vec![],
             }),
         }
     }
@@ -782,7 +821,10 @@ impl Runner {
         let mut bench = Bench {
             f: Some(f),
             may: vec![Model::default()],
+            held: Default::default(),
+            kept: Kept::Nothing,
         };
+        let mut kept = Vec::new();
         let mut out = None;
         for (i, step) in steps.iter().enumerate() {
             let done = tokio::time::timeout(PATIENCE, Box::pin(bench.step(*step))).await;
@@ -790,9 +832,10 @@ impl Runner {
                 panic!("no answer: {:?}", &steps[..=i]);
             };
             if let Err(d) = done {
-                out = Some((i, d));
+                out = Some((i, Difference { kept, ..d }));
                 break;
             }
+            kept.push(std::mem::take(&mut bench.kept));
         }
         self.f = bench.f.take();
         out
@@ -869,11 +912,13 @@ impl Runner {
             // The two calls one after the other, the fault in the second.
             for i in 0..steps.len() {
                 let Some(op) = steps[i].beside else { continue };
-                for second in elsewhere(Step {
+                let second = Step {
                     op,
                     beside: None,
                     ..steps[i]
-                }) {
+                };
+                // The same step again when no fault is in it.
+                for second in elsewhere(second).into_iter().chain([second]) {
                     let mut other = steps.clone();
                     other.splice(i..=i, [plain(steps[i].op), second]);
                     if let Some(new) = Box::pin(self.shows(&other, &d)).await {
@@ -1006,10 +1051,12 @@ fn witnesses() -> Vec<(u32, Vec<Step>)> {
         (
             2552,
             vec![
+                plain(Set(ROLE, "spruce")),
                 plain(Store(1)),
+                // The value is saved, the journal row for the undo is not.
                 with(
                     Dream(1, Claims::Value("granite")),
-                    Fault::Refused(5),
+                    Fault::Refused(8),
                     Then::Repeat,
                 ),
                 plain(Undo),
@@ -1048,34 +1095,37 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
     let ops: Vec<Op> = before.iter().map(|s| s.op).collect();
     let calm = before.iter().all(|s| *s == plain_like(*s));
     let shown = (d.when, d.view);
-    let only = |extra: &[(Name, Name)], missing: &[(Name, Name)]| {
-        let pairs = |rows: &[Row]| -> Vec<(String, String)> {
-            rows.iter().map(|r| (r.0.clone(), r.2.clone())).collect()
-        };
-        let named = |rows: &[(Name, Name)]| -> Vec<(String, String)> {
-            let mut out: Vec<_> = rows
-                .iter()
-                .map(|(k, v)| ((*k).into(), (*v).into()))
-                .collect();
+    let only = |extra: &[Row], missing: &[Row]| {
+        let sorted = |rows: &[Row]| {
+            let mut out = rows.to_vec();
             out.sort();
             out
         };
-        pairs(&d.extra) == named(extra) && pairs(&d.missing) == named(missing)
+        sorted(&d.extra) == sorted(extra) && sorted(&d.missing) == sorted(missing)
     };
-    // What one write leaves at which slot.
+    // What one write leaves.
     let written = |op: Op| match op {
-        Set(k, v) | Add(k, v) => Some((k, v)),
+        Set(k, v) => Some(row(k, "scalar", v)),
+        Add(k, v) => Some(row(k, "member", v)),
+        World(v) => Some(row(CITED, "world", v)),
         _ => None,
     };
     // The same from a single call, or from a dream over a new note.
     let one = match ops[..] {
         [op] => written(op),
-        [Store(i), Dream(j, Claims::Value(v))] if i == j => Some((ROLE, v)),
-        [Store(i), Dream(j, Claims::Entry(k, v))] if i == j => Some((k, v)),
+        [Store(i), Dream(j, Claims::Value(v))] if i == j => Some(row(ROLE, "scalar", v)),
+        [Store(i), Dream(j, Claims::Entry(k, v))] if i == j => Some(row(k, "member", v)),
         _ => None,
     };
-    let forgets = |op: Op, k: Name| op == Forget(k) || op == ForgetEntity;
+    let forgets = |op: Op, k: &str| match op {
+        Forget(f) => f == k,
+        ForgetEntity => k != CITED,
+        ForgetWorld => k == CITED,
+        _ => false,
+    };
     let failed = last.fault != Fault::None;
+    // Not when only the answer was lost: then the forget is in the bank.
+    let unsaved = matches!(last.fault, Fault::Refused(_) | Fault::Cancelled(_));
 
     // #2485: an old name, forgotten.
     if let ([Set(k, v), Legacy], Forget(k2)) = (&ops[..], last.op)
@@ -1084,14 +1134,14 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         && *k == OLD
         && k2 == OLD
         && shown == ("answered", "startup")
-        && only(&[(OLD, v)], &[])
+        && only(&[row(OLD, "scalar", v)], &[])
     {
         return Some(2485);
     }
     // #2486: a forget whose save failed is made again and finds nothing to
     // save. All that it forgot is back, or the history of an empty slot.
     if calm
-        && failed
+        && unsaved
         && last.beside.is_none()
         && matches!(last.op, Forget(_) | ForgetEntity)
         && d.when == "repeated"
@@ -1124,25 +1174,17 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
             return Some(2486);
         }
     }
-    // The same when the second forget is another caller's, who waited.
-    if let Some((k, v)) = one
+    // The same of a world fact, or when the second forget is another caller's,
+    // who waited.
+    if let Some(r) = &one
         && calm
-        && failed
-        && forgets(last.op, k)
-        && last.beside.is_some_and(|op| forgets(op, k))
-        && d.view == "startup"
-        && only(&[(k, v)], &[])
-    {
-        return Some(2486);
-    }
-    if ops.len() == 1
-        && calm
-        && failed
-        && last.op == ForgetWorld
-        && last.beside.is_none()
-        && let World(v) = ops[0]
-        && shown == ("repeated", "startup")
-        && only(&[(CITED, v)], &[])
+        && unsaved
+        && forgets(last.op, &r.0)
+        && match last.beside {
+            None => last.op == ForgetWorld && shown == ("repeated", "startup"),
+            Some(op) => forgets(op, &r.0) && shown == ("failed", "startup"),
+        }
+        && only(std::slice::from_ref(r), &[])
     {
         return Some(2486);
     }
@@ -1179,35 +1221,37 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         && dream.fault != Fault::None
         && dream.then == Then::Repeat
         && dream.beside.is_none()
+        && d.kept.last().is_some_and(|k| *k != Kept::Nothing)
         && rest.iter().all(|s| *s == plain_like(*s))
     {
         let mut prior: Vec<_> = rest.iter().filter_map(|s| written(s.op)).collect();
         let stored = rest.iter().filter(|s| s.op == Store(id)).count();
         let mut steps = rest.len() - prior.len();
         // The value before may itself come from a dream over a first note.
-        if let Some(Dream(i, Claims::Value(v))) = rest.iter().map(|s| s.op).find(|op| long(*op))
-            && i != id
-        {
-            prior.push((ROLE, v));
+        let earlier = rest.iter().map(|s| s.op).find(|op| long(*op));
+        let first = match earlier {
+            Some(Dream(i, Claims::Value(v))) if i != id => Some(row(ROLE, "scalar", v)),
+            Some(Dream(i, Claims::Entry(k, v))) if i != id => Some(row(k, "member", v)),
+            _ => None,
+        };
+        if let Some(first) = first {
+            prior.push(first);
             steps -= 2;
         }
-        if let Some(Dream(i, Claims::Entry(k, v))) = rest.iter().map(|s| s.op).find(|op| long(*op))
-            && i != id
-        {
-            prior.push((k, v));
-            steps -= 2;
-        }
-        let (extra, missing): (Vec<_>, Vec<_>) = match claims {
-            Claims::Value(v) => (vec![(ROLE, v)], prior.clone()),
+        let single = prior.first().is_some_and(|r| r.1 == "scalar");
+        let (extra, missing) = match claims {
+            Claims::Value(v) => (vec![row(ROLE, "scalar", v)], prior.clone()),
             // An entry at a slot with one value makes a list of both.
-            Claims::Entry(k, v) if k == ROLE && !prior.is_empty() => {
-                let mut both = prior.clone();
-                both.push((k, v));
-                (both, prior.clone())
-            }
-            Claims::Entry(k, v) => (vec![(k, v)], vec![]),
-            Claims::Gone(k, v) => (vec![], vec![(k, v)]),
-            Claims::Both(v, w) => (vec![(ROLE, v), (LIST, w)], prior.clone()),
+            Claims::Entry(k, v) if k == ROLE && single => (
+                vec![row(k, "member", v), row(k, "member", &prior[0].2)],
+                prior.clone(),
+            ),
+            Claims::Entry(k, v) => (vec![row(k, "member", v)], vec![]),
+            Claims::Gone(k, v) => (vec![], vec![row(k, "member", v)]),
+            Claims::Both(v, w) => (
+                vec![row(ROLE, "scalar", v), row(LIST, "member", w)],
+                prior.clone(),
+            ),
         };
         if stored == 1 && steps == 1 && prior.len() <= 1 && only(&extra, &missing) {
             return Some(2552);
@@ -1223,9 +1267,8 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
             (Store(i), ForgetNote(j)) if i == j => {
                 d.missing.is_empty() && d.extra == [row("note", "live", &i.to_string())]
             }
-            (Set(k, v) | Add(k, v), op) if forgets(op, k) => only(&[(k, v)], &[]),
-            (World(v), ForgetWorld) => only(&[(CITED, v)], &[]),
-            _ => false,
+            (op, forget) => written(op)
+                .is_some_and(|r| forgets(forget, &r.0) && only(std::slice::from_ref(&r), &[])),
         };
         if left {
             return Some(2778);
@@ -1249,7 +1292,7 @@ async fn check(runner: &mut Runner, seed: u64, steps: Vec<Step>, found: &mut Vec
         let first = d.clone();
         let (few, short) = Box::pin(runner.shrink(left[..=i].to_vec(), d)).await;
         match known(&few, &short) {
-            Some(issue) => eprintln!("seed={seed} known #{issue}"),
+            Some(issue) => eprintln!("seed={seed} known #{issue}: {few:?}"),
             None => {
                 eprintln!("seed={seed} first {first:?}");
                 eprintln!("seed={seed} NEW {few:?} {short:?}");

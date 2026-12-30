@@ -164,6 +164,18 @@ struct Change {
     touched: bool,
     /// Another dream confirmed it since, or the note behind it was forgotten.
     unsure: bool,
+    /// The same of another entry of the list: this one is undone all the
+    /// same, but whether the rest reads as a list is open.
+    mixed: bool,
+}
+
+impl Change {
+    fn doubt(&mut self, value: Name) {
+        match self.claim {
+            Did::Wrote(v) | Did::Added(v) | Did::Removed(v) if v == value => self.unsure = true,
+            _ => self.mixed = true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,14 +330,8 @@ impl Model {
     }
 
     fn erase(&mut self, slot: Name) {
-        if self.empty(slot) {
-            // Open: an undo after the history of an empty slot was deleted.
-            for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {
-                c.unsure |= c.slot == slot;
-            }
-        } else {
-            self.touch(slot, None);
-        }
+        // Also when nothing is left at the slot: deleted later is deleted.
+        self.touch(slot, None);
         self.slots.remove(slot);
         if slot == CHOICE {
             self.contender = false;
@@ -346,29 +352,34 @@ impl Model {
             held.notes.remove(&id) && !held.hand && !held.notes.iter().any(|n| notes[n])
         };
         let mut hit = Vec::new();
-        self.slots.retain(|k, slot| {
-            let (before, keep) = match slot {
-                Slot::One(_, held) => (1, !orphan(held)),
-                Slot::Many(m) => {
-                    let n = m.len();
-                    m.retain(|_, held| !orphan(held));
-                    (n, !m.is_empty())
+        self.slots.retain(|k, slot| match slot {
+            Slot::One(v, held) => {
+                let gone = orphan(held);
+                if gone {
+                    hit.push((*k, *v));
                 }
-            };
-            let left = match slot {
-                Slot::Many(m) => m.len(),
-                Slot::One(..) => usize::from(keep),
-            };
-            if left < before {
-                hit.push(*k);
+                !gone
             }
-            keep
+            Slot::Many(m) => {
+                m.retain(|v, held| {
+                    let gone = orphan(held);
+                    if gone {
+                        hit.push((*k, *v));
+                    }
+                    !gone
+                });
+                !m.is_empty()
+            }
         });
         for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {
             // Open: a dream replaced a value, its note was forgotten, and
             // the dream is undone. The guide says both that the old value is
             // current again and that a value that is gone is skipped.
-            c.unsure |= hit.contains(&c.slot);
+            for (k, v) in &hit {
+                if *k == c.slot {
+                    c.doubt(v);
+                }
+            }
             match &mut c.before {
                 Some(Slot::One(_, held)) => {
                     if held.notes.remove(&id) && !held.hand && held.notes.is_empty() {
@@ -426,7 +437,9 @@ impl Model {
         // The guide: the bank may not tell a later write of the same value
         // from a dream's confirm of it, and then the value stays.
         for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {
-            c.unsure |= c.slot == slot && did == Did::Confirmed;
+            if c.slot == slot && did == Did::Confirmed {
+                c.doubt(value);
+            }
         }
         Some(Change {
             slot,
@@ -434,6 +447,7 @@ impl Model {
             before,
             touched: false,
             unsure: false,
+            mixed: false,
         })
     }
 
@@ -457,15 +471,18 @@ impl Model {
                 }
             }
             Did::Added(v) => {
-                back.remove(c.slot, v);
+                let there = back.remove(c.slot, v);
                 if let Some(Slot::One(w, _)) = c.before
                     && back.members(c.slot) == [w]
                 {
                     let single = c.before.clone().unwrap();
-                    if c.unsure {
+                    if c.unsure || c.mixed {
                         out.push(back.clone());
                     }
                     back.slots.insert(c.slot, single);
+                    if c.touched && c.mixed && !there {
+                        out.push(back.clone());
+                    }
                 }
             }
             Did::Removed(v) => match &c.before {
@@ -580,6 +597,12 @@ impl Model {
             }
             Remove(k, v) => {
                 m.touch(k, Some(v));
+                // Open: the dream made a list of one value by adding an entry,
+                // the entry was removed by hand, and the dream is undone. The
+                // value stays, as a list or as it was.
+                for c in m.runs.iter_mut().flat_map(|r| &mut r.changes) {
+                    c.mixed |= c.slot == k && c.claim == Did::Added(v);
+                }
                 m.remove(k, v);
             }
             Challenge => match self.value(CHOICE) {

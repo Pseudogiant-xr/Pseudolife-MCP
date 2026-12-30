@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
         build = subprocess.run(build_command(), cwd=REPO / "rust", stdout=subprocess.PIPE,
                                text=True, encoding="utf-8")
         binary = test_artifact(build.stdout)
+    # libtest passes when the name matches no test at all.
+    listed = subprocess.run([str(binary), "--ignored", "--exact", RANDOM_BANK_TEST, "--list"],
+                            capture_output=True, text=True).stdout
+    if f"{RANDOM_BANK_TEST}: test" not in listed.splitlines():
+        print(f"{binary} does not hold {RANDOM_BANK_TEST}: build it from this checkout", file=sys.stderr)
+        return 2
     name = pg.name(pg.PREFIX + "identity_" + str(time.time_ns()))
     dsn = pg.create(name)
     try:
