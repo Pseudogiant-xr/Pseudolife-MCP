@@ -246,6 +246,11 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2608: a link decision is atomic and a batch reports each result.
+    "dream::judge::merge_queue_tests::accepts::a_failed_link_accept_leaves_no_edge_and_can_be_retried",
+    "dream::judge::merge_queue_tests::accepts::a_batch_reports_the_failure_between_two_settled_links",
+    "dream::judge::merge_queue_tests::accepts::a_failed_pair_dismissal_does_not_strengthen_the_link",
+    "dream::judge::merge_queue_tests::accepts::a_failed_rejection_keeps_the_automatic_decision_active",
     # Issue #2289: an accept is recorded, applied and settled together or not
     # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
     "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
