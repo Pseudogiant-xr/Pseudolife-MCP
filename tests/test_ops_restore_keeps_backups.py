@@ -73,6 +73,8 @@ SCENARIOS = {
     "imported": (1, None),
     "store_error": (1, None),
     "marker_error": (1, None),
+    "store_reply_error": (1, None),
+    "marker_reply_error": (1, None),
 }
 DAMAGED = [name for name, (_, damage) in SCENARIOS.items() if damage]
 # Sound backups whose file names a shell would split, expand or run.
@@ -191,13 +193,15 @@ function global:docker {
     if ($line -like "exec * psql -tA *") { return "5" }
     if ($a[0] -eq "exec" -and $line -like "*reference_chroma_import*") {
         if ($global:Case -eq "marker_error") { $global:LASTEXITCODE = 1; return }
+        if ($global:Case -eq "marker_reply_error") { return "t", "extra" }
         if ($global:Case -eq "imported") { return "t" }
         return "f"
     }
     if ($a[0] -ne "run") { return }
     if ($a[-1] -like "*/data/chromadb/chroma.sqlite3*") {
         if ($global:Case -eq "store_error") { throw "Docker unavailable" }
-        if ($global:Case -in "legacy", "legacy_start", "imported", "marker_error") { return "present" }
+        if ($global:Case -eq "store_reply_error") { return "absent", "extra" }
+        if ($global:Case -in "legacy", "legacy_start", "imported", "marker_error", "marker_reply_error") { return "present" }
         return "absent"
     }
     if ($a[-1] -ceq $global:Save) {
@@ -235,7 +239,8 @@ docker() {
             *" rm -f /tmp/pl_restore-"*) if [ -e "$SCENARIO_DIR/outage" ]; then return 1; fi ;;
             *"cat >"*) cat > /dev/null ;;
             *"reference_chroma_import"*)
-                [ "$CASE" != marker_error ] || return 1
+                [ "$CASE" != marker_error ] || return 124
+                if [ "$CASE" = marker_reply_error ]; then echo t; echo extra; return; fi
                 if [ "$CASE" = imported ]; then echo t; else echo f; fi ;;
             *"psql -tA"*) echo 5 ;;
             *" tar czf "*) if [ -e "$SCENARIO_DIR/stopped" ]; then return 1; fi ;;
@@ -250,7 +255,8 @@ docker() {
             if [[ $path == *"/data/chromadb/chroma.sqlite3"* ]]; then
                 case "$CASE" in
                     store_error) return 1 ;;
-                    legacy|legacy_start|imported|marker_error) echo present ;;
+                    store_reply_error) echo absent; echo extra ;;
+                    legacy|legacy_start|imported|marker_error|marker_reply_error) echo present ;;
                     *) echo absent ;;
                 esac
                 return
@@ -481,6 +487,7 @@ def test_a_rehearsal_refuses_what_a_restore_refuses(restore, name):
 
 @pytest.mark.parametrize("name", [
     "legacy", "legacy_start", "fresh", "imported", "store_error", "marker_error",
+    "store_reply_error", "marker_reply_error",
 ])
 def test_restore_reports_documents_still_outside_the_bank(restore, name):
     res = restore[name]
@@ -490,7 +497,7 @@ def test_restore_reports_documents_still_outside_the_bank(restore, name):
     assert next(i for i, c in enumerate(calls) if "tar xzf" in c) < probe, res.detail()
     assert "--volumes-from pseudolife-mcp-daemon:ro" in calls[probe], res.detail()
     marker = [i for i, c in enumerate(calls) if "reference_chroma_import" in c]
-    assert bool(marker) == (name not in {"fresh", "store_error"}), res.detail()
+    assert bool(marker) == (name not in {"fresh", "store_error", "store_reply_error"}), res.detail()
     starts = [i for i, c in enumerate(calls) if c.startswith("docker start ")]
     assert bool(starts) == (name == "legacy_start"), res.detail()
     if starts:
@@ -503,3 +510,5 @@ def test_restore_reports_documents_still_outside_the_bank(restore, name):
         assert "not readable yet" in tail and "Nothing was lost" in tail, res.detail()
     if name.startswith("legacy") or name.endswith("_error"):
         assert "configuration.md#recover-documents-from-an-old-backup" in tail, res.detail()
+    if marker:
+        assert "timeout -k 2 10 psql" in calls[marker[0]], res.detail()

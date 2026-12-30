@@ -302,7 +302,7 @@ else
             -c 'test -d /data || exit 1; if [ -f /data/chromadb/chroma.sqlite3 ]; then echo present; else echo absent; fi' 2>/dev/null); then
             if [ "$store" = absent ]; then
                 document_notice=""
-            elif [ "$store" = present ] && imported=$(docker exec "$CONTAINER" psql -XAt -U "$DB_USER" -d "$DB" \
+            elif [ "$store" = present ] && imported=$(docker exec "$CONTAINER" timeout -k 2 10 psql -XAt -U "$DB_USER" -d "$DB" \
                 -c "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'reference_chroma_import' AND value::jsonb->>'status' = 'done')" 2>/dev/null); then
                 case "$imported" in
                     t) document_notice="" ;;

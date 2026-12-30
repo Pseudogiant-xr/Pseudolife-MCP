@@ -337,14 +337,14 @@ try {
             try {
                 $store = docker run --rm --network none --user 0 --entrypoint sh --volumes-from "${DaemonContainer}:ro" $img `
                     -c 'test -d /data || exit 1; if [ -f /data/chromadb/chroma.sqlite3 ]; then echo present; else echo absent; fi' 2>$null
-                if ($LASTEXITCODE -eq 0 -and $store -ceq "absent") {
+                if ($LASTEXITCODE -eq 0 -and $store -is [string] -and $store -ceq "absent") {
                     $documentNotice = $null
-                } elseif ($LASTEXITCODE -eq 0 -and $store -ceq "present") {
-                    $imported = docker exec $Container psql -XAt -U $User -d $Db `
+                } elseif ($LASTEXITCODE -eq 0 -and $store -is [string] -and $store -ceq "present") {
+                    $imported = docker exec $Container timeout -k 2 10 psql -XAt -U $User -d $Db `
                         -c "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'reference_chroma_import' AND value::jsonb->>'status' = 'done')" 2>$null
-                    if ($LASTEXITCODE -eq 0 -and $imported -ceq "t") {
+                    if ($LASTEXITCODE -eq 0 -and $imported -is [string] -and $imported -ceq "t") {
                         $documentNotice = $null
-                    } elseif ($LASTEXITCODE -eq 0 -and $imported -ceq "f") {
+                    } elseif ($LASTEXITCODE -eq 0 -and $imported -is [string] -and $imported -ceq "f") {
                         $documentNotice = "WARNING: Your notes are back. Documents in this backup's old store are not readable yet. Nothing was lost. Keep the original dump and state archive. See docs/guide/configuration.md#recover-documents-from-an-old-backup."
                     }
                 }
