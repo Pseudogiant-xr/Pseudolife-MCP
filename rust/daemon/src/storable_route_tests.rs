@@ -159,15 +159,38 @@ fn fact<'a>(f: &'a Fixture, body: Value) -> Call<'a, (u16, String)> {
     })
 }
 
-/// A fact over REST: what was taken in place of text still is, stored as the
-/// same text; what the bank has no text for is refused with what to change,
-/// and the next fact is saved.
+/// A non-text name must not make the list unreadable. Non-text values
+/// retain their existing storage and history behavior.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_fact_over_rest_is_stored_or_refused_with_its_field() {
     let side = Side::open().await;
     let f = open("rest-facts", YAML).await;
     let body = |i: usize| json!({"entity": "Server", "attribute": format!("a {i}"), "value": "x"});
+    // Only omission requests deletion of every attribute.
+    for i in [1, 2] {
+        assert_eq!(fact(&f, body(i)).await.0, 200);
+    }
+    let forget = "/api/facts/forget";
+    let bad = post(&f, forget, json!({"entity":"Server","attribute":null})).await;
+    assert!(
+        bad["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("attribute")),
+        "{bad}"
+    );
+    let count: i64 = side
+        .client
+        .query_one("SELECT count(*) FROM facts", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 2);
+    assert_eq!(
+        post(&f, forget, json!({"entity":"Server"})).await["removed"],
+        2
+    );
+
     let tiny: Value = serde_json::from_str("1e-20000").unwrap();
     let taken = [
         (json!(0), "0"),
@@ -178,21 +201,33 @@ async fn a_fact_over_rest_is_stored_or_refused_with_its_field() {
     ];
     let mut n = 0;
     for (sent, stored) in &taken {
-        for field in ["entity", "value"] {
-            n += 1;
-            let mut sent_body = body(n);
-            sent_body[field] = sent.clone();
-            let (status, out) = fact(&f, sent_body).await;
-            assert_eq!(status, 200, "{field} {sent}: {out}");
-            let sql = format!("SELECT {field} FROM facts WHERE attribute = 'a {n}'");
-            let row = side.client.query_one(&sql, &[]).await.unwrap();
-            assert_eq!(row.get::<_, String>(0), *stored, "{field} {sent}");
+        n += 1;
+        for field in ["entity", "attribute"] {
+            let mut invalid = body(n);
+            invalid[field] = sent.clone();
+            let (status, out) = fact(&f, invalid).await;
+            assert_eq!(status, 400, "{field} {sent}: {out}");
+            assert!(out.contains(field) && out.contains("must be text"), "{out}");
         }
+        let mut valid = body(n);
+        valid["value"] = sent.clone();
+        let (status, out) = fact(&f, valid).await;
+        assert_eq!(status, 200, "value {sent}: {out}");
+        let sql = format!("SELECT value FROM facts WHERE attribute = 'a {n}'");
+        let row = side.client.query_one(&sql, &[]).await.unwrap();
+        assert_eq!(row.get::<_, String>(0), *stored, "value {sent}");
         // Replaced, so that the history log holds it as well.
         let mut next = body(n);
         next["value"] = json!("another");
         let (status, out) = fact(&f, next).await;
         assert_eq!(status, 200, "after {sent}: {out}");
+    }
+    let page = Box::pin(super::http(&f, "GET", "/api/facts", None)).await;
+    let facts: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(facts["count"], n, "{facts}");
+    for row in facts["entries"].as_array().unwrap() {
+        assert_eq!(row["entity"], "Server");
+        assert_eq!(row["value"], "another");
     }
     let refused = [
         ("entity", json!(null), "entity must be text, not null"),
