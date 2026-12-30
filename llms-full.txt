@@ -15273,10 +15273,10 @@ An installer that stops names what it found and the fix:
   `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
   then run `wsl --shutdown`
   ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
-- **A session starts with "some facts, lists or lessons are still stored
-  under names an older version gave them".** The Python daemon (0.27.0 and
-  older) stored names with a few characters, such as the micro sign,
-  differently. Each start corrects them; this one failed and changed nothing.
+- **A session starts with "some facts, world facts, lists or lessons are
+  still stored under names an older version gave them".** The Python daemon
+  (0.27.0 and older) stored names with a few characters, such as the micro
+  sign, differently. Each start corrects them; this one failed and changed nothing.
   Your memory works as it did before the update. Restart the daemon to try
   again. If the notice stays, report it with the line of the daemon's log that
   begins with `old names:`. That line names no fact.

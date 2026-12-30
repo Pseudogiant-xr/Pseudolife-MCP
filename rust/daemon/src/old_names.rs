@@ -22,6 +22,7 @@ use anyhow::{Result, anyhow};
 use serde_json::json;
 use tokio_postgres::Client;
 
+use crate::storable::ALWAYS_FIT;
 use crate::stores::cortex::{SUPPORT_PRECEDENCE, SlotKey, json_strings, slot_key};
 use crate::stores::cortex_members::is_aggregate_value;
 use crate::stores::cortex_write::{clean_prov, norm_value};
@@ -29,12 +30,12 @@ use crate::stores::lessons::SOURCE_FORGOTTEN;
 use crate::stores::sources::{Source, merge, named_entries};
 
 /// What the user is told while the correction fails.
-const WARNING: &str = "Pseudolife-MCP: some facts, lists or lessons are still stored under names \
-     an older version gave them, and correcting that failed at this start. Nothing was changed. \
-     Until it succeeds, what you forget or replace can come back after a restart, and saving can \
-     fail or remove another fact. Restart the daemon to try again. If this notice stays, report \
-     it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues with the line of the daemon's \
-     log that begins with `old names:`.";
+const WARNING: &str = "Pseudolife-MCP: some facts, world facts, lists or lessons are still \
+     stored under names an older version gave them, and correcting that failed at this start. \
+     Nothing was changed. Until it succeeds, what you forget or replace can come back after a \
+     restart, and saving can fail or remove another fact. Restart the daemon to try again. If \
+     this notice stays, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues with \
+     the line of the daemon's log that begins with `old names:`.";
 
 /// A stored row, with what decides whether it stays current.
 #[derive(Clone)]
@@ -81,6 +82,7 @@ pub(crate) async fn correct_or_warn(
 }
 
 async fn correct(c: &Client) -> Result<()> {
+    let mut wrote = false;
     for table in ["facts", "world_facts", "lessons"] {
         let sql = "SELECT DISTINCT entity, attribute, entity_norm, attribute_norm FROM ";
         let names = c.query(&format!("{sql}{table}"), &[]).await?;
@@ -94,6 +96,7 @@ async fn correct(c: &Client) -> Result<()> {
         if slots.is_empty() {
             continue;
         }
+        wrote = true;
         let texts: (Vec<&str>, Vec<&str>) = (names.iter().zip(&today))
             .filter(|(_, key)| slots.contains(key))
             .map(|(r, _)| (r.get::<_, &str>(0), r.get::<_, &str>(1)))
@@ -108,6 +111,12 @@ async fn correct(c: &Client) -> Result<()> {
             "lessons" => copy_lineage(c, &rows).await?,
             _ => {}
         }
+    }
+    // A daemon that lost its connection may still hold the bank as it was. It
+    // reads it again when this number has moved, and the start raises it only
+    // after the COMMIT, which it may not live to do.
+    if wrote {
+        crate::storage::bump_lease_epoch_raw(c).await?;
     }
     Ok(())
 }
@@ -147,27 +156,36 @@ fn settle(rows: &mut [Row]) {
         slots.entry(r.key.clone()).or_default().push(i);
     }
     for slot in slots.values() {
-        let live = |rows: &[Row], status: &str, member: bool| -> Vec<usize> {
-            let of = |&i: &usize| rows[i].status == status && rows[i].member == member;
+        let live = |rows: &[Row], status: &str, member: Option<bool>| -> Vec<usize> {
+            let of = |&i: &usize| {
+                rows[i].status == status && member.is_none_or(|member| rows[i].member == member)
+            };
             slot.iter().copied().filter(of).collect()
         };
-        keep_last(rows, &live(rows, "contested", false));
-        if let Some(s) = keep_last(rows, &live(rows, "current", false)) {
+        // A slot has one question, whatever its kind.
+        keep_last(rows, &live(rows, "contested", None));
+        if let Some(s) = keep_last(rows, &live(rows, "current", Some(false))) {
             // A value that became a list left its old row, and its entry kept
             // its `asserted_at`. So beside a later entry, or beside itself, it
             // is an entry. One set after the list was forgotten stays single,
-            // and so does a total, which the daemon never turns into an entry.
-            // An equal entry beside it stays too: `add_member` joins the two.
-            let single = rows[s].clone();
-            let list = live(rows, "current", true).into_iter().any(|i| {
+            // and so do those the daemon never turns into an entry: a total,
+            // and a value too long for the entries' index, which an equal
+            // entry shows to fit. An equal entry beside one that stays single
+            // stays too: `add_member` joins the two.
+            let (single, entries) = (rows[s].clone(), live(rows, "current", Some(true)));
+            let list = entries.iter().any(|&i| {
                 rows[i].asserted_at > single.asserted_at
                     || (rows[i].asserted_at == single.asserted_at && rows[i].value == single.value)
             });
-            rows[s].entry = list && !is_aggregate_value(&single.value);
+            let value = norm_value(&single.value);
+            let size = single.key.0.len() + single.key.1.len() + value.len();
+            let equal = |&i: &usize| norm_value(&rows[i].value) == value;
+            let fits = size <= ALWAYS_FIT || entries.iter().any(equal);
+            rows[s].entry = list && fits && !is_aggregate_value(&single.value);
             rows[s].member = rows[s].entry;
         }
         let mut equal: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for i in live(rows, "current", true) {
+        for i in live(rows, "current", Some(true)) {
             let entry = equal.entry(norm_value(&rows[i].value));
             entry.or_default().push(i);
         }
@@ -189,12 +207,12 @@ fn keep_last(rows: &mut [Row], of: &[usize]) -> Option<usize> {
 }
 
 /// The row `from` becomes history. Either note of an entry and its equal keeps
-/// the value, so `to` takes over what is known of the entry.
+/// the value, so `to` takes over the entry's support and sources.
 fn give_way(rows: &mut [Row], from: usize, to: usize) {
     let other = rows[from].clone();
     rows[from].status = "superseded".into();
     rows[from].ended = Some((rows[to].last_confirmed, rows[to].value.clone()));
-    if !other.member {
+    if !other.member || other.status != "current" {
         return;
     }
     let r = &mut rows[to];
@@ -238,7 +256,7 @@ async fn write(c: &Client, table: &str, rows: &[Row]) -> Result<()> {
     let name = format!("UPDATE {table} SET entity_norm = $2, attribute_norm = $3 WHERE id = $1");
     let entry = "UPDATE facts SET entity_norm = $2, attribute_norm = $3, kind = 'member', \
                  value_norm = $4 WHERE id = $1";
-    // As `convert_to_set` makes one.
+    // The class and labels `convert_to_set` gives one. Its hedge stays shown.
     let converted = "UPDATE facts SET freshness_class = 'evergreen', authority = NULL, \
                      distortion_tolerance = NULL WHERE id = $1";
     let joined = "UPDATE facts SET support = $2, provenance = $3, origin = $4 WHERE id = $1";

@@ -50,6 +50,26 @@ const fn case(
     }
 }
 
+/// Random letters: PostgreSQL makes them no shorter.
+const fn letters<const N: usize>() -> [u8; N] {
+    let (mut out, mut x, mut i) = ([0; N], 1u32, 0);
+    while i < N {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        out[i] = b'a' + ((x >> 16) % 26) as u8;
+        i += 1;
+    }
+    out
+}
+const fn text(bytes: &'static [u8]) -> &'static str {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => panic!(),
+    }
+}
+/// Too long for an entry of a list, and one that fits with its names.
+const TOO_LONG: &str = text(&letters::<3_500>());
+const FITS: &str = text(&letters::<2_560>());
+
 /// Every history an old name can have. `=` marks a single value, `+` an
 /// entry of a list, `?` a value that waits for the user's decision.
 #[rustfmt::skip]
@@ -77,6 +97,10 @@ const CASES: &[Case] = &[
     case("two questions", "facts",
         &[(Python, "?", "a", 100, 300), (Today, "=", "c", 100, 100), (Today, "?", "b", 200, 200)],
         &["=c", "?a"], &["=c", "?a"]),
+    // The index of questions asks no kind.
+    case("two questions, one an entry", "facts",
+        &[(Python, "+ contested", "a", 100, 300), (Today, "=", "c", 100, 100), (Today, "?", "b", 200, 200)],
+        &["=c", "?a"], &["=c", "?a"]),
     case("history", "facts",
         &[(Python, "= superseded", "a", 100, 100), (Python, "= retired", "b", 200, 200)], &[], &[]),
     case("history beside a value", "facts",
@@ -101,6 +125,19 @@ const CASES: &[Case] = &[
     case("a total and its equal", "facts",
         &[(Python, "=", "27 species", 100, 100), (Today, "+", "27 species", 200, 200)],
         &["+27 species", "=27 species"], &["+27 species", "=27 species"]),
+    // A value too long for an entry stays single too. Forgotten, or replaced
+    // by a value that became a list, it came back beside the list.
+    case("too long, forgotten", "facts",
+        &[(Python, "=", TOO_LONG, 100, 100), (Today, "+", "b", 200, 200)],
+        &["+b", "=TOO LONG"], &["+b", "=TOO LONG"]),
+    case("too long, replaced", "facts",
+        &[(Python, "=", TOO_LONG, 100, 100), (Today, "= superseded", "c", 200, 200),
+          (Today, "+", "c", 200, 200), (Today, "+", "d", 300, 300)],
+        &["+c", "+d", "=TOO LONG"], &["+c", "+d", "=TOO LONG"]),
+    // An equal entry shows that it fits.
+    case("long, became a list", "facts",
+        &[(Python, "=", FITS, 100, 100), (Today, "+", FITS, 100, 200), (Today, "+", "b", 200, 200)],
+        &["+FITS", "+b", "=FITS"], &["+FITS", "+b"]),
     // A value set after the list was forgotten or left behind. The next entry
     // added joins it with its equal (#2783).
     case("was a list", "facts",
@@ -299,6 +336,11 @@ impl Bank {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (entity, status, value, entry) in rows {
             let shown = out.entry(norm_key(&entity)).or_default();
+            let value = match value.as_str() {
+                TOO_LONG => "TOO LONG",
+                FITS => "FITS",
+                other => other,
+            };
             match status.as_str() {
                 "current" if entry => shown.push(format!("+{value}")),
                 "current" => shown.push(format!("={value}")),
@@ -550,11 +592,13 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
     let (entity, attribute) = (micro(text), micro("attribute"));
     let shown: Vec<String> = c.after.iter().map(|s| s.to_string()).collect();
     let of = |sign: char| shown.iter().find_map(|s| s.strip_prefix(sign));
+    // The daemon makes no entry of a value that is too long either.
+    let refused = change == "add" && of('=') == Some("TOO LONG");
     let (single, entry) = (of('='), of('+'));
     let slot = |key: &str, value: &str| {
         let mut args = json!({"entity": entity, "attribute": attribute, "origin": "user",
                               "confidence": 0.9, "source_url": "https://example.com/a"});
-        args[key] = json!(value);
+        args[key] = json!(if value == "FITS" { FITS } else { value });
         args
     };
     let set = match c.table {
@@ -581,11 +625,13 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
                 .zip(entry)
                 .is_some_and(|(s, e)| s.eq_ignore_ascii_case(e));
             let mut all = shown.clone();
-            if !total {
+            if !total && !refused {
                 all.retain(|s| !joins || s.starts_with('+'));
                 all.iter_mut().for_each(|s| *s = s.replace('=', "+"));
             }
-            all.push(if total { "?new" } else { "+new" }.into());
+            if !refused {
+                all.push(if total { "?new" } else { "+new" }.into());
+            }
             all.sort();
             ("memory_set_add", slot("member", "new"), all)
         }
@@ -609,7 +655,7 @@ async fn change_one(bank: &Bank, c: &Case, change: &str, text: &str) -> Vec<Stri
         _ => return shown,
     };
     let out = bank.call(tool, args).await;
-    assert!(out.get("error").is_none(), "{text}: {out}");
+    assert_eq!(out.get("error").is_some(), refused, "{text}: {out}");
     let table = bank.shows(c.table, text).await;
     assert_eq!(table, expected, "{text}: {out}");
     table
@@ -1223,6 +1269,61 @@ async fn db_names_can_change_places() {
     assert_eq!(after[0]["list-\u{1c8a}"].len(), 3);
     let bank = bank.restart().await;
     assert_eq!(shown(&bank).await, after);
+    bank.close().await;
+}
+
+/// A start corrects the bank and dies before it raises the writer's number.
+/// A daemon that had lost its connection, and still holds what it read before,
+/// reads the bank again before it saves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_writer_that_was_cut_off_reads_the_corrected_bank() {
+    let _guard = DB.lock().await;
+    let bank = Bank::empty().await;
+    let name = "became a list without it";
+    let c = CASES.iter().find(|c| c.name == name).unwrap();
+    bank.write(c, name).await;
+    // Its own start could not correct the bank.
+    bank.lay_fuse().await;
+    let bank = bank.restart().await;
+    let storage = bank.shadow.service.snapshot().storage.unwrap();
+    assert!(storage.old_names.is_some());
+    assert_eq!(bank.shows("facts", name).await, c.before);
+
+    let sql = "SELECT pg_backend_pid()";
+    let pid: i32 = storage.client().query_one(sql, &[]).await.unwrap().get(0);
+    let sql = "SELECT pg_terminate_backend($1, 5000)";
+    let ended = bank.shadow.side.query_one(sql, &[&pid]).await.unwrap();
+    assert!(ended.get::<_, bool>(0));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !storage.client().is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the daemon never saw its connection end");
+
+    // The first thing a start writes after the correction's COMMIT.
+    bank.shadow
+        .exec(
+            "CREATE FUNCTION old_names_die() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5); RETURN NEW; \
+             END $$; CREATE TRIGGER old_names_die BEFORE INSERT ON relations FOR EACH ROW \
+             EXECUTE FUNCTION old_names_die()",
+        )
+        .await;
+    assert!(Storage::open(&bank.dsn).await.is_err());
+    bank.shadow
+        .exec("DROP FUNCTION old_names_die CASCADE")
+        .await;
+    assert_eq!(bank.shows("facts", name).await, c.after, "not corrected");
+
+    let gone = json!({"entity": micro(name), "attribute": micro("attribute"), "member": "b"});
+    let out = bank.call("memory_set_remove", gone).await;
+    assert!(out.get("error").is_none(), "{out}");
+    assert_eq!(bank.shows("facts", name).await, ["+a"], "{out}");
+    let bank = bank.restart().await;
+    assert_eq!(bank.shows("facts", name).await, ["+a"]);
     bank.close().await;
 }
 

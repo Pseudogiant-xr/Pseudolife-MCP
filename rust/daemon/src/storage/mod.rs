@@ -614,7 +614,7 @@ async fn bump_lease_epoch(client: &Client) -> Result<i64, OpenError> {
     Ok(bump_lease_epoch_raw(client).await?)
 }
 
-async fn bump_lease_epoch_raw(client: &Client) -> Result<i64, tokio_postgres::Error> {
+pub(crate) async fn bump_lease_epoch_raw(client: &Client) -> Result<i64, tokio_postgres::Error> {
     let row = client
         .query_one(
             "
