@@ -375,9 +375,13 @@ fn the_opened_file_is_checked_against_the_roots() {
     let t = Tree::new("opened");
     let roots = vec![std::fs::canonicalize(t.at("root")).unwrap()];
     let inside = std::fs::File::open(t.at("root/guide.md")).unwrap();
-    assert!(opened_inside(&inside, &roots));
+    assert!(opened_inside(&inside, &t.at("root/guide.md"), &roots));
     let outside = std::fs::File::open(t.at("outside/secret.txt")).unwrap();
-    assert!(!opened_inside(&outside, &roots));
+    assert!(!opened_inside(
+        &outside,
+        &t.at("outside/secret.txt"),
+        &roots
+    ));
     // Through the document read: the same file reads without roots and is
     // refused against roots that do not hold it.
     let path = t.at("outside/secret.txt");
@@ -498,4 +502,24 @@ fn the_unsearchable_folder_is_the_one_named() {
 fn a_whole_drive_is_never_a_root() {
     assert!(root_problem(r"C:\").is_some());
     assert!(root_problem(r"C:\documents").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_redirected_to_a_neighbour_after_admission_is_refused() {
+    let t = Tree::new("redirect");
+    let (path, roots) = match admit(&t.at("root/sub/deep.txt"), &t.roots()).unwrap() {
+        Admitted::File { path, roots } => (path, roots),
+        other => panic!("{other:?}"),
+    };
+    std::fs::rename(t.at("root/sub"), t.at("root/old")).unwrap();
+    std::fs::create_dir(t.at("root/other")).unwrap();
+    std::fs::write(t.at("root/other/deep.txt"), "neighbour").unwrap();
+    std::os::unix::fs::symlink(t.at("root/other"), t.at("root/sub")).unwrap();
+    let result =
+        crate::documents::read_document_bytes_within(path.to_str().unwrap(), 1024, Some(&roots));
+    assert!(matches!(
+        result,
+        Err(crate::documents::ReadError::Refused(_))
+    ));
 }

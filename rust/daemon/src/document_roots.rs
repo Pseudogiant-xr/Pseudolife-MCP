@@ -356,24 +356,26 @@ pub(crate) enum Admitted {
     },
 }
 
-/// Whether the file `file` has open lies inside one of `roots` (resolved),
+/// Whether the open file still has its admitted path inside a resolved root,
 /// read from the open handle itself, so a component replaced by a link
 /// after [`admit`] resolved the path cannot redirect the read. Linux reads
 /// it from `/proc/self/fd` and refuses when it cannot; elsewhere the check
 /// passes and the read rests on `admit` alone (no shipped daemon runs
 /// there).
-pub(crate) fn opened_inside(file: &std::fs::File, roots: &[PathBuf]) -> bool {
+pub(crate) fn opened_inside(file: &std::fs::File, path: &str, roots: &[PathBuf]) -> bool {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
         match std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
-            Ok(opened) => roots.iter().any(|root| resolved_within(&opened, root)),
+            Ok(opened) => {
+                opened == Path::new(path) && roots.iter().any(|root| resolved_within(&opened, root))
+            }
             Err(_) => false,
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (file, roots);
+        let _ = (file, path, roots);
         true
     }
 }
