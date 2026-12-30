@@ -866,12 +866,14 @@ async fn a_batch_reports_the_failure_between_two_settled_links() {
     assert_eq!(results[1]["id"], ids[1]);
     assert_eq!(results[1]["error"], "internal_error");
     assert_eq!(results[2]["dst"], "Dock");
+    assert_eq!(sql_one(c, "SELECT count(*) FROM edges", &[]).await, 2);
     assert_eq!(
-        sql_one(c, "SELECT count(*) FROM edges", &[]).await,
-        2
-    );
-    assert_eq!(
-        sql_one(c, "SELECT id FROM edge_proposals WHERE status = 'pending'", &[]).await,
+        sql_one(
+            c,
+            "SELECT id FROM edge_proposals WHERE status = 'pending'",
+            &[]
+        )
+        .await,
         ids[1]
     );
 }
@@ -925,7 +927,10 @@ async fn a_failed_rejection_keeps_the_automatic_decision_active() {
         let out = if console {
             let _ws = ready.write.lock().await;
             crate::graph_review_tools::actions::console_decide(
-                &ready, "reject_link", json!(id), "maintainer",
+                &ready,
+                "reject_link",
+                json!(id),
+                "maintainer",
             )
             .await
         } else {

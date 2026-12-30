@@ -8,8 +8,8 @@
 //! Python holds the service lock across each call but opens no outer
 //! transaction: every store call commits on its own, so a relate that mints
 //! two entities and writes the edge is three commits. These bodies keep that
-//! shape under the writer lock. Python keeps no resident graph, so there is
-//! nothing to publish.
+//! shape under the writer lock. The review tool uses the same statements
+//! within its pair dismissal transaction (#2608).
 
 use std::sync::Arc;
 
@@ -98,9 +98,15 @@ fn mcp_memory_relation_define<'a>(app: &'a crate::http::App, call: ToolCall<'a>)
 
 /// The relation registry, in `load_relations` order (`ORDER BY name`).
 async fn registry(client: &Client) -> Result<Vec<Value>, ToolError> {
-    match graph::load_relations(client).await.map_err(internal)? {
-        Value::Array(rows) => Ok(rows),
-        _ => Ok(Vec::new()),
+    Ok(relation_rows(
+        graph::load_relations(client).await.map_err(internal)?,
+    ))
+}
+
+fn relation_rows(value: Value) -> Vec<Value> {
+    match value {
+        Value::Array(rows) => rows,
+        _ => Vec::new(),
     }
 }
 
@@ -250,9 +256,21 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Tool,
+    Console,
+    Review,
+}
+
+/// The review tool owns the transaction through the pair dismissal.
+pub(crate) async fn relate_in(c: &Client, a: &Map<String, Value>) -> Result<Value, ToolError> {
+    relate_impl(c, a, Caller::Review).await
+}
+
 /// `service.graph_relate` (`service.py:7659-7713`).
 pub(crate) async fn relate(ready: &Ready, a: &Map<String, Value>) -> Result<Value, ToolError> {
-    relate_impl(ready, a, false).await
+    relate_impl(ready.storage.client(), a, Caller::Tool).await
 }
 
 /// Console arguments reach the service without MCP's string binding.
@@ -260,7 +278,7 @@ pub(crate) async fn relate_console(
     ready: &Ready,
     a: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
-    relate_impl(ready, a, true).await
+    relate_impl(ready.storage.client(), a, Caller::Console).await
 }
 
 async fn resolve_console(client: &Client, value: &Value) -> Result<Value, ToolError> {
@@ -301,13 +319,16 @@ async fn resolve_console(client: &Client, value: &Value) -> Result<Value, ToolEr
 }
 
 async fn relate_impl(
-    ready: &Ready,
+    client: &Client,
     a: &Map<String, Value>,
-    console: bool,
+    caller: Caller,
 ) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
     let relation = req_str(a, "relation");
-    let reg = registry(client).await?;
+    let reg = if caller == Caller::Review {
+        relation_rows(graph::load_relations_body(client).await.map_err(internal)?)
+    } else {
+        registry(client).await?
+    };
     let (resolved, suggestions) = crate::graph_read::resolve_relation(&names(&reg), relation);
     let Some(resolved) = resolved else {
         return Ok(json!({
@@ -317,16 +338,13 @@ async fn relate_impl(
             "hint": "Define it with memory_relation_define, or use 'related-to' as the lawful fallback.",
         }));
     };
-    let src_e = if console {
-        resolve_console(client, &a["src"]).await?
-    } else {
-        resolve_or_create(client, req_str(a, "src"), opt_str(a, "src_type")).await?
+    let resolve = async |key: &str, ty: &str| match caller {
+        Caller::Console => resolve_console(client, &a[key]).await,
+        Caller::Tool => resolve_or_create(client, req_str(a, key), opt_str(a, ty)).await,
+        Caller::Review => resolve_or_create_in(client, req_str(a, key), opt_str(a, ty)).await,
     };
-    let dst_e = if console {
-        resolve_console(client, &a["dst"]).await?
-    } else {
-        resolve_or_create(client, req_str(a, "dst"), opt_str(a, "dst_type")).await?
-    };
+    let src_e = resolve("src", "src_type").await?;
+    let dst_e = resolve("dst", "dst_type").await?;
     let rmeta = reg
         .iter()
         .find(|r| r.get("name").and_then(Value::as_str) == Some(resolved.as_str()))
@@ -351,19 +369,20 @@ async fn relate_impl(
         .get("confidence")
         .and_then(crate::mcp::binding::float_arg)
         .unwrap_or(0.8);
-    let edge = graph::upsert_edge(
-        client,
-        Edge {
-            src_id: src_e["id"].as_i64().unwrap_or(0),
-            relation: &resolved,
-            dst_id: dst_e["id"].as_i64().unwrap_or(0),
-            confidence,
-            origin: opt_str(a, "origin"),
-            revive: true,
-            source_entry_ids: &[],
-        },
-    )
-    .await
+    let edge = Edge {
+        src_id: src_e["id"].as_i64().unwrap_or(0),
+        relation: &resolved,
+        dst_id: dst_e["id"].as_i64().unwrap_or(0),
+        confidence,
+        origin: opt_str(a, "origin"),
+        revive: true,
+        source_entry_ids: &[],
+    };
+    let edge = if caller == Caller::Review {
+        graph::upsert_edge_body(client, edge).await
+    } else {
+        graph::upsert_edge(client, edge).await
+    }
     .map_err(internal)?;
     let stored = edge
         .get("confidence")
