@@ -441,12 +441,15 @@ const PAIRS: [(&str, Twin, Twin); 9] = [
     ),
     ("the kept one stated", dreamed(&[0]), stated(Some("action"))),
     (
-        "the deleted one retired",
+        "the deleted one retired beside a stated link",
         Twin {
             retired: true,
             ..dreamed(&[0])
         },
-        dreamed(&[1]),
+        Twin {
+            notes: &[1],
+            ..stated(Some("action"))
+        },
     ),
 ];
 
@@ -515,6 +518,98 @@ async fn sides(c: &Client, tag: &str) -> (i64, i64) {
         edge(c, kept, hub).await;
     }
     (folded, kept)
+}
+
+/// A removal meets a live link on either side of a merge (#2607).
+/// Only the winning row's evidence belongs to the resulting link.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let notes = [
+        store_note(&app, "The pilot keeps a compass on the ferry.").await,
+        store_note(&app, "A tailor found silver thread in the market.").await,
+    ];
+    let (folded, kept) = sides(c, "twin").await;
+    let mut cases = Vec::new();
+    let mut pending = Vec::new();
+    for origin in ["user", "action", "agent"] {
+        for live_on_kept in [false, true] {
+            for outgoing in [false, true] {
+                let tag = format!("{origin} kept={live_on_kept} outgoing={outgoing}");
+                let peer = entity(c, &format!("Peer {tag}")).await;
+                let ends = |own| if outgoing { (own, peer) } else { (peer, own) };
+                let (a, b) = if live_on_kept {
+                    (kept, folded)
+                } else {
+                    (folded, kept)
+                };
+                let (src, dst) = ends(a);
+                let current = Twin {
+                    origin: Some(origin),
+                    ..dreamed(&[0])
+                };
+                twin(c, src, dst, current, &notes).await;
+                let (src, dst) = ends(b);
+                let removed = Twin {
+                    notes: &[1],
+                    ..stated(Some("user"))
+                };
+                twin(c, src, dst, removed, &notes).await;
+                assert!(graph::supersede_edge(c, src, "uses", dst).await.unwrap());
+                if live_on_kept {
+                    // Only a surviving live edge can make this proposal redundant.
+                    let id = link_prop(c, src, "uses", dst, "pending", true).await;
+                    if origin == "agent" {
+                        pending.push(id);
+                    }
+                }
+                cases.push((tag, ends(kept), origin, current, removed));
+            }
+        }
+    }
+    let before = link_rows(c).await;
+    let id = entity_prop(c, "merge", folded, Some(kept), false).await;
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "accept_merge", "proposal_id": id}),
+    )
+    .await;
+    assert_eq!(out["accepted"], true, "{out}");
+    assert!(!entity_exists(c, folded).await);
+    let mut failures = Vec::new();
+    for (tag, (src, dst), origin, current, removed) in cases {
+        let row = crate::txn::with_client(c, |c| async move {
+            c.query_one(
+                "SELECT id, origin, confidence, superseded_at IS NULL FROM edges \
+                 WHERE src_id = $1 AND relation = 'uses' AND dst_id = $2",
+                &[&src, &dst],
+            )
+            .await
+        })
+        .await
+        .unwrap();
+        let stated = origin != "agent";
+        let want = if stated { current } else { removed };
+        let have = sources(c, row.get(0)).await;
+        if row.get::<_, bool>(3) != stated
+            || row.get::<_, Option<String>>(1).as_deref() != want.origin
+            || row.get::<_, f32>(2) != want.confidence
+            || have != [notes[want.notes[0]]]
+        {
+            failures.push(tag);
+        }
+    }
+    assert!(failures.is_empty(), "wrong twin kept for {failures:?}");
+    let after = link_rows(c).await;
+    assert_eq!(after.len(), pending.len(), "{after:?}");
+    for id in pending {
+        let want = refolded(&before[&id], ["src_id", "dst_id"], folded, kept);
+        moved(&after, id, &unvoted(&want)).unwrap();
+    }
 }
 
 /// One pair, joined by the merge, beside the same pair left alone.
@@ -798,4 +893,152 @@ async fn a_forget_after_a_merge_does_what_it_would_have_done_before_it() {
         fails.len(),
         fails.join("\n")
     );
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_failed_link_accept_leaves_no_edge_and_can_be_retried() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let src = entity(c, "Harbour").await;
+    let dst = entity(c, "Pier").await;
+    let id = link_prop(c, src, "uses", dst, "pending", false).await;
+    let before = bank(c).await;
+    ddl(c, BREAK).await;
+    ddl(c, &trigger("BEFORE", "UPDATE", "edge_proposals")).await;
+    let args = json!({"action": "accept_link", "proposal_id": id});
+    let out = try_call(&app, "memory_graph_review", args.clone()).await;
+    assert!(out.is_err(), "{out:?}");
+    assert_eq!(fired(c).await, 1);
+    assert_eq!(changed(&before, &bank(c).await), Vec::<&str>::new());
+
+    ddl(c, "DROP TRIGGER fixture_break ON edge_proposals").await;
+    let out = call(&app, "memory_graph_review", args).await;
+    assert_eq!(
+        out,
+        json!({"accepted": true, "src": "Harbour", "relation": "uses",
+               "dst": "Pier", "status": "accepted"})
+    );
+    let after = bank(c).await;
+    assert_eq!(after["edge_proposals"][0]["status"], "accepted");
+    assert_eq!(after["edges"][0]["origin"], "action");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_batch_reports_the_failure_between_two_settled_links() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let src = entity(c, "Harbour").await;
+    let mut ids = Vec::new();
+    for name in ["Pier", "Jetty", "Dock"] {
+        let dst = entity(c, name).await;
+        ids.push(link_prop(c, src, "uses", dst, "pending", false).await);
+    }
+    ddl(c, BREAK).await;
+    ddl(
+        c,
+        &format!(
+            "CREATE TRIGGER fixture_break AFTER UPDATE ON edge_proposals \
+             FOR EACH ROW WHEN (NEW.id = {}) EXECUTE FUNCTION fixture_break()",
+            ids[1]
+        ),
+    )
+    .await;
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "accept_link", "proposal_ids": ids}),
+    )
+    .await;
+    assert_eq!(fired(c).await, 1);
+    assert_eq!(out["action"], "accept_link");
+    assert_eq!(out["settled"], 2);
+    let results = &out["results"];
+    assert_eq!(results[0]["dst"], "Pier");
+    assert_eq!(results[1]["id"], ids[1]);
+    assert_eq!(results[1]["error"], "internal_error");
+    assert_eq!(results[2]["dst"], "Dock");
+    assert_eq!(sql_one(c, "SELECT count(*) FROM edges", &[]).await, 2);
+    assert_eq!(
+        sql_one(
+            c,
+            "SELECT id FROM edge_proposals WHERE status = 'pending'",
+            &[]
+        )
+        .await,
+        ids[1]
+    );
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_failed_pair_dismissal_does_not_strengthen_the_link() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let args = json!({"action": "relate", "src": "Harbour", "relation": "uses", "dst": "Pier"});
+    let out = call(&app, "memory_graph_review", args.clone()).await;
+    assert_eq!(out["pair_dismissed"], true, "{out}");
+    assert_eq!(out["confidence"], 0.8);
+    let before = bank(c).await;
+    ddl(c, BREAK).await;
+    ddl(c, &trigger("BEFORE", "INSERT", "dismissed_pairs")).await;
+    let out = try_call(&app, "memory_graph_review", args.clone()).await;
+    assert!(out.is_err(), "{out:?}");
+    assert_eq!(fired(c).await, 1);
+    assert_eq!(changed(&before, &bank(c).await), Vec::<&str>::new());
+    ddl(c, "DROP TRIGGER fixture_break ON dismissed_pairs").await;
+    let out = call(&app, "memory_graph_review", args).await;
+    assert_eq!(out["confidence"], 0.85);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_failed_rejection_keeps_the_automatic_decision_active() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    ddl(c, BREAK).await;
+    for console in [false, true] {
+        let src = entity(c, "Harbour").await;
+        let dst = entity(c, if console { "Pier" } else { "Dock" }).await;
+        let id = link_prop(c, src, "uses", dst, "rejected", true).await;
+        sql_exec(
+            c,
+            "UPDATE edge_proposals SET decided_by = 'dream-judge' WHERE id = $1",
+            &[&id],
+        )
+        .await;
+        record_auto_reject(&app, c, id).await;
+        let active = "SELECT count(*) FROM meta WHERE key = 'automatic_review_decisions_v1' \
+                      AND (value->'active') ? $1";
+        let target = format!("link:{id}");
+        assert_eq!(sql_one(c, active, &[&target]).await, 1);
+        ddl(c, &trigger("BEFORE", "UPDATE", "edge_proposals")).await;
+        let count = fired(c).await;
+        let out = if console {
+            let _ws = ready.write.lock().await;
+            crate::graph_review_tools::actions::console_decide(
+                &ready,
+                "reject_link",
+                json!(id),
+                "maintainer",
+            )
+            .await
+        } else {
+            try_call(
+                &app,
+                "memory_graph_review",
+                json!({"action": "reject_link", "proposal_id": id}),
+            )
+            .await
+        };
+        assert!(out.is_err(), "{out:?}");
+        ddl(c, "DROP TRIGGER fixture_break ON edge_proposals").await;
+        assert_eq!(fired(c).await, count + 1);
+        assert_eq!(sql_one(c, active, &[&target]).await, 1);
+    }
 }

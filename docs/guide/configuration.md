@@ -596,16 +596,19 @@ also when it names another bank. It changes only how the entry starts the client
 Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
 
-An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
-is no longer on disk. The installer leaves it as it is too. It names the bank in
-the entry and the path to set as `command`, and what else may need correcting
-there: a `cwd` or a login file (`PSEUDOLIFE_MCP_TOKEN_FILE`) that is gone too,
-the address of the bank, or a missing `PSEUDOLIFE_MCP_NO_SPAWN`. Do not remove
-the entry for this: your own settings in it would go with it. An entry that
-names one of the client's numbered versions directly (a folder under `runtimes`)
-counts as an old launcher, also when that version is no longer on disk: the
-installer backs the file up, sets `command` to the installed launcher and
-removes `cwd`.
+<a name="missing-launcher"></a>
+
+**If the installer says `pseudolife-mcp` is no longer on disk**, it leaves
+the Claude Code, Codex or Gemini CLI entry in place and exits with code 5
+if you requested that app. Edit the entry in place to keep your settings.
+Set `command` to the path the installer prints. If `cwd` or
+`PSEUDOLIFE_MCP_TOKEN_FILE` points to a missing folder or file, correct
+the path. Update `PSEUDOLIFE_MCP_DAEMON_URL` if the bank moved and set
+`PSEUDOLIFE_MCP_NO_SPAWN` to `1` if asked.
+
+If the entry names a numbered version under `runtimes`, the installer
+backs up the file, sets `command` to the installed launcher and removes
+`cwd`, even if that version is gone.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token
@@ -4088,14 +4091,19 @@ The LongMemEval measurements cited in this section came from the Python engine.
   continuum bank to flat by changing only the preset: startup rebalancing
   is not the lossless migration path.
 
-  At 80% and above, authorised session starts warn about permanent deletion and how to raise the limit. The plugin skips resumes and compactions. The fallback `briefing --hook-json` cannot distinguish them and warns on every start.
-  **Before the first delete**: from 80% of the last band's capacity (the
-  only band whose evictions are true drops) `memory_stats()` carries a
-  `capacity_warning` and `/health` a `capacity_warning: true` flag. **To
-  raise the cap**, switch to a custom preset that keeps the band name
-  `flat` (so hydration leaves every row's band stamp alone), merged under
-  the existing top-level `memory:` key of `config.yaml` — never a second
-  `memory:` key — then restart the daemon:
+  <a name="raising-the-note-limit"></a>
+
+  **Raising the note limit.** From 80% of capacity, authorised session
+  starts warn that at the limit each new note permanently deletes an older
+  one. The plugin skips resumes and compactions. The fallback
+  `briefing --hook-json` warns on every start. `memory_stats()` carries a
+  `capacity_warning` and `/health` a `capacity_warning: true` flag.
+
+  Ask the bank owner to edit the file named by `PSEUDOLIFE_MCP_CONFIG`
+  (by default `<data_dir>/config.yaml`) and restart the daemon. Set
+  `max_entries` above both numbers in the warning. For a custom preset,
+  raise it on the existing band. For the default preset, merge this example
+  under the existing `memory:` key, keeping the band name `flat`:
 
   ```yaml
   memory:
@@ -4971,12 +4979,19 @@ There is nothing to do, and each app that changed gets one line.
 - An installer that hands an app this computer's own token asks Docker for the
   address first. It has to be an address of this computer at which the
   daemon's container is published, or the one that `pseudolife-mcp expose` set
-  up, if this computer's bank answers there. For any other address the entry
-  stays as it is, and one line gives the reason and the next step: the right
-  address, or the installer with `--client-only`, `--client`, `--daemon-url` and
-  `--pairing-code` for a bank on another computer. After a change of port the
-  installer can leave apps that are already set up at the old address, and the
-  line names the command that moves them:
+  up, if this computer's bank answers there. For this check `localhost`
+  also works if nothing else answers on that port at its other loopback
+  address. If the address fails the check, the installer leaves the entry
+  alone and tells you which address to use when Docker can supply one.
+  If Docker uses TCP (`DOCKER_HOST=tcp://...`) or the program named by
+  `PSEUDOLIFE_DOCKER` cannot run `docker context inspect`, the installer
+  cannot verify the address. Use the
+  [client-only installer](remote-bank.md#with-the-installer-client-only-path)
+  with the address you use to reach the bank and a pairing code for each app.
+  For [Antigravity](providers.md#gemini-cli), follow the steps for a bank
+  on another computer.
+- After a change of port the installer can leave apps at the old address.
+  To move just those apps, run the command it prints:
   `pseudolife-mcp connect <new address> --leaving <old address> --only-leaving
   --yes`. It leaves an app that is connected to another bank where it is.
 - The earlier token files stay where they are, so a session that is still

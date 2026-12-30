@@ -128,6 +128,8 @@ def test_every_ignored_test_is_run_or_listed_with_its_reason():
         cwd=REPO / "rust", check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout)
     # An empty or renamed listing is not a clean one.
     assert set(database_tests.CLIENT_TESTS) <= set(programs[CLIENT])
+    if sys.platform == "linux":
+        assert set(database_tests.CLIENT_COMMANDS) <= set(programs[CLIENT])
     assert DAEMON not in programs or set(database_tests.BANK_TESTS) <= set(programs[DAEMON])
     assert DAEMON in programs or asked != "default"
     left = [test for program, tests in programs.items() for test in ignored_tests.unexplained(program, tests)]
