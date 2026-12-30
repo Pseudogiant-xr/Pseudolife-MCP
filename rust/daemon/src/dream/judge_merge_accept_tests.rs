@@ -534,6 +534,7 @@ async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
     ];
     let (folded, kept) = sides(c, "twin").await;
     let mut cases = Vec::new();
+    let mut pending = Vec::new();
     for origin in ["user", "action", "agent"] {
         for live_on_kept in [false, true] {
             for outgoing in [false, true] {
@@ -558,10 +559,18 @@ async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
                 };
                 twin(c, src, dst, removed, &notes).await;
                 assert!(graph::supersede_edge(c, src, "uses", dst).await.unwrap());
+                if live_on_kept {
+                    // Only a surviving live edge can make this proposal redundant.
+                    let id = link_prop(c, src, "uses", dst, "pending", true).await;
+                    if origin == "agent" {
+                        pending.push(id);
+                    }
+                }
                 cases.push((tag, ends(kept), origin, current, removed));
             }
         }
     }
+    let before = link_rows(c).await;
     let id = entity_prop(c, "merge", folded, Some(kept), false).await;
     let out = call(
         &app,
@@ -595,6 +604,12 @@ async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
         }
     }
     assert!(failures.is_empty(), "wrong twin kept for {failures:?}");
+    let after = link_rows(c).await;
+    assert_eq!(after.len(), pending.len(), "{after:?}");
+    for id in pending {
+        let want = refolded(&before[&id], ["src_id", "dst_id"], folded, kept);
+        moved(&after, id, &unvoted(&want)).unwrap();
+    }
 }
 
 /// One pair, joined by the merge, beside the same pair left alone.

@@ -642,8 +642,7 @@ pub(crate) async fn merge_entity_body(
     {
         return Ok(false);
     }
-    // Before the delete below: both proposal tables CASCADE from entities.
-    let fold = super::merge_queue::rehome(tx, from, into, cause).await?;
+    let fold = super::merge_queue::begin_fold(tx, from, into, cause).await?;
     // Edges between the two and the folded entity's own loop would become
     // loops on the survivor. They go first, so each pair of duplicates below
     // has one other end outside the fold and is in exactly one pair.
@@ -655,6 +654,9 @@ pub(crate) async fn merge_entity_body(
     for (own, other) in [("src_id", "dst_id"), ("dst_id", "src_id")] {
         join_duplicate_edges(tx, from, into, own, other, &fold).await?;
     }
+    // Only a surviving edge of the kept entity can close a pending proposal.
+    // Check after removing losing twins and before moving the folded edges.
+    fold.rehome().await?;
     tx.execute(
         "UPDATE edges SET src_id=$1 WHERE src_id=$2",
         &[&into, &from],
