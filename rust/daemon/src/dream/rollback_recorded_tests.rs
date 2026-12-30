@@ -1292,3 +1292,6 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it
 
 #[path = "rollback_later_tests.rs"]
 mod later;
+
+#[path = "random_bank_tests.rs"]
+mod random_bank;
