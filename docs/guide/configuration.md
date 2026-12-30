@@ -4956,12 +4956,12 @@ There is nothing to do, and each app that changed gets one line.
 - An installer that hands an app this computer's own token asks Docker for the
   address first. It has to be an address of this computer at which the
   daemon's container is published, or the one that `pseudolife-mcp expose` set
-  up. For any other address the entry stays as it is, and one line gives the
-  reason and the next step: the right address, or the installer with
-  `--client-only`, `--client`, `--daemon-url` and `--pairing-code` for a bank on
-  another computer. After a change of port the installer can leave apps that are
-  already set up at the old address, and the line names the command that moves
-  them:
+  up, if this computer's bank answers there. For any other address the entry
+  stays as it is, and one line gives the reason and the next step: the right
+  address, or the installer with `--client-only`, `--client`, `--daemon-url` and
+  `--pairing-code` for a bank on another computer. After a change of port the
+  installer can leave apps that are already set up at the old address, and the
+  line names the command that moves them:
   `pseudolife-mcp connect <new address> --leaving <old address> --only-leaving
   --yes`. It leaves an app that is connected to another bank where it is.
 - The earlier token files stay where they are, so a session that is still

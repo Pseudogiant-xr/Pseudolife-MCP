@@ -159,7 +159,8 @@ impl Container {
 /// Whether `url` leads to the bank in this computer's container, so that an
 /// installer may give an app this bank's token for it. Docker's word about
 /// the port decides. `health` asks what answers at `url`, and only when the port
-/// is right: nothing does while the container starts.
+/// is right: nothing does while the container starts. At the address that
+/// `expose` set up, this computer's bank has to answer.
 pub(in crate::cli) fn leads(
     docker: &impl Docker,
     network: &impl Network,
@@ -171,24 +172,27 @@ pub(in crate::cli) fn leads(
     let own = &container.own;
     let at = Why::At(own.address(network).ok_or(Why::NoPort)?);
     let (hosts, port) = meant(url).ok_or(at.clone())?;
+    let direct = |ip: IpAddr| own.publishes(ip, port, |ip| network.holds(ip));
     let (ours, others): (Vec<IpAddr>, Vec<IpAddr>) = hosts.into_iter().partition(|ip| {
-        own.publishes(*ip, port, |ip| network.holds(ip))
+        direct(*ip)
             || (own.publishes(Ipv4Addr::LOCALHOST.into(), port, |ip| ip.is_loopback())
                 && network.forwards(*ip, port))
     });
-    let Some(own) = ours.first() else {
+    let Some(ip) = ours.first() else {
         return Err(at);
     };
     if let Some(other) = others.into_iter().find(|ip| !network.closed(*ip, port)) {
-        return Err(Why::Shared(other, origin(*own, port)));
+        return Err(Why::Shared(other, origin(*ip, port)));
     }
+    let mut same = false;
     if let Some(shown) = health().and_then(|health| health.bank) {
         let (_, health) = container.health(docker, name);
-        if health["bank"].as_str().is_some_and(|bank| bank != shown) {
-            return Err(Why::AnotherBank);
+        match health["bank"].as_str() {
+            Some(bank) if bank != shown => return Err(Why::AnotherBank),
+            bank => same = bank.is_some(),
         }
     }
-    Ok(())
+    if same || direct(*ip) { Ok(()) } else { Err(at) }
 }
 
 /// Where this computer's Docker publishes the container.
@@ -598,6 +602,7 @@ mod tests {
         let lan: &[(&str, &str)] = &[("10.0.0.5", "8765"), ("127.0.0.1", "8765")];
         let gone: &[(&str, &str)] = &[("10.0.0.6", "8765"), ("127.0.0.1", "8765")];
         let no_port = Err(Why::NoPort);
+        let another = Err(Why::AnotherBank);
         let (own, other, none) = (Some("aa"), Some("bb"), None);
         let shared = Err(Why::Shared(Ipv6Addr::LOCALHOST.into(), AT.into()));
         for (ports, url, shown, open, expected) in [
@@ -607,7 +612,7 @@ mod tests {
             (one, "http://[::ffff:127.0.0.1]:8765", none, true, Ok(())),
             (one, "http://localhost:8765/", own, false, Ok(())),
             (one, "http://localhost:8765", own, true, shared),
-            (one, AT, other, true, Err(Why::AnotherBank)),
+            (one, AT, other, true, another.clone()),
             // Any address that is not its own.
             (one, "http://127.0.0.1:9000", own, true, at()),
             (one, "http://localhost:9000", own, true, at()),
@@ -617,8 +622,10 @@ mod tests {
             (one, "http://0.0.0.0:8765", own, true, at()),
             (one, "https://127.0.0.1:8765", own, true, at()),
             (one, "http://bank.example.com:8765", own, true, at()),
-            // What `expose` set up leads to 127.0.0.1.
-            (one, "http://100.64.0.7:8765", none, true, Ok(())),
+            // What `expose` set up leads to 127.0.0.1, once the bank answers.
+            (one, "http://100.64.0.7:8765", own, true, Ok(())),
+            (one, "http://100.64.0.7:8765", none, true, at()),
+            (one, "http://100.64.0.7:8765", other, true, another),
             (one, "http://100.64.0.7:9000", own, true, at()),
             (
                 &[("127.0.0.1", "8766")],
@@ -672,9 +679,16 @@ mod tests {
             });
             assert_eq!(found, expected, "{ports:?} {url} {shown:?} {open}");
             // Another address is not even asked.
-            let right = matches!(found, Ok(()) | Err(Why::AnotherBank));
+            let exposed = ports == one && url == "http://100.64.0.7:8765";
+            let right = exposed || matches!(found, Ok(()) | Err(Why::AnotherBank));
             assert_eq!(asked.get(), right, "{ports:?} {url}");
         }
+        // The container has not said yet which bank it is.
+        let fake = Fake::new(container(true), vec![json!({"bank": null})]);
+        let answered = || Some(health(Some("aa")));
+        let url = "http://100.64.0.7:8765";
+        let found = leads(&fake, &Net { open: true }, "daemon", url, answered);
+        assert_eq!(found, at());
     }
 
     #[test]

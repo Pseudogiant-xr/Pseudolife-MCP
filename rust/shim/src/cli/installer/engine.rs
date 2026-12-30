@@ -800,6 +800,14 @@ fn shown(value: &Value) -> String {
     }
 }
 
+/// Where the daemon that this install started is asked: on whatever port
+/// Docker publishes it at a loopback address, else at the default address.
+fn started_at(published: Option<String>) -> String {
+    published
+        .filter(|url| crate::daemon_url::is_loopback(url))
+        .unwrap_or_else(|| DEFAULT_DAEMON_URL.to_owned())
+}
+
 fn accept() -> Result<&'static str> {
     let found = labels()?.unwrap_or_default();
     if !overlay_path().is_file()
@@ -818,9 +826,7 @@ fn accept() -> Result<&'static str> {
         ));
     }
     let unrecorded = " The Rust selection was not recorded.";
-    // The daemon that this install started, on whatever port it is.
-    let url = crate::cli::update::published_address();
-    let url = url.as_deref().unwrap_or(DEFAULT_DAEMON_URL);
+    let url = &started_at(crate::cli::update::published_address());
     let state = crate::cli::update::seams::fetch_health_json(
         &format!("{}/health", url.trim_end_matches('/')),
         3,
@@ -1096,6 +1102,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let seen = world.borrow().order.clone();
         (result, seen, said)
+    }
+
+    #[test]
+    fn the_started_daemon_is_asked_at_a_loopback_address() {
+        for (published, asked) in [
+            (Some("http://127.0.0.1:8766"), "http://127.0.0.1:8766"),
+            (Some("http://[::1]:8765"), "http://[::1]:8765"),
+            (Some("http://192.0.2.7:8765"), DEFAULT_DAEMON_URL),
+            (None, DEFAULT_DAEMON_URL),
+        ] {
+            assert_eq!(started_at(published.map(str::to_owned)), asked);
+        }
     }
 
     #[test]
