@@ -236,8 +236,9 @@ fn a_self_spawning_registration_is_left_alone() {
 }
 
 /// Another bank is no reason to touch an entry, and neither is a
-/// `pseudolife-mcp` that is no longer on disk: the report gives the commands
-/// that make a new entry at the same bank, for the installer that asks.
+/// `pseudolife-mcp` that is no longer on disk. For the bank of this run the
+/// report gives the two commands that make a new entry; for any other address
+/// it says what to correct, and names no command that removes the entry.
 #[test]
 fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it() {
     const HERE: &str = "http://127.0.0.1:8765";
@@ -245,8 +246,7 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
     let home = Home::new();
     home.install_native();
     let gone = home.0.join("old-place").join(BINARY);
-    let own_file = home.0.join("far bank").join("own.token");
-    let run_file = home.0.join("run.token");
+    let run_file = home.0.join("far bank").join("run.token");
     let run_file = run_file.to_str().unwrap();
     let run = |client: &str, env: Value, more: &[&str]| {
         let (file, text) = match client {
@@ -286,15 +286,17 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
         let detail = report["left"][0]["detail"].as_str().unwrap().to_owned();
         assert!(
             detail.contains(&format!("{} is no longer on disk", gone.display()))
-                && detail.contains("removes your own settings"),
+                && detail.contains("was left as it is")
+                && !detail.contains("synthetic"),
             "{detail}"
         );
         detail
     };
     let sh = ["--installer", "sh", "--daemon-url", HERE];
-    let quoted = format!("'{}'", own_file.display());
-    let far = json!({"PSEUDOLIFE_MCP_NO_SPAWN": "1", "PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com",
-        "PSEUDOLIFE_MCP_TOKEN_FILE": own_file});
+    let ps1 = ["--installer", "ps1", "--daemon-url", HERE];
+    let far_run = ["--daemon-url", FAR, "--token-file", run_file];
+    // The bank of this run, named or not: two commands. The second one gives
+    // an own token file only for a bank on another computer.
     for (client, name, remove) in [
         (
             "claude-code",
@@ -308,68 +310,86 @@ fn an_entry_whose_launcher_is_gone_is_left_and_the_report_says_how_to_replace_it
             "gemini mcp remove -s user pseudolife-memory",
         ),
     ] {
-        let detail = run(client, far.clone(), &sh);
-        let commands = format!(
-            "run `{remove}`, then `ops/install.sh --client {name} --client-only --daemon-url {FAR} --token-file {quoted}`"
-        );
-        assert!(detail.contains(&commands), "{detail}");
-        assert!(
-            detail.contains(&format!("names the bank at {FAR}")),
-            "{detail}"
-        );
+        for (bank, run_of, again) in [
+            (HERE, sh.to_vec(), format!("ops/install.sh --client {name}")),
+            (
+                HERE,
+                ps1.to_vec(),
+                format!(r"ops\install.ps1 -Client {name}"),
+            ),
+            (
+                FAR,
+                [&["--installer", "sh"], &far_run[..]].concat(),
+                format!(
+                    "ops/install.sh --client {name} --client-only --daemon-url {FAR} --token-file '{run_file}'"
+                ),
+            ),
+            (
+                FAR,
+                [&["--installer", "ps1"], &far_run[..]].concat(),
+                format!(
+                    r"ops\install.ps1 -Client {name} -ClientOnly -DaemonUrl {FAR} -TokenFile '{run_file}'"
+                ),
+            ),
+        ] {
+            for env in [json!({}), json!({"PSEUDOLIFE_MCP_DAEMON_URL": bank})] {
+                let named = env != json!({});
+                let detail = run(client, env, &run_of);
+                assert!(
+                    detail.contains(&format!("run `{remove}`, then `{again}`."))
+                        && detail.contains("removes your own settings"),
+                    "{detail}"
+                );
+                assert_eq!(
+                    detail.contains(&format!("names the bank at {bank}")),
+                    named,
+                    "{detail}"
+                );
+            }
+        }
+        // Any other address: no command that removes the entry, because the
+        // installer may refuse the one that would make it again.
+        let launcher = json!(home.layout().launcher).to_string();
+        for (env, run_of, address) in [
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com", "PSEUDOLIFE_MCP_TOKEN": "synthetic"}),
+                &sh[..],
+                FAR,
+            ),
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "http://localhost:8765"}),
+                &sh[..],
+                "http://localhost:8765",
+            ),
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE}),
+                &far_run[..],
+                HERE,
+            ),
+            // A rerun without this address would go to the default one.
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "http://localhost:8765"}),
+                &["--daemon-url", "http://localhost:8765"][..],
+                "http://localhost:8765",
+            ),
+            (
+                json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://me:synthetic@bank.example.com"}),
+                &sh[..],
+                "cannot be read",
+            ),
+        ] {
+            let detail = run(client, env, run_of);
+            assert!(
+                detail.contains(address)
+                    && detail.contains(&format!("set `command` in that entry to {launcher}")),
+                "{detail}"
+            );
+            assert!(
+                !detail.contains(" mcp remove") && !detail.contains("ops/install.sh"),
+                "{detail}"
+            );
+        }
     }
-    let detail = run(
-        "gemini",
-        far.clone(),
-        &["--installer", "ps1", "--daemon-url", HERE],
-    );
-    let commands = format!(
-        r"`ops\install.ps1 -Client gemini -ClientOnly -DaemonUrl {FAR} -TokenFile {quoted}`"
-    );
-    assert!(detail.contains(&commands), "{detail}");
-
-    // This computer's own bank, named or not, needs nothing but the app.
-    for env in [json!({}), json!({"PSEUDOLIFE_MCP_DAEMON_URL": HERE})] {
-        let detail = run("gemini", env, &sh);
-        assert!(
-            detail.contains("`ops/install.sh --client gemini`"),
-            "{detail}"
-        );
-    }
-    // A run for a bank on another computer gives its own token file.
-    for env in [
-        json!({}),
-        json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR, "PSEUDOLIFE_MCP_TOKEN_FILE": own_file}),
-    ] {
-        let run_of = ["--installer", "ps1", "--daemon-url", FAR, "--token-file"];
-        let detail = run("gemini", env, &[&run_of[..], &[run_file]].concat());
-        assert!(
-            detail.contains(&format!("-ClientOnly -DaemonUrl {FAR} -TokenFile ")),
-            "{detail}"
-        );
-        assert!(detail.contains("run.token"), "{detail}");
-    }
-    // A login in the entry itself goes with the entry, and is never shown.
-    let detail = run(
-        "gemini",
-        json!({"PSEUDOLIFE_MCP_DAEMON_URL": FAR, "PSEUDOLIFE_MCP_TOKEN": "synthetic"}),
-        &sh,
-    );
-    assert!(
-        detail.contains(&format!("--daemon-url {FAR} --pairing-code <code>`"))
-            && detail.contains("pseudolife-mcp invite <name>")
-            && !detail.contains("synthetic"),
-        "{detail}"
-    );
-    let detail = run(
-        "gemini",
-        json!({"PSEUDOLIFE_MCP_DAEMON_URL": "https://me:synthetic@bank.example.com"}),
-        &sh,
-    );
-    assert!(
-        detail.contains("--daemon-url <address>") && !detail.contains("synthetic"),
-        "{detail}"
-    );
 }
 
 /// Near misses: the launcher itself, also with a folder of the user's own,

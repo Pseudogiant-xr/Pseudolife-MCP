@@ -7045,10 +7045,14 @@ Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
 
 An entry of Claude Code, Codex or Gemini CLI can start a `pseudolife-mcp` that
-is no longer on disk. The installer leaves it as it is too, and prints the two
-commands that replace it: the app's own command that removes the entry, and the
-installer again for the bank that the entry names. Removing the entry also
-removes your own settings in it.
+is no longer on disk. The installer leaves it as it is too, and says what to do.
+For the bank that you are installing for, it prints two commands: the app's own
+command that removes the entry, and the installer again. Removing the entry also
+removes your own settings in it. For any other bank it names the bank and the
+path to set as `command` in the entry. An entry that names one of the client's
+numbered versions directly (a folder under `runtimes`) counts as an old
+launcher, also when that version is no longer on disk: the installer backs the
+file up, sets `command` to the installed launcher and removes `cwd`.
 
 The installer's final ladder and `pseudolife-mcp doctor` (its `board` field,
 run from the registered command's environment) print one line: `on - token

@@ -200,8 +200,8 @@ fn parse_migrate(arguments: &[String]) -> Result<Option<MigrateOptions>, String>
 /// checkout), `spawning` (a client that starts its own daemon) and
 /// `unknown`/`unmanaged` are left as they are, because the installer cannot
 /// tell they belong to it. One of those whose `pseudolife-mcp` is no longer
-/// on disk (`Registration::launcher_gone`) is left too, as `gone`, with the
-/// commands that make a new entry.
+/// on disk (`Registration::launcher_gone`) is left too, as `gone`, with what
+/// to do about it (`connect_again`).
 fn migrate_registrations(options: &MigrateOptions) -> u8 {
     let report = (|| -> Result<Value, String> {
         let layout = runtime::default_layout()?;
@@ -232,7 +232,7 @@ fn migrate_registrations(options: &MigrateOptions) -> u8 {
                 row["previous"] = json!(registration.command);
                 moved.push(row);
             } else {
-                let gone = connect_again(registration, options);
+                let gone = connect_again(registration, options, &layout.launcher);
                 left.push(json!({
                     "client": registration.client,
                     "file": registration.file,
@@ -460,10 +460,19 @@ fn left_detail(kind: &str) -> &'static str {
     }
 }
 
-/// For an entry whose `pseudolife-mcp` is no longer on disk: the two commands
-/// that replace it by a new one at the same bank. `None` for every other one,
-/// and for Claude Desktop, which has no command that removes an entry.
-fn connect_again(registration: &Registration, options: &MigrateOptions) -> Option<String> {
+/// What to do about an entry whose `pseudolife-mcp` is no longer on disk.
+/// `None` for every other one, and for Claude Desktop, which has no command
+/// that removes an entry.
+///
+/// The two commands that replace the entry come only when it names no bank or
+/// the one of this run, because this run has just passed the checks that the
+/// second command makes. Of any other bank that is not known: once the first
+/// command has removed the entry, a refusal of the second would lose it.
+fn connect_again(
+    registration: &Registration,
+    options: &MigrateOptions,
+    launcher: &Path,
+) -> Option<String> {
     let (app, name, remove) = match registration.client.as_str() {
         "claude-code" => (
             "Claude Code",
@@ -481,79 +490,56 @@ fn connect_again(registration: &Registration, options: &MigrateOptions) -> Optio
     if !registration.launcher_gone() {
         return None;
     }
-    let setting = |key: &str| {
-        registration.env[key]
-            .as_str()
-            .filter(|value| !value.trim().is_empty())
+    let gone = format!(
+        "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in {} was left as it is.",
+        registration.command,
+        registrations::display_path(&registration.file),
+    );
+    let own = Address::parse(options.daemon_url.as_deref().unwrap_or(DEFAULT_URL)).ok();
+    // Without `--token-file` the rerun is one for this computer's bank, and
+    // goes to the default address.
+    let reached = options.token_file.is_some() || own == Address::parse(DEFAULT_URL).ok();
+    let named = registration.env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .map(Address::parse);
+    let bank = match named {
+        None => "The entry names no bank, and the second command connects to the one of this run."
+            .to_owned(),
+        Some(Ok(url)) if reached && own.as_ref() == Some(&url) => format!(
+            "The entry names the bank at {url}, and the second command connects to the same one."
+        ),
+        other => {
+            let bank = match other {
+                Some(Ok(url)) => format!("It names the bank at {url}."),
+                _ => "The address of its bank cannot be read.".to_owned(),
+            };
+            // A JSON string is a TOML one, so it fits each of the files.
+            return Some(format!(
+                "{gone} {bank} To start Pseudolife from it again, set `command` in that entry to {}; everything else in it can stay.",
+                json!(launcher)
+            ));
+        }
     };
     let windows = options
         .installer
         .as_deref()
         .map_or(cfg!(windows), |installer| installer == "ps1");
-    let own = Address::parse(options.daemon_url.as_deref().unwrap_or(DEFAULT_URL)).ok();
-    let mut flags = vec![("--client", "-Client", Some(name.to_owned()))];
-    let mut elsewhere = |url: &str, file: Option<String>| {
-        flags.push(("--client-only", "-ClientOnly", None));
-        flags.push(("--daemon-url", "-DaemonUrl", Some(url.to_owned())));
-        flags.push(match file {
-            Some(file) => ("--token-file", "-TokenFile", Some(file)),
-            None => ("--pairing-code", "-PairingCode", Some("<code>".into())),
-        });
-    };
-    let of_this_run = options.token_file.clone();
-    let mut code = false;
-    let bank = match setting("PSEUDOLIFE_MCP_DAEMON_URL").map(Address::parse) {
-        // The client itself goes to this computer's own bank then.
-        None => {
-            if let (Some(file), Some(url)) = (of_this_run, &own) {
-                elsewhere(url.as_str(), Some(file));
-            }
-            "The entry names no bank, and the second command connects to the one of this run."
-                .to_owned()
-        }
-        Some(Ok(url)) => {
-            if own.as_ref() != Some(&url) {
-                let file = setting("PSEUDOLIFE_MCP_TOKEN_FILE")
-                    .and_then(crate::credentials::full_path_named)
-                    .and_then(|path| path.into_os_string().into_string().ok());
-                code = file.is_none();
-                elsewhere(url.as_str(), file);
-            } else if let Some(file) = of_this_run {
-                elsewhere(url.as_str(), Some(file));
-            }
-            format!(
-                "The entry names the bank at {url}, and the second command connects to the same one."
-            )
-        }
-        Some(Err(_)) => {
-            code = true;
-            elsewhere("<address>", None);
-            "The entry names its bank in a form that this step cannot read: put its address in the second command.".to_owned()
-        }
-    };
-    let code = if code {
-        " On that bank's computer, `pseudolife-mcp invite <name>` gives the <code>."
-    } else {
-        ""
-    };
     let mut again = if windows {
-        r"ops\install.ps1"
+        format!(r"ops\install.ps1 -Client {name}")
     } else {
-        "ops/install.sh"
-    }
-    .to_owned();
-    for (posix, powershell, value) in flags {
-        again.push(' ');
-        again.push_str(if windows { powershell } else { posix });
-        if let Some(value) = value {
-            again.push(' ');
-            again.push_str(&typed(&value, windows));
-        }
+        format!("ops/install.sh --client {name}")
+    };
+    if let (Some(file), Some(url)) = (&options.token_file, &own) {
+        let file = typed(file, windows);
+        again.push_str(&if windows {
+            format!(" -ClientOnly -DaemonUrl {url} -TokenFile {file}")
+        } else {
+            format!(" --client-only --daemon-url {url} --token-file {file}")
+        });
     }
     Some(format!(
-        "{app} cannot start Pseudolife: {} is no longer on disk. Its pseudolife-memory entry in {} was left as it is. To connect it again, run `{remove}`, then `{again}`. The first command also removes your own settings in that entry, so note the ones you want to keep. {bank}{code}",
-        registration.command,
-        registrations::display_path(&registration.file),
+        "{gone} To connect it again, run `{remove}`, then `{again}`. The first command also removes your own settings in that entry, so note the ones you want to keep. {bank}"
     ))
 }
 
@@ -561,8 +547,7 @@ fn connect_again(registration: &Registration, options: &MigrateOptions) -> Optio
 fn typed(value: &str, windows: bool) -> String {
     let plain =
         |c: char| c.is_ascii_alphanumeric() || "_=:./-".contains(c) || (windows && c == '\\');
-    // `<code>` and `<address>` stand for what the person puts there.
-    if value.starts_with('<') || value.chars().all(plain) {
+    if value.chars().all(plain) {
         return value.to_owned();
     }
     let quote = if windows { "''" } else { r"'\''" };

@@ -245,10 +245,14 @@ pseudolife-mcp installer migrate-registrations [--client <name>]... [--installer
 It refuses (exit 1, nothing changed) until a verified native runtime and the
 stable launcher exist, holds the update lock, and moves `managed` and `legacy`
 registrations (pipx, `pip --user`, a Python runtime venv) with `migrate`
-above. `editable`, `spawning` and unrecognised registrations are reported and
-left alone. One whose `pseudolife-mcp` is no longer on disk is left alone as
-`gone`, with the commands that replace it (`--installer`, `--daemon-url` and
-`--token-file` say how that installer runs). Numbered directories holding a
+above; one that names a numbered runtime directly moves also when that runtime
+is no longer on disk. `editable`, `spawning` and unrecognised registrations are
+reported and left alone. Any other one whose `pseudolife-mcp` is no longer on
+disk is left alone as `gone`. For the bank of the installer's run the report
+gives the two commands that replace it (`--installer`, `--daemon-url` and
+`--token-file` say how that installer runs); for any other address it gives the
+path to set as `command`, because the installer could refuse the second command
+after the first has removed the entry. Numbered directories holding a
 Python venv are named as the old client left on disk. A rerun that changes
 nothing prints one line.
 
