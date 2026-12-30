@@ -697,7 +697,8 @@ fn a_projects_settings_count_as_codex_will_see_them() {
 }
 
 /// One run changes one profile of an app; the others are named, and one that
-/// Codex could not open any more stops it.
+/// Codex could not open any more stops it. Also without a default Codex home,
+/// and as long as any part of ours is in the other one.
 #[test]
 fn another_profile_that_uses_us_is_named() {
     let home = Home::new();
@@ -707,34 +708,40 @@ fn another_profile_that_uses_us_is_named() {
         ".claude-work/.claude.json",
         &format!("{{\"mcpServers\": {{\"pseudolife-memory\": {{\"command\": {program}}}}}}}"),
     );
+    home.write(
+        ".claude-hooks/settings.json",
+        "{\"env\": {\"PSEUDOLIFE_MCP_TOKEN_FILE\": \"x\"}}",
+    );
     home.write(".claude-other/.claude.json", "{\"mcpServers\": {}}");
     let entry = format!("[mcp_servers.pseudolife-memory]\ncommand = {program}\n");
     home.write(
         ".codex-work/config.toml",
         &format!("{entry}required = true\n"),
     );
+    std::fs::rename(home.path(".codex"), home.path("elsewhere")).unwrap();
     let before = home.files();
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 2, "{text}");
     assert!(
-        text.contains(".codex-work") && text.contains("codex mcp remove pseudolife-memory, then"),
+        text.contains(".codex-work requires Pseudolife's program") && text.contains(GUIDE),
         "{text}"
     );
     assert_eq!(home.files(), before);
-    home.write(".codex-work/config.toml", &entry);
+    std::fs::rename(home.path("elsewhere"), home.path(".codex")).unwrap();
+    // What `codex mcp remove` alone leaves.
+    home.write(".codex-work/config.toml", "");
+    home.write(".codex-work/pseudolife/token", "secret");
+    home.write(".codex-other/config.toml", "model = \"mine\"\n");
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
-    for named in [
-        "claude mcp remove --scope user",
-        "its entry in your other Codex home",
-    ] {
-        assert!(text.contains(named), "{named}: {text}");
+    for named in [".codex-work", ".claude-work", ".claude-hooks"] {
+        let named = format!("{named}, which uses Pseudolife, too");
+        assert!(text.contains(&named), "{named}: {text}");
     }
-    assert!(
-        text.contains(".claude-work") && !text.contains(".claude-other"),
-        "{text}"
-    );
-    assert_eq!(home.read(".codex-work/config.toml"), entry);
+    for other in [".claude-other", ".codex-other"] {
+        assert!(!text.contains(other), "{other}: {text}");
+    }
+    assert_eq!(home.read(".codex-work/pseudolife/token"), "secret");
 }
 
 /// An app that saves its file while it goes loses nothing.
@@ -780,10 +787,23 @@ fn a_program_that_cannot_be_removed_leaves_a_command_or_says_what_to_delete() {
     let (code, text) = home.run(&["--yes"]);
     writable(&current.path, 0o700);
     assert_eq!(code, 1, "{text}");
-    let folder = format!("delete the folder {} yourself", layout.root.display());
+    let folder = format!("what is left of it yourself: {}\n", layout.root.display());
     assert!(
         text.contains("Pseudolife no longer runs on this computer") && text.contains(&folder),
         "{text}"
     );
     assert!(!layout.launcher.exists() && link.symlink_metadata().is_err());
+
+    // The link cannot go: it is named, and nothing else is.
+    let home = Home::new();
+    home.install();
+    let link = home.path(".local/bin/pseudolife-mcp");
+    let commands = link.parent().unwrap();
+    writable(commands, 0o500);
+    let (code, text) = home.run(&["--yes"]);
+    writable(commands, 0o700);
+    assert_eq!(code, 1, "{text}");
+    let named = format!("what is left of it yourself: {}\n", link.display());
+    assert!(text.contains(&named), "{text}");
+    assert!(!home.layout().launcher.exists() && !home.layout().root.exists());
 }

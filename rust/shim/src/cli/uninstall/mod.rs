@@ -424,12 +424,18 @@ fn uninstall(options: &Options) -> u8 {
     let left = program::finish(&machine);
     drop(locks);
     if !failed.is_empty() {
-        // Not the folder that holds both: a memory bank can be in there.
-        complain(&format!(
-            "Pseudolife no longer runs on this computer, but this is left: {}. Once that is solved, delete the folder {} yourself",
-            failed.join("; "),
-            machine.layout.root.display()
-        ));
+        let mut said = format!(
+            "Pseudolife no longer runs on this computer, but not everything could be removed: {}",
+            failed.join("; ")
+        );
+        let left = program::left(&machine.layout);
+        if !left.is_empty() {
+            said.push_str(&format!(
+                ". Once that is solved, delete what is left of it yourself: {}",
+                left.join(", ")
+            ));
+        }
+        complain(&said);
         return NOT_DONE;
     }
     say("Pseudolife is removed from this computer.\n");

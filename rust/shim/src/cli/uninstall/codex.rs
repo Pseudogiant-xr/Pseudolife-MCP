@@ -13,7 +13,7 @@
 //! those lines are gone.
 use super::apps::{self, NAMES, Shipped, remove_folder, rewrite};
 use super::cut::{self, toml_value};
-use super::{Machine, Plan};
+use super::{GUIDE, Machine, Plan};
 use crate::bank_store::App;
 use crate::cli::connect::starts::Starts;
 use crate::cli::entries::codex_projects::folders;
@@ -136,7 +136,7 @@ fn settings(machine: &Machine, data: &toml::Value) -> Vec<Vec<String>> {
 
 /// Every hook that Pseudolife wrote for this Codex home.
 fn known_hooks<'a>(machine: &'a Machine, home: &Path) -> Shipped<'a> {
-    let mut known = Shipped::new(machine);
+    let mut known = Shipped::new(machine, true);
     let mut add = |definitions: serde_json::Map<String, serde_json::Value>| {
         for definition in definitions.values() {
             for field in ["command", "commandWindows"] {
@@ -315,6 +315,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         Ok(home) => home,
         Err(why) => return plan.stays(GROUP, why.to_string()),
     };
+    homes(machine, plan, &home);
     if !home.is_dir() {
         return;
     }
@@ -322,50 +323,44 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let found_hooks = hooks_plan(machine, plan, &home, &hooks);
     config_plan(machine, plan, &home, &hooks, found_hooks);
     folder_plan(machine, plan, &home);
-    homes(machine, plan, &home);
 }
 
-/// The other Codex homes whose settings use us. This run changes only the one
-/// that `CODEX_HOME` names, or the default one, and in a home whose entry
-/// requires our program Codex would open no session without it.
+/// The other Codex homes that use us, by name only: this run changes the one
+/// that `CODEX_HOME` names, or the default one. Codex would open no session in
+/// a home whose entry requires a program that is gone, so that one refuses.
 fn homes(machine: &Machine, plan: &mut Plan, current: &Path) {
     for folder in apps::siblings(machine, ".codex") {
-        let config = folder.join("config.toml");
-        if runtime::same_path(&folder, current) || !config.is_file() {
+        if runtime::same_path(&folder, current) {
             continue;
         }
-        let Some(data) = text(&config)
+        let entry = text(&folder.join("config.toml"))
             .ok()
             .flatten()
             .and_then(|text| cut::toml(&text).ok())
-        else {
-            continue;
+            .and_then(|data| toml_value(&data, &server()).cloned())
+            .filter(|entry| {
+                let command = entry.get("command").and_then(toml::Value::as_str);
+                command.is_some_and(|command| machine.runs_us(command))
+            });
+        let hooks = text(&folder.join("hooks.json"))
+            .ok()
+            .flatten()
+            .and_then(|text| cut::json(&text).ok())
+            .map(|data| apps::hooks(&data, &known_hooks(machine, &folder)))
+            .is_some_and(|hooks| hooks.changed > 0 || !hooks.places.is_empty());
+        let required = |entry: &toml::Value| {
+            entry.get("required").and_then(toml::Value::as_bool) == Some(true)
         };
-        let Some(found) = toml_value(&data, &server()) else {
-            continue;
-        };
-        let uses_us = found
-            .get("command")
-            .and_then(toml::Value::as_str)
-            .is_some_and(|command| machine.runs_us(command));
-        if !uses_us {
-            continue;
-        }
-        let command = apps::with_variable(
-            "CODEX_HOME",
-            &folder,
-            &format!("codex mcp remove {}", NAMES[0]),
-        );
-        if found.get("required").and_then(toml::Value::as_bool) == Some(true) {
+        if entry.as_ref().is_some_and(required) {
             plan.refuse(format!(
-                "your other Codex home {} requires Pseudolife's program, and Codex would open no session there without it. Run {command}, then run this again",
+                "your other Codex home {} requires Pseudolife's program, and Codex would open no session there without it. Disconnect that home first (step 3 of {GUIDE}), then run this again",
                 folder.display()
             ));
-        } else {
+        } else if entry.is_some() || hooks || folder.join("pseudolife").is_dir() {
             plan.stays(
                 GROUP,
                 format!(
-                    "its entry in your other Codex home {}. To remove it: {command}",
+                    "your other Codex home {}, which uses Pseudolife, too. Step 3 of the guide disconnects it: {GUIDE}",
                     machine.shown(&folder)
                 ),
             );

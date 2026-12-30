@@ -234,6 +234,24 @@ pub(super) fn locks_left(machine: &Machine) -> bool {
     super::files::locks_left(machine) || !entries(&machine.layout.root, lock_file).is_empty()
 }
 
+/// What a run could not remove after the launcher was gone. Never the folder
+/// that holds these: a memory bank can be in there.
+pub(super) fn left(layout: &Layout) -> Vec<String> {
+    let bin = layout.launcher.parent().unwrap_or(Path::new(""));
+    let mut left = entries(bin, |name| beside_launcher(layout, name));
+    if !entries(&layout.root, |name| version(name) || aside(name)).is_empty() {
+        left.push(layout.root.clone());
+    }
+    left.extend(link(layout));
+    #[allow(unused_mut)]
+    let mut left: Vec<_> = left.iter().map(|path| path.display().to_string()).collect();
+    #[cfg(windows)]
+    if layout.user_path && path::listed(layout) {
+        left.push(format!("{} in your user PATH", bin.display()));
+    }
+    left
+}
+
 /// The last files and the empty folders, after both locks are released.
 /// Says what is left, when something is.
 pub(super) fn finish(machine: &Machine) -> Option<String> {

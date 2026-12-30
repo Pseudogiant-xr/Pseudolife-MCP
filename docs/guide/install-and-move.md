@@ -1050,15 +1050,21 @@ It shows what it found, what goes and what stays, and asks once.
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
 settings. If it stops in the middle, run it again. If the command itself is
-gone by then, only files without a use are left: delete the folders `bin`
-and `runtimes` in `~/.local/share/pseudolife-mcp` (Windows:
-`%LOCALAPPDATA%\pseudolife-mcp`). Leave anything else that is in there: on a
-machine that once ran the retired lite tier it is that bank.
+gone by then, only files without a use are left:
+
+- **Linux and macOS:** delete the folders `bin` and `runtimes` in
+  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
+  if it points there (`ls -l` shows it).
+- **Windows:** delete the same two folders in `%LOCALAPPDATA%\pseudolife-mcp`,
+  and remove `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+
+Leave anything else in that folder: on a machine that once ran the retired
+lite tier it is that bank.
 
 It handles one Claude Code profile and one Codex home: the default ones, or
 those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
-finds other profiles beside them in your home folder (`~/.claude-work`, for
-example) and shows the commands that disconnect them.
+names other profiles that it finds beside them in your home folder
+(`~/.claude-work`, for example). Disconnect those with step 3.
 
 On the machine that runs the bank, that command does not remove the bank's
 containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
@@ -1100,9 +1106,13 @@ Everything else is disk space or a setting.
 
 On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
 (`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
-another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
-you connected several Claude Code profiles, do the Claude Code part of
-step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder.
+
+If you connected several Claude Code profiles or Codex homes, do that part
+of step 3 once for each. Run its commands with `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` set to the folder, in a window that you close afterwards:
+`uninstall` goes by the same variables. For the default profile
+(`~/.claude`, `~/.codex`) the variable must not be set.
 
 ### 1. Take a last backup and write down the volume names
 

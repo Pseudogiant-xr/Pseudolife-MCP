@@ -125,8 +125,8 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let shown = machine.shown(&machine.data);
     if machine.data.join("tunnel").is_dir() {
         plan.notes.push(format!(
-            "The folder of the earlier ChatGPT tunnel goes, too. It can hold an OpenAI key that still works, so delete that key at {}.",
-            crate::cli::tunnel::KEYS_URL
+            "The folder of the earlier ChatGPT tunnel goes, too. It can hold an OpenAI key that still works. If no other computer uses that tunnel, take its access back first: {}",
+            crate::cli::tunnel::GUIDE_URL
         ));
     }
     let mut remove = |what: String, wanted: Item| {

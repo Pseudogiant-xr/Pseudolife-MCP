@@ -53,7 +53,7 @@ fn hook(command: &str) -> String {
 #[test]
 fn only_the_hooks_that_an_installer_wrote_go() {
     let machine = crate::cli::uninstall::background::tests::machine();
-    let shipped = Shipped::new(&machine);
+    let shipped = Shipped::new(&machine, false);
     let ours = "pseudolife-mcp briefing --hook-json";
     assert!(
         shipped
@@ -97,7 +97,7 @@ fn only_the_hooks_that_an_installer_wrote_go() {
 #[test]
 fn a_hook_with_one_changed_setting_is_the_users() {
     let machine = crate::cli::uninstall::background::tests::machine();
-    let mut shipped = Shipped::new(&machine);
+    let mut shipped = Shipped::new(&machine, false);
     shipped.add("bash /c/run.sh session-start.sh".into(), &[Some(15)]);
     let path = machine.layout.launcher.with_extension("");
     let path = path.display().to_string().replace('\\', "/");
@@ -120,16 +120,29 @@ fn a_hook_with_one_changed_setting_is_the_users() {
         format!("{{\"type\":\"command\",\"command\":\"bash /c/run.sh session-start.sh\"{timeout}}}")
     };
     assert_eq!(of(&group(&codex(",\"timeout\":15"))), (1, 0));
+    let timed = |command: &str| hook(command).replace('}', ",\"timeout\":15}");
     let plain = hook("pseudolife-mcp briefing --hook-json");
     for changed in [
         group(&codex(",\"timeout\":60")),
         group(&codex("")),
+        group(&timed("pseudolife-mcp briefing --hook-json")),
+        group(&timed(&format!("{path} briefing --hook-json"))),
         group(&codex(",\"timeout\":15,\"async\":true")),
         format!("{{\"matcher\":\"startup\",\"hooks\":[{plain}]}}"),
         group(&hook(&format!("{path} briefing --hook-json --max-world 1"))),
     ] {
         assert_eq!(of(&changed), (0, 1), "{changed}");
     }
+    // The installer wrote a limit for Codex, but never with the path.
+    let shipped = Shipped::new(&machine, true);
+    let codex = |hook: &str| {
+        let text = format!("{{\"hooks\":{{\"SessionStart\":[{}]}}}}", group(hook));
+        let found = hooks(&cut::json(&text).unwrap(), &shipped);
+        (found.places.len(), found.changed)
+    };
+    let command = "pseudolife-mcp briefing --hook-json";
+    assert_eq!(codex(&timed(command)), (1, 0));
+    assert_eq!(codex(&timed(&format!("{path} briefing --hook-json"))), (0, 1));
     // Another program that has the same words after its name.
     assert_eq!(of(&group(&hook("/other/tool prompt-hook"))), (0, 0));
 }

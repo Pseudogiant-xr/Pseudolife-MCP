@@ -372,8 +372,8 @@ const HOOK_MODES: [(&str, u64); 5] = [
 
 impl<'a> Shipped<'a> {
     /// The hooks that installers wrote themselves, before the plugin did
-    /// that, for Claude Code (without a time limit) and Codex.
-    pub(super) fn new(machine: &'a Machine) -> Self {
+    /// that. Only the hooks for Codex were written with a time limit.
+    pub(super) fn new(machine: &'a Machine, codex: bool) -> Self {
         const SCRIPT: &str = include_str!("../../../../../ops/install-hook.sh");
         let line = |name: &str| {
             let start = format!("{name}=\"");
@@ -387,13 +387,18 @@ impl<'a> Shipped<'a> {
             machine,
             commands: Vec::new(),
         };
+        let with = |limit| {
+            let mut limits = vec![None];
+            limits.extend(codex.then_some(Some(limit)));
+            limits
+        };
         for (mode, limit) in HOOK_MODES {
             let docker = if mode == "prompt-hook" {
                 "docker exec -i pseudolife-mcp-daemon "
             } else {
                 "docker exec pseudolife-mcp-daemon "
             };
-            let limits = [None, Some(limit)];
+            let limits = with(limit);
             found.add(format!("pseudolife-mcp {mode}"), &limits);
             if !mode.starts_with("episode") {
                 found.add(format!("{docker}pseudolife-mcp {mode}"), &limits);
@@ -409,7 +414,7 @@ impl<'a> Shipped<'a> {
             .filter(|text| !text.is_empty())
         {
             for command in ["echo", "Write-Output"] {
-                found.add(format!("{command} '{text}'"), &[None, Some(5)]);
+                found.add(format!("{command} '{text}'"), &with(5));
             }
         }
         found
@@ -427,9 +432,10 @@ impl<'a> Shipped<'a> {
                 .find(|(ours, _)| ours == command)
                 .map(|(_, limits)| limits.as_slice())
         };
+        const NO_LIMIT: &[Option<u64>] = &[None];
         known(command).or_else(|| {
-            // A client without the plugin got the program by its path, with
-            // forward slashes and without `.exe`.
+            // Claude Code without the plugin got the program by its path,
+            // with forward slashes, without `.exe` and without a time limit.
             let (program, mode) = command.split_once(' ')?;
             let path = Path::new(program);
             let ours = path.is_absolute()
@@ -437,7 +443,9 @@ impl<'a> Shipped<'a> {
                     || self
                         .machine
                         .runs_us(&format!("{program}{}", std::env::consts::EXE_SUFFIX)));
-            known(&format!("pseudolife-mcp {mode}")).filter(|_| ours)
+            known(&format!("pseudolife-mcp {mode}"))
+                .filter(|_| ours)
+                .map(|_| NO_LIMIT)
         })
     }
 
@@ -589,7 +597,7 @@ fn claude_code<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let shown = machine.shown(&settings);
     match read(&settings) {
         Ok(Some(data)) => {
-            let changed = hooks(&data, &Shipped::new(machine)).changed;
+            let changed = hooks(&data, &Shipped::new(machine, false)).changed;
             if changed > 0 {
                 plan.stays(GROUP, changed_hooks(changed, &shown));
             }
@@ -622,18 +630,8 @@ pub(super) fn siblings(machine: &Machine, start: &str) -> Vec<PathBuf> {
     found
 }
 
-/// `command` with the variable `name` set to `folder`, for the user's shell.
-pub(super) fn with_variable(name: &str, folder: &Path, command: &str) -> String {
-    let folder = folder.display();
-    if cfg!(windows) {
-        format!("$env:{name}='{folder}'; {command}")
-    } else {
-        format!("{name}='{folder}' {command}")
-    }
-}
-
-/// The other Claude Code profiles that use us. This run changes only the one
-/// that `CLAUDE_CONFIG_DIR` names, or the default one.
+/// The other Claude Code profiles that use us, by name only: this run changes
+/// the one that `CLAUDE_CONFIG_DIR` names, or the default one.
 fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
     let current = registrations::claude_config_dir();
     for folder in siblings(machine, ".claude") {
@@ -649,25 +647,14 @@ fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
         let entry = cut::value(&held(&registration), &way(&["mcpServers", SERVER]))
             .is_some_and(|entry| !matches!(whose(entry, |c| machine.runs_us(c)), Whose::Other(_)));
         let settings = held(&folder.join("settings.json"));
-        let plugin = cut::value(&settings, &way(&["enabledPlugins", PLUGIN])).is_some();
-        let mut commands = Vec::new();
-        if entry {
-            commands.push(format!("claude mcp remove --scope user {SERVER}"));
-        }
-        if plugin {
-            commands.push(format!("claude plugin uninstall {PLUGIN}"));
-        }
-        if !commands.is_empty() {
-            let commands: Vec<_> = commands
-                .iter()
-                .map(|command| with_variable("CLAUDE_CONFIG_DIR", &folder, command))
-                .collect();
+        let hooks = hooks(&settings, &Shipped::new(machine, false));
+        if entry || hooks.changed > 0 || !settings_ways(machine, &settings).is_empty() {
             plan.stays(
                 group,
                 format!(
-                    "its part of your other profile {}. To remove it: {}",
+                    "your other profile {}, which uses Pseudolife, too. Step 3 of the guide disconnects it: {}",
                     machine.shown(&folder),
-                    commands.join(" and then ")
+                    super::GUIDE
                 ),
             );
         }
@@ -684,7 +671,7 @@ fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
     ways.push(way(&["enabledPlugins", PLUGIN]));
     ways.push(way(&["extraKnownMarketplaces", MARKETPLACE]));
     ways.retain(|way| cut::value(data, way).is_some());
-    ways.extend(hooks(data, &Shipped::new(machine)).ways);
+    ways.extend(hooks(data, &Shipped::new(machine, false)).ways);
     ways
 }
 
