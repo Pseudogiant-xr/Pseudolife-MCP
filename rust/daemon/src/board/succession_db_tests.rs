@@ -3,7 +3,7 @@
 //! disposable bank. Run through `python -m board.boundary --succession`.
 //! Every takeover here comes from a real attach through the daemon; SQL only
 //! ages a lease, makes a row idle, marks a message as the maintainer's,
-//! deletes a message row as prune would, or revokes and rebinds a row as
+//! deletes message and agent rows as prune would, or revokes and rebinds a row as
 //! `pseudolife-mcp coordination-recovery` does, each said where it is done.
 //! Ids are synthetic placeholders.
 
@@ -528,6 +528,142 @@ async fn waiting_mail_moves_to_the_successor_once() {
     assert_eq!(e["state"], json!("acknowledged"), "{e}");
 }
 
+/// A move makes an older send visible after the reader's last cursor.
+/// The sender and the reader both keep the original envelope after prune.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn history_includes_only_mail_moved_to_this_reader() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let a = f.register("alice", "earlier", claude()).await;
+    let b = f.register("alice", "reader", claude()).await;
+    let other = f.register("alice", "other session", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(201))).await;
+    let moved = f.send(&peer, &a.id, "moving").await["message_id"].clone();
+    f.detach(&a, &attached, 'a').await;
+    let before = f.send(&peer, &b.id, "before move").await;
+    let first = f
+        .call("history", json!({"peer": peer.id}), &b.h, "alice")
+        .await;
+    assert_eq!(first["messages"][0]["message_id"], before["message_id"]);
+
+    let taken = f.attach(&b, 'b', Some(route(201))).await;
+    let at_move = f.call("history", json!({}), &b.h, "alice").await;
+    // Unacknowledged mail can follow the thread back to A, then to B
+    // again. Neither address should get a second history entry.
+    f.detach(&b, &taken, 'b').await;
+    let back = f.attach(&a, 'c', Some(route(201))).await;
+    let old = f.call("history", json!({}), &a.h, "alice").await;
+    assert_eq!(old["messages"].as_array().unwrap().len(), 2, "{old}");
+    f.detach(&a, &back, 'c').await;
+    f.attach(&b, 'd', Some(route(201))).await;
+    let again = f
+        .call("history", json!({"after": at_move["after"]}), &b.h, "alice")
+        .await;
+    assert_eq!(again["messages"], json!([]));
+    let got = f.receive(&b).await;
+    let received = got.iter().find(|m| m["message_id"] == moved).unwrap();
+    assert_eq!(received["addressed_to"], a.id);
+    let ack = f
+        .call("ack", json!({"message_id": moved}), &b.h, "alice")
+        .await;
+    let next = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": first["after"]}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    let check = |h: &Value| {
+        let entries = h["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["message_id"] == moved)
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1, "{h}");
+        let e = entries[0];
+        assert_eq!(e["recipient_agent_id"], a.id);
+        assert_eq!(e["text"], "succession proof moving");
+        assert_eq!(e["state"], "acknowledged");
+        assert_eq!(e["acknowledged_at"], ack["acknowledged_at"]);
+    };
+    check(&next);
+    // The last visible event is the move itself.
+    let empty = f
+        .call("history", json!({"after": next["after"]}), &b.h, "alice")
+        .await;
+    assert_eq!(empty["messages"], json!([]));
+    for row in [
+        &other,
+        &f.register("bob", "different principal", claude()).await,
+    ] {
+        let h = f.call("history", json!({}), &row.h, row.principal).await;
+        assert_eq!(h["messages"], json!([]));
+    }
+    let unrelated = f.send(&other, &b.id, "different peer").await;
+    let last = f.send(&peer, &b.id, "after move").await;
+    let filtered = f
+        .call("history", json!({"peer": other.id}), &b.h, "alice")
+        .await;
+    assert_eq!(
+        texts(filtered["messages"].as_array().unwrap()),
+        vec!["succession proof different peer".to_string()]
+    );
+    let page = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": first["after"], "limit": 1}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    check(&page);
+    assert_eq!(page["has_more"], true);
+    let end = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": page["after"], "limit": 1}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    assert_eq!(end["messages"][0]["message_id"], last["message_id"]);
+    assert_eq!(end["has_more"], false);
+
+    // Simulate pruning both the live messages and the original recipient.
+    f.sql(
+        "DELETE FROM coordination_messages WHERE message_id=$1",
+        &[&moved.as_str().unwrap()],
+    )
+    .await;
+    f.sql(
+        "DELETE FROM coordination_agents WHERE agent_id=$1",
+        &[&a.id],
+    )
+    .await;
+    let h = f.call("history", json!({}), &b.h, "alice").await;
+    check(&h);
+    let ids: Vec<_> = h["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["message_id"])
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            &before["message_id"],
+            &moved,
+            &unrelated["message_id"],
+            &last["message_id"]
+        ]
+    );
+    check(&f.call("history", json!({}), &peer.h, "alice").await);
+}
+
 /// The working control: the earlier row is released and nobody takes the
 /// thread; its mail waits and it reads it when it attaches again.
 #[tokio::test]
@@ -829,6 +965,13 @@ async fn rows_without_a_takeover_are_never_linked() {
         .await,
         1,
         "the maintainer's mail stays where it was signed for"
+    );
+    let history = f
+        .call("history", json!({"peer": peer.id}), &n.h, "alice")
+        .await;
+    assert_eq!(
+        texts(history["messages"].as_array().unwrap()),
+        vec!["succession proof plain".to_string()]
     );
     // Withdrawn (marked by SQL, as a withdrawal of unread mail does), it is
     // no longer worth a resend: the flag goes with it.

@@ -3359,8 +3359,9 @@ Pseudolife settings, and a T3 release can change them.
       sender's `history` keeps that address, one acknowledgement settles
       it, and a retry of the same send answers with a receipt naming where
       it is now (a sender of another principal sees the address it wrote).
-      The current session's own `history` does not list moved mail, because
-      `history` goes by the address a message was sent to (#2499).
+      The current session's `history` lists the message once, keeping the
+      original recipient. A message new to this history appears at its first
+      move to this session, so a cursor past the send still finds it.
       Mail from the maintainer (its passkey signature names the earlier
       address) and the daemon's own notices stay on the earlier address,
       and a copy of a request the thread already received (a fan-out that
