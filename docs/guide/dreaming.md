@@ -1343,6 +1343,8 @@ does not go through. An outage before extraction can leave no run row.
   check `latest` and undo that run first. A failed or interrupted run proven
   to have saved nothing is listed in `empty_runs` and skipped in the same call.
   Naming that empty run explicitly ends the call there.
+  If a retry only confirmed or skipped a value saved before a failure,
+  the first undo leaves it in place and names the `earlier_run` to undo next.
   **Older banks.** A failed or interrupted run from before these writes were
   saved together may have one unrecorded change. Rollback warns you even
   when the journal is empty and stops at that run. It cannot identify the

@@ -179,6 +179,22 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     ))
 }
 
+/// A retry can merely confirm a value saved before a failure, or
+/// skip it because its trace is already present. In both cases it is
+/// the earlier run that owns the change. Look past empty failures by
+/// the same rule as admission, but never past another committed run.
+async fn earlier_interruption(c: &Client, id: i64) -> Result<Option<i64>, ToolError> {
+    let row = c.query_opt(
+        "SELECT id, status FROM dream_runs r WHERE id < $1 AND (status = 'committed' OR \
+          (status IN ('failed', 'running') AND (NOT tallies @> jsonb_build_object('journal_atomic', true) \
+            OR EXISTS (SELECT 1 FROM dream_run_slots WHERE run_id = r.id)))) \
+         ORDER BY id DESC LIMIT 1", &[&id],
+    ).await.map_err(internal)?;
+    Ok(row
+        .filter(|r| r.get::<_, &str>(1) != "committed")
+        .map(|r| r.get(0)))
+}
+
 /// The run's journal rows an earlier, unfinished undo has not done yet, and
 /// how many it did.
 async fn journal(c: &Client, id: i64) -> Result<(Vec<Slot>, i64), ToolError> {
@@ -474,7 +490,11 @@ pub(crate) async fn rollback(
     let id = target.id;
     #[cfg(test)]
     gap::pause("rollback-admitted").await;
-    let (rows, before) = reads(client, |c| async move { journal(c, id).await }).await?;
+    let (rows, before, earlier) = reads(client, |c| async move {
+        let (rows, before) = journal(c, id).await?;
+        Ok((rows, before, earlier_interruption(c, id).await?))
+    })
+    .await?;
     let undo = Undo {
         svc,
         ready,
@@ -604,7 +624,14 @@ pub(crate) async fn rollback(
     };
     match marked {
         Ok(None) => return Ok(json!({"run_id": id})),
-        Ok(Some(true)) => {}
+        Ok(Some(true)) => {
+            if let Some(previous) = earlier {
+                out.insert("earlier_run".into(), json!({
+                    "run_id": previous,
+                    "detail": format!("Run {previous} stopped part way through. A value it wrote stays in place when this run only confirmed or skipped it. The next undo targets run {previous}.")
+                }));
+            }
+        }
         Ok(Some(false)) => {
             out.insert("finished".into(), json!(false));
             out.insert(

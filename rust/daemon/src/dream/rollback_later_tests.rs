@@ -1921,6 +1921,13 @@ async fn a_failed_dream_can_be_undone_to_finish_an_older_undo() {
     broken.finish_run("failed", None).await;
     let confirmation = pass_over(&svc, &ready, &[], &[(change, None)], &[]).await;
     let confirmed = rollback(&app, Some(json!(confirmation))).await;
+    assert_eq!(confirmed["earlier_run"]["run_id"], id, "{confirmed}");
+    assert!(
+        confirmed["earlier_run"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("next undo")
+    );
     left(
         &ready,
         "Dana",
