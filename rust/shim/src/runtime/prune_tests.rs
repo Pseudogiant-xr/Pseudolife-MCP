@@ -772,17 +772,20 @@ fn the_live_macos_process_table_is_pruning_evidence() {
 
 /// Gemini CLI has two settings files when `GEMINI_CLI_HOME` is set: the one
 /// under it and the one in the home folder, which it reads without it. Both
-/// come from the environment, so a process of its own does the reading.
+/// come from the environment, so this test runs itself in a process of its own
+/// for each case.
 #[test]
 fn a_runtime_that_either_gemini_settings_file_names_is_kept() {
+    if let Ok(case) = std::env::var("PSEUDOLIFE_PRUNE_CASE") {
+        return check_gemini_settings(&case);
+    }
     for case in ["neither", "home", "other", "home broken", "other broken"] {
         let f = Fixture::new();
         let home = f.path.join("home");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "runtime::prune::tests::gemini_settings_child",
-                "--ignored",
+                "runtime::prune::tests::a_runtime_that_either_gemini_settings_file_names_is_kept",
                 "--nocapture",
             ])
             .env("HOME", &home)
@@ -805,10 +808,7 @@ fn a_runtime_that_either_gemini_settings_file_names_is_kept() {
     }
 }
 
-#[test]
-#[ignore = "run by a_runtime_that_either_gemini_settings_file_names_is_kept"]
-fn gemini_settings_child() {
-    let case = std::env::var("PSEUDOLIFE_PRUNE_CASE").unwrap();
+fn check_gemini_settings(case: &str) {
     let f = Fixture::new();
     let old = f.install("1.0.0");
     let current = f.install("1.0.1");
