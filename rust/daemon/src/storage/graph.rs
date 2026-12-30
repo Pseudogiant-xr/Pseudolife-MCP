@@ -515,9 +515,9 @@ pub(crate) async fn delete_entity_body(client: &Client, id: i64) -> anyhow::Resu
 
 pub use super::merge_queue::{Guards, MergeCause};
 
-/// Where both entities hold the same edge (`own` end theirs, same relation
-/// and `other` end), the survivor's row takes over the folded one's and the
-/// folded one is deleted (#2280). The rule: after the merge, a forget does
+/// Where both entities hold the same live edge (`own` end theirs, same
+/// relation and `other` end), join the two on the survivor's row (#2280).
+/// The rule: after the merge, a forget does
 /// what it would have done to the two edges before it, so it retires the
 /// survivor's edge only when it would have retired both. The joined edge
 /// behaves like any `agent` edge with the sources it has: one that was
@@ -534,8 +534,9 @@ pub use super::merge_queue::{Guards, MergeCause};
 ///   survivor's edge keeps no row either, and a `moved` record in
 ///   `merge_decisions` names the entries it had (`Fold::unsourced_edge`).
 ///
-/// A retired edge on either side joins nothing: its evidence backs a claim
-/// that was withdrawn, and the survivor's row stands as it was.
+/// With one retired twin, keep just one row and its own evidence (#2607).
+/// A live `agent` link yields to the removal. Keep other live links, including
+/// those with no recorded origin, as for a forget. Two retired twins stay retired.
 async fn join_duplicate_edges(
     tx: &Client,
     from: i64,
@@ -600,8 +601,17 @@ async fn join_duplicate_edges(
         &[&from, &into],
     )
     .await?;
+    // Delete the losing row. If the folded side wins, merge_entity_body
+    // moves it to the survivor along with the non-duplicate edges.
     tx.execute(
-        &format!("DELETE FROM edges f USING edges t WHERE {twins}"),
+        &format!(
+            "DELETE FROM edges WHERE id IN (SELECT CASE \
+             WHEN f.superseded_at IS NULL AND t.superseded_at IS NOT NULL \
+                  AND f.origin IS DISTINCT FROM 'agent' THEN t.id \
+             WHEN f.superseded_at IS NOT NULL AND t.superseded_at IS NULL \
+                  AND t.origin = 'agent' THEN t.id \
+             ELSE f.id END FROM edges f JOIN edges t ON {twins})"
+        ),
         &[&from, &into],
     )
     .await?;

@@ -540,7 +540,11 @@ async fn a_removed_twin_yields_only_to_a_stated_link_in_either_direction() {
                 let tag = format!("{origin} kept={live_on_kept} outgoing={outgoing}");
                 let peer = entity(c, &format!("Peer {tag}")).await;
                 let ends = |own| if outgoing { (own, peer) } else { (peer, own) };
-                let (a, b) = if live_on_kept { (kept, folded) } else { (folded, kept) };
+                let (a, b) = if live_on_kept {
+                    (kept, folded)
+                } else {
+                    (folded, kept)
+                };
                 let (src, dst) = ends(a);
                 let current = Twin {
                     origin: Some(origin),
