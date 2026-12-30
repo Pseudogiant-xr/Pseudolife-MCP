@@ -131,3 +131,47 @@ fn a_task_that_no_installer_wrote_is_only_named() {
         Task::Other
     );
 }
+
+/// By the conductor's ruling a task is ours by its action alone: another start
+/// time does not keep it, anything more in what it runs does.
+#[test]
+fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
+    let launcher = r"C:\p\bin\pseudolife-mcp.exe";
+    let mut machine = machine();
+    machine.layout.launcher = PathBuf::from(launcher);
+    let update = format!(
+        "<Task><Triggers><CalendarTrigger><StartBoundary>2026-12-31T04:30:00</StartBoundary></CalendarTrigger></Triggers><Actions Context=\"Author\"><Exec><Command>{launcher}</Command><Arguments>\"update\" \"--unattended\" \"--daemon-url\" \"http://127.0.0.1:8765\"</Arguments></Exec></Actions></Task>"
+    );
+    let extractor = crate::extractor_shim::restart::tests::claude_task(launcher);
+    let whose = |xml: &str| task(&machine, "Mine now", xml);
+    assert_eq!(whose(&update), Task::Update);
+    assert_eq!(whose(&update.replace("T04:30", "T21:00")), Task::Update);
+    assert_eq!(whose(&extractor), Task::Extractor("claude"));
+    let logon = "<Triggers><LogonTrigger/></Triggers><Actions ";
+    assert_eq!(
+        whose(&extractor.replace("<Actions ", logon)),
+        Task::Extractor("claude")
+    );
+    for (changed, from, to) in [
+        ("another program", launcher, r"C:\mine\log-it.exe"),
+        ("an added argument", "</Arguments>", " \"--now\"</Arguments>"),
+        ("a second program", "</Actions>", "<Exec><Command>calc.exe</Command></Exec></Actions>"),
+        ("a second action", "</Actions>", "<ComHandler><ClassId>x</ClassId></ComHandler></Actions>"),
+        ("a folder", "</Exec>", "<WorkingDirectory>C:\\mine</WorkingDirectory></Exec>"),
+    ] {
+        for (task, own) in [(&update, Task::Update), (&extractor, Task::Extractor("claude"))] {
+            let changed_task = task.replace(from, to);
+            if changed_task == *task {
+                // The extractor's program is only in its encoded script.
+                assert!(from == launcher && own != Task::Update);
+                continue;
+            }
+            let found = whose(&changed_task);
+            if from == launcher {
+                assert_eq!(found, Task::Other, "{changed}");
+            } else {
+                assert_eq!(found, Task::More, "{changed}: {own:?}");
+            }
+        }
+    }
+}

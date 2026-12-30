@@ -451,11 +451,13 @@ enum Task {
 }
 
 fn task(machine: &Machine, name: &str, xml: &str) -> Task {
-    use crate::cli::update::schedules::{own_launcher, task_text};
+    use crate::cli::update::schedules::{one_action, own_launcher, task_text};
     use crate::extractor_shim::restart::native_registration;
     let ours = |program: &Path| machine.runs_us(&program.to_string_lossy());
     for kind in ["claude", "codex"] {
-        if native_registration(xml, kind).is_some_and(|found| ours(&found.launcher)) {
+        if one_action(xml)
+            && native_registration(xml, kind).is_some_and(|found| ours(&found.launcher))
+        {
             return Task::Extractor(kind);
         }
     }

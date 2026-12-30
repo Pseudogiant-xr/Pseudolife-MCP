@@ -1194,4 +1194,4 @@ fn restart_named(kind: &str, name: &str, timeout: u32) -> (u8, String) {
 
 #[cfg(test)]
 #[path = "restart_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -1244,8 +1244,14 @@ pub(crate) fn own_launcher(xml: &str) -> Option<PathBuf> {
     own_task(xml).map(|(launcher, _, _)| PathBuf::from(launcher))
 }
 
+/// Whether a task does one thing, in no folder of its own, as every task that
+/// we write.
+pub(crate) fn one_action(xml: &str) -> bool {
+    actions(xml) == (1, 0) && !xml.contains("<WorkingDirectory>")
+}
+
 fn own_task(xml: &str) -> Option<(String, String, Option<String>)> {
-    if actions(xml) != (1, 0) || xml.contains("<WorkingDirectory>") {
+    if !one_action(xml) {
         return None;
     }
     let program = xml_unescape(between(xml, "<Command>", "</Command>")?);

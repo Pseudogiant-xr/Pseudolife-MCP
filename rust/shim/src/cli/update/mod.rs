@@ -30,7 +30,7 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
         Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
-        own_launcher, preflight, reschedule, retoken, task, task_again, task_text,
+        one_action, own_launcher, preflight, reschedule, retoken, task, task_again, task_text,
         windows_removal_refused, windows_tasks,
     };
 
