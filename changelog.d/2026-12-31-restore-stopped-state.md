@@ -2,3 +2,5 @@
 - When you restore a state archive, both checkout scripts save the stopped
   daemon's current state in `data/backups` and print its path. If they cannot
   save it, they stop before replacing the database or the state.
+  Daily rotation leaves this copy alone. Remove it manually when you no
+  longer need it.

@@ -150,7 +150,7 @@ function Invoke-Unpacked([string]$command) { # it reads the SQL on its stdin
         ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) test -r ' + $tmp + ' && exit 90; exit 91 ;; *) exit 91 ;; esac')
 }
 
-$stopFailed = $null
+$safetyError = $null
 try {
     # The whole copy is read once before anything changes: it must unpack to
     # its end and hold pg_dump's last line outside the tables' data, where a
@@ -248,21 +248,22 @@ try {
             -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
-        $stopFailed = "Could not confirm that $DaemonContainer stopped. The bank is unchanged. Run 'docker stop $DaemonContainer'. Once it succeeds, retry with the same options and use -BackupFile to select this dump: $BackupFile"
+        $safetyError = "Could not confirm that $DaemonContainer stopped. The bank is unchanged. Run 'docker stop $DaemonContainer'. Once it succeeds, retry with the same options and use -BackupFile to select this dump: $BackupFile"
         try {
             docker stop $DaemonContainer | Out-Null
         } catch {
             # A native error can throw when the caller has opted in.
-            throw "$stopFailed $_"
+            throw "$safetyError $_"
         }
-        if ($LASTEXITCODE -ne 0) { throw $stopFailed }
-        $stopFailed = $null
+        if ($LASTEXITCODE -ne 0) { throw $safetyError }
+        $safetyError = $null
 
         if ($StateArchive) {
+            # Keep this copy outside the daily rotation of pseudolife_state-*.tgz.
             # The daily backup can skip /data. Before replacing it, save the
             # stopped volume read-only and check the actual file on the host.
             # Bind a fresh file so PowerShell never decodes the binary stream.
-            $prefix = Join-Path $repo "data/backups/pseudolife_state-restore-$stamp"
+            $prefix = Join-Path $repo "data/backups/pseudolife_safety_state-$stamp"
             $created = $false
             try {
                 if ($IsWindows) {
@@ -282,7 +283,8 @@ try {
                 [IO.File]::Move($part, "$part.tgz")
             } catch {
                 if ($created) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
-                throw "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. $_"
+                $safetyError = "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. Retry with the same options and use -BackupFile to select this dump: $BackupFile"
+                throw "$safetyError $_"
             }
             Write-Host "==> Safety state archive: $part.tgz"
         }
@@ -352,7 +354,7 @@ finally {
     try {
         docker exec $Container rm -rf -- $stage
     } catch {
-        # An outage can also break cleanup. Keep the original stop error.
-        if (-not $stopFailed) { throw }
+        # An outage can also break cleanup. Keep the original safety error.
+        if (-not $safetyError) { throw }
     }
 }

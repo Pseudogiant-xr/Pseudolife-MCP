@@ -235,16 +235,17 @@ else
     fi
 
     if [ -n "$STATE_ARCHIVE" ]; then
+        # Keep this copy outside the daily rotation of pseudolife_state-*.tgz.
         # The daily backup can skip /data. Before replacing it, save the
         # stopped volume read-only and check the actual file on the host.
         # A fresh file keeps a previous attempt from standing in for this one.
-        if ! part="$(mktemp "$repo/data/backups/pseudolife_state-restore-$stamp-XXXXXXXX")" ||
+        if ! part="$(mktemp "$repo/data/backups/pseudolife_safety_state-$stamp-XXXXXXXX")" ||
             ! docker run --rm --network none --user 0 --log-driver none --entrypoint sh \
                 --volumes-from "$DAEMON_CONTAINER:ro" -v "$part:/pl_state" "$img" \
                 -c 'tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null' ||
             [ ! -s "$part" ] || ! mv "$part" "$part.tgz"; then
             [ -z "$part" ] || rm -f "$part" || true
-            echo "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there." >&2
+            echo "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. Retry with the same options and use --backup-file to select this dump: $BACKUP_FILE" >&2
             exit 1
         fi
         echo "==> Safety state archive: $part.tgz"

@@ -140,7 +140,7 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
             (folder / dump).write_bytes(_DUMP)
             (folder / state).write_bytes(_state(damage if stamp == STAMP else None))
             for file in (dump, state):
-                when = then - DAY if name == "stop_failed" and stamp == OTHER else then
+                when = then - DAY if name in {"stop_failed", "helper_failed"} and stamp == OTHER else then
                 os.utime(folder / file, (when, when))
     return sdir
 
@@ -169,6 +169,9 @@ function global:docker {
     if ($a[0] -eq "stop" -and (Test-Path "$global:Sandbox/stop_failed")) {
         $global:LASTEXITCODE = 1
         return
+    }
+    if ($global:Case -eq "helper_failed" -and $line -like "exec * rm -rf */tmp/pl_restore-*") {
+        throw "Docker unavailable during cleanup"
     }
     if ($a[0] -eq "inspect") { return "daemon:test" }
     if ($line -like "exec * tar czf *" -and (Test-Path "$global:Sandbox/stopped")) {
@@ -288,7 +291,7 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
                      f"{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'")
             invoke = f'bash "{script}" --backup-file {dump}'
             option, apply = f" --state-archive {state}", " --apply --no-start"
-        if name == "stop_failed":
+        if name in {"stop_failed", "helper_failed"}:
             # The automatic choice can change after the safety backup.
             invoke = f'& "{script}"' if ps1 else f'bash "{script}"'
         if not name.endswith("_database_only"):
@@ -378,8 +381,9 @@ def test_the_stopped_state_can_be_recovered_even_after_a_failed_unpack(restore, 
     failed = name == "unpack_failed"
     assert (res.returncode != 0) == failed, res.detail()
     assert _volume(res) == ("<emptied>" if failed else "restored"), res.detail()
-    saved = list(_folders(res)[0].glob("pseudolife_state-restore-*.tgz"))
+    saved = list(_folders(res)[0].glob("pseudolife_safety_state-*.tgz"))
     assert len(saved) == 1 and saved[0].name in res.stdout, res.detail()
+    assert not saved[0].match("pseudolife_state-*.tgz"), res.detail()
     with tarfile.open(saved[0]) as archive:
         assert archive.extractfile("./config.yaml").read() == b"live", res.detail()
     calls = res.lines("calls.log")
@@ -397,8 +401,12 @@ def test_without_a_safety_copy_neither_database_nor_state_is_replaced(restore, n
     assert not any("pg_terminate_backend" in c or "DROP DATABASE" in c or "tar xzf" in c
                    for c in res.lines("calls.log")), res.detail()
     assert "could not save" in (res.stdout + res.stderr).lower(), res.detail()
+    ps1 = (res.dir / "repo" / "ops" / "restore.ps1").exists()
+    retry = res.stderr.split("Could not save", 1)[-1]
+    assert ("-BackupFile" if ps1 else "--backup-file") in retry and "same options" in retry, res.detail()
+    assert _pair(STAMP)[0] in retry, res.detail()
     assert "Safety state archive:" not in res.stdout, res.detail()
-    assert not list(_folders(res)[0].glob("pseudolife_state-restore-*")), res.detail()
+    assert not list(_folders(res)[0].glob("pseudolife_safety_state-*")), res.detail()
 
 
 @pytest.mark.parametrize("name", ["old", "fresh", "old_database_only", "fresh_database_only"])
@@ -407,7 +415,7 @@ def test_the_safety_backup_is_still_complete(restore, name):
     res = restore[name]
     for folder in _folders(res):
         new = [p.name for p in folder.iterdir() if STAMP not in p.name and OTHER not in p.name
-               and not p.name.startswith("pseudolife_state-restore-")]
+               and not p.name.startswith("pseudolife_safety_state-")]
         assert sorted(n.split("-")[0] for n in new) == [
             "pseudolife_manifest", "pseudolife_memory", "pseudolife_state"], res.detail()
     assert any(line.endswith(":/data/last-backup.json") for line in res.lines("calls.log")), res.detail()
