@@ -16872,10 +16872,9 @@ side was slow: `Board registration stopped at <step> (<code>): …; check
 that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
-registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it
-(`pseudolife-mcp doctor` checks that). Memory keeps
-working either way; fix that side, then start a new session.
+registration budget; check it is reachable (pseudolife-mcp doctor), then
+restart the session.` means the daemon or the link to it was slow.
+Memory keeps working either way. Fix that side, then start a new session.
 
 ### When the daemon is unreachable
 
