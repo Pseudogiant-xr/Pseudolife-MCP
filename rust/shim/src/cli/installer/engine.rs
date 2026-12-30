@@ -159,7 +159,7 @@ fn labels() -> Result<Option<Map<String, Value>>> {
         60,
     )?;
     if ran.code != 0 {
-        if crate::cli::update::seams::says_no_container(&ran.stderr) {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(None);
         }
         return Err(refusal(
@@ -659,7 +659,7 @@ struct Installer;
 fn ownership() -> Result<()> {
     let ran = docker(&["inspect", DAEMON_CONTAINER], true, 60)?;
     if ran.code != 0 {
-        if crate::cli::update::seams::says_no_container(&ran.stderr) {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(());
         }
         return Err(refusal(

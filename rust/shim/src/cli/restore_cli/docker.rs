@@ -534,7 +534,7 @@ mod tests {
             Duration::from_millis(200),
         );
         assert!(ran.failed, "{ran:?}");
-        assert!(!ran.interrupted);
+        assert!(ran.late && !ran.interrupted);
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "{:?}",

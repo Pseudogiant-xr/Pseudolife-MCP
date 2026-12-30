@@ -159,7 +159,7 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
     if selected.is_some() {
         return Err(scoped_refusal());
     }
-    if crate::cli::update::seams::says_no_container(&output.err) {
+    if crate::pg::resolution::says_no_container(&output.err) {
         return Ok(Tier::Local);
     }
     Err(Error::refused(format!(

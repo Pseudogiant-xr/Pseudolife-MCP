@@ -65,6 +65,13 @@ pub fn container_engine_inspect(docker: &std::ffi::OsStr) -> Vec<OsString> {
     ]
     .into()
 }
+/// Whether Docker's own words say that its engine has no such container.
+/// Not any "no such": an engine that is not there says "no such file or
+/// directory" of its socket.
+pub(crate) fn says_no_container(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    said.contains("no such object") || said.contains("no such container")
+}
 /// The ordinary Python image's operator command (including unlabelled images).
 pub fn container_exec(
     docker: &std::ffi::OsStr,
@@ -150,7 +157,7 @@ pub async fn running(docker: &std::ffi::OsStr) -> Result<(), Missing> {
                 Err(Missing::NoContainer)
             }
         }
-        Ok(output) if crate::cli::says_no_container(&String::from_utf8_lossy(&output.stderr)) => {
+        Ok(output) if says_no_container(&String::from_utf8_lossy(&output.stderr)) => {
             Err(Missing::NoContainer)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Missing::NoContainer),

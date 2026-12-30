@@ -196,7 +196,7 @@ pub(super) fn absence(ran: &Ran) -> Absence {
         return Absence::NoProgram;
     }
     let said = String::from_utf8_lossy(&ran.stderr);
-    if crate::cli::update::seams::says_no_container(&said) {
+    if crate::pg::resolution::says_no_container(&said) {
         Absence::NoContainer
     } else if ran.interrupted || said.trim().is_empty() {
         Absence::Other
@@ -1135,6 +1135,22 @@ mod tests {
             assert_eq!(bank.inspect("d").unwrap_err(), malformed("d"));
         }
         assert!(bank.inspect("d").is_ok());
+    }
+
+    #[test]
+    fn a_docker_that_was_killed_is_not_one_that_is_missing() {
+        let ran = |late, interrupted| Ran {
+            code: 1,
+            failed: true,
+            late,
+            interrupted,
+            ..Ran::default()
+        };
+        // At its time limit: the engine hangs.
+        assert_eq!(absence(&ran(true, false)), Absence::EngineDown);
+        // By the user: nothing is known.
+        assert_eq!(absence(&ran(false, true)), Absence::Other);
+        assert_eq!(absence(&ran(false, false)), Absence::NoProgram);
     }
 
     #[test]
