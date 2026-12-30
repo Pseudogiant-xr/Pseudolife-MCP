@@ -73,6 +73,8 @@ BANK_IDENTITY_CHECKS = (
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
+    "mcp::handle_tests::the_hook_names_both_exact_episode_filters",
+    "mcp::handle_tests::the_session_handle_is_never_a_delete_selector",
     "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
     "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
     "mcp::handle_tests::the_board_list_ignores_the_handle",
