@@ -30,6 +30,8 @@ pub struct BriefingOptions {
     pub project: Option<String>,
     pub include_dream_stall: bool,
     pub include_review_queue: bool,
+    /// `backup_notice::line`, for a caller whose own prefix does not say it.
+    pub backup_notice: String,
 }
 
 /// The hook's call: no unsure items, no coordination (its own hook), and
@@ -42,6 +44,7 @@ pub const HOOK_OPTIONS: BriefingOptions = BriefingOptions {
     project: None,
     include_dream_stall: false,
     include_review_queue: false,
+    backup_notice: String::new(),
 };
 
 /// Python truthiness of a JSON value.
@@ -1149,7 +1152,7 @@ pub async fn session_briefing(
         recap.as_ref(),
         coordination,
     )?;
-    let mut notices: Vec<String> = Vec::new();
+    let mut notices: Vec<String> = vec![opts.backup_notice.clone()];
     if opts.include_dream_stall {
         notices.push(dream_stall_line(&current_stall(ready, config)));
     }
