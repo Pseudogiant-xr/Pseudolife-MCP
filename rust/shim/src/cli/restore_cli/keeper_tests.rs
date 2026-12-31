@@ -681,6 +681,34 @@ fn the_users_no_is_saved_before_the_container_goes() {
 }
 
 #[test]
+fn a_docker_that_refuses_is_not_one_that_does_not_answer() {
+    let said = |stderr: &str| {
+        why(&Ran {
+            code: 1,
+            stderr: stderr.into(),
+            ..Ran::default()
+        })
+    };
+    for refusal in [
+        "Error response from daemon: Conflict. The name is in use",
+        "Error: no such volume: bank",
+    ] {
+        assert_eq!(
+            said(&format!("{refusal}\n\nRun 'docker create --help'")),
+            refusal
+        );
+    }
+    // Its address is not for a message or a log.
+    assert_eq!(
+        said(
+            "failed to connect to the docker API at unix:///run/user/x.sock: connect: no such file or directory"
+        ),
+        "Docker does not answer (failed to connect to the docker API at ...: no such file or directory); is it running?"
+    );
+    assert_eq!(said(""), "docker failed without a reason");
+}
+
+#[test]
 fn a_failure_says_why_and_what_to_run() {
     let mut engine = Engine::with_bank("bank", "pg");
     for step in ["create", "start"] {

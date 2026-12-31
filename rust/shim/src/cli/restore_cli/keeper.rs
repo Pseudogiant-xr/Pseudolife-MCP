@@ -84,19 +84,22 @@ fn why(ran: &Ran) -> String {
         // It took too long, or could not be started.
         return format!("a docker command failed: {fault}");
     }
-    match bank::absence(ran) {
-        Absence::NoProgram | Absence::EngineDown => {
-            "Docker does not answer; is it running?".to_owned()
-        }
-        _ => {
-            let text = String::from_utf8_lossy(&ran.stderr);
-            let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-            // A summary or a usage hint may follow the cause.
-            let cause = lines.clone().find(|line| line.starts_with("Error"));
-            let cause = cause.or_else(|| lines.next_back());
-            cause.unwrap_or("docker failed without a reason").to_owned()
-        }
+    let text = String::from_utf8_lossy(&ran.stderr);
+    // The engine's own words; a summary or a usage hint may follow them. Any
+    // other line is of a client that did not reach it, and may hold its address.
+    let mut lines = text.lines().map(str::trim);
+    let answered = [
+        "Error response from daemon: ",
+        "Error: No such ",
+        "Error: no such ",
+    ];
+    if let Some(cause) = lines.find(|line| answered.iter().any(|start| line.starts_with(start))) {
+        return cause.to_owned();
     }
+    crate::pg::resolution::plain_words(&text).map_or_else(
+        || "docker failed without a reason".to_owned(),
+        |said| format!("Docker does not answer ({said}); is it running?"),
+    )
 }
 
 /// `docker inspect <container>`; `None` when there is no such container.
