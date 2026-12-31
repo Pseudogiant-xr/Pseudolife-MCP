@@ -5613,11 +5613,12 @@ again, the message names it instead of saying nothing was written.
 - A dump and an archive with one timestamp are a pair, kept or removed
   together. The newest pairs stay (eight, or three with `--keep-days`), and
   an older pair goes once both of its files are older than `--keep-days`.
-- A file whose partner is missing is never removed: backup lists it as
-  `kept unpaired:` so you can delete it yourself. That covers one half
-  deleted by hand, a backup killed between its two renames, and the
-  state-only safety archive the Python restore writes when the database
-  did not exist.
+- A file whose partner is missing is never removed. If its small file still
+  says that it is of this bank, as after one half was deleted by hand, backup
+  lists it as `kept unpaired:` so you can delete it yourself. Other halves
+  stay without a line: one left by a backup killed between its two renames,
+  one from before this job, and the state-only safety archive the Python
+  restore writes when the database did not exist.
 - Rotation never touches restore's safety pairs or a file a restore
   journal names. A safety pair an earlier native restore wrote under the
   backup names is kept by the `pseudolife_restore-<timestamp>.txt` note

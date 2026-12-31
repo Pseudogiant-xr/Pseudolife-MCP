@@ -5,6 +5,7 @@ pub(crate) mod disk;
 pub(crate) mod documents;
 pub(crate) mod engine;
 mod full_handoff;
+pub(crate) mod images;
 mod options;
 mod ownership;
 pub(crate) mod postgres;
@@ -341,6 +342,7 @@ pub(crate) struct Update {
     pub rollback_lines: Vec<String>,
     pub schema_before: Option<i64>,
     pub selected_engine: String,
+    arm_images: Option<images::ArmImages>,
     /// The G2 default moved an unchosen host to another engine this run.
     pub defaulted_engine: bool,
     /// The release deploy began its backup: the host changes from here.
@@ -424,6 +426,9 @@ pub(crate) struct Update {
     /// The documents folder's owner, in place of the filesystem's.
     #[cfg(test)]
     owner_probe: Option<fn(&Path) -> Option<u32>>,
+    /// Stand in for the target's release marker, absent on old releases.
+    #[cfg(test)]
+    marker_probe: Option<Vec<u8>>,
     /// The (OS, architecture) the daemon architecture check reads, in place
     /// of this build's own.
     #[cfg(test)]
@@ -626,6 +631,7 @@ impl Update {
             rollback_lines: vec![],
             schema_before: None,
             selected_engine: "python".into(),
+            arm_images: None,
             defaulted_engine: false,
             release_started: false,
             default_pulled: None,
@@ -670,6 +676,8 @@ impl Update {
             data_override: None,
             #[cfg(test)]
             owner_probe: None,
+            #[cfg(test)]
+            marker_probe: None,
             #[cfg(test)]
             platform_probe: None,
         }

@@ -545,7 +545,7 @@ fn an_arm64_linux_daemon_host_is_refused_before_anything_changes() {
 fn every_other_daemon_host_passes_the_architecture_check() {
     for platform in [
         ("linux", "x86_64"),
-        ("macos", "aarch64"),
+        ("macos", "x86_64"),
         ("windows", "x86_64"),
     ] {
         let (result, _) = daemon_step_on(platform);
@@ -565,9 +565,39 @@ fn every_other_daemon_host_passes_the_architecture_check() {
         release::unsupported_daemon_host("linux", "arm64")
             .is_some_and(|text| text.contains("this host's Docker engine is Linux arm64."))
     );
-    assert_eq!(release::unsupported_daemon_host("macos", "aarch64"), None);
+    assert!(release::unsupported_daemon_host("macos", "aarch64").is_some());
     assert_eq!(release::unsupported_daemon_host("windows", "aarch64"), None);
     assert!(release::unsupported_daemon_host("linux", "aarch64").is_some());
+}
+
+#[test]
+fn an_arm_engine_proceeds_only_with_the_selected_releases_native_images() {
+    for os in ["linux", "macos"] {
+        let mut update = Update::new(Options::default());
+        update.release_lookup = Some(Box::new(|| Ok(Some("1.2.3".into()))));
+        update.health_probe = Some(|| None);
+        update.command_probe = Some(|_| (1, String::new()));
+        update.platform_probe = Some((os, "aarch64"));
+        update.marker_probe = Some(
+            serde_json::to_vec(&json!({
+                "version":"1.2.3",
+                "commit":"a".repeat(40),
+                "platforms":["linux/amd64", "linux/arm64"],
+                "images":{
+                    "pseudolife-daemon-rust":format!("sha256:{}", "1".repeat(64)),
+                    "pseudolife-pg":format!("sha256:{}", "2".repeat(64))
+                }
+            }))
+            .unwrap(),
+        );
+        let _ = update.deploy_release(None, None, None);
+        let checked = update.arm_images.expect("the marker admitted this engine");
+        assert_eq!(checked.daemon, format!("{}:1.2.3", release::RUST_IMAGE));
+        assert_eq!(
+            checked.postgres,
+            "ghcr.io/pseudogiant-xr/pseudolife-pg:18-1.2.3"
+        );
+    }
 }
 
 /// The engine's answer decides over this build's architecture: an x86_64

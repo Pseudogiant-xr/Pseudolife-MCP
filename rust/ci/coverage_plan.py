@@ -29,14 +29,14 @@ EXCEPTIONS = {
     'daemon_mutants': {
         'del-unescaped': 'Its tokens witness has the named retrieval telemetry bank-state difference; the control baseline is not clean.',
         'serde-json-writer': 'Survived the clean extractor witness on Linux 2026-10-11; JSON float witnesses have the named telemetry difference.',
-        'no-backoff': 'Lease-held mutation did not complete recovery and produced a scenario error (Linux 2026-10-11); an error is not a caught source control.',
+        'no-backoff': 'Not run by an H5 suite: test_recorded_scenarios_ci.py runs lease-held with it in the cli-store parity shard.',
         'route-405-as-404': 'Survived the clean pair-budget and security-open witnesses on Linux 2026-10-11; tokens/tokenless witnesses have the named telemetry difference.',
         'golden-float-token': 'Its json-float-shortest-ties witness has the named retrieval telemetry bank-state difference; the control baseline is not clean.',
     },
     'w1a_golden': {name: 'Existing timeline/live-only scenario has no golden replay; both arms execute live.'
-                   for name in ('lease-held', 'reaper', 'stamped', 'null-embedding',
-                                'unconstrained-dims')}
-                  | {'db-lost': 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'},
+                   for name in ('reaper', 'stamped', 'null-embedding', 'unconstrained-dims')}
+                  | {name: 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'
+                     for name in ('db-lost', 'lease-held')},
     'w1a_platform': {
         'linux': {},
         'windows': {},

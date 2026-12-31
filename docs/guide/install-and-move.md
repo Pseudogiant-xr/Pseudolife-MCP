@@ -271,11 +271,24 @@ for, part by part, is in the disk table under
 
 ## Daemon engine
 
-The daemon runs on a Linux x86_64 (amd64) Docker host, or through x64
-Docker Desktop running Linux containers on Windows or an Intel Mac: its
-images are published for linux/amd64 only. The installers refuse an arm64
-Linux host as a daemon host before changing anything; such a machine
-connects to a daemon elsewhere with a client-only install.
+The daemon and PostgreSQL run in Linux containers on x86_64 (amd64)
+and arm64. Use Docker Engine on Linux or Docker Desktop on x64 Windows,
+an Intel Mac or an Apple silicon Mac. Docker selects the native release
+image from the same version tag on either architecture.
+
+On ARM, the installer and updater check the selected release's
+`RELEASE-READY.json` for both `linux/amd64` and `linux/arm64`.
+The installer pulls the daemon and builds PostgreSQL locally, as on
+x86_64. A release update that recreates PostgreSQL pulls its published
+image after checking the Compose definition. For each release image
+they pull, the installer and updater check that Docker selected Linux
+arm64 and that the repository digest matches the release's image index.
+Leave `DOCKER_DEFAULT_PLATFORM` unset so Docker can
+select the native image. Older releases with only amd64 images
+cannot host a native ARM bank. Choose a release with both images or
+[connect to a bank on another computer](remote-bank.md#with-the-installer-client-only-path).
+The hosted Mac checks exercise the client against a daemon built from
+source. They do not verify Docker Desktop's image selection on Apple silicon.
 
 **Memory.** What a host needs depends on the extractor mode, because the
 default mode, `sidecar`, runs a bundled local model beside the daemon. The
@@ -455,11 +468,9 @@ legacy bank, it first runs the archived Python 0.23.1 daemon to finish the
 import. This applies to banks below schema 57, with counters still in
 `weights.pt`, or with an unfinished Chroma import. The archived image is
 available only for Linux amd64, including x64 Docker Desktop running Linux
-containers. A Linux arm64 host cannot run the daemon at all (the published
-images are amd64 only), so the native updater refuses there before taking a
-backup. Restore a verified backup on a Linux amd64 Docker host, run the
-daemon and complete the update there, and connect the arm64 machine to it as
-a client. The Python updater uses its own import path.
+containers. Before moving one of these banks to ARM, finish the import
+and update on an amd64 host. Make and verify a fresh backup there,
+then move that backup to the ARM host. The Python updater uses its own import path.
 
 **Scheduled updates on a Python host.** A scheduled (`--unattended`) update
 on a Python host always holds and posts one notice, also when the host is
@@ -485,6 +496,23 @@ by checkout-mode `update --checkout` is left to that command: the installer
 refuses and names it. `--engine` applies only to a Docker install, so a
 client-only install refuses it.
 
+**An existing ARM host.** If your bank runs older amd64 images under
+emulation, rerunning the installer keeps the accepted release. If it
+lacks native images, the installer stops. Start a stopped bank with its
+original deployment, run `pseudolife-mcp update --clients-only` to get a
+current client, then run `pseudolife-mcp update` to move to a release
+with both ARM images. Each service that update recreates uses the native
+arm64 image. A service left unchanged keeps its current image.
+
+On a rerun the installer checks the cached daemon image against the
+accepted release's marker. It can reuse that image while the registry
+is offline if the release assets are reachable. If the daemon tag still
+points to an amd64 image or the wrong index, the installer keeps the
+accepted record.
+Follow the printed pull command to restore the native image and rerun.
+A rollback tag is local, so restore it with the printed pull and tag
+commands if it is missing.
+
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt
 image or a changed definition), or when Compose's dry run cannot say, the
@@ -492,7 +520,7 @@ installer first takes the steps release-mode `pseudolife-mcp update` takes:
 it checks that the new definition can start on the bank (the same mounts,
 data directory and owner), compares the new image's OS release, C
 library, ICU library and PostgreSQL major with the running server's, backs
-the bank up and tags the running image `pseudolife-pg:18-pre-install-<time>`.
+the bank up and tags the running image with a `-pre-install-<time>` suffix.
 The checkout's backup script writes that backup to `<checkout>/data/backups`,
 where its own retention rotates it (7 days by default); a checkout without
 the script uses update's built-in backup, in `~/.pseudolife-mcp/backups`.
@@ -678,7 +706,7 @@ message, then rerun the original installer:
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
-| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
+| An arm64 host with a release that lacks native server images | Choose a release with both arm64 images, or install the daemon on an x86_64 Linux host and run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |

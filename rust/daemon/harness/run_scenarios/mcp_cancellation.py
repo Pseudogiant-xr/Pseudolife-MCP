@@ -18,16 +18,12 @@ def register(harness):
         modern = False
         env = {"PSEUDOLIFE_MCP_TOKEN": harness.T_DEFAULT}
         golden_replay = True
+        golden_db_state = False  # the timeline checks the rows of the store itself
         config_yaml = "memory:\n  dream:\n    enabled: false\n"
 
         def prepare_home(self, home):
             self.ci_fixture = True
             return super().prepare_home(home)
-
-        def normalize_db(self, state, before, side):
-            clocks = {**harness.DB_NONDETERMINISTIC,
-                      ("entries", "ts"): "clock: store timestamp"}
-            return harness.dbstate.normalize(state, clocks, before)
 
         def timeline(self, procs, holders):
             import psycopg

@@ -1665,18 +1665,26 @@ if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
 fi
 # <<< engine flag <<<
 # >>> daemon architecture >>>
-# The daemon and PostgreSQL images are published for linux/amd64 only, so an
-# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
-# every client-only inference and before anything on the host changes. A
-# client-only install there (the native client runs on arm64) goes on.
-if [ -z "$CLIENT_ONLY" ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
-    case "$(uname -m 2>/dev/null)" in
-        aarch64|arm64)
-            # A rerun stages the client before this check; its download stays.
-            arch_left="Nothing was changed."
-            [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
-            echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux $(uname -m 2>/dev/null). Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
-            exit 1 ;;
+# A client-only install needs no server images. Ask the verified client
+# for this release before changing the host. Older clients do not know
+# this helper action (exit 2) and their releases have only amd64 images.
+if [ -z "$CLIENT_ONLY" ]; then
+    arch_host="$(uname -s 2>/dev/null) $(uname -m 2>/dev/null)"
+    case "$arch_host" in
+        "Linux aarch64"|"Linux arm64"|"Darwin arm64")
+            [ -n "${NATIVE_STAGED:-}" ] || native_stage
+            arch_status=0
+            arch_images="$(native_helper engine arm-images --repo "$repo" 2>&1)" || arch_status=$?
+            if [ "$arch_status" = 2 ] || [ "$arch_images" = unsupported ]; then
+                arch_left="Nothing was changed."
+                [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $arch_host. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
+                exit 1
+            fi
+            if [ "$arch_status" != 0 ] || [ "$arch_images" != ready ]; then
+                echo "Cannot verify this release's ARM images. $arch_images" >&2
+                exit 1
+            fi ;;
     esac
 fi
 # <<< daemon architecture <<<

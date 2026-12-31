@@ -118,12 +118,11 @@ In every mode:
 
 ### What it needs
 
-- **A 64-bit Intel or AMD machine for the bank:** Linux, or Docker Desktop
-  on Windows or on an Intel Mac. An arm64 machine is not supported as the
-  bank's host: the installer refuses arm64 Linux, and on an Apple silicon
-  Mac it goes on although the bank's images are built for x86_64 only. Such
-  a machine can use a bank that runs elsewhere
-  ([sharing one bank across machines](docs/guide/remote-bank.md)).
+- **A 64-bit machine for the bank.** Use Linux on x86_64 or arm64, or
+  Docker Desktop with Linux containers on x64 Windows, an Intel Mac or an
+  Apple silicon Mac. For ARM, choose a release that publishes both
+  [server images for arm64](docs/guide/install-and-move.md#daemon-engine).
+  You can also [share one bank across machines](docs/guide/remote-bank.md).
 - **Docker** with the Compose v2 and buildx plugins (Docker Desktop has
   both), and **Git**.
 - **At least one coding agent.** The installer connects Claude Code, Claude

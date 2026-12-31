@@ -640,13 +640,13 @@ def test_the_command_rules_keep_the_legitimate_forms(tmp_path, command, shell):
      False),
     ("hosted-acceptance.yml", "acceptance", "Fetch observation tooling anonymously",
      'git -c credential.helper= fetch --quiet https://example.com/x.git', True),
-    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+    ("release.yml", "pg-image-build", "Check the pg image keeps the banks' collation libraries",
      'candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"\ndocker pull "$candidate"', False),
-    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+    ("release.yml", "pg-image-build", "Check the pg image keeps the banks' collation libraries",
      "docker pull example.com/x:latest", True),
-    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+    ("release.yml", "pg-image-build", "Check the pg image keeps the banks' collation libraries",
      'image="ghcr.io/${OWNER_LC}/pseudolife-pg:18"\nimage=example.com/x\ndocker pull "$image"', True),
-    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+    ("release.yml", "pg-image-build", "Check the pg image keeps the banks' collation libraries",
      'docker pull "$UNSET_IMAGE"', True),
 ])
 def test_a_listed_fetch_reads_only_the_source_fetches_names(tmp_path, name, job, step, command, refused):
@@ -738,7 +738,7 @@ def test_a_construct_that_runs_text_or_rewrites_a_variable_is_refused(tmp_path, 
     assert any(why in reason for reason in found), (command, found)
 
 
-IMAGES = ("release.yml", "images", "Check the pg image keeps the banks' collation libraries")
+IMAGES = ("release.yml", "pg-image-build", "Check the pg image keeps the banks' collation libraries")
 CANDIDATE = 'candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"\n'
 
 

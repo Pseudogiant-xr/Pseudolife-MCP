@@ -707,7 +707,9 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         prefix.extend(storage.old_names.map(str::to_string));
     }
     if authorized && let Some(ready) = &ready {
-        let stall = crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready));
+        let config = app.service.runtime_config();
+        let stall =
+            crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready, &config));
         if !stall.is_empty() {
             prefix.push(stall);
         }
@@ -722,7 +724,7 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
             }
             let health = crate::dream::service::review_queue_health(
                 ready,
-                &app.service.runtime_config(),
+                &config,
                 crate::episodes::now(),
                 false,
             )
