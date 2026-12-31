@@ -4426,6 +4426,18 @@ if (-not $ClientOnly) {
     if ($TestLogin) { Invoke-TestLoginSetup }
 }
 
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if (-not $ClientOnly) {
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($volumeLine in @(Invoke-NativeHelper keep-volumes ensure)) { if ($volumeLine) { Step $volumeLine } }
+    }
+}
+# <<< bank volumes <<<
+
 # >>> daily backup >>>
 # This computer runs the bank, so its scheduler backs it up every day, through
 # the installed client. A bank that something already backs up gets no second

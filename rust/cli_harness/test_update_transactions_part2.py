@@ -3210,6 +3210,51 @@ def test_the_installers_steps_and_its_up_get_one_environment(tmp_path):
         assert result.returncode == 0, output
 
 
+def test_a_release_update_keeps_the_volumes_in_use_once_and_respects_a_no(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    keeper = "pseudolife-mcp-keep-volumes"
+    with host(tmp_path, "") as (repo, env, state_path):
+        del env["PSEUDOLIFE_KEEP_VOLUMES"]
+
+        def update():
+            result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+            assert result.returncode == 0, result.stdout + result.stderr
+            [said] = [step for step in json.loads(result.stdout)["steps"] if "Bank volumes" in step]
+            return said, json.loads(state_path.read_text()).get("keepers", {})
+
+        def switch(word):
+            return subprocess.run([binary, "installer", "keep-volumes", word], env=env, cwd=repo,
+                                  capture_output=True, text=True, timeout=60)
+
+        # A Docker that refuses is said, with the command to retry, and the
+        # update stands.
+        state = json.loads(state_path.read_text())
+        state["keeper_fails"] = True
+        state_path.write_text(json.dumps(state))
+        said, there = update()
+        assert said.startswith("WARNING: Bank volumes: NOT protected") and "fixture refusal. Then" in said, said
+        assert said.endswith("pseudolife-mcp installer keep-volumes on") and there == {}
+
+        state = json.loads(state_path.read_text())
+        state["keeper_fails"] = False
+        state_path.write_text(json.dumps(state))
+        said, there = update()
+        assert "now keeps" in said and said.endswith("pseudolife-mcp installer keep-volumes off"), said
+        assert list(there) == [keeper]
+        assert len(there[keeper]["Mounts"]) == 2 and there[keeper]["State"]["Running"]
+        assert update() == ("Bank volumes: already protected from docker volume prune -a; nothing changed", there)
+
+        off = switch("off")
+        assert off.returncode == 0 and "is removed" in off.stdout, off.stdout + off.stderr
+        said, there = update()
+        assert "switched off here; nothing changed" in said and there == {}, said
+        on = switch("on")
+        assert on.returncode == 0 and "now keeps" in on.stdout, on.stdout + on.stderr
+        assert "already protected" in update()[0]
+
+
 # systemd, its login manager and cron, as far as the backup job asks them.
 _SCHEDULER = """import pathlib,sys
 here=pathlib.Path(__file__).parent;name=pathlib.Path(__file__).stem;a=sys.argv[1:]

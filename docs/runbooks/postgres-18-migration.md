@@ -86,6 +86,9 @@ At any point after the swap step:
 2. Restore the previous `PSEUDOLIFE_BANK_VOLUME` in `ops/.env`.
 3. Check out the pre-PG18 compose/Dockerfile.
 4. Run `docker compose -f ops/docker-compose.yml up -d`.
+5. Run `pseudolife-mcp installer keep-volumes on`. It moves the protection from
+   `docker volume prune -a` back to the PG 16 volume; until then only the PG 18
+   one has it.
 
 The PG 16 volume is never modified or deleted by the migration.
 

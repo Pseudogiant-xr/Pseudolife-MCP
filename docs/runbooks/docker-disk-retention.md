@@ -328,8 +328,10 @@ included) and no filter. Docker then removes only untagged images that no
 container, running or stopped, uses.
 
 > [!CAUTION]
-> Never run `docker system prune --volumes` on this host: the bank lives in
-> external volumes that a volume prune would take with it.
+> Never run `docker volume prune -a` or `docker system prune --volumes` on
+> this host: the bank lives in external volumes. The container
+> `pseudolife-mcp-keep-volumes` keeps them out of a prune, but only while it
+> is there.
 
 On a default install those volumes are, per `ops/docker-compose.yml`:
 
