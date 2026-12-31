@@ -65,7 +65,14 @@ PG_FACTS="os=debian\nos_version=12\nlibc=glibc 2.36\nicu=libicuuc.so.72\npg_majo
 def release_files(a):
  # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
  return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
-if a[:1]==["inspect"] and a[-1:]==[PG]:
+if a[:1]==["info"] and s.get("arm"):out="aarch64"
+elif a[:2]==["image","inspect"] and s.get("arm") and "RepoDigests" in " ".join(a):
+ repo=a[-1].split("@")[0].split(":")[0]
+ arch="amd64" if a[-1]==s.get("emulated") else "arm64"
+ digest="sha256:"+"4"*64 if a[-1]==s.get("wrong_index") else s["arm"][repo.split("/")[-1]]
+ out="linux/"+arch+" "+json.dumps([repo+"@"+digest])
+elif a[:2]==["image","inspect"] and s.get("arm") and "--format" in a and a[-2]=="{{.Id}}" and ("/pseudolife-pg" in a[-1] or "@" in a[-1]):out="sha256:cached"
+elif a[:1]==["inspect"] and a[-1:]==[PG]:
  if pg is None:code=1;out="error: no such object: "+PG
  elif "-f" in a:
   f=a[a.index("-f")+1]
@@ -81,8 +88,8 @@ elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:code=int(bool(s.get("pg_pull
 # the running server's and the release image's, the same libraries by
 # default; a row that sets pg_image_facts models a release built on others.
 elif a[:2]==["exec",PG] and pg is not None and any("GNU_LIBC_VERSION" in v for v in a):out=PG_FACTS
-elif a[:1]==["run"] and any("GNU_LIBC_VERSION" in v for v in a) and any("/pseudolife-pg:" in v for v in a):out=s.get("pg_image_facts",PG_FACTS)
-elif a[:2]==["image","inspect"] and "/pseudolife-pg:" in a[-1] and "Config.Env" in " ".join(a):out=json.dumps(["PGDATA=/var/lib/postgresql/18/docker"])
+elif a[:1]==["run"] and any("GNU_LIBC_VERSION" in v for v in a) and any("/pseudolife-pg" in v for v in a):out=s.get("pg_image_facts",PG_FACTS)
+elif a[:2]==["image","inspect"] and "/pseudolife-pg" in a[-1] and "Config.Env" in " ".join(a):out=json.dumps(["PGDATA=/var/lib/postgresql/18/docker"])
 elif a[:1]==["compose"] and "--hash" in a:
  if pg is None:code=1
  else:
@@ -179,6 +186,10 @@ elif a[:1]==["compose"]:
   code=1;out="open docker-compose file: no such file or directory"
  elif "config" in a:
   config=json.loads(json.dumps(s["config"]))
+  if s.get("arm") and release_files(a):
+   for i,v in enumerate(a[:-1]):
+    if v=="-f" and a[i+1].endswith(".json"):
+     config["services"]["pseudolife-pg"].update(json.loads(pathlib.Path(a[i+1]).read_text())["services"].get("pseudolife-pg",{}))
   if s.get("relative_mount"):
    directory=pathlib.Path(a[a.index("--project-directory")+1]) if "--project-directory" in a else pathlib.Path(a[a.index("-f")+1]).parent
    config["services"]["pseudolife-daemon"]["volumes"].append({"type":"bind","source":str(directory/"config.yaml"),"target":"/data/config.yaml","read_only":True})
@@ -322,7 +333,7 @@ def _program(path, script):
 
 
 @contextmanager
-def host(tmp_path, failure="", mode="release", python_build=True):
+def host(tmp_path, failure="", mode="release", python_build=True, arm=False):
     """``python_build`` models a checkout from before the Python daemon image
     retired (30 November 2026): it still has ops/Dockerfile.daemon and its
     Compose configuration builds the daemon. Only such a checkout can deploy
@@ -332,6 +343,26 @@ def host(tmp_path, failure="", mode="release", python_build=True):
     ops.mkdir(parents=True)
     for name in FILES:
         (ops / name).write_text("services:\n  pseudolife-daemon:\n    image: pseudolife-daemon:0.21.0\n")
+    if arm:
+        (ops / "docker-compose.yml").write_text("""
+services:
+  pseudolife-daemon:
+    image: pseudolife-daemon:0.21.0
+    volumes: [state:/data]
+    environment:
+      PSEUDOLIFE_MCP_TOKEN: ${PSEUDOLIFE_MCP_TOKEN:-}
+      PSEUDOLIFE_MCP_TOKENS: ${PSEUDOLIFE_MCP_TOKENS:-}
+      PSEUDOLIFE_MCP_TIER_MAP: ${PSEUDOLIFE_MCP_TIER_MAP:-}
+      PSEUDOLIFE_MCP_TOOLSET: ${PSEUDOLIFE_MCP_TOOLSET:-}
+  pseudolife-pg:
+    image: pseudolife-pg:18
+    volumes: [pg:/var/lib/postgresql]
+volumes:
+  state: {name: fixture-state}
+  pg: {name: fixture-pg}
+""")
+        (ops / "docker-compose.ghcr.yml").write_text(
+            "services:\n  pseudolife-pg:\n    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.21.1\n")
     if python_build:
         (ops / "Dockerfile.daemon").write_text("FROM scratch\n")
     (ops / ".env").write_text("PSEUDOLIFE_MCP_TOKEN=fixture-bearer\n")
@@ -409,7 +440,10 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                 self.send_response(404)
                 self.end_headers()
                 return
-            if self.path.endswith("SHA256SUMS"):
+            if self.path.endswith("RELEASE-READY.json") and current.get("arm"):
+                body = json.dumps({"version": self.path.split("/")[-2][1:], "commit": "3" * 40,
+                                   "platforms": ["linux/amd64", "linux/arm64"], "images": current["arm"]}).encode()
+            elif self.path.endswith("SHA256SUMS"):
                 body = b"" if current.get("missing_checksum") else f"{hashlib.sha256(asset).hexdigest()}  pseudolife-compose-{self.path.split(chr(47))[-2][1:]}.tar.gz\n".encode()
             elif self.path.endswith(".tar.gz"):
                 body = asset

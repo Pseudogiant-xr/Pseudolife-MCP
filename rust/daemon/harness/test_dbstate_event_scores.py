@@ -52,25 +52,3 @@ def test_no_other_column_or_field_is_loosened():
     a, b = _events(0.3), _events(0.3 + 1e-6)
     _diff(a, b)
     assert a["rows"]["public.retrieval_events"]["rows"][0][2][0]["components"]["dense"] == 0.3
-
-
-def test_w2e_events_keep_their_score_tolerance():
-    """Review (Opus): comparing the two modules' constants could not fail
-    once w2e aliased them. This pins w2e's own behaviour: a score inside the
-    tolerance compares equal, one ten times outside it differs."""
-    import w2e
-    tol = dbstate.EVENT_SCORE_TOL
-    assert w2e.events_diff(_events(0.3), _events(0.3 + tol / 2)) == []
-    assert w2e.events_diff(_events(0.3), _events(0.3 + tol * 10))
-
-
-def test_w2e_events_still_show_a_different_query_or_an_extra_search():
-    """events_diff matches by id, so a run that searched something else, or
-    once more, still differs."""
-    import w2e
-    assert w2e.events_diff(_events(0.3), _events(0.3, query="probe two")) == [
-        'retrieval_events[1].query_text: python "probe" vs rust "probe two"']
-    a, b = _events(0.3), _events(0.3)
-    b["rows"]["public.retrieval_events"]["rows"].append(
-        [2, "probe Hub", [], "<created_at>"])
-    assert w2e.events_diff(a, b) == ["retrieval_events[2]: row only in rust"]

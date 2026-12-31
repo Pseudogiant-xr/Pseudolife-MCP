@@ -18,6 +18,8 @@ use crate::txn;
 
 #[cfg(test)]
 pub(crate) mod gate_tests;
+#[cfg(test)]
+mod lost_answer_tests;
 mod promotion;
 #[cfg(test)]
 mod promotion_tests;
@@ -68,6 +70,13 @@ impl WriteTasks {
             return refused;
         }
         self.tasks.spawn_blocking(task)
+    }
+
+    /// The writes admitted and not yet done. One of them may wait for the
+    /// write lock.
+    #[cfg(test)]
+    pub(crate) fn running(&self) -> usize {
+        self.tasks.len()
     }
 
     pub async fn drain(&self) {

@@ -7,7 +7,7 @@
       "scope": "3396015a1845fcda",
       "test": "f7a47930be14e62f",
       "test-half": "89e84101f010667c",
-      "test-lite-macos": "46b64f3644c555e0",
+      "test-lite-macos": "2282331e0e7f2d06",
       "test-lite-windows": "302ab7dcb440cd7b",
       "test-lite-windows-half": "36a5814081c1226b"
     },
@@ -20,7 +20,7 @@
       "daemon-image": "5acda2fbcd455cda",
       "fixtures": "b360efdce41db641",
       "parity": "77ac9635aac97872",
-      "parity-checks": "8dda13d563c8d15f",
+      "parity-checks": "53620d016628fb1a",
       "parity-pool": "01797f659d40450f",
       "parity-windows": "0f04fb3cd7dc81e1",
       "rust": "c4842110ba1dad5e",

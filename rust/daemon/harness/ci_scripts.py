@@ -1,7 +1,8 @@
 """Start a harness script from a pytest file that a CI step runs.
 
-``test_clean_exit_ci.py`` and ``test_recorded_scenarios_ci.py`` hand real
-daemons to scripts that also run by hand; what the two share is here.
+``test_clean_exit_ci.py``, ``test_queue_judges_ci.py`` and
+``test_recorded_scenarios_ci.py`` hand real daemons to scripts that also run by
+hand; what they share is here.
 """
 from __future__ import annotations
 
@@ -24,6 +25,19 @@ def daemon_from(variable: str) -> Path:
         return Path(value).resolve()
     message = f"{variable} names no daemon binary"
     pytest.fail(message) if os.environ.get("GITHUB_ACTIONS") == "true" else pytest.skip(message)
+
+
+def offline_model_environment(model: Path, slice_name: str) -> dict[str, str]:
+    """This process's environment for a script whose daemon embeds with the
+    small offline model of ``embedding_fixture.py``, made at ``model``."""
+    from clock_retry_cases import runtime_library
+    from embedding_fixture import create
+    create(model, dimension=1024)  # the width the banks' vector columns have
+    env = {**os.environ, "PL_HARNESS_SLICE": slice_name, "PSEUDOLIFE_DAEMON_ONNX_DIR": str(model),
+           "ORT_DYLIB_PATH": str(runtime_library())}
+    for name in ("PSEUDOLIFE_DAEMON_RERANK_DIR", "PSEUDOLIFE_DAEMON_MUTANT"):
+        env.pop(name, None)
+    return env
 
 
 def run_script(arguments: list[str], env: dict[str, str], *, limit: float, grace: float) -> tuple[int, str]:

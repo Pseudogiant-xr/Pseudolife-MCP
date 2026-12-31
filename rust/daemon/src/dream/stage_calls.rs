@@ -231,6 +231,7 @@ fn raised_here(message: &str) -> ExtractorError {
         detail: None,
         model_unserved: None,
         codex_refused: false,
+        input_too_long: false,
         // The extractor's own checks of the model's reply.
         read: Some(super::extractor::ReadPart::Content),
         connected: false,

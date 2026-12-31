@@ -71,6 +71,7 @@ MAC_JOB = "test-lite-macos"
 # job's own).
 EARLY_JOBS: dict[str, dict[str, tuple[str, ...]]] = {
     CI_WORKFLOW: {MAC_JOB: ("Exercise updater terminal resume and first-answer publication",
+                            "Exercise board doorbell delivery and pending notices",
                             "Hook, installer and embedded-provider tests")},
 }
 
