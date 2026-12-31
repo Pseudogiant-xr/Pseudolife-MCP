@@ -1411,7 +1411,8 @@ does not go through. An outage before extraction can leave no run row.
   the answer has `finished: false`, a `next` sentence and
   `outcome: "partial:..."` for what is still to do. The run keeps its
   original status and is protected from pruning. Repeat the rollback with
-  its `run_id` to finish. If only the answer to its last step was lost, that
+  its `run_id` to finish. An earlier edit that the database refused is saved
+  first here too; while that fails, the slot is not undone. If only the answer to its last step was lost, that
   call says `already_undone`, or `run_not_on_record` after pruning.
   Undo newer runs first, even if they failed.
   **One at a time.** A rollback is refused with
