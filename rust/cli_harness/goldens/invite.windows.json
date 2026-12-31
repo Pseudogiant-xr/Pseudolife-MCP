@@ -1737,11 +1737,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNlNUUC1OVlJXLTYyUUsgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDZTVFAtTlZSVy02MlFLDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgMzhBNC1UQUJULTE1TUIgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDM4QTQtVEFCVC0xNU1CDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
    "stderr": "",
    "window": [
-    1796961317.4858387,
-    1796961317.633563
+    1798682801.9035225,
+    1798682802.0503774
    ],
    "requests": [
     {
@@ -1756,7 +1756,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53463",
+   "argv_port": "64674",
    "ttl": 900,
    "seed_rows": [
     {
@@ -1825,16 +1825,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961317.624302, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682802.040875, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"3fa50057c9087399f5e92f7233d697c12646ec4958ef5f0be532bd9a9644ae8e\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961317.622539, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962217.622519, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"b87ac9011bd9bbbde0bf0c2c287b27ed5efb8a140949a731b3addcffa0ece88f\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682802.039321, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683702.039302, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -4050,6 +4050,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -9171,11 +9179,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJCS1pELURTV00tVkdORiIsDQogICJleHBpcmVzX2F0IjogMTc5Njk2MjIyMS4wMzk0OTgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIEJLWkQtRFNXTS1WR05GIg0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICI3RkY4LURGRFYtWTZDVCIsDQogICJleHBpcmVzX2F0IjogMTc5ODY4MzcwNS41OTAwMDgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDdGRjgtREZEVi1ZNkNUIg0KfQ0K",
    "stderr": "",
    "window": [
-    1796961320.9004133,
-    1796961321.0524418
+    1798682805.4676037,
+    1798682805.6024942
    ],
    "requests": [
     {
@@ -9190,7 +9198,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53464",
+   "argv_port": "64675",
    "ttl": 900,
    "seed_rows": [
     {
@@ -9259,16 +9267,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961321.04126, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682805.591101, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"57f1e873dd69fa7cb0be5b324722847fed2148e6977d26d7f2359ecfd78c0373\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961321.039516, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962221.039498, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"16dbb060f088d63806d0397227417a3ad6b76dd60bc3b3d950ebf5045d31f416\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682805.590022, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683705.590008, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -11484,6 +11492,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -16605,11 +16621,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYNCiAgY29kZSAgICAgSjMzQi0yMlIzLVdGNTYgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIEozM0ItMjJSMy1XRjU2DQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
+   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYNCiAgY29kZSAgICAgNENOUC1BUTlXLTdDM0IgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDRDTlAtQVE5Vy03QzNCDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
    "stderr": "",
    "window": [
-    1796961324.9605987,
-    1796961325.1511166
+    1798682809.0107665,
+    1798682809.1582372
    ],
    "requests": [
     {
@@ -16624,7 +16640,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53465",
+   "argv_port": "64676",
    "ttl": 900,
    "seed_rows": [
     {
@@ -16693,15 +16709,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961325.141697, \"principal\": \"bravo\"}"
+      "{\"at\": 1798682809.145648, \"principal\": \"bravo\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"16e23ad7d1e7d771a93cae2bd672ce336424ec14c6119f3ef8361b363fb948e0\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962225.140497, \"paired_code_hash\": null}",
+      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"ba93365d153cdc069057a3e13540a9e13770591240012904765207e083af5731\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683709.144044, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -18917,6 +18933,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -24263,11 +24287,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICIxMjVULTFHU1ktNDZBViIsDQogICJleHBpcmVzX2F0IjogMTc5Njk2MjI0MC4yNjc3OTYsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDEyNVQtMUdTWS00NkFWIg0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJNWkc2LVgzRlctNFZDVyIsDQogICJleHBpcmVzX2F0IjogMTc5ODY4MzcyMy4zNzE2MDEsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIE1aRzYtWDNGVy00VkNXIg0KfQ0K",
    "stderr": "",
    "window": [
-    1796961340.1369374,
-    1796961340.2800055
+    1798682823.2335153,
+    1798682823.382429
    ],
    "requests": [
     {
@@ -24282,7 +24306,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53470",
+   "argv_port": "64681",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -24326,15 +24350,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961340.269585, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682823.372864, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"419eaeb0bb3ca1de8ef9c5c75d41268565bb3158e1258821e74899ed45a0980f\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961340.267815, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962240.267796, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"9d1362b0af249e77367a58e08628880b121cb054079c1f8590cb9508d16357e5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682823.371616, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683723.371601, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -26549,6 +26573,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -31683,11 +31715,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgM1ZLRi1DWVRULTdZN0YgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDNWS0YtQ1lUVC03WTdGDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgSlRWVi1UQVhaLVlOMFEgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIEpUVlYtVEFYWi1ZTjBRDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796961343.5787482,
-    1796961343.7076569
+    1798682826.8241627,
+    1798682826.9550924
    ],
    "requests": [
     {
@@ -31745,15 +31777,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961343.700982, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682826.944088, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"0576aaa3c4b0b8123ef7f03c2e5a5fc4eef8b71d93eb7e414b874b7b6c35e090\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961343.699699, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962243.699686, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"f4784afa5b61c82228d9acaf0fc8baad52b4cb1269231ba3b9ec63d873bbe087\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682826.942882, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683726.942784, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -33968,6 +34000,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -39102,11 +39142,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJYRVZLLTM2UEMtWFlZMSIsDQogICJleHBpcmVzX2F0IjogMTc5Njk2MjI0Ny4zNTIxMTMsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFhFVkstMzZQQy1YWVkxIg0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJNSzNOLTBYRjUtRE1RRyIsDQogICJleHBpcmVzX2F0IjogMTc5ODY4MzczMC42MjU1NDgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIE1LM04tMFhGNS1ETVFHIg0KfQ0K",
    "stderr": "",
    "window": [
-    1796961347.2167332,
-    1796961347.3641264
+    1798682830.491914,
+    1798682830.6372106
    ],
    "requests": [
     {
@@ -39164,15 +39204,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961347.353509, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682830.626892, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"c21c204701913a3709f48c16c42e986455e234e6a2f83029709aad7f87d9a3f4\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961347.352129, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962247.352113, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"5156e0870b54cd52bee9a104f127ffeec37728178769bf94facd724673f0432a\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682830.625562, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683730.625548, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -41387,6 +41427,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -46521,11 +46569,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgUTJGRC00NDdHLVk3V1ggICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFEyRkQtNDQ3Ry1ZN1dYDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgVkRTNC1SUVJaLVRWVlggICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFZEUzQtUlFSWi1UVlZYDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796961351.5099976,
-    1796961351.688767
+    1798682834.535419,
+    1798682834.7000725
    ],
    "requests": [
     {
@@ -46540,7 +46588,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53473",
+   "argv_port": "64684",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -46584,15 +46632,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961351.676405, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1798682834.687106, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"d71f9be146ff98cbb45c1fe3882737f68eaa44337efda24c5263b05939c3e550\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796961351.675227, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962251.675209, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"d002d87f474ab917424767aa8ecea6b6dbef358806f99dae52b79cf8ffaa5a83\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1798682834.685683, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683734.685666, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -48807,6 +48855,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -55079,11 +55135,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgSzY4My1IMTQ2LUMwWTggICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL290aGVyLmV4YW1wbGUuY29tIEs2ODMtSDE0Ni1DMFk4DQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgMjZQTS1OUkVLLUE2TVkgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL290aGVyLmV4YW1wbGUuY29tIDI2UE0tTlJFSy1BNk1ZDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796961395.0516748,
-    1796961395.206265
+    1798682872.963378,
+    1798682873.0976171
    ],
    "requests": [
     {
@@ -55098,7 +55154,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53490",
+   "argv_port": "64701",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -55142,15 +55198,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961395.198911, \"principal\": \"laptop\"}"
+      "{\"at\": 1798682873.087948, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"5054e1c3770014e87adfecf2aed8fc664a35bee7ea38d5d5e1912255c4df1cf7\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796961395.197309, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962295.197295, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"b4be81dcc40dda07564219ff9c64e934d9132172bcca1fa5451988089ad543b3\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1798682873.086814, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683773.086801, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -57365,6 +57421,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -62499,11 +62563,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNTdORy1LREpLLU1IS04gICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDU3TkctS0RKSy1NSEtODQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNk1DRC00SEdOLVpWTUEgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDZNQ0QtNEhHTi1aVk1BDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796961398.5614583,
-    1796961398.697098
+    1798682876.502789,
+    1798682876.6378355
    ],
    "requests": [
     {
@@ -62518,7 +62582,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53491",
+   "argv_port": "64702",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -62562,15 +62626,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961398.688259, \"principal\": \"laptop\"}"
+      "{\"at\": 1798682876.629023, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"3f90a9d41424c04195f2c43ac930384e2850b29a38bb8146733eea9d729b545f\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796961398.68701, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962298.686992, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"18b236b119c3679ed2d15ee4fa6ce3596396b94cd249a90eca9e9667641506b9\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1798682876.627896, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683776.627882, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -64785,6 +64849,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -69919,11 +69991,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgV0dSNi1INUNCLTJEMVQgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0xMSAwNDoxMSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFdHUjYtSDVDQi0yRDFUDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNEFFVi0xTjEwLTNKMlMgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0zMSAwMjoyMyBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDRBRVYtMU4xMC0zSjJTDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796961401.7913444,
-    1796961401.9407759
+    1798682880.1415186,
+    1798682880.2900167
    ],
    "requests": [
     {
@@ -69938,7 +70010,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "53492",
+   "argv_port": "64703",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -69982,15 +70054,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796961401.932159, \"principal\": \"laptop\"}"
+      "{\"at\": 1798682880.279857, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"a6abf26e8dba7041e4a637f0f0fb07abd4edbbaeb550111e2cc839ef4840d688\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796961401.930949, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796962301.930935, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"c44f800fdb74df5b67ee937c2823f60415b4dd34aeb7ece5b1b958f6c496cd1a\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1798682880.27813, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1798683780.27811, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -72205,6 +72277,14 @@
       "bigint",
       "int8",
       "NO",
+      null
+     ],
+     [
+      "edges",
+      "has_unrecorded_support",
+      "boolean",
+      "bool",
+      "YES",
       null
      ],
      [
@@ -77350,16 +77430,16 @@
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
   "defer-env-port-spelling": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-equals-spelling": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-expires-too-short": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -77386,10 +77466,10 @@
    "candidate_sha256": "a838e61b15475210df7a053925bffd302156d96f75a90b9c7735911f74aa056d"
   },
   "defer-repeated-option": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-unknown-tier": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -77434,28 +77514,28 @@
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
   "invite-empty-bank": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "invite-forwarded": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "invite-v021-forward": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "invite-v021-forward-json": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "list-activity": {
    "commit": "d1345faf21b7a3cf6fb0a20c34b3285fcba8296a",
@@ -77470,16 +77550,16 @@
    "candidate_sha256": "7a266743e2f280d9a49fff49164540c955da2a4ff34355c28c4b64c0da60e066"
   },
   "prev59-invite": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "prev59-invite-json": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "prev59-list": {
    "commit": "d1345faf21b7a3cf6fb0a20c34b3285fcba8296a",
@@ -77488,10 +77568,10 @@
    "candidate_sha256": "7a266743e2f280d9a49fff49164540c955da2a4ff34355c28c4b64c0da60e066"
   },
   "prev59-reinvite": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "stopped-list-v53": {
    "commit": "d1345faf21b7a3cf6fb0a20c34b3285fcba8296a",

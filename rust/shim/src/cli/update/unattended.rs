@@ -14,8 +14,8 @@ use std::{
 #[path = "unattended/schedule.rs"]
 mod schedule;
 pub(crate) use schedule::{
-    Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
-    preflight, reschedule, retoken, schedule, task, task_again, unschedule,
+    Blocker, Installed, NAMES, Stop, TARGET, Task, backup_job, installed, installed_kind,
+    load_units, preflight, reschedule, retoken, schedule, task, task_again, unschedule,
 };
 
 pub(crate) const LOG_NAME: &str = "unattended-update.log";
@@ -397,6 +397,30 @@ fn health_version(health: &Value) -> Result<String> {
     Ok(version.to_owned())
 }
 
+/// The exit code of a scheduled run that leaves something to the user's own.
+pub(super) const HELD_OFF: u8 = 4;
+
+/// [`Update::settle_interrupted`], which runs before this layer: a scheduled
+/// run's steps go to its log, and what it cannot settle to the board.
+pub(super) fn settle_interrupted(update: &mut Update) -> Result<bool> {
+    if !update.o.unattended {
+        return update.settle_interrupted();
+    }
+    let log = seams::data_dir().join(LOG_NAME);
+    LOG.with(|slot| slot.replace(OpenOptions::new().append(true).create(true).open(log).ok()));
+    let _guard = LogGuard;
+    let settled = update.settle_interrupted();
+    if let Err(error) = &settled {
+        if error.exit_code == HELD_OFF {
+            log_step(&error.message);
+        } else {
+            log_step(&format!("stopped: {error}"));
+        }
+        notice(update, &format!("Pseudolife-MCP: {error}"));
+    }
+    settled
+}
+
 /// The caller owns the final result file; this layer owns only its append log.
 pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
     let log = seams::data_dir().join(LOG_NAME);
@@ -412,7 +436,14 @@ pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
     let copy = handle.try_clone()?;
     LOG.with(|log| log.replace(Some(copy)));
     let _guard = LogGuard;
+    let script = (update.backup_job.script)();
     let result = run_inner(update, board_activity);
+    // Before the job: its first run may want the lock.
+    update.lock = None;
+    // Not after a run that held off: the next one looks again.
+    if update.report.tier == "docker" && matches!(result, Ok(0 | 3 | 5)) {
+        update.daily_backup(script);
+    }
     if let Err(error) = &result {
         let _ = writeln!(
             handle,
@@ -482,6 +513,11 @@ fn run_inner(
                 super::release::PYTHON_RETIRED_HOLD,
             ));
         }
+        if update.interrupted_clients(&current) {
+            let _lock = super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())?;
+            update.interrupted_clients_step(&current, Some(&health))?;
+            return Ok(update.report.exit_code);
+        }
         update.step(format!(
             "current: {current} is the newest release; nothing to do"
         ));
@@ -520,8 +556,8 @@ fn run_inner(
         }
     };
     // A full hand-off child borrows the lock of the updater that started it.
-    let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
-        Ok(lock) => lock,
+    update.lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
+        Ok(lock) => Some(lock),
         Err(error) if busy(&error) => {
             let text = format!(
                 "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
@@ -682,6 +718,7 @@ fn run_clients(update: &mut Update) -> Result<u8> {
     let own = client_version();
     update.report.current = Some(own.clone());
     update.report.target = Some(daemon.clone());
+    update.note_server_elsewhere();
     let incomplete = seams::data_dir().join(format!("client-update.{daemon}.incomplete"));
     let current = |own: &str| -> Result<bool> {
         let retry = match fs::symlink_metadata(&incomplete) {
@@ -774,8 +811,9 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
     Ok(())
 }
 
-fn busy(error: &UpdateError) -> bool {
+pub(super) fn busy(error: &UpdateError) -> bool {
     error.exit_code == 4
+        || error.message.starts_with(super::LEFT_BEHIND)
         || error
             .message
             .starts_with("another pseudolife-mcp update is running (pid ")

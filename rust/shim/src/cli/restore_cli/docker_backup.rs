@@ -16,7 +16,7 @@ use super::{
     bank::{self, Bank, Selectors, Stop},
     docker::{self, Docker},
     execute::Host,
-    interrupt, ownership_steps, pathlib,
+    interrupt, ownership_steps, pathlib, retention,
     safety::{self, BACKUP_PREFIX, Target},
 };
 
@@ -32,9 +32,20 @@ pub(in crate::cli) struct Request {
     pub out: Option<PathBuf>,
     /// `--keep-days`: rotate this tool's files older than this.
     pub keep_days: f64,
+    /// Beyond those days, whether pairs weeks and months old stay too.
+    pub thin: bool,
 }
 
 impl Request {
+    /// Whether it names a bank instead of taking this computer's.
+    pub(in crate::cli) fn names_a_bank(&self) -> bool {
+        self.container.is_some()
+            || self.daemon_container.is_some()
+            || self.db.is_some()
+            || self.user.is_some()
+            || self.db_port.is_some()
+    }
+
     fn selectors(&self) -> Selectors {
         Selectors {
             container: self.container.clone(),
@@ -47,16 +58,24 @@ impl Request {
 }
 
 const NOTHING: &str = "No backup was written";
+/// The backup folder in the data directory.
+const FOLDER: &str = "backups";
+
+const FAILED: &str = "backup failed: ";
+
+/// The daemon's record of the last backup, in `/data`.
+const LAST_BACKUP: &str = "last-backup.json";
 
 /// Output for this command: `backup failed: ...` on stderr.
 fn failed(host: &mut impl Host, message: &str) {
-    host.error(&format!("backup failed: {message}"));
+    host.error(&format!("{FAILED}{message}"));
 }
 
 /// A refusal text from the shared checks, with this command's ending; a
 /// message naming a file left under its final name keeps its own ending.
 fn ours(message: &str) -> String {
     let message = message
+        .replace("the bank you are restoring", "the bank")
         .replace("Nothing was restored", NOTHING)
         .replace("Nothing was changed", NOTHING);
     if message.ends_with(NOTHING) || message.contains(safety::LEFT_BEHIND) {
@@ -107,12 +126,8 @@ fn listed(ran: &docker::Ran) -> Configured {
         ));
     }
     if ran.code != 0 {
-        let said = String::from_utf8_lossy(&ran.stderr)
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map_or_else(String::new, |line| format!(": {line}"));
+        let said = crate::pg::resolution::plain_cause(&String::from_utf8_lossy(&ran.stderr))
+            .map_or_else(String::new, |said| format!(": {said}"));
         return Configured::Unknown(format!("docker ps -a exited {}{said}", ran.code));
     }
     let names = String::from_utf8_lossy(&ran.stdout).into_owned();
@@ -127,43 +142,269 @@ fn listed(ran: &docker::Ran) -> Configured {
     }
 }
 
-/// Run the backup under the update lock; the exit code.
-pub(in crate::cli) fn run(request: &Request) -> u8 {
-    run_with(request, &mut super::RealHost)
+/// How one run ended.
+#[derive(Debug, Default)]
+pub(in crate::cli) struct Report {
+    pub code: u8,
+    /// A verified pair was written, whatever came after it.
+    pub complete: bool,
+    /// The last failure this run named.
+    pub reason: Option<String>,
+    /// Another command held the lock, so the next try can be soon.
+    pub soon: bool,
+    /// What the bank lost against the pairs of the last week.
+    pub shrunk: Option<String>,
+}
+
+/// Run the backup under the update lock.
+pub(in crate::cli) fn run(request: &Request) -> Report {
+    run_reporting(request, false)
 }
 
 /// The same backup for a command whose standard output carries its own
 /// answer (the installer's `engine prepare`): every line goes to stderr.
 pub(in crate::cli) fn run_on_stderr(request: &Request) -> u8 {
-    run_with(request, &mut OnStderr(super::RealHost))
+    run_reporting(request, true).code
 }
 
-struct OnStderr<H: Host>(H);
+fn run_reporting(request: &Request, on_stderr: bool) -> Report {
+    let mut host = Reporting {
+        inner: super::RealHost,
+        on_stderr,
+        report: Report::default(),
+    };
+    let code = run_with(request, &mut host);
+    Report {
+        code,
+        ..host.report
+    }
+}
 
-impl<H: Host> Host for OnStderr<H> {
+/// The docker program's full path, when there is one.
+pub(in crate::cli) fn program() -> Option<PathBuf> {
+    docker::program().ok()
+}
+
+/// Whether the bank can be backed up now, or why not: Docker is not up, or
+/// the stack is down.
+pub(in crate::cli) fn bank_is_up(request: &Request) -> Result<(), String> {
+    let program = docker::program()
+        .map_err(|_| "no docker program was found where the job looks for it".to_owned())?;
+    let (pg, _) = bank::containers(&request.selectors());
+    let mut runner = docker::Real {
+        program,
+        interruptible: false,
+    };
+    let args = ["inspect", "--format", "{{.State.Running}}", &pg].map(str::to_owned);
+    let ran = runner.run(&args, Duration::from_secs(30));
+    if ran.ok() {
+        return match ran.stdout.trim_ascii() {
+            b"true" => Ok(()),
+            _ => Err(format!("the bank's container {pg} is stopped")),
+        };
+    }
+    Err(match bank::absence(&ran) {
+        bank::Absence::NoContainer => format!("the bank's container {pg} does not exist"),
+        _ => "Docker does not answer; is it running?".to_owned(),
+    })
+}
+
+/// This computer's bank as the pairs in its default folder name it, and
+/// whether the computer has its mark.
+fn own_bank(data_dir: &Path) -> (retention::Bank, bool) {
+    let computer = retention::known_computer(data_dir).ok().flatten();
+    let marked = computer.is_some();
+    let bank = retention::Bank {
+        computer: computer.unwrap_or_default(),
+        container: String::new(),
+        database: String::new(),
+        named: false,
+    };
+    (bank, marked)
+}
+
+/// When this computer's bank was last backed up into its own folder: the
+/// newest whole pair there, not counting one from a clock that was ahead. A
+/// pair gets its names only once it is verified.
+pub(in crate::cli) fn last_good() -> Option<SystemTime> {
+    let data_dir = super::data_dir()?;
+    last_good_in(&data_dir)
+}
+
+fn last_good_in(data_dir: &Path) -> Option<SystemTime> {
+    let (bank, marked) = own_bank(data_dir);
+    let folder = retention::scan(&data_dir.join(FOLDER), &bank).ok()?;
+    let now = SystemTime::now();
+    let made = folder.own.iter().filter_map(|pair| pair.complete);
+    // Before the first run, and while the mark cannot be read or written, a
+    // pair that names nobody is most likely this bank's.
+    let unnamed = folder.unnamed.into_iter().filter(|_| !marked);
+    made.chain(unnamed).filter(|at| *at <= now).max()
+}
+
+/// How many backups in this computer's own folder do not say whose they are,
+/// so that nothing will remove them; and the folder.
+pub(in crate::cli) fn unnamed() -> Option<(usize, PathBuf)> {
+    let data_dir = super::data_dir()?;
+    let folder = data_dir.join(FOLDER);
+    let there = retention::scan(&folder, &own_bank(&data_dir).0).ok()?;
+    let count = there.unnamed.len();
+    (count > 0).then_some((count, folder))
+}
+
+/// A restore brings back `/data` as it was, and with it an old record of the
+/// last backup. Put this computer's newest one there again, unless the
+/// daemon knows of a later one.
+pub(in crate::cli) fn retell_last() {
+    let (Ok(program), Some(directory)) = (docker::program(), super::data_dir()) else {
+        return;
+    };
+    let Some(newest) = newest_manifest(&directory) else {
+        return;
+    };
+    let mut runner = docker::Real {
+        program,
+        interruptible: false,
+    };
+    let (pg, daemon) = bank::containers(&Selectors::default());
+    let mut bank = Bank {
+        docker: &mut runner,
+        pg,
+        daemon,
+    };
+    retell_through(&mut bank, &directory, newest);
+}
+
+/// The manifest of this computer's newest whole pair in its own folder.
+fn newest_manifest(data_dir: &Path) -> Option<serde_json::Value> {
+    let folder = data_dir.join(FOLDER);
+    let own = retention::scan(&folder, &own_bank(data_dir).0).ok()?.own;
+    let now = SystemTime::now();
+    let made = own
+        .iter()
+        .filter_map(|pair| Some((pair.complete.filter(|at| *at <= now)?, &pair.stamp)));
+    retention::read_manifest(&folder, made.max()?.1)
+}
+
+fn retell_through<D: Docker>(bank: &mut Bank<'_, D>, directory: &Path, newest: serde_json::Value) {
+    let daemon = bank.daemon.clone();
+    let last = asked_of(bank.docker, &daemon, LAST_BACKUP);
+    // Both are written the same way, so the text orders them.
+    let at = |of: &serde_json::Value| of["created_at"].as_str().map(str::to_owned);
+    if last.as_ref().and_then(at) < at(&newest) {
+        record(bank, directory, last, newest);
+    }
+}
+
+/// Put `value` as `/data/<name>` into the daemon, if it is up.
+pub(in crate::cli) fn tell(value: &serde_json::Value, name: &str) -> bool {
+    let (Ok(program), Some(directory)) = (docker::program(), super::data_dir()) else {
+        return false;
+    };
+    let mut runner = docker::Real {
+        program,
+        interruptible: false,
+    };
+    let (pg, daemon) = bank::containers(&Selectors::default());
+    let mut bank = Bank {
+        docker: &mut runner,
+        pg,
+        daemon,
+    };
+    tell_through(&mut bank, &directory, value, name)
+}
+
+/// [`tell`] in a daemon already chosen; the file it reads from is written to
+/// `directory`.
+fn tell_through<D: Docker>(
+    bank: &mut Bank<'_, D>,
+    directory: &Path,
+    value: &serde_json::Value,
+    name: &str,
+) -> bool {
+    let part = directory.join(format!(".{name}-{}", uuid::Uuid::new_v4().simple()));
+    let told = fs::write(&part, value.to_string()).is_ok() && tell_daemon(bank, &part, name);
+    let _ = fs::remove_file(&part);
+    told
+}
+
+/// What `/data/<name>` in the daemon holds, if it is up and has that file.
+pub(in crate::cli) fn asked(name: &str) -> Option<serde_json::Value> {
+    let mut runner = docker::Real {
+        program: docker::program().ok()?,
+        interruptible: false,
+    };
+    let (_, daemon) = bank::containers(&Selectors::default());
+    asked_of(&mut runner, &daemon, name)
+}
+
+fn asked_of(docker: &mut impl Docker, daemon: &str, name: &str) -> Option<serde_json::Value> {
+    let path = format!("/data/{name}");
+    let args = ["exec", daemon, "cat", &path].map(str::to_owned);
+    let ran = docker.run(&args, Duration::from_secs(30));
+    ran.ok()
+        .then(|| serde_json::from_slice(&ran.stdout).ok())
+        .flatten()
+}
+
+/// The last backup by one of the checkout's scripts, as the daemon's record
+/// of the last backup tells it. This command's own record names the container
+/// it is of, which the scripts' never does, and carries the time of the
+/// script's that it replaced.
+pub(in crate::cli) fn by_script(last: &serde_json::Value) -> Option<&str> {
+    let key = match last.get("container") {
+        None => "created_at",
+        Some(_) => "script_at",
+    };
+    last[key].as_str()
+}
+
+struct Reporting<H: Host> {
+    inner: H,
+    on_stderr: bool,
+    report: Report,
+}
+
+impl<H: Host> Host for Reporting<H> {
     fn info(&mut self, line: &str) {
-        self.0.error(line);
+        if self.on_stderr {
+            self.inner.error(line);
+        } else {
+            self.inner.info(line);
+        }
     }
     fn error(&mut self, line: &str) {
-        self.0.error(line);
+        if let Some(reason) = line.strip_prefix(FAILED) {
+            self.report.reason = Some(reason.to_owned());
+        }
+        self.inner.error(line);
+    }
+    fn completed(&mut self) {
+        self.report.complete = true;
+    }
+    fn shrunk(&mut self, lost: String) {
+        self.report.shrunk = Some(lost);
+    }
+    fn lock_busy(&mut self) {
+        self.report.soon = true;
     }
     fn health(&mut self, url: &str) -> Option<serde_json::Value> {
-        self.0.health(url)
+        self.inner.health(url)
     }
     fn sleep(&mut self, duration: Duration) {
-        self.0.sleep(duration);
+        self.inner.sleep(duration);
     }
     fn stamp(&mut self) -> String {
-        self.0.stamp()
+        self.inner.stamp()
     }
     fn run_tag(&mut self) -> String {
-        self.0.run_tag()
+        self.inner.run_tag()
     }
     fn now(&mut self) -> String {
-        self.0.now()
+        self.inner.now()
     }
-    fn host_space(&mut self, directory: &str) -> bank::Step<()> {
-        self.0.host_space(directory)
+    fn host_space(&mut self, directory: &str, floor: u128) -> bank::Step<()> {
+        self.inner.host_space(directory, floor)
     }
 }
 
@@ -197,6 +438,7 @@ fn run_with(request: &Request, host: &mut impl Host) -> u8 {
     match result {
         Ok(code) => code,
         Err(super::LockRefusal::Busy(pid)) => {
+            host.lock_busy();
             failed(
                 host,
                 &format!(
@@ -259,7 +501,7 @@ pub(super) fn backup<D: Docker, H: Host>(
     }
     let out = match &request.out {
         Some(out) => out.clone(),
-        None => data_dir.join("backups"),
+        None => data_dir.join(FOLDER),
     };
     let out = std::path::absolute(&out).unwrap_or(out);
     let shown = out.to_string_lossy().into_owned();
@@ -296,7 +538,8 @@ pub(super) fn backup<D: Docker, H: Host>(
         }
         Err(stop) => return refusal(host, stop),
     }
-    for (path, outcome) in sweep_parts(Path::new(&resolved), SystemTime::now()) {
+    let folder = Path::new(&resolved);
+    for (path, outcome) in sweep_parts(folder, SystemTime::now()) {
         match outcome {
             Ok(()) => host.info(&format!(
                 "removed partial file an interrupted backup left: {}",
@@ -309,9 +552,15 @@ pub(super) fn backup<D: Docker, H: Host>(
         }
     }
     let run_tag = host.run_tag();
+    let database = bank::database_size(&mut bank, &chosen);
+    let floor = room(database, bank::state_size(&mut bank));
     let checks = host
-        .host_space(&resolved)
-        .and_then(|()| bank.storage_space(&chosen.image, &run_tag));
+        .host_space(&resolved, floor)
+        .map_err(|stop| {
+            let known = host.host_space(&resolved, 0).is_ok();
+            short_of_room(stop, if known { taken(folder) } else { 0 })
+        })
+        .and_then(|()| bank.storage_space(&chosen.image, &run_tag, floor));
     if let Err(stop) = checks {
         return refusal(host, stop);
     }
@@ -344,12 +593,10 @@ pub(super) fn backup<D: Docker, H: Host>(
     };
     let pair = match safety::backup(&mut bank, &target, &stamp) {
         Ok(pair) => pair,
-        Err(stop) => {
-            if bank.docker.interrupted() {
-                return refusal(host, Stop("interrupted".into(), 130));
-            }
-            return refusal(host, stop);
+        Err(_) if bank.docker.interrupted() => {
+            return refusal(host, Stop("interrupted".into(), 130));
         }
+        Err(stop) => return refusal(host, stop),
     };
     let dump = pair.dump.clone().expect("the database is included");
     let published = [dump.as_path(), pair.state.as_path()];
@@ -385,6 +632,7 @@ pub(super) fn backup<D: Docker, H: Host>(
             return 1;
         }
     }
+    host.completed();
     host.info(&format!("bank dump:     {}", dump.display()));
     host.info(&format!("state archive: {}", pair.state.display()));
     if let Some(message) = unchecked {
@@ -435,13 +683,40 @@ pub(super) fn backup<D: Docker, H: Host>(
             return repair_failed;
         }
     };
+    let own = own_pairs(
+        &mut bank,
+        host,
+        &Finished {
+            folder,
+            data_dir,
+            stamp: &stamp,
+            counts: &pair.counts,
+            container: &chosen.pg,
+            database: &chosen.db,
+            named: request.names_a_bank(),
+        },
+    );
+    // From here on earlier backups go, never after a Ctrl-C.
+    if bank.docker.interrupted() {
+        failed(
+            host,
+            "the backup above is complete, but the run was interrupted before the earlier ones were rotated; none was removed",
+        );
+        return 130;
+    }
+    let Some(own) = own else {
+        return repair_failed;
+    };
     let rotation = rotate(
-        Path::new(&resolved),
+        folder,
         request.keep_days,
+        request.thin,
         &keep,
         &protected,
+        &own,
         SystemTime::now(),
     );
+    retention::sweep_manifests(folder, &rotation.removed);
     for path in &rotation.removed {
         host.info(&format!("rotated out:   {}", path.display()));
     }
@@ -467,6 +742,212 @@ pub(super) fn backup<D: Docker, H: Host>(
     repair_failed
 }
 
+/// The room to ask for, by the bank's size now and not by an earlier copy's:
+/// one and a half times the database and `/data`, and 2 GiB for everything
+/// else. A copy is compressed; measured ones took 55 to 70% of the bank. A
+/// half that nobody can measure (`/data`, while the daemon is stopped) counts
+/// as the rest of a restore's floor.
+fn room(database: Option<u128>, state: Option<u128>) -> u128 {
+    let size = database.unwrap_or(0).saturating_add(state.unwrap_or(0));
+    let rest = if database.is_some() && state.is_some() {
+        bank::BACKUP_FREE
+    } else {
+        bank::MIN_FREE
+    };
+    rest.saturating_add(size.saturating_add(size / 2))
+}
+
+/// The refusal of a folder without room, with what the backups there take: on
+/// a small disk they are what fills it.
+fn short_of_room(Stop(message, code): Stop, taken: u128) -> Stop {
+    if taken == 0 {
+        return Stop(message, code);
+    }
+    let message = message.replace(". Nothing was changed", "");
+    Stop(
+        format!(
+            "{message}. The backups there take {}; if you do not need the oldest ones, delete them",
+            bank::gib(taken)
+        ),
+        code,
+    )
+}
+
+/// The bytes that this command's files in `folder` take.
+fn taken(folder: &Path) -> u128 {
+    fs::read_dir(folder).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_str().and_then(rotation_name).is_some())
+            .filter_map(|entry| Some(u128::from(entry.metadata().ok()?.len())))
+            .sum()
+    })
+}
+
+/// The pair one run just wrote, and of which bank.
+struct Finished<'a> {
+    folder: &'a Path,
+    data_dir: &'a Path,
+    stamp: &'a str,
+    counts: &'a retention::Counts,
+    container: &'a str,
+    database: &'a str,
+    named: bool,
+}
+
+/// Say whose the new pair is, there and to the daemon, and which pairs in the
+/// folder are the same bank's: rotation touches no other. `None`, with the
+/// reason said, when nobody can tell.
+fn own_pairs<D: Docker, H: Host>(
+    bank: &mut Bank<'_, D>,
+    host: &mut H,
+    of: &Finished<'_>,
+) -> Option<HashSet<String>> {
+    let Finished { folder, .. } = *of;
+    let computer = match retention::computer(of.data_dir) {
+        Ok(computer) => computer,
+        Err(error) => {
+            host.error(&format!(
+                "warning: the backup is complete, but this computer's mark in {} could not be read or written ({error}), so nobody can tell which earlier backups are its own and none was removed; make that folder writable",
+                of.data_dir.display()
+            ));
+            return None;
+        }
+    };
+    let whose = retention::Bank {
+        computer,
+        container: of.container.to_owned(),
+        database: of.database.to_owned(),
+        named: of.named,
+    };
+    let now = SystemTime::now();
+    let manifest = retention::manifest(of.stamp, &whose, of.counts, now);
+    if let Err(error) = retention::write_manifest(folder, of.stamp, &manifest) {
+        host.error(&format!(
+            "warning: the backup is complete, but the note that says whose it is could not be written to {} ({error}), so no later backup removes it; make that folder writable",
+            folder.display()
+        ));
+    }
+    // A bank named in the options may not be the one this daemon serves.
+    if !of.named {
+        let daemon = bank.daemon.clone();
+        let last = asked_of(bank.docker, &daemon, LAST_BACKUP);
+        if !record(bank, of.data_dir, last, manifest.clone()) {
+            host.error(&format!(
+                "warning: the backup is complete, but the daemon in {daemon} could not be told, so /health and the session briefing may show an older one until the next backup"
+            ));
+        }
+    }
+    let pairs = match retention::scan(folder, &whose) {
+        Ok(pairs) => pairs,
+        Err(error) => {
+            host.error(&format!(
+                "warning: the backup is complete, but the earlier ones in {} could not be looked through ({error}), so none was removed; make that folder readable",
+                folder.display()
+            ));
+            return None;
+        }
+    };
+    if !pairs.unnamed.is_empty() {
+        host.info(&format!(
+            "earlier backups in {} that do not say which bank they are of: {}. They stay; delete them yourself if you do not need them",
+            folder.display(),
+            pairs.unnamed.len()
+        ));
+    }
+    if let Some(lost) = retention::shrunk(&pairs.own, now, &manifest) {
+        host.shrunk(lost);
+    }
+    Some(pairs.own.into_iter().map(|pair| pair.stamp).collect())
+}
+
+const WEEK: i32 = 7;
+/// Seven days hold this many daily pairs. As many stay after days without a
+/// backup, or three new ones would push out the last from before a loss.
+const DAILY: usize = 8;
+/// How many weekly pairs stay beyond the daily ones, and how many monthly
+/// ones beyond those.
+const WEEKS: usize = 4;
+const MONTHS: usize = 6;
+/// A month here is four weeks, so that it begins where a week does.
+const MONTH: i32 = 4 * WEEK;
+
+/// Which of these stamps (all past `--keep-days`) stay: the first of each of
+/// the newest weeks, and before those the first of each of the newest months.
+/// Weeks and months have fixed beginnings, so a pair kept today is not
+/// dropped tomorrow for another one of the same week, and the first of a
+/// month was the first of its week.
+fn thinned<'a>(old: impl Iterator<Item = &'a str>) -> HashSet<String> {
+    use chrono::Datelike;
+    let day = |stamp: &str| {
+        chrono::NaiveDate::parse_from_str(&stamp[..8], "%Y%m%d")
+            .map_or(0, |day| day.num_days_from_ce())
+    };
+    let mut weeks: BTreeMap<i32, &str> = BTreeMap::new();
+    for stamp in old {
+        let first = weeks.entry(day(stamp) / WEEK).or_insert(stamp);
+        *first = (*first).min(stamp);
+    }
+    let firsts: Vec<&str> = weeks.into_values().collect();
+    let (before, weekly) = firsts.split_at(firsts.len().saturating_sub(WEEKS));
+    let mut months: BTreeMap<i32, &str> = BTreeMap::new();
+    for stamp in before {
+        months.entry(day(stamp) / MONTH).or_insert(stamp);
+    }
+    let monthly = months.into_values().rev().take(MONTHS);
+    weekly
+        .iter()
+        .copied()
+        .chain(monthly)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Write `manifest` as `/data/last-backup.json` in the running daemon, for
+/// `/health` and the session briefing. Written as the owner of `/data`, the
+/// daemon's account: it cannot read a private file `docker cp` brings in, and
+/// the installer and the next backup repair or refuse a file it cannot write.
+/// The backup is complete either way, so a failure is only said.
+fn record<D: Docker>(
+    bank: &mut Bank<'_, D>,
+    data_dir: &Path,
+    last: Option<serde_json::Value>,
+    mut manifest: serde_json::Value,
+) -> bool {
+    // `update` must still see that a checkout's script backs this bank up.
+    if let Some(at) = last.as_ref().and_then(by_script) {
+        manifest["script_at"] = at.into();
+    }
+    tell_through(bank, data_dir, &manifest, LAST_BACKUP)
+}
+
+fn tell_daemon<D: Docker>(bank: &mut Bank<'_, D>, path: &Path, name: &str) -> bool {
+    const OWNER: &str = "stat -c %u:%g /data";
+    const WRITE: &str = r#"cat > "/data/.$1.part" && mv -f "/data/.$1.part" "/data/$1""#;
+    let daemon = bank.daemon.clone();
+    let argv = |args: &[&str]| args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let asked = bank.docker.run_io(
+        &argv(&["exec", &daemon, "sh", "-c", OWNER]),
+        bank::MINUTE,
+        docker::Input::Null,
+        docker::Output::Capture,
+    );
+    let owner = String::from_utf8_lossy(&asked.stdout).trim().to_owned();
+    if !asked.ok() || owner.is_empty() || !owner.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return false;
+    }
+    bank.docker
+        .run_io(
+            &argv(&[
+                "exec", "-i", "-u", &owner, &daemon, "sh", "-c", WRITE, "_", name,
+            ]),
+            bank::MINUTE,
+            docker::Input::File(path),
+            docker::Output::Capture,
+        )
+        .ok()
+}
+
 /// A killed backup's partial files stop changing; one changed this recently
 /// may still be written by a backup that takes no update lock (a 0.23.x
 /// client), so it is left alone.
@@ -484,7 +965,9 @@ fn sweep_parts(directory: &Path, now: SystemTime) -> Vec<(PathBuf, std::io::Resu
         .filter_map(|entry| {
             let name = entry.file_name();
             let name = name.to_str()?.strip_suffix(".part")?;
-            rotation_name(name)?;
+            if rotation_name(name).is_none() && retention::manifest_stamp(name).is_none() {
+                return None;
+            }
             let path = entry.path();
             let meta = fs::symlink_metadata(&path).ok()?;
             if !meta.is_file() {
@@ -510,7 +993,7 @@ fn note_stamp(name: &str) -> Option<&str> {
 }
 
 /// `YYYYmmdd-HHMMSS-<8 lowercase hex>`.
-fn stamp_shape(stamp: &str) -> bool {
+pub(super) fn stamp_shape(stamp: &str) -> bool {
     let bytes = stamp.as_bytes();
     let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
     let hex = |range: std::ops::Range<usize>| {
@@ -528,7 +1011,7 @@ fn stamp_shape(stamp: &str) -> bool {
 
 /// Which half of a pair one of this command's names is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Half {
+pub(super) enum Half {
     Dump = 0,
     State = 1,
 }
@@ -536,7 +1019,7 @@ enum Half {
 /// `pseudolife_memory-YYYYmmdd-HHMMSS-<8 hex>.sql.gz` or
 /// `pseudolife_state-...tgz`: this command's own names, nothing else; the
 /// half and the stamp.
-fn rotation_name(name: &str) -> Option<(Half, &str)> {
+pub(super) fn rotation_name(name: &str) -> Option<(Half, &str)> {
     let (half, stamp) = if let Some(stamp) = name
         .strip_prefix("pseudolife_memory-")
         .and_then(|rest| rest.strip_suffix(".sql.gz"))
@@ -613,7 +1096,7 @@ pub(super) fn journal_files(data_dir: &Path) -> Result<HashSet<PathBuf>, String>
     Ok(files)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     a == b
         || match (fs::canonicalize(a), fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,
@@ -637,16 +1120,21 @@ pub(super) struct Rotation {
 /// (a dump and an archive of one stamp) is kept or removed whole. The newest
 /// three complete pairs, this run's files and every file a restore journal
 /// names are kept; an older pair goes once both halves are older than
-/// `keep_days`. A half without its partner (a state-only pair of a 0.23.x
-/// restore, a hand-deleted half, a run killed between its renames) never
-/// counts as a pair and is never removed, only listed. Runs only after this
-/// run's pair was written. A NaN or `+inf` `keep_days` removes nothing; a
-/// negative one (`-inf` too) keeps only the newest three pairs.
+/// `keep_days`, except with `thin` those [`thinned`] picks. A half without
+/// its partner (a state-only pair of a 0.23.x restore, a hand-deleted half, a
+/// run killed between its renames) never counts as a pair and is never
+/// removed, only listed. Runs only after this run's pair was written. Pairs
+/// that are not in `own` are neither counted nor removed. A NaN or `+inf`
+/// `keep_days` removes nothing; a negative one (`-inf` too) keeps only the
+/// newest three pairs. With `thin` the newest [`DAILY`] pairs stay whatever
+/// their age.
 pub(super) fn rotate(
     directory: &Path,
     keep_days: f64,
+    thin: bool,
     keep: &HashSet<PathBuf>,
     protected: &HashSet<PathBuf>,
+    own: &HashSet<String>,
     now: SystemTime,
 ) -> Rotation {
     let mut rotation = Rotation::default();
@@ -673,7 +1161,7 @@ pub(super) fn rotate(
             continue;
         };
         // A restore's safety pair under the backup names, kept by its note.
-        if noted.contains(stamp) {
+        if noted.contains(stamp) || !own.contains(stamp) {
             continue;
         }
         let path = entry.path();
@@ -697,9 +1185,17 @@ pub(super) fn rotate(
     let held = |path: &Path| {
         keep.iter().any(|k| same_file(k, path)) || protected.iter().any(|p| same_file(p, path))
     };
+    let thinned = if thin {
+        thinned(pairs.iter().filter_map(|(stamp, [dump, state])| {
+            (old(dump.as_ref()?) && old(state.as_ref()?)).then_some(stamp.as_str())
+        }))
+    } else {
+        HashSet::new()
+    };
     let mut complete = 0;
+    let newest = if thin { DAILY } else { 3 };
     // Newest stamp first.
-    for (_, [dump, state]) in pairs.into_iter().rev() {
+    for (stamp, [dump, state]) in pairs.into_iter().rev() {
         let (Some(dump), Some(state)) = (dump.clone(), state.clone()) else {
             rotation
                 .unpaired
@@ -707,7 +1203,12 @@ pub(super) fn rotate(
             continue;
         };
         complete += 1;
-        if complete <= 3 || held(&dump) || held(&state) || !(old(&dump) && old(&state)) {
+        if complete <= newest
+            || thinned.contains(&stamp)
+            || held(&dump)
+            || held(&state)
+            || !(old(&dump) && old(&state))
+        {
             continue;
         }
         // The archive goes first; when it cannot, the pair stays whole.
@@ -740,6 +1241,7 @@ mod tests {
             db_port: Some(5432),
             out: Some(out.to_path_buf()),
             keep_days: 7.0,
+            thin: false,
         }
     }
 
@@ -777,6 +1279,32 @@ mod tests {
             .unwrap_or_default();
         names.sort();
         names
+    }
+
+    /// The containers of an ordinary install, for a request that names none.
+    fn named_as_installed() -> Fake {
+        let url = "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://u:x@pseudolife-pg:5432/bank";
+        let daemon = json!([{
+            "Image": "img",
+            "State": {"Running": true},
+            "Config": {"Env": [url, "PATH=/bin"], "User": "pseudolife"},
+            "NetworkSettings": {"Networks": {"stack": {"IPAddress": "10.0.0.3"}}},
+            "Mounts": [{"Destination": "/data", "Source": ""}],
+        }]);
+        let pg = json!([{
+            "State": {"Running": true},
+            "Config": {"Env": ["PATH=/bin"]},
+            "NetworkSettings": {"Networks": {"stack": {"Aliases": ["pseudolife-pg"], "IPAddress": "10.0.0.2"}}},
+        }]);
+        Fake {
+            docs: [
+                (bank::DAEMON_CONTAINER.to_owned(), daemon.to_string()),
+                (bank::PG_CONTAINER.to_owned(), pg.to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Fake::default()
+        }
     }
 
     fn volume_fake() -> Fake {
@@ -866,7 +1394,7 @@ mod tests {
         let out = dir.0.join("backups");
         fs::create_dir_all(&out).unwrap();
         for day in 1..=4 {
-            pair(&out, day, 0, 30);
+            own_pair(&out, day, 30);
         }
         let before = names(&out).len();
         let mut docker = volume_fake();
@@ -936,7 +1464,7 @@ mod tests {
         // A scheduled backup on such a host must still rotate.
         fs::create_dir_all(&out).unwrap();
         for day in 1..=4 {
-            pair(&out, day, 0, 30);
+            own_pair(&out, day, 30);
         }
         let mut host = ready_host();
         let code = backup(&mut docker, &mut host, &request(&out), &dir.0);
@@ -974,6 +1502,7 @@ mod tests {
         assert_eq!(
             names(&out),
             [
+                format!("pseudolife_backup-{STAMP}.json"),
                 format!("pseudolife_memory-{STAMP}.sql.gz"),
                 format!("pseudolife_state-{STAMP}.tgz")
             ]
@@ -1189,12 +1718,146 @@ mod tests {
         let state = d.join(format!("pseudolife_state-{stamp}.tgz"));
         aged(&dump, days_old);
         aged(&state, days_old);
+        // A dump whose rows can be counted, as every real one's can.
+        let old = fs::metadata(&dump).unwrap().modified().unwrap();
+        fs::write(
+            &dump,
+            super::super::execute_tests::gz(b"SELECT 1;\n-- PostgreSQL database dump complete\n"),
+        )
+        .unwrap();
+        let file = fs::File::options().write(true).open(&dump).unwrap();
+        file.set_modified(old).unwrap();
         [dump, state]
+    }
+
+    /// The same, of the bank `request` names.
+    fn own_pair(d: &Path, day: u32, days_old: u64) -> [PathBuf; 2] {
+        let bank = retention::Bank {
+            computer: retention::computer(d.parent().unwrap()).unwrap(),
+            container: "p".into(),
+            database: "db".into(),
+            named: true,
+        };
+        let stamp = format!("2026110{day}-000000-0000000{day}");
+        let manifest = retention::manifest(&stamp, &bank, &Default::default(), SystemTime::now());
+        retention::write_manifest(d, &stamp, &manifest).unwrap();
+        pair(d, day, 0, days_old)
+    }
+
+    /// Rotate a folder whose pairs are all this bank's.
+    fn rotate_all(
+        d: &Path,
+        keep_days: f64,
+        thin: bool,
+        keep: &HashSet<PathBuf>,
+        protected: &HashSet<PathBuf>,
+        now: SystemTime,
+    ) -> Rotation {
+        let own = names(d)
+            .iter()
+            .filter_map(|name| Some(rotation_name(name)?.1.to_owned()))
+            .collect();
+        rotate(d, keep_days, thin, keep, protected, &own, now)
     }
 
     fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
         paths.sort();
         paths
+    }
+
+    /// Two years of a backup a day, whatever weekday the first one fell on.
+    #[test]
+    fn a_daily_backup_keeps_a_week_then_four_weekly_and_six_monthly_pairs() {
+        for start in [0, 3, 6, 17] {
+            let dir = Dir::new();
+            let first =
+                chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(start);
+            let none = HashSet::new();
+            for day in 0..500_u64 {
+                let date = first + chrono::Days::new(day);
+                let at = date.and_hms_opt(3, 0, 0).unwrap().and_utc();
+                let now = SystemTime::from(at);
+                let stamp = format!("{}-030000-{day:08x}", date.format("%Y%m%d"));
+                for name in [
+                    format!("pseudolife_memory-{stamp}.sql.gz"),
+                    format!("pseudolife_state-{stamp}.tgz"),
+                ] {
+                    fs::File::create(dir.0.join(name))
+                        .unwrap()
+                        .set_modified(now)
+                        .unwrap();
+                }
+                rotate_all(&dir.0, 7.0, true, &none, &none, now);
+                if day < 220 {
+                    continue;
+                }
+                let mut ages: Vec<u64> = names(&dir.0)
+                    .iter()
+                    .filter_map(|name| rotation_name(name))
+                    .filter(|(half, _)| *half == Half::Dump)
+                    .map(|(_, stamp)| day - u64::from_str_radix(&stamp[16..], 16).unwrap())
+                    .collect();
+                ages.sort_unstable();
+                let (daily, older) = ages.split_at(8);
+                assert_eq!(daily, [0, 1, 2, 3, 4, 5, 6, 7], "{start} {day}");
+                assert_eq!(older.len(), 4 + 6, "{start} {day}: {older:?}");
+                assert!((8..=14).contains(&older[0]), "{start} {day}: {older:?}");
+                let gaps: Vec<u64> = older.windows(2).map(|pair| pair[1] - pair[0]).collect();
+                assert_eq!(gaps[..3], [7, 7, 7], "{start} {day}");
+                assert!((7..=28).contains(&gaps[3]), "{start} {day}: {gaps:?}");
+                assert_eq!(gaps[4..], [28; 5], "{start} {day}");
+            }
+        }
+    }
+
+    /// The job's run on this day after 1 December 2026: its new pair.
+    fn daily_run(dir: &Dir, day: u64) -> [PathBuf; 2] {
+        let none = HashSet::new();
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(day);
+        let now = SystemTime::from(date.and_hms_opt(3, 0, 0).unwrap().and_utc());
+        let stamp = format!("{}-030000-{day:08x}", date.format("%Y%m%d"));
+        let made = [
+            format!("pseudolife_memory-{stamp}.sql.gz"),
+            format!("pseudolife_state-{stamp}.tgz"),
+        ]
+        .map(|name| dir.0.join(name));
+        for path in &made {
+            let file = fs::File::create(path).unwrap();
+            file.set_modified(now).unwrap();
+        }
+        rotate_all(&dir.0, 7.0, true, &none, &none, now);
+        made
+    }
+
+    /// The computer was off, then the bank was lost and began again empty.
+    /// Whoever notices within a week still has the last backup before that.
+    #[test]
+    fn after_days_without_a_backup_the_last_one_stays_for_a_week_of_new_ones() {
+        for (start, off) in (0..7).flat_map(|start| [0, 3, 5, 9, 30].map(|off| (start, off))) {
+            let dir = Dir::new();
+            let made: Vec<_> = (start..start + 40)
+                .map(|day| daily_run(&dir, day))
+                .collect();
+            let last = made.last().unwrap();
+            for new in 0..7 {
+                daily_run(&dir, start + 40 + off + new);
+                assert!(last.iter().all(|path| path.exists()), "{start} {off} {new}");
+            }
+        }
+    }
+
+    /// To a run three years ahead every backup is old.
+    #[test]
+    fn a_clock_far_ahead_for_one_run_leaves_the_last_seven_days() {
+        for start in 0..7 {
+            let dir = Dir::new();
+            let made: Vec<_> = (start..start + 60)
+                .map(|day| daily_run(&dir, day))
+                .collect();
+            daily_run(&dir, start + 60 + 1095);
+            let mut week = made.iter().rev().take(7).flatten();
+            assert!(week.all(|path| path.exists()), "{start}");
+        }
     }
 
     #[test]
@@ -1233,10 +1896,10 @@ mod tests {
         let protected: HashSet<PathBuf> = [pairs[0][0].clone()].into_iter().collect();
         let now = SystemTime::now();
         for keep_days in [f64::NAN, f64::INFINITY, 365.0] {
-            let rotation = rotate(d, keep_days, &keep, &protected, now);
+            let rotation = rotate_all(d, keep_days, false, &keep, &protected, now);
             assert!(rotation.removed.is_empty(), "{keep_days}: {rotation:?}");
         }
-        let rotation = rotate(d, 7.0, &keep, &protected, now);
+        let rotation = rotate_all(d, 7.0, false, &keep, &protected, now);
         // Newest three pairs kept (6, 5, 4); 1 is protected by the journal
         // and 3 by its restore note; only pair 2 goes, archive first.
         assert_eq!(
@@ -1253,7 +1916,35 @@ mod tests {
             assert_eq!(state.exists(), index != 1, "{}", state.display());
         }
         // A negative keep has nothing further to remove.
-        assert!(rotate(d, -1.0, &keep, &protected, now).removed.is_empty());
+        assert!(
+            rotate_all(d, -1.0, false, &keep, &protected, now)
+                .removed
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rotation_leaves_another_banks_pairs_alone_and_does_not_count_them() {
+        let dir = Dir::new();
+        let d = &dir.0;
+        let none = HashSet::new();
+        // Ours are the older ones: were the others counted, they would be the
+        // newest three and the weekly pairs, and all of ours would go.
+        let ours: Vec<_> = (1..=5u32)
+            .map(|day| pair(d, day, 1, 60 - u64::from(day)))
+            .collect();
+        let theirs: Vec<_> = (6..=9u32)
+            .map(|day| pair(d, day, 1, 60 - u64::from(day)))
+            .collect();
+        let own: HashSet<String> = ours
+            .iter()
+            .filter_map(|[dump, _]| rotation_name(dump.file_name()?.to_str()?))
+            .map(|(_, stamp)| stamp.to_owned())
+            .collect();
+        assert_eq!(own.len(), 5);
+        let rotation = rotate(d, 7.0, false, &none, &none, &own, SystemTime::now());
+        assert_eq!(sorted(rotation.removed), sorted(ours[..2].concat()));
+        assert!(theirs.iter().flatten().all(|path| path.exists()));
     }
 
     #[test]
@@ -1271,7 +1962,14 @@ mod tests {
         aged(&lone_dump, 30);
         let [bare_dump, gone_state] = pair(d, 4, 12, 30);
         fs::remove_file(&gone_state).unwrap();
-        let rotation = rotate(d, 7.0, &HashSet::new(), &HashSet::new(), SystemTime::now());
+        let rotation = rotate_all(
+            d,
+            7.0,
+            false,
+            &HashSet::new(),
+            &HashSet::new(),
+            SystemTime::now(),
+        );
         // The newest three complete pairs (5, 4, 3) stay; 2 and 1 go whole.
         assert_eq!(
             sorted(rotation.removed.clone()),
@@ -1311,10 +2009,10 @@ mod tests {
         // This run's pair carries the oldest stamp (a clock set back): still
         // kept, though outside the newest three by name.
         let keep: HashSet<PathBuf> = pairs[0].iter().cloned().collect();
-        let rotation = rotate(d, 7.0, &keep, &HashSet::new(), SystemTime::now());
+        let rotation = rotate_all(d, 7.0, false, &keep, &HashSet::new(), SystemTime::now());
         assert!(rotation.removed.is_empty(), "{rotation:?}");
         aged(&pairs[1][1], 30);
-        let rotation = rotate(d, 7.0, &keep, &HashSet::new(), SystemTime::now());
+        let rotation = rotate_all(d, 7.0, false, &keep, &HashSet::new(), SystemTime::now());
         assert_eq!(rotation.removed, [pairs[1][1].clone(), pairs[1][0].clone()]);
         assert!(pairs[0].iter().all(|path| path.exists()));
     }
@@ -1335,7 +2033,14 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let state = d.join("pseudolife_state-20261001-000000-00000001.tgz");
         aged(&state, 30);
-        let rotation = rotate(d, 7.0, &HashSet::new(), &HashSet::new(), SystemTime::now());
+        let rotation = rotate_all(
+            d,
+            7.0,
+            false,
+            &HashSet::new(),
+            &HashSet::new(),
+            SystemTime::now(),
+        );
         assert_eq!(
             rotation.removed,
             [
@@ -1446,7 +2151,7 @@ mod tests {
     /// Five complete pairs a month old in `out`.
     fn old_backups(out: &Path) -> Vec<PathBuf> {
         fs::create_dir_all(out).unwrap();
-        (1..=5).flat_map(|day| pair(out, day, 0, 30)).collect()
+        (1..=5).flat_map(|day| own_pair(out, day, 30)).collect()
     }
 
     #[test]
@@ -1478,6 +2183,392 @@ mod tests {
                 "{step}"
             );
         }
+    }
+
+    /// What the job and a user without options ask for.
+    fn plain_request(out: &Path) -> Request {
+        Request {
+            out: Some(out.to_path_buf()),
+            keep_days: 7.0,
+            thin: true,
+            ..Request::default()
+        }
+    }
+
+    /// A pair of the bank of an ordinary install, in its default folder.
+    fn installed_pair(dir: &Dir, day: u32, days_old: u64) -> [PathBuf; 2] {
+        let out = dir.0.join(FOLDER);
+        fs::create_dir_all(&out).unwrap();
+        let bank = retention::Bank {
+            computer: retention::computer(&dir.0).unwrap(),
+            container: bank::PG_CONTAINER.into(),
+            database: "bank".into(),
+            named: false,
+        };
+        let made = pair(&out, day, 0, days_old);
+        let stamp = format!("2026110{day}-000000-0000000{day}");
+        let at = SystemTime::now() - Duration::from_secs(days_old * 86_400);
+        let of = retention::manifest(&stamp, &bank, &Default::default(), at);
+        retention::write_manifest(&out, &stamp, &of).unwrap();
+        made
+    }
+
+    /// The backups of an earlier release, which a user may have kept on
+    /// purpose, and one of another computer that was killed before it said
+    /// whose it is.
+    #[test]
+    fn a_backup_that_does_not_say_whose_it_is_is_never_removed() {
+        for thin in [true, false] {
+            let dir = Dir::new();
+            let out = dir.0.join(FOLDER);
+            fs::create_dir_all(&out).unwrap();
+            let unnamed: Vec<PathBuf> = (1..=9).flat_map(|day| pair(&out, day, 7, 400)).collect();
+            let own: Vec<PathBuf> = (1..=9)
+                .flat_map(|day| installed_pair(&dir, day, 60))
+                .collect();
+            let mut host = ready_host();
+            let asked = Request {
+                out: None,
+                thin,
+                ..plain_request(&out)
+            };
+            let code = backup(&mut named_as_installed(), &mut host, &asked, &dir.0);
+            assert_eq!(code, 0, "{:?}", host.errors);
+            assert!(unnamed.iter().all(|path| path.exists()), "{thin}");
+            assert!(own.iter().any(|path| !path.exists()), "{thin}");
+            assert!(
+                host.info
+                    .iter()
+                    .any(|line| line.contains("which bank they are of: 9. They stay")),
+                "{:?}",
+                host.info
+            );
+        }
+    }
+
+    #[test]
+    fn a_ctrl_c_while_the_daemon_is_told_removes_no_earlier_backup() {
+        let run = |interrupt_after| {
+            let dir = Dir::new();
+            let out = dir.0.join("backups");
+            fs::create_dir_all(&out).unwrap();
+            let old: Vec<PathBuf> = (1..=9)
+                .flat_map(|day| installed_pair(&dir, day, 30))
+                .collect();
+            let mut docker = Fake {
+                interrupt_after,
+                ..named_as_installed()
+            };
+            let mut host = ready_host();
+            let code = backup(&mut docker, &mut host, &plain_request(&out), &dir.0);
+            let last = |call: &Vec<String>| call.last().is_some_and(|a| a == "last-backup.json");
+            let told = docker.calls.iter().position(last);
+            let left = old.iter().filter(|path| path.exists()).count();
+            (code, left, told, host.errors.join("\n"))
+        };
+        // The newest seven beside the new one, and the first of its week.
+        let (code, left, told, _) = run(None);
+        assert_eq!((code, left), (0, 16));
+        assert!(told.is_some());
+        let (code, left, _, said) = run(told);
+        assert_eq!((code, left), (130, 18));
+        assert!(
+            said.contains("the backup above is complete, but the run was interrupted"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_full_disk_says_what_the_backups_there_take_and_removes_none() {
+        let dir = Dir::new();
+        let out = dir.0.join("backups");
+        let mut host = FakeHost {
+            disk: Some((bank::MIN_FREE, out.clone())),
+            ..ready_host()
+        };
+        let old = old_backups(&out);
+        fs::write(&old[0], vec![0; 1024 * 1024]).unwrap();
+        assert_eq!(backup(&mut fake(""), &mut host, &request(&out), &dir.0), 2);
+        let said = host.errors.join("\n");
+        assert!(
+            said.contains("The backups there take 0.1 GiB; if you do not need the oldest ones, delete them. No backup was written"),
+            "{said}"
+        );
+        assert!(old.iter().all(|path| path.exists()));
+
+        // Without any there, and where nobody can tell the free space, there
+        // is nothing to add.
+        fs::remove_dir_all(&out).unwrap();
+        for no_space in [false, true] {
+            let mut host = FakeHost {
+                disk: Some((1, out.clone())),
+                no_space,
+                ..ready_host()
+            };
+            if no_space {
+                old_backups(&out);
+            }
+            assert_eq!(backup(&mut fake(""), &mut host, &request(&out), &dir.0), 2);
+            assert!(!host.errors[0].contains("The backups there"), "{no_space}");
+        }
+    }
+
+    #[test]
+    fn a_backup_asks_for_the_room_of_the_bank_as_it_is_now() {
+        // `du` in KiB, the free space, and whether that is enough.
+        let gib = bank::BACKUP_FREE / 2;
+        for (packs, free, code) in [
+            (Some(4 * 1024 * 1024), 7 * gib, 2),
+            (Some(4 * 1024 * 1024), 9 * gib, 0),
+            (Some(100), 3 * gib, 0),
+            // Nobody can say: the floor of a restore.
+            (None, 7 * gib, 2),
+            (None, 9 * gib, 0),
+        ] {
+            let dir = Dir::new();
+            let out = dir.0.join("backups");
+            // Small ones from before the bank grew say nothing.
+            old_backups(&out);
+            let mut docker = Fake {
+                state_kib: packs,
+                ..fake("")
+            };
+            let mut host = FakeHost {
+                disk: Some((free, out.clone())),
+                ..ready_host()
+            };
+            let ended = backup(&mut docker, &mut host, &request(&out), &dir.0);
+            assert_eq!(ended, code, "{packs:?} {free}: {:?}", host.errors);
+        }
+    }
+
+    #[test]
+    fn a_big_database_asks_for_its_room_also_while_the_daemon_is_stopped() {
+        let gib = bank::BACKUP_FREE / 2;
+        assert_eq!(room(Some(20 * gib), Some(4 * gib)), 38 * gib);
+        assert_eq!(room(Some(20 * gib), None), 38 * gib);
+        assert_eq!(room(None, Some(20 * gib)), 38 * gib);
+        assert_eq!(room(None, None), bank::MIN_FREE);
+        assert_eq!(room(Some(u128::MAX), None), u128::MAX);
+    }
+
+    #[test]
+    fn the_daemon_hears_only_of_its_own_banks_backup() {
+        let told = |request: &Request, dir: &Dir| {
+            let mut docker = named_as_installed();
+            let mut host = ready_host();
+            assert_eq!(
+                backup(&mut docker, &mut host, request, &dir.0),
+                0,
+                "{:?}",
+                host.errors
+            );
+            // In a file of its own account's: one of root's would stop the
+            // next installer run.
+            docker.calls.iter().any(|call| {
+                call.join(" ")
+                    .starts_with("exec -i -u 10001:10001 pseudolife-mcp-daemon ")
+                    && call.last().is_some_and(|name| name == "last-backup.json")
+            })
+        };
+        let dir = Dir::new();
+        let mut asked = plain_request(&dir.0.join("backups"));
+        assert!(told(&asked, &dir));
+        asked.db = Some("other".into());
+        assert!(!told(&asked, &dir));
+    }
+
+    #[test]
+    fn a_backup_by_hand_does_not_hide_the_scripts_one_from_update() {
+        let dir = Dir::new();
+        let asked = plain_request(&dir.0.join("backups"));
+        let mut docker = named_as_installed();
+        docker.last_backup = Some(r#"{"created_at": "2026-12-30T16:17:00Z"}"#.into());
+        // The second run finds the first one's record.
+        for run in 0..2 {
+            let mut host = FakeHost {
+                run,
+                ..ready_host()
+            };
+            assert_eq!(backup(&mut docker, &mut host, &asked, &dir.0), 0);
+            let told: serde_json::Value =
+                serde_json::from_str(docker.last_backup.as_ref().unwrap()).unwrap();
+            assert_eq!(told["container"], bank::PG_CONTAINER, "{told}");
+            assert_eq!(by_script(&told), Some("2026-12-30T16:17:00Z"), "{told}");
+        }
+    }
+
+    #[test]
+    fn the_job_goes_by_the_newest_whole_pair_of_its_own_bank() {
+        let dir = Dir::new();
+        assert_eq!(last_good_in(&dir.0), None);
+        let out = dir.0.join("backups");
+        fs::create_dir(&out).unwrap();
+        // A bank named by hand, and half a pair, are no backup of this one.
+        own_pair(&out, 9, 0);
+        let [_, state] = pair(&out, 8, 0, 1);
+        fs::remove_file(state).unwrap();
+        assert_eq!(last_good_in(&dir.0), None);
+        let mut host = ready_host();
+        let asked = Request {
+            out: None,
+            ..plain_request(&out)
+        };
+        assert_eq!(
+            backup(&mut named_as_installed(), &mut host, &asked, &dir.0),
+            0,
+            "{:?}",
+            host.errors
+        );
+        let age = last_good_in(&dir.0).unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(60), "{age:?}");
+        // One from a clock that was ahead would hide it, and the job would
+        // back up every hour.
+        for ahead in installed_pair(&dir, 7, 0) {
+            fs::File::options()
+                .write(true)
+                .open(ahead)
+                .unwrap()
+                .set_modified(SystemTime::now() + Duration::from_secs(86_400))
+                .unwrap();
+        }
+        assert!(last_good_in(&dir.0).unwrap() <= SystemTime::now());
+    }
+
+    #[test]
+    fn a_backup_from_before_the_job_holds_only_the_first_one_up() {
+        let dir = Dir::new();
+        let out = dir.0.join(FOLDER);
+        fs::create_dir(&out).unwrap();
+        // By this morning's update, which left it without a word whose it is.
+        pair(&out, 9, 0, 0);
+        assert!(last_good_in(&dir.0).is_some());
+        // Later such a pair is another computer's, or one of a killed run.
+        installed_pair(&dir, 1, 3);
+        let age = last_good_in(&dir.0).unwrap().elapsed().unwrap();
+        assert!(age > Duration::from_secs(2 * 86_400), "{age:?}");
+    }
+
+    #[test]
+    fn after_a_restore_the_daemon_hears_of_the_newest_backup_again() {
+        let dir = Dir::new();
+        assert!(newest_manifest(&dir.0).is_none());
+        installed_pair(&dir, 1, 9);
+        installed_pair(&dir, 2, 1);
+        pair(&dir.0.join(FOLDER), 3, 7, 0);
+        let newest = newest_manifest(&dir.0).unwrap();
+        assert!(newest["dump"].as_str().unwrap().contains("20261102"));
+        let knows = |last: Option<&str>| {
+            let mut docker = named_as_installed();
+            docker.last_backup = last.map(str::to_owned);
+            let mut bank = Bank {
+                docker: &mut docker,
+                pg: bank::PG_CONTAINER.into(),
+                daemon: bank::DAEMON_CONTAINER.into(),
+            };
+            retell_through(&mut bank, &dir.0, newest.clone());
+            serde_json::from_str::<serde_json::Value>(&docker.last_backup.unwrap()).unwrap()
+        };
+        // Nothing, or the record that came back with the restored `/data`.
+        let old = r#"{"created_at": "2026-01-01T00:00:00Z", "container": "x"}"#;
+        for last in [None, Some(old)] {
+            assert_eq!(knows(last)["created_at"], newest["created_at"], "{last:?}");
+        }
+        // A later one, by the checkout's script, stays.
+        let later = r#"{"created_at": "2999-01-01T00:00:00Z"}"#;
+        assert_eq!(knows(Some(later))["created_at"], "2999-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn a_mark_nobody_can_read_brings_no_backup_every_hour() {
+        let dir = Dir::new();
+        fs::create_dir(dir.0.join("backup-computer.json")).unwrap();
+        let mut host = ready_host();
+        let asked = Request {
+            out: None,
+            ..plain_request(&dir.0)
+        };
+        assert_eq!(
+            backup(&mut named_as_installed(), &mut host, &asked, &dir.0),
+            0
+        );
+        assert!(
+            host.errors.join("\n").contains("this computer's mark"),
+            "{:?}",
+            host.errors
+        );
+        assert!(last_good_in(&dir.0).is_some());
+    }
+
+    #[test]
+    fn two_computers_that_share_a_folder_never_touch_each_others_backups() {
+        let shared = Dir::new();
+        let day = |stamp: &str| stamp[..8].to_owned();
+        let left = |dir: &Dir| -> HashSet<String> {
+            names(&dir.0)
+                .iter()
+                .filter_map(|name| Some(day(rotation_name(name)?.1)))
+                .collect()
+        };
+        // Both have the containers of an ordinary install. The first one is
+        // off for a year; the other goes on.
+        let (first, second) = (Dir::new(), Dir::new());
+        for (dir, days) in [(&first, 1..=4_u32), (&second, 5..=9)] {
+            let bank = retention::Bank {
+                computer: retention::computer(&dir.0).unwrap(),
+                container: bank::PG_CONTAINER.into(),
+                database: "bank".into(),
+                named: false,
+            };
+            for day in days {
+                pair(&shared.0, day, 0, 400);
+                let stamp = format!("2026110{day}-000000-0000000{day}");
+                let of = retention::manifest(&stamp, &bank, &Default::default(), SystemTime::now());
+                retention::write_manifest(&shared.0, &stamp, &of).unwrap();
+            }
+        }
+        // And one of an older release that names nobody.
+        pair(&shared.0, 1, 7, 400);
+        let mut host = ready_host();
+        let asked = Request {
+            thin: false,
+            ..plain_request(&shared.0)
+        };
+        assert_eq!(
+            backup(&mut named_as_installed(), &mut host, &asked, &second.0),
+            0
+        );
+        let mut there: Vec<String> = left(&shared).into_iter().collect();
+        there.sort();
+        // Of its own five the newest two and the new one.
+        let days = ["01", "02", "03", "04", "08", "09"].map(|day| format!("202611{day}"));
+        assert_eq!(there[..6], days, "{there:?}");
+        assert_eq!(there.len(), 7, "{there:?}");
+        assert!(
+            shared
+                .0
+                .join("pseudolife_memory-20261101-070000-00000001.sql.gz")
+                .exists()
+        );
+        assert!(
+            host.info
+                .iter()
+                .any(|line| line.contains("which bank they are of: 1. They stay")),
+            "{:?}",
+            host.info
+        );
+    }
+
+    #[test]
+    fn a_request_names_a_bank_with_any_of_its_options() {
+        assert!(request(Path::new("x")).names_a_bank());
+        let mut plain = Request {
+            out: Some("x".into()),
+            ..Request::default()
+        };
+        assert!(!plain.names_a_bank());
+        plain.db = Some("other".into());
+        assert!(plain.names_a_bank());
     }
 
     #[test]
@@ -1575,6 +2666,7 @@ mod tests {
         assert_eq!(
             names(&out),
             [
+                format!("pseudolife_backup-{STAMP}.json"),
                 format!("pseudolife_memory-{STAMP}.sql.gz"),
                 format!("pseudolife_state-{STAMP}.tgz")
             ]
@@ -1749,6 +2841,13 @@ mod tests {
         assert!(!message.contains(NOTHING), "{message}");
         // Nothing left: the ordinary ending.
         assert!(ours(&safety::with_leftovers("x".into(), &[])).ends_with(NOTHING));
+        // The question to Docker is restore's, and so were its words.
+        assert_eq!(
+            ours(
+                "switch to the Docker that holds the bank you are restoring, then retry. Nothing was restored"
+            ),
+            "switch to the Docker that holds the bank, then retry. No backup was written"
+        );
     }
 
     #[test]
@@ -1784,7 +2883,9 @@ mod tests {
         };
         assert_eq!(
             listed(&down),
-            Configured::Unknown("docker ps -a exited 1: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?".into())
+            Configured::Unknown(
+                "docker ps -a exited 1: Cannot connect to the Docker daemon at ...; docker version shows the rest".into()
+            )
         );
         let slow = Ran {
             code: 1,

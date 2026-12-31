@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=10
+NATIVE_INSTALLER_PROTOCOL=11
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1963,7 +1963,8 @@ retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is th
 }
 retired_has_container() {  # status 0 when the daemon container exists, 1 when docker says there is none
     retired_inspect="$(docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1)" && return 0
-    case "$retired_inspect" in *"No such"*|*"no such"*) return 1 ;; esac
+    # Not any "no such": of a missing socket Docker says "no such file".
+    case "$retired_inspect" in *"o such container"*|*"o such object"*) return 1 ;; esac
     echo "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started." >&2
     exit 1
 }
@@ -2462,6 +2463,9 @@ if [ -z "$CLIENT_ONLY" ]; then
     for volume in "$bank_vol" "$state_vol"; do
         if ! printf '%s\n' "$existing_volumes" | grep -Fxq -- "$volume"; then
             NATIVE_HOST_CHANGING=1
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if [ "$volume" = "$bank_vol" ]; then native_helper backup-job new-bank || true; fi
             docker volume create --label org.pseudolife.created-by=installer "$volume" >/dev/null
             volumes_changed=1
         fi
@@ -4638,6 +4642,16 @@ if [ -z "$CLIENT_ONLY" ]; then
         setup_test_login
     fi
 fi
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    ensure_shim
+    native_helper backup-job ensure | while IFS= read -r backup_line; do step "$backup_line"; done || true
+fi
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.

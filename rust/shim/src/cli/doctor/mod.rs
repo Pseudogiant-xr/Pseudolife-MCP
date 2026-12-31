@@ -1204,6 +1204,10 @@ async fn diagnose(
         redact_report(kind, token.as_deref());
     }
     put(&mut report, "dreams", dreams(displayed_health.as_ref()));
+    if let Some(health) = &displayed_health {
+        let line = super::backup::job::doctor_line(health.get("last_backup"));
+        put(&mut report, "backup", json!(line));
+    }
     let mut tools_present = None;
     let healthy = present.filter(|_| status == Some(json!("ok")));
     if let Some(cause) = &connection_problem {
@@ -1431,6 +1435,22 @@ async fn diagnose(
         .and_then(|root| super::tunnel::leftover(std::path::Path::new(root)))
     {
         put(&mut report, "tunnels", tunnels);
+    }
+    // Whatever else failed, its next run comes first: the server may be down
+    // or half replaced because of it.
+    if let Some(target) = super::update::interrupted::unfinished() {
+        put(&mut report, "ok", json!(false));
+        if !report.contains_key("error") {
+            put(&mut report, "error", json!("UpdateUnfinished"));
+        }
+        put(&mut report, "unfinished_update", json!(target));
+        put(
+            &mut report,
+            "recovery",
+            json!(format!(
+                "An update to {target} did not finish. Run pseudolife-mcp update: it finishes that update or brings the previous server back."
+            )),
+        );
     }
     let ok = report.get("ok") == Some(&json!(true));
     let mut report = Value::Object(report);

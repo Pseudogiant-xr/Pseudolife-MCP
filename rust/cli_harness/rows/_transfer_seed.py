@@ -113,12 +113,13 @@ def _seed_bank(conn) -> None:
         "('runs-on', 'src executes on host/platform dst', FALSE, 'hosts', "
         "TRUE, 90.0)"
     )
+    # The transfer must retain both independent support and its recorded note.
     cur.execute(
         "INSERT INTO edges (src_id, relation, dst_id, confidence, origin, "
         "asserted_at, tx_time, valid_time, hlc_phys, hlc_logical, writer_id, "
-        "session_id, version) "
+        "session_id, version, has_unrecorded_support) "
         "VALUES (1, 'uses', 2, 0.9, 'agent', 110.0, 110.0, 110.0, "
-        "1750000000000, 4, 'seed-writer', 'sess-1', 1)"
+        "1750000000000, 4, 'seed-writer', 'sess-1', 1, TRUE)"
     )
     cur.execute("INSERT INTO edge_evidence (edge_id, entry_id) VALUES (1, 1)")
     cur.execute(

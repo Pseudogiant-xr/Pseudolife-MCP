@@ -162,10 +162,7 @@ fn labels() -> Result<Option<Map<String, Value>>> {
         60,
     )?;
     if ran.code != 0 {
-        if format!("{}{}", ran.stderr, ran.stdout)
-            .to_lowercase()
-            .contains("no such")
-        {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(None);
         }
         return Err(refusal(
@@ -755,10 +752,7 @@ struct Installer;
 fn ownership() -> Result<()> {
     let ran = docker(&["inspect", DAEMON_CONTAINER], true, 60)?;
     if ran.code != 0 {
-        if format!("{}{}", ran.stderr, ran.stdout)
-            .to_lowercase()
-            .contains("no such")
-        {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(());
         }
         return Err(refusal(
@@ -775,6 +769,7 @@ fn ownership() -> Result<()> {
     let stamp = crate::cli::update::seams::stamp();
     let request = crate::cli::restore_cli::docker_backup::Request {
         keep_days: 7.0,
+        thin: true,
         ..Default::default()
     };
     ownership_order(
@@ -1088,7 +1083,14 @@ pub(crate) fn run(args: &[String]) -> u8 {
                 "unrecorded".to_owned()
             }
         }]),
-        _ => accept().map(|state| vec![state.to_owned()]),
+        _ => accept().map(|state| {
+            // This server is healthy and recorded: an update that was cut
+            // short before it has nothing left to finish.
+            if state != "not-applicable" {
+                crate::cli::update::interrupted::forget();
+            }
+            vec![state.to_owned()]
+        }),
     };
     match result {
         Ok(lines) => answer(&lines),
