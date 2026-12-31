@@ -25,11 +25,11 @@ An installer that stops names what it found and the fix:
 ## The daemon
 
 - **A port is already in use.** The stack needs `127.0.0.1:8765` (the
-  daemon) and `127.0.0.1:5433` (PostgreSQL), and neither number can be
-  changed. If the installer says that a port belongs to another service,
-  stop or reconfigure that service and rerun. If it says that no service
-  answers on the port, a service that stopped a moment ago most likely
-  held it: rerun in about a minute.
+  daemon) and `127.0.0.1:5433` (PostgreSQL), and the installer has no
+  setting for either number. If the installer says that a port belongs to
+  another service, stop or reconfigure that service and rerun. If it says
+  that no service answers on the port, a service that stopped a moment ago
+  most likely held it: rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
@@ -52,6 +52,16 @@ An installer that stops names what it found and the fix:
   Your memory works as it did before the update. Restart the daemon to try
   again. If the notice stays, report it with the line of the daemon's log that
   begins with `old names:`. That line names no fact.
+- **Something you had removed shows once more after an update from an older
+  release.** This can happen once under a name with such a character, when the
+  correction succeeds. Forgetting it again removes it for good.
+- **Your computer uses a proxy.** A daemon at `127.0.0.1` or `localhost`
+  needs no `NO_PROXY`: the client, the installers, the session hooks and the
+  checkout restore scripts ask it directly. Up to 0.34.0 they asked through
+  the proxy, which cannot reach it. An app connected over HTTP instead of
+  through the client makes its own requests, by its own proxy rules. For a
+  daemon at any other address the proxy is used as before, and `doctor` says
+  so.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).

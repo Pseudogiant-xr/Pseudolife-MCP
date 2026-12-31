@@ -158,7 +158,8 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 ### `memory_graph_review`
 
-- `relate` links a pair *and* dismisses its duplicate proposal in one call.
+- `relate` links a pair *and* dismisses its duplicate proposal in one call,
+  both or neither.
 - Merge/entity decisions are audit-stamped `decided_by=agent` over MCP,
   `human` via Console.
 - `list` takes `scope=<memory source>` (the project scope of the Console's
@@ -166,7 +167,8 @@ Five rows above are summaries. The rest of what those tools do follows.
   carry that source. Queued proposals (`proposed_link` / `merge_candidate`
   / `junk_candidate`) always list. Omit it or pass `"all"` for everything;
   it is not a finding-kind filter.
-- `proposal_ids` settles many id-actions in one call.
+- `proposal_ids` settles many id-actions in one call, each on its own: an
+  error is reported beside its id, and the other ids keep their results.
 - An entity merge moves the pending proposals that named the folded entity
   onto the survivor under new ids, without their votes (or closes them with
   an audit row), so an id-action answering `not_pending` means list again.
