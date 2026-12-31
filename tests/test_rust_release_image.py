@@ -72,7 +72,8 @@ def assert_release_gates(jobs):
         assert " ".join(expression.split()) == expected, name
 
 
-@pytest.mark.parametrize("name", EXPECTED_GATES)
+# Sorted: parallel workers must collect the same order, and the sets above have none.
+@pytest.mark.parametrize("name", sorted(EXPECTED_GATES))
 def test_release_gate_rejects_added_dispatch_bypass(name):
     jobs = {key: {"if": value} for key, value in EXPECTED_GATES.items()}
     jobs[name]["if"] += " || github.event_name == 'workflow_dispatch'"
