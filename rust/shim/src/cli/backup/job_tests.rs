@@ -273,3 +273,40 @@ fn the_backup_an_update_made_before_its_failed_set_up_is_no_other_job() {
     record.failed = failed("the disk is full");
     assert!(speaks_against(&record, AT - 60));
 }
+
+#[test]
+fn the_backup_of_an_update_that_was_cut_short_is_no_other_job() {
+    let mut record = Record::default();
+    let ask = |record: &Record, made, at| not_by_update(record, made, at);
+    assert_eq!(ask(&record, AT, AT + 60), Some(AT));
+    record.by_update = Some(ByUpdate {
+        at: AT,
+        before: None,
+    });
+    assert_eq!(ask(&record, AT, AT + 60), None, "the update's own");
+    // A script that ran since: another user's daily job.
+    assert_eq!(ask(&record, AT + 60, AT + 120), Some(AT + 60));
+    // One ran in the day before the update: that one still counts, until it
+    // is too old to be a daily job.
+    record.by_update = Some(ByUpdate {
+        at: AT,
+        before: Some(AT - 3600),
+    });
+    assert_eq!(ask(&record, AT, AT + 60), Some(AT - 3600));
+    assert_eq!(ask(&record, AT, AT + 26 * 3600), None);
+}
+
+#[test]
+fn a_script_that_failed_before_its_record_claims_no_other_backup() {
+    let theirs = Some(AT - 3600);
+    assert_eq!(made_by_update(theirs, theirs), None);
+    assert_eq!(made_by_update(None, None), None);
+    let own = made_by_update(Some(AT), theirs);
+    assert_eq!(
+        own,
+        Some(ByUpdate {
+            at: AT,
+            before: theirs
+        })
+    );
+}
