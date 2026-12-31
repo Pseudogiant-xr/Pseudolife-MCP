@@ -8,6 +8,7 @@
 mod auth;
 mod background;
 mod background_sessions;
+mod backup_notice;
 mod bank;
 #[cfg(test)]
 #[path = "../../shared/bank_for_tests.rs"]

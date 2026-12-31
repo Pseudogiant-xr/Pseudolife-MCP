@@ -1,4 +1,4 @@
-//! ArgumentParser grammar and formatting for backup's three value options.
+//! ArgumentParser grammar and formatting for backup's options.
 use std::{
     ffi::OsString,
     path::{Component, Path, PathBuf},
@@ -7,13 +7,34 @@ use std::{
 pub(super) struct Args {
     pub data_dir: Option<std::path::PathBuf>,
     pub out: Option<std::path::PathBuf>,
-    pub keep_days: f64,
+    /// `--keep-days`, when it was given.
+    pub keep_days: Option<f64>,
     /// The Docker bank's selectors; any of them chooses the Docker tier.
     pub container: Option<String>,
     pub daemon_container: Option<String>,
     pub db: Option<String>,
     pub user: Option<String>,
     pub db_port: Option<i128>,
+    /// What to do about the daily job instead of backing up now.
+    pub job: Option<Job>,
+}
+
+/// The daily job's options; only one of them at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Job {
+    Schedule,
+    Unschedule,
+    Due,
+}
+
+impl Job {
+    pub(super) fn option(self) -> &'static str {
+        match self {
+            Self::Schedule => "--schedule",
+            Self::Unschedule => "--unschedule",
+            Self::Due => "--due",
+        }
+    }
 }
 
 impl Args {
@@ -33,7 +54,7 @@ pub(super) enum Parsed {
 }
 /// argparse's option strings in registration order (an ambiguity message
 /// lists its matches in this order).
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 12] = [
     "--help",
     "--data-dir",
     "--out",
@@ -43,6 +64,9 @@ const OPTIONS: [&str; 9] = [
     "--db",
     "--user",
     "--db-port",
+    "--schedule",
+    "--unschedule",
+    "--due",
 ];
 
 pub(in crate::cli) fn width() -> usize {
@@ -166,12 +190,13 @@ pub(super) fn parse(arguments: &[OsString]) -> Option<Parsed> {
     let mut args = Args {
         data_dir: None,
         out: None,
-        keep_days: 7.0,
+        keep_days: None,
         container: None,
         daemon_container: None,
         db: None,
         user: None,
         db_port: None,
+        job: None,
     };
     let mut unknown = Vec::new();
     let mut index = 0;
@@ -207,6 +232,29 @@ pub(super) fn parse(arguments: &[OsString]) -> Option<Parsed> {
             }
             return Some(Parsed::Help);
         }
+        let job = match matched {
+            "--schedule" => Some(Job::Schedule),
+            "--unschedule" => Some(Job::Unschedule),
+            "--due" => Some(Job::Due),
+            _ => None,
+        };
+        if let Some(job) = job {
+            if let Some(value) = inline {
+                return Some(Parsed::Error(format!(
+                    "argument {matched}: ignored explicit argument {}",
+                    super::super::mode_repr(value)
+                )));
+            }
+            if let Some(before) = args.job.filter(|before| *before != job) {
+                return Some(Parsed::Error(format!(
+                    "argument {matched}: not allowed with argument {}",
+                    before.option()
+                )));
+            }
+            args.job = Some(job);
+            index += 1;
+            continue;
+        }
         let value = if let Some(value) = inline {
             value
         } else {
@@ -236,7 +284,7 @@ pub(super) fn parse(arguments: &[OsString]) -> Option<Parsed> {
             },
             "--keep-days" => match float(value) {
                 // -0 and +inf pass, NaN does not.
-                Some(days) if days >= 0.0 => args.keep_days = days,
+                Some(days) if days >= 0.0 => args.keep_days = Some(days),
                 Some(_) => {
                     return Some(Parsed::Error(format!(
                         "argument --keep-days: must be 0 or more: {}",
@@ -345,6 +393,7 @@ pub(super) fn usage(width: usize) -> String {
         "[--db DB]",
         "[--user USER]",
         "[--db-port DB_PORT]",
+        "[--schedule | --unschedule | --due]",
     ];
     if 7 + prog.len() + 1 + options.join(" ").len() <= width {
         format!("usage: {prog} {}\n", options.join(" "))
@@ -418,6 +467,10 @@ pub(super) fn help(width: usize) -> String {
     if width == 78 {
         return super::HELP.into();
     }
+    help_at(width)
+}
+
+fn help_at(width: usize) -> String {
     let descriptions = [
         ("-h, --help", "show this help message and exit"),
         (
@@ -427,7 +480,7 @@ pub(super) fn help(width: usize) -> String {
         ("--out OUT", "destination dir (default: <data-dir>/backups)"),
         (
             "--keep-days KEEP_DAYS",
-            "rotate this tool's own backups older than N days (default 7); 0 keeps only this run's files (Docker: the newest three pairs)",
+            "rotate this tool's own backups older than N days (default 7; on Docker, without this option, also one for each of the 4 weeks and 6 months before); 0 keeps only this run's files (Docker: the newest three pairs)",
         ),
         ("--container CONTAINER", "Docker PostgreSQL container"),
         (
@@ -445,6 +498,15 @@ pub(super) fn help(width: usize) -> String {
         (
             "--db-port DB_PORT",
             "PostgreSQL port inside the Docker container (default: daemon configuration)",
+        ),
+        (
+            "--schedule",
+            "back up this computer's bank every day from now on",
+        ),
+        ("--unschedule", "stop the daily backup; the backups stay"),
+        (
+            "--due",
+            "back up only when the last good backup is a day old (what the daily job runs)",
         ),
     ];
     let position = 24.min(width.saturating_sub(20).max(4));
@@ -591,5 +653,13 @@ mod windows_tests {
         ] {
             assert_eq!(pathlib(Path::new(input)).as_os_str(), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_stored_help_is_the_rendered_one() {
+        assert_eq!(super::help_at(78), super::super::HELP);
     }
 }

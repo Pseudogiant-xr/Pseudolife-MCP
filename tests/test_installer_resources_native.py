@@ -40,6 +40,7 @@ def test_ps_volume_creation_consumes_resolved_names_and_stops_on_failure(tmp_pat
         "$ClientOnly=$false\n$envFile='fixture.env'\n"
         # The native client's volume-names step, answering resolved names.
         "function Invoke-NativeHelper {\n"
+        "    if ($args[0] -eq 'backup-job') { return }\n"
         "    if ($args[0] -ne 'volume-names') { throw \"unexpected native step $($args[0])\" }\n"
         "    'custom-bank'; 'custom-state'; $global:LASTEXITCODE=0\n"
         "}\n"

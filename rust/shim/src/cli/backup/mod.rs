@@ -8,6 +8,7 @@ mod archive;
 pub(super) mod args;
 mod conninfo;
 mod dump;
+pub(super) mod job;
 mod private;
 
 use super::restore_cli::docker_backup;
@@ -21,6 +22,8 @@ use std::{
 };
 
 const HELP: &str = include_str!("../backup_help.txt");
+/// `--keep-days` when it is not given.
+const KEEP_DAYS: f64 = 7.0;
 const DUMP_PREFIX: &str = "pseudolife_lite_memory-";
 const STATE_PREFIX: &str = "pseudolife_lite_state-";
 
@@ -230,6 +233,31 @@ fn main(arguments: Vec<OsString>) -> u8 {
             return 2;
         }
     };
+    let request = docker_backup::Request {
+        container: args.container.clone(),
+        daemon_container: args.daemon_container.clone(),
+        db: args.db.clone(),
+        user: args.user.clone(),
+        db_port: args.db_port,
+        out: args.out.clone(),
+        keep_days: args.keep_days.unwrap_or(KEEP_DAYS),
+        // Asked for a number of days, that is what stays.
+        thin: args.keep_days.is_none(),
+    };
+    if let Some(job) = args.job
+        && arguments.len() > 1
+    {
+        return refused(&format!(
+            "{} goes with no other option: the daily job backs up this computer's bank into its own folder. Nothing was done",
+            job.option()
+        ));
+    }
+    match args.job {
+        Some(args::Job::Schedule) => return job::run_schedule(),
+        Some(args::Job::Unschedule) => return job::run_unschedule(),
+        Some(args::Job::Due) => return job::run_due(),
+        None => {}
+    }
     // The Docker tier: a Docker selector, or no --data-dir and a bank
     // container `docker ps -a` lists.
     let tier = if args.docker() {
@@ -251,15 +279,7 @@ fn main(arguments: Vec<OsString>) -> u8 {
         ));
     }
     if tier == docker_backup::Configured::Yes {
-        return docker_backup::run(&docker_backup::Request {
-            container: args.container.clone(),
-            daemon_container: args.daemon_container.clone(),
-            db: args.db.clone(),
-            user: args.user.clone(),
-            db_port: args.db_port,
-            out: args.out.clone(),
-            keep_days: args.keep_days,
-        });
+        return job::back_up(&request);
     }
     let data_dir = match &args.data_dir {
         Some(value) => value.clone(),
@@ -404,7 +424,7 @@ fn main(arguments: Vec<OsString>) -> u8 {
         }
         Err(error) => return failed(&error.to_string()),
     };
-    let pruned = match rotate(&bdir, args.keep_days, dump.is_some(), &ts) {
+    let pruned = match rotate(&bdir, request.keep_days, dump.is_some(), &ts) {
         Ok(pruned) => pruned,
         Err(error) => return failed(&error.to_string()),
     };

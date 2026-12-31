@@ -160,3 +160,45 @@ def test_both_scripts_carry_the_same_rewrite() -> None:
     """One implementation, twice: a fix in one script must not drift from the other."""
     assert _block("install-native.sh", "env line endings").replace(
         '[ -n "$CLIENT_ONLY" ] || ', "") == _block("update.sh", "env line endings")
+
+
+_VOLUME_NAMES = ("resolve_installer_volumes() { echo fixture-bank; echo fixture-state; }\n")
+
+
+@BASH
+@pytest.mark.parametrize("existing,noted", [
+    ("", ["new-bank"]),
+    ("fixture-state", ["new-bank"]),
+    ("fixture-bank", []),
+], ids=["first install", "state volume only", "existing bank"])
+def test_a_new_bank_is_noted_for_its_daily_backup_before_its_volume_is_made(bash, tmp_path, existing, noted):
+    shell = _Shell(bash, tmp_path)
+    proc = shell.run(
+        "env_file=/nonexistent CLIENT_ONLY=''\n" + _VOLUME_NAMES
+        + f"docker() {{ if [ \"$2\" = ls ]; then echo '{existing}'; else echo \"DOCKER $5\" >&2; fi; }}\n"
+        "step() { :; }\n"
+        "native_helper() { [ \"$1\" = backup-job ] || return 9; echo \"HELPER $2\" >&2; return 1; }\n"
+        + _block("install-native.sh", "volumes") + _block("install-native.sh", "create volumes"))
+    assert proc.returncode == 0, proc.stderr
+    calls = [line for line in proc.stderr.splitlines() if line.startswith(("DOCKER", "HELPER"))]
+    made = [f"DOCKER {name}" for name in ("fixture-bank", "fixture-state") if name != existing]
+    assert calls == [f"HELPER {step}" for step in noted] + made
+
+
+@BASH
+@pytest.mark.parametrize("client_only,answer,shown", [
+    ("", "printf 'One.\\nTwo.\\n'", ["SHIM", "STEP One.", "STEP Two."]),
+    # A computer whose scheduler refuses still gets its install, and is told.
+    ("", "echo 'Daily backup: NOT set up'; return 1", ["SHIM", "STEP Daily backup: NOT set up"]),
+    ("1", "echo never", []),
+], ids=["lines", "failure", "client only"])
+def test_the_daily_backup_step_runs_where_the_bank_is(bash, tmp_path, client_only, answer, shown):
+    shell = _Shell(bash, tmp_path)
+    proc = shell.run(
+        f"CLIENT_ONLY='{client_only}'\n"
+        "step() { printf 'STEP %s\\n' \"$1\"; }\n"
+        "ensure_shim() { echo SHIM; }\n"
+        f"native_helper() {{ [ \"$*\" = 'backup-job ensure' ] || return 9; {answer}; }}\n"
+        + _block("install-native.sh", "daily backup") + "echo NEXT\n")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [*shown, "NEXT"]
