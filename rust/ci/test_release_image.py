@@ -3,6 +3,7 @@ import copy
 import hashlib
 import io
 import json
+from pathlib import Path
 import subprocess
 import tarfile
 
@@ -16,7 +17,7 @@ OTHER = "sha256:" + "0" * 64
 PARTS = ("statement", "attestation", "index")
 
 
-def oci_archive(path, edit=None, encode=json.dumps, index_as=None):
+def oci_archive(path, edit=None, encode=json.dumps, index_as=None, arch="amd64"):
     """An OCI archive in the form of the one hosted run 51845255416 made;
     returns the digest of its index and the index. `edit(part, value)` may
     change each part of the provenance record before the next one names it."""
@@ -31,11 +32,12 @@ def oci_archive(path, edit=None, encode=json.dumps, index_as=None):
         return {"mediaType": kind, "digest": digest, "size": len(data)}
 
     manifest = "application/vnd.oci.image.manifest.v1+json"
-    image = add(manifest, {"layers": []})
+    config = add("application/vnd.oci.image.config.v1+json", {"architecture": arch, "os": "linux"})
+    image = add(manifest, {"layers": [], "config": config})
     statement = add("application/vnd.in-toto+json", {
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": [{"name": SUBJECT, "digest": {"sha256": image["digest"].removeprefix("sha256:")}}],
+        "subject": [{"name": SUBJECT.replace("amd64", arch), "digest": {"sha256": image["digest"].removeprefix("sha256:")}}],
         "predicate": {"buildDefinition": {"buildType": "docker"}, "runDetails": {"builder": {"id": "run 1"}}},
     }, "statement")
     attestation = add(manifest, {
@@ -50,7 +52,7 @@ def oci_archive(path, edit=None, encode=json.dumps, index_as=None):
         "schemaVersion": 2,
         "mediaType": "application/vnd.oci.image.index.v1+json",
         "manifests": [
-            {**image, "platform": {"architecture": "amd64", "os": "linux"}},
+            {**image, "platform": {"architecture": arch, "os": "linux"}},
             {**attestation,
              "annotations": {"vnd.docker.reference.digest": image["digest"],
                              "vnd.docker.reference.type": "attestation-manifest"},
@@ -77,17 +79,31 @@ class Skopeo:
     def run(self, command, check, stdout=None):
         assert check is True
         self.calls.append(command[1])
+        ref = command[-1]
         if command[1] == "copy":
-            assert command == ["skopeo", "copy", "--all", "--preserve-digests",
-                               f"oci-archive:{self.archive}", f"docker://{IMAGE}"]
+            assert command[:-1] == ["skopeo", "copy", "--all", "--preserve-digests", f"oci:{self.directory}"]
+            if ref.startswith("oci:"):
+                import shutil
+
+                shutil.copytree(self.directory, Path(ref[4:]), dirs_exist_ok=True)
+                return subprocess.CompletedProcess(command, 0)
+            assert ref == f"docker://{IMAGE}"
             if self.copy_fails:
                 raise subprocess.CalledProcessError(1, command)
-            self.tag = self.changed or self.index
+            self.tag = self.changed or self.joined
             return subprocess.CompletedProcess(command, 0)
         assert command[:3] == ["skopeo", "inspect", "--raw"]
-        raw = {f"oci-archive:{self.archive}": self.index, f"docker://{IMAGE}": self.tag}[command[3]]
-        if raw is None:
-            raise subprocess.CalledProcessError(1, command)
+        if ref.startswith("oci:"):
+            self.directory = Path(ref[4:])
+            self.blobs = self.directory / "blobs/sha256"
+            digest = json.loads((self.directory / "index.json").read_bytes())["manifests"][0]["digest"]
+            raw = self.joined = (self.blobs / digest[7:]).read_bytes()
+        elif ref.startswith("oci-archive:"):
+            raw = self.index if ref == f"oci-archive:{self.archive}" else self.arm
+        elif ref == f"docker://{IMAGE}":
+            raw = self.tag
+        else:
+            raw = (self.blobs / ref.split("@sha256:")[1]).read_bytes()
         return subprocess.CompletedProcess(command, 0, stdout=raw)
 
 
@@ -100,8 +116,12 @@ def run(monkeypatch, tmp_path):
     def go(command="push", reported=None, *, changed_by_registry=None, copy_fails=False, leads_with=None, **contents):
         built, index = oci_archive(archive, **contents)
         skopeo = Skopeo(archive, leads_with or index, changed_by_registry, copy_fails)
+        arm = tmp_path / "arm.tar"
+        arm_digest, skopeo.arm = oci_archive(arm, arch="arm64")
+        extra = (["--arch", "amd64"] if command == "check" else
+                 ["--arm-archive", str(arm), "--arm-digest", arm_digest])
         monkeypatch.setattr(release_image.subprocess, "run", skopeo.run)
-        code = release_image.main([command, "--archive", str(archive), "--image", IMAGE,
+        code = release_image.main([command, *extra, "--archive", str(archive), "--image", IMAGE,
                                    "--digest", built if reported is None else reported])
         return code, output.read_text(encoding="utf-8") if output.exists() else None, skopeo, built
     return go
@@ -109,8 +129,11 @@ def run(monkeypatch, tmp_path):
 
 def test_the_built_image_is_pushed_and_its_served_digest_recorded(run):
     code, output, skopeo, built = run()
-    assert (code, output) == (0, f"digest={built}\n")
-    assert skopeo.tag == skopeo.index and skopeo.calls == ["inspect", "copy", "inspect"]
+    assert (code, output) == (0, f"digest={release_image.sha(skopeo.joined)}\n")
+    assert skopeo.tag == skopeo.joined
+    assert json.loads(skopeo.tag)["manifests"] == (
+        json.loads(skopeo.index)["manifests"] + json.loads(skopeo.arm)["manifests"])
+    assert skopeo.calls == ["inspect"] * 3 + ["copy"] + ["inspect"] * 3
 
 
 @pytest.mark.parametrize("command", ["check", "push"])
@@ -287,3 +310,50 @@ def test_an_incomplete_command_is_refused(command, missing, monkeypatch):
 def test_the_check_before_the_approval_pushes_nothing(run):
     code, output, skopeo, _ = run("check")
     assert (code, output) == (0, None) and skopeo.calls == ["inspect"]
+
+
+def test_joint_index_keeps_each_native_manifest_and_attestation(tmp_path):
+    parts = []
+    for arch in ("amd64", "arm64"):
+        path = tmp_path / f"{arch}.tar"
+        digest, raw = oci_archive(path, arch=arch)
+        assert release_image.check_provenance(path, digest, IMAGE, arch) == json.loads(raw)
+        parts.append(json.loads(raw))
+        with pytest.raises(release_image.Refused):
+            release_image.check_provenance(path, digest, IMAGE, "arm64" if arch == "amd64" else "amd64")
+    joined = release_image.join(parts)
+    assert joined["manifests"] == parts[0]["manifests"] + parts[1]["manifests"]
+    for damaged in (parts[:1], parts[::-1], [parts[0], parts[0]]):
+        with pytest.raises(release_image.Refused):
+            release_image.join(damaged)
+
+
+@pytest.mark.parametrize("damage", ["missing", "duplicate", "other-os", "wrong-index", "missing-child"])
+def test_readiness_checks_the_served_index_and_each_child(monkeypatch, damage):
+    manifests = [{"platform": {"architecture": arch, "os": "linux"},
+                  "digest": "sha256:" + hashlib.sha256(arch.encode()).hexdigest()}
+                 for arch in ("amd64", "arm64")]
+    if damage == "missing":
+        manifests.pop()
+    elif damage == "duplicate":
+        manifests.append(manifests[0])
+    elif damage == "other-os":
+        manifests[1]["platform"]["os"] = "windows"
+    raw = json.dumps({"manifests": manifests}).encode()
+    found = "sha256:" + hashlib.sha256(raw).hexdigest()
+    def read(ref):
+        if ref == f"docker://{IMAGE}":
+            return raw
+        return b"amd64" if ref.endswith(manifests[0]["digest"]) or damage == "missing-child" else b"arm64"
+    monkeypatch.setattr(release_image, "raw_manifest", read)
+    with pytest.raises(release_image.Refused):
+        release_image.verify_published(IMAGE, OTHER if damage == "wrong-index" else found)
+    if damage == "wrong-index":
+        release_image.verify_published(IMAGE, found)
+
+
+def test_dispatch_exercises_digest_preserving_copy_entirely_offline(run):
+    code, output, skopeo, _ = run("assemble")
+    assert (code, output) == (0, None)
+    assert skopeo.calls == ["inspect"] * 3 + ["copy", "inspect"]
+    assert skopeo.tag is None

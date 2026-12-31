@@ -53,9 +53,12 @@ recording in `harness/goldens/` and exits non-zero on any difference. `--only`
 names the scenarios; the docstring of `run.py` says what is compared and which
 modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
 scenarios no CI job runs. Their recordings may be out of date.
-`harness/test_recorded_scenarios_ci.py` runs four scenarios in CI, each also
-with a deliberate break it must notice; `db-lost` has no recording, holds its
-expected values itself and runs with `run.py live --only db-lost`.
+`harness/test_recorded_scenarios_ci.py` runs eleven scenarios in CI, all but one
+also with a deliberate break it must notice; five of them (`db-lost`,
+`lease-held` and three `session-*`) have no recording, hold their expected
+values themselves and run with `run.py live --only <name>`.
+`harness/test_queue_judges_ci.py` does the same for seven of the review-queue
+judges' scenarios (`w2e.py live --only <name>`).
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py
