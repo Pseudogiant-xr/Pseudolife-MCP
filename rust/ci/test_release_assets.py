@@ -199,7 +199,14 @@ def test_publication_recovers_partial_upload_without_replacing_bytes(tmp_path, m
     assert [call[2] for call in calls].count("upload") == 6
 
 
-def test_ready_marker_is_idempotent_and_refuses_different_published_bytes(monkeypatch):
+@pytest.fixture
+def served(monkeypatch):
+    checked = []
+    monkeypatch.setattr(assets.release_image, "verify_published", lambda *args: checked.append(args))
+    return checked
+
+
+def test_ready_marker_is_idempotent_and_refuses_different_published_bytes(monkeypatch, served):
     remote = {}
     calls = fake_release(monkeypatch, remote)
     images = {
@@ -208,11 +215,14 @@ def test_ready_marker_is_idempotent_and_refuses_different_published_bytes(monkey
     }
     args = ("1.2.3", "v1.2.3", "owner/repo", "f" * 40, images)
     assets.publish_ready(*args)
-    expected = {"version": "1.2.3", "commit": "f" * 40, "images": images}
+    expected = {"version": "1.2.3", "commit": "f" * 40, "images": images,
+                "platforms": ["linux/amd64", "linux/arm64"]}
     assert json.loads(remote["RELEASE-READY.json"]) == expected
     published = remote.copy()
     assets.publish_ready(*args)
     assert remote == published
+    assert served == [("ghcr.io/owner/pseudolife-pg:18-1.2.3", images["pseudolife-pg"]),
+                      ("ghcr.io/owner/pseudolife-daemon-rust:1.2.3", images["pseudolife-daemon-rust"])] * 2
     assert [call[2] for call in calls if call[:2] == ["gh", "release"]] == [
         "view", "upload", "view", "download",
     ]
@@ -255,7 +265,7 @@ def test_ready_marker_refuses_invalid_attestation_before_github(monkeypatch, dam
     assert not calls
 
 
-def test_marker_publisher_refuses_duplicate_remote_markers(monkeypatch):
+def test_marker_publisher_refuses_duplicate_remote_markers(monkeypatch, served):
     images = {
         "pseudolife-pg": "sha256:" + "b" * 64,
         "pseudolife-daemon-rust": "sha256:" + "c" * 64,
@@ -282,7 +292,7 @@ def test_ready_marker_refuses_missing_rust_digest_before_github(monkeypatch):
 
 
 @pytest.mark.parametrize("has_rust_digest", [True, False])
-def test_ready_marker_cli_requires_the_rust_image_digest(monkeypatch, has_rust_digest):
+def test_ready_marker_cli_requires_the_rust_image_digest(monkeypatch, has_rust_digest, served):
     import sys
 
     monkeypatch.setattr(sys, "argv", ["release_assets.py", "publish-ready"])

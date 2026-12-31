@@ -1,16 +1,12 @@
-"""An arm64 Linux host cannot run the daemon, so the installers refuse it (#1872).
+"""ARM daemon installs need a release carrying both native server images.
 
-The daemon and PostgreSQL images are published for linux/amd64 only. The
-native installers (which ops/install.sh and ops/install.ps1 run) check the
-host in their "daemon architecture" block, after every client-only
-inference and before anything on the host changes; a
-client-only install on that host (the native client runs on arm64) and every
-other platform pass the same block untouched. Each case runs the block alone
-with ``uname`` (bash) or ``Get-DaemonHostPlatform`` (PowerShell) stubbed, so no
-real host is asked anything.
+The shell checks use a staged helper stand-in. The native cases run the
+installer helper against a local release server and a scripted Docker CLI.
+Client-only installs and Intel machines need no server image check.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -58,12 +54,16 @@ def ps_script(request):
 
 
 def _run_sh(tmp_path: Path, script_name: str, kernel: str, machine: str, *, client_only: str = "",
-            staged: str = "") -> subprocess.CompletedProcess:
+            staged: str = "", ready: bool = False) -> subprocess.CompletedProcess:
     body = "\n".join([
         "set -euo pipefail",
         f'uname() {{ case "$1" in -s) echo {kernel} ;; -m) echo {machine} ;; esac; }}',
         f"CLIENT_ONLY='{client_only}'",
         f"NATIVE_STAGED='{staged}'",
+        "repo=/repo",
+        "native_stage() { NATIVE_STAGED=client; }",
+        'native_helper() { [[ "$*" == "engine arm-images --repo /repo" ]] || exit 99; '
+        + ('echo ready; }' if ready else 'echo unsupported; }'),
         "native_dir=/home/user/.pseudolife-mcp/downloads/9.8.7",
         _block(script_name),
         'echo "PASSED THE BLOCK"',
@@ -74,7 +74,7 @@ def _run_sh(tmp_path: Path, script_name: str, kernel: str, machine: str, *, clie
 
 
 def _run_ps(tmp_path: Path, script_name: str, platform: str | None, *, client_only: bool = False,
-            staged: bool = False) -> subprocess.CompletedProcess:
+            staged: bool = False, ready: bool = False) -> subprocess.CompletedProcess:
     value = "$null" if platform is None else f"'{platform}'"
     stage = r"'C:\stage\pseudolife-mcp.exe'" if staged else "$null"
     body = "\n".join([
@@ -83,6 +83,10 @@ def _run_ps(tmp_path: Path, script_name: str, platform: str | None, *, client_on
         "function Remove-NativeStage { Write-Output 'STAGE REMOVED' }",
         f"$ClientOnly = ${str(client_only).lower()}",
         f"$script:nativeStaged = {stage}",
+        "$repo='/repo'",
+        "function Initialize-NativeClient { $script:nativeStaged='client' }",
+        "function Invoke-NativeHelper { if (($args -join ' ') -ne 'engine arm-images --repo /repo') { exit 99 } "
+        + "$global:LASTEXITCODE=0; return " + ("'ready' }" if ready else "'unsupported' }"),
         "$script:nativeDownloads = 'C:\\Users\\<user>\\.pseudolife-mcp\\downloads\\9.8.7'",
         _block(script_name),
         "Write-Output 'PASSED THE BLOCK'",
@@ -108,7 +112,7 @@ def test_sh_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_pa
     # The one way that works: a daemon on amd64, this machine client-only.
     assert ("Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh "
             "--client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code>") in line
-    assert line.endswith("Nothing was changed.")
+    assert "the download in " in line
     assert "Python" not in line and "Docker Desktop" not in line
 
 
@@ -116,7 +120,7 @@ def test_sh_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_pa
 @pytest.mark.parametrize("kernel, machine, client_only", [
     ("Linux", "aarch64", "1"),    # client-only on arm64: the client runs there
     ("Linux", "x86_64", ""),      # the published images' platform
-    ("Darwin", "arm64", ""),      # Apple silicon is not this ruling's case
+    ("Darwin", "x86_64", ""),
     ("MINGW64_NT-10.0", "x86_64", ""),
 ])
 def test_sh_every_other_host_passes_the_block(tmp_path, sh_script, kernel, machine, client_only):
@@ -146,7 +150,7 @@ def test_ps_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_pa
     assert f"and this host is {platform}." in line
     assert ("Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 "
             "-ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code>") in line
-    assert line.endswith("Nothing was changed.")
+    assert "the download in " in line
     assert "Python" not in line
 
 
@@ -154,7 +158,8 @@ def test_ps_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_pa
 @pytest.mark.parametrize("platform, client_only", [
     ("Linux Arm64", True),       # client-only on arm64: the client runs there
     ("Linux X64", False),
-    (None, False),               # Windows and macOS: not Linux
+    (None, False),               # Windows
+    ("macOS X64", False),
     ("Linux arm64", False),      # .NET never prints this; the match is exact
 ])
 def test_ps_every_other_host_passes_the_block(tmp_path, ps_script, platform, client_only):
@@ -209,7 +214,148 @@ def test_ps_the_platform_is_read_without_running_a_program(tmp_path):
                             text=True, timeout=120, env={**os.environ, "PATH": str(tmp_path)})
     assert result.returncode == 0, result.stdout + result.stderr
     [line] = [text for text in result.stdout.splitlines() if text.startswith("VALUE=")]
-    if os.name == "nt" or sys.platform == "darwin":
+    if os.name == "nt":
         assert line == "VALUE="
+    elif sys.platform == "darwin":
+        assert line in ("VALUE=macOS X64", "VALUE=macOS Arm64")
     else:
         assert line in ("VALUE=Linux X64", "VALUE=Linux Arm64"), line
+
+
+@pytest.mark.skipif(BASH is None, reason="needs a working bash")
+@pytest.mark.parametrize("kernel, machine", [("Linux", "aarch64"), ("Darwin", "arm64")])
+def test_sh_arm_needs_the_selected_releases_images(tmp_path, sh_script, kernel, machine):
+    assert _run_sh(tmp_path, sh_script, kernel, machine, ready=True).returncode == 0
+    assert _run_sh(tmp_path, sh_script, kernel, machine).returncode == 1
+
+
+@pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
+@pytest.mark.parametrize("platform", ["Linux Arm64", "macOS Arm64"])
+def test_ps_arm_needs_the_selected_releases_images(tmp_path, ps_script, platform):
+    assert _run_ps(tmp_path, ps_script, platform, ready=True).returncode == 0
+    assert _run_ps(tmp_path, ps_script, platform).returncode == 1
+
+
+@pytest.mark.parametrize("fault", [
+    "", "amd64", "wrong-daemon", "old-release",
+    "cached", "pruned", "pull-failed", "wrong-cache", "inspect-failed", "old-accepted",
+])
+def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from tests.native_helper_standin import require_native_binary
+    from tests.test_installer_engine_native import _fake_docker, _fixture_repo
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+
+    binary = require_native_binary()
+    repo = _fixture_repo(tmp_path, "1.2.3")
+    calls = tmp_path / "calls"
+    env = _fixture_env(tmp_path / "env")
+    env["PSEUDOLIFE_MCP_DATA_DIR"] = str(tmp_path / "data")
+    daemon = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust"
+    pg = "ghcr.io/pseudogiant-xr/pseudolife-pg"
+    digests = {"pseudolife-daemon-rust": "sha256:" + "1" * 64, "pseudolife-pg": "sha256:" + "2" * 64}
+    marker = {"version": "1.2.3", "commit": "3" * 40, "images": digests}
+    if fault != "old-release":
+        marker["platforms"] = ["linux/amd64", "linux/arm64"]
+    assets = tmp_path / "assets"
+    (assets / "v1.2.3").mkdir(parents=True)
+    (assets / "v1.2.3" / "RELEASE-READY.json").write_text(json.dumps(marker), encoding="utf-8")
+    overlay_path = tmp_path / "data/update-engine/docker-compose.engine-installer.yml"
+    labels = None
+    rerun = fault not in ("", "amd64", "wrong-daemon", "old-release")
+    missing = daemon if fault in ("pruned", "pull-failed") else None
+    if rerun:
+        version = "1.2.2" if fault == "old-accepted" else "1.2.3"
+        if fault == "old-accepted":
+            old = dict(marker, version=version)
+            del old["platforms"]
+            (assets / "v1.2.2").mkdir()
+            (assets / "v1.2.2" / "RELEASE-READY.json").write_text(json.dumps(old), encoding="utf-8")
+        labels = {"org.pseudolife.engine": "rust", "org.pseudolife.release": version,
+                  "org.pseudolife.activation": "accepted"}
+        image = f"{daemon}:{version}"
+        accepted = tmp_path / "data/update-engine/docker-compose.release-accepted.json"
+        accepted.parent.mkdir(parents=True)
+        record = json.dumps({"services": {"pseudolife-daemon": {"image": image, "labels": labels}}})
+        accepted.write_text(record, encoding="utf-8")
+        overlay_path.write_text("# last working overlay", encoding="utf-8")
+    # A stopped container still has its labels. A removed one has only the record.
+    env["PSEUDOLIFE_DOCKER"] = _fake_docker(tmp_path, None if missing else labels, calls)
+    script = tmp_path / "fake_docker.py"
+    stub = script.read_text(encoding="utf-8").split("sys.exit('fake docker:")[0]
+    script.write_text(stub + f"""
+if sys.argv[1] == "info":
+    print("aarch64")
+elif sys.argv[1] == "inspect":
+    print(json.dumps([{{"Config": {{"Labels": labels}}, "State": {{"Running": False}}}}]))
+elif sys.argv[1] == "pull" and {fault!r} in ("cached", "pull-failed"):
+    sys.exit("registry unavailable")
+elif sys.argv[1] == "exec":
+    sys.exit(1)
+elif sys.argv[1:3] == ["image", "inspect"]:
+    repo = sys.argv[-1].split("@")[0].split(":")[0]
+    if {fault!r} == "inspect-failed":
+        sys.exit("cannot connect to Docker")
+    if repo == {missing!r} and "docker|pull " + repo not in open({str(calls)!r}).read():
+        sys.exit("No such image")
+    digest = {digests!r}[repo.split("/")[-1]]
+    if repo == {daemon!r} and {fault!r} in ("wrong-daemon", "wrong-cache"):
+        digest = "sha256:" + "4" * 64
+    print("linux/{'amd64' if fault == 'amd64' else 'arm64'}", json.dumps([repo + "@" + digest]))
+elif sys.argv[1] not in ("volume", "pull", "run"):
+    sys.exit(1)
+""", encoding="utf-8")
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=assets)) as http:
+        env["PSEUDOLIFE_RELEASE_BASE_URL"] = f"http://127.0.0.1:{http.server_port}"
+        thread = Thread(target=http.serve_forever, args=(0.02,))
+        thread.start()
+        try:
+            def run(*args):
+                return subprocess.run([str(binary), "installer", "engine", *args, "--repo", str(repo)],
+                                      env=env, capture_output=True, text=True, timeout=60)
+            probe = run("arm-images")
+            proc = run("prepare", "--engine", "rust")
+        finally:
+            http.shutdown()
+            thread.join()
+    assert probe.returncode == 0, probe.stderr
+    assert probe.stdout.strip() == ("unsupported" if fault == "old-release" else "ready")
+    log = calls.read_text(encoding="utf-8")
+    assert pg not in log
+    if rerun:
+        assert accepted.read_text(encoding="utf-8") == record
+        pulls = [line for line in log.splitlines() if line.startswith("docker|pull ")]
+        if fault == "old-accepted":
+            assert "1.2.2" in proc.stderr and "pseudolife-mcp update" in proc.stderr, proc.stderr
+            assert "stopped" in proc.stderr and "original deployment" in proc.stderr
+        expected = [f"docker|pull {missing}:1.2.3"] if missing else []
+        assert pulls == expected
+    if fault not in ("", "cached", "pruned"):
+        assert proc.returncode == 1 and "docker|run" not in log, (proc, log)
+        assert "docker|volume" not in log
+        if rerun:
+            assert overlay_path.read_text(encoding="utf-8") == "# last working overlay"
+        else:
+            assert ("docker|pull" not in log) == (fault == "old-release")
+        return
+    assert proc.returncode == 0, (proc.stderr, log)
+    overlay = overlay_path.read_text(encoding="utf-8")
+    # PostgreSQL may still depend on this file for a rollback after a
+    # daemon-only update. Even a prepare interrupted here must leave it alone.
+    assert "pseudolife-pg" not in overlay
+    assert overlay.count("platform: linux/arm64") == 1
+    assert overlay.count("build: !reset null") == 1
+    tag = f"{daemon}:1.2.3"
+    assert f'image: "{tag}"' in overlay
+    if rerun:
+        assert '"org.pseudolife.activation": "accepted"' in overlay
+        checks = [line for line in log.splitlines() if line.startswith("docker|image inspect ")
+                  and line.endswith(f" {tag}")]
+        assert checks
+        if missing:
+            assert log.index(checks[0]) < log.index(pulls[0]) < log.rindex(checks[-1])
+    else:
+        assert log.index(f"docker|pull {daemon}") < log.index("docker|run")

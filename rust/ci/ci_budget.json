@@ -208,8 +208,8 @@
         "minutes": 0.1
       },
       "test-lite-macos": {
-        "minutes": 22.9,
-        "estimate": "31 December 2026. Retain 22.1 minutes including the updater tests and add 0.8 minute for the three board test binaries. On the Linux dev box at eacd260d1 with cached dependencies they built in 27.35 seconds and ran in 6 seconds. Allow 40% for variation pending measurement on hosted macOS."
+        "minutes": 23.3,
+        "estimate": "31 December 2026. Keep 22.1 minutes for the existing tests and 0.8 for the board tests (44 seconds on hosted macOS in run 52884539585). Add 0.4 minute for the 33 installer architecture cases, twice the 11.6 seconds they took on Linux at eb5f65235 with the native client built, pending measurement on macOS."
       },
       "frontend": {
         "minutes": 0.7
