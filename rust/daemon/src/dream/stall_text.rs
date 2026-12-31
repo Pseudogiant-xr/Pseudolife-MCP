@@ -345,7 +345,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} did not answer in time{serving}; check that it is running and not stuck (its log shows what it is doing)"
         ),
         cause::UNRESOLVED => format!(
-            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in its URL ({url_setting})"
+            "{s} has a host name that does not resolve from the daemon{serving}; if the host is a container, start it (its name resolves only while it runs), otherwise fix the host in its URL ({url_setting})"
         ),
         cause::UNREACHABLE => format!(
             "{s} could not be reached{err}{serving}; check that it is running and reachable from the daemon"
@@ -468,6 +468,12 @@ pub(crate) fn stall_line_with(
     minute: impl Fn(f64) -> String,
 ) -> String {
     line_with(stall, where_, Audience::Private, minute)
+}
+
+/// The cause and the fix of a failed check, for the bearer who asked for it
+/// (`extractor::check`): the stall wording with no stall behind it.
+pub(crate) fn check_line(record: &Map<String, Value>) -> String {
+    cause_and_fix(record, None, Audience::Private)
 }
 
 /// The same line for `/health`'s unauthenticated reader: the cause and the

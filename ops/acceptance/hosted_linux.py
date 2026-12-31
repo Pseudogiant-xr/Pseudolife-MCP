@@ -844,6 +844,17 @@ def stock_upgrade(receipt, release, repo, profile, peer, scratch):
     raise Unavailable("The stock v0.24.0 transition ran. The ledger also requires the separate v0.23.x client start.")
 
 
+def only_the_dreamer_is_missing(result):
+    """Whether doctor found nothing wrong but the Codex sign-in: the hosted
+    machine has none, so its openai-only dreamer cannot run."""
+    report = result.json()
+    return bool(result.code == 1 and isinstance(report, dict) and report.get("error") == "SetupIncomplete"
+            and re.match(r"(no extractor can be reached|Pseudolife-MCP: dreams stalled since [^()]+ \([^()]+\))"
+                         r": the Codex CLI is signed out on ", str(report.get("dreams")))
+            and not any(str(report.get(key, "")).startswith("missing: ")
+                        for key in ("codex_hooks", "claude_code_hooks")))
+
+
 def ordinary(receipt, release, repo, profile, peer, scratch):
     if peer.kind in (DAEMONS[1], DAEMONS[2]):
         start = monotonic()
@@ -877,10 +888,11 @@ def ordinary(receipt, release, repo, profile, peer, scratch):
             for key, value in fields.items():
                 if isinstance(value, str) and re.search(r"(?i)code|url|link|token|secret", key):
                     REDACTOR.secret(value)
+        accepted = result.code in allowed or (name == "doctor" and only_the_dreamer_is_missing(result))
         label = f"{CLIENT} {name} <fixture-options>"
-        receipt.observe(label, result, result.code in allowed, description,
+        receipt.observe(label, result, accepted, description,
                         template=label if label in templates else None, required=False)
-        if result.code not in allowed:
+        if not accepted:
             failures.append(name)
             if b"docker is installed but did not answer" in result.output:
                 # The updater's own Docker question, asked the same way, so the

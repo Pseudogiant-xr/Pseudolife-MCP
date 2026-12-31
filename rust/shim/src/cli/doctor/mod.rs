@@ -11,6 +11,7 @@ mod probes;
 mod proof;
 mod pyenv;
 mod pyjson;
+mod setup;
 
 use pyenv::{Env, Finding};
 use serde_json::{Map, Value, json};
@@ -972,6 +973,8 @@ async fn diagnose(
     let hooks = clients::codex_hooks(&env).unwrap_or_else(|cause| {
         clients::CodexHooks::Line(unread("the Codex home or its config.toml", &cause))
     });
+    let claude_hooks = setup::claude_hooks(&env);
+    let codex_setup = setup::codex_hooks(&env, &hooks);
     let resolution = clients::path_resolution(&env, token.as_deref()).unwrap_or_else(
         |cause| json!({"on_path": unread("PATH or the launcher location", &cause)}),
     );
@@ -1203,7 +1206,23 @@ async fn diagnose(
     {
         redact_report(kind, token.as_deref());
     }
-    put(&mut report, "dreams", dreams(displayed_health.as_ref()));
+    let mut dreams = dreams(displayed_health.as_ref());
+    let mut dreams_broken = None;
+    if let Some(health) = &displayed_health {
+        // Asked only where an extractor is set and this login can ask.
+        let said = health.get("extractor").and_then(Value::as_str);
+        let check = match (&url, &problem) {
+            (Some(url), None) if matches!(said, Some("configured" | "stalled")) => {
+                // The daemon tries each of two endpoints twice, for up to 3
+                // seconds a try.
+                let limit = Duration::from_secs_f64(args.timeout);
+                probes::extractor(url, token.as_deref(), limit).await
+            }
+            _ => None,
+        };
+        (dreams, dreams_broken) = setup::dreams(health, dreams, check.as_ref());
+    }
+    put(&mut report, "dreams", dreams);
     if let Some(health) = &displayed_health {
         let line = super::backup::job::doctor_line(health.get("last_backup"));
         put(&mut report, "backup", json!(line));
@@ -1240,7 +1259,14 @@ async fn diagnose(
                 "daemon_version",
                 json!(display_text(&daemon_version, token.as_deref())),
             );
-            put(&mut report, "codex_hooks", json!(hooks_line));
+            put(
+                &mut report,
+                "codex_hooks",
+                json!(setup::codex_line(&codex_setup, hooks_line)),
+            );
+            if let Some(line) = setup::claude_line(&claude_hooks) {
+                put(&mut report, "claude_code_hooks", line);
+            }
         }
     } else if unrecognized {
         put(&mut report, "error", json!("DaemonUnrecognized"));
@@ -1291,7 +1317,14 @@ async fn diagnose(
             "daemon_version",
             json!(display_text(&daemon_version, token.as_deref())),
         );
-        put(&mut report, "codex_hooks", json!(hooks_line));
+        put(
+            &mut report,
+            "codex_hooks",
+            json!(setup::codex_line(&codex_setup, hooks_line)),
+        );
+        if let Some(line) = setup::claude_line(&claude_hooks) {
+            put(&mut report, "claude_code_hooks", line);
+        }
         let proxy_hint = |text: &str| {
             if proxy_routes {
                 format!("{text}{PROXY_RECOVERY}")
@@ -1426,6 +1459,7 @@ async fn diagnose(
         maintainer_invalid,
         maintainer_recovery,
     );
+    setup::finalize(&mut report, dreams_broken, &claude_hooks, &codex_setup);
     put(&mut report, "path_resolution", resolution);
     // A store the retired tunnel command left: one informational pointer
     // at its cleanup, from the directory listing alone; an absent or empty
