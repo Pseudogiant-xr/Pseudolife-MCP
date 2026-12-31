@@ -390,3 +390,18 @@ fn a_replaced_entry_is_not_taken_for_a_settled_contender() {
     assert_eq!(got, [REVERTED]);
     assert_eq!(parked(&store), Vec::<&str>::new());
 }
+
+/// Somebody parks a value, spells it anew while a dream runs, and the dream
+/// reads it too: undoing the dream leaves what they parked.
+#[test]
+fn a_parked_value_spelled_anew_stays_when_the_dream_is_undone() {
+    let mut store = parked_by_hand();
+    let respelled = write_at(&mut store, "Payments", 9.5, By::Hand, 0.3);
+    assert_eq!(respelled.action, "contested");
+    let read = write_at(&mut store, "payments", 10.0, By::Dream, 0.3);
+    assert_eq!(read.action, "contested");
+    let rows = [row("contested", Some("billing"), "payments", 10.0)];
+    let (got, store) = undo(store, &rows, window(9.0), 20.0);
+    assert_eq!(got, [WRITTEN_ELSEWHERE]);
+    assert_eq!(parked(&store), ["Payments"]);
+}

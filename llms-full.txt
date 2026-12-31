@@ -2743,9 +2743,13 @@ echo.
 From `memory_fact_set` or the Console a shorter value is always a correction
 (see "Deliberate write / correction" above). It supersedes. When it shares
 most of its words with the longer value, the answer's `note` says how to put
-that one back if you only meant to confirm it. Against a stronger tier's value it parks. A slot holds one parked value,
-so it then takes the place of the one parked before: the answer names that
-one in `supersedes_value`, and the history keeps it.
+that one back if you only meant to confirm it. Like every new value it parks
+against a stronger tier's value, and also when its confidence lies more than
+0.15 (`supersede_confidence_margin`) below the current one's: a value that was
+confirmed several times can outrank a correction at the default confidence of
+0.8. A slot holds one parked value, so a parked correction takes the place of
+the one parked before: the answer names that one in `supersedes_value`, and
+the history keeps it.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as

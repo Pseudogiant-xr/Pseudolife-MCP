@@ -292,8 +292,10 @@ impl<'a> SlotUndo<'a> {
             return true;
         }
         let promoted = row.action == "quarantine_promoted";
+        // A write that parks its value settles no contender.
+        let took_over = row.action != "contested" && self.took_over_a_hand_write(row);
         let confirmed_later = confirmed_since(r, row.at);
-        (by_hand(r) && (confirmed_later || !(promoted || self.took_over_a_hand_write(row))))
+        (by_hand(r) && (confirmed_later || !(promoted || took_over)))
             || (!names(r).is_empty() && (confirmed_later || !promoted))
     }
 
