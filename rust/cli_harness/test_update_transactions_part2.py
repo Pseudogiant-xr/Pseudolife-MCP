@@ -318,7 +318,7 @@ def test_unattended_does_not_accept_a_matching_version_after_unverified_rust_rec
                     before = stages(json.loads(state_path.read_text()))
                     held = run_arm(repo, env, binary, [*args, "--unattended"])
                     assert held.returncode == 4, held.stdout + held.stderr
-                    assert "held off: another pseudolife-mcp update is running" in held.stdout
+                    assert "held off: another pseudolife-mcp update, restore, backup or move is running" in held.stdout
                     assert "after 1 February 2027 may" not in held.stdout
                     assert not state_path.with_name("notices.jsonl").exists()
                     assert stages(json.loads(state_path.read_text())) == before
@@ -2436,7 +2436,7 @@ def test_an_unattended_child_borrows_the_lock_and_still_holds_an_engine_change(t
                 env["PSEUDOLIFE_UPDATE_HANDOFF"] = holder
             result = run_arm(repo, env, binary, ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
         assert result.returncode == 4, result.stdout + result.stderr
-        busy = "another pseudolife-mcp update is running" in result.stdout
+        busy = "another pseudolife-mcp update, restore, backup or move is running" in result.stdout
         assert busy != marked, result.stdout
         state = json.loads(state_path.read_text())
         assert not stages(state), stages(state)
@@ -2615,7 +2615,7 @@ def test_the_update_lock_outlives_a_killed_parent_while_the_target_updater_runs(
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             second = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json"])
             assert second.returncode == 2, second.stdout + second.stderr
-            assert "another pseudolife-mcp update is running" in second.stdout, second.stdout
+            assert "another pseudolife-mcp update, restore, backup or move is running" in second.stdout, second.stdout
         finally:
             gate.touch()
             if proc.poll() is None:

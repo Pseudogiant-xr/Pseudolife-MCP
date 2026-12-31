@@ -1388,10 +1388,9 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     };
     // Nothing says that this is a leftover Compose: it may be the newer
     // release's updater, which goes on without the one that started it.
-    let running = "another pseudolife-mcp update is running";
-    assert!(refused().message.starts_with(running));
+    assert!(refused().message.starts_with(LOCK_HELD));
     host.note(Phase::Daemon, false);
-    assert!(refused().message.starts_with(running));
+    assert!(refused().message.starts_with(LOCK_HELD));
     // The process that replaced the containers is gone as well.
     let note = host.notes().remove(0);
     let mut body: Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();

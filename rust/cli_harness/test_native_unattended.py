@@ -60,7 +60,7 @@ REASONS = {
     "board-off": "the board could not be read",
     "no-bearer": "no bearer token in this environment",
     "notice-refused": "1 session(s) are active on the board",
-    "lock-held": "another pseudolife-mcp update is running",
+    "lock-held": "another pseudolife-mcp update, restore, backup or move is running",
     "moved-before-lock": "the daemon already runs 0.15.1 (another update moved it)",
     "missing-version": "the daemon's /health carries no version",
 }

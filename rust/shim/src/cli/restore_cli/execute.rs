@@ -57,8 +57,8 @@ pub(super) trait Host {
     fn completed(&mut self) {}
     /// The bank lost this much since the backups of the last week.
     fn shrunk(&mut self, _lost: String) {}
-    /// Another command holds the update lock.
-    fn lock_busy(&mut self) {}
+    /// What stands in the way may be gone soon.
+    fn soon(&mut self) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
