@@ -238,8 +238,8 @@ when it hides any.
   - A match over `memory.delete_confirm_threshold` entries — default 20,
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
-  - Forgetting an entry also retires the dream edges and lessons it was
-    the last surviving source of, and each current or contested fact whose
+  - Forgetting an entry also retires dream links and lessons that depended
+    on it alone, and each current or contested fact whose
     every supplying note is forgotten or no longer current and nobody wrote
     or confirmed by hand
     (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
@@ -250,9 +250,13 @@ when it hides any.
   - A link can also have support without a recorded note. For example, if
     you use `memory_graph_review(action="relate")` and a dream later finds
     the same link in a note, forgetting the note leaves the link in place.
-    This also works in the other order and across a merge. On upgrade to
-    v63, links that already have recorded notes keep the old rule. The
-    bank cannot reconstruct other support they may have had.
+    This also works in the other order and across a merge.
+  - If a dream repeats a link without recording a source note, the link
+    stays even after you forget all its recorded notes. This can happen
+    when the dream spells a name differently from the note. To remove
+    the link itself, use `memory_graph_unrelate(src, relation, dst)`.
+    On upgrade to v63, links that already have recorded notes keep the
+    old rule. The bank cannot reconstruct other support they may have had.
   - Forgetting a note deletes the dated events that name it as their
     source. Forgetting a replacement clears its preview on older notes
     once no other note holds the same text. Those older notes stay
