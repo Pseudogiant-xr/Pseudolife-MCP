@@ -63,7 +63,8 @@ pub struct Setup {
     pub calls: Vec<Reply>,
     pub lists: Vec<Reply>,
     pub initialize: Vec<Reply>,
-    /// What a GET of one more path (query included) answers, each time.
+    /// What a GET of one more path (query included) answers, each time; an
+    /// empty text closes the connection without an answer.
     pub gets: Vec<(&'static str, String)>,
 }
 #[derive(Clone, Debug)]
@@ -305,6 +306,9 @@ fn respond(
     } else if verb == "GET"
         && let Some((_, body)) = gets.iter().find(|(known, _)| *known == path)
     {
+        if body.is_empty() {
+            return;
+        }
         Reply::Http(200, body.clone())
     } else {
         Reply::Http(405, "{}".to_owned())

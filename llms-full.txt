@@ -5149,7 +5149,9 @@ you work on.
     needs the login that `doctor` has). An extractor that cannot be reached
     makes its report `"ok": false`; one whose health check gives an unclear
     answer is only named, because some servers serve the model and refuse
-    the check.
+    the check. A stall stays on record until the next dream. If its cause was
+    that the extractor could not be reached or was signed out, and the
+    extractor answers again, `doctor` says so and the report is ok.
 - **Recovery.** The shim answers `/health` from its last check and starts a
   new check in the background: while that verdict is a sign-in failure, the
   first read 30 seconds or more after the check starts one (5 minutes for
@@ -15468,7 +15470,7 @@ well. `ok` is `false`, and `recovery` says what to do, also when:
 
 - no dream can reach an extractor (`dreams`): notes are kept, but no facts
   are drawn from them;
-- hooks that you allowed for Codex, or the files of Claude Code's plugin, are
+- hooks that you installed or allowed for Codex, or the files of Claude Code's plugin, are
   gone (`codex_hooks`, `claude_code_hooks`): the agent's sessions start
   without a memory briefing.
 

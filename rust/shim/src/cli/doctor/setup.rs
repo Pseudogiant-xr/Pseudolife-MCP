@@ -25,8 +25,8 @@ pub(super) enum Hooks {
 
 const CLAUDE_UNRECORDED: &str = "not installed: Claude Code is connected, but it has neither the Pseudolife plugin nor Pseudolife's session hooks, so its sessions start without a memory briefing. To have them, run `claude plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git`, then `claude plugin install pseudolife-memory@pseudolife-mcp`, and restart Claude Code. If you want none, nothing needs doing.";
 const CLAUDE_MISSING: &str = "missing: Claude Code lists the Pseudolife plugin, but the plugin's files are gone, so its sessions start without a memory briefing. Run `claude plugin uninstall pseudolife-memory@pseudolife-mcp`, then `claude plugin install pseudolife-memory@pseudolife-mcp`, and restart Claude Code.";
-const CODEX_UNRECORDED: &str = "not installed, and no choice is recorded: Codex is connected, but it runs none of Pseudolife's hooks, so its sessions start without a memory briefing. The user decides which: rerun the installer with --codex-hook-trust yes (-CodexHookTrust yes on Windows), which lets Pseudolife's hooks run outside Codex's sandbox, now and after each update, and lets Codex handle agent-board mail without asking; or with --codex-hooks skip (-CodexHooks skip), which records that Codex goes without them.";
-const CODEX_MISSING: &str = "missing: Pseudolife's hooks were allowed for Codex, but Codex has none of them, so its sessions start without a memory briefing. Rerun the installer with --codex-hook-trust yes (-CodexHookTrust yes on Windows) to install them, or with --codex-hooks skip --codex-hook-trust no (-CodexHooks skip -CodexHookTrust no) to go without them.";
+const CODEX_UNRECORDED: &str = "not installed, and no choice is recorded: Codex is connected, but it runs none of Pseudolife's hooks, so its sessions start without a memory briefing. The user decides which: rerun the installer with --codex-hooks auto --codex-hook-trust yes (-CodexHooks auto -CodexHookTrust yes on Windows), which installs them, lets Pseudolife's hooks run outside Codex's sandbox, now and after each update, and lets Codex handle agent-board mail without asking; or with --codex-hooks skip (-CodexHooks skip), which records that Codex goes without them.";
+const CODEX_MISSING: &str = "missing: Pseudolife's hooks were installed or allowed for Codex, but they are not there, so its sessions start without a memory briefing. Rerun the installer with --codex-hooks auto --codex-hook-trust yes (-CodexHooks auto -CodexHookTrust yes on Windows) to install them, or with --codex-hooks skip --codex-hook-trust no (-CodexHooks skip -CodexHookTrust no) to go without them.";
 
 /// Whether a standing-instructions file speaks of Pseudolife: its user chose
 /// written instructions, whether the installer's block or their own.
@@ -36,6 +36,20 @@ fn instructed(path: &str) -> bool {
 
 fn mentions(text: &str) -> bool {
     text.to_ascii_lowercase().contains("pseudolife")
+}
+
+fn slashes(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+/// Every text in `value` that speaks of Pseudolife.
+fn collect_mentions(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) if mentions(text) => found.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|v| collect_mentions(v, found)),
+        Value::Object(map) => map.values().for_each(|v| collect_mentions(v, found)),
+        _ => {}
+    }
 }
 
 /// Claude Code's hooks: the plugin's, or those the installers write to its
@@ -125,26 +139,44 @@ fn read_codex(env: &Env) -> Res<Hooks> {
     if server.is_none() || flag(server, "enabled") == Some(false) {
         return Ok(Hooks::NotApplicable);
     }
-    // Hooks written by hand or by an older installer.
-    let own = clients::read_optional(&join(&home, "hooks.json"), "Codex hooks.json")?;
-    if own.is_some_and(|text| mentions(&text))
-        || data
-            .get("hooks")
-            .is_some_and(|h| mentions(&json!(h).to_string()))
-    {
-        return Ok(Hooks::Present);
-    }
     if ["hooks", "codex_hooks"]
         .iter()
         .any(|key| flag(data.get("features"), key) == Some(false))
     {
         return Ok(Hooks::Chosen("hooks are turned off in Codex's config.toml"));
     }
-    match consent::read(std::path::Path::new(&home)) {
+    let path = std::path::Path::new(&home);
+    // Hooks written by hand, by an older installer, or by this one, whose
+    // files are gone: this runs only where the bundle's folder is not there.
+    let mut commands = Vec::new();
+    if let Some(own) = clients::read_optional(&join(&home, "hooks.json"), "Codex hooks.json")? {
+        match json_loads(&own) {
+            Ok(own) => collect_mentions(&own.unwrap_or(Value::Null), &mut commands),
+            Err(_) if mentions(&own) => return Ok(Hooks::Present),
+            Err(_) => {}
+        }
+    }
+    if let Some(hooks) = data.get("hooks") {
+        collect_mentions(&json!(hooks), &mut commands);
+    }
+    let roots = [Some(home.clone()), consent::canonical_home(path)]
+        .into_iter()
+        .flatten()
+        .map(|home| slashes(&join(&join(&home, "pseudolife"), "hooks")) + "/")
+        .collect::<Vec<_>>();
+    let lost = |command: &String| roots.iter().any(|root| slashes(command).contains(root));
+    if !commands.iter().all(lost) {
+        return Ok(Hooks::Present);
+    }
+    match consent::read(path) {
         Recorded::Answer(Consent::No) => {
             return Ok(Hooks::Chosen("you chose to go without them"));
         }
         Recorded::Answer(Consent::Yes) => return Ok(Hooks::Missing),
+        _ if consent::skipped(path) => {
+            return Ok(Hooks::Chosen("you set Codex up without them"));
+        }
+        _ if !commands.is_empty() => return Ok(Hooks::Missing),
         _ => {}
     }
     if ["AGENTS.override.md", "AGENTS.md"]
@@ -156,6 +188,11 @@ fn read_codex(env: &Env) -> Res<Hooks> {
     Ok(Hooks::Unrecorded)
 }
 
+/// The state where the daemon gave no answer within doctor's time.
+pub(super) const UNANSWERED: &str = "unanswered";
+
+const UNUSABLE: &str = "memory.dream.extractor_mode allows only an extractor that is not set. Set it to auto, or give the extractor that it names an address and a model (in the Console's settings or the daemon's config.yaml).";
+
 /// The daemon's answer about the extractor a dream would use now
 /// (`GET /api/dream/status?extractor=check`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,9 +201,20 @@ pub(super) struct Extractor {
     pub(super) line: Option<String>,
 }
 
+/// The causes of a stall that an answer from the extractor disproves. A
+/// timeout, bad output or a model that is not served can come from an
+/// extractor whose health check is fine.
+const DISPROVED_BY_AN_ANSWER: [&str; 4] = [
+    "connection_refused",
+    "unresolved",
+    "unreachable",
+    "signed_out",
+];
+
 /// The `dreams` line, and the reason when no dream can run. An open stall
-/// comes first: it saw dreams fail. A fallback that serves is a warning, as
-/// it is on `/health`.
+/// comes first: it saw dreams fail. It stays open until the next dream, so
+/// where the extractor answers again the line says that instead. A fallback
+/// that serves is a warning, as it is on `/health`.
 pub(super) fn dreams(
     health: &Map<String, Value>,
     stall_line: Value,
@@ -180,13 +228,32 @@ pub(super) fn dreams(
     }
     let recovery = |line: &str| {
         Some(format!(
-            "Dreams cannot run, so notes are kept but no facts are drawn from them. {line} If the installer set this extractor up, rerun it on the bank's computer: it starts the extractor or says why it cannot. To run without dreams, set memory.dream.enabled to false in the daemon's config.yaml."
+            "Dreams cannot run, so notes are kept but no facts are drawn from them. {line} If the installer set this extractor up, rerun it on the bank's computer: it starts the extractor or says why it cannot. Then run doctor again; after a new sign-in it can take a second run, a minute later, until the extractor's program reports it. To run without dreams, set memory.dream.enabled to false in the daemon's config.yaml."
         ))
     };
-    if health.get("stall").is_some_and(Value::is_object) {
-        let broken = (said == Some("stalled"))
-            .then(|| recovery(stall_line.as_str().unwrap_or_default()))
-            .flatten();
+    let state = check.map_or("", |check| check.state.as_str());
+    let stall = health.get("stall").and_then(Value::as_object);
+    // The warning that a fallback serves outlives that fallback, so a check
+    // that finds neither answering goes on below.
+    if let Some(stall) = stall
+        && (said == Some("stalled") || !["unreachable", "none"].contains(&state))
+    {
+        let line = stall_line.as_str().unwrap_or_default();
+        let cause = stall.get("cause").and_then(Value::as_str);
+        let over = match said {
+            Some("stalled") => {
+                ["answers", "fallback"].contains(&state)
+                    && cause.is_some_and(|c| DISPROVED_BY_AN_ANSWER.contains(&c))
+            }
+            _ => state == "answers",
+        };
+        if over {
+            let line = format!(
+                "the extractor answers now, and the next dream clears what is still on record: {line}"
+            );
+            return (json!(line), None);
+        }
+        let broken = (said == Some("stalled")).then(|| recovery(line)).flatten();
         return (stall_line, broken);
     }
     let Some(check) = check else {
@@ -198,7 +265,18 @@ pub(super) fn dreams(
             json!(format!("no extractor can be reached: {line}")),
             recovery(&capitalised(&line)),
         ),
+        // `/health` sees an extractor in the settings, and no dream may use it.
+        "none" => (
+            json!(format!("no extractor can be used: {UNUSABLE}")),
+            recovery(&capitalised(UNUSABLE)),
+        ),
         "fallback" => (json!(format!("running on the fallback: {line}")), None),
+        UNANSWERED => (
+            json!(
+                "no stall reported, but the daemon did not say in time whether the extractor answers; run doctor again with --timeout 20 or more"
+            ),
+            None,
+        ),
         "unclear" => (
             json!(format!(
                 "no stall reported, but the extractor's health check failed: {line}"

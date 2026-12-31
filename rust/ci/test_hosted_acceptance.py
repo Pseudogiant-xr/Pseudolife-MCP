@@ -45,7 +45,8 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
     from ops.acceptance.hosted_linux import only_the_dreamer_is_missing
 
     report = {"ok": False, "error": "SetupIncomplete", "codex_hooks": "current",
-              "dreams": "no extractor can be reached: the Codex CLI is signed out."}
+              "dreams": "no extractor can be reached: the Codex CLI is signed out on the machine running the "
+                        "Pseudolife daemon; sign it in there: run `codex login`."}
 
     def judged(code=1, **changes):
         return only_the_dreamer_is_missing(hosted.Result(code, json.dumps({**report, **changes}).encode(), 0))
@@ -54,6 +55,10 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
     assert not judged(code=2)
     assert not judged(error="DaemonUnavailable")
     assert not judged(dreams="no stall reported")
+    # A dead shim or a broken route is not the missing sign-in.
+    for cause in ("the extractor refused the connection; start it.", "the extractor's host does not resolve.",
+                  "the Claude Code CLI is signed out on this machine."):
+        assert not judged(dreams=f"no extractor can be reached: {cause}")
     assert not judged(codex_hooks="missing: allowed for Codex")
     assert not only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
 

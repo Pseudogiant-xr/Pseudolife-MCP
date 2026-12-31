@@ -638,19 +638,23 @@ fn a_recorded_answer_is_what_later_updates_read() {
 }
 
 #[test]
-fn a_skip_is_recorded_as_a_choice_and_never_replaces_an_answer() {
-    use crate::setup::codex_hook_consent::{Recorded, read};
+fn a_skip_is_noted_and_never_counts_as_an_answer_about_approval() {
+    use crate::setup::codex_hook_consent::{Recorded, read, skipped};
     let raw =
         std::env::temp_dir().join(format!("pseudolife-skip-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&raw).unwrap();
     // A run that asked nobody records nothing.
     assert_eq!(record_choice(&raw, false, None), None);
-    assert_eq!(read(&raw), Recorded::Absent);
-    assert_eq!(record_choice(&raw, true, None), None);
-    assert_eq!(read(&raw), Recorded::Answer(Consent::No));
-    assert_eq!(record_answer(&raw, Consent::Yes), None);
-    assert_eq!(record_choice(&raw, true, None), None);
-    assert_eq!(read(&raw), Recorded::Answer(Consent::Yes));
+    assert!(!skipped(&raw) && read(&raw) == Recorded::Absent);
+    // `update` asks only where no answer is recorded, so a skip leaves none:
+    // hooks approved some other way keep that question.
+    for _ in 0..2 {
+        assert_eq!(record_choice(&raw, true, None), None);
+        assert!(skipped(&raw) && read(&raw) == Recorded::Absent);
+    }
+    // The note follows the latest run; an answer is recorded beside it.
+    assert_eq!(record_choice(&raw, false, Some(Consent::Yes)), None);
+    assert!(!skipped(&raw) && read(&raw) == Recorded::Answer(Consent::Yes));
     let _ = fs::remove_dir_all(&raw);
 }
 

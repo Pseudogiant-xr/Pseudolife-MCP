@@ -337,22 +337,23 @@ fn record_answer(home: &Path, answer: Consent) -> Option<String> {
         })
 }
 
-/// Records what the user answered. `--source skip` (`skip`) with no other answer is a
-/// choice to go without hooks, which `doctor` must be able to tell from hooks
-/// that failed to install; it never replaces an answer given before.
+/// Records what the user answered, and that they set Codex up without hooks
+/// (`--source skip`), which `doctor` must be able to tell from hooks that
+/// failed to install. The skip says nothing about hooks that are approved
+/// already, so it is never recorded as an answer.
 fn record_choice(home: &Path, skip: bool, answer: Option<Consent>) -> Option<String> {
-    use crate::setup::codex_hook_consent::{Recorded, read, write_first};
-    if let Some(answer) = answer {
-        return record_answer(home, answer);
+    let answered = answer.and_then(|answer| record_answer(home, answer));
+    let noted = crate::setup::codex_hook_consent::note_skip(home, skip)
+        .err()
+        .map(|error| {
+            format!(
+                "Whether you want Codex hooks could not be recorded ({error}), so pseudolife-mcp doctor may report them wrongly; rerun the installer to record it."
+            )
+        });
+    match (answered, noted) {
+        (Some(answered), Some(noted)) => Some(format!("{answered}\n{noted}")),
+        (answered, noted) => answered.or(noted),
     }
-    if !skip || read(home) != Recorded::Absent {
-        return None;
-    }
-    write_first(home, Consent::No).err().map(|error| {
-        format!(
-            "Your choice to go without Codex hooks could not be recorded ({error}), so pseudolife-mcp doctor will ask about them; rerun the installer to record it."
-        )
-    })
 }
 
 pub async fn inventory(client: &mut impl Rpc, cwd: &Path) -> Result<(Value, Vec<Hook>), Fail> {

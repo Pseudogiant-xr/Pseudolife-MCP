@@ -18,7 +18,7 @@ well. `ok` is `false`, and `recovery` says what to do, also when:
 
 - no dream can reach an extractor (`dreams`): notes are kept, but no facts
   are drawn from them;
-- hooks that you allowed for Codex, or the files of Claude Code's plugin, are
+- hooks that you installed or allowed for Codex, or the files of Claude Code's plugin, are
   gone (`codex_hooks`, `claude_code_hooks`): the agent's sessions start
   without a memory briefing.
 

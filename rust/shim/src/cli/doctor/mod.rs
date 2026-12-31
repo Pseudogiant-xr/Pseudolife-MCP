@@ -1213,12 +1213,9 @@ async fn diagnose(
     let mut dreams_broken = None;
     if let Some(health) = &displayed_health {
         // Asked only where an extractor is set and this login can ask.
-        let check = match (
-            &url,
-            &problem,
-            health.get("extractor").and_then(Value::as_str),
-        ) {
-            (Some(url), None, Some("configured")) if !health.contains_key("stall") => {
+        let said = health.get("extractor").and_then(Value::as_str);
+        let check = match (&url, &problem) {
+            (Some(url), None) if matches!(said, Some("configured" | "stalled")) => {
                 let limit = Duration::from_secs_f64(args.timeout.min(EXTRACTOR_CHECK_SECONDS));
                 probes::extractor(url, token.as_deref(), limit).await
             }

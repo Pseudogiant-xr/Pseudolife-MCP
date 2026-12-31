@@ -964,6 +964,48 @@ fn a_dreamer_that_cannot_be_reached_fails_the_report_with_the_fix() {
 }
 
 #[test]
+fn a_check_that_gets_no_answer_is_said_and_is_not_an_older_daemon() {
+    let home = Home::new();
+    let fixture = Fixture::start_with(Setup {
+        health: vec![Reply::Http(
+            200,
+            json!({"status": "ok", "version": env!("CARGO_PKG_VERSION"),
+                "extractor": "configured"})
+            .to_string(),
+        )],
+        lists: vec![Reply::Result(json!({"tools": [
+            annotated("memory_search"), annotated("memory_agents"), annotated("memory_message")]}))],
+        gets: vec![(EXTRACTOR_CHECK, String::new())],
+        ..Setup::default()
+    });
+    let output = diagnose(&home, &fixture.url).output().unwrap();
+    let map = report(&output);
+    assert_ordinary(&map, &output);
+    assert_handshake_passed(&map, &output);
+    let line = map["dreams"].as_str().unwrap();
+    assert!(line.contains("did not say in time"), "{line}");
+}
+
+#[test]
+fn a_repaired_dreamer_passes_before_the_next_dream_closes_the_stall() {
+    let line = "Pseudolife-MCP: dreams stalled; start the extractor";
+    let stalled = json!({"extractor": "stalled", "stall": {
+        "reason": "extractor_unreachable", "cause": "connection_refused", "line": line}});
+    for (state, ok) in [("answers", true), ("unreachable", false)] {
+        let home = Home::new();
+        let found = json!({"state": state, "line": null});
+        let fixture = extractor_fixture(stalled.clone(), Some(found));
+        let output = diagnose(&home, &fixture.url).output().unwrap();
+        let map = report(&output);
+        assert_ordinary(&map, &output);
+        assert_eq!(map["ok"], json!(ok), "{state}: {map:?}");
+        assert_eq!(output.status.code(), Some(i32::from(!ok)), "{state}");
+        assert!(map["dreams"].as_str().unwrap().contains(line), "{state}");
+        assert_eq!(extractor_questions(&fixture), 1, "{state}");
+    }
+}
+
+#[test]
 fn a_machine_without_a_dreamer_and_an_older_daemon_stay_ok() {
     for (health, check, asked, line) in [
         (

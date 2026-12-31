@@ -41,6 +41,14 @@ fn a_codex_user_who_chose_no_hooks_is_fine() {
     consent::write(&root, Consent::No).unwrap();
     assert!(matches!(codex(&home), Hooks::Chosen(_)));
 
+    // A setup without hooks is no answer, and still a choice.
+    let home = codex_home("codex-skip", CODEX_ENTRY);
+    let root = std::path::PathBuf::from(home.path()).join(".codex");
+    consent::note_skip(&root, true).unwrap();
+    assert!(matches!(codex(&home), Hooks::Chosen(_)));
+    consent::write(&root, Consent::Yes).unwrap();
+    assert_eq!(codex(&home), Hooks::Missing);
+
     let home = codex_home("codex-agents", CODEX_ENTRY);
     home.write_raw(".codex/AGENTS.md", "Search Pseudolife first.\n");
     assert!(matches!(codex(&home), Hooks::Chosen(_)));
@@ -55,6 +63,44 @@ fn a_codex_user_who_chose_no_hooks_is_fine() {
 }
 
 #[test]
+fn installed_codex_hooks_whose_files_are_gone_are_missing() {
+    let home = codex_home("codex-files-gone", CODEX_ENTRY);
+    let root = std::path::PathBuf::from(home.path()).join(".codex");
+    let folder = root.join("pseudolife").join("hooks");
+    // As the installer writes them.
+    let hooks = json!({"hooks": {"SessionStart": [{"hooks": [{
+        "command": format!("env PSEUDOLIFE_CODEX_HOOK=1 bash '{}' session-start.sh",
+            folder.join("run.sh").display()),
+        "commandWindows": format!("pwsh -NoProfile -File '{}' -Event SessionStart",
+            folder.join("run.ps1").display())}]}]}});
+    home.write_raw(".codex/hooks.json", &hooks.to_string());
+    assert_eq!(codex(&home), Hooks::Missing);
+    std::fs::create_dir_all(&folder).unwrap();
+    assert_eq!(codex(&home), Hooks::Present);
+    std::fs::remove_dir(&folder).unwrap();
+    // One of the user's own that still works is enough.
+    let mut both = hooks.clone();
+    both["hooks"]["SessionStart"][0]["hooks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"command": "pseudolife-mcp briefing"}));
+    home.write_raw(".codex/hooks.json", &both.to_string());
+    assert_eq!(codex(&home), Hooks::Present);
+    // Who said no, or switched hooks off, is told nothing is wrong.
+    home.write_raw(".codex/hooks.json", &hooks.to_string());
+    consent::write(&root, Consent::No).unwrap();
+    assert!(matches!(codex(&home), Hooks::Chosen(_)));
+}
+
+#[test]
+fn the_way_to_codex_hooks_overrides_a_saved_skip() {
+    for text in [CODEX_UNRECORDED, CODEX_MISSING] {
+        assert!(text.contains("--codex-hooks auto --codex-hook-trust yes"));
+        assert!(text.contains("-CodexHooks auto -CodexHookTrust yes"));
+    }
+}
+
+#[test]
 fn codex_hooks_in_any_place_and_codex_without_pseudolife_are_no_finding() {
     let home = Home::new("codex-installed");
     home.codex();
@@ -64,6 +110,14 @@ fn codex_hooks_in_any_place_and_codex_without_pseudolife_are_no_finding() {
     home.write_raw(
         ".codex/hooks.json",
         r#"{"hooks":{"SessionStart":[{"hooks":[{"command":"pseudolife-mcp briefing --hook-json"}]}]}}"#,
+    );
+    assert_eq!(codex(&home), Hooks::Present);
+
+    // So do hooks of the user's own in a folder of a similar name.
+    let home = codex_home("codex-own-folder", CODEX_ENTRY);
+    home.write_raw(
+        ".codex/hooks.json",
+        r#"{"hooks":{"SessionStart":[{"hooks":[{"command":"bash /opt/pseudolife/hooks/run.sh start"}]}]}}"#,
     );
     assert_eq!(codex(&home), Hooks::Present);
 
@@ -209,6 +263,45 @@ fn an_extractor_no_dream_can_reach_is_named_with_its_fix() {
 }
 
 #[test]
+fn a_stall_whose_cause_is_gone_does_not_fail_the_report() {
+    let stalled = |cause: Value| {
+        json!({"extractor": "stalled", "stall": {"reason": "extractor_error", "cause": cause,
+            "line": "Pseudolife-MCP: dreams stalled."}})
+    };
+    for cause in DISPROVED_BY_AN_ANSWER {
+        for state in ["answers", "fallback"] {
+            let (line, broken) = said(stalled(json!(cause)), Some(&check(state)));
+            assert!(line.starts_with("the extractor answers now, "), "{line}");
+            assert!(line.ends_with("dreams stalled."), "{line}");
+            assert_eq!(broken, None, "{cause} {state}");
+        }
+        for state in ["unreachable", "unclear"] {
+            let found = check(state);
+            assert!(said(stalled(json!(cause)), Some(&found)).1.is_some());
+        }
+        assert!(said(stalled(json!(cause)), None).1.is_some(), "{cause}");
+    }
+    // A health check says nothing about these.
+    for cause in [
+        json!("timeout"),
+        json!("bad_output"),
+        json!("model_not_served"),
+        json!(null),
+    ] {
+        let (line, broken) = said(stalled(cause.clone()), Some(&check("answers")));
+        assert_eq!(line, "Pseudolife-MCP: dreams stalled.", "{cause}");
+        assert!(broken.is_some(), "{cause}");
+    }
+}
+
+#[test]
+fn a_mode_that_leaves_no_extractor_is_named() {
+    let (line, broken) = said(json!({"extractor": "configured"}), Some(&check("none")));
+    assert!(line.contains("extractor_mode"), "{line}");
+    assert!(broken.unwrap().contains("Set it to auto"));
+}
+
+#[test]
 fn a_serving_fallback_an_unclear_check_and_no_dreamer_leave_the_report_ok() {
     for (health, found, start) in [
         ("configured", Some(check("answers")), "no stall reported"),
@@ -222,6 +315,11 @@ fn a_serving_fallback_an_unclear_check_and_no_dreamer_leave_the_report_ok() {
             Some(check("unclear")),
             "no stall reported, but ",
         ),
+        (
+            "configured",
+            Some(check(UNANSWERED)),
+            "no stall reported, but the daemon did not say in time",
+        ),
         // An older daemon answers no check.
         ("configured", None, "no stall reported"),
         ("disabled", None, "off - "),
@@ -233,7 +331,21 @@ fn a_serving_fallback_an_unclear_check_and_no_dreamer_leave_the_report_ok() {
     }
     let warning = json!({"extractor": "configured",
         "stall": {"reason": "served_by_fallback", "line": "fallback serving"}});
-    assert_eq!(said(warning, None), ("fallback serving".into(), None));
+    for state in ["", "fallback", "unclear", UNANSWERED] {
+        let found = check(state);
+        let found = (!state.is_empty()).then_some(&found);
+        assert_eq!(
+            said(warning.clone(), found),
+            ("fallback serving".into(), None)
+        );
+    }
+    let (line, broken) = said(warning.clone(), Some(&check("answers")));
+    assert!(line.starts_with("the extractor answers now, "), "{line}");
+    assert_eq!(broken, None);
+    // The warning outlives the fallback: what fails now decides.
+    let (line, broken) = said(warning, Some(&check("unreachable")));
+    assert!(line.starts_with("no extractor can be reached: "), "{line}");
+    assert!(broken.is_some());
 }
 
 #[test]

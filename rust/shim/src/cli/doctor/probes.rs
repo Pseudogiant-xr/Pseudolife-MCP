@@ -228,7 +228,8 @@ fn python_str(value: Option<&Value>) -> Res<String> {
 
 /// Whether the extractor a dream would use answers the daemon now. `None`
 /// where the daemon does not say: an older one answers its whole dream
-/// status here, and any failure is no finding about the extractor.
+/// status here, and a refusal is no finding about the extractor. No answer
+/// in time is said as such, never as a daemon that cannot tell.
 pub(super) async fn extractor(
     url: &str,
     token: Option<&str>,
@@ -236,9 +237,18 @@ pub(super) async fn extractor(
 ) -> Option<super::setup::Extractor> {
     let path = "/api/dream/status?extractor=check";
     let limits = (Some(65536), Some(0));
-    let answer = get(url, path, token, timeout, false, limits).await?;
-    if answer.body_failed || answer.status != 200 {
+    let unanswered = Some(super::setup::Extractor {
+        state: super::setup::UNANSWERED.to_owned(),
+        line: None,
+    });
+    let Some(answer) = get(url, path, token, timeout, false, limits).await else {
+        return unanswered;
+    };
+    if answer.status != 200 {
         return None;
+    }
+    if answer.body_failed {
+        return unanswered;
     }
     let mut found = loads_bytes(&answer.body)
         .ok()??
