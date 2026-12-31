@@ -775,6 +775,8 @@ pub struct ExtractorError {
     pub model_unserved: Option<String>,
     /// The answer quotes OpenAI refusing the Codex CLI the model.
     pub codex_refused: bool,
+    /// The provider explicitly refused the length of the input.
+    pub input_too_long: bool,
     /// Which part of an answer that arrived could not be read.
     pub read: Option<ReadPart>,
     /// A transport failure (a timeout or an unreachable endpoint) that
@@ -932,6 +934,67 @@ pub enum ExtractFailure {
     Uncaught(Uncaught),
 }
 
+/// Only an error about this input can set a lone memory aside. An
+/// ambiguous refusal needs a successful extraction on a different note.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Fault {
+    Input,
+    Ambiguous,
+    Service,
+}
+
+impl ExtractFailure {
+    pub(super) fn fault(&self) -> Fault {
+        use super::stall_text::cause;
+        let Self::Extractor(error) = self else {
+            return Fault::Service;
+        };
+        match error.stall_cause() {
+            cause::BAD_OUTPUT => Fault::Input,
+            cause::HTTP_ERROR if error.input_too_long => Fault::Input,
+            cause::HTTP_ERROR if matches!(error.cause, Cause::Http(400 | 500)) => Fault::Ambiguous,
+            _ => Fault::Service,
+        }
+    }
+}
+
+/// Read only positive evidence from the error itself, before the detail
+/// is shortened for display. A generic 400 can mean a bad configuration.
+fn input_too_long(body: &[u8]) -> bool {
+    let Some(reply) = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body)) else {
+        return false;
+    };
+    let error = &reply["error"];
+    if matches!(
+        error["code"].as_str(),
+        Some("context_length_exceeded" | "input_too_long")
+    ) {
+        return true;
+    }
+    let message = error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .or_else(|| reply["detail"].as_str())
+        .or_else(|| reply["message"].as_str());
+    message.is_some_and(|s| {
+        let lower = s.to_ascii_lowercase();
+        // llama.cpp can report the two token counts without a code.
+        if lower.starts_with("request (")
+            && lower.contains(") exceeds the available context size (")
+        {
+            return true;
+        }
+        [
+            "input too long",
+            "input is too long",
+            "prompt too long",
+            "prompt is too long",
+        ]
+        .iter()
+        .any(|start| lower.starts_with(start))
+    })
+}
+
 impl From<ExtractorError> for ExtractFailure {
     fn from(e: ExtractorError) -> Self {
         ExtractFailure::Extractor(e)
@@ -954,6 +1017,7 @@ pub(super) struct Raised {
     detail: Option<String>,
     model_unserved: Option<String>,
     codex_refused: bool,
+    input_too_long: bool,
     read: Option<ReadPart>,
     connected: bool,
 }
@@ -968,6 +1032,7 @@ impl Raised {
             detail: None,
             model_unserved: None,
             codex_refused: false,
+            input_too_long: false,
             read: None,
             connected: false,
         }
@@ -995,6 +1060,7 @@ impl Raised {
             detail: self.detail,
             model_unserved: self.model_unserved,
             codex_refused: self.codex_refused,
+            input_too_long: self.input_too_long,
             read: self.read,
             connected: self.connected,
         }
@@ -1918,6 +1984,8 @@ impl Compat {
             raised.detail = answer_detail(peek, &keys);
             raised.model_unserved = model_unserved(code, &peeked, asked);
             raised.codex_refused = codex_refused(&answer);
+            raised.input_too_long =
+                code == 413 || (matches!(code, 400 | 422) && input_too_long(peek));
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
@@ -4621,6 +4689,39 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_failure_never_counts_against_the_note() {
+        let fault = |e: Raised| ExtractFailure::Extractor(e.label("extract", true)).fault();
+        let bad = || Raised::other("JSONDecodeError", "bad JSON");
+        assert_eq!(fault(bad().reading(ReadPart::Content)), Fault::Input);
+        for error in [
+            bad().reading(ReadPart::Envelope),
+            bad(),
+            Raised::other("NewError", "unknown").reading(ReadPart::Content),
+            Raised::new(Cause::Timeout, "timeout"),
+            Raised::new(Cause::Refused, "refused"),
+            Raised::new(Cause::Unreachable("gaierror".into()), "unreachable"),
+            Raised::new(Cause::Http(401), "login"),
+            Raised::new(Cause::Http(429), "rate limited"),
+            Raised::new(Cause::Http(503), "service down"),
+        ] {
+            assert_eq!(fault(error), Fault::Service);
+        }
+        assert_eq!(
+            fault(Raised::new(Cause::Http(500), "server error")),
+            Fault::Ambiguous
+        );
+        assert_eq!(
+            ExtractFailure::Uncaught(overflow("unknown")).fault(),
+            Fault::Service
+        );
+        assert!(input_too_long(
+            br#"{"error":{"code":"context_length_exceeded"}}"#
+        ));
+        assert!(input_too_long(br#"{"detail":"Prompt is too long"}"#));
+        assert!(!input_too_long(br#"{"error":"model name too long"}"#));
+    }
+
+    #[test]
     fn auth_words_are_whole_words() {
         let e = |m: &str| ExtractorError {
             message: m.into(),
@@ -4630,6 +4731,7 @@ mod tests {
             detail: None,
             model_unserved: None,
             codex_refused: false,
+            input_too_long: false,
             read: None,
             connected: false,
         };

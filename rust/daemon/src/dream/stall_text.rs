@@ -416,6 +416,16 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
     advice
 }
 
+fn retry_line(record: &Map<String, Value>, minute: impl Fn(f64) -> String) -> String {
+    match record.get("retry_at").and_then(Value::as_f64) {
+        Some(at) => format!(
+            " The memories are still waiting. The next automatic attempt can start from {}.",
+            minute(at)
+        ),
+        None => String::new(),
+    }
+}
+
 fn line_with(
     stall: Option<&Map<String, Value>>,
     where_: Option<&str>,
@@ -438,9 +448,10 @@ fn line_with(
         "dreams stalled"
     };
     format!(
-        "Pseudolife-MCP: {head} since {since} ({}): {}.",
+        "Pseudolife-MCP: {head} since {since} ({}): {}.{}",
         label(stall),
-        cause_and_fix(stall, where_, audience)
+        cause_and_fix(stall, where_, audience),
+        retry_line(stall, minute)
     )
 }
 
@@ -521,9 +532,10 @@ pub(crate) fn stall_notice_text_with(
         .map(|c| c.to_uppercase().collect::<String>())
         .unwrap_or_default();
     format!(
-        "Dream extraction {head} since {since}: {}. {first}{}.",
+        "Dream extraction {head} since {since}: {}. {first}{}.{}",
         label(record),
-        chars.as_str()
+        chars.as_str(),
+        retry_line(record, minute)
     )
 }
 

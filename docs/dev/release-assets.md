@@ -58,7 +58,11 @@ its publication job failed.
 `RELEASE-READY.json` is separate from the checksum manifest. It contains
 the release `version`, the full tagged `commit` SHA, and an `images` object
 mapping `pseudolife-pg` and `pseudolife-daemon-rust` to their published
-`sha256:` digests. Releases before 0.26.0 also map `pseudolife-daemon`, the
+`sha256:` digests. A release with ARM support lists `linux/amd64` and
+`linux/arm64` in `platforms`. Each digest covers the whole OCI index,
+including both native image manifests and their attestations. A marker
+without `platforms` does not establish ARM support.
+Releases before 0.26.0 also map `pseudolife-daemon`, the
 retired Python daemon image, which 0.26.0 and later no longer publish. The
 JSON contains no timestamp or run attempt.
 These fields give operators a stable record of what the workflow approved
@@ -185,45 +189,43 @@ all three images and `RELEASE-READY.json` from the same tagged commit.
 
 ## Image and publication gates
 
-The Rust image is
-`ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:<version>`. Until the default
-switch is separately approved, it publishes version tags only, never
-`latest`. The initial image target is `linux/amd64`; CLI target support
-does not imply a daemon image for every target. The runtime installs
-`pseudolife-daemon` and `/usr/local/bin/pseudolife-mcp`; the latter supports
-`docker run --rm <image> pseudolife-mcp version` without provisioning models.
+Both `ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:<version>` and
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>` serve native
+`linux/amd64` and `linux/arm64` images. The PostgreSQL index also gets
+the moving tag `18`. The Rust daemon has no `latest` tag. Its runtime
+installs `pseudolife-daemon` and `/usr/local/bin/pseudolife-mcp`, so
+`docker run --rm <image> pseudolife-mcp version` needs no model download.
 
-Every published release runs the image job; no repository variable gates it,
-because a skipped image job would leave the marker absent without failing
-the run. On a published release, `guards` checks the tag, every version
-field the cut writes and both native crate versions (`pyproject.toml` no
-longer carries a version and `server.json` is deleted). Then `rust-assets`,
-`rust-assets-intel-mac`, `rust-assets-bundle` and `rust-assets-publish`
-build, verify and attach the native assets. Beside them `rust-image-build`
-builds the Rust daemon image into an OCI archive, which waits as the
-workflow artifact `rust-daemon-image`: the job's token only reads the
-repository and it has no registry login. `approve` requires the attachment
-and that build to succeed before the
-protected `release` environment asks the maintainer for approval; the job
-fails unless the run's review history holds an approval of that
-environment, because GitHub creates a missing environment unprotected and
-would admit the job unapproved. The image jobs wait for `approve`: `images`
-builds and publishes the PostgreSQL image, and `rust-image` publishes the
-archive `rust-image-build` made. `rust/ci/release_image.py` refuses an
-archive whose digest is not the one the build reported or whose provenance
-record differs from the form that build makes, copies it with every
-digest preserved (the image and its provenance attestation), and refuses
-unless the tag then names that digest, which the marker records.
-`rust-image-build` runs the same check, so a new BuildKit that writes
-another form stops the release before the approval, with the places that
-differ in the log, until the form in the script is updated. `release.yml`
-pins BuildKit (`BUILDKIT_IMAGE`), so a new one comes only with a change that
-raises it: raise the version and its digest together, there and in
-`rust/ci/release_image.py`, start the workflow by hand on that branch, and
-update the form if the check refuses it. The
-`release-ready` job requires successful
-`rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
-failed or cancelled image job leaves the marker absent.
+1. On a published release, `guards` checks the tag, every version field
+   the cut writes and both native crate versions. The native jobs build,
+   verify and attach the five CLI archives, Compose bundle and checksums.
+   Alongside them, `rust-image-build` and `rust-image-build-arm64` each
+   upload one daemon OCI archive. Neither has a registry login.
+2. `approve` waits for the attachment and both daemon builds. It asks
+   the maintainer for approval in the protected `release` environment
+   and checks the run's review history for it. This check also stops a
+   release if GitHub created a missing environment without protection.
+3. After approval, `pg-image-build` and `pg-image-build-arm64` each build
+   and run their native PostgreSQL image. Both must match the same OS
+   release, libc, ICU and PostgreSQL major in `ops/pg-image-identity.json`.
+   Each runner checks the previous `18` image by digest against that same
+   baseline. The first ARM build skips the previous probe only when the
+   old index contains just an amd64 image and its attestations.
+4. `rust-image` publishes the daemon index. `images` publishes the
+   PostgreSQL index after both PostgreSQL checks. Each publisher checks
+   both archives against the individual build outputs, image configuration
+   and BuildKit provenance. It joins the unchanged manifests and their
+   attestations in one index, preserves digests on copy and reads back
+   each tag and both runnable manifests.
+5. `release-ready` requires the attachment, approval and both publishers.
+   It reads both version tags and all four child manifests again and
+   refuses a missing manifest or changed digest before attaching the marker.
+
+The native builds also check provenance before uploading. To change
+BuildKit, raise its version and digest together in `release.yml` and
+`rust/ci/release_image.py`, then dispatch the workflow on the branch.
+If the record changed, check the reported differences and update the
+expected form before release.
 
 The complete native asset set is on the public GitHub release before
 approval. Explicit tags can reach those assets, and a daemon with the
@@ -258,27 +260,28 @@ outside the `/data` volume that every backup archives; the updater
 provisions them there before its backup.
 
 To prove the matrix without publication, dispatch `release.yml` on the
-candidate branch. The native build and bundle jobs upload an Actions
-artifact named `native-release-complete`, and the Rust daemon image is built
-into `rust-daemon-image`. The version-guard job, the
-approval and the publishers are skipped. The
-matrix still checks native crate versions. A release event builds the same
-archives after `guards` succeeds, then verifies the downloaded
-`SHA256SUMS` immediately before attaching the complete set to the
-already published GitHub release; the approval, the images and the marker
-wait for that attachment. The archive attachment job requires exactly the six listed
+candidate branch. The jobs upload `native-release-complete`, two
+`rust-image-<arch>` archives and two `pg-image-<arch>` archives. The
+dispatch builds PostgreSQL alongside the clients and assembles both
+indexes locally. It skips version guards, approval, registry login and
+publication. The native matrix still checks crate versions.
+
+Select `prove_bank` to run each native stack with a scripted extractor.
+Each saves four synthetic notes, searches, dreams, restarts and verifies
+its board audit chain. Each runner then restores the other architecture's
+logical dump and compares ordered text hashes, binary vectors, audit
+events, the audit head and search order. The logs report score differences.
+
+The archive attachment job requires exactly the six listed
 archives plus the checksum manifest. On a retry, it downloads and verifies every already
 published asset, including `SHA256SUMS`, before uploading only missing assets;
 any differing published bytes fail the job without replacement. Rerun the
 publication job with the same complete artifact after a partial upload.
-Re-running the failed jobs of a release run reruns only what failed and
-what waits for it: a failed target build rebuilds that target, then the
-bundle, the attachment (only missing assets) and the approval; a failed
-image build runs again before the approval; a
-failure after the attachment leaves the assets in place, and a failed image
-push sends the same archive again. When the marker
-job is retried, it uses the successful jobs' image digests and verifies any
-existing marker byte for byte. It uploads the marker only if absent.
+A failed native build can rerun independently. The publisher reuses
+the other architecture's successful job output and archive. A failed
+push retries with the same two archives. A marker retry checks the live
+version tags against the successful publishers' index digests and verifies
+any existing marker byte for byte. It uploads the marker only if absent.
 A differing existing marker requires a maintainer decision before removal.
 Use "Re-run failed jobs" to reuse successful build outputs. Never use
 "Re-run all jobs": rebuilt archives need not be byte-identical, so the

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "46b64f3644c555e0",
+  "fingerprint": "2282331e0e7f2d06",
+  "reason": "The estimate includes the board tests and 0.4 minute for the installer architecture file. Both reuse the native client build. The remaining steps keep their existing costs."
+}

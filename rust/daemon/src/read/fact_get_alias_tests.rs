@@ -68,6 +68,17 @@ pub(crate) async fn fixture_app() -> crate::http::App {
 /// One tool call through the binder (defaults filled, as on the wire) and
 /// the registered body.
 pub(crate) async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
+    try_call(app, tool, args)
+        .await
+        .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
+}
+
+/// [`call`], with the body's error as its answer.
+pub(crate) async fn try_call(
+    app: &crate::http::App,
+    tool: &str,
+    args: Value,
+) -> Result<Value, crate::mcp::dispatch::ToolError> {
     let ident = CallIdentity {
         principal: "default".into(),
         writer: "fixture".into(),
@@ -88,7 +99,6 @@ pub(crate) async fn call(app: &crate::http::App, tool: &str, args: Value) -> Val
         },
     )
     .await
-    .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
 }
 
 /// A slot held by a user-stated incumbent and one agent contender.
