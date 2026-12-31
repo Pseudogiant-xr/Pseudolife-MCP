@@ -76,7 +76,11 @@ elif a[:1]==["inspect"] and a[-1:]==[PG]:
  if pg is None:code=1;out="error: no such object: "+PG
  elif "-f" in a:
   f=a[a.index("-f")+1]
-  if "State.Status" in f:out=pg["Id"]+"|"+pg.get("status","running")+"|"+pg.get("health","healthy")
+  # Docker 29 leaves Health out where there is none, and a template that names it fails.
+  if "State.Status" in f:
+   status=pg.get("status","running");health=pg.get("health","healthy")
+   if not health and ".State.Health" in f:code=1;out='template parsing error: map has no entry for key "Health"'
+   else:out=pg["Id"]+"|"+status+"|"+(json.dumps({"Status":status,**({"Health":{"Status":health}} if health else {})}) if "json .State" in f else health)
   elif "Config.Env" in f:out=json.dumps(pg["Config"]["Env"])
   elif "Labels" in f:out=json.dumps(pg["Config"]["Labels"])
   else:out=pg["Id"]

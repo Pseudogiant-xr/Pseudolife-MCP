@@ -1012,11 +1012,14 @@ impl Update {
     }
 
     /// `(id, status, health)` of the container named `pseudolife-mcp-postgres`.
+    /// `health` is empty where Docker reports none: a container that was never
+    /// started, or one without a healthcheck. The state is read as JSON,
+    /// because Docker 29 fails a template that names the missing key.
     pub(crate) fn postgres_state(&self) -> (String, String, String) {
         let (code, out) = self.docker_call(&[
             "inspect",
             "-f",
-            "{{.Id}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}",
+            "{{.Id}}|{{.State.Status}}|{{json .State}}",
             PG_CONTAINER,
         ]);
         let line = if code == 0 {
@@ -1024,12 +1027,18 @@ impl Update {
         } else {
             ""
         };
-        let mut parts = line.split('|').map(|s| s.trim().to_owned());
-        (
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-        )
+        // The healthcheck's log in the JSON can hold a `|` of its own.
+        let mut parts = line.splitn(3, '|').map(str::trim);
+        let (Some(id), Some(status), Some(state)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Default::default();
+        };
+        // An answer that cannot be read is never "no health check".
+        let Ok(state) = serde_json::from_str::<Value>(state) else {
+            return Default::default();
+        };
+        let health = state["Health"]["Status"].as_str().unwrap_or_default();
+        (id.to_owned(), status.to_owned(), health.to_owned())
     }
 
     /// An interrupt (SIGINT, SIGTERM, SIGHUP) is pending.
@@ -1876,6 +1885,36 @@ impl Update {
             "the daemon still does not report healthy after a restart. Logs: docker logs {DAEMON_CONTAINER}"
         )))
     }
+}
+
+/// What Docker 29 answers to [`Update::postgres_state`]'s question for one
+/// container: it leaves `Health` out of the state of a container that was
+/// never started or has no healthcheck, and a template that names a missing
+/// key fails, also inside `if` (seen on 29.9.3 and 29.10.2).
+#[cfg(test)]
+pub(crate) fn state_answer(format: &str, id: &str, status: &str, health: &str) -> (i32, String) {
+    if health.is_empty() && format.contains(".State.Health") {
+        return (
+            1,
+            "template parsing error: template: :1:37: executing \"\" at <.State.Health>: map has no entry for key \"Health\"".into(),
+        );
+    }
+    let mut state = json!({"Status": status, "Running": status == "running"});
+    if !health.is_empty() {
+        // The log holds what the probe printed, whatever that is.
+        state["Health"] = json!({"Status": health, "Log": [{"Output": "a | b\n"}]});
+    }
+    (
+        0,
+        format
+            .replace("{{.Id}}", id)
+            .replace("{{.State.Status}}", status)
+            .replace(
+                "{{if .State.Health}}{{.State.Health.Status}}{{end}}",
+                health,
+            )
+            .replace("{{json .State}}", &state.to_string()),
+    )
 }
 
 #[cfg(test)]
