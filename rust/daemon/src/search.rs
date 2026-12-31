@@ -257,9 +257,11 @@ pub fn rank_traced(
         }
     }
 
-    // Where a channel finds a retired copy it serves the live note, if the
-    // caller's filters admit that one. The candidate pools keep both, as they
-    // always have, so no other note's score or place changes.
+    // Where the dense, BM25 or timeline channel finds a retired copy it serves
+    // the live note, if the caller's filters admit that one. The candidates
+    // stay the same, so no other note's score changes before a rerank. A slot
+    // names the subject of its own row only, so the slot channel serves the
+    // row it finds.
     let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
         .filter(|(_, name)| band_ok(name))
         .flat_map(|(members, _)| members)
@@ -447,11 +449,6 @@ pub fn rank_traced(
         }
     }
 
-    // Retired copies found by their own slots. The same words can be about
-    // something else in the live note, so its slots do not speak for that one:
-    // the copy is served, marked, only if no channel finds the live note.
-    let mut held: Vec<(usize, f64)> = Vec::new();
-
     // ── Pool 1.5: slot channel (cms.py:1133-1160, 1851-1951) ──
     let qtok = content_tokens(&p.query);
     if !p.query.is_empty() && !qtok.is_empty() {
@@ -479,10 +476,7 @@ pub fn rank_traced(
                 if e.superseded_at.is_some() {
                     score *= SUPERSEDED_MULT;
                 }
-                match live.contains_key(&idx) {
-                    true => held.push((idx, score)),
-                    false => slot_hits.push((idx, score)),
-                }
+                slot_hits.push((idx, score));
                 if let Some(list) = slot_trace.as_mut() {
                     let mut tokens: Vec<&String> = qtok.intersection(&stok).collect();
                     tokens.sort();
@@ -662,24 +656,6 @@ pub fn rank_traced(
                 json!({"fired": true, "injected": injected_n}),
             );
         }
-    }
-
-    held.sort_by(|a, b| b.1.total_cmp(&a.1));
-    held.truncate(k);
-    for (idx, score) in held {
-        let e = &bank.entries[idx];
-        if (explicit_floor && score < floor) || !seen.insert(&e.text) {
-            continue;
-        }
-        neural.push((idx, score));
-        slot_rank.push(&e.text);
-        if !e.band.is_empty() {
-            hit_bands.insert(&e.band);
-        }
-        comps.insert(
-            e.text.clone(),
-            obj(json!({"channel": "slot", "slot": score, "surprise": 0.0, "band": e.band})),
-        );
     }
 
     if p.fusion_rrf && !crate::mutants::active("search-rrf-off") {
@@ -1289,24 +1265,6 @@ pub fn temporal_neighbors(
     temporal_neighbors_at(bank, &anchor, n_each, hide_superseded)
 }
 
-/// The neighbours of every hit of one answer, without a retired note whose
-/// exact text is live around another hit: the answer names a text once.
-pub fn live_neighbours(
-    bank: &Bank,
-    mut around: Vec<(Vec<usize>, Vec<usize>)>,
-) -> Vec<(Vec<usize>, Vec<usize>)> {
-    let all: Vec<usize> = (around.iter())
-        .flat_map(|(before, after)| before.iter().chain(after))
-        .copied()
-        .collect();
-    let live = live_copies(bank, &all);
-    for (before, after) in &mut around {
-        before.retain(|i| !live.contains_key(i));
-        after.retain(|i| !live.contains_key(i));
-    }
-    around
-}
-
 /// The hit `temporal_neighbors` places its neighbours around. A reference
 /// chunk is an episode-less hit of its source, stamped with its latest
 /// ingest and a sequence newer than every resident entry's (its
@@ -1327,19 +1285,32 @@ pub fn temporal_neighbors_at(
     if n_each == 0 {
         return (Vec::new(), Vec::new());
     }
-    let near = |e: &Entry| match anchor.episode_id {
-        Some(ep) if !ep.is_empty() => e.episode_id.as_deref() == Some(ep),
-        _ => e.episode_id.as_deref().is_none_or(str::is_empty) && e.source == anchor.source,
-    };
-    let shown =
-        |e: &Entry| not_superseded_digest(e) && !(hide_superseded && e.superseded_at.is_some());
-    let mut pool: Vec<usize> = (0..bank.entries.len())
-        .filter(|&i| shown(&bank.entries[i]) && near(&bank.entries[i]))
-        .collect();
-    // Only a live copy that is itself a neighbour takes the retired one's place.
-    let live = live_copies(bank, &pool);
     let mut seen: HashSet<&str> = HashSet::from([anchor.text]);
-    pool.retain(|i| !live.contains_key(i) && seen.insert(&bank.entries[*i].text));
+    let mut pool: Vec<usize> = Vec::new();
+    for (i, e) in bank.entries.iter().enumerate() {
+        if seen.contains(e.text.as_str()) {
+            continue;
+        }
+        if !not_superseded_digest(e) || (hide_superseded && e.superseded_at.is_some()) {
+            continue;
+        }
+        match anchor.episode_id {
+            Some(ep) if !ep.is_empty() => {
+                if e.episode_id.as_deref() != Some(ep) {
+                    continue;
+                }
+            }
+            _ => {
+                if e.episode_id.as_deref().is_some_and(|x| !x.is_empty())
+                    || e.source != anchor.source
+                {
+                    continue;
+                }
+            }
+        }
+        pool.push(i);
+        seen.insert(&e.text);
+    }
     let key = |i: usize| (bank.entries[i].ts, bank.entries[i].id);
     let a = anchor.key;
     let le = |x: (f64, i64)| x.0 < a.0 || (x.0 == a.0 && x.1 <= a.1);

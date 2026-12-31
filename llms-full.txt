@@ -3532,12 +3532,15 @@ superseded. Whole-note replacement remains available through
 `memory_supersede` and `memory_consolidate`.
 
 When a live note has exactly the same text as a superseded one (a value
-corrected there and back, or saved again), search serves the live note
-alone. A filter comes first: if `sources`, `tags`, `episodes` or `bands`
-leaves the live note out, the superseded one is still served, and marked.
-So is one found only through its own entity slots, or placed around a hit by
-`memory.search.contiguity_neighbors`, when the search does not find the live
-note.
+corrected there and back, or saved again), a search that finds the text by
+meaning, by its words or by the timeline serves the live note alone. The
+superseded one can still be served, and marked, in three cases:
+
+- a filter (`sources`, `tags`, `episodes` or `bands`) leaves the live note out;
+- only the note's entity slots match the question, not its text ("I sold it",
+  saved in a session about a car, is found by the car's name);
+- it stands next to a hit as one of the neighbours that
+  `memory.search.contiguity_neighbors` adds (off by default).
 
 ```yaml
 memory:
