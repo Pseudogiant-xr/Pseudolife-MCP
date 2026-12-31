@@ -4058,8 +4058,10 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the row count are both at most 5,250, the bank gets the default preset
   and its limit of 10,000. A larger one gets the single-band custom layout
   below, with the greater of the two as its limit; raise it if that leaves
-  too little room. The `capacity>=` in the command's report is the least
-  the config must hold from then on, not the limit.
+  too little room. The `capacity>=` in the command's report is not the
+  limit. After a migration it is the least the config must hold from then
+  on; for a bank that was flat already and never migrated, nothing is
+  recorded and the config stays free.
 
   Banks that have not run this migration still accept existing presets on
   the retired Python daemon. A migrated bank must keep its matching flat
@@ -4107,9 +4109,9 @@ The LongMemEval measurements cited in this section came from the Python engine.
   (by default `<data_dir>/config.yaml`) and restart the daemon. Set
   `max_entries` above both numbers in the warning. For a custom preset,
   raise it on the existing band. For the default preset, merge this example
-  under the existing `memory:` key, keeping the band name `flat`. Going
-  from 5,000 to 10,000 notes, with as many facts, cost about 110 MiB of
-  memory and 60 MiB of database in one test on made-up data:
+  under the existing `memory:` key, keeping the band name `flat`. A bank
+  with more notes needs more memory and disk, and its server starts a
+  little later:
 
   ```yaml
   memory:
