@@ -2840,6 +2840,7 @@ def test_release_without_a_backup_leaves_a_differing_postgres_alone(tmp_path):
 # A release image built on other collation libraries (issue #2224): the bank's
 # text indexes are sorted by them, so update keeps PostgreSQL as it is and
 # moves the daemon, never backing up, tagging or recreating PostgreSQL for it.
+PG_RELEASE = "ghcr.io/pseudogiant-xr/pseudolife-pg:18"  # as the fixture's definition names it
 TRIXIE_FACTS = "os=debian\nos_version=13\nlibc=glibc 2.41\nicu=libicuuc.so.76\npg_major=18\npg_version=18.1-1.pgdg13+2\n"
 
 
@@ -2858,6 +2859,8 @@ def test_release_leaves_postgres_when_its_image_has_other_collation_libraries(tm
         assert report["postgres"]["state"] == "left", report
         assert "C library glibc 2.41 (running: glibc 2.36)" in report["postgres"]["detail"], report
         assert "#2225" in report["postgres"]["detail"], report
+        # The image it pulled and cannot use goes again (issue #2228).
+        assert ["image", "rm", PG_RELEASE] in state["calls"], state["calls"]
         assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "daemon-up"], pg_stages(state)
         assert not state.get("pg_ups"), state.get("pg_ups")
         assert state["deployed"]
@@ -2876,6 +2879,40 @@ def test_postgres_alone_leaves_postgres_when_its_image_has_other_collation_libra
         assert not state.get("pg_ups"), state.get("pg_ups")
         assert not state["deployed"]
 
+
+
+@pytest.mark.parametrize("outcome", ["update", "postgres-alone", "daemon-fails"])
+def test_an_update_that_moved_postgres_retires_older_rollback_images_at_its_end(tmp_path, outcome):
+    # Issue #2228. The whole command, for both ways it moves PostgreSQL; an
+    # update that fails removes nothing its rollback might need.
+    changes = {"running_version": "0.21.1"} if outcome == "postgres-alone" else {}
+    with _pg_host(tmp_path, **changes) as (repo, env, state_path):
+        state = _edit(state_path, _postgres_differs)
+        scope = hashlib.sha256(json.dumps(
+            [state["config"]["name"], "fixture-state"], separators=(",", ":")).encode()).hexdigest()
+        repository = PG_RELEASE.split(":")[0]
+        own = [f"{repository}:18-0.2{n}.0-pre-update-pl-{scope}-2000010{n}-000000" for n in (1, 2)]
+        kept = [f"{repository}:18-0.20.0-pre-update-20000101-000000", own[0] + "-keep",
+                own[0].replace(scope, "0" * 64)]
+
+        def images(state):
+            state["list_images"] = True
+            state["images"].update({tag: f"sha256:pg-{n}" for n, tag in enumerate(own + kept)})
+            if outcome == "daemon-fails":
+                state["failure"] = "up"
+
+        _edit(state_path, images)
+        result = run_arm(repo, env, _native_binary(), [*RELEASE, "--keep-rollbacks", "0"])
+        assert result.returncode == (1 if outcome == "daemon-fails" else 0), result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        calls = json.loads(state_path.read_text())["calls"]
+        taken = report["rollback"]["postgres"]["tag"]
+        assert f"-pre-update-pl-{scope}-" in taken, taken
+        removed = [a[-1] for a in calls if a[:1] == ["rmi"] and a[-1].startswith(repository + ":")]
+        assert sorted(removed) == ([] if outcome == "daemon-fails" else own), calls
+        if removed:
+            last_up = max(i for i, a in enumerate(calls) if a[:1] == ["compose"] and "up" in a)
+            assert calls.index(["rmi", removed[0]]) > last_up
 
 
 def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
@@ -3171,6 +3208,51 @@ def test_the_installers_steps_and_its_up_get_one_environment(tmp_path):
             assert "shell-value" not in output and "file-value" not in output, step
             assert output.count("is not used either") == int(step == "up"), (step, output)
         assert result.returncode == 0, output
+
+
+def test_a_release_update_keeps_the_volumes_in_use_once_and_respects_a_no(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    keeper = "pseudolife-mcp-keep-volumes"
+    with host(tmp_path, "") as (repo, env, state_path):
+        del env["PSEUDOLIFE_KEEP_VOLUMES"]
+
+        def update():
+            result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+            assert result.returncode == 0, result.stdout + result.stderr
+            [said] = [step for step in json.loads(result.stdout)["steps"] if "Bank volumes" in step]
+            return said, json.loads(state_path.read_text()).get("keepers", {})
+
+        def switch(word):
+            return subprocess.run([binary, "installer", "keep-volumes", word], env=env, cwd=repo,
+                                  capture_output=True, text=True, timeout=60)
+
+        # A Docker that refuses is said, with the command to retry, and the
+        # update stands.
+        state = json.loads(state_path.read_text())
+        state["keeper_fails"] = True
+        state_path.write_text(json.dumps(state))
+        said, there = update()
+        assert said.startswith("WARNING: Bank volumes: NOT protected") and "fixture refusal. Then" in said, said
+        assert said.endswith("pseudolife-mcp installer keep-volumes on") and there == {}
+
+        state = json.loads(state_path.read_text())
+        state["keeper_fails"] = False
+        state_path.write_text(json.dumps(state))
+        said, there = update()
+        assert "now keeps" in said and said.endswith("pseudolife-mcp installer keep-volumes off"), said
+        assert list(there) == [keeper]
+        assert len(there[keeper]["Mounts"]) == 2 and there[keeper]["State"]["Running"]
+        assert update() == ("Bank volumes: already protected from docker volume prune -a; nothing changed", there)
+
+        off = switch("off")
+        assert off.returncode == 0 and "is removed" in off.stdout, off.stdout + off.stderr
+        said, there = update()
+        assert "switched off here; nothing changed" in said and there == {}, said
+        on = switch("on")
+        assert on.returncode == 0 and "now keeps" in on.stdout, on.stdout + on.stderr
+        assert "already protected" in update()[0]
 
 
 # systemd, its login manager and cron, as far as the backup job asks them.

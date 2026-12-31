@@ -162,6 +162,25 @@ def test_both_scripts_carry_the_same_rewrite() -> None:
         '[ -n "$CLIENT_ONLY" ] || ', "") == _block("update.sh", "env line endings")
 
 
+@BASH
+@pytest.mark.parametrize("client_only,answer,shown", [
+    ("", "echo One.", ["STEP One."]),
+    ("", ":", []),
+    # A Docker that refuses never fails the install, and the user is told.
+    ("", "echo 'Bank volumes: NOT protected'; return 1", ["STEP Bank volumes: NOT protected"]),
+    ("1", "echo never", []),
+], ids=["line", "nothing", "failure", "client only"])
+def test_the_volumes_step_runs_where_the_bank_is(bash, tmp_path, client_only, answer, shown):
+    shell = _Shell(bash, tmp_path)
+    proc = shell.run(
+        f"CLIENT_ONLY='{client_only}'\n"
+        "step() { printf 'STEP %s\\n' \"$1\"; }\n"
+        f"native_helper() {{ [ \"$*\" = 'keep-volumes ensure' ] || return 9; {answer}; }}\n"
+        + _block("install-native.sh", "bank volumes") + "echo NEXT\n")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [*shown, "NEXT"]
+
+
 _VOLUME_NAMES = ("resolve_installer_volumes() { echo fixture-bank; echo fixture-state; }\n")
 
 

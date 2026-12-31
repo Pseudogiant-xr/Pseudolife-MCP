@@ -75,7 +75,7 @@ def after(arm, observation):
 def cases():
     docker = "{HOME}/bin/docker.exe" if WINDOWS else "{HOME}/bin/docker"
     env = {"PSEUDOLIFE_DOCKER": docker, "PSEUDOLIFE_MCP_DATA_DIR": "{HOME}/data",
-           "PSEUDOLIFE_BACKUP_JOB": "off"}
+           "PSEUDOLIFE_KEEP_VOLUMES": "off", "PSEUDOLIFE_BACKUP_JOB": "off"}
     return [
         Case("update-halves-exclude", ["update", "--clients-only", "--daemon-only"]),
         # Shadow mode is retired: its start and its removal are refused at

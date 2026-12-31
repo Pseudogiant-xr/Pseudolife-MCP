@@ -226,7 +226,8 @@ What an install leaves on a machine:
   in the checkout holds the bank's password: keep it while you keep the
   volumes.
 - **In Docker:** the containers, their images, and a volume with the search
-  models.
+  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
+  the bank's volumes safe from `docker volume prune -a`.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
   or the Codex hooks, and, where the installer added one, a block of
   standing instructions.

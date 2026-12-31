@@ -31,8 +31,6 @@ from test_principal_fixtures import (  # noqa: F401
     blocked,
     test_environment_vectors_and_wrong_parser_control,
     test_fixture_guards_precede_connections_and_writes,
-    test_health_golden_host_adjustment_without_package,
-    test_host_shape_and_malformed_controls,
     test_readiness_classification_imports_without_package,
     test_runner_guard_keeps_slice_restriction_without_package,
     test_seed_paths_without_package_or_connections,
@@ -114,9 +112,14 @@ def test_scenarios_reaching_the_store_start_ready():
             reaching[name] = found
             assert scn.start_stages is None or "principals" in scn.start_stages, (
                 f"{name}: {found} reach the stored principals before they load")
-    # The near miss that flaked on hosted runners (run 38855230133).
-    assert reaching["encodings"] == ["non-ASCII bearer matching nothing"]
-    assert "stored principal" in reaching["tokens"]
+    # Every scenario that did is gone, so the finder is shown to find one: the
+    # near miss that flaked on hosted runners (run 38855230133).
+    assert not reaching
+    probe = run.Scenario()
+    probe.env = {"PSEUDOLIFE_MCP_TOKENS": "caf\u00e9:alice"}
+    probe.cases = lambda: [run.case("matched", "GET", "/", [("Authorization", b"Bearer caf\xc3\xa9")]),
+                           run.case("unmatched", "GET", "/", [("Authorization", b"Bearer \xff\xfe")])]
+    assert store_bearers(probe) == ["unmatched"]
 
 
 def test_only_never_ready_scenarios_wait_for_less_than_ready():
