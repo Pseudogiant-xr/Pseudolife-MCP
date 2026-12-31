@@ -292,9 +292,9 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     if let Some(code) = local_refusal() {
         return Err(code);
     }
-    let Some((docker, rust)) = crate::pg::resolution::daemon().await else {
-        return Err(fail(NO_BANK));
-    };
+    let (docker, rust) = crate::pg::resolution::daemon()
+        .await
+        .map_err(|missing| fail(missing.say(NO_BANK)))?;
     let arguments: Vec<OsString> = vec![
         "report".into(),
         format!("--since={}", crate::pytext::float_repr(since)).into(),

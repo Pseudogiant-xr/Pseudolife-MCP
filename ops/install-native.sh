@@ -1963,7 +1963,8 @@ retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is th
 }
 retired_has_container() {  # status 0 when the daemon container exists, 1 when docker says there is none
     retired_inspect="$(docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1)" && return 0
-    case "$retired_inspect" in *"No such"*|*"no such"*) return 1 ;; esac
+    # Not any "no such": of a missing socket Docker says "no such file".
+    case "$retired_inspect" in *"o such container"*|*"o such object"*) return 1 ;; esac
     echo "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started." >&2
     exit 1
 }

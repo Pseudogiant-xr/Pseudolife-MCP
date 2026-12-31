@@ -1304,6 +1304,26 @@
     "cwd": "0o755"
    }
   },
+  "state-pax-name": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHJlc3RvcmUgcmVwbGFjZXMgdGhlIGV4aXN0aW5nIGJhbms7IHJlcnVuIHdpdGggLS15ZXMgdG8gY29uZmlybS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
+   "window": [
+    1794540203.1673744,
+    1794540203.3863423
+   ],
+   "arm": "python",
+   "docker": [],
+   "fixtures": "unchanged",
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {
+    "cwd": "0o755"
+   }
+  },
   "state-not-gzip": {
    "home": null,
    "utc_offset": 39600,
@@ -1904,26 +1924,6 @@
     "cwd": "0o755"
    }
   },
-  "state-pax-name": {
-   "home": null,
-   "utc_offset": 39600,
-   "exit": 2,
-   "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHJlc3RvcmUgcmVwbGFjZXMgdGhlIGV4aXN0aW5nIGJhbms7IHJlcnVuIHdpdGggLS15ZXMgdG8gY29uZmlybS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
-   "window": [
-    1794540203.1673744,
-    1794540203.3863423
-   ],
-   "arm": "python",
-   "docker": [],
-   "fixtures": "unchanged",
-   "files": {
-    "cwd": "dir"
-   },
-   "modes": {
-    "cwd": "0o755"
-   }
-  },
   "state-before-confirmation": {
    "home": null,
    "utc_offset": 39600,
@@ -2126,15 +2126,15 @@
   },
   "valid-yes": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540207.1763637,
-    1794540207.4373672
+    1798695487.343315,
+    1798695487.422668
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2155,15 +2155,15 @@
   },
   "valid-yes-state": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540207.4380262,
-    1794540207.7073748
+    1798695487.8481748,
+    1798695487.896677
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2184,15 +2184,15 @@
   },
   "valid-every-option": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBnLXggYW5kIGRvY2tlciBsb2dzIGRhZW1vbi14LCB0aGVuIHJldHJ5Cg==",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540207.7080152,
-    1794540207.972588
+    1798695488.455971,
+    1798695488.4874167
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2213,15 +2213,15 @@
   },
   "valid-yes-repeated": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540207.9731252,
-    1794540208.2282276
+    1798695488.9529316,
+    1798695489.0217078
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2242,15 +2242,15 @@
   },
   "valid-port-out-of-range": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540208.228885,
-    1794540208.5108376
+    1798695489.599888,
+    1798695489.6820376
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -2271,15 +2271,15 @@
   },
   "valid-dump-trailing-slash": {
    "home": null,
-   "utc_offset": 39600,
-   "exit": 1,
+   "utc_offset": 0,
+   "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IERvY2tlciBpbnNwZWN0IGZhaWxlZCBmb3IgdGhlIGJhY2t1cC9yZXN0b3JlOyBjaGVjayB0aGUgY29udGFpbmVycyB3aXRoIGRvY2tlciBsb2dzIHBzZXVkb2xpZmUtbWNwLXBvc3RncmVzIGFuZCBkb2NrZXIgbG9ncyBwc2V1ZG9saWZlLW1jcC1kYWVtb24sIHRoZW4gcmV0cnkK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IHRoZSBEb2NrZXIgZW5naW5lIGlzIG5vdCBhbnN3ZXJpbmcgKHJlc3RvcmUgcm93OiB0aGUgc3RhbmQtaW4gZG9ja2VyIHJlZnVzZXMgZXZlcnkgY2FsbCk7IHN0YXJ0IERvY2tlciAoRG9ja2VyIERlc2t0b3Agb24gV2luZG93cyBhbmQgbWFjT1MpLCBvciBzd2l0Y2ggdG8gdGhlIERvY2tlciB0aGF0IGhvbGRzIHRoZSBiYW5rIHlvdSBhcmUgcmVzdG9yaW5nIChkb2NrZXIgY29udGV4dCBscyBsaXN0cyB0aGVtKSwgdGhlbiByZXRyeS4gTm90aGluZyB3YXMgcmVzdG9yZWQK",
    "window": [
-    1794540208.5117502,
-    1794540208.7963789
+    1798695490.2899032,
+    1798695490.3487055
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [
     [
      "inspect",
@@ -3758,6 +3758,44 @@
     ".pseudolife-mcp/update.lock.pid": "0o644",
     "cwd": "0o755"
    }
+  }
+ },
+ "recorded_from_candidate": {
+  "valid-dump-trailing-slash": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
+  },
+  "valid-every-option": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
+  },
+  "valid-port-out-of-range": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
+  },
+  "valid-yes": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
+  },
+  "valid-yes-repeated": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
+  },
+  "valid-yes-state": {
+   "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "02e1cf8ca31837440061026899bed006b0f3f94c7cddfdb30530b195f17d9df6"
   }
  }
 }
