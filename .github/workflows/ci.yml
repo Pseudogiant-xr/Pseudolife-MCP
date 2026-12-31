@@ -1036,6 +1036,14 @@ jobs:
         working-directory: .
         run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo build --locked -p pseudolife-stdio -p pseudolife-extractor-fixtures -j 4
 
+      - name: Check daemon installer architecture on Apple silicon
+        env:
+          PSEUDOLIFE_SUITE_LOCK: "off"
+        run: |
+          uname -m
+          command -v pwsh
+          python -m pytest -v -rs tests/test_installer_daemon_arch.py
+
       - name: Exercise updater terminal resume and first-answer publication
         working-directory: rust
         run: >-
