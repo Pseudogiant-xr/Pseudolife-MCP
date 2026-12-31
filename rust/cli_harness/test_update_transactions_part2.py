@@ -6,7 +6,7 @@ the shared fixture is update_transactions_support.py. The native side of
 what the deleted frozen-updater tests checked runs from the host state that
 updater left (``fixtures/python-updater-hosts.json``).
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -70,6 +70,200 @@ def test_interrupted_compose_replacement_keeps_pre_import_recovery(tmp_path, cut
             assert "--pull never" in steps and "pseudolife-mcp restore" not in steps
             assert report["rollback"]["restore_required"] is False
         assert "backup" not in stages(json.loads(state_path.read_text()))
+
+
+def _kill_at(binary, args, repo, env, mark):
+    """Runs `update` and kills it (SIGKILL; TerminateProcess on Windows) once
+    the fixture reached ``mark``."""
+    with subprocess.Popen([binary, "update", *args], cwd=repo, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        try:
+            _await_file(mark, child)
+        finally:
+            if child.poll() is None:
+                _kill_with_unstarted(child)
+            out, _ = child.communicate(timeout=15)
+    return out
+
+
+def _kill_with_unstarted(child):
+    """On Windows `update` creates each Docker command suspended and lets it
+    run once it is in the update's job. A kill between the two leaves a command
+    that never runs and holds the output's pipe open, so it is ended here."""
+    if os.name != "nt":
+        child.kill()
+        return
+    import psutil
+    started = psutil.Process(child.pid).create_time()
+    child.kill()
+    child.wait(timeout=15)
+    # psutil's children() refuses a parent that is gone. No other process can
+    # get its ID while `child` holds it, and an older orphan started earlier.
+    for left in psutil.process_iter(["ppid", "create_time"]):
+        if left.info["ppid"] == child.pid and (left.info["create_time"] or 0) >= started:
+            with suppress(psutil.NoSuchProcess):
+                left.kill()
+
+
+def _update_notes(env):
+    return list((Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine").glob("update-in-progress-*"))
+
+
+def _no_stray_files(env):
+    engine = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine"
+    stray = [p.name for p in engine.iterdir()
+             if p.name.startswith((".", "docker-compose.engine-candidate-", "update-in-progress-"))]
+    assert not stray, stray
+
+
+@pytest.mark.parametrize("unattended", [False, True], ids=["attended", "unattended"])
+@pytest.mark.parametrize("cut", ["health", "apps"])
+def test_a_killed_update_is_finished_by_the_next_run(tmp_path, cut, unattended):
+    # Issue #2740. Killed in the health wait, the replaced server was never
+    # accepted and the next run refused its activation; killed in the apps'
+    # step, the next run said that there was nothing to do.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state.update(wait_for_rust=cut == "health", native_hold=cut == "apps",
+                     replacement_id="replaced-daemon", no_board_peer=True)
+        state_path.write_text(json.dumps(state))
+        # Without the client hand-off, which the stand-in cannot answer.
+        _newer_release(env, state_path, version="0.21.1", protocols=())
+        # An app that runs the client, so that there is one to update.
+        (Path(env["HOME"]) / ".claude.json").write_text(json.dumps({"mcpServers": {"pseudolife-memory": {
+            "type": "stdio", "command": env["PSEUDOLIFE_SHIM_LAUNCHER"], "args": []}}}))
+        args = ["--tag", "0.21.1", "--json"]
+        _kill_at(binary, [*args, "--health-retries", "50"], repo, env,
+                 state_path.with_name("rust-health-requested" if cut == "health" else "native-requests.log"))
+        activation = _labels(state_path)["org.pseudolife.activation"]
+        assert (activation in _accepted(env).read_text()) == (cut == "apps")
+        assert not Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).exists()
+        assert len(_update_notes(env)) == 1
+        assert "fixture-bearer" not in _update_notes(env)[0].read_text()
+        # `--check` says so and changes nothing.
+        checked = run_arm(repo, env, binary, ["--check", *args])
+        assert "an unfinished update to 0.21.1 waits: run pseudolife-mcp update" in checked.stdout, checked.stdout
+        assert len(_update_notes(env)) == 1
+        state = json.loads(state_path.read_text())
+        state.update(calls=[], wait_for_rust=False, native_hold=False)
+        if cut == "apps":
+            # A download that fails leaves that step for another run.
+            state_path.write_text(json.dumps({**state, "native": {}}))
+            failed = run_arm(repo, env, binary, [*args, "--health-retries", "1"])
+            assert failed.returncode == 5, failed.stdout + failed.stderr
+            assert len(_update_notes(env)) == 1
+            if unattended:
+                # What the failed step names, done by hand, ends it as well.
+                state_path.write_text(json.dumps(state))
+                note = _update_notes(env)[0]
+                kept = note.read_bytes()
+                by_hand = run_arm(repo, env, binary, ["--clients-only", *args])
+                assert by_hand.returncode == 0, by_hand.stdout + by_hand.stderr
+                assert not _update_notes(env)
+                note.write_bytes(kept)
+                Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).unlink()
+        state_path.write_text(json.dumps(state))
+
+        again = run_arm(repo, env, binary, [*args, "--health-retries", "1", *(["--unattended"] if unattended else [])])
+
+        said = again.stdout
+        if unattended:
+            said += Path(env["PSEUDOLIFE_MCP_DATA_DIR"], "unattended-update.log").read_text(encoding="utf-8")
+        assert again.returncode == 0, said + again.stderr
+        repaired = "finished the server step of the unfinished update to 0.21.1: the new server is healthy"
+        assert (repaired in said) == (cut == "health"), said
+        assert "finishing the unfinished update to 0.21.1: the server is done, this computer's apps are left" in said, said
+        assert stages(json.loads(state_path.read_text())) == []
+        assert activation in _accepted(env).read_text()
+        assert Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).exists(), said
+        _no_stray_files(env)
+
+
+def test_an_apps_step_that_failed_is_finished_by_the_next_run(tmp_path):
+    # The server is on the new release, an app's download failed: the next run
+    # said that there was nothing to do.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _rust_host(state, env))
+        _newer_release(env, state_path, version="0.21.1", protocols=())
+        (Path(env["HOME"]) / ".claude.json").write_text(json.dumps({"mcpServers": {"pseudolife-memory": {
+            "type": "stdio", "command": env["PSEUDOLIFE_SHIM_LAUNCHER"], "args": []}}}))
+        served = {}
+        _edit(state_path, lambda state: (served.update(state["native"]), state.update(native={})))
+        args = ["--tag", "0.21.1", "--json", "--health-retries", "1"]
+        failed = run_arm(repo, env, binary, args)
+        assert failed.returncode == 5, failed.stdout + failed.stderr
+        assert "the daemon update itself succeeded" in failed.stdout, failed.stdout
+        assert len(_update_notes(env)) == 1
+        _edit(state_path, lambda state: state.update(calls=[], native=served))
+        again = run_arm(repo, env, binary, args)
+        assert again.returncode == 0, again.stdout + again.stderr
+        assert "finishing the unfinished update to 0.21.1" in again.stdout, again.stdout
+        assert stages(json.loads(state_path.read_text())) == []
+        assert Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).exists(), again.stdout
+        _no_stray_files(env)
+
+
+def test_an_interrupted_update_is_repaired_before_a_newer_release_is_installed(tmp_path):
+    # The note is for 0.21.1 and the run asks for another release: first the
+    # repair, then an update of its own with its own backup.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state.update(wait_for_rust=True, replacement_id="replaced-daemon")
+        state_path.write_text(json.dumps(state))
+        args = ["--daemon-only", "--json"]
+        _kill_at(binary, ["--tag", "0.21.1", *args, "--health-retries", "50"], repo, env,
+                 state_path.with_name("rust-health-requested"))
+        first = _labels(state_path)["org.pseudolife.activation"]
+        state = json.loads(state_path.read_text())
+        # Each container answers as the release it was made from.
+        state.update(calls=[], wait_for_rust=False, replacement_id="replaced-again",
+                     answers={"replaced-daemon": "0.21.1", "replaced-again": "0.21.2"})
+        state_path.write_text(json.dumps(state))
+        again = run_arm(repo, env, binary, ["--tag", "0.21.2", *args, "--health-retries", "1"])
+        assert again.returncode == 0, again.stdout + again.stderr
+        steps = "\n".join(json.loads(again.stdout)["steps"])
+        # In this order: the repair, then the newer release's own backup and server.
+        repaired = steps.find("finished the server step of the unfinished update to 0.21.1")
+        assert 0 <= repaired < steps.find("recreating the daemon container"), steps
+        assert "healthy. version=0.21.2" in steps, steps
+        assert stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "up"]
+        second = _labels(state_path)["org.pseudolife.activation"]
+        assert second != first and second in _accepted(env).read_text()
+        _no_stray_files(env)
+
+
+def test_an_update_killed_while_postgresql_starts_is_settled_by_the_next_run(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: (_postgres_differs(state, "starting"), state.update(pg_hash_always=True)))
+        args = ["--tag", "0.21.1", "--daemon-only", "--json"]
+        _kill_at(_native_binary(), [*args, "--health-retries", "100", "--health-delay-ms", "100"], repo, env,
+                 state_path.with_name("pg-up-requested"))
+        # It does not come up: the refusal has the command, nothing else moves.
+        _edit(state_path, lambda state: state.update(calls=[]))
+        stuck = run_arm(repo, env, _native_binary(), [*args, "--health-retries", "1", "--health-delay-ms", "1"])
+        assert stuck.returncode == 1, stuck.stdout + stuck.stderr
+        assert "stopped while it replaced PostgreSQL" in stuck.stdout, stuck.stdout
+        assert "--force-recreate pseudolife-pg" in stuck.stdout, stuck.stdout
+        assert pg_stages(json.loads(state_path.read_text())) == []
+        # It is healthy now: the update goes on from there.
+        _edit(state_path, lambda state: (state.update(calls=[]), state["postgres"].update(health="healthy")))
+        again = run_arm(repo, env, _native_binary(), [*args, "--health-retries", "1"])
+        assert again.returncode == 0, again.stdout + again.stderr
+        state = json.loads(state_path.read_text())
+        assert "pg-up" not in pg_stages(state) and "daemon-up" in pg_stages(state), pg_stages(state)
+        _no_stray_files(env)
 
 
 @pytest.mark.parametrize("held_lock", [False, True], ids=["unverified-rust", "busy-update"])
@@ -2481,6 +2675,8 @@ def test_release_with_postgres_in_line_says_so_once_and_moves_only_the_daemon(tm
         assert [s for s in report["steps"] if "PostgreSQL" in s] == [
             "PostgreSQL container already matches this release's definition; nothing to change"]
         assert pg_stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "daemon-up"]
+        # The run's own files are gone, and it does not warn about them.
+        assert "temporary engine overlay" not in result.stdout, result.stdout
 
 
 def test_release_leaves_another_projects_postgres_alone_with_its_line(tmp_path):

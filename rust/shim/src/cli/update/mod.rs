@@ -5,6 +5,7 @@ pub(crate) mod disk;
 pub(crate) mod documents;
 pub(crate) mod engine;
 mod full_handoff;
+pub(crate) mod interrupted;
 mod options;
 mod ownership;
 pub(crate) mod postgres;
@@ -357,6 +358,16 @@ pub(crate) struct Update {
     /// rerun; `None` is `pseudolife-mcp update`. The installer sets its own
     /// (issue #2363), and its run offers no `--no-backup`.
     pub rerun_hint: Option<&'static str>,
+    /// This run's hold on the update lock, which its Docker commands share
+    /// (`UpdateLock::shared`).
+    lock: Option<UpdateLock>,
+    /// What the next run needs if this one is cut short; kept on disk from
+    /// the first replacement on (`interrupted`).
+    pub(crate) interrupted: Option<interrupted::Note>,
+    /// The one line about it was shown.
+    interrupted_said: bool,
+    /// A hash of the Docker engine's ID, asked once.
+    docker_engine: std::cell::OnceCell<Option<String>>,
     /// What release discovery answered this run, asked once.
     discovered: Option<std::result::Result<Option<String>, (String, u8)>>,
     #[cfg(test)]
@@ -532,12 +543,44 @@ impl UpdateLock {
     pub(crate) fn acquire_in(directory: &Path, borrow_from: Option<&str>) -> Result<Self> {
         let mut lock = os_lock::Lock::new(directory.join("update.lock"));
         let pid = directory.join("update.lock.pid");
-        if !lock.acquire().map_err(|_| {
-            UpdateError::usage(
-                "cannot take the update lock; check the data directory's access and retry",
-            )
-        })? {
-            let holder = fs::read_to_string(&pid).unwrap_or_default();
+        let take = |lock: &mut os_lock::Lock| {
+            lock.acquire().map_err(|_| {
+                UpdateError::usage(
+                    "cannot take the update lock; check the data directory's access and retry",
+                )
+            })
+        };
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut taken = take(&mut lock)?;
+        let holder = fs::read_to_string(&pid).unwrap_or_default();
+        #[cfg(unix)]
+        if !taken
+            && (holder.trim().is_empty() || ended(holder.trim()))
+            && interrupted::left_behind(directory)
+        {
+            // That updater was killed, and a Docker command it had started
+            // is still working (`UpdateLock::shared`): two at once would undo
+            // each other. The pid file is gone when only a newer release's
+            // updater was killed: the run that started it ends by itself.
+            let _ = output(
+                "==> a Docker command of the interrupted update is still working; waiting for it...\n",
+                true,
+            );
+            for _ in 0..LEFT_BEHIND_SECONDS {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                taken = take(&mut lock)?;
+                if taken {
+                    break;
+                }
+            }
+            if !taken {
+                return Err(UpdateError::usage(format!(
+                    "{LEFT_BEHIND} after {} minutes; nothing was changed. Run this again in a few minutes",
+                    LEFT_BEHIND_SECONDS / 60
+                )));
+            }
+        }
+        if !taken {
             let holder =
                 if !holder.trim().is_empty() && holder.trim().bytes().all(|b| b.is_ascii_digit()) {
                     holder.trim()
@@ -571,6 +614,35 @@ impl UpdateLock {
             let _ = rustix::io::fcntl_setfd(file, rustix::io::FdFlags::empty());
         }
     }
+    /// The same for the children started while the result lives: a Docker
+    /// command that outlives a killed updater keeps the next run from
+    /// working against it. Windows ends it with the updater, through its job.
+    pub(crate) fn shared(&self) -> SharedLock<'_> {
+        self.inherit_by_children();
+        SharedLock(self)
+    }
+}
+/// See [`UpdateLock::shared`].
+pub(crate) struct SharedLock<'a>(#[cfg_attr(not(unix), allow(dead_code))] &'a UpdateLock);
+impl Drop for SharedLock<'_> {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(file) = self.0.held.as_ref().and_then(|(lock, _)| lock.file()) {
+            let _ = rustix::io::fcntl_setfd(file, rustix::io::FdFlags::CLOEXEC);
+        }
+    }
+}
+/// How the refusal of a wait for a killed updater's command begins.
+pub(crate) const LEFT_BEHIND: &str = "a Docker command of an interrupted update is still working";
+/// PostgreSQL may take two minutes to stop; the rest is a start.
+#[cfg(unix)]
+const LEFT_BEHIND_SECONDS: u32 = if cfg!(test) { 2 } else { 180 };
+/// `holder`, from the lock's pid file, names a process that is gone.
+#[cfg(unix)]
+fn ended(holder: &str) -> bool {
+    holder
+        .parse::<u32>()
+        .is_ok_and(|pid| pid > 1 && !super::lease::pid_alive(pid))
 }
 impl Drop for UpdateLock {
     fn drop(&mut self) {
@@ -614,6 +686,10 @@ impl Update {
             handed: None,
             handed_steps: 0,
             rerun_hint: None,
+            lock: None,
+            interrupted: None,
+            interrupted_said: false,
+            docker_engine: std::cell::OnceCell::new(),
             discovered: None,
             #[cfg(test)]
             look_at_logins: false,
@@ -768,6 +844,30 @@ impl Update {
         let mut cmd = vec![self.docker.clone()];
         cmd.extend_from_slice(args);
         run_cli(&cmd, env, timeout, stream && !self.o.as_json)
+    }
+    /// A Docker command that changes a container: it holds this run's update
+    /// lock for as long as it works, also when this run is killed.
+    pub(crate) fn command_holding_lock(
+        &self,
+        args: &[String],
+        env: Option<&Environment>,
+        timeout: u64,
+        stream: bool,
+    ) -> (i32, String) {
+        let _shared = self.lock.as_ref().map(UpdateLock::shared);
+        self.command(args, env, timeout, stream)
+    }
+    /// `docker <args>` with `input` on its stdin.
+    pub(super) fn command_input(&self, args: &[&str], input: &str, timeout: u64) -> (i32, String) {
+        #[cfg(test)]
+        if let Some(script) = &self.command_script {
+            // A script reads the input as a last argument.
+            let args: Vec<_> = args.iter().chain([&input]).map(|a| a.to_string()).collect();
+            return script(&args);
+        }
+        let mut cmd = vec![self.docker.clone()];
+        cmd.extend(args.iter().map(|a| a.to_string()));
+        seams::run_cli_input(&cmd, input, timeout)
     }
     /// `docker <args>`: the exit code and the last 2 KiB of its stderr, where
     /// Docker Compose prints its progress (never shown: it can carry
@@ -972,8 +1072,12 @@ impl Update {
         Ok(())
     }
     pub fn run_locked(&mut self) -> Result<()> {
-        let _lock = UpdateLock::acquire_borrowing(self.o.handoff.from.as_deref())?;
-        self.update()
+        self.lock = Some(UpdateLock::acquire_borrowing(
+            self.o.handoff.from.as_deref(),
+        )?);
+        let result = self.update();
+        self.lock = None;
+        result
     }
     pub fn update(&mut self) -> Result<()> {
         if self.o.checkout.is_none()
@@ -1011,6 +1115,11 @@ impl Update {
         }
         if let Some(time) = self.o.schedule.clone() {
             return unattended::schedule(self, &time);
+        }
+        // Before the hand-off, with this client's own code: that one needs a
+        // server under its own name, an accepted one, and the network.
+        if unattended::settle_interrupted(self)? {
+            return Ok(());
         }
         // A newer release's own updater runs the whole update, daemon step
         // included; it reports what it did, so nothing follows here.
