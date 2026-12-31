@@ -691,6 +691,22 @@ mod tests {
         );
     }
 
+    /// One header can read as two tokens of the map, once per encoding of its
+    /// bytes. The map's order decides, not the order of the encodings.
+    #[test]
+    fn the_first_map_entry_wins_when_two_match() {
+        let s = PrincipalStore::new();
+        // The bytes c3 a9 are one letter in UTF-8 and two in latin-1.
+        let header = Some("Bearer t\u{c3}\u{a9}");
+        for (map, first) in [
+            ("t\u{e9}:alice,t\u{c3}\u{a9}:bob", "alice"),
+            ("t\u{c3}\u{a9}:bob,t\u{e9}:alice", "bob"),
+        ] {
+            let got = resolve(header, &env(None, map), &s);
+            assert!(matches!(got, Resolved::Principal(p) if p == first));
+        }
+    }
+
     #[test]
     fn open_mode_is_default() {
         let s = PrincipalStore::new();
