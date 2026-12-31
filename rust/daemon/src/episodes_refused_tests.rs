@@ -454,30 +454,42 @@ fn plain(n: &str, what: String) -> String {
         .replace(&format!("{n}empty"), "NNempty")
 }
 
-/// The connection is cut after the database took the COMMIT of one call and
-/// before its answer arrived, while another call is made. A call that already
-/// waited holds the lost connection: it answers a failure, and made again it
-/// does its work. A call that gets the new connection before the first one
-/// has even heard of the loss reads the bank again and does its work at once.
-/// Either way the end is that of the two calls made one after the other.
+/// The same call twice, the first with its COMMIT's answer lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_episode_call_during_a_lost_commit_answer_never_works_from_old_memory() {
-    let side = Side::open().await;
-    let wire = Wire::open().await;
-    let f = super::open_at("episode-lost-answer", YAML, wire.dsn.clone()).await;
-    let mut pairs: Vec<(Op, Op)> = OPS.iter().map(|&op| (op, op)).collect();
-    pairs.extend([
+    let pairs: Vec<(Op, Op)> = OPS.iter().map(|&op| (op, op)).collect();
+    during_a_lost_answer("episode-lost-answer", &pairs).await;
+}
+
+/// Two different calls, the first with its COMMIT's answer lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn another_episode_call_during_a_lost_commit_answer_never_works_from_old_memory() {
+    let pairs = [
         (Op::Rename, Op::Merge),
         (Op::Merge, Op::Rename),
         (Op::Title, Op::Merge),
         (Op::RenameEmpty, Op::Prune),
         (Op::Prune, Op::RenameEmpty),
         (Op::RenameEmpty, Op::KeepEmpty),
-    ]);
+    ];
+    during_a_lost_answer("episode-lost-answer-2", &pairs).await;
+}
+
+/// The connection is cut after the database took the COMMIT of one call and
+/// before its answer arrived, while another call is made. A call that already
+/// waited holds the lost connection: it answers a failure, and made again it
+/// does its work. A call that gets the new connection before the first one
+/// has even heard of the loss reads the bank again and does its work at once.
+/// Either way the end is that of the two calls made one after the other.
+async fn during_a_lost_answer(root: &str, pairs: &[(Op, Op)]) {
+    let side = Side::open().await;
+    let wire = Wire::open().await;
+    let f = super::open_at(root, YAML, wire.dsn.clone()).await;
     let mut faults: Vec<String> = Vec::new();
     let mut n = 0;
-    for (first, second) in pairs {
+    for &(first, second) in pairs {
         let mut both = async || {
             n += 1;
             // Any of the two may need the empty episode.
