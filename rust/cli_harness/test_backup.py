@@ -196,7 +196,7 @@ def test_help_uses_the_terminal_when_columns_is_unusable():
 
 @pytest.mark.parametrize("option", [
     "--container", "--daemon-container", "--db", "--user", "--db-port",
-    "--c", "--daemon", "--u", "--db-p",
+    "--c", "--daemon", "--us", "--db-p",
 ])
 @pytest.mark.parametrize("inline", [False, True])
 def test_docker_selectors_choose_the_docker_tier_before_bank_effects(tmp_path, option, inline):
@@ -265,9 +265,10 @@ def test_prefixes_the_docker_selectors_made_ambiguous_keep_python_errors(tmp_pat
 BACKUP_USAGE = ("usage: pseudolife-mcp backup [-h] [--data-dir DATA_DIR] [--out OUT]\n"
                 "                             [--keep-days KEEP_DAYS] [--container CONTAINER]\n"
                 "                             [--daemon-container DAEMON_CONTAINER] [--db DB]\n"
-                "                             [--user USER] [--db-port DB_PORT]\n")
+                "                             [--user USER] [--db-port DB_PORT]\n"
+                "                             [--schedule | --unschedule | --due]\n")
 # The options each ambiguous prefix could match, as the frozen CLI listed them.
-AMBIGUOUS_MATCHES = {"--d": "--data-dir, --daemon-container, --db, --db-port",
+AMBIGUOUS_MATCHES = {"--d": "--data-dir, --daemon-container, --db, --db-port, --due",
                      "--da": "--data-dir, --daemon-container"}
 
 

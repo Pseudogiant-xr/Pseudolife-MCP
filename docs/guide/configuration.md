@@ -12,6 +12,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
+| `PSEUDOLIFE_BACKUP_JOB` | _(unset)_ | Set `off` for the installer or `pseudolife-mcp update` to leave [the daily backup](#the-daily-backup) job alone, without a line about it. To switch the job off for good, use `pseudolife-mcp backup --unschedule`. |
 | `PSEUDOLIFE_MCP_HOST` / `_PORT` | `127.0.0.1` / `8765` | Daemon bind address. |
 | `PSEUDOLIFE_MCP_TOKEN` | _(unset)_ | Bearer token; **required** to bind a non-loopback host (a `PSEUDOLIFE_MCP_TOKENS` map also satisfies this). Maps to the reserved principal `default`, which keeps the `X-PL-Writer`/`PSEUDOLIFE_WRITER_ID` writer path. |
 | `PSEUDOLIFE_MCP_TOKEN_FILE` | _(unset)_ | Client-side private file containing the bearer token. The shim reloads it for each operation, so replacing its contents does not require a client restart. An explicitly configured file takes precedence over a literal token; an unavailable, unsafe or malformed file fails closed, and the error names the fix ([When the shim refuses its token file](#when-the-shim-refuses-its-token-file)). The daemon continues to use its own token configuration. |
@@ -5438,6 +5439,102 @@ pseudolife-mcp-daemon` re-establishes it.
 
 ## Backups
 
+### The daily backup
+
+**The bank is backed up every day.** The installer, and on an existing install
+the next `pseudolife-mcp update`, sets up a job in the computer's own
+scheduler: a systemd user timer on Linux
+(`pseudolife-backup.timer`), a scheduled task on Windows
+(`Pseudolife Backup`), a LaunchAgent on macOS (`org.pseudolife.backup`).
+The job needs no checkout. Installer and update print one line about it, and
+change nothing when it is in place. Once switched off, it stays off through
+later updates, also when you disabled it in the scheduler itself. After an
+update with `--daemon-only`, a client that is too old for the job says so;
+`pseudolife-mcp update --clients-only` then updates it and sets the job up.
+
+```bash
+pseudolife-mcp backup --schedule      # set it up again
+pseudolife-mcp backup --unschedule    # stop it; the backups stay
+```
+
+- **When it runs.** The job looks every hour whether the last good backup is
+  a day old, and backs up if so. A run missed because the computer was off,
+  asleep or without Docker is therefore made up within about an hour. A
+  backup that you make by hand counts too. After a failure it waits six hours
+  before it tries again.
+- **Where they go.** `~/.pseudolife-mcp/backups`, outside every Docker
+  volume. On Linux and macOS only your user can read them; on Windows they
+  have the permissions of your user folder.
+- **What is kept.** Every backup of the last seven days, before those one a
+  week for four weeks, before those one every four weeks for about six months,
+  and always the newest eight, also after days without a backup. That is about
+  17 backups; one takes about 55 to
+  70% of the size of the bank. Only their age decides, never what the bank
+  holds.
+- **Whose backup it is.** Each backup has a small file beside it that says
+  which computer and which bank it is of
+  (`pseudolife_backup-<timestamp>.json`), so several banks can share a folder.
+  A run removes only backups of its own bank.
+- **Backups from before this job stay** until you delete them, because they do
+  not say whose they are. Each run tells you how many there are. The copy that
+  `update` makes in the same folder before it deploys is another matter: as
+  before, the next updates remove such copies after seven days, except the
+  newest three.
+- **To keep every backup,** make them in a folder of their own, for example
+  `pseudolife-mcp backup --out <folder> --keep-days 36500`. In
+  `~/.pseudolife-mcp/backups` the job also thins out the ones you make by hand.
+- **Something else already does it.** Installer and update add nothing when
+  they find a cron entry, a timer, a LaunchAgent or a scheduled task of yours
+  that runs `pseudolife-mcp backup` or a checkout's `ops/backup` script, and
+  say which. They cannot look into another user's crontab. So on an existing
+  bank they also add nothing when a checkout's script backed it up within the
+  last 26 hours, and name the command for the case that this was not a daily
+  job. An entry of yours that has the job's own name is never replaced or
+  removed either; give it another name if you want the job beside it.
+- **While you are logged out (Linux).** A user's timers stop at logout unless
+  `loginctl enable-linger` is on for that user. The installer switches it on
+  and says so, or names the command when the system does not allow it.
+  `--unschedule` switches it off again only if the job had switched it on and
+  no other Pseudolife job needs it. On Windows and macOS the job runs while
+  you are logged in.
+- **For an image build or a test,** `PSEUDOLIFE_BACKUP_JOB=off` in the
+  environment keeps installer and update away from the scheduler.
+- **A machine without a bank** (a client-only install) gets no job. When
+  `move` takes the bank to another machine, the old machine's job goes.
+
+**What the daily backup does not save.** Look at these before you rely on it:
+
+- **A loss noticed late can cost the notes between two kept backups.** Notice
+  within a week (seven new backups) that notes are gone, and yesterday's or an earlier day's backup
+  has them. After that, the newest backup from before the loss can be up to a
+  week older than the loss, and after about four weeks up to four weeks older;
+  notes written in between are gone. After a little under six months there can
+  be no backup from before the loss. To keep one for good, copy both of its files out of
+  the folder.
+- **A full disk stops new backups.** A run needs 2 GiB of free disk plus one and
+  a half times the size of the bank (8 GiB instead of 2 while the daemon is
+  stopped, because part of the bank cannot be measured then). With less it
+  fails, removes nothing and says how much the backups there take.
+
+**When the bank has shrunk, you are told.** If the notes, facts or lessons in a
+new backup are fewer by more than a quarter (and by at least ten), or gone,
+against the fullest backup of the last seven days, new sessions and
+`pseudolife-mcp doctor` say so with the numbers, for up to a week. It is
+information only: no backup is kept or removed because of it. If you did not
+delete the notes, [restore](#docker-banks-without-a-checkout) a backup from
+before.
+
+**When backups stop, you are told.** After 48 hours without a good backup, new
+sessions start with a line that says since when, and why the last try failed
+(for example, a full disk). `pseudolife-mcp doctor` shows the same and whether
+the job still stands in the scheduler. After a few days with the computer off,
+the line can show once, until the job has caught up within the hour. New
+sessions say nothing after `--unschedule`.
+
+These backups are on the same disk as the bank. For a broken disk or a lost
+computer, copy the folder elsewhere too; the checkout scripts below can keep a
+mirror.
+
 ### Docker banks without a checkout
 
 Run on the Docker host with the installed CLI and existing bank containers;
@@ -5455,10 +5552,14 @@ pair together and copy it off-disk.
 
 Options:
 
-- `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs, so 0
-  leaves those three. 0 does not mean "never delete": to keep every backup,
-  pass a large number such as `36500`.
+- `--keep-days` defaults to 7. Without it, one pair for each of the four weeks
+  and the six months before stays too
+  ([what is kept](#the-daily-backup)); with it, only the days you name count.
+  Docker rotation keeps or removes a dump and
+  its state archive together and always keeps the newest eight pairs without
+  the option and the newest three with it, so 0 leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500` and a folder of their own with `--out`,
+  because the daily job thins out the default one.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -5510,13 +5611,14 @@ again, the message names it instead of saying nothing was written.
 `pseudolife_state-…tgz`) and groups them by that timestamp:
 
 - A dump and an archive with one timestamp are a pair, kept or removed
-  together. The newest three pairs stay, and an older pair goes once both
-  of its files are older than `--keep-days`.
-- A file whose partner is missing is never removed: backup lists it as
-  `kept unpaired:` so you can delete it yourself. That covers one half
-  deleted by hand, a backup killed between its two renames, and the
-  state-only safety archive the Python restore writes when the database
-  did not exist.
+  together. The newest pairs stay (eight, or three with `--keep-days`), and
+  an older pair goes once both of its files are older than `--keep-days`.
+- A file whose partner is missing is never removed. If its small file still
+  says that it is of this bank, as after one half was deleted by hand, backup
+  lists it as `kept unpaired:` so you can delete it yourself. Other halves
+  stay without a line: one left by a backup killed between its two renames,
+  one from before this job, and the state-only safety archive the Python
+  restore writes when the database did not exist.
 - Rotation never touches restore's safety pairs or a file a restore
   journal names. A safety pair an earlier native restore wrote under the
   backup names is kept by the `pseudolife_restore-<timestamp>.txt` note
@@ -5665,8 +5767,10 @@ sees it:
 Rerunning either command after an interruption at any step is safe. Safety
 backups are never rotated.
 
-**Free space:** Docker update, backup and restore check for at least
+**Free space:** Docker update and restore check for at least
 **8 GiB free** in Docker storage and the host filesystems used for backups.
+A backup alone needs 2 GiB plus one and a half times the size of the database
+and `/data` together (8 GiB when their size cannot be read).
 
 - The `backup` and `restore` commands stage the tar stream they copy out
   of each container on the selected backup destination's filesystem (the
@@ -5812,11 +5916,26 @@ per-table row counts, read from the dump itself. The manifests drive a
   passes.
 
 The manifest is also copied into the daemon, and `/health` reports it as
-`last_backup` (`at`, `age_hours`, `rotation`). The key is absent until a
-backup script has run; `pseudolife-mcp backup` does not record one yet.
+`last_backup` (`at`, `age_hours`, `rotation`), as it does for
+`pseudolife-mcp backup`. The key is absent until the first backup.
 
-Deploys back up first, but nothing else backs up on a schedule. On
-Windows, register a daily run once:
+[The daily backup](#the-daily-backup) needs no checkout and is the simpler
+choice. It does not have the row check above: its old backups go by age alone.
+To have the checkout's script run every day instead, for example for its
+mirror, change over in this order, so that there is always one job and not two
+for good:
+
+1. Register the script's job, as below for your system.
+2. Run it once, and see that new files are in `data/backups/` (and on the
+   mirror).
+3. Switch the built-in job off: `pseudolife-mcp backup --unschedule`. Its
+   backups stay in `~/.pseudolife-mcp/backups`. New sessions no longer tell you
+   when backups stop; `pseudolife-mcp doctor` still shows the age of the last
+   one.
+
+To go back, remove the script's job first, then run
+`pseudolife-mcp backup --schedule`. On Windows the script's job is registered
+with:
 
 ```powershell
 ops\install-backup-task.ps1              # daily 03:00
@@ -6368,10 +6487,16 @@ On a Docker host, an attended `pseudolife-mcp update`:
    you had approved and that the release did not change; for a new or
    changed hook, and without your yes, it prints the step: approve them
    in Codex's `/hooks`
-   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes));
+9. sets up [the daily backup](#the-daily-backup) when this bank has none, in
+   one line that names the command to switch it off. Where it is in place, or
+   something else already does it, or you switched it off, the update changes
+   nothing and says so. If it cannot be set up, the update still succeeds and
+   names the command to try again.
 
-Update, backup and restore each need at least 8 GiB free on the filesystems
-their preflight checks; a refusal for low space leaves the bank unchanged.
+Update and restore each need at least 8 GiB free on the filesystems
+their preflight checks (a backup alone needs
+[less](#docker-banks-without-a-checkout)); a refusal for low space leaves the bank unchanged.
 
 A host whose daemon was last deployed from a checkout keeps updating from
 that checkout: plain `pseudolife-mcp update` redeploys the checkout, and

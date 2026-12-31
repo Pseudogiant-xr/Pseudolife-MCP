@@ -34,6 +34,55 @@ fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
 }
 
 #[test]
+fn an_update_reports_the_daily_backup_and_never_fails_for_it() {
+    use crate::cli::backup::job::SetUp;
+    let run = |options: Options, handed: bool, set_up| {
+        let mut update = Update::new(Options {
+            as_json: true,
+            ..options
+        });
+        update.report.mode = "release".into();
+        update.report.target = Some("9.9.9".into());
+        update.clients_handed = handed;
+        update.backup_job.set_up = set_up;
+        update.daily_backup(None);
+        assert!(update.report.ok);
+        assert_eq!(update.report.exit_code, 0);
+        update.report.steps
+    };
+    let on: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "on\nlinger".into(),
+        failed: false,
+    };
+    let already: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "already on".into(),
+        failed: false,
+    };
+    let failed: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "NOT set up".into(),
+        failed: true,
+    };
+    let plain = Options::default;
+    assert_eq!(run(plain(), false, on), ["on", "linger"]);
+    assert_eq!(run(plain(), false, already), ["already on"]);
+    assert_eq!(run(plain(), false, failed), ["WARNING: NOT set up"]);
+    // The release that ran the client steps did this one too.
+    assert!(run(plain(), true, on).is_empty());
+    let clients_only = || Options {
+        clients_only: true,
+        ..Options::default()
+    };
+    // After a --daemon-only update this is the command that brings a client
+    // that can run the job, so it sets the job up too.
+    assert_eq!(run(clients_only(), false, on), ["on", "linger"]);
+    assert!(run(clients_only(), true, on).is_empty());
+    // An older release's update hands its client steps to this one.
+    let mut child = clients_only();
+    child.handoff.from = Some("4711".into());
+    assert_eq!(run(child, false, on), ["on", "linger"]);
+}
+
+#[test]
 fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
     use crate::setup::codex;
     let home = seams::private_scratch("client-origin").unwrap();

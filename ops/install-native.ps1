@@ -364,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 10
+$NativeInstallerProtocol = 11
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -2302,6 +2302,11 @@ if (-not $ClientOnly) {
     foreach ($volume in @($bankVol, $stateVol)) {
         if ($existingVolumes -notcontains $volume) {
             $script:nativeHostChanging = $true
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if ($volume -eq $bankVol) {
+                & { $PSNativeCommandUseErrorActionPreference = $false; Invoke-NativeHelper backup-job new-bank }
+            }
             docker volume create --label org.pseudolife.created-by=installer $volume | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Could not create volume $volume; fix Docker access and rerun." }
             $volumesChanged = $true
@@ -4419,6 +4424,19 @@ if (-not $ClientOnly) {
     Invoke-EndpointContainerProbe
     if ($TestLogin) { Invoke-TestLoginSetup }
 }
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if (-not $ClientOnly) {
+    $null = Install-ShimOnce
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($backupLine in @(Invoke-NativeHelper backup-job ensure)) { if ($backupLine) { Step $backupLine } }
+    }
+}
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.
