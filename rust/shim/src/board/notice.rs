@@ -284,7 +284,7 @@ impl PendingNotice {
 
 /// A sibling between fork and exec holds another descriptor for the same
 /// open file description. Duplicate it here to keep that window open.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_siblings_copy_of_the_notice_lock_does_not_block_rollback() {
     let home = std::env::temp_dir().join(format!("notice-{}", uuid::Uuid::new_v4()));
