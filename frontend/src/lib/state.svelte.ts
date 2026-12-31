@@ -225,9 +225,8 @@ async function run<T>(r: Resource<T>, fetcher: () => Promise<T>): Promise<void> 
     r.asked = asked;
   } catch (e) {
     r.error = asApiError(e);
-    // Keep the last good data only for transient failures; an auth refusal
-    // must not leave a previous token's view on screen.
-    if (r.error.status === 401 || r.error.status === 403) r.data = null;
+    // A refused account or an unopened bank invalidates the previous snapshot.
+    if (r.error.status === 401 || r.error.status === 403 || r.error.code === "bank_unavailable") r.data = null;
   } finally {
     r.loading = false;
   }

@@ -243,6 +243,9 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
     "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
+    "routes::console::bank_tests::overview_distinguishes_an_empty_bank_from_one_it_cannot_open",
+    "routes::console::bank_tests::episodes_report_the_total_before_the_limit",
+    "routes::console::bank_tests::wiki_facts_name_their_own_history_slots",
     # Issue #2549: the Lessons page and the overview never hold the write lock
     # over a query per lesson or per session.
     "routes::console::bank_tests::a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons",

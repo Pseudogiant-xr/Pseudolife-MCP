@@ -10,10 +10,10 @@
   import OriginChip from "../OriginChip.svelte";
   import SourceLink from "../SourceLink.svelte";
   import { ApiError, softError } from "../../lib/api/client";
-  import { graphApi, type HistoryVersion, type WikiFlag, type WikiPage } from "../../lib/api/graph";
+  import { graphApi, type HistoryVersion, type WikiFact, type WikiFlag, type WikiPage } from "../../lib/api/graph";
   import { explainError, type Explained } from "../../lib/errors";
   import { fmtDate, fmtDateTime, fmtDecimal, words } from "../../lib/format";
-  import { flagView, mergeFlags, type FlagButton } from "../../lib/graph";
+  import { flagView, mergeFlags, wikiFactSlot, type FlagButton } from "../../lib/graph";
   import { runReviewAction } from "../../lib/reviewRunner.svelte";
   import { hrefTo, ui } from "../../lib/state.svelte";
 
@@ -133,22 +133,18 @@
   type Hist = { state: "loading" } | { state: "ok"; versions: HistoryVersion[] } | { state: "error"; message: string };
   let history = $state<Record<string, Hist>>({});
 
-  // A set-valued slot lists several current members under one attribute, so
-  // a row is keyed by attribute and value; the history is the slot's.
-  const rowKey = (f: { attribute: string; value: string }) => `${f.attribute}\u0000${f.value}`;
-
-  async function toggleHistory(f: { attribute: string; value: string }) {
+  async function toggleHistory(f: WikiFact) {
     if (!page) return;
-    const key = rowKey(f);
+    const owner = page.canonical ?? page.entity;
+    const { entity, key } = wikiFactSlot(f, owner);
     if (history[key]) {
       const { [key]: _gone, ...rest } = history;
       history = rest;
       return;
     }
     history = { ...history, [key]: { state: "loading" } };
-    const owner = page.canonical ?? page.entity;
     try {
-      const r = await graphApi.history(owner, f.attribute);
+      const r = await graphApi.history(entity, f.attribute);
       // The page may have moved to another entity with the same attribute
       // and value while this was in flight.
       if (!history[key] || (page?.canonical ?? page?.entity) !== owner) return;
@@ -263,7 +259,7 @@
           <h3 class="sec-title">Facts</h3>
           <ul class="rows">
             {#each facts as f, k (k)}
-              {@const h = history[rowKey(f)]}
+              {@const h = history[wikiFactSlot(f, page.canonical ?? page.entity).key]}
               <li class="fact">
                 <span class="attr mono">{f.attribute}</span>
                 <span class="val">{f.value}</span>
