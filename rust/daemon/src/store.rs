@@ -72,6 +72,13 @@ impl WriteTasks {
         self.tasks.spawn_blocking(task)
     }
 
+    /// The writes admitted and not yet done. One of them may wait for the
+    /// write lock.
+    #[cfg(test)]
+    pub(crate) fn running(&self) -> usize {
+        self.tasks.len()
+    }
+
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
