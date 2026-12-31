@@ -181,6 +181,10 @@ fn timestamp_clocks_use_local_dates_and_floor_fractional_seconds() {
             )
         });
         let mut command = home.board_command(&url);
+        // The parent used Local above. Keep its zone in the cleared child.
+        if let Some(zone) = std::env::var_os("TZ") {
+            command.env("TZ", zone);
+        }
         let output = command
             .args(["lease", "check", "resource"])
             .output()

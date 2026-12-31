@@ -355,9 +355,15 @@ async fn items_fit(ready: &Ready, w: &MemberWrite<'_>) -> Result<(), ToolError> 
         if !refused || text == w.member {
             return Err(e);
         }
+        // Beside items a set is refused (`old_names.rs` can leave the two).
+        let way = if snap.members(w.entity, w.attribute).is_empty() {
+            "Shorten it first with memory_fact_set, or add member under another attribute."
+        } else {
+            "Add member under another attribute, or remove value and list together with \
+             memory_forget (scope \"fact\") and enter the list again."
+        };
         let advice = format!(
-            "this slot holds one value of {} bytes, too long to become a list item. Shorten it \
-             first with memory_fact_set, or add member under another attribute.",
+            "this slot holds one value of {} bytes, too long to become a list item. {way}",
             text.len()
         );
         let field = "member";

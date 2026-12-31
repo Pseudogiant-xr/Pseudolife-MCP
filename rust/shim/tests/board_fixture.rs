@@ -393,6 +393,19 @@ pub fn options(
         _ => None,
     })
 }
+/// Wait for attach (or the first Codex call) to finish registration before
+/// checking the result. A short startup budget can return the background
+/// retry state instead. Keep the defaults available for startup retry tests.
+pub fn registration_options(
+    runtime: &pseudolife_stdio::lifecycle::Runtime,
+    home: &Home,
+    setting: &str,
+) -> pseudolife_stdio::board::Options {
+    let mut opts = options(runtime, home, setting);
+    opts.timing.startup = Duration::from_secs(30);
+    opts.timing.probe = Duration::from_secs(30);
+    opts
+}
 pub fn adapter_config(fixture: &Fixture, home: &Home) -> pseudolife_stdio::board::adapter::Config {
     pseudolife_stdio::board::adapter::Config {
         url: fixture.url.clone(),

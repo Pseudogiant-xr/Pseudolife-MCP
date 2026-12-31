@@ -3,19 +3,10 @@
 //! `reject_link`, `accept_merge`, `accept_junk` and `reject_entity`, singly
 //! or as a `proposal_ids` batch.
 //!
-//! Commit boundaries follow the service (`service.py`): every store call
-//! commits on its own unless Python wraps several in `storage.transaction()`.
-//! `accept_link` is upsert then status (two commits); `accept_merge` and
-//! `accept_junk` are audit, fold or delete, then status in one transaction,
-//! where the service committed each (#2289: a fold that failed left an
-//! `accepted` record of a merge that never happened);
-//! `reject_link` and `reject_entity` retire the automatic decision first
-//! (`confirm_human_proposal`, its own transaction), and `reject_entity` then
-//! writes status, audit and pair closure as one; `dismiss_pair` writes the
-//! decision index and the dismissal as one. Python's nested `_txn` blocks are
-//! savepoints inside those transactions; they change no data and are not
-//! reproduced. The whole call runs under the writer lock (a batch included),
-//! where Python takes the service lock per service call.
+//! The writer lock covers the whole call. Each proposal id has its own
+//! transaction, including automatic-decision retirement, graph changes and
+//! status. A batch reports errors in place and continues with the next id.
+//! A relate verdict writes its edge and dismisses the pair together.
 
 use serde_json::{Map, Number, Value, json};
 use tokio_postgres::Client;
@@ -1020,54 +1011,17 @@ pub(crate) async fn dismiss_pair_body(c: &Client, a: &str, b: &str) -> Result<bo
     .is_some())
 }
 
-/// The `get_proposal` fields the accept path reads.
-struct LinkRow {
-    src_id: i64,
-    relation: String,
-    dst_id: i64,
-    confidence: f64,
-    status: String,
-}
-
-async fn get_proposal(client: &Client, pid: &Pid) -> Result<Option<LinkRow>, ToolError> {
-    let Some(id) = pid.id else {
-        return Ok(None);
-    };
-    reads(client, |c| async move {
-        Ok(c.query_opt(
-            "SELECT src_id, relation, dst_id, confidence::text::double precision, status \
-             FROM edge_proposals WHERE id = $1",
-            &[&id],
-        )
-        .await
-        .map_err(internal)?
-        .map(|r| LinkRow {
-            src_id: r.get(0),
-            relation: r.get(1),
-            dst_id: r.get(2),
-            confidence: r.get(3),
-            status: r.get(4),
-        }))
-    })
+/// Read and lock the proposal before writing its edge.
+async fn pending_link(c: &Client, id: i64) -> Result<Option<tokio_postgres::Row>, ToolError> {
+    c.query_opt(
+        "SELECT p.src_id, p.relation, p.dst_id, p.confidence::text::double precision, \
+                s.display, d.display FROM edge_proposals p \
+         JOIN entities s ON s.id = p.src_id JOIN entities d ON d.id = p.dst_id \
+         WHERE p.id = $1 AND p.status = 'pending' FOR UPDATE",
+        &[&id],
+    )
     .await
-}
-
-/// `set_proposal_status` (3603-3630): one transaction that locks the row,
-/// settles it only while pending, and closes an analyzer row's pair.
-async fn set_proposal_status(
-    client: &Client,
-    pid: &Pid,
-    status: &str,
-    decided_at: f64,
-    decided_by: &str,
-) -> Result<bool, ToolError> {
-    let Some(id) = pid.id else {
-        return Ok(false);
-    };
-    in_txn(client, |c| async move {
-        set_proposal_status_body(c, id, status, decided_by, decided_at).await
-    })
-    .await
+    .map_err(internal)
 }
 
 /// The reviewed-edge floor (`max(confidence, _REVIEWED_EDGE_MIN_CONF)`) an
@@ -1146,15 +1100,7 @@ struct EntityRow {
     status: String,
 }
 
-async fn get_entity_proposal(client: &Client, pid: &Pid) -> Result<Option<EntityRow>, ToolError> {
-    reads(
-        client,
-        |c| async move { get_entity_proposal_body(c, pid).await },
-    )
-    .await
-}
-
-/// [`get_entity_proposal`] in the caller's transaction.
+/// Read an entity proposal in the caller's transaction.
 async fn get_entity_proposal_body(c: &Client, pid: &Pid) -> Result<Option<EntityRow>, ToolError> {
     let Some(id) = pid.id else {
         return Ok(None);
@@ -1405,22 +1351,22 @@ pub(crate) async fn propose_body(
 
 /// `service.graph_dismiss_duplicate` (7897-7942) from the MCP surface.
 pub(crate) async fn dismiss_duplicate(ready: &Ready, a: &str, b: &str) -> Result<Value, ToolError> {
+    in_txn(ready.storage.client(), |c| dismiss_duplicate_body(c, a, b)).await
+}
+
+async fn dismiss_duplicate_body(c: &Client, a: &str, b: &str) -> Result<Value, ToolError> {
     let bad = || json!({"dismissed": false, "reason": "bad_pair", "a": a, "b": b});
     let (an, bn) = (norm_name(a), norm_name(b));
     if an.is_empty() || bn.is_empty() || an == bn {
         return Ok(bad());
     }
-    let client = ready.storage.client();
-    let g = graph::load_graph(client).await.map_err(internal)?;
+    let g = graph::load_graph_body(c).await.map_err(internal)?;
     let (an, bn) = dismiss_canonicals(&g, an, bn);
     if an == bn {
         return Ok(bad());
     }
-    let new = in_txn(client, |c| async move {
-        confirm_human_pair_body(c, &an, &bn).await?;
-        dismiss_pair_body(c, &an, &bn).await
-    })
-    .await?;
+    confirm_human_pair_body(c, &an, &bn).await?;
+    let new = dismiss_pair_body(c, &an, &bn).await?;
     Ok(json!({"dismissed": true, "new": new, "a": a, "b": b}))
 }
 
@@ -1471,16 +1417,19 @@ async fn relate(ready: &Ready, src: &str, relation: &str, dst: &str) -> Result<V
     args.insert("relation".into(), json!(relation));
     args.insert("dst".into(), json!(dst));
     args.insert("origin".into(), json!("agent"));
-    let mut out = crate::graph_write_tools::relate(ready, &args).await?;
-    if out.get("error").is_some_and(py_truthy) {
-        return Ok(out);
-    }
-    let dismissed = dismiss_duplicate(ready, src, dst).await?;
-    let flag = dismissed.get("dismissed").is_some_and(py_truthy);
-    if let Value::Object(m) = &mut out {
-        m.insert("pair_dismissed".into(), json!(flag));
-    }
-    Ok(out)
+    in_txn(ready.storage.client(), |c| async move {
+        let mut out = crate::graph_write_tools::relate_in(c, &args).await?;
+        if out.get("error").is_some_and(py_truthy) {
+            return Ok(out);
+        }
+        let dismissed = dismiss_duplicate_body(c, src, dst).await?;
+        let flag = dismissed.get("dismissed").is_some_and(py_truthy);
+        if let Value::Object(m) = &mut out {
+            m.insert("pair_dismissed".into(), json!(flag));
+        }
+        Ok(out)
+    })
+    .await
 }
 
 /// `{"accepted"|"rejected": False, "reason": "not_pending", "id": id}`.
@@ -1494,51 +1443,53 @@ fn not_pending(key: &str, pid: &Pid) -> Value {
 
 /// `service.graph_accept_proposal` (8867-8922) without a retype.
 async fn accept_link(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
-    let Some(prop) = get_proposal(client, pid)
-        .await?
-        .filter(|p| p.status == "pending")
-    else {
+    let Some(id) = pid.id else {
         return Ok(not_pending("accepted", pid));
     };
-    // The reviewed-edge floor, stored as a confirming action.
-    let confidence = reviewed_edge_confidence(prop.confidence);
-    graph::upsert_edge(
-        client,
-        graph::Edge {
-            src_id: prop.src_id,
-            relation: &prop.relation,
-            dst_id: prop.dst_id,
-            confidence,
-            origin: Some("action"),
-            revive: true,
-            source_entry_ids: &[],
-        },
-    )
+    in_txn(ready.storage.client(), |c| async move {
+        let Some(row) = pending_link(c, id).await? else {
+            return Ok(not_pending("accepted", pid));
+        };
+        let (src_id, relation, dst_id): (i64, &str, i64) = (row.get(0), row.get(1), row.get(2));
+        graph::upsert_edge_body(
+            c,
+            graph::Edge {
+                src_id,
+                relation,
+                dst_id,
+                confidence: reviewed_edge_confidence(row.get(3)),
+                origin: Some("action"),
+                revive: true,
+                source_entry_ids: &[],
+            },
+        )
+        .await
+        .map_err(internal)?;
+        if !set_proposal_status_body(c, id, "accepted", decided_by, now()).await? {
+            return Err(internal("locked link proposal was not settled"));
+        }
+        Ok(json!({
+            "accepted": true,
+            "src": row.get::<_, &str>(4),
+            "relation": relation,
+            "dst": row.get::<_, &str>(5),
+            "status": "accepted",
+        }))
+    })
     .await
-    .map_err(internal)?;
-    set_proposal_status(client, pid, "accepted", now(), decided_by).await?;
-    let g = graph::load_graph(client).await.map_err(internal)?;
-    let (disp, _) = displays(&g);
-    Ok(json!({
-        "accepted": true,
-        "src": disp_get(&disp, Some(prop.src_id)),
-        "relation": prop.relation,
-        "dst": disp_get(&disp, Some(prop.dst_id)),
-        "status": "accepted",
-    }))
 }
 
-/// `service.graph_reject_proposal` (8930-8946): the automatic decision is
-/// retired first, whatever the id names.
+/// A human rejection confirms even a proposal the judge already rejected.
 async fn reject_link(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
-    in_txn(client, |c| async move {
-        confirm_human_proposal_body(c, "link", pid).await
+    in_txn(ready.storage.client(), |c| async move {
+        confirm_human_proposal_body(c, "link", pid).await?;
+        let ok = match pid.id {
+            Some(id) => set_proposal_status_body(c, id, "rejected", decided_by, now()).await?,
+            None => false,
+        };
+        Ok(json!({"rejected": ok, "id": pid.echo}))
     })
-    .await?;
-    let ok = set_proposal_status(client, pid, "rejected", now(), decided_by).await?;
-    Ok(json!({"rejected": ok, "id": pid.echo}))
+    .await
 }
 
 /// A pending entity proposal of `kind`, else None, in the caller's
@@ -1638,27 +1589,21 @@ async fn accept_junk(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value
     .await
 }
 
-/// `service.graph_reject_entity_proposal` (9039-9083): retire the automatic
-/// decision, then status, audit and pair closure in one transaction.
+/// Retire the automatic decision, update status, audit and close the pair together.
 async fn reject_entity(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Value, ToolError> {
-    let client = ready.storage.client();
-    let decided_at = now();
-    let prop = get_entity_proposal(client, pid).await?;
-    if let Some(p) = &prop {
-        let kind = p.kind.clone();
-        in_txn(client, |c| async move {
-            confirm_human_proposal_body(c, &kind, pid).await
-        })
-        .await?;
-    }
-    let (Some(prop), Some(id)) = (prop.filter(|p| p.status == "pending"), pid.id) else {
-        return Ok(not_pending("rejected", pid));
-    };
-    let ok = in_txn(client, |c| async move {
+    in_txn(ready.storage.client(), |c| async move {
+        let decided_at = now();
+        let prop = get_entity_proposal_body(c, pid).await?;
+        if let Some(p) = &prop {
+            confirm_human_proposal_body(c, &p.kind, pid).await?;
+        }
+        let (Some(prop), Some(id)) = (prop.filter(|p| p.status == "pending"), pid.id) else {
+            return Ok(not_pending("rejected", pid));
+        };
         let votes = entity_proposal_votes_body(c, id).await?;
         let ok = set_entity_proposal_status_body(c, id, "rejected", decided_at, decided_by).await?;
         if !ok {
-            return Ok(false);
+            return Err(internal("entity proposal was not settled"));
         }
         let g = graph::load_graph_body(c).await.map_err(internal)?;
         let (disp, canon) = displays(&g);
@@ -1710,10 +1655,9 @@ async fn reject_entity(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Val
                 dismiss_pair_body(c, &key, &key).await?;
             }
         }
-        Ok(true)
+        Ok(json!({"rejected": true, "id": pid.echo}))
     })
-    .await?;
-    Ok(json!({"rejected": ok, "id": pid.echo}))
+    .await
 }
 
 /// `_noted(out, _REVIEW_NOTES)`: a known `reason` gains its `note`.
@@ -1771,7 +1715,16 @@ pub(super) async fn run(ready: &Ready, plan: Plan) -> Result<Value, ToolError> {
         } => {
             let mut results = Vec::with_capacity(pids.len());
             for pid in &pids {
-                results.push(noted(settle(ready, kind, pid, DECIDED_BY).await?));
+                let result = match settle(ready, kind, pid, DECIDED_BY).await {
+                    Ok(out) => noted(out),
+                    Err(e) if batch => {
+                        let mut error = crate::mcp::envelope::error_payload(super::TOOL, &e);
+                        error["id"] = pid.echo.clone();
+                        error
+                    }
+                    Err(e) => return Err(e),
+                };
+                results.push(result);
             }
             if batch {
                 Ok(batch_answer(&action, results))
@@ -1795,20 +1748,15 @@ pub(crate) async fn console_decide(
 ) -> Result<Value, ToolError> {
     let kind = IdAction::parse(action).expect("registered Console decision");
     let mut pid = Pid::new(id.clone());
-    if kind == IdAction::RejectLink {
-        // Python commits confirmation before binding the original (not int-coerced)
-        // id. Even a later boolean/operator or Unicode-digit cast error keeps it.
-        if let Err(message) = py_int(&id) {
-            return Err(if id.is_string() {
-                ToolError::Invalid(message)
-            } else {
-                internal(message)
-            });
-        }
-        in_txn(ready.storage.client(), |c| async {
-            confirm_human_proposal_body(c, "link", &pid).await
-        })
-        .await?;
+    // Validate both conversions before retiring an automatic decision.
+    if kind == IdAction::RejectLink
+        && let Err(message) = py_int(&id)
+    {
+        return Err(if id.is_string() {
+            ToolError::Invalid(message)
+        } else {
+            internal(message)
+        });
     }
     // psycopg binds booleans/typed lists as themselves, not as missing IDs.
     // Untyped lists (strings, nulls, empty) follow the same BIGINT input path
@@ -1850,14 +1798,7 @@ pub(crate) async fn console_decide(
         }),
         _ => None,
     };
-    if kind == IdAction::RejectLink {
-        // Confirmation was already committed, including on the error paths.
-        let ok = set_proposal_status(ready.storage.client(), &pid, "rejected", now(), decided_by)
-            .await?;
-        Ok(json!({"rejected": ok, "id": pid.echo}))
-    } else {
-        settle(ready, kind, &pid, decided_by).await
-    }
+    settle(ready, kind, &pid, decided_by).await
 }
 
 const CONSOLE_DICT_ERROR: &str = "cannot adapt type 'dict' using placeholder '%s' (format: AUTO)";

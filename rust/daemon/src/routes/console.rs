@@ -29,6 +29,30 @@ pub(crate) struct Request<'a> {
     pub session: Option<&'a str>,
 }
 
+impl Request<'_> {
+    /// Missing names keep each route's existing default or missing-field error.
+    /// Check every supplied name before resolving or changing any of them.
+    pub(super) fn invalid_name(&self, names: &[&str]) -> Option<Response> {
+        for &name in names {
+            let Some(value) = self.body.get(name) else {
+                continue;
+            };
+            let kind = match value {
+                Value::String(_) => continue,
+                Value::Null => "null",
+                Value::Bool(_) => "a boolean",
+                Value::Number(_) => "a number",
+                Value::Array(_) => "an array",
+                Value::Object(_) => "an object",
+            };
+            let code = crate::storable::CODE;
+            let error = format!("{code}: {name} must be text, not {kind}");
+            return Some(json_response(400, &json!({"error":error})));
+        }
+        None
+    }
+}
+
 pub(crate) async fn route(mut req: Request<'_>, maintainer_path: bool) -> Response {
     let (method, path) = (req.method, req.path);
     let table = RouteTable::get();
@@ -76,6 +100,99 @@ pub(crate) mod bank_tests;
 mod tests {
     use super::*;
     use crate::http::tests::{assert_declared_501, authed_request, mcp_refusal_app};
+
+    // The app has no bank. A malformed name must be refused before any work,
+    // including creation of the first endpoint of an otherwise invalid edge.
+    async fn check_names(path: &str, valid: Value, fields: &[&str]) {
+        let app = mcp_refusal_app();
+        for &field in fields {
+            for bad in [
+                json!(0),
+                json!(7),
+                json!(0.0),
+                json!(1.5),
+                json!(false),
+                json!(true),
+                json!([]),
+                json!(["x"]),
+                json!({}),
+                json!({"name":"x"}),
+                Value::Null,
+            ] {
+                let mut body = valid.clone();
+                body[field] = bad;
+                let request = authed_request("POST", path, Some(&body.to_string()));
+                let response =
+                    crate::http::handle(axum::extract::State(app.clone()), request).await;
+                assert_eq!(response.status(), 400, "{path} {body}");
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let reply: Value = serde_json::from_slice(&bytes).unwrap();
+                let error = reply["error"].as_str().unwrap();
+                assert!(
+                    error.contains(&format!("{field} must be text"))
+                        || error.contains(&format!("{field} must be a string")),
+                    "{path} {body}: {error}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn fact_writes_require_text_names() {
+        for path in ["/api/facts/set", "/api/facts/forget", "/api/facts/resolve"] {
+            let fact = json!({"entity":"Server","attribute":"host","value":"alpha"});
+            check_names(path, fact, &["entity", "attribute"]).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn graph_and_curation_writes_require_text_names() {
+        for action in ["relate", "unrelate", "bless-edge"] {
+            let edge = json!({"src":"Server","relation":"uses","dst":"Storage"});
+            check_names(
+                &format!("/api/graph/{action}"),
+                edge,
+                &["src", "relation", "dst"],
+            )
+            .await;
+        }
+        for (path, body) in [
+            (
+                "/api/graph/assign-scope",
+                json!({"entity":"Server","source":"ops"}),
+            ),
+            ("/api/graph/delete-entity", json!({"entity":"Server"})),
+            ("/api/graph/merge", json!({"from":"Old","into":"New"})),
+            ("/api/graph/dismiss-duplicate", json!({"a":"One","b":"Two"})),
+            (
+                "/api/curation/dismiss-duplicate",
+                json!({"store":"lesson","a_entity":"Server",
+                "a_attribute":"host","b_entity":"Storage","b_attribute":"host"}),
+            ),
+        ] {
+            let names: Vec<_> = body
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            check_names(path, body.clone(), &names).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn episode_writes_require_text_titles() {
+        check_names("/api/episode/start", json!({}), &["title"]).await;
+        check_names("/api/episodes/rename", json!({"id":"old"}), &["title"]).await;
+        check_names(
+            "/api/episodes/merge",
+            json!({"sources":["one","two"]}),
+            &["title"],
+        )
+        .await;
+    }
 
     /// Every family's fully served registrations.
     const SERVED: [&[(&str, &str)]; 7] = [

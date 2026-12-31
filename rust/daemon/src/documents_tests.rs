@@ -71,16 +71,19 @@ fn chunks_match_chunk_text() {
     }
 }
 
+// These keys must remain stable across upgrades so an edit still finds
+// the preceding revision. The path key also groups a scratch file's labels.
 #[test]
-fn chunk_ids_match() {
-    for case in golden("chunk_id") {
-        let index = case["index"].as_u64().unwrap() as usize;
-        assert_eq!(
-            chunk_id(s(&case["source"]), index, s(&case["chunk"])),
-            s(&case["id"]),
-            "{case}"
-        );
-    }
+fn document_keys_are_stable() {
+    let doc = Document::new("/documents/notes.md", "notes.md");
+    assert_eq!(
+        doc.path_hash,
+        "23b2e30e8cb8d97101bc23423d5caf12e083d9ddd3e5f597fc4c256630b3bc70"
+    );
+    assert_eq!(
+        doc.prefix,
+        "doc1:eef1043f377ed2a1df1512d28d224faa35d23c979b03dd9e45c5e95d6363e285:"
+    );
 }
 
 type PathParser = fn(&str) -> PyPath;
@@ -112,7 +115,7 @@ fn check_paths(kind: &str, parse: PathParser) {
 }
 
 #[test]
-fn files_extract_chunk_and_name_as_ingest_does() {
+fn files_extract_and_chunk_as_ingest_does() {
     let dir = std::env::temp_dir().join(format!("pl-documents-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for case in golden("file") {
@@ -129,11 +132,6 @@ fn files_extract_chunk_and_name_as_ingest_does() {
         assert_eq!(chunks.len(), want.len(), "{name}");
         for (i, (got, w)) in chunks.iter().zip(want).enumerate() {
             assert_eq!(got, s(&w["text"]), "{name} chunk {i}");
-            assert_eq!(
-                chunk_id(&format!("src-{name}"), i, got),
-                s(&w["id"]),
-                "{name} id {i}"
-            );
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

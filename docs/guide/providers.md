@@ -900,8 +900,9 @@ login in [the folder of its bank](configuration.md#token-files-stored-for-an-add
 To use a bank at another address, run `pseudolife-mcp connect <address>`, as
 for every other client ([Moving a client to a new
 daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
-itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
-bank's computer, then here:
+itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooting)
+with `--client antigravity`. With a new pairing code, run this command
+and enter the code when prompted.
 
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity

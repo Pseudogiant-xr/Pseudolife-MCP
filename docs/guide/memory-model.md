@@ -1020,7 +1020,7 @@ codebases), kept in the Postgres bank's `reference_chunks` table since
 schema v57 (release-mode `pseudolife-mcp update` imports a pre-v57 ChromaDB
 store).
 
-- `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
+- `document_ingest(path, source?)` extracts the text of a `.txt` / `.md` / `.pdf` /
   `.html` file, chunks it, and indexes it.
 - `document_search(query)` retrieves chunks by exact cosine similarity
   (ties broken by chunk id, so the order is deterministic).
@@ -1028,6 +1028,34 @@ store).
 It is deliberately kept apart from conversational memory — nothing ingested
 here feeds the cortex, the graph, or the dream pass, and `memory_search`
 surfaces document chunks alongside memories without mixing the stores.
+
+**Reading a document again.** The resolved path on the daemon and the
+`source` label together identify a document. The label defaults to the
+filename you pass, including when you omit it or pass an empty string.
+Ingesting readable text again with the same path and label replaces all
+its old chunks in one transaction, including any tail you cut off.
+If you reuse a scratch file for different texts, give each a different
+`source` to keep them all.
+
+For example, `/documents/east/report.txt` and `/documents/west/report.txt`
+both default to `report.txt` and keep separate copies. Use distinct labels
+to tell their search hits apart. A symbolic link resolves to its target.
+Moving or renaming a file to a new path leaves the earlier copy searchable.
+In Docker the path is the one **inside the container**. If you mount a
+different folder at the same location, change the labels or subdirectories
+to keep unrelated documents separate.
+
+The answer gives the label, the new chunk counts and `chunks_replaced`,
+the number of previous chunks replaced even if the text was unchanged.
+`other_sources`, when present, lists the other labels and their chunk
+counts at this path. Changing the label keeps both copies. If extraction
+finds no readable text, the tool warns you and keeps any earlier copy.
+There is currently no tool to remove an indexed document.
+
+Older banks can contain chunks with no record of their path. These stay
+searchable. If any share your label, the answer includes `legacy_chunks`
+and a warning. You may see duplicates or earlier versions. Check the
+original files and use a fresh label to distinguish the new copy.
 
 **Division of labor: agents extract meaning; the reference bank preserves
 the verbatim source.** These are complementary, not competing paths:
@@ -1184,6 +1212,10 @@ is `invalid_argument` naming the parameter, never echoing its value.
 The REST route `POST /api/facts/set` answers `400` with the same code and
 message to text that cannot be stored. It also answers `400` to `null` or an
 object in place of text, and to a confidence that its column cannot hold.
+On `/api/facts/set`, `/api/facts/resolve` and `/api/facts/forget`, supply
+the entity and attribute names as JSON strings. Other types return `400`
+with the field to correct. To forget all facts for an entity, omit
+`attribute` entirely. An explicit `null` is refused.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:

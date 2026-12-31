@@ -228,6 +228,8 @@ pub struct Storage {
     /// The reconnect bookkeeping `PostgresStorage` keeps beside its session.
     session: Mutex<SessionState>,
     bank_id: Arc<Mutex<BankIdCache>>,
+    /// The notice for the user while old names could not be corrected.
+    pub old_names: Option<&'static str>,
 }
 
 /// `PostgresStorage`'s session bookkeeping (postgres.py:424-437). A
@@ -549,13 +551,15 @@ async fn take_writer_lease(client: &Client) -> Result<(), LeaseError> {
 }
 
 /// Run the native schema plan in one transaction and roll back on failure
-/// before dropping the session.
-async fn ensure_schema(client: &Client) -> Result<(), OpenError> {
+/// before dropping the session. Then, in it, correct old stored names:
+/// `old_names::correct_or_warn` gives the notice when that fails.
+async fn ensure_schema(client: &Client) -> Result<Option<&'static str>, OpenError> {
     client.batch_execute("BEGIN").await?;
     match schema::ensure_schema_in_transaction(client).await {
         Ok(()) => {
+            let notice = crate::old_names::correct_or_warn(client).await?;
             client.batch_execute("COMMIT").await?;
-            Ok(())
+            Ok(notice)
         }
         Err(e) => {
             let _ = client.batch_execute("ROLLBACK").await;
@@ -610,7 +614,7 @@ async fn bump_lease_epoch(client: &Client) -> Result<i64, OpenError> {
     Ok(bump_lease_epoch_raw(client).await?)
 }
 
-async fn bump_lease_epoch_raw(client: &Client) -> Result<i64, tokio_postgres::Error> {
+pub(crate) async fn bump_lease_epoch_raw(client: &Client) -> Result<i64, tokio_postgres::Error> {
     let row = client
         .query_one(
             "
@@ -738,6 +742,7 @@ impl Storage {
                 ..SessionState::default()
             }),
             bank_id: Arc::default(),
+            old_names: None,
         })
     }
 
@@ -786,17 +791,17 @@ impl Storage {
         let (client, conn_task) = connect_session(&base).await?;
         let built = async {
             acquire_writer_lease(&client).await?;
-            ensure_schema(&client).await?;
+            let old_names = ensure_schema(&client).await?;
             if !crate::mutants::active("skip-relation-seed") {
                 seed_relations(&client).await?;
             }
             if crate::mutants::active("skip-lease-epoch") {
-                return Ok(0);
+                return Ok((0, old_names));
             }
-            bump_lease_epoch(&client).await
+            Ok((bump_lease_epoch(&client).await?, old_names))
         };
         match built.await {
-            Ok(lease_epoch) => Ok(Storage {
+            Ok((lease_epoch, old_names)) => Ok(Storage {
                 read_only: false,
                 client,
                 conn_task,
@@ -807,6 +812,7 @@ impl Storage {
                     ..SessionState::default()
                 }),
                 bank_id: Arc::default(),
+                old_names,
             }),
             Err(e) => {
                 // Close now, not at some later drop: the caller's retry
@@ -1201,6 +1207,7 @@ impl Storage {
                 ..SessionState::default()
             }),
             bank_id,
+            old_names: self.old_names,
         })
     }
 

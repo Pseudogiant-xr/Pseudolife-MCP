@@ -9,6 +9,9 @@ fn initialize(shim: &mut Shim) {
 }
 fn request(shim: &mut Shim, id: &str, method: &str, params: Value) -> Value {
     shim.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+    response_for(shim, id)
+}
+fn response_for(shim: &Shim, id: &str) -> Value {
     let response = loop {
         let response = shim.receive();
         if response.get("id").is_some() {
@@ -661,17 +664,20 @@ fn test_call_timeout_is_unknown_and_next_operation_recovers() {
         calls: vec![Reply::Hang],
         ..Default::default()
     });
+    // Each operation opens its own session inside the same deadline. Give
+    // both handshakes room, and require the first call to reach the fixture
+    // before accepting a timeout. Only that call gets no answer.
     let mut shim = Shim::start_with_env(
         &fixture.url,
-        &[("PSEUDOLIFE_MCP_PROXY_TIMEOUT_SECONDS", "0.15")],
+        &[("PSEUDOLIFE_MCP_PROXY_TIMEOUT_SECONDS", "3")],
     );
     initialize(&mut shim);
-    let response = request(
-        &mut shim,
-        "timeout",
-        "tools/call",
-        json!({"name":"read","arguments":{}}),
+    shim.send(json!({"jsonrpc":"2.0","id":"timeout","method":"tools/call","params":{"name":"read","arguments":{}}}));
+    assert!(
+        fixture.wait_calls(1),
+        "the hanging call never reached the daemon"
     );
+    let response = response_for(&shim, "timeout");
     assert_eq!(
         response["error"]["data"],
         json!({"classification":"timeout","phase":"call","operation_outcome":"unknown"})

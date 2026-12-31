@@ -13,6 +13,14 @@ mod graph_read;
 #[allow(dead_code)]
 #[path = "../mutants.rs"]
 mod mutants;
+/// The daemon's step needs its stores. These banks hold no old names.
+mod old_names {
+    pub async fn correct_or_warn(
+        _: &tokio_postgres::Client,
+    ) -> Result<Option<&'static str>, tokio_postgres::Error> {
+        Ok(None)
+    }
+}
 #[allow(dead_code)]
 #[path = "../pyjson.rs"]
 mod pyjson;

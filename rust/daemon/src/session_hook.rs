@@ -703,6 +703,9 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
     } else {
         app.service.ready_if_initialized().await
     };
+    if authorized && let Some(storage) = app.service.snapshot().storage {
+        prefix.extend(storage.old_names.map(str::to_string));
+    }
     if authorized && let Some(ready) = &ready {
         let stall = crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready));
         if !stall.is_empty() {

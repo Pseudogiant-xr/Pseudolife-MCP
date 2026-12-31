@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 sys.path.insert(0, str(HERE))
 import database_tests
+import random_bank
 import startup_ci
 
 
@@ -106,6 +107,42 @@ class ShadowRefresh(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, kw["timeout"], output="partial\n")
         result = self.run_step(expire)
         self.assertEqual(result, {"exit_code": None, "timed_out": True, "accepted": False})
+
+
+class BankIdentityChecks(unittest.TestCase):
+    def test_a_check_that_hangs_shows_its_output_and_the_others_still_run(self):
+        def run(command, **kw):
+            if command[3] == startup_ci.RANDOM_BANK_TEST:
+                raise subprocess.TimeoutExpired(command, kw["timeout"], stderr=b"seed=17\n")
+            return fake_run(command, **kw)
+        pg, shown = Disposable(), io.StringIO()
+        with patch.object(startup_ci.subprocess, "run", side_effect=run), \
+                patch.object(startup_ci, "shadow_fixture", return_value=FIXTURE), \
+                contextlib.redirect_stderr(shown):
+            result = startup_ci.bank_identity_checks(Path("daemon-test"), {}, pg)
+        self.assertEqual([test for test, value in result.items() if not value["accepted"]],
+                         [startup_ci.RANDOM_BANK_TEST])
+        self.assertEqual(list(result), list(startup_ci.BANK_IDENTITY_CHECKS))
+        self.assertIn("seed=17\n", shown.getvalue())
+        self.assertEqual(pg.created, pg.dropped)
+
+
+class RandomBank(unittest.TestCase):
+    def run_script(self, listed):
+        def run(command, **kw):
+            return subprocess.CompletedProcess(command, 0, listed if "--list" in command else "", "")
+        pg = Disposable()
+        with patch.object(random_bank.subprocess, "run", side_effect=run), \
+                patch.object(random_bank, "shadow_fixture", return_value=FIXTURE), \
+                patch.dict(sys.modules, {"pgdisposable": pg}), \
+                patch.dict(os.environ), contextlib.redirect_stderr(io.StringIO()):
+            return random_bank.main(["--seeds", "1..2", "--rust-test-bin", "daemon-test"])
+
+    def test_a_binary_without_the_test_is_not_a_pass(self):
+        self.assertEqual(self.run_script("0 tests, 0 benchmarks\n"), 2)
+
+    def test_a_binary_with_the_test_runs_it(self):
+        self.assertEqual(self.run_script(f"{startup_ci.RANDOM_BANK_TEST}: test\n\n1 test, 0 benchmarks\n"), 0)
 
 
 class WriterGuard(unittest.TestCase):

@@ -522,6 +522,8 @@ pub(crate) async fn rollback(
                 .collect()
         };
         let done = if row.kind == "event" {
+            #[cfg(test)]
+            gap::pause("event-undo").await;
             undo.event(row).await
         } else {
             undo.slot(&key, &unit).await
@@ -548,6 +550,29 @@ pub(crate) async fn rollback(
             }
         }
     }
+    // The lock was released between reversals. A forget may have cleared
+    // an actor since the snapshot, even after this undo deleted its event.
+    // Use only names still in the journal for both partial and final replies.
+    let _ws = ready.write.lock().await;
+    let mut actors = HashMap::<i32, String>::new();
+    if rows.iter().any(|r| r.kind == "event") && !in_doubt() {
+        let current = crate::txn::with_client(client, |c| async move {
+            c.query(
+                "SELECT seq, entity FROM dream_run_slots WHERE run_id = $1 AND kind = 'event'",
+                &[&id],
+            )
+            .await
+        })
+        .await;
+        match current {
+            Ok(names) => {
+                for name in names {
+                    actors.insert(name.get(0), name.get(1));
+                }
+            }
+            Err(_) => eprintln!("rollback: could not refresh event names, omitting them"),
+        }
+    }
     let mut counts: Vec<(String, i64)> = vec![
         ("reverted".into(), 0),
         ("skipped".into(), 0),
@@ -565,7 +590,12 @@ pub(crate) async fn rollback(
         }
         let mut detail = Map::new();
         detail.insert("seq".into(), json!(row.seq));
-        detail.insert("entity".into(), json!(row.entity));
+        let entity = if row.kind == "event" {
+            actors.get(&row.seq).map_or("", String::as_str)
+        } else {
+            &row.entity
+        };
+        detail.insert("entity".into(), json!(entity));
         detail.insert("attribute".into(), json!(row.attribute));
         detail.insert("action".into(), json!(row.action));
         if let Some(why) = why(&outcome) {
@@ -601,7 +631,6 @@ pub(crate) async fn rollback(
             format!("{failed} of the run's changes are not confirmed undone (partial in details)");
         return Ok(unfinished(out, id, &what));
     }
-    let _ws = ready.write.lock().await;
     let marked = if in_doubt() {
         Err(internal(anyhow::anyhow!("a COMMIT went unanswered")))
     } else {

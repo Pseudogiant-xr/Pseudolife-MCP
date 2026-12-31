@@ -253,3 +253,26 @@ The fixture requires the pinned ONNX packages used by the embedding CI row.
 CI reuses the schema step's selected executable with `--no-build`.
 `StartupState.clock_state()` exposes the high-water input and pending flag
 atomically; W2-E must not tick until the pending flag is false.
+
+### Random bank operations
+
+`src/dream/random_bank_tests.rs` runs random sequences of stores, corrections,
+forgets, merges, dreams and undos against a real bank, with failed statements,
+lost COMMIT answers, cancelled and overlapping calls and restarts between them.
+After each step it compares the resident copy and a fresh start with a small
+model of what the guide promises (`random_bank_model_tests.rs`). CI runs a few fixed
+seeds. After a change to a write path or to the undo of a dream, run more:
+
+```bash
+python rust/daemon/harness/random_bank.py --seeds 1000..100000 --seconds 1800
+```
+
+A seed always gives the same sequence, so `--seeds 1234..1235` runs one again.
+Only where a cancelled call stops, and which of two overlapping calls comes
+first, can differ with the speed of the machine; run such a seed a few times.
+A difference is shortened to the fewest steps that still show it. `known #<n>`
+is a fault with an open issue, matched by its exact steps and rows in
+`known()`; `NEW` fails the run. Replay a new one through ordinary tool calls
+before you file it: the model can be wrong too. A fix of a listed issue takes
+its entry out of `witnesses()` and `known()`; until then the run says that the
+entry does not show any more.

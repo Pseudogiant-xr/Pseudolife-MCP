@@ -48,36 +48,8 @@ pub(super) const SERVED: &[(&str, &str)] = &[
 fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
 }
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
 fn text<'a>(a: &'a Map<String, Value>, key: &str) -> &'a str {
     a.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-/// Python's `(value or "").strip()` errors, checked at the service's use site.
-fn check_text(a: &Map<String, Value>, keys: &[&str]) -> Result<(), String> {
-    for key in keys {
-        let v = &a[*key];
-        if !v.is_string() && truthy(v) {
-            let kind = match v {
-                Value::Bool(_) => "bool",
-                Value::Number(n) if n.is_i64() || n.is_u64() => "int",
-                Value::Number(_) => "float",
-                Value::Array(_) => "list",
-                _ => "dict",
-            };
-            return Err(format!("'{kind}' object has no attribute 'strip'"));
-        }
-    }
-    Ok(())
 }
 
 pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
@@ -106,6 +78,13 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
             405,
             &json!({"error":"method_not_allowed", "path":path}),
         ));
+    }
+    // Proposal decisions use a numeric id. All other required fields name
+    // entities, relations, a scope or the two slots being compared.
+    if fields != ["id"]
+        && let Some(error) = req.invalid_name(fields)
+    {
+        return Some(error);
     }
     let mut args = Map::new();
     for &key in fields {
@@ -143,8 +122,6 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
                             json!({"dismissed":false,"reason":"bad_store","store":a["store"]}),
                         );
                     }
-                    check_text(&a, &["a_entity", "a_attribute", "b_entity", "b_attribute"])
-                        .map_err(internal)?;
                     slots::dismiss(
                         &ready,
                         text(&a, "store"),
@@ -202,37 +179,7 @@ async fn write(
 ) -> Result<Value, ToolError> {
     let c = ready.storage.client();
     match action {
-        "merge" => check_text(a, &["from", "into"]).map_err(internal)?,
-        "delete-entity" | "assign-scope" => check_text(a, &["entity"]).map_err(internal)?,
-        "dismiss-duplicate" => check_text(a, &["a", "b"]).map_err(internal)?,
-        "relate" | "unrelate" | "bless-edge" => {
-            check_text(a, &["relation"]).map_err(internal)?;
-            let registry = graph::load_relations(c).await.map_err(internal)?;
-            let known = registry
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|r| r["name"].as_str().map(str::to_string))
-                .collect::<Vec<_>>();
-            let (relation, suggestions) =
-                crate::graph_read::resolve_relation(&known, text(a, "relation"));
-            if relation.is_none() {
-                let mut out = json!({"error":"unknown_relation","relation":a["relation"],"suggestions":suggestions});
-                if action == "relate" {
-                    out["hint"] = json!(
-                        "Define it with memory_relation_define, or use 'related-to' as the lawful fallback."
-                    );
-                }
-                return Ok(out);
-            }
-            if action != "relate" {
-                check_text(a, &["src", "dst"]).map_err(internal)?;
-            }
-        }
-        _ => {}
-    }
-    match action {
-        "relate" => return crate::graph_write_tools::relate_console(ready, a).await,
+        "relate" => return crate::graph_write_tools::relate(ready, a).await,
         "unrelate" => {
             let mut out = crate::graph_write_tools::unrelate(ready, a).await?;
             if out.get("reason").and_then(Value::as_str) == Some("unknown_entity") {
@@ -348,12 +295,7 @@ async fn write(
     }
     let id = entity["id"].as_i64().unwrap();
     if action == "assign-scope" {
-        if a["source"].is_object() {
-            return Err(internal(
-                "cannot adapt type 'dict' using placeholder '%s' (format: AUTO)",
-            ));
-        }
-        let source = actions::text_param(a.get("source"))?;
+        let source = text(a, "source");
         actions::in_txn(c, |c| async move {
             c.execute("INSERT INTO entity_sources (entity_id, source, count, origin, updated_at) VALUES ($1,$2,1,'manual',$3) ON CONFLICT (entity_id,source) DO UPDATE SET count=entity_sources.count+1, updated_at=EXCLUDED.updated_at, origin='manual'", &[&id,&source,&crate::episodes::now()]).await.map_err(internal)?;
             Ok(())

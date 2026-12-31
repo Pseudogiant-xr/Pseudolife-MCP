@@ -12,8 +12,8 @@
 //! PDF text comes from PDFium (`native/pdf_text.rs`), the pinned build the
 //! Python daemon's pypdfium2 bundles, through pypdfium2's own calls.
 
-use md5::{Digest, Md5};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::fact_set::internal;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
@@ -129,10 +129,10 @@ pub(crate) fn read_document_bytes_within(
     }
     let file = options.open(path).map_err(ReadError::Io)?;
     if let Some(roots) = roots
-        && !crate::document_roots::opened_inside(&file, roots)
+        && !crate::document_roots::opened_inside(&file, path, roots)
     {
         return Err(ReadError::Refused(format!(
-            "{}: {path} moved outside the documents directories while it was being \
+            "{}: {path} changed location while it was being \
              ingested; retry",
             crate::document_roots::OUTSIDE
         )));
@@ -422,12 +422,28 @@ pub(crate) fn chunk_text(text: &str, chunk_size: i64, chunk_overlap: i64) -> Vec
     out
 }
 
-/// `chunk_id`: the md5 of `source:index:` and the chunk's first 100 code
-/// points, as the chromadb store named its rows.
-pub(crate) fn chunk_id(source: &str, index: usize, chunk: &str) -> String {
-    let head: String = chunk.chars().take(100).collect();
-    let key = format!("{source}:{index}:{head}");
-    hex::encode(Md5::digest(key.as_bytes()))
+/// A path can carry several labels (for example, a reused scratch file).
+/// Hash the exact label before PostgreSQL's NUL substitution. A resolved
+/// path cannot contain NUL, so the separator is unambiguous.
+struct Document {
+    path_hash: String,
+    prefix: String,
+}
+
+impl Document {
+    fn new(resolved: &str, source: &str) -> Self {
+        let path = Sha256::new().chain_update(resolved);
+        let key = path
+            .clone()
+            .chain_update([0])
+            .chain_update(source)
+            .finalize();
+        Self {
+            path_hash: hex::encode(path.finalize()),
+            // Disjoint from the original 32-hex-digit chunk IDs.
+            prefix: format!("doc1:{}:", hex::encode(key)),
+        }
+    }
 }
 
 /// `_without_nul`: PostgreSQL text and jsonb refuse NUL.
@@ -621,13 +637,76 @@ pub(crate) fn hit_json(n: &Nearest, score: f64, accesses: i64) -> Value {
 /// One chunk row: id, source, chunk_index, text, embedding, metadata.
 type ChunkRow = (String, String, i32, String, Vec<f32>, Value);
 
-/// `upsert_reference_chunks(rows)` with `replace=True`: a chunk with the
-/// same id is overwritten except its first `created_at`.
-async fn upsert(
+/// Under the writer transaction, count the previous revision before
+/// trimming it. A label alone never establishes ownership of an old row.
+async fn replace(
     db: &tokio_postgres::Client,
+    doc: &Document,
+    source: &str,
     rows: &[ChunkRow],
     now: f64,
-) -> Result<(), tokio_postgres::Error> {
+) -> anyhow::Result<Value> {
+    let mut answer = json!({"chunks_stored": rows.len(), "chunks_total": rows.len()});
+    let mut previous = 0_i64;
+    let mut others = Vec::new();
+    for row in db
+        .query(
+            "SELECT source, starts_with(id, $2), count(*) FROM reference_chunks \
+             WHERE metadata->>'path_sha256' = $1 GROUP BY 1, 2 ORDER BY 1",
+            &[&doc.path_hash, &doc.prefix],
+        )
+        .await?
+    {
+        let count: i64 = row.get(2);
+        if row.get::<_, bool>(1) {
+            previous = count;
+        } else {
+            others.push(json!({"source": row.get::<_, &str>(0), "chunks": count}));
+        }
+    }
+    if !others.is_empty() {
+        answer["other_sources"] = Value::Array(others);
+    }
+    let legacy: i64 = db
+        .query_one(
+            "SELECT count(*) FROM reference_chunks WHERE source = $1 \
+             AND metadata->>'path_sha256' IS NULL",
+            &[&source],
+        )
+        .await?
+        .get(0);
+    let mut warnings = Vec::new();
+    if legacy > 0 {
+        answer["legacy_chunks"] = json!(legacy);
+        warnings.push(
+            "Older chunks with this source have no recorded path and remain searchable. \
+             They may be stale or duplicated. Check the originals or use a distinct \
+             source to recognise new hits.",
+        );
+    }
+    if rows.is_empty() {
+        warnings.push(
+            "No readable text was found. Any earlier text for this document stays in the bank.",
+        );
+        answer["chunks_replaced"] = json!(0);
+    } else {
+        db.execute(
+            "DELETE FROM reference_chunks WHERE metadata->>'path_sha256' = $1 \
+             AND starts_with(id, $2) AND chunk_index >= $3",
+            &[&doc.path_hash, &doc.prefix, &i32::try_from(rows.len())?],
+        )
+        .await?;
+        upsert(db, rows, now).await?;
+        answer["chunks_replaced"] = json!(previous);
+    }
+    if !warnings.is_empty() {
+        answer["warning"] = json!(warnings.join(" "));
+    }
+    Ok(answer)
+}
+
+/// Keep the original creation time of positions that still exist.
+async fn upsert(db: &tokio_postgres::Client, rows: &[ChunkRow], now: f64) -> anyhow::Result<()> {
     let conflict = if crate::mutants::active("document-upsert-keeps-old") {
         "DO NOTHING"
     } else if crate::mutants::active("document-upsert-clock-only") {
@@ -635,7 +714,9 @@ async fn upsert(
     } else {
         "DO UPDATE SET source = EXCLUDED.source, chunk_index = EXCLUDED.chunk_index, \
          text = EXCLUDED.text, embedding = EXCLUDED.embedding, \
-         metadata = EXCLUDED.metadata, ingested_at = EXCLUDED.ingested_at"
+         metadata = EXCLUDED.metadata, ingested_at = EXCLUDED.ingested_at \
+         WHERE reference_chunks.metadata->>'path_sha256' = EXCLUDED.metadata->>'path_sha256' \
+         AND reference_chunks.source = EXCLUDED.source"
     };
     let sql = format!(
         "INSERT INTO reference_chunks (id, source, chunk_index, text, embedding, metadata, \
@@ -644,8 +725,10 @@ async fn upsert(
     );
     let stmt = db.prepare(&sql).await?;
     for (id, source, index, text, embedding, metadata) in rows {
-        db.execute(&stmt, &[id, source, index, text, embedding, metadata, &now])
+        let written = db
+            .execute(&stmt, &[id, source, index, text, embedding, metadata, &now])
             .await?;
+        anyhow::ensure!(written == 1, "document chunk belongs to another document");
     }
     Ok(())
 }
@@ -726,6 +809,7 @@ fn mcp_document_ingest<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
                 let src = source
                     .filter(|s| !s.is_empty())
                     .unwrap_or(path.name.clone());
+                let doc = Document::new(&resolved, &src);
                 let shown = resolved;
                 let name = path.name.clone();
                 let embedder = r2.embedder.clone();
@@ -743,31 +827,29 @@ fn mcp_document_ingest<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
                 let (chunks, embeddings) = tokio::task::spawn_blocking(read_and_embed)
                     .await
                     .map_err(internal)??;
-                let total = chunks.len();
-                if total > 0 {
-                    let now = now();
-                    let stored_source = without_nul(&src);
-                    let mut rows = Vec::with_capacity(total);
-                    for (i, (chunk, embedding)) in chunks.iter().zip(embeddings).enumerate() {
-                        // `int(chunk_index)` into INTEGER: past it the write fails.
-                        let index = i32::try_from(i).map_err(internal)?;
-                        rows.push((
-                            chunk_id(&src, i, chunk),
-                            stored_source.clone(),
-                            index,
-                            without_nul(chunk),
-                            embedding,
-                            json!({"source": stored_source, "chunk_index": i, "timestamp": now}),
-                        ));
-                    }
-                    let _ws = r2.write.lock().await;
-                    crate::txn::run(r2.storage.client(), |db| async move {
-                        upsert(db, &rows, now).await
-                    })
-                    .await
-                    .map_err(internal)?;
+                let now = now();
+                let stored_source = without_nul(&src);
+                let mut rows = Vec::with_capacity(chunks.len());
+                for (i, (chunk, embedding)) in chunks.into_iter().zip(embeddings).enumerate() {
+                    let index = i32::try_from(i).map_err(internal)?;
+                    rows.push((
+                        format!("{}{index:010}", doc.prefix),
+                        stored_source.clone(),
+                        index,
+                        without_nul(&chunk),
+                        embedding,
+                        json!({"source": stored_source, "chunk_index": i, "timestamp": now,
+                               "path_sha256": doc.path_hash}),
+                    ));
                 }
-                Ok(json!({"source": src, "chunks_stored": total, "chunks_total": total}))
+                let _ws = r2.write.lock().await;
+                let mut answer = crate::txn::run(r2.storage.client(), |db| async move {
+                    replace(db, &doc, &stored_source, &rows, now).await
+                })
+                .await
+                .map_err(internal)?;
+                answer["source"] = Value::String(src);
+                Ok(answer)
             })
             .await
             .map_err(internal)?
@@ -813,3 +895,7 @@ fn mcp_document_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
 #[cfg(test)]
 #[path = "documents_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "documents_ingest_tests.rs"]
+mod ingest_tests;
