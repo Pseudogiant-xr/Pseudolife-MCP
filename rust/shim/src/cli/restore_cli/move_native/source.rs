@@ -652,6 +652,10 @@ impl<D: Docker, R: Remote> Hosts for Live<D, R> {
         super::get_json(url).ok()
     }
 
+    fn retire_backup(&mut self) -> Result<(), String> {
+        crate::cli::backup::job::retire()
+    }
+
     fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished> {
         let failed = |why: String| Unfinished { command: None, why };
         let program = std::env::current_exe().map_err(|error| failed(error.to_string()))?;

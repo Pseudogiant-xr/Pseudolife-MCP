@@ -775,6 +775,7 @@ fn ownership() -> Result<()> {
     let stamp = crate::cli::update::seams::stamp();
     let request = crate::cli::restore_cli::docker_backup::Request {
         keep_days: 7.0,
+        thin: true,
         ..Default::default()
     };
     ownership_order(
@@ -1088,7 +1089,14 @@ pub(crate) fn run(args: &[String]) -> u8 {
                 "unrecorded".to_owned()
             }
         }]),
-        _ => accept().map(|state| vec![state.to_owned()]),
+        _ => accept().map(|state| {
+            // This server is healthy and recorded: an update that was cut
+            // short before it has nothing left to finish.
+            if state != "not-applicable" {
+                crate::cli::update::interrupted::forget();
+            }
+            vec![state.to_owned()]
+        }),
     };
     match result {
         Ok(lines) => answer(&lines),

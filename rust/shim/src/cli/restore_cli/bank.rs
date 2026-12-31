@@ -20,7 +20,11 @@ use super::{
 
 pub(super) const PG_CONTAINER: &str = "pseudolife-mcp-postgres";
 pub(super) const DAEMON_CONTAINER: &str = "pseudolife-mcp-daemon";
-const MIN_FREE: u128 = 8 * 1024 * 1024 * 1024;
+/// What must be free before a restore or an update changes anything.
+pub(super) const MIN_FREE: u128 = 8 * GIB;
+const GIB: u128 = 1024 * 1024 * 1024;
+/// What must be free beside the next copy before `backup` writes it.
+pub(super) const BACKUP_FREE: u128 = 2 * GIB;
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
 pub(super) const CLEANUP: Duration = Duration::from_secs(120);
 /// A step that reads or writes the whole bank (dump, copy, replay, tar):
@@ -144,7 +148,7 @@ pub(super) fn available(output: &[u8], location: &str) -> Step<u128> {
 /// extracts there beside the current state.
 pub(super) fn require_beyond(free: u128, staged: u128, location: &str) -> Step<()> {
     if staged == 0 {
-        return require(free, location);
+        return require(free, MIN_FREE, location);
     }
     if free < MIN_FREE.saturating_add(staged) {
         let gib = |bytes: u128| bytes.div_ceil(1024 * 1024 * 1024);
@@ -160,12 +164,23 @@ pub(super) fn require_beyond(free: u128, staged: u128, location: &str) -> Step<(
     Ok(())
 }
 
-/// At least 8 GiB free at `location`.
-pub(super) fn require(free: u128, location: &str) -> Step<()> {
-    if free < MIN_FREE {
+/// `floor` as a person reads it: whole GiB, else one decimal, rounded up.
+pub(super) fn gib(floor: u128) -> String {
+    let tenths = (floor * 10).div_ceil(GIB);
+    if tenths.is_multiple_of(10) {
+        format!("{} GiB", tenths / 10)
+    } else {
+        format!("{}.{} GiB", tenths / 10, tenths % 10)
+    }
+}
+
+/// At least `floor` bytes free at `location`.
+pub(super) fn require(free: u128, floor: u128, location: &str) -> Step<()> {
+    if free < floor {
+        let floor = gib(floor);
         return fail(
             format!(
-                "less than 8 GiB is free on {location}; free at least 8 GiB there, then retry. Nothing was changed"
+                "less than {floor} is free on {location}; free at least {floor} there, then retry. Nothing was changed"
             ),
             2,
         );
@@ -269,17 +284,17 @@ impl<D: Docker> Bank<'_, D> {
                 2,
             );
         }
-        require(available(&ran.stdout, &location)?, &location)
+        require(available(&ran.stdout, &location)?, MIN_FREE, &location)
     }
 
-    /// Docker's storage: `df /` in a running bank container, else in a
-    /// helper created from the daemon image.
-    pub fn storage_space(&mut self, image: &str, run_tag: &str) -> Step<()> {
+    /// At least `floor` bytes free in Docker's storage: `df /` in a running
+    /// bank container, else in a helper created from the daemon image.
+    pub fn storage_space(&mut self, image: &str, run_tag: &str, floor: u128) -> Step<()> {
         for name in [self.pg.clone(), self.daemon.clone()] {
             let ran = self.run(&["exec", &name, "df", "-Pk", "/"], MINUTE);
             if ran.ok() {
                 let free = available(&ran.stdout, &format!("Docker storage ({name})"))?;
-                return require(free, "Docker storage");
+                return require(free, floor, "Docker storage");
             }
         }
         let helper = format!("pseudolife-diskcheck-{run_tag}");
@@ -310,7 +325,7 @@ impl<D: Docker> Bank<'_, D> {
             let ran = self.run(&["start", "-a", &helper], MINUTE);
             if ran.ok() {
                 available(&ran.stdout, "Docker storage")
-                    .and_then(|free| require(free, "Docker storage"))
+                    .and_then(|free| require(free, floor, "Docker storage"))
             } else {
                 fail(
                     "cannot check Docker storage space; make `df -Pk /` work in the current daemon image and retry. Nothing was changed",
@@ -639,9 +654,9 @@ fn unresolvable(path: &str) -> Stop {
     )
 }
 
-/// At least 8 GiB free where the safety backup is written (its nearest
+/// At least `floor` bytes free where the backup is written (its nearest
 /// existing parent).
-pub(super) fn host_space(directory: &str) -> Step<()> {
+pub(super) fn host_space(directory: &str, floor: u128) -> Step<()> {
     let mut target =
         pathlib::resolve(Path::new(directory)).ok_or_else(|| unresolvable(directory))?;
     loop {
@@ -663,7 +678,7 @@ pub(super) fn host_space(directory: &str) -> Step<()> {
             2,
         );
     };
-    require(free, directory)
+    require(free, floor, directory)
 }
 
 /// The bank's selection and restore's checks, in order.
@@ -800,6 +815,32 @@ pub(super) fn database_exists<D: Docker>(bank: &mut Bank<'_, D>, chosen: &Select
     Ok(exists)
 }
 
+/// The bytes the bank's database takes, or `None` when it cannot be asked.
+pub(super) fn database_size<D: Docker>(bank: &mut Bank<'_, D>, chosen: &Selected) -> Option<u128> {
+    bank.psql(
+        &chosen.user,
+        chosen.port,
+        &chosen.db,
+        &["-Atc", "SELECT pg_database_size(current_database())"],
+    )
+    .ok()?
+    .trim_matches(python_space)
+    .parse()
+    .ok()
+}
+
+/// The bytes of the files the state archive packs, when the daemon runs.
+pub(super) fn state_size<D: Docker>(bank: &mut Bank<'_, D>) -> Option<u128> {
+    let daemon = bank.daemon.clone();
+    let ran = bank.run(&["exec", &daemon, "du", "-sk", "/data"], MINUTE);
+    if !ran.ok() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let kib: u128 = text.split_whitespace().next()?.parse().ok()?;
+    Some(kib * 1024)
+}
+
 /// Whether `path` lies inside one of the daemon's `/data` mount sources (an
 /// archive written there would be inside what it archives).
 pub(super) fn inside_state_mount(chosen: &Selected, path: &str) -> Step<bool> {
@@ -891,7 +932,7 @@ pub(super) fn probe<D: Docker>(
     }
     let _ = mounts;
     host_space(&safety)?;
-    bank.storage_space(&image, run_tag)?;
+    bank.storage_space(&image, run_tag, MIN_FREE)?;
     bank.container_space("/tmp")?;
     let postgres = bank.inspect(&pg_name)?;
     let mut pg_paths = vec!["/".to_owned()];
