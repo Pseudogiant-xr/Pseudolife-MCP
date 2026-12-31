@@ -1175,8 +1175,9 @@ set, unless you gave it another end) no longer counts.
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
 `--stop --owner ID` stops only that owner's watcher, on whichever state file
-it runs. With `--state`, a watcher running on that file is stopped first,
-whoever owns it.
+it runs. With `--state`, a watcher running on that file is stopped, whoever
+owns it. If none runs there, the watcher of the owner is stopped instead,
+also when it runs on another file.
 It exits 2 when `gh` is missing or fails five polls in a row (an answer it
 cannot read counts as a failure), when its state cannot be written (after
 telling the owner, once it has started), or when the board refuses it. A

@@ -158,8 +158,9 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 ### `memory_graph_review`
 
-- `relate` links a pair *and* dismisses its duplicate proposal in one call,
-  both or neither.
+- `relate` links a pair *and* marks it as no duplicate in one call, both or
+  neither. The analyzer then stops proposing the pair. A merge proposal that
+  is already queued for it stays pending.
 - Merge/entity decisions are audit-stamped `decided_by=agent` over MCP,
   `human` via Console.
 - `list` takes `scope=<memory source>` (the project scope of the Console's

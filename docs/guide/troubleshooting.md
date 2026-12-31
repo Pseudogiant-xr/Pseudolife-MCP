@@ -24,12 +24,15 @@ An installer that stops names what it found and the fix:
 
 ## The daemon
 
-- **A port is already in use.** The stack needs `127.0.0.1:8765` (the
-  daemon) and `127.0.0.1:5433` (PostgreSQL), and the installer has no
-  setting for either number. If the installer says that a port belongs to
-  another service, stop or reconfigure that service and rerun. If it says
-  that no service answers on the port, a service that stopped a moment ago
-  most likely held it: rerun in about a minute.
+- **A port is already in use.** The stack uses `127.0.0.1:8765` (the
+  daemon) and `127.0.0.1:5433` (PostgreSQL). The installer has no
+  setting for either number and checks both before it changes anything.
+  Where a Compose override publishes the daemon on another port, the
+  installer waits for it at the address that Docker reports. If the
+  installer says that a port belongs to another service, stop or
+  reconfigure that service and rerun. If it says that no service answers
+  on the port, a service that stopped a moment ago most likely held it:
+  rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
@@ -59,9 +62,10 @@ An installer that stops names what it found and the fix:
   needs no `NO_PROXY`: the client, the installers, the session hooks and the
   checkout restore scripts ask it directly. Up to 0.34.0 they asked through
   the proxy, which cannot reach it. An app connected over HTTP instead of
-  through the client makes its own requests, by its own proxy rules. For a
-  daemon at any other address the proxy is used as before, and `doctor` says
-  so.
+  through the client makes its own requests, by its own proxy rules, and so
+  does a `curl` that you run yourself. A daemon at any other address is asked
+  by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
+  says whether the proxy is used.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
