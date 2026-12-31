@@ -1883,6 +1883,43 @@ def _client_machine(tmp_path):
         thread.join(timeout=5)
 
 
+@pytest.mark.parametrize("unattended", [False, True], ids=["attended", "unattended"])
+def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updated(tmp_path, unattended):
+    # Issue #2766: the server answers here, and Docker has no container of it.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    from rust.ci import release_assets
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        state["canonical_missing"] = True
+        state_path.write_text(json.dumps(state))
+        args, code = ["--tag", "0.21.1"], 0
+        if unattended:
+            # The scheduled run of an installed client, already at the
+            # server's release: exit 3, nothing to do.
+            packed = release_assets.package(Path(binary), "0.21.0", _platform_target(), tmp_path / "own")
+            sums = tmp_path / "own/SHA256SUMS"
+            sums.write_text(f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {packed.name}\n")
+            installed = subprocess.run([binary, "runtime", "install", "--archive", str(packed), "--sha256sums",
+                                        str(sums), "--version", "0.21.0", "--json"],
+                                       env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+            assert installed.returncode == 0, installed.stdout + installed.stderr
+            runtimes = Path(env["PSEUDOLIFE_SHIM_RUNTIMES"])
+            binary, = (str(p) for p in runtimes.glob("[0-9]*/pseudolife-mcp*"))
+            args, code = ["--unattended"], 3
+        result = run_arm(repo, env, binary, [*args, "--json"])
+        assert result.returncode == code, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        told = [step for step in report["steps"] if "was not updated: the Docker in use here has no container" in step]
+        assert len(told) == 1 and env["PSEUDOLIFE_MCP_DAEMON_URL"] not in told[0], report["steps"]
+        assert report["tier"] == "client"
+        if not unattended:
+            assert report["ok"] and report["clients"]["ok"], report
+        # It only looked: no container was changed.
+        _only_probes(state_path)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="the systemd user unit is the Linux registration")
 def test_a_client_machine_with_a_tunnel_service_stays_on_the_python_client(tmp_path):
     # The update bridge's usual target: a client machine on the Python client.
@@ -3099,7 +3136,7 @@ if a[:1]==["compose"]:
  with pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]).with_name("installer-compose.jsonl").open("a") as log:
   log.write(json.dumps({k.upper():v for k,v in os.environ.items() if k.upper().startswith(kept)})+"\n")
  sys.exit(0 if "up" in a else 1)
-if a[:1]==["inspect"]:print("[]");sys.exit(1)
+if a[:1]==["inspect"]:print("[]");sys.exit("Error: No such object: "+a[-1])
 '''
 
 

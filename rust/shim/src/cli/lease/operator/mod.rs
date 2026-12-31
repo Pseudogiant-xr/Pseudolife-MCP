@@ -10,10 +10,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-fn no_bank() -> i32 {
-    say(
+fn no_bank(missing: resolution::Missing) -> i32 {
+    say(&missing.say(
         "no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL (Docker tier: start the daemon, or run `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...` on its host)",
-    );
+    ));
     1
 }
 fn diagnostic(error: &pg::Error) -> String {
@@ -53,9 +53,9 @@ fn lite_directory() -> Result<std::path::PathBuf, pg::Error> {
         .unwrap_or_else(|| home.join(".local").join("share"));
     Ok(base.join("pseudolife-mcp"))
 }
-/// The command in this computer's daemon container, `None` without one.
+/// The command in this computer's daemon container, or why there is none.
 /// `note` says which bank that is ([`crate::cli::retired::containers_bank`]).
-async fn container(arguments: &[String], note: Option<String>) -> Option<i32> {
+async fn container(arguments: &[String], note: Option<String>) -> Result<i32, resolution::Missing> {
     let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
     resolution::run_in_daemon("lease", &arguments, None, None, note.as_deref()).await
 }
@@ -97,8 +97,11 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
             let remote = crate::cli::retired::leftover_of_remote_client();
             if let Some(url) = &remote {
                 let note = crate::cli::retired::containers_bank_line("lease", url);
-                if let Some(code) = container(arguments, Some(note)).await {
-                    return code;
+                match container(arguments, Some(note)).await {
+                    Ok(code) => return code,
+                    Err(resolution::Missing::NoContainer) => {}
+                    // The refusal below still names the bank's address.
+                    Err(silent) => say(&silent.say("")),
                 }
             }
             let bank = pgdata.parent().unwrap_or(&pgdata);

@@ -20,6 +20,8 @@ use crate::background::Duties;
 use crate::service::Ready;
 use crate::store::gate_tests::{Fixture, Who, fixture_dsn, open, open_at, try_call};
 
+#[path = "episodes_refused_tests.rs"]
+mod refused;
 #[path = "storable_route_tests.rs"]
 mod storable;
 
@@ -262,6 +264,8 @@ enum Answer {
     Lost,
     /// The answer waits for [`Wire::release`]; the connection lives.
     Held,
+    /// The answer never comes, and at [`Wire::release`] the connection dies.
+    Cut,
 }
 
 #[derive(Default)]
@@ -379,7 +383,7 @@ async fn pass_requests(
     from_client.read_exact(&mut startup[4..]).await?;
     to_server.write_all(&startup).await?;
     let mut sent = 0;
-    // The statement last prepared upserts an episode; the open transaction
+    // The statement last prepared writes an episode; the open transaction
     // executed one.
     let (mut prepared, mut wrote) = (false, false);
     loop {
@@ -394,7 +398,10 @@ async fn pass_requests(
         }
         let mut strike = None;
         match tag {
-            b'P' => prepared = text.contains("INSERT INTO episodes"),
+            b'P' => {
+                let writes = ["INSERT INTO episodes", "DELETE FROM episodes"];
+                prepared = writes.iter().any(|w| text.contains(w));
+            }
             // Answered with the `Sync` that follows.
             b'E' if prepared => {
                 wrote = true;
@@ -436,6 +443,10 @@ async fn pass_answers(
             match fault {
                 Answer::Lost => return Ok(()),
                 Answer::Held => state.release.notified().await,
+                Answer::Cut => {
+                    state.release.notified().await;
+                    return Ok(());
+                }
             }
         }
         to_client.write_all(&answer).await?;
@@ -768,7 +779,8 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
     let mut f = open("episode-sequences", YAML).await;
     side.exec(REWRITE_EVERY_ROW).await;
     let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in [1u64, 2, 3] {
+    // Far apart: near seeds run nearly the same sequence, some steps later.
+    for seed in [1u64, 1000, 2000] {
         // splitmix64
         let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut pick = move |n: usize| {

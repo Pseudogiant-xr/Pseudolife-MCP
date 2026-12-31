@@ -279,8 +279,10 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         ));
     }
     let docker = docker();
-    let running = resolution::inspect(&resolution::container_inspect(&docker)).await;
-    if !running.is_some_and(|o| o.status.success() && text(&o.stdout).trim() == "true") {
+    if let Err(missing) = resolution::running(&docker).await {
+        if missing != resolution::Missing::NoContainer {
+            return Ok(report.fail(EXIT_REFUSED, &missing.say("")));
+        }
         if args.list || args.revoke.is_some() {
             return through_postgres(args, report).await;
         }
@@ -311,12 +313,19 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         .then(|| image_version(&checked.stdout))
         .flatten();
     let Some(version) = version else {
-        let message = if checked.code == 127 || checked.stderr.contains("No such container") {
-            "no database here (PSEUDOLIFE_MCP_DATABASE_URL is unset) and no pseudolife-mcp-daemon container: run this on the daemon's host"
-        } else {
-            "the daemon's image predates `invite`: update the daemon first (pseudolife-mcp update), then re-run"
+        // The container is asked again: Docker or the container may have gone
+        // since, which says nothing about its image.
+        let message = match resolution::running(&docker).await {
+            Err(missing) => missing.say(
+                "no database here (PSEUDOLIFE_MCP_DATABASE_URL is unset) and no pseudolife-mcp-daemon container: run this on the daemon's host",
+            ),
+            // Docker's own refusal, or none in time: the image was not asked.
+            Ok(()) if checked.stderr == "TimeoutExpired" || checked.stderr.contains("Error response from daemon") => {
+                "the pseudolife-mcp-daemon container did not run the check, as while an update replaces it: re-run this in a moment".into()
+            }
+            Ok(()) => "the daemon's image predates `invite`: update the daemon first (pseudolife-mcp update), then re-run".into(),
         };
-        return Ok(report.fail(EXIT_REFUSED, message));
+        return Ok(report.fail(EXIT_REFUSED, &message));
     };
     if args.owned.is_some() && version < 2 {
         return Ok(report.fail(EXIT_REFUSED, "the daemon's image predates --someone-else and --mine: update the daemon to schema 59 (pseudolife-mcp update), then re-run. Nothing was changed"));

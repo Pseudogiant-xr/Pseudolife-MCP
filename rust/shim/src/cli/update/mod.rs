@@ -346,6 +346,8 @@ pub(crate) struct Update {
     pub rollback_lines: Vec<String>,
     pub schema_before: Option<i64>,
     pub selected_engine: String,
+    /// Docker said that it has no container of the server.
+    no_container: std::cell::Cell<bool>,
     arm_images: Option<images::ArmImages>,
     /// The G2 default moved an unchosen host to another engine this run.
     pub defaulted_engine: bool,
@@ -706,6 +708,7 @@ impl Update {
             rollback_lines: vec![],
             schema_before: None,
             selected_engine: "python".into(),
+            no_container: std::cell::Cell::new(false),
             arm_images: None,
             defaulted_engine: false,
             release_started: false,
@@ -966,7 +969,11 @@ impl Update {
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable") || seams::says_no_container(&out) {
+        if seams::says_no_container(&out) {
+            self.no_container.set(true);
+            return Ok(false);
+        }
+        if out.contains(seams::MISSING) {
             return Ok(false);
         }
         if reqwest::Url::parse(&self.o.daemon_url)
@@ -980,6 +987,23 @@ impl Update {
         Err(UpdateError::usage(
             "docker is installed but did not answer: start Docker and retry. Nothing was changed",
         ))
+    }
+    /// The server answered at this computer's loopback address, and Docker,
+    /// asked for its container when this run chose what to update, had none
+    /// (issue #2766): another context or a rootless engine may hold it, or a
+    /// tunnel leads to it. The run says so once, without the address, which
+    /// may carry a key. At any other address, or without Docker, the user
+    /// hears nothing.
+    pub(super) fn note_server_elsewhere(&mut self) {
+        if self.no_container.get()
+            && crate::daemon_url::is_loopback(&self.o.daemon_url)
+            && !self.o.clients_only
+            && self.o.handoff.from.is_none()
+        {
+            self.step(format!(
+                "the memory server that answers on this computer was not updated: the Docker in use here has no container named {DAEMON_CONTAINER}. If another Docker on this computer holds it, switch to that one (docker context ls lists them) and run pseudolife-mcp update again; if it runs on another computer, run pseudolife-mcp update there"
+            ));
+        }
     }
     pub fn detect_tier(&self) -> Result<String> {
         Ok(if self.o.checkout.is_some() || self.daemon_present()? {
@@ -1564,6 +1588,9 @@ impl Update {
         self.report.current = current.map(str::to_owned);
         self.report.target = Some(target.clone());
         self.clients(None, &format!("pseudolife-mcp=={target}"), health.as_ref());
+        if health.is_some() {
+            self.note_server_elsewhere();
+        }
         Ok(())
     }
     pub fn running_image(&self) -> (Option<String>, Option<String>) {

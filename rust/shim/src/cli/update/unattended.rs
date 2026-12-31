@@ -718,6 +718,7 @@ fn run_clients(update: &mut Update) -> Result<u8> {
     let own = client_version();
     update.report.current = Some(own.clone());
     update.report.target = Some(daemon.clone());
+    update.note_server_elsewhere();
     let incomplete = seams::data_dir().join(format!("client-update.{daemon}.incomplete"));
     let current = |own: &str| -> Result<bool> {
         let retry = match fs::symlink_metadata(&incomplete) {

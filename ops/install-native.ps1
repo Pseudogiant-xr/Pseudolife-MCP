@@ -1810,7 +1810,8 @@ function Test-RetiredContainer {
     $ErrorActionPreference = 'Continue'
     $said = docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1
     if ($LASTEXITCODE -eq 0) { return $true }
-    if ("$said" -match '(?i)no such') { return $false }
+    # Not any "no such": of a missing socket or pipe Docker says "no such file".
+    if ("$said" -match '(?i)no such (container|object)') { return $false }
     [Console]::Error.WriteLine("Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started.")
     exit 1
 }

@@ -188,32 +188,35 @@ pub(super) fn require(free: u128, floor: u128, location: &str) -> Step<()> {
     Ok(())
 }
 
-/// What Docker's own error text says about a failed `inspect`.
+/// What Docker's own error text says about a failed `inspect`. Only its "no
+/// such container" is read: with any other words (no socket, no permission, a
+/// context that is gone) the engine did not answer.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Absence {
     /// The program could not be started.
     NoProgram,
-    /// The engine does not answer.
+    /// The program ran and the engine does not answer.
     EngineDown,
     /// The engine answers and has no such container.
     NoContainer,
+    /// The user interrupted it, or it said nothing.
     Other,
 }
 
 pub(super) fn absence(ran: &Ran) -> Absence {
+    if ran.late {
+        return Absence::EngineDown;
+    }
     if ran.failed && !ran.interrupted {
         return Absence::NoProgram;
     }
-    let text = String::from_utf8_lossy(&ran.stderr).to_lowercase();
-    if text.contains("no such object") || text.contains("no such container") {
+    let said = String::from_utf8_lossy(&ran.stderr);
+    if crate::pg::resolution::says_no_container(&said) {
         Absence::NoContainer
-    } else if text.contains("cannot connect to the docker daemon")
-        || text.contains("error during connect")
-        || text.contains("is the docker daemon running")
-    {
-        Absence::EngineDown
-    } else {
+    } else if ran.interrupted || said.trim().is_empty() {
         Absence::Other
+    } else {
+        Absence::EngineDown
     }
 }
 
@@ -243,7 +246,11 @@ impl<D: Docker> Bank<'_, D> {
                     2,
                 ),
                 Absence::EngineDown => Stop(
-                    "the Docker engine is not answering; start Docker (Docker Desktop on Windows and macOS), then retry. Nothing was restored".into(),
+                    format!(
+                        "the Docker engine is not answering{}; start Docker (Docker Desktop on Windows and macOS), or switch to the Docker that holds the bank you are restoring (docker context ls lists them), then retry. Nothing was restored",
+                        crate::pg::resolution::plain_words(&String::from_utf8_lossy(&ran.stderr))
+                            .map_or_else(String::new, |said| format!(" ({said})"))
+                    ),
                     2,
                 ),
                 Absence::NoContainer => Stop(
@@ -1128,7 +1135,13 @@ mod tests {
                     "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
                 ),
             ),
-            (&["inspect", "d"], failed(1, "some other trouble")),
+            (
+                &["inspect", "d"],
+                failed(
+                    1,
+                    "failed to connect to the docker API at unix:///x.sock: connect: no such file or directory",
+                ),
+            ),
             (&["inspect", "d"], ok("[]")),
             (&["inspect", "d"], ok("[5]")),
             (&["inspect", "d"], ok("{}")),
@@ -1157,15 +1170,39 @@ mod tests {
         );
         let down = bank.inspect("d").unwrap_err();
         assert!(
-            down.0.starts_with("the Docker engine is not answering;"),
+            down.0.starts_with(
+                "the Docker engine is not answering (Cannot connect to the Docker daemon at ...); start Docker"
+            ),
             "{down:?}"
         );
-        assert_eq!(bank.inspect("d").unwrap_err(), Stop(
-            "Docker inspect failed for the backup/restore; check the containers with docker logs p and docker logs d, then retry".into(), 1));
+        // Words nobody listed: a missing socket in Docker 29's.
+        let words = bank.inspect("d").unwrap_err();
+        assert!(
+            words.0.starts_with(
+                "the Docker engine is not answering (failed to connect to the docker API at ...: no such file or directory); start Docker"
+            ),
+            "{words:?}"
+        );
         for _ in 0..5 {
             assert_eq!(bank.inspect("d").unwrap_err(), malformed("d"));
         }
         assert!(bank.inspect("d").is_ok());
+    }
+
+    #[test]
+    fn a_docker_that_was_killed_is_not_one_that_is_missing() {
+        let ran = |late, interrupted| Ran {
+            code: 1,
+            failed: true,
+            late,
+            interrupted,
+            ..Ran::default()
+        };
+        // At its time limit: the engine hangs.
+        assert_eq!(absence(&ran(true, false)), Absence::EngineDown);
+        // By the user: nothing is known.
+        assert_eq!(absence(&ran(false, true)), Absence::Other);
+        assert_eq!(absence(&ran(false, false)), Absence::NoProgram);
     }
 
     #[test]
