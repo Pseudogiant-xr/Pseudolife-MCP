@@ -94,7 +94,9 @@ elif a[:1]==["inspect"] and a[-1:]==[PG]:
  else:out=json.dumps([pg])
 elif a[:2]==["exec",PG] and pg is not None and "stat" in a:out=pg.get("owner","999")
 elif a[:2]==["exec",PG] and pg is not None and any("pg_controldata" in v for v in a):out=pg.get("identity","7300000000000000001")
-elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:code=int(bool(s.get("pg_pull_fails")))
+elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:
+ code=int(bool(s.get("pg_pull_fails")))
+ if code==0:s["images"].setdefault(a[-1],"sha256:release-pg")
 # The collation facts update compares before moving the bank (issue #2224):
 # the running server's and the release image's, the same libraries by
 # default; a row that sets pg_image_facts models a release built on others.
@@ -155,6 +157,7 @@ elif a[:1]==["port"]:out="127.0.0.1:9876" if a[-1]=="8765/tcp" else "127.0.0.1:5
 elif a[:2]==["volume","inspect"]:
  if s.get("volume_inspect_failure"):code=1
  else:out=json.dumps(s.get("volume_inspections",{}).get(a[-1],[]))
+elif a[:1]==["ps"] and a[-1].startswith("ancestor="): out="other" if a[-1][9:] in s.get("used_images",[]) else ""
 elif a[:1]==["ps"]: out=s["running"]["Id"]
 elif a[:1]==["pull"]:
  rust="-rust:" in a[-1];archived="@sha256:" in a[-1]
