@@ -224,6 +224,11 @@ pub(crate) async fn cortex_resolve(
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
     }
+    if let Some(as_of) = as_of
+        && res.action == "superseded"
+    {
+        copy.store.records[res.record].last_confirmed = as_of;
+    }
     // The audit log is saved whole, so what other calls left waiting goes
     // first: alone, the log would name a change whose value a stop loses.
     crate::fact_set::save_cortex(svc, ready).await?;
