@@ -341,7 +341,7 @@ fn overlay_body(image: &str, labels: &Map<String, Value>, arm: Option<&ArmImages
         // read_overlay records the last image as the accepted daemon.
         lines.extend([
             "  pseudolife-pg:".to_owned(),
-            format!("    image: {}", quoted(&images.postgres_ref())),
+            format!("    image: {}", quoted(&images.postgres)),
             "    build: !reset null".to_owned(),
             "    pull_policy: never".to_owned(),
             "    platform: linux/arm64".to_owned(),
@@ -455,11 +455,11 @@ fn verify(images: &ArmImages, image: &str) -> Result<()> {
         .map_err(|e| refusal(e.message))
 }
 
-/// A rerun can start from the local pins while the registry is down.
+/// A rerun can start from the local tags while the registry is down.
 /// Only a missing image justifies a pull. Never replace a failed check.
-fn ensure_accepted_image(images: &ArmImages, pinned: &str) -> Result<()> {
+fn ensure_accepted_image(images: &ArmImages, image: &str) -> Result<()> {
     let local = docker(
-        &["image", "inspect", "--format", "{{.Id}}", pinned],
+        &["image", "inspect", "--format", "{{.Id}}", image],
         true,
         60,
     )?;
@@ -467,16 +467,22 @@ fn ensure_accepted_image(images: &ArmImages, pinned: &str) -> Result<()> {
         let error = local.stderr.to_ascii_lowercase();
         if !error.contains("no such image") && !error.contains("no such object") {
             return Err(refusal(format!(
-                "Cannot inspect {pinned}. Check docker info and rerun. Nothing was started."
+                "Cannot inspect {image}. Check docker info and rerun. Nothing was started."
             )));
         }
-        if docker(&["pull", pinned], false, 7200)?.code != 0 {
+        if images.rollback(image) {
             return Err(refusal(format!(
-                "Cannot pull {pinned}. Check the network and registry access and rerun. Nothing was started."
+                "The local rollback image {image} is missing. {} Nothing was started.",
+                images.rollback_recovery(image)
+            )));
+        }
+        if docker(&["pull", image], false, 7200)?.code != 0 {
+            return Err(refusal(format!(
+                "Cannot pull {image}. Check the network and registry access and rerun. Nothing was started."
             )));
         }
     }
-    verify(images, pinned)
+    verify(images, image)
 }
 
 fn pull_postgres(images: &ArmImages) -> Result<()> {
@@ -489,7 +495,7 @@ fn pull_postgres(images: &ArmImages) -> Result<()> {
     verify(images, &images.postgres)
 }
 
-fn provision(image: &str, arm: Option<&ArmImages>) -> Result<String> {
+fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     preflight_disk()?;
     let _ = writeln!(
         io::stderr().lock(),
@@ -502,13 +508,10 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<String> {
             "Cannot pull {image}: check the network and registry access, or check out a release that publishes its Rust daemon image, then rerun. Nothing was started."
         )));
     }
-    let image = if let Some(images) = arm {
+    if let Some(images) = arm {
         verify(images, image)?;
         pull_postgres(images)?;
-        images.daemon_ref()
-    } else {
-        image.to_owned()
-    };
+    }
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
         // Created the way Compose would, so `up` adopts it quietly.
@@ -544,7 +547,7 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<String> {
         &mount,
         "--entrypoint",
         "pseudolife-daemon",
-        &image,
+        image,
         "provision",
         "models",
         "--if-missing",
@@ -554,7 +557,7 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<String> {
             "Cannot provision the Rust daemon's models; check network access and disk space, then rerun. Nothing was started.",
         ));
     }
-    Ok(image)
+    Ok(())
 }
 
 /// Only this checkout's own unfinished Rust install may be redone here:
@@ -651,17 +654,13 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
             kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default(),
             true,
         )?;
-        let image = if let Some(images) = &arm {
-            let pinned = images.daemon_ref();
-            if image != pinned && image != images.daemon {
+        if let Some(images) = &arm {
+            if image != images.daemon && !images.rollback(&image) {
                 return Err(refusal(BAD_OVERLAY));
             }
-            ensure_accepted_image(images, &pinned)?;
-            ensure_accepted_image(images, &images.postgres_ref())?;
-            pinned
-        } else {
-            image
-        };
+            ensure_accepted_image(images, &image)?;
+            ensure_accepted_image(images, &images.postgres)?;
+        }
         documents_folder(&image)?;
         return written(write_overlay(&image, &labels, arm.as_ref()));
     }
@@ -670,7 +669,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         refuse_foreign_unaccepted(found.as_ref(), &version)?;
         let image = format!("{}:{version}", crate::cli::update::release::RUST_IMAGE);
         let arm = arm_images(&version, false)?;
-        let image = provision(&image, arm.as_ref())?;
+        provision(&image, arm.as_ref())?;
         Ok((image, version, arm))
     })();
     let (image, version, arm) = match attempt {

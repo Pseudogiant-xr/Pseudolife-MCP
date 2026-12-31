@@ -276,9 +276,7 @@ def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault
             (assets / "v1.2.2" / "RELEASE-READY.json").write_text(json.dumps(old), encoding="utf-8")
         labels = {"org.pseudolife.engine": "rust", "org.pseudolife.release": version,
                   "org.pseudolife.activation": "accepted"}
-        image = f"{daemon}@{digests['pseudolife-daemon-rust']}"
-        if fault in ("old-accepted", "pruned"):
-            image = f"{daemon}:{version}"
+        image = f"{daemon}:{version}"
         accepted = tmp_path / "data/update-engine/docker-compose.release-accepted.json"
         accepted.parent.mkdir(parents=True)
         record = json.dumps({"services": {"pseudolife-daemon": {"image": image, "labels": labels}}})
@@ -332,7 +330,7 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
         if fault == "old-accepted":
             assert "1.2.2" in proc.stderr and "pseudolife-mcp update" in proc.stderr, proc.stderr
             assert "stopped" in proc.stderr and "original deployment" in proc.stderr
-        expected = [f"docker|pull {missing}@{digests[missing.split('/')[-1]]}"] if missing else []
+        expected = [f"docker|pull {missing}:{'18-' if missing == pg else ''}1.2.3"] if missing else []
         assert pulls == expected
     if fault not in ("", "cached", "pruned", "pg-pruned"):
         assert proc.returncode == 1 and "docker|run" not in log, (proc, log)
@@ -345,12 +343,12 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
     assert proc.returncode == 0, (proc.stderr, log)
     overlay = overlay_path.read_text(encoding="utf-8")
     for repository in (daemon, pg):
-        digest = digests[repository.split("/")[-1]]
-        assert f'image: "{repository}@{digest}"' in overlay
+        tag = f"{repository}:{'18-' if repository == pg else ''}1.2.3"
+        assert f'image: "{tag}"' in overlay
         if rerun:
             assert '"org.pseudolife.activation": "accepted"' in overlay
             checks = [line for line in log.splitlines() if line.startswith("docker|image inspect ")
-                      and line.endswith(f" {repository}@{digest}")]
+                      and line.endswith(f" {tag}")]
             assert checks
             if repository == missing:
                 assert log.index(checks[0]) < log.index(pulls[0]) < log.rindex(checks[-1])

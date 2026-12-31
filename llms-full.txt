@@ -497,6 +497,22 @@ by checkout-mode `update --checkout` is left to that command: the installer
 refuses and names it. `--engine` applies only to a Docker install, so a
 client-only install refuses it.
 
+**An existing ARM host.** If your bank runs older amd64 images under
+emulation, rerunning the installer keeps the accepted release. If it
+lacks native images, the installer stops. Start a stopped bank with its
+original deployment, run `pseudolife-mcp update --clients-only` to get a
+current client, then run `pseudolife-mcp update` to move to a release
+with both ARM images. Each service that update recreates uses the native
+arm64 image. A service left unchanged keeps its current image.
+
+On a rerun the installer checks both cached images against the accepted
+release's marker. It can reuse them while the image registry is offline
+if the release assets are reachable. If a tag still points to an amd64
+image or the wrong index, the installer keeps the accepted record.
+Follow the printed pull command to restore the native image and rerun.
+A rollback tag is local, so restore it with the printed pull and tag
+commands if it is missing.
+
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt
 image or a changed definition), or when Compose's dry run cannot say, the
@@ -504,7 +520,7 @@ installer first takes the steps release-mode `pseudolife-mcp update` takes:
 it checks that the new definition can start on the bank (the same mounts,
 data directory and owner), compares the new image's OS release, C
 library, ICU library and PostgreSQL major with the running server's, backs
-the bank up and tags the running image `pseudolife-pg:18-pre-install-<time>`.
+the bank up and tags the running image with a `-pre-install-<time>` suffix.
 The checkout's backup script writes that backup to `<checkout>/data/backups`,
 where its own retention rotates it (7 days by default); a checkout without
 the script uses update's built-in backup, in `~/.pseudolife-mcp/backups`.

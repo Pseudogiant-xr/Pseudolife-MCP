@@ -752,17 +752,7 @@ impl Update {
         let working = (!working.is_empty()).then_some(working.as_str());
         let mut files = release_files(&labelled, inputs.archive);
         if let Some(images) = &self.arm_images {
-            // Put the pin beside the shipped image, before user overrides.
-            // A conflicting override is refused before the pull.
-            let ghcr = inputs.archive.join("docker-compose.ghcr.yml");
-            let at = files
-                .iter()
-                .rposition(|p| p == &ghcr)
-                .expect("release_files includes GHCR");
-            files.insert(
-                at + 1,
-                images.postgres_overlay(&data_dir().join("update-engine"))?,
-            );
+            files.push(images.postgres_overlay()?);
         }
         let release_args = args(inputs.project, working, inputs.env_files, &files);
         let previous_args = args(inputs.project, working, inputs.env_files, &labelled);
@@ -930,7 +920,7 @@ impl Update {
     /// collations, so that move is a migration, not an update (#2224).
     pub(crate) fn postgres_pull(&mut self, plan: &Plan) -> Result<bool> {
         if let Some(images) = &self.arm_images
-            && plan.image != images.postgres_ref()
+            && plan.image != images.postgres
         {
             return Err(UpdateError::new(
                 "the PostgreSQL override replaces the verified ARM image. Remove the image override and retry. Nothing was deployed",
@@ -1231,14 +1221,7 @@ impl Update {
         } else {
             self.o.rollback_suffix.clone()
         };
-        // A digest alone has no release number. Keep the versioned tag
-        // namespace so reusing a suffix cannot shadow an earlier rollback.
-        let rollback_base = self
-            .arm_images
-            .as_ref()
-            .filter(|images| plan.image == images.postgres_ref())
-            .map_or(plan.image.as_str(), |images| images.postgres.as_str());
-        let tag = rollback_reference(rollback_base, &suffix);
+        let tag = rollback_reference(&plan.image, &suffix);
         let (code, prior) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", &tag]);
         if code == 0 && !prior.trim().is_empty() && prior.trim() != plan.image_id {
             if self.rerun_hint.is_some() {

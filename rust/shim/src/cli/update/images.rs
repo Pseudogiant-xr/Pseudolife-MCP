@@ -81,27 +81,23 @@ impl ArmImages {
         }))
     }
 
-    pub(crate) fn daemon_ref(&self) -> String {
-        format!("{RUST_IMAGE}@{}", self.daemon_digest)
-    }
-
-    pub(crate) fn postgres_ref(&self) -> String {
-        format!("{PG_IMAGE}@{}", self.pg_digest)
-    }
-
-    /// Compose records this path on the PostgreSQL container. Keep each
-    /// digest's definition available for rollback and the next hash check.
-    pub(super) fn postgres_overlay(
-        &self,
-        directory: &std::path::Path,
-    ) -> Result<std::path::PathBuf> {
-        let digest = self.pg_digest.trim_start_matches("sha256:");
-        let path = directory.join(format!("docker-compose.engine-pg-{digest}.json"));
-        let overlay = json!({"services":{(super::postgres::PG_SERVICE):{
-            "image": self.postgres_ref(), "platform": "linux/arm64"
-        }}});
+    /// Use the same PostgreSQL platform in both file lists. A move
+    /// reproduces both service hashes from the daemon's Compose files.
+    pub(super) fn postgres_overlay(&self) -> Result<std::path::PathBuf> {
+        let path = super::data_dir().join("update-engine/docker-compose.engine-arm64.json");
+        let overlay =
+            json!({"services":{(super::postgres::PG_SERVICE):{"platform":"linux/arm64"}}});
         seams::write_atomic(&path, overlay.to_string().as_bytes())?;
         Ok(path)
+    }
+
+    /// A rollback saves the previous image under its release tag with
+    /// a local suffix. It still has to match that release's index.
+    pub(crate) fn rollback(&self, image: &str) -> bool {
+        image
+            .strip_prefix(&self.daemon)
+            .and_then(|s| s.strip_prefix('-'))
+            .is_some_and(super::safe_tag)
     }
 
     pub(crate) fn verify(
@@ -109,10 +105,10 @@ impl ArmImages {
         image: &str,
         inspect: impl FnOnce(&[&str]) -> (i32, String),
     ) -> Result<()> {
-        let expected = if image == self.daemon || image == self.daemon_ref() {
-            self.daemon_ref()
-        } else if image == self.postgres || image == self.postgres_ref() {
-            self.postgres_ref()
+        let expected = if image == self.daemon || self.rollback(image) {
+            format!("{RUST_IMAGE}@{}", self.daemon_digest)
+        } else if image == self.postgres {
+            format!("{PG_IMAGE}@{}", self.pg_digest)
         } else {
             return Err(UpdateError::new(
                 "the requested image is not one of this release's native ARM images. Select a release with both ARM images and retry. Nothing was deployed",
@@ -134,9 +130,21 @@ impl ArmImages {
         {
             return Ok(());
         }
+        let recovery = if self.rollback(image) {
+            self.rollback_recovery(image)
+        } else {
+            format!("Run docker pull --platform linux/arm64 {image} and retry.")
+        };
         Err(UpdateError::new(format!(
-            "Docker could not confirm linux/arm64 and {expected} for {image}. Remove any DOCKER_DEFAULT_PLATFORM override and retry with the published release images. Nothing was deployed"
+            "Docker could not confirm linux/arm64 and {expected} for {image}. Remove any DOCKER_DEFAULT_PLATFORM override. {recovery} Nothing was deployed"
         )))
+    }
+
+    pub(crate) fn rollback_recovery(&self, image: &str) -> String {
+        format!(
+            "To restore the local rollback tag from the release, run docker pull --platform linux/arm64 {0}, then docker tag {0} {image} and retry.",
+            self.daemon
+        )
     }
 }
 
@@ -188,30 +196,6 @@ mod tests {
             *invalid.pointer_mut(path).unwrap() = value;
             assert!(parse(invalid).is_err(), "{path}");
         }
-    }
-
-    #[test]
-    fn postgres_pin_stays_available_to_restore_the_previous_definition() {
-        let dir = seams::temp_root()
-            .join(format!("pl-arm-{}", uuid::Uuid::new_v4()))
-            .join("update-engine");
-        let mut marker = marker();
-        let previous = ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes()))
-            .unwrap()
-            .unwrap();
-        let old = previous.postgres_overlay(&dir).unwrap();
-        marker["images"]["pseudolife-pg"] = json!(format!("sha256:{}", "3".repeat(64)));
-        let next = ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes()))
-            .unwrap()
-            .unwrap();
-        assert_ne!(next.postgres_overlay(&dir).unwrap(), old);
-        let service: Value = serde_json::from_slice(&std::fs::read(&old).unwrap()).unwrap();
-        assert_eq!(
-            service["services"]["pseudolife-pg"]["image"],
-            previous.postgres_ref()
-        );
-        assert!(super::super::release::engine_overlay(&old));
-        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]

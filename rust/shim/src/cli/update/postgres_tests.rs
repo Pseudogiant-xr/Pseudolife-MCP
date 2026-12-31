@@ -1004,30 +1004,6 @@ fn a_failed_restore_names_the_command_that_brings_it_back() {
 }
 
 #[test]
-fn arm_rollback_suffix_can_be_reused_across_releases() {
-    for version in ["1.2.3", "1.2.4"] {
-        let (layout, host) = standard();
-        let mut u = update(&host, &layout);
-        let mut plan = plan(&mut u, &layout).unwrap().unwrap();
-        let marker = json!({
-            "version": version, "commit": "a".repeat(40),
-            "platforms": ["linux/amd64", "linux/arm64"],
-            "images": {"pseudolife-daemon-rust": format!("sha256:{}", "1".repeat(64)),
-                       "pseudolife-pg": format!("sha256:{}", "2".repeat(64))}
-        });
-        u.arm_images =
-            images::ArmImages::parse(version, Some(marker.to_string().as_bytes())).unwrap();
-        plan.image = u.arm_images.as_ref().unwrap().postgres_ref();
-        u.o.rollback_suffix = "recovery".into();
-        u.postgres_apply(&plan, "daemon-id").unwrap();
-        assert_eq!(
-            u.report.rollback["postgres"]["tag"],
-            format!("ghcr.io/pseudogiant-xr/pseudolife-pg:18-{version}-recovery")
-        );
-    }
-}
-
-#[test]
 fn a_rollback_tag_naming_another_image_refuses_before_the_recreate() {
     let (layout, host) = standard();
     host.set(|s| s.existing_tag = Some("sha256:someotherimage".into()));

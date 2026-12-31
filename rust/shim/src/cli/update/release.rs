@@ -939,6 +939,9 @@ impl Update {
         if engine == "rust" {
             files.push(directory.join("docker-compose.rust-ghcr.yml"));
         }
+        if let Some(images) = &self.arm_images {
+            files.push(images.postgres_overlay()?);
+        }
         let mut args = vec![
             "-p".into(),
             labels["com.docker.compose.project"]
@@ -1310,6 +1313,7 @@ impl Update {
             #[cfg(not(test))]
             let ready = images::ArmImages::download(target)?;
             self.arm_images = Some(ready.ok_or_else(|| UpdateError::new(refusal))?);
+            self.step("This update uses native linux/arm64 images for each service it recreates, including one now running under amd64 emulation. A service left unchanged keeps its current image.");
         }
         Ok(())
     }
@@ -1491,7 +1495,7 @@ impl Update {
         };
         let image = format!("{repository}:{target}");
         let pg = self.release_disk(&prepared)?;
-        let image = self.pull_release_image(&image, choice, target)?;
+        self.pull_release_image(&image, choice, target)?;
         // Beside the daemon's pull, before the backup: nothing slow sits
         // between the board re-read after the backup and the recreate. A
         // release image PostgreSQL cannot move to leaves it as it is.
@@ -1666,7 +1670,7 @@ impl Update {
         Ok(pg)
     }
 
-    fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<String> {
+    fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<()> {
         let fresh = self.defaulted_engine && image != IMPORT_IMAGE && {
             let (code, out) = self.docker_call(&["image", "inspect", image]);
             code != 0 && out.to_lowercase().contains("no such image")
@@ -1712,12 +1716,7 @@ impl Update {
         if fresh {
             self.default_pulled = Some(image.into());
         }
-        // A concurrent pull can move the local tag during backup. Use the
-        // verified immutable reference for every probe and the activation.
-        Ok(self
-            .arm_images
-            .as_ref()
-            .map_or_else(|| image.to_owned(), images::ArmImages::daemon_ref))
+        Ok(())
     }
 
     fn release_image_schema(&self, image: &str, choice: &str) -> Result<i64> {
@@ -1905,7 +1904,7 @@ impl Update {
             self.schema_before = Some(IMPORT_SCHEMA);
             let pg = self.release_disk(&rust)?;
             let image = format!("{RUST_IMAGE}:{target}");
-            let image = self.pull_release_image(&image, "rust", &target)?;
+            self.pull_release_image(&image, "rust", &target)?;
             let schema = self.release_image_schema(&image, "rust")?;
             if schema < IMPORT_SCHEMA {
                 return Err(UpdateError::usage(format!(
@@ -3567,7 +3566,7 @@ mod retired_image_tests {
     }
 
     #[test]
-    fn arm_activation_uses_the_verified_index_even_if_the_tag_moves() {
+    fn arm_pull_checks_the_native_image_against_the_marker() {
         let mut update = Update::new(Options::default());
         let digest = format!("sha256:{}", "1".repeat(64));
         let marker = json!({
@@ -3586,8 +3585,7 @@ mod retired_image_tests {
             _ => panic!("unexpected docker call {args:?}"),
         });
         let tag = format!("{RUST_IMAGE}:1.2.3");
-        let image = update.pull_release_image(&tag, "rust", "1.2.3").unwrap();
-        assert_eq!(image, format!("{RUST_IMAGE}@{digest}"));
+        update.pull_release_image(&tag, "rust", "1.2.3").unwrap();
         update.command_probe = Some(|_| (0, "linux/amd64 []".into()));
         assert!(update.pull_release_image(&tag, "rust", "1.2.3").is_err());
     }
