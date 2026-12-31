@@ -1,12 +1,19 @@
 //! Pure configuration planning for the CLI's opt-in flat migration.
 //! Reuses the Console's PyYAML constructor and emitter; never opens a bank.
 
-use crate::config::Node;
+use crate::config::{FLAT_MAX_ENTRIES, Node};
 use crate::config_io::{yaml_dump, yaml_load};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+/// The least capacity a migration records, and what `preset: flat` held up to
+/// 0.34. The record says how much the loaded layout must hold at least, so it
+/// stays below today's default on purpose: 0.34 refuses `preset: flat` beside
+/// a larger record, and an interrupted migration resumes only while its plan
+/// comes out the same.
+const RECORDED_MIN: i64 = 5250;
 
 fn quote(value: &str) -> String {
     if !value.is_empty()
@@ -25,7 +32,7 @@ pub(crate) fn pending_refusal(
     path: &Path,
     bands: &[crate::config::StartupBandSpec],
 ) -> Result<(), String> {
-    let capacity = marker["capacity"].as_u64().filter(|n| *n >= 5250).ok_or("flat migration marker is invalid; keep the daemon stopped and restore the bank and config from the migration backup pair")?;
+    let capacity = marker["capacity"].as_u64().filter(|n| *n >= RECORDED_MIN as u64).ok_or("flat migration marker is invalid; keep the daemon stopped and restore the bank and config from the migration backup pair")?;
     if !(bands.len() == 1
         && bands[0].name == "flat"
         && bands[0].max_entries as u64 >= capacity
@@ -140,7 +147,7 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
                 .into(),
         );
     }
-    let mut capacity = 5250i64;
+    let mut capacity = RECORDED_MIN;
     let mut flat = preset == Some("flat");
     if preset == Some("custom") {
         let Some(Node::Seq(bands)) = get(miras, "bands") else {
@@ -170,13 +177,13 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
             flat = bands.len() == 1
                 && string(get(fields, "name"), "band") == Some("flat")
                 && policy == Some("balanced")
-                && size >= entries.max(5250);
+                && size >= entries.max(RECORDED_MIN);
         }
     } else {
-        flat &= entries <= 5250;
+        flat &= entries <= FLAT_MAX_ENTRIES as i64;
     }
-    capacity = capacity.max(entries).max(5250);
-    let target = if capacity == 5250 {
+    capacity = capacity.max(entries).max(RECORDED_MIN);
+    let target = if capacity == RECORDED_MIN {
         map(vec![("preset", Node::Str("flat".into()))])
     } else {
         map(vec![
@@ -282,6 +289,78 @@ mod tests {
         assert_eq!(plan(text, 0).unwrap()["capacity"], 16000);
         assert!(plan(&text.replace("surprise_heavy", "typo"), 0).is_err());
         assert!(plan(&text.replace("7000", "-1"), 0).is_err());
+    }
+
+    const CONTINUUM: &str = "memory: {miras: {preset: continuum}}\n";
+
+    fn custom(size: i64) -> String {
+        format!(
+            "memory: {{miras: {{preset: custom, bands: [{{name: flat, max_entries: {size}}}]}}}}\n"
+        )
+    }
+
+    /// Whether a daemon whose default preset holds `default` notes starts on
+    /// `yaml` beside a finished migration that recorded `capacity`.
+    fn starts(yaml: &str, capacity: &Value, default: usize) -> bool {
+        let mut memory = crate::config::load_str(yaml).unwrap().memory;
+        if memory.preset == "flat" {
+            memory.band_specs[0].max_entries = default;
+        }
+        let marker = json!({"capacity": capacity, "complete": true, "backup": {}});
+        pending_refusal(&marker, Path::new("missing"), &memory.band_specs).is_ok()
+    }
+
+    #[test]
+    fn a_migrated_bank_starts_on_this_release_and_on_the_previous_one() {
+        for config in [CONTINUUM, &custom(3000), &custom(7000)] {
+            for entries in [0, 5250, 5251, 10_000, 10_001] {
+                let result = plan(config, entries).unwrap();
+                let yaml = result["yaml"].as_str().unwrap();
+                for default in [5250, FLAT_MAX_ENTRIES] {
+                    assert!(
+                        starts(yaml, &result["capacity"], default),
+                        "{config:?} with {entries} entries, default {default}: {result}"
+                    );
+                }
+            }
+        }
+        // A layout smaller than its record is still refused.
+        assert!(!starts(&custom(6000), &json!(6001), FLAT_MAX_ENTRIES));
+    }
+
+    #[test]
+    fn an_interrupted_migration_resumes_with_the_plan_the_previous_release_recorded() {
+        // `finish_locked` plans the original again with the recorded capacity
+        // and needs the same config bytes and the same number.
+        let small = plan(CONTINUUM, 5250).unwrap();
+        assert_eq!(small["capacity"], 5250);
+        assert_eq!(small["yaml"], "memory:\n  miras:\n    preset: flat\n");
+        let large = plan(CONTINUUM, 6001).unwrap();
+        assert_eq!(large["capacity"], 6001);
+        assert!(
+            large["yaml"]
+                .as_str()
+                .unwrap()
+                .contains("max_entries: 6001")
+        );
+    }
+
+    #[test]
+    fn a_default_bank_needs_no_migration_up_to_its_limit() {
+        let flat = "memory: {miras: {preset: flat}}\n";
+        for (config, entries, enough) in [
+            (flat, 5251, true),
+            ("", 10_000, true),
+            (flat, 10_001, false),
+            (&custom(5250), 5250, true),
+            (&custom(5250), 5251, false),
+        ] {
+            assert_eq!(
+                plan(config, entries).unwrap()["flat"],
+                enough,
+                "{config:?} {entries}"
+            );
+        }
     }
 
     #[test]
