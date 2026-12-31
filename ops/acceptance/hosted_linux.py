@@ -24,8 +24,8 @@ from . import hosted, matrix
 from .hosted import (
     CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
     Receipt, Result, Unavailable, client_engine, codex_probe, command, engine_env, explain, get, installer,
-    native_path, prepare_codex, published_release, read_tail, registered_session, require, session, sha256,
-    write_json,
+    native_path, only_the_dreamer_is_missing, prepare_codex, published_release, read_tail, registered_session,
+    require, session, sha256, write_json,
 )
 
 
@@ -880,10 +880,11 @@ def ordinary(receipt, release, repo, profile, peer, scratch):
             for key, value in fields.items():
                 if isinstance(value, str) and re.search(r"(?i)code|url|link|token|secret", key):
                     REDACTOR.secret(value)
+        accepted = result.code in allowed or (name == "doctor" and only_the_dreamer_is_missing(result))
         label = f"{CLIENT} {name} <fixture-options>"
-        receipt.observe(label, result, result.code in allowed, description,
+        receipt.observe(label, result, accepted, description,
                         template=label if label in templates else None, required=False)
-        if result.code not in allowed:
+        if not accepted:
             failures.append(name)
             if b"docker is installed but did not answer" in result.output:
                 # The updater's own Docker question, asked the same way, so the

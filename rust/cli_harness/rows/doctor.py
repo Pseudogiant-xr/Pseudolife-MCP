@@ -1096,6 +1096,28 @@ def cases() -> list[Case]:
         item.after = observe_plugin_runtime(state)
         add(item)
 
+    # What an install set up and does not have, and what its user chose.
+    question = "/api/dream/status"
+    for name, extractor, found in [
+        ("unreachable", "configured", {"state": "unreachable", "line": "nothing answers at the extractor"}),
+        ("fallback", "configured", {"state": "fallback", "line": "the primary does not answer"}),
+        ("unclear", "configured", {"state": "unclear", "line": "the endpoint answered HTTP 404"}),
+        ("answers", "configured", {"state": "answers", "line": None}),
+        ("older-daemon", "configured", None),
+        ("none", "none", None),
+        ("disabled", "disabled", None),
+    ]:
+        add(case(f"extractor-{name}", routes={
+            "/health": healthy(extractor=extractor),
+            question: (lambda f: lambda _: Route(
+                200, {"enabled": True} if f is None else {"extractor_check": f}))(found)}))
+    add(case("hooks-chosen-off-codex", ["--host", "codex"], steps=[write(
+        ".codex/config.toml", codex('PSEUDOLIFE_WRITER_ID = "codex"\n') + "[features]\nhooks = false\n")],
+        routes=ok))
+    add(case("hooks-chosen-off-claude", ["--host", "claude-code"], steps=[
+        write(".claude.json", claude_registration({})),
+        write(".claude/CLAUDE.md", "Search Pseudolife memory first.\n")], routes=ok))
+
     # Which `pseudolife-mcp` a terminal runs.
     launcher_name = "pseudolife-mcp.exe" if core.WINDOWS else "pseudolife-mcp"
     add(case("launcher-elsewhere", env={"PSEUDOLIFE_SHIM_RUNTIMES": "{HOME}/runtimes",

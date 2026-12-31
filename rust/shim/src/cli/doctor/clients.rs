@@ -6,15 +6,17 @@ use super::pyenv::{
 };
 use serde_json::{Map, Value, json};
 
-const SERVER: &str = "pseudolife-memory";
-const PLUGIN_ID: &str = "pseudolife-memory@pseudolife-mcp";
+pub(super) const SERVER: &str = "pseudolife-memory";
+pub(super) const PLUGIN_ID: &str = "pseudolife-memory@pseudolife-mcp";
+/// The Codex hook line where neither hook copies nor the plugin are found.
+pub(super) const NOT_CONFIGURED: &str = "not-configured";
 const TOKEN_KEYS: [&str; 2] = ["PSEUDOLIFE_MCP_TOKEN", "PSEUDOLIFE_MCP_TOKEN_FILE"];
 const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 const OFF: [&str; 4] = ["0", "false", "no", "off"];
 const YES: [&str; 4] = ["1", "true", "yes", "on"];
 
 /// An absent file is distinct from one the diagnostic could not inspect.
-fn read_optional(path: &str, label: &str) -> Res<Option<String>> {
+pub(super) fn read_optional(path: &str, label: &str) -> Res<Option<String>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error)
@@ -32,21 +34,21 @@ fn read_optional(path: &str, label: &str) -> Res<Option<String>> {
         .map_err(|_| Finding::new("file is not UTF-8; save the file as UTF-8").at(label))
 }
 
-fn claude_registration_path(env: &Env) -> Res<String> {
+pub(super) fn claude_registration_path(env: &Env) -> Res<String> {
     Ok(match env.truthy("CLAUDE_CONFIG_DIR")? {
         Some(dir) => join(&path_str(&dir)?, ".claude.json"),
         None => join(&pyenv::home(env)?, ".claude.json"),
     })
 }
 
-fn claude_config_dir(env: &Env) -> Res<String> {
+pub(super) fn claude_config_dir(env: &Env) -> Res<String> {
     Ok(match env.truthy("CLAUDE_CONFIG_DIR")? {
         Some(dir) => path_str(&dir)?,
         None => join(&pyenv::home(env)?, ".claude"),
     })
 }
 
-fn codex_config_path(env: &Env) -> Res<String> {
+pub(super) fn codex_config_path(env: &Env) -> Res<String> {
     let home = match env.truthy("CODEX_HOME")? {
         Some(dir) => pyenv::expand_home(&dir, env).map_err(|cause| cause.at("CODEX_HOME"))?,
         None => join(&pyenv::home(env)?, ".codex"),
@@ -337,7 +339,7 @@ fn json_effective(value: Option<&Value>) -> Res<Option<String>> {
 }
 
 /// Whether Claude Code's `installed_plugins.json` record lists the plugin.
-fn plugin_listed(record: &Value) -> bool {
+pub(super) fn plugin_listed(record: &Value) -> bool {
     let plugins = match record {
         Value::Object(map) => map.get("plugins").unwrap_or(record),
         _ => &Value::Null,
@@ -648,7 +650,7 @@ pub(super) fn codex_hooks(env: &Env) -> Res<CodexHooks> {
     let config_text =
         read_optional(&join(&codex_home, "config.toml"), "Codex config.toml")?.unwrap_or_default();
     if !config_text.contains(&format!("\"{PLUGIN_ID}\"")) {
-        return Ok(CodexHooks::Line("not-configured".into()));
+        return Ok(CodexHooks::Line(NOT_CONFIGURED.into()));
     }
     if env
         .truthy("CODEX_HOME")?
