@@ -289,10 +289,27 @@ the newest last-good one.
 Release-mode `update` also tags the running PostgreSQL image when it
 recreates the PostgreSQL container because the release changed that
 container's definition (an update that finds the definition current makes
-no tag), as `<image>-pre-update-<stamp>` (for example
-`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>-pre-update-<stamp>`).
-Nothing prunes those yet (#2228), and each holds a pulled image's layers;
-the second pattern above lists them.
+no tag), for example
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>-pre-update-pl-<project>-<stamp>`.
+Once such an update has succeeded, it retires the older ones by the same
+rules: the newest `--keep-rollbacks` of this project stay, and so does any
+image a running container uses. With the last rollback tag of an image it
+also removes
+
+- the rollback overlays that named the tag
+  (`update-engine/docker-compose.rollback-pg-*.json` in the data directory);
+- the release tag the image was pulled under (`18-<version>`), because that
+  tag alone would keep the image on the disk. It stays when any container,
+  running or stopped, uses the image or when the image has another name.
+
+When `update` pulls a release's PostgreSQL image and then leaves PostgreSQL
+where it is (the image has other collation libraries, #2225), it removes
+that image again, unless it was there before or a container uses it.
+
+PostgreSQL rollback tags without the `-pl-` part come from updates by 0.35.0
+and earlier, or from a stack that pins its own PostgreSQL image by a tag too
+long for it (over 33 characters). They do not say which project made them,
+so nothing removes them; the patterns above list them.
 
 **What these scripts will never do:** remove a tagged image (that's
 `ops/prune-rollbacks.ps1` / `.sh`), touch containers, or run
