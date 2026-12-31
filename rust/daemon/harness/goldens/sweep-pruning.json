@@ -616,7 +616,8 @@
      "hlc_logical",
      "writer_id",
      "session_id",
-     "version"
+     "version",
+     "has_unrecorded_support"
     ],
     "rows": []
    },
@@ -928,7 +929,7 @@
      ],
      [
       "schema_version",
-      62
+      63
      ],
      [
       "writer_lease_epoch",
@@ -1259,8 +1260,8 @@
   "health": "normalize_health in run.py"
  },
  "recorded_from_candidate": {
-  "candidate_sha256": "de00ca2953708b0483d1d5916fae4b5bc5a6ad14ad9cb6329ce2d675e557604f",
-  "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
+  "candidate_sha256": "d0bf9a124e3246d67377a92926642ef126b9dcf9f5e839fc526ad45d1959d7cc",
+  "commit": "f5ac8aca80f87f583c7f2ee45dd1ceaec71ad346",
   "platform": "linux",
   "rust_tree": "clean"
  },
@@ -1884,7 +1885,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -2196,7 +2198,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",

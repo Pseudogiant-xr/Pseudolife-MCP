@@ -197,7 +197,7 @@ async fn a_merge_accept_that_breaks_at_any_step_changes_nothing() {
     let c = ready.storage.client();
     let s = seed(c, "brk", false).await;
     // Two dreamed edges to join, one with a recorded source and one without:
-    // the merge writes a record of that source, then deletes it.
+    // the merge records the independent support and keeps the source.
     let text = "The brk lighthouse keeper logs the tide in a green book.";
     let note = store_note(&app, text).await;
     let peer = entity(c, "Lapwing brk weir").await;
@@ -206,7 +206,8 @@ async fn a_merge_accept_that_breaks_at_any_step_changes_nothing() {
     whole_or_not_at_all(&app, "accept_merge", s.accepted, s.folded, &MERGE_STEPS).await;
     let ready = app.service.ensure_init().await.unwrap();
     let c = ready.storage.client();
-    assert!(sources(c, kept).await.is_empty() && live(c, kept).await);
+    assert_eq!(sources(c, kept).await, [note]);
+    assert!(live(c, kept).await);
     let named = decisions(c)
         .await
         .into_iter()
@@ -520,6 +521,169 @@ async fn sides(c: &Client, tag: &str) -> (i64, i64) {
     (folded, kept)
 }
 
+/// A review and a dream can assert the same link in either order (#2609).
+/// Only the link supported by the note alone should go with that note.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn forgetting_a_note_keeps_independent_link_support() {
+    use crate::dream::{extractor::RelationClaim, relations::link_relations, run::PEntry};
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let mut failures = Vec::new();
+    for (src, dst, independent) in [
+        ("Alder", "Compass", Some(true)),
+        ("Kestrel", "Sextant", Some(false)),
+        ("Plover", "Atlas", None),
+    ] {
+        let args = json!({"action":"relate","src":src,"relation":"uses","dst":dst});
+        if independent == Some(true) {
+            let out = call(&app, "memory_graph_review", args.clone()).await;
+            assert_eq!(out["pair_dismissed"], true, "{out}");
+        }
+        let text = format!("{src} uses {dst} to chart the harbour at night.");
+        let note = store_note(&app, &text).await;
+        let claim = RelationClaim {
+            src: src.into(),
+            relation: "uses".into(),
+            dst: dst.into(),
+            confidence: 0.9,
+        };
+        let entry = PEntry {
+            text: text.clone(),
+            db_id: Some(note),
+            source: None,
+            episode_id: None,
+            authority: None,
+            distortion: None,
+        };
+        {
+            let _ws = ready.write.lock().await;
+            let cfg = app.service.runtime_config();
+            let n = link_relations(&app.service, &cfg.dream, c, &[claim], &[], &[entry])
+                .await
+                .unwrap();
+            assert_eq!(n, 1);
+        }
+        let id = sql_one(
+            c,
+            "SELECT edge_id FROM edge_evidence WHERE entry_id=$1",
+            &[&note],
+        )
+        .await;
+        if independent == Some(false) {
+            let out = call(&app, "memory_graph_review", args).await;
+            assert_eq!(out["pair_dismissed"], true, "{out}");
+        }
+        assert_eq!(sources(c, id).await, [note]);
+        let out = call(&app, "memory_forget", json!({"scope":"memory","text":text})).await;
+        assert!(sources(c, id).await.is_empty(), "{out}");
+        if live(c, id).await != independent.is_some() {
+            failures.push(src);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "wrong links after forget: {failures:?}"
+    );
+}
+
+async fn assert_agent_link(c: &Client, src: i64, dst: i64, notes: &[i64], revive: bool) -> Value {
+    graph::upsert_edge(
+        c,
+        graph::Edge {
+            src_id: src,
+            relation: "uses",
+            dst_id: dst,
+            confidence: 0.8,
+            origin: Some("agent"),
+            revive,
+            source_entry_ids: notes,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// Both names have a note. The folded link also has independent support.
+/// Neither the merge nor a later repeat can make either note its sole support.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn merged_link_keeps_support_when_forgetting_either_name() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    for (tag, order) in [("North", [0, 1]), ("South", [1, 0])] {
+        let (folded, kept) = sides(c, tag).await;
+        let peer = entity(c, &format!("{tag} lighthouse")).await;
+        let names = [format!("Avocet {tag} pier"), format!("Whimbrel {tag} mole")];
+        let mut notes = Vec::new();
+        for name in &names {
+            notes.push(store_note(&app, &format!("{name} uses the {tag} lighthouse.")).await);
+        }
+        assert_agent_link(c, folded, peer, &[], true).await;
+        assert_agent_link(c, folded, peer, &notes[..1], false).await;
+        let link = assert_agent_link(c, kept, peer, &notes[1..], false).await["id"]
+            .as_i64()
+            .unwrap();
+        let id = entity_prop(c, "merge", folded, Some(kept), false).await;
+        let out = call(
+            &app,
+            "memory_graph_review",
+            json!({"action":"accept_merge","proposal_id":id}),
+        )
+        .await;
+        assert_eq!(out["accepted"], true, "{out}");
+        assert_eq!(sources(c, link).await, notes);
+        assert_agent_link(c, kept, peer, &notes, false).await;
+        for i in order {
+            let out = call(
+                &app,
+                "memory_forget",
+                json!({"scope":"memory","substring":names[i]}),
+            )
+            .await;
+            assert!(!sources(c, link).await.contains(&notes[i]), "{out}");
+            assert!(
+                live(c, link).await,
+                "lost link after forgetting {}",
+                names[i]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_revived_link_starts_with_its_own_support() {
+    let app = fixture_app().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let src = entity(c, "Sandpiper").await;
+    let dst = entity(c, "Lantern").await;
+    let old = store_note(&app, "Sandpiper uses Lantern on the beach.").await;
+    let fresh = "Sandpiper uses Lantern to find the return path.";
+    let new = store_note(&app, fresh).await;
+    let link = assert_agent_link(c, src, dst, &[], true).await["id"]
+        .as_i64()
+        .unwrap();
+    assert_agent_link(c, src, dst, &[old], false).await;
+    assert!(graph::supersede_edge(c, src, "uses", dst).await.unwrap());
+    assert_agent_link(c, src, dst, &[old], false).await;
+    assert!(!live(c, link).await);
+    assert_agent_link(c, src, dst, &[new], true).await;
+    assert!(live(c, link).await);
+    assert_eq!(sources(c, link).await, [new]);
+    assert!(assert_agent_link(c, src, dst, &[-1], false).await.is_null());
+    call(
+        &app,
+        "memory_forget",
+        json!({"scope":"memory","text":fresh}),
+    )
+    .await;
+    assert!(!live(c, link).await);
+}
+
 /// A removal meets a live link on either side of a merge (#2607).
 /// Only the winning row's evidence belongs to the resulting link.
 #[tokio::test]
@@ -717,14 +881,14 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
         union.sort_unstable();
         union.dedup();
         // Two dreamed edges, one with no recorded source: the joined edge
-        // keeps none and a record names those it had.
+        // keeps the sources and records the independent support.
         let unknown = both
             && f.origin == Some("agent")
             && t.origin == Some("agent")
             && f.notes.is_empty() != t.notes.is_empty();
-        let want = if unknown { Vec::new() } else { union.clone() };
+        let want = &union;
         let have = sources(c, j.kept).await;
-        if have != want {
+        if &have != want {
             fails.push(format!("{}: sources {have:?}, want {want:?}", j.what));
         }
         let named: Vec<&Value> = records
@@ -788,7 +952,7 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
 /// A joined edge behaves like any dreamed edge with the sources it has, also
 /// when one of the notes is replaced or evicted. Only an edge whose every
 /// note was evicted before the merge differs: it has no recorded source left,
-/// so the joined one keeps none.
+/// so the joined one also has independent support.
 async fn a_note_that_ends_without_a_forget(app: &crate::http::App) -> Vec<String> {
     const REPLACE: &str = "UPDATE entries SET superseded_at = 2 WHERE id = $1";
     const EVICT: &str = "DELETE FROM entries WHERE id = $1";
@@ -843,9 +1007,8 @@ async fn a_note_that_ends_without_a_forget(app: &crate::http::App) -> Vec<String
             sql_exec(c, end, &[&notes[0]]).await;
         }
         let unknown = before && end == EVICT;
-        let want = match (unknown, end) {
-            (true, _) => Vec::new(),
-            (false, EVICT) => vec![notes[1]],
+        let want = match end {
+            EVICT => vec![notes[1]],
             _ => notes.to_vec(),
         };
         let have = sources(c, joined).await;
