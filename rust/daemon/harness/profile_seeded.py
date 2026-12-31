@@ -303,7 +303,7 @@ def problems(cell, before, after, result, log, want):
         evicted = log.count("capacity eviction true drop")
         if table == "entries":
             lost -= evicted
-        # A default install at this size evicts one entry per store, and its links go with it.
+        # A bank over its limit evicts one entry per store, and its links go with it.
         if table in WITH_ENTRY and evicted and lost <= before[table] / 100:
             continue
         if lost > 0:

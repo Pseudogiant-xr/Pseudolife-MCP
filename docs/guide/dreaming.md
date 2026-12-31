@@ -583,7 +583,9 @@ that server's and is left alone.
 
 *With an API key set.* The daemon asks an endpoint with a key for exactly the
 model that is set and does not look for an older shim there. This matters only
-for a shim from an earlier release that keeps running.
+for a shim from an earlier release that keeps running. When dreams stall and
+such a shim may be the cause, the [dream-stall line](#when-dreaming-stalls)
+and `pseudolife-mcp doctor` name the key setting and the successor models.
 
 - A Codex CLI shim needs no key. Take one left from an earlier endpoint out
   wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
@@ -1731,6 +1733,10 @@ were asked for: a CLI shim answers a name outside its own family (a
 2026-09-03 turned a configured `claude-fable-5` second opinion into the
 first opinion's model.
 
+- A judge set to an alias (`extractor`, `bench` or `judge`) is identified by
+  the endpoint's `/models` list only where no API key is set. With a key, the
+  model that its reply names counts, because a gateway can list one model and
+  answer with another.
 - Each merge-judge result counts a served-vs-requested mismatch
   (`served_model_mismatch`, with the names in `served_model_mismatches`) and
   logs a warning, and counts same-model reject pairs it refused
@@ -2136,6 +2142,11 @@ accept or a reject. A moved proposal shows no votes and is judged afresh,
 because votes on the old pair say nothing about the new one. Accepting or
 rejecting an old id answers `not_pending`, so list again
 (`memory_graph_review(action="list")`) and decide on the new ids.
+
+Where both entities held the same link and one copy had been removed, a link
+that was stated by a user or accepted in the review (origin `user` or
+`action`) stays, and one marked `agent` goes. The result is the same
+whichever name the merge keeps.
 
 See [the deep-dream runbook](../runbooks/deep-dream.md) for the operator
 procedure.

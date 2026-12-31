@@ -6,5 +6,7 @@
   briefing, and the prompt and session-end hooks did nothing. The hooks now ask
   a daemon on this computer directly. A daemon at any other address uses the
   proxy as before.
-- Codex asks you to approve the Pseudolife hooks again after this update,
-  because their files changed. Until then Codex does not run them.
+- The hooks' files changed, so Codex 0.164 and later needs a new approval of
+  the plugin's hooks and does not run them until then. If you said yes to
+  Codex hook trust, `pseudolife-mcp update` carries your approvals over where
+  it can. Otherwise Codex asks you to approve the Pseudolife hooks again.

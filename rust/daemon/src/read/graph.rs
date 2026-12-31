@@ -466,7 +466,7 @@ async fn wiki(
         .filter(|r| belongs(&r.entity))
         .map(|r| {
             json!({
-                "attribute": r.attribute, "value": r.value,
+                "entity": r.entity, "attribute": r.attribute, "value": r.value,
                 "confidence": crate::store::round4(r.confidence), "origin": r.origin(),
                 "asserted_at": r.asserted_at,
                 "history_available": r.supersedes_value.is_some(),

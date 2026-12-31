@@ -131,7 +131,7 @@ def unused_port():
 
 
 @contextlib.contextmanager
-def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, timeout=None, managed=False, discover=False, logging=False, stdout=None):
+def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, timeout=None, managed=False, discover=False, logging=False, output_pipe=None):
     root.mkdir(parents=True)
     script = root / "stub.py"
     script.write_text(STUB, encoding="utf-8")
@@ -164,7 +164,10 @@ def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, 
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
         env["PATHEXT"] = ".COM;.EXE;.BAT;.CMD"
         cli_argument = kind
-    port = unused_port()
+    # The native shim reports the bound address, so let the OS allocate
+    # its port during bind. The Python recording oracle prints the input
+    # port instead and still needs an explicit number.
+    port = 0 if binary else unused_port()
     argv = ([str(binary), "extractor-shim", kind] if binary else
             [sys.executable, str(ROOT / "evals" / f"{kind}_shim.py")])
     argv += ["--cli", cli_argument, "--port", str(port)]
@@ -191,14 +194,29 @@ def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, 
             settings = autostart_oracle.resolve(kind, root)
             argv = autostart_oracle.shim_argv(kind, ROOT, settings)
             env = autostart_oracle.child_environment(env)
-    log = (root / "server.log").open("wb")
+    log_path = root / "server.log"
+    log = log_path.open("wb")
+    reader, stdout = output_pipe if output_pipe is not None else (None, log)
     proc = subprocess.Popen(argv, env=env, cwd=root if managed and not binary else None,
-                            stdin=subprocess.DEVNULL, stdout=stdout if stdout is not None else log, stderr=subprocess.STDOUT)
+                            stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
+            # Copy only startup output. Once the port is known the pipe
+            # must stay unread, including while the requests run.
+            if reader is not None and not port:
+                if chunk := reader.read(4096):
+                    log.write(chunk)
+                    log.flush()
             if proc.poll() is not None:
-                raise AssertionError(f"server exited {proc.returncode}: {(root / 'server.log').read_text(errors='replace')}")
+                raise AssertionError(f"server exited {proc.returncode}: {log_path.read_text(errors='replace')}")
+            if not port:
+                address = re.search(rf"^{kind}_shim: serving [^\n]+ on http://127\.0\.0\.1:(\d+)/v1$",
+                                    log_path.read_text(errors="replace"), re.MULTILINE)
+                if not address:
+                    time.sleep(.05)
+                    continue
+                port = int(address[1])
             try:
                 call(port, "GET", "/models")
                 break
@@ -931,8 +949,9 @@ def unread_output(binary, root):
     # lines. Both writers share the open file description. Restore blocking
     # mode before asking for either completion.
     read_fd, write_fd = os.pipe()
-    with os.fdopen(read_fd, "rb"), os.fdopen(write_fd, "wb") as pipe:
-        with server(binary, "codex", root, canned("codex", "OK"), stdout=pipe) as (port, *_):
+    with os.fdopen(read_fd, "rb", buffering=0) as reader, os.fdopen(write_fd, "wb") as writer:
+        os.set_blocking(read_fd, False)
+        with server(binary, "codex", root, canned("codex", "OK"), output_pipe=(reader, writer)) as (port, *_):
             os.set_blocking(write_fd, False)
             try:
                 for size in (4096, 1):
