@@ -13,7 +13,7 @@ from coverage_plan import COMPOSITES, EXCEPTIONS, SUITES
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def command(action, binaries, debug, output):
+def command(action, binaries, output):
     suffix = '.exe' if os.name == 'nt' else ''
     prefix = [sys.executable]
     kind, mode = action['kind'], action['mode']
@@ -31,9 +31,8 @@ def command(action, binaries, debug, output):
                          '--candidate', str(binaries / ('graph-contract' + suffix))]
     else:
         scenarios = action.get('scenarios') or [action['scenario']]
-        binary = debug if 'trust-bind' in scenarios else binaries
         argv = prefix + ['rust/daemon/harness/run.py', mode, '--fixture', '--rust-bin',
-                         str(binary / ('pseudolife-daemon' + suffix)), '--only', *scenarios]
+                         str(binaries / ('pseudolife-daemon' + suffix)), '--only', *scenarios]
         if mode != 'mutants':
             argv += ['--golden-dir', str(output.parent / 'goldens')]
         if action.get('record'):
@@ -62,7 +61,6 @@ def main():
     parser.add_argument('--suite', choices=[*SUITES, *COMPOSITES], required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--candidate-dir', type=Path, default=ROOT / 'rust/target/release')
-    parser.add_argument('--debug-dir', type=Path, default=ROOT / 'rust/target/debug')
     parser.add_argument('--keep-going', action='store_true', help='measure all selections even after a failure')
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -86,7 +84,7 @@ def run_selection(args, platform, selection, actions, environment, omitted,
     for index, action in enumerate(actions):
         name = action.get('mutant') or action.get('scenario') or action['row']
         output = args.out_dir / f'{selection}-{index}-{name}-{action["mode"]}.json'
-        argv = command(action, args.candidate_dir.resolve(), args.debug_dir.resolve(), output)
+        argv = command(action, args.candidate_dir.resolve(), output)
         print(f'{selection}: {name} {action["mode"]}', flush=True)
         started = time.monotonic()
         code = subprocess.run(argv, cwd=ROOT, env=environment).returncode

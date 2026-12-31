@@ -60,7 +60,8 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
-    # run.py's `reaper`, without its waits.
+    # Why a bank is refused, as /health and a search say it.
+    "health::refusal_tests::health_and_search_say_why_the_bank_is_refused",
     "service::tests::the_reaper_brings_the_bank_up_once_its_lease_is_free",
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
@@ -105,16 +106,22 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::behaviour_tests::searches_still_answer_with_logging_and_facts_disabled",
     "routes::console::bank_tests::behaviour_tests::each_search_logs_one_event_on_either_side_of_the_confidence_floor",
     "routes::console::bank_tests::behaviour_tests::an_expired_pointer_yields_to_request_session_headers",
+    "routes::console::bank_tests::behaviour_tests::a_search_keeps_to_the_settings_and_the_board_wants_an_address",
+    "routes::console::bank_tests::behaviour_tests::stored_numbers_leave_a_search_as_python_wrote_them",
     "routes::signin::tests::a_browser_session_cannot_report_an_agent_wake",
     # A full band drops a note only with the commit that saves the next one.
     "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
     "store::save_tests::a_drop_that_was_committed_is_counted_once",
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
-    # commit_loss.py's calls that write in most places: committed, its answer lost.
+    # The calls that write in most places: committed, the answer lost.
+    "store::lost_answer_tests::a_correction_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_consolidation_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_reinstatement_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_world_restore_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_restored_duplicate_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_restored_duplicate_whose_session_ends_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
@@ -138,6 +145,7 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_tests::keep_per_slot_lowered_by_a_live_patch_compacts_on_the_next_sweep",
     "config_io::live_tests::min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep",
     "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
+    "config_io::live_tests::a_refused_prune_changes_nothing_and_the_next_sweep_does_it",
     "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
     "config_io::live_tests::signal_retention_follows_a_live_patch",
     # Issue #2550: a save beside a dream, a judge and a sweep tick, and the

@@ -1,6 +1,5 @@
 """Security fixture and loopback-bind admission safeguards."""
 import os
-from pathlib import Path
 import subprocess
 from unittest.mock import patch
 
@@ -70,21 +69,6 @@ def test_security_mutant_requires_its_named_http_witness(tmp_path, monkeypatch, 
     with patch.object(run.daemons, "scratch_root", return_value=tmp_path), \
             patch.object(run, "run_scenario", side_effect=[clean, changed]):
         assert run.main() == (0 if witness_caught else 1)
-
-
-@pytest.mark.parametrize("reply", [subprocess.CompletedProcess([], 0, b"false\n", b""),
-                                  subprocess.CompletedProcess([], 2, b"true\n", b""),
-                                  subprocess.CompletedProcess([], 0, b"", b"")])
-def test_a_loopback_bind_scenario_refuses_an_unsupported_artifact_before_bank_or_listener(tmp_path, reply):
-    with patch("subprocess.run", return_value=reply), \
-            patch.object(run.pg, "create") as create, \
-            patch.object(run.daemons, "python_daemon") as python_launch, \
-            patch.object(run.daemons, "rust_daemon") as rust_launch:
-        with pytest.raises(RuntimeError, match="refuse before any wildcard listener"):
-            run.run_scenario(run.SCENARIOS["trust-bind"](), Path("not-executed"), tmp_path, "golden")
-    create.assert_not_called()
-    python_launch.assert_not_called()
-    rust_launch.assert_not_called()
 
 
 @pytest.mark.parametrize("name,expected_exit,stdout", [

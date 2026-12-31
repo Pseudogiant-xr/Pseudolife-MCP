@@ -1,5 +1,5 @@
-"""Safety controls for the static harness's loopback-only bind fixture."""
-from pathlib import Path, PureWindowsPath
+"""Controls for the static harness."""
+from pathlib import PureWindowsPath
 from types import SimpleNamespace
 import subprocess
 from unittest.mock import patch
@@ -11,19 +11,9 @@ import run
 
 
 def test_the_retired_python_oracle_refuses_with_the_golden_mode_named(tmp_path):
-    for scenario in (run.StaticBuild, run.Tokens, run.Tokenless):
+    for scenario in (run.StaticBuild, run.SecurityClosed, run.SecurityOpen):
         with pytest.raises(RuntimeError, match="live Python oracle is retired.*golden mode"):
             run.daemons.python_daemon(tmp_path, 8770, scenario().env)
-
-
-@pytest.mark.parametrize("reply", [subprocess.CompletedProcess([], 0, b"false\n", b""),
-                                  subprocess.CompletedProcess([], 2, b"true\n", b""),
-                                  subprocess.CompletedProcess([], 0, b"", b"")])
-def test_trust_bind_refuses_unsupported_binary_before_bank_or_listener(tmp_path, reply):
-    with patch("subprocess.run", return_value=reply), patch.object(run.pg, "create") as create:
-        with pytest.raises(RuntimeError, match="refuse before any wildcard listener"):
-            run.run_scenario(run.TrustBind(), Path("not-executed"), tmp_path, "live")
-    create.assert_not_called()
 
 
 def test_production_capability_switch_does_not_replace_startup(tmp_path):

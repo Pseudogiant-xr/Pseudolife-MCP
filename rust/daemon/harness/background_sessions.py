@@ -17,8 +17,8 @@ from background_seed import seed_bank
 
 
 def register(harness):
-    class SessionReap(harness.Scenario):
-        name = "session-reap"
+    class SessionClose(harness.Scenario):
+        """What the registered scenarios below share; not one itself."""
         config_yaml = "memory:\n  dream:\n    enabled: false\n  retrieval_log:\n    enabled: false\n"
         env = {"PSEUDOLIFE_SESSION_IDLE_SECONDS": "0", "PSEUDOLIFE_SESSION_REAP_SECONDS": "0.2",
                "PSEUDOLIFE_SESSION_RESUME_SECONDS": "3600", "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "3600"}
@@ -170,28 +170,25 @@ def register(harness):
                            for k in set(tombs) - set(old)):
                     raise RuntimeError("empty sweep did not persist a tombstone")
 
-    class SessionSweep(SessionReap):
-        name = "session-sweep"
-        env = dict(SessionReap.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="0")
-        sweep = True
-
-    class ResumeRefusal(SessionReap):
+    class ResumeRefusal(SessionClose):
         name = "session-resume-refusal"
-        env = dict(SessionReap.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="bad")
+        env = dict(SessionClose.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="bad")
         expected_triggers = 0
         resume_refusal = True
         auto_title = True
 
-    class SessionRestart(SessionReap):
+    class SessionRestart(SessionClose):
         name = "session-restart"
         restart = True
         auto_title = True
 
-    class TombstoneRestart(SessionSweep):
+    class TombstoneRestart(SessionClose):
         name = "session-tombstone-restart"
+        env = dict(SessionClose.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="0")
+        sweep = True
         restart = True
 
-    return {s.name: s for s in (SessionReap, SessionSweep, SessionRestart, TombstoneRestart, ResumeRefusal)}
+    return {s.name: s for s in (SessionRestart, TombstoneRestart, ResumeRefusal)}
 
 
 def session_rows(snapshot, table):
@@ -203,7 +200,8 @@ def session_rows(snapshot, table):
 # this scenario's: a daemon that starts records other things there too, and
 # which ones changes with the releases.
 SESSION_TABLES = ("client_sessions", "episodes", "entries", "meta")
-SESSION_META = ("cortex_dream_cursor", "deferred_empty_roots", "episode_tombstones", "writer_lease_epoch")
+SESSION_META = ("cortex_dream_cursor", "deferred_empty_roots", "episode_tombstones", "session_digest_cursor",
+                "writer_lease_epoch")
 
 
 def session_part(rows):

@@ -47,7 +47,7 @@ def test_a_selection_names_pytest_nodes(selection, parsed):
 
 @pytest.mark.parametrize("selection", [
     "row:hook", " row:hook/briefing-https-hook-json ", "scenario:security-open",
-    "row:mail row:hook", "tests/test_a.py row:hook", "cargo:pseudolife-stdio/board scenario:tokenless",
+    "row:mail row:hook", "tests/test_a.py row:hook", "cargo:pseudolife-stdio/board scenario:security-closed",
     "row:", "scenario:",
 ])
 def test_the_retired_row_and_scenario_selections_name_their_replacements(selection):
@@ -68,7 +68,7 @@ def test_the_retired_row_and_scenario_selections_name_their_replacements(selecti
 
 
 @pytest.mark.parametrize("selection, why", [("row:audit", "not a row a parity shard replays"),
-                                            ("scenario:trust-bind", "not a scenario a parity step replays")])
+                                            ("scenario:lease-held", "not a scenario a parity step replays")])
 def test_a_retired_item_with_no_golden_replay_is_told_so_at_once(selection, why):
     with pytest.raises(ValueError, match="has no golden replay either") as refused:
         stress.parse(selection)
@@ -1386,8 +1386,8 @@ def test_a_linux_only_row_is_refused_until_the_loop_can_set_it_up(item):
 
 
 def test_an_unknown_scenario_is_refused_with_the_scenarios_a_step_replays():
-    # trust-bind needed the debug loopback-bind build and has no golden replay.
-    for scenario in ("nope", "trust-bind"):
+    # lease-held runs live only: it holds its expected values itself.
+    for scenario in ("nope", "lease-held"):
         with pytest.raises(ValueError, match="not a scenario a parity step replays") as refused:
             stress.parse(f"golden-scenario:{scenario}")
         assert ", ".join(sorted(stress.GOLDEN_SCENARIOS)) in str(refused.value)
