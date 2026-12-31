@@ -116,11 +116,12 @@ async fn number(db: &Client, sql: &str) -> i64 {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn health_and_search_say_why_the_bank_is_refused() {
+    // The bank first: `database_tests.py` runs this without either.
+    let config = crate::storage::parse_dsn(&fixture_dsn()).unwrap();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
     let embedding = fixture_config().embedding;
     let embedder = Arc::new(Embedder::load_config(&embedding, Some(&model), 1).unwrap());
-    let config = crate::storage::parse_dsn(&fixture_dsn()).unwrap();
     let wait = std::time::Duration::from_secs(10);
     let (db, _task) = crate::storage::connect(&config, wait).await.unwrap();
 
