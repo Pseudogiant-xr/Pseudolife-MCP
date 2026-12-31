@@ -93,19 +93,24 @@ will follow.
   part again, remove it or replace it with something simpler. Patching it
   again needs a reason, written in the PR, why the change cannot do without
   it. Removing product behaviour is a behaviour change, so it is reviewed.
-- **Round three, and any later one, reads the whole change** against master,
-  not only the last fix, because a review of the last fix cannot see what the earlier rounds
-  missed.
+- **Round three reads the whole change** against master, not only the last fix,
+  because a review of the last fix cannot see what the earlier rounds missed.
+- **From round three on, a fault stops a change only if it can lose data,
+  weakens security, or is one that ordinary users will meet.** Every other
+  fault goes on a list, and the pull request names it. After a repair from
+  round three on, one fresh reviewer reads the repair and what it can affect,
+  not the whole change. If the fault could lose data or weakened security, the
+  maintainer decides how much is read again.
 - **A behaviour blocker at round three or later stops the work.** Give the
   maintainer the failing case, the evidence and the options before another
   fix. The owner corrects a wording or evidence fault and goes on.
-  The conductor may allow one repair and one more full review without asking,
+  The conductor may allow one repair and its review without asking,
   when the fault cannot lose data or bring erased data back, touches no login
   or other security boundary, and the repair makes the change smaller or
   simpler. The pull request records it. A blocker in that extra round goes to
   the maintainer.
-- For the higher risks above, every follow-up keeps the first round's
-  reviewer mix and traces the guarantee end to end.
+- For the higher risks above, every follow-up up to round three keeps the
+  first round's reviewer mix and traces the guarantee end to end.
 - A CI wait, an unchanged candidate, or a merge of master without a
   hand-resolved code conflict needs no new review.
 
