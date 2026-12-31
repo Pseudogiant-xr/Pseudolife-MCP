@@ -250,6 +250,7 @@ where
                     if committed.is_err() {
                         unheard::wait().await;
                     }
+                    #[cfg(test)]
                     crate::dream::rollback::gap::pause("commit-reply").await;
                     std::mem::forget(abandoned);
                     // Noted before `COMMIT_SENT` clears, so a session
