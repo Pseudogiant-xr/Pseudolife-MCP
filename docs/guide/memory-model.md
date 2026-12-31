@@ -1199,7 +1199,9 @@ On a write tool, `internal_error` and `coordination_unavailable` add
 again stores it once more: with the default settings the daemon keeps every
 note it is given, also one it already holds. That is meant, because it cannot
 tell a repeat from a note you want to store twice. To avoid the copy, search
-for the text before you make the call again.
+for the text before you make the call again. If the search finds it, the note
+is stored. If it finds nothing, that is no proof: the first call may still be
+at work.
 
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
