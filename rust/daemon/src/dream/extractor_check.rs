@@ -41,20 +41,6 @@ fn dead(found: &ProbeCause, dreaming: bool) -> bool {
     }
 }
 
-/// Whether no dream can run although two endpoints are set, neither of which
-/// passed its check. As the builder has it, a dream dials the fallback, but
-/// never one whose host does not resolve: then it runs on the primary. A
-/// primary that is late because a dream runs on it still works too.
-fn both_dead(
-    primary: &ProbeCause,
-    fallback: &ProbeCause,
-    fallback_resolves: bool,
-    dreaming: bool,
-) -> bool {
-    let on_primary = !fallback_resolves || (dreaming && primary.cause == cause::TIMEOUT);
-    dead(if on_primary { primary } else { fallback }, dreaming)
-}
-
 /// The stall wording for what the check found.
 fn line(found: &ProbeCause, url: &str, reason: &str, fallback_endpoint: bool) -> String {
     let mut record = Map::new();
@@ -121,7 +107,6 @@ pub(super) async fn check_with(
         return answer(NONE, None);
     };
     let key = fallback_key_with(cfg, env);
-    let fallback_resolves = url_resolves(url).await;
     let second = probe_primary(url, retry_delay, key.as_deref(), &keys).await;
     match (first, second) {
         (None, None) => answer(ANSWERS, None),
@@ -130,11 +115,19 @@ pub(super) async fn check_with(
             Some(line(&found, primary, "served_by_fallback", false)),
         ),
         (first, Some(found)) => {
-            let gone = match &first {
-                Some((primary, _)) => both_dead(primary, &found, fallback_resolves, dreaming),
-                None => dead(&found, dreaming),
+            // A dream never dials a fallback whose host does not resolve: it
+            // runs on the primary, so the primary decides. Read from the
+            // fallback's own check, because `url_resolves` caches what it
+            // finds, and the next dream would choose by that.
+            let used = match &first {
+                Some((primary, _)) if found.cause == cause::UNRESOLVED => primary,
+                _ => &found,
             };
-            let state = if gone { UNREACHABLE } else { UNCLEAR };
+            let state = if dead(used, dreaming) {
+                UNREACHABLE
+            } else {
+                UNCLEAR
+            };
             let own = line(&found, url, found.reason, true);
             let text = match first {
                 Some((found, primary)) => {
@@ -271,19 +264,6 @@ mod tests {
         assert!(dead(&gone, true));
     }
 
-    #[test]
-    fn a_primary_busy_with_a_dream_is_not_given_up_for_a_dead_fallback() {
-        let late = ProbeCause::plain("extractor_unreachable", cause::TIMEOUT, "timed out".into());
-        let gone = ProbeCause::plain(
-            "extractor_unreachable",
-            cause::CONNECTION_REFUSED,
-            "".into(),
-        );
-        assert!(!both_dead(&late, &gone, true, true));
-        assert!(both_dead(&late, &gone, true, false));
-        assert!(both_dead(&gone, &gone, true, true));
-    }
-
     #[tokio::test]
     async fn a_fallback_that_answers_keeps_dreams_going() {
         let cfg = DreamConfig::default();
@@ -311,12 +291,20 @@ mod tests {
     async fn a_fallback_that_does_not_resolve_leaves_the_primary_to_decide() {
         let cfg = DreamConfig::default();
         let nowhere = "http://extractor-check.invalid/v1";
+        let cached = || {
+            resolves_cache()
+                .lock()
+                .unwrap()
+                .contains_key("extractor-check.invalid")
+        };
         let refuses_the_check = endpoint("401 Unauthorized", "{}");
         let (state, line) = ask(&cfg, false, &with_fallback(&refuses_the_check, nowhere)).await;
         assert_eq!(state, UNCLEAR, "{line}");
         assert!(line.contains("the fallback extractor"), "{line}");
         let (state, line) = ask(&cfg, false, &with_fallback(&closed(), nowhere)).await;
         assert_eq!(state, UNREACHABLE, "{line}");
+        // The check leaves nothing behind that the next dream would choose by.
+        assert!(!cached());
         // One that resolves and refuses is what the dream would dial.
         let (state, line) = ask(&cfg, false, &with_fallback(&refuses_the_check, &closed())).await;
         assert_eq!(state, UNREACHABLE, "{line}");

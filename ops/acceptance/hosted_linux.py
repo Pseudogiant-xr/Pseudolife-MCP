@@ -787,9 +787,9 @@ def only_the_dreamer_is_missing(result):
     """Whether doctor found nothing wrong but the Codex sign-in: the hosted
     machine has none, so its openai-only dreamer cannot run."""
     report = result.json()
-    return (result.code == 1 and isinstance(report, dict) and report.get("error") == "SetupIncomplete"
-            and str(report.get("dreams")).startswith(
-                "no extractor can be reached: the Codex CLI is signed out on ")
+    return bool(result.code == 1 and isinstance(report, dict) and report.get("error") == "SetupIncomplete"
+            and re.match(r"(no extractor can be reached|Pseudolife-MCP: dreams stalled since [^()]+ \([^()]+\))"
+                         r": the Codex CLI is signed out on ", str(report.get("dreams")))
             and not any(str(report.get(key, "")).startswith("missing: ")
                         for key in ("codex_hooks", "claude_code_hooks")))
 

@@ -63,7 +63,7 @@ fn a_codex_user_who_chose_no_hooks_is_fine() {
 }
 
 #[test]
-fn installed_codex_hooks_whose_files_are_gone_are_missing() {
+fn installed_codex_hooks_whose_folder_is_gone_are_missing() {
     let home = codex_home("codex-files-gone", CODEX_ENTRY);
     let root = std::path::PathBuf::from(home.path()).join(".codex");
     let folder = root.join("pseudolife").join("hooks");
@@ -75,9 +75,9 @@ fn installed_codex_hooks_whose_files_are_gone_are_missing() {
             folder.join("run.ps1").display())}]}]}});
     home.write_raw(".codex/hooks.json", &hooks.to_string());
     assert_eq!(codex(&home), Hooks::Missing);
-    std::fs::create_dir_all(&folder).unwrap();
+    home.write_raw(".codex/pseudolife/hooks/run.sh", "");
     assert_eq!(codex(&home), Hooks::Present);
-    std::fs::remove_dir(&folder).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
     // One of the user's own that still works is enough.
     let mut both = hooks.clone();
     both["hooks"]["SessionStart"][0]["hooks"]
@@ -269,13 +269,12 @@ fn a_stall_whose_cause_is_gone_does_not_fail_the_report() {
             "line": "Pseudolife-MCP: dreams stalled."}})
     };
     for cause in DISPROVED_BY_AN_ANSWER {
-        for state in ["answers", "fallback"] {
-            let (line, broken) = said(stalled(json!(cause)), Some(&check(state)));
-            assert!(line.starts_with("the extractor answers now, "), "{line}");
-            assert!(line.ends_with("dreams stalled."), "{line}");
-            assert_eq!(broken, None, "{cause} {state}");
-        }
-        for state in ["unreachable", "unclear"] {
+        let (line, broken) = said(stalled(json!(cause)), Some(&check("answers")));
+        assert!(line.starts_with("the extractor answers now, "), "{line}");
+        assert!(line.ends_with("dreams stalled."), "{line}");
+        assert_eq!(broken, None, "{cause}");
+        // A fallback that answers its check may still refuse the work.
+        for state in ["fallback", "unreachable", "unclear", UNANSWERED] {
             let found = check(state);
             assert!(said(stalled(json!(cause)), Some(&found)).1.is_some());
         }

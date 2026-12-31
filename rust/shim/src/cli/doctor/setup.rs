@@ -147,7 +147,7 @@ fn read_codex(env: &Env) -> Res<Hooks> {
     }
     let path = std::path::Path::new(&home);
     // Hooks written by hand, by an older installer, or by this one, whose
-    // files are gone: this runs only where the bundle's folder is not there.
+    // folder is gone: this runs only where that folder is not there.
     let mut commands = Vec::new();
     if let Some(own) = clients::read_optional(&join(&home, "hooks.json"), "Codex hooks.json")? {
         match json_loads(&own) {
@@ -191,7 +191,7 @@ fn read_codex(env: &Env) -> Res<Hooks> {
 /// The state where the daemon gave no answer within doctor's time.
 pub(super) const UNANSWERED: &str = "unanswered";
 
-const UNUSABLE: &str = "memory.dream.extractor_mode allows only an extractor that is not set. Set it to auto, or give the extractor that it names an address and a model (in the Console's settings or the daemon's config.yaml).";
+const UNUSABLE: &str = "the setting memory.dream.extractor_mode allows only an extractor that is not set. Set it to auto, or give the extractor that it names an address and a model (in the Console's settings or the daemon's config.yaml).";
 
 /// The daemon's answer about the extractor a dream would use now
 /// (`GET /api/dream/status?extractor=check`).
@@ -240,13 +240,11 @@ pub(super) fn dreams(
     {
         let line = stall_line.as_str().unwrap_or_default();
         let cause = stall.get("cause").and_then(Value::as_str);
-        let over = match said {
-            Some("stalled") => {
-                ["answers", "fallback"].contains(&state)
-                    && cause.is_some_and(|c| DISPROVED_BY_AN_ANSWER.contains(&c))
-            }
-            _ => state == "answers",
-        };
+        // Only the extractor that dreams try first disproves a stall: a
+        // fallback that answers its check may still refuse the work.
+        let over = state == "answers"
+            && (said != Some("stalled")
+                || cause.is_some_and(|c| DISPROVED_BY_AN_ANSWER.contains(&c)));
         if over {
             let line = format!(
                 "the extractor answers now, and the next dream clears what is still on record: {line}"
@@ -273,7 +271,7 @@ pub(super) fn dreams(
         "fallback" => (json!(format!("running on the fallback: {line}")), None),
         UNANSWERED => (
             json!(
-                "no stall reported, but the daemon did not say in time whether the extractor answers; run doctor again with --timeout 20 or more"
+                "no stall reported, but the daemon did not say in time whether the extractor answers; run doctor again with a larger --timeout"
             ),
             None,
         ),

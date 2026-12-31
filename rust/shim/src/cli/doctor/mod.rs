@@ -35,9 +35,6 @@ struct Args {
 
 /// Bound deadlines to a duration representable on every supported platform.
 const MAX_TIMEOUT: f64 = u32::MAX as f64;
-/// The daemon's extractor check tries each of two endpoints twice, for up to
-/// 3 seconds a try.
-const EXTRACTOR_CHECK_SECONDS: f64 = 15.0;
 const HELP: &str = "Usage: pseudolife-mcp doctor [--timeout SECONDS] [--host HOST] [--agent-state FILE] [--disposable-proof]\n\nRead-only diagnostics; --disposable-proof instead uses an explicitly disposable database.\n  --timeout SECONDS  Positive finite seconds, at most 4294967295 (default 20).\n  --host HOST        codex, claude-code, claude-desktop, or generic (default).\n  --agent-state FILE Read a private saved registration; never rewrites it.\n  -h, --help         Show this help.\nOptions accept --name=value; repeated options use the last value.\n";
 
 /// Keep an OS path intact when it follows an ASCII option prefix.
@@ -1216,7 +1213,9 @@ async fn diagnose(
         let said = health.get("extractor").and_then(Value::as_str);
         let check = match (&url, &problem) {
             (Some(url), None) if matches!(said, Some("configured" | "stalled")) => {
-                let limit = Duration::from_secs_f64(args.timeout.min(EXTRACTOR_CHECK_SECONDS));
+                // The daemon tries each of two endpoints twice, for up to 3
+                // seconds a try.
+                let limit = Duration::from_secs_f64(args.timeout);
                 probes::extractor(url, token.as_deref(), limit).await
             }
             _ => None,

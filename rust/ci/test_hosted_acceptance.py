@@ -52,6 +52,10 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
         return only_the_dreamer_is_missing(hosted.Result(code, json.dumps({**report, **changes}).encode(), 0))
 
     assert judged()
+    # The same cause once a dream failed on it.
+    stalled = "Pseudolife-MCP: dreams stalled since 2026-12-31 15:42 (login_expired): "
+    assert judged(dreams=stalled + "the Codex CLI is signed out on the machine running the Pseudolife daemon.")
+    assert not judged(dreams=stalled + "the extractor refused the connection; start it.")
     assert not judged(code=2)
     assert not judged(error="DaemonUnavailable")
     assert not judged(dreams="no stall reported")
