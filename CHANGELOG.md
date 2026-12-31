@@ -6,6 +6,183 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-31 — What you forget stays forgotten, a bank holds 10,000 notes, and memory works beside a proxy setting
+
+### Upgrading Codex hooks
+
+This release changes the plugin's hook scripts, its `/memory-status` command
+and its version file. Codex 0.164 and later tie hook approvals to the whole
+bundle. With your consent, the updater can reapprove eligible hooks with
+unchanged commands after verifying the release. Once the new bundle is
+installed, hooks without a current approval stop running. Review them in
+`/hooks` or **Settings > Hooks** in the Codex app, then start a new session.
+If the refresh was deferred or failed, follow the updater's recovery
+instructions before checking the installed bundle.
+
+### Names with a special character
+
+On a bank that ran 0.27.0 or earlier, something you had removed under a name
+with a special character, such as the micro sign in "latency µs", can show
+once more after the update. Remove or forget it again, and it is gone for
+good. There is nothing to prepare.
+
+### Going back to 0.34.0
+
+A default bank with more than 5,250 notes keeps its size there, and each new
+note deletes an older one, because 0.34.0 has the lower limit.
+
+### Fixed (2026-12-31 — Stop the watcher for the named owner) [#2619]
+- Without `--state`, `conductor-watch --stop --owner ID` now checks the recorded owner on both the session's file and the file named by the owner's lock. With `--state`, a watcher running on the specified file still takes precedence. If none is running there, the client can still stop a watcher found through the owner's lock.
+
+### Changed (2026-12-31 — A bank holds 10,000 notes before it drops old ones) [#2661]
+- The default note limit goes from 5,250 to 10,000. A bank with the default setting gets the new limit with the update and needs no other step. A limit you set yourself stays as it is, higher or lower.
+- A bank that grows to 10,000 notes needs more memory and disk than one with 5,000, and its server starts a little later.
+- At the limit each new note still permanently deletes an older one. The warning from 80% on now starts at 8,000 notes for a default bank.
+- If you go back to 0.34 with more than 5,250 notes and the default setting, the limit is 5,250 again: the bank keeps its size, and each new note deletes one older note. One case does not work there: `migrate-flat` had given the bank a limit of its own above 5,250, and you have since replaced it by the default setting. The server then runs, but memory calls fail. Put that limit back in the config first.
+- `pseudolife-mcp migrate-flat` prints `capacity>=` instead of `capacity=`, because the number is not the limit. After a migration it is the least the config must hold.
+
+### Fixed (2026-12-31 — Restoring state keeps a copy even when the daemon is down) [#2514]
+- When you restore a state archive, both checkout scripts save the stopped
+  daemon's current state in `data/backups` and print its path. If they cannot
+  save it, they stop before replacing the database or the state.
+  Daily rotation leaves this copy alone. Remove it manually when you no
+  longer need it.
+
+### Fixed (2026-12-31 — A failed daemon stop leaves the bank alone) [#2737]
+- If Docker cannot stop the daemon, both checkout restore scripts now tell
+  you how to retry. The PowerShell script used to go on to disconnect
+  sessions and replace the bank while the daemon could still be writing.
+
+### Fixed (2026-12-31 — Restore warns about documents still in an old state archive) [#2666]
+- Both checkout restore scripts now warn when the restored state includes
+  a ChromaDB store and the bank has no completed import marker. The restore
+  continues. The guide explains how to recover the documents from the
+  original backup pair.
+
+### Fixed (2026-12-31 — Look up mail that followed a T3 Code thread) [#2499]
+- When mail moves to your session from an earlier address, you can now find it in your message history. The entry keeps the address the sender used and shows any acknowledgement.
+
+### Fixed (2026-12-31 — Merging entities keeps a stated link even when its twin was removed) [#2607]
+- When one copy of a link was removed, a live user or action link survives the merge. A live link marked `agent` yields to the removal. The result is the same whichever name the merge keeps.
+
+### Fixed (2026-12-31 — A failed link review no longer leaves half a decision) [#2608]
+- Accepting a link now saves the link and settles its proposal together. Rejecting a proposal also commits in one step. `memory_graph_review(action="relate")` saves the link and dismisses the pair in one transaction.
+- A batch reports an error beside the affected proposal id and keeps the results for the other ids.
+
+### Fixed (2026-12-31 — Dreams through a gateway with an API key)
+- A judge using an alias keeps its verdict when the gateway's public model list names a different model. If an older Codex shim could be behind a failed dream, the status and `doctor` name the key setting and the replacement models.
+
+### Fixed (2026-12-31 — Date searches respect note corrections and deletions)
+
+- Correcting a note hides its dated events from search. Forgetting the
+  note deletes those events and clears their text from the dream journal.
+- Forgetting the last copy of a replacement also clears its preview from
+  the older notes it superseded. Those notes stay retired.
+
+### Fixed (2026-12-31 — Keep an earlier board address linked after a refused return) [#2499]
+- When an earlier session tries to reclaim a T3 Code thread while its successor is still attached, the board remembers which session took over. Once the earlier session disconnects, the board can direct senders to the current address and move unread peer mail there.
+
+### Fixed (2026-12-31 — Undo leaves an emptied list alone) [#2809]
+- If you remove a list item after a dream replaced a fact and the list is empty when you undo the dream, undo leaves it empty and explains why. This applies to removals made after the update.
+
+### Fixed (2026-12-31 — Keep separate documents with the same filename)
+- `document_ingest` now replaces only the text stored for the same resolved server path and source label. Editing or shortening a file replaces the whole previous revision. The answer reports how many chunks it replaced and warns when an empty read or older chunks without a known path leave earlier text searchable.
+
+### Fixed (2026-12-31 — Keep the Facts page readable after a malformed request)
+- The Console API now rejects non-text names with HTTP 400 and identifies the field to correct. A number in place of a fact name could make the whole Facts page fail until the daemon restarted. Fact, graph and curation writes now check names before changing the bank. Episode writes also check the title when they use it.
+- To forget all facts for an entity, omit the attribute. An explicit `null` now returns 400 and leaves the facts in place.
+
+### Fixed (2026-12-31 — Board registration timeouts point to the connection check) [#2665]
+- When the daemon takes too long to answer a board registration request, the client now suggests `pseudolife-mcp doctor`. The previous suggestion, `pseudolife-mcp status`, was an unknown command.
+
+### Fixed (2026-12-31 — Project mail reaches peers who capitalise the name differently) [#2574]
+- The board now matches the whole project name without regard to letter case when sending to `project:<name>`, just as it does when listing peers. To retry a send with the same request ID, keep the original spelling.
+
+### Fixed (2026-12-30 — Memory on this computer works beside a proxy setting)
+
+- On a computer whose environment names a proxy (`HTTP_PROXY`, `HTTPS_PROXY`
+  or `ALL_PROXY`), the client asked for the memory daemon at `127.0.0.1` or
+  `localhost` through that proxy, which cannot reach it. Memory and the board
+  did not work, pairing ended with an error and `doctor` reported a fault,
+  until the user set `NO_PROXY`.
+  The client, the installers and the restore scripts now ask a daemon on this
+  computer directly. There is nothing to set. An app connected over HTTP
+  instead of through the client makes its own requests, by its own proxy rules.
+- A daemon at any other address, and a download from any other address, uses
+  the proxy as before.
+- A health check of a daemon on this computer no longer follows a redirect to
+  another computer. `doctor` and `connect` no longer report such a daemon as
+  healthy, and ask for its direct address instead.
+- `doctor` no longer advises `NO_PROXY` for a daemon on this computer.
+
+### Fixed (2026-12-30 — the installer keeps the Gemini CLI entry you have, and connects a Claude Code from npm on Windows)
+
+- Gemini CLI: running the installer again replaced the `pseudolife-memory` entry that was already there. An entry at another bank then pointed at this computer's bank, and settings of your own in it, such as `timeout` or `trust`, were gone (#2789). The installer now reads Gemini CLI's settings file itself, keeps the entry, and leaves a file that it cannot read as it is and says what is wrong with it.
+- If an earlier run replaced your entry: connect Gemini CLI to the other bank again with `pseudolife-mcp connect <address of that bank> --client gemini`. The login file of that bank is still on this computer, unless you had written the token into the entry itself; then you need the token or a new pairing code. Add your own settings, such as `timeout`, to the entry in `~/.gemini/settings.json` again.
+- Windows: the installer could not connect a Claude Code that npm had installed, and stopped at `missing required argument 'commandOrUrl'` (#2788). PowerShell had kept the `--` of the command for itself. The commands that `pseudolife-mcp connect` prints for you to type have the same correction.
+- Claude Code, Codex and Gemini CLI: for an entry whose `pseudolife-mcp` is no longer on disk, the installer said "already wired" and ended as a success, although the app could not start it. It now leaves the entry as it is, says what to correct in it, and ends with exit 5 when you had asked for that app. As before, an entry that names one of the client's numbered versions directly moves to the installed launcher, with a backup and without its `cwd`, also when that version is no longer on disk.
+- Gemini CLI: `pseudolife-mcp update` reads both the settings file under `GEMINI_CLI_HOME` and the one in your home folder. It could remove an older client version that only one of them still starts.
+- Windows with PowerShell 7.5 or later: an install that includes Codex ended with "Checkout, Compose inputs or images changed after startup", at every run, although everything was in place. It now finishes.
+
+### Fixed (2026-12-30 — The session hooks work beside a proxy setting)
+
+- On a computer whose environment, or Windows itself, names a proxy, the
+  hooks asked for the memory daemon at `127.0.0.1` or `localhost` through that
+  proxy, which cannot reach it. Sessions then started without their memory
+  briefing, and the prompt and session-end hooks did nothing. The hooks now ask
+  a daemon on this computer directly. A daemon at any other address uses the
+  proxy as before.
+- The hooks' files changed, so Codex 0.164 and later needs a new approval of
+  the plugin's hooks and does not run them until then. If you said yes to
+  Codex hook trust, `pseudolife-mcp update` carries your approvals over where
+  it can. Otherwise Codex asks you to approve the Pseudolife hooks again.
+
+### Added (2026-12-30 — Warn before a full bank deletes notes) [#2661]
+- From 80% of the note limit, new sessions warn that each new note at capacity permanently deletes an older note and explain how to raise the limit.
+
+### Fixed (2026-12-30 — Session handles and episode filters) [#2562]
+- Session starts now tell agents to leave the short handle off `memory_forget` and `memory_consolidation_candidates`. Empty matches with an episode filter explain that it needs the full episode ID.
+
+### Performance (2026-12-30 — Fewer delays during a dream) [#2553]
+- Searches and saves used to wait while a dream checked the database once for each ended session that had reported an outcome. The dream now checks those sessions in one query.
+
+### Fixed (2026-12-30 — Every review warning on the overview) [#2611]
+- The overview lists every reason the review queue needs attention, so a waiting queue no longer hides a failing judge.
+
+### Fixed (2026-12-30 — Fact history on the Graph page) [#2741]
+- History opens the versions of the selected fact even when it was saved under an alias or a name the graph spells differently.
+
+### Fixed (2026-12-30 — Older sessions in Episodes) [#2743]
+- Episodes shows the total number of sessions and lets you load more when only the newest 200 are visible.
+
+### Fixed (2026-12-30 — Console counts when the bank cannot open) [#2742]
+- The overview explains when the daemon cannot open the bank. An empty bank still shows zero counts.
+
+### Fixed (2026-12-29 — adding to a list after undoing a dream no longer stops every save) [#2783]
+
+- On a bank the retired Python daemon once wrote (0.27.0 or earlier), a list whose name has a special character, such as the micro sign in "latency µs", could hold the same value twice: once as a single value and once as an entry. Undoing a dream could cause that in 0.34.0. The next addition to that list then failed with an internal error, and no fact was saved after it until the next restart.
+- The two now become one entry, which keeps who said the value and when. A bank whose saves had stopped in this way saves again after the update, and stays so after a restart (#2485).
+
+### Fixed (2026-12-29 — what you forget or replace under a name with a special character stays gone) [#2485]
+
+- On a bank the retired Python daemon once wrote (0.27.0 or earlier), a few characters in a name, such as the micro sign in "latency µs", could lose data. Saving a fact could delete a different one whose name differed only in such a character ("latency μs", with the Greek letter). After a list with such a name was changed twice, with a restart between, no later fact was saved until the next restart, and those facts were lost. World facts with such a name got stuck in the same way, and one such lesson could make a dream drop the other lessons it had just learned.
+- What you remove, forget or replace under such a name now stays gone. Before, it came back at every restart.
+- Right after the update you see what your version before showed after a restart. So something you had removed, forgotten or replaced there can show once more. It stays until you remove or forget it again, and then it is gone for good. Where only one can show, the one confirmed last stays and the other becomes history: for a fact with a single value, a world fact, a lesson, and a list entry stored in two spellings.
+- A lesson with such a name now goes when the last note it was learned from is forgotten. Before, it could stay for good. In rare cases it still does, for example when you had forgotten all of its notes before this update (#2488). Forget such a lesson by name.
+- You have nothing to prepare. The new daemon puts such rows in order at its first start, however you update. If that fails, it changes nothing, serves your memory as before and says so at the start of a session.
+
+### Changed (2026-12-29 — The installer asks Docker which address is this computer's bank)
+
+- Before the installer gives an app this computer's own login, it asks Docker whether the address in the settings is one of this computer's at which the daemon's container is published. `localhost` counts too, and so does the address that `pseudolife-mcp expose` set up if this computer's bank answers there. A first install does not have to wait until the daemon answers.
+- For any other address the installer leaves the app as it is and says why, with the next step: the address of this computer's bank, or, for a bank on another computer, `--client-only --client <app> --daemon-url <address> --pairing-code <code>` with a code from `pseudolife-mcp invite <name>` there. For Antigravity it names the steps in `docs/guide/providers.md`. After a change of port it also names the command that moves the apps that are already set up: `pseudolife-mcp connect <new address> --leaving <old address> --only-leaving --yes`. It leaves an app that is connected to another bank where it is.
+- If Docker works on another computer or through a TCP address (`DOCKER_HOST=tcp://...`), or the program that `PSEUDOLIFE_DOCKER` names has no `docker context inspect`, Docker cannot say where the container is published, and the same line comes.
+- `--client-only` works as before.
+- The installer waits for the daemon at the address Docker publishes. An installation on another port than 8765 ended with "daemon not healthy yet" although its daemon was healthy.
+
+### Performance (2026-12-24 — recall and `memory_graph` hold up other sessions for a shorter time)
+
+- `memory_recall`, the Console's recall view and `memory_graph` for one entity read the graph of entities and links several times per call, and other sessions cannot save while they do. Each read now takes much less time on a bank with many entities and links. The answers, and the moments at which the graph is read, are the same.
+
 ## [0.34.0] - 2026-12-29 — App logins stay with their banks, changing banks takes one command, and a first install says what it needs
 
 ### Upgrading Codex hooks
