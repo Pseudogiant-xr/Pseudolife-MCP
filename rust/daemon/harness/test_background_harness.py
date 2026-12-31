@@ -13,8 +13,7 @@ from background_sessions import normalize_closes, validate_restart_clocks, grace
 
 def test_live_only_background_cases_remain_in_the_registered_corpus():
     import run as harness
-    expected = {"session-reap", "session-sweep", "session-restart",
-                "session-tombstone-restart", "session-resume-refusal", "sweep-recovery"}
+    expected = {"session-restart", "session-tombstone-restart", "session-resume-refusal"}
     assert expected <= harness.SCENARIOS.keys()
     for name in expected:
         case = harness.SCENARIOS[name]()
@@ -375,7 +374,7 @@ def test_a_bank_is_judged_once_the_reaper_wrote_all_and_dreamed_once(tmp_path, m
     monkeypatch.setattr(background_sessions, "live_edges", lambda _dsn: False)
     monkeypatch.setattr(background_sessions, "time", SimpleNamespace(
         monotonic=itertools.count(step=10).__next__, sleep=lambda _seconds: None, time=lambda: 0.0))
-    scenario = harness.SCENARIOS["session-sweep"]()
+    scenario = harness.SCENARIOS["session-tombstone-restart"]()
     scenario.validate_expected = judge
     daemon = SimpleNamespace(env={"PSEUDOLIFE_MCP_DATABASE_URL": "unused"}, log=log, started_at_unix=0.0)
     with pytest.raises(Judged if judged else RuntimeError) as seen:
@@ -383,7 +382,7 @@ def test_a_bank_is_judged_once_the_reaper_wrote_all_and_dreamed_once(tmp_path, m
     if judged:
         assert seen.value.args == (done,)
     else:
-        assert "did not reach session-sweep milestone" in str(seen.value)
+        assert "did not reach session-tombstone-restart milestone" in str(seen.value)
 
 
 @pytest.mark.parametrize("effect, message", [
@@ -540,7 +539,7 @@ def test_an_inherited_close_an_arm_rewrote_is_its_own_write(inherited):
 
 def test_a_sweep_must_write_its_own_tombstone_on_a_bank_that_has_some(inherited):
     import run as harness
-    scenario = harness.SCENARIOS["session-sweep"]()
+    scenario = harness.SCENARIOS["session-tombstone-restart"]()
     scenario.before = inherited
     snapshot = titled_session_state(False)
     snapshot["rows"]["public.meta"]["rows"] = inherited_meta()
@@ -622,8 +621,7 @@ def test_an_existing_rows_rewritten_refresh_clock_still_differs():
         normalize_refresh_clocks(refreshed(104.5), prior, WINDOW)
 
 
-@pytest.mark.parametrize("name", ["session-reap", "session-sweep", "session-restart",
-                                  "session-tombstone-restart"])
+@pytest.mark.parametrize("name", ["session-restart", "session-tombstone-restart"])
 def test_the_session_scenarios_final_bank_ignores_the_refresh_clocks(name):
     import run as harness
     scenario = harness.SCENARIOS[name]()

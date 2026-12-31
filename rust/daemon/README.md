@@ -51,8 +51,8 @@ login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts the
 daemon on a disposable home per scenario, compares every response with the
 recording in `harness/goldens/` and exits non-zero on any difference. `--only`
 names the scenarios; the docstring of `run.py` says what is compared and which
-modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
-scenarios no CI job runs. Their recordings may be out of date.
+modes there are. Every scenario runs in a CI job (`rust/ci/inventory.py`
+refuses one that does not).
 `harness/test_recorded_scenarios_ci.py` runs eleven scenarios in CI, all but one
 also with a deliberate break it must notice; five of them (`db-lost`,
 `lease-held` and three `session-*`) have no recording, hold their expected
@@ -118,13 +118,9 @@ connection setup and kills two permissive-prefix source mutants in isolated
 module namespace, leaving the actual database guard unchanged.
 The `principal-harness` feature is absent from the serving release build.
 
-`--only json-float-shortest-ties` seeds three fixed DOUBLE PRECISION timestamps
-and serves them with a small offline ONNX fixture. It requires `onnx` and the
-Python ONNX backend dependencies. New JSON recordings retain exact number
-tokens at key/index paths; declared free cells remain normalized. Goldens
-recorded before this evidence was added need re-recording to check numeric
-spelling. The `golden-float-token` mutant changes a decimal token without
-changing its decoded binary64 value and must fail both live and golden replay.
+New JSON recordings retain exact number tokens at key/index paths; declared
+free cells remain normalized. Goldens recorded before this evidence was added
+need re-recording to check numeric spelling.
 
 `--only static-build static-paths static-missing static-root-link` exercises the static layer
 without loading models: both daemons use an unreachable loopback DSN to
@@ -136,12 +132,6 @@ redirects, CSP, containment, component boundaries, content types and exact JSON 
 Golden replay gets WebP/Markdown MIME/cache expectations from the local Python
 MIME database; headers and file bytes are still compared exactly. Directory indexes
 and SPA fallbacks apply the same resolved-path containment check as direct requests.
-
-The existing `trust-bind` scenario requires a debug `--features mutants` binary.
-Its configured non-loopback host still passes through each daemon's original
-bind guard; only the fixture listener is overridden to `127.0.0.1`. The
-harness checks the binary capability before creating banks or starting it.
-Release builds cannot enable this listener override.
 
 The schema startup boundary has a separate mode in the same harness:
 

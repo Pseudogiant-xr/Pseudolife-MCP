@@ -2060,7 +2060,7 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("CLI W1-C golden harness", "@golden --golden", "@golden"),
     ("CLI W1-C golden harness", "$golden = $rows |", "$golden = @('move') |"),
     ("Daemon background pruning golden", "rust/daemon/harness/test_background_harness.py", ""),
-    ("Daemon background pruning golden", "sweep-pruning", "session-reap"),
+    ("Daemon background pruning golden", "sweep-pruning", "session-restart"),
     ("Daemon background pruning golden", "run.py golden", "run.py golden --record"),
 ])
 def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new):

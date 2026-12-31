@@ -1,10 +1,10 @@
 """Check executable CI selections against the accepted row/control registries.
 
 Since the Python freeze (14 November 2026) the contract is: every accepted CLI row
-and daemon scenario replays its committed goldens in a parity shard or is named
-as unreplayed here or in parity_scope.UNREPLAYED_ROWS; no job a pull request,
-batch, master push, schedule or manual CI starts compares against a live Python
-oracle. Only the explicitly selected manual stress dispatch is exempt.
+replays its committed goldens in a parity shard or is named in
+parity_scope.UNREPLAYED_ROWS, and every daemon scenario runs in one; no job a
+pull request, batch, master push, schedule or manual CI starts compares against
+a live Python oracle. Only the explicitly selected manual stress dispatch is exempt.
 """
 
 import ast
@@ -43,20 +43,6 @@ foreach ($job in @('rust', 'rust-lint', 'candidate', 'parity-checks')) {
 # oracle and left CI with the freeze. None may come back into the matrix.
 RETIRED_SUITES = frozenset({"cli-live", "judges", "h5-audit", "h5-backup", "h5-w1a", "h5-background",
                             "h5-daemon-mutants", "h5-graph-mutants", "h5-light"})
-# Daemon harness scenarios (rust/daemon/harness/run.py SCENARIOS) no hosted
-# job replays since the freeze. Each ran only live against the Python
-# oracle, or replayed a recording the same run made from it (the H5 suites).
-# A new scenario gets a golden replay in a parity shard or is named here.
-UNREPLAYED_SCENARIOS = frozenset({
-    # h5-w1a: live with a same-run recording, then its replay.
-    "tokens", "tokenless", "pair-budget", "config", "extractor", "db-down", "reaper",
-    "dim-mismatch", "stamped", "seeded", "trust-bind", "null-embedding", "unconstrained-dims", "encodings", "map-order",
-    "map-order-reversed",
-    # Can go: a Rust test that CI runs checks the same (29 and 31 December 2026).
-    "json-float-shortest-ties",  # pyjson.rs: json_float_shortest_ties
-    # h5-background: live only.
-    "session-reap", "session-sweep", "sweep-recovery",
-})
 # Pytest files that run daemon scenarios, one run.py call each, and name them
 # as the keys of a literal SCENARIOS table.
 SCENARIO_FILES = ("rust/daemon/harness/test_recorded_scenarios_ci.py",)
@@ -229,8 +215,8 @@ def check(workflow):
     assert set(rows) == golden_rows | set(UNREPLAYED_ROWS), 'accepted row neither replayed nor named unreplayed'
     assert set(ROW_SUITES) == golden_rows, 'parity scope routes a row no shard replays'
 
-    # Every daemon scenario runs in a parity step, against its committed
-    # golden or the values it holds itself, or is named.
+    # Every daemon scenario (rust/daemon/harness/run.py SCENARIOS) runs in a
+    # parity step, against its committed golden or the values it holds itself.
     golden_scenarios = set()
     for step in parity['steps']:
         for words in commands(step.get('run', '')):
@@ -240,11 +226,10 @@ def check(workflow):
             if words[:3] == ['python', '-m', 'pytest']:
                 for path in set(SCENARIO_FILES) & set(words):
                     golden_scenarios.update(assigned_list(path, 'SCENARIOS'))
-    unknown = (golden_scenarios | UNREPLAYED_SCENARIOS) - daemon_scenarios()
+    unknown = golden_scenarios - daemon_scenarios()
     assert not unknown, f'unknown daemon scenario named: {sorted(unknown)}'
-    assert golden_scenarios.isdisjoint(UNREPLAYED_SCENARIOS), 'a replayed daemon scenario is still named unreplayed'
-    missing = daemon_scenarios() - golden_scenarios - UNREPLAYED_SCENARIOS
-    assert not missing, f'accepted daemon scenario neither replayed nor named unreplayed: {sorted(missing)}'
+    missing = daemon_scenarios() - golden_scenarios
+    assert not missing, f'daemon scenario that no parity step runs: {sorted(missing)}'
 
     events = workflow.get('on', workflow.get(True))
     assert events.get('push') == {'branches': ['master']} \

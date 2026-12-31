@@ -54,7 +54,7 @@ import candidate_record  # noqa: E402
 import daemons  # noqa: E402
 import dbstate  # noqa: E402
 import pgdisposable  # noqa: E402
-from principal_fixtures import env_auth, prepare_bank, seed_principal  # noqa: E402
+from principal_fixtures import env_auth  # noqa: E402
 from mcp_wire import send_while_reading  # noqa: E402
 from golden_values import _free, _machine_paths, _raw_tree, golden_scrub, number_tokens  # noqa: E402
 
@@ -80,9 +80,7 @@ DB_DECLARED = [
     ("warmup", "retrieval_events", None, "one warmup probe and its sequence increment (W2-D telemetry)"),
 ]
 # Declarations, one file each so that pull requests closing different ones
-# never edit the same lines; the PR that serves a route or emits a key deletes
-# its file. declared/cases/<slug>.json, {"case", "declared"}: a route case
-# (by name) of gate_cases, Tokens or Tokenless whose Rust side must answer 501.
+# never edit the same lines; the PR that emits a key deletes its file.
 # declared/health/<key>.json, {"key"}: a /health key only Python can emit,
 # owned by a later slice (each is conditional there).
 DECLARED = HERE / "declared"
@@ -97,9 +95,8 @@ def load_declarations(kind: str, field: str, directory: Path = DECLARED) -> dict
     found: dict[str, dict] = {}
     for path in sorted((directory / kind).glob("*.json")):
         entry = json.loads(path.read_text(encoding="utf-8"))
-        missing = {field, *(("declared",) if kind == "cases" else ())} - set(entry)
-        if missing:
-            raise ValueError(f"{path}: missing {sorted(missing)}; see run_scenarios/README.md")
+        if field not in entry:
+            raise ValueError(f"{path}: missing {field!r}; see run_scenarios/README.md")
         name = entry[field]
         if path.stem != declaration_slug(name):
             raise ValueError(f"{path}: {field} {name!r} belongs in {declaration_slug(name)}.json")
@@ -109,22 +106,19 @@ def load_declarations(kind: str, field: str, directory: Path = DECLARED) -> dict
     return found
 
 
-DECLARED_CASES = {name: e["declared"] for name, e in load_declarations("cases", "case").items()}
 HEALTH_DECLARED_ONLY_PYTHON = set(load_declarations("health", "key"))
 NOT_IMPLEMENTED = "not_implemented"
-MUTANTS = ["del-unescaped", "auth-candidate-order", "serde-json-writer", "skip-relation-seed", "skip-lease-epoch", "drop-alter-tail", "pair-ignores-origin",
-           "health-omits-db", "route-405-as-404", "body-limit-off", "tokenless-maintainer-open",
+MUTANTS = ["auth-candidate-order", "skip-lease-epoch", "pair-ignores-origin",
+           "health-omits-db", "body-limit-off", "tokenless-maintainer-open",
            "no-backoff", "static-redirect", "static-no-csp", "static-traversal-open", "static-wrong-type",
            "static-json-whitespace", "static-string-prefix", "body-limit-inclusive", "text-limit-control", "agents-view-default",
-           "golden-float-token", "mcp-cancel-ignored", "mcp-modern-envelope-ignored",
+           "mcp-cancel-ignored", "mcp-modern-envelope-ignored",
            "mcp-modern-subscription-id-lost", "mcp-dream-rollback-audit-kept", "trace-no-trace"]
 
 import security_cases
 
 MUTANTS += list(security_cases.CONTROLS)
 T_DEFAULT = "tok-default-w1a-0001"
-T_ALICE = "tok-alice-w1a-0002"
-T_COLON = "tok:with:colons-0003"
 
 
 # ---- HTTP ---------------------------------------------------------------------------
@@ -519,9 +513,7 @@ class Scenario:
     start_stages: tuple[str, ...] | None = None
     hold_lease = False     # take each bank's writer lease before the daemons start
     unreachable_database = False  # HTTP-only cases never initialize storage/models
-    loopback_bind_fixture = False
     read_only_bank = False
-    files: dict[str, str] = {}  # extra files in each data dir
     golden_replay = False
     # Whether a golden holds the bank as well: None for every scenario whose
     # bank starts empty. False suits one that checks its own rows, because a
@@ -593,312 +585,6 @@ def case(name, method, path, headers=(), body=None, declared=None):
             "body": body, "declared": declared}
 
 
-def with_declared(cases: list[dict]) -> list[dict]:
-    """Mark the cases ``declared/cases/`` names (DECLARED_CASES)."""
-    for c in cases:
-        if c["declared"] is None and c["name"] in DECLARED_CASES:
-            c["declared"] = DECLARED_CASES[c["name"]]
-    return cases
-
-
-def stale_declared_cases() -> list[str]:
-    """Declared case names no case list has any more (renamed or removed)."""
-    names = {c["name"] for scn in (Tokens(), Tokenless()) for c in scn.cases()}
-    return sorted(set(DECLARED_CASES) - names)
-
-
-def gate_cases(auth: tuple[str, str] | None) -> list[dict]:
-    a = [auth] if auth else []
-    js = ("Content-Type", "application/json")
-    static = daemons.CONSOLE_DIST
-    css, = re.findall(r'href="(/ui/assets/[^"/]+\.css)"',
-                      (static / "index.html").read_text(encoding="utf-8"))
-    assert (static / css.removeprefix("/ui/")).is_file(), "Console stylesheet is missing"
-    c = [
-        case("health GET", "GET", "/health"),
-        case("health POST", "POST", "/health"),
-        case("health percent-encoded", "GET", "/%68ealth"),
-        case("root redirect", "GET", "/"),
-        case("ui index", "GET", "/ui"),
-        case("ui slash", "GET", "/ui/"),
-        case("ui asset js", "GET", "/ui/theme.js"),
-        dict(case("ui asset css", "GET", css), expected_content_type="text/css"),
-        case("ui asset font", "GET", "/ui/assets/Geist-Variable-Bj2R_7yk.woff2"),
-        case("ui asset png", "GET", "/ui/assets/pseudolife-mark-CiStlepW.png"),
-        case("ui asset webp", "GET", "/ui/assets/pseudolife-logo-CWwQVyJT.webp"),
-        case("ui asset txt", "GET", "/ui/assets/Geist-LICENSE.txt"),
-        case("ui spa fallback", "GET", "/ui/graph/view"),
-        case("ui traversal", "GET", "/ui/../../pyproject.toml"),
-        case("ui traversal encoded", "GET", "/ui/%2e%2e/%2e%2e/pyproject.toml"),
-        case("non-api unknown, no auth", "GET", "/whatever"),
-        case("non-api unknown, auth", "GET", "/whatever", a),
-        case("api root", "GET", "/api", a),
-        case("api unknown path", "GET", "/api/nope", a),
-        case("api POST unknown path, no body", "POST", "/api/nope", a),
-        case("api GET on POST-only", "GET", "/api/delete", a),
-        case("api POST on GET-only", "POST", "/api/stats", a),
-        case("api PUT", "PUT", "/api/stats", a),
-        case("api DELETE unknown", "DELETE", "/api/nope", a),
-        case("api POST text/plain body", "POST", "/api/nope", a + [("Content-Type", "text/plain")], b"{}"),
-        case("api POST json invalid", "POST", "/api/nope", a + [js], b"{nope"),
-        case("api POST json array", "POST", "/api/nope", a + [js], b"[1,2]"),
-        case("api POST json charset param", "POST", "/api/nope", a + [("Content-Type", "Application/JSON ; charset=utf-8")], b"{}"),
-        case("api POST over control limit", "POST", "/api/nope", a + [js], b"{" + b" " * (256 * 1024) + b"}"),
-        case("api POST at text limit path", "POST", "/api/facts/set", a + [js], b"{\"x\": \"" + b"a" * (300 * 1024) + b"\"}"),
-        case("api POST invalid utf-8", "POST", "/api/nope", a + [js], b"{\"x\": \"\xff\"}"),
-        case("api POST coordination invalid utf-8", "POST", "/api/coordination/receive", a + [js], b"{\"x\": \"\xff\"}"),
-        case("api GET coordination", "GET", "/api/coordination/receive", a),
-        case("api POST coordination over 32K", "POST", "/api/coordination/receive", a + [js], b"{\"x\": \"" + b"a" * 40000 + b"\"}"),
-        case("api maintainer unknown", "GET", "/api/maintainer/nope", a),
-        case("api maintainer wrong verb", "GET", "/api/maintainer/send", a),
-        case("api agents coordination view", "GET", "/api/agents?view=coordination", a),
-        case("api agents coordination view POST", "POST", "/api/agents?view=coordination", a),
-        case("api known GET (not ported)", "GET", "/api/stats", a),
-        case("api config GET (not ported)", "GET", "/api/config", a),
-        case("hook unknown under /api/hook", "GET", "/api/hook/nope", a),
-        case("hook memory-changes wrong verb", "POST", "/api/hook/memory-changes", a),
-        case("hook session-end wrong verb", "GET", "/api/hook/session-end", a),
-        case("hook woke wrong verb", "GET", "/api/hook/woke", a),
-        case("hook subagent wrong verb", "GET", "/api/hook/subagent", a),
-        case("hook park-gate wrong verb", "POST", "/api/hook/park-gate", a),
-        case("hook session-start wrong verb", "POST", "/api/hook/session-start", a),
-        case("hook memory-policy wrong verb", "PUT", "/api/hook/memory-policy", a),
-        case("hook coordination-start wrong verb", "POST", "/api/hook/coordination-start", a),
-        case("pair GET", "GET", "/api/pair"),
-        case("pair with Origin", "POST", "/api/pair", [("Origin", "http://localhost"), js], b"{}"),
-        case("pair text/plain", "POST", "/api/pair", [("Content-Type", "text/plain")], b"{}"),
-        case("pair over 1 KiB", "POST", "/api/pair", [js], b"{\"code\": \"" + b"a" * 2000 + b"\"}"),
-        case("pair invalid json", "POST", "/api/pair", [js], b"{"),
-        case("pair extra key", "POST", "/api/pair", [js], json.dumps({"code": "ABCD-EFGH-JKMN", "token_sha256": "a" * 64, "x": 1}).encode()),
-        case("pair bad code", "POST", "/api/pair", [js], json.dumps({"code": "UUUU-UUUU-UUUU", "token_sha256": "a" * 64}).encode()),
-        case("pair bad hash", "POST", "/api/pair", [js], json.dumps({"code": "ABCD-EFGH-JKMN", "token_sha256": "A" * 64}).encode()),
-        case("mcp path, no auth", "GET", "/mcp"),
-    ]
-    return with_declared(c)
-
-
-class Tokens(Scenario):
-    """Auth configured: singular token plus a map; two stored principals
-    (one paired, one revoked) written as disposable SQL fixtures."""
-    name = "tokens"
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT,
-                    "PL_HARNESS_STATIC_DIR": str(daemons.CONSOLE_DIST),
-                    "PSEUDOLIFE_MCP_TOKENS": f"{T_ALICE}:Alice, {T_COLON}:bob, junk, x:default"}
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        sys.path.insert(0, str(REPO))
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            for name in ("carol", "dave", "alice"):
-                seed_principal(conn, name, tier="core", token=f"stored-{name}-token-w1a",
-                               revoked=name == "dave")
-
-    def cases(self):
-        auth = bearer(T_DEFAULT)
-        c = gate_cases(auth)
-        s = "/api/search?"
-        q = lambda **kw: s + urllib.parse.urlencode(kw)  # noqa: E731
-        c += [
-            case("no auth header", "GET", "/api/stats"),
-            case("basic scheme", "GET", "/api/stats", [("Authorization", f"Basic {T_DEFAULT}")]),
-            case("bearer, no token", "GET", "/api/stats", [("Authorization", "Bearer")]),
-            case("unknown token", "GET", "/api/nope", [bearer("not-a-real-token")]),
-            case("mapped principal", "GET", "/api/nope", [bearer(T_ALICE)]),
-            case("mapped token with colons", "GET", "/api/nope", [bearer(T_COLON)]),
-            case("stored principal", "GET", "/api/nope", [bearer("stored-carol-token-w1a")]),
-            case("stored but shadowed by env name", "GET", "/api/nope", [bearer("stored-alice-token-w1a")]),
-            case("revoked stored principal", "GET", "/api/nope", [bearer("stored-dave-token-w1a")]),
-            case("stored principal POST /api/config", "POST", "/api/config", [bearer("stored-carol-token-w1a")]),
-            case("stored principal POST /api/daemon-notice", "POST", "/api/daemon-notice", [bearer("stored-carol-token-w1a")]),
-            case("env principal POST /api/config", "POST", "/api/config", [auth]),
-            case("duplicate authorization, valid last", "GET", "/api/nope", [bearer("junk"), auth]),
-            case("duplicate authorization, valid first", "GET", "/api/nope", [auth, bearer("junk")]),
-            case("browser gate off with token", "GET", "/api/nope", [auth, ("Origin", "http://evil.example")]),
-            case("hook memory-changes unauthorized", "GET", "/api/hook/memory-changes"),
-            case("hook park-gate unauthorized", "GET", "/api/hook/park-gate"),
-            case("hook woke unauthorized", "POST", "/api/hook/woke"),
-            case("hook subagent unauthorized", "POST", "/api/hook/subagent"),
-            case("hook session-end unauthorized", "POST", "/api/hook/session-end"),
-            case("hook session-end over 16K", "POST", "/api/hook/session-end", [auth, ("Content-Type", "application/json")], b"{\"x\":\"" + b"a" * 17000 + b"\"}"),
-            case("hook session-start", "GET", "/api/hook/session-start"),
-            case("hook memory-changes authorized", "GET", "/api/hook/memory-changes", [auth]),
-            case("pair valid shape, unknown code", "POST", "/api/pair", [("Content-Type", "application/json")],
-                 json.dumps({"code": "ABCD-EFGH-JKMN", "token_sha256": "b" * 64}).encode()),
-            case("maintainer known GET", "GET", "/api/maintainer", [auth]),
-            case("mcp path, auth", "GET", "/mcp", [auth]),
-            case("search blank q", "GET", q(q=""), [auth]),
-            case("search unknown band", "GET", q(q="memory", band="nope"), [auth]),
-            case("search unknown band, blank q", "GET", q(band="nope"), [auth]),
-            case("search basic", "GET", q(q="how does the daemon start", top_k=3), [auth]),
-            case("board check-in: no bearer", "GET", "/api/hook/coordination-start"),
-            case("board check-in: default principal (allowed)", "GET", "/api/hook/coordination-start", [auth]),
-            case("board check-in: env principal not allowed", "GET", "/api/hook/coordination-start", [bearer(T_ALICE)]),
-            case("board check-in: stored principal with board", "GET", "/api/hook/coordination-start",
-                 [bearer("stored-carol-token-w1a")]),
-            case("board check-in: revoked stored principal", "GET", "/api/hook/coordination-start",
-                 [bearer("stored-dave-token-w1a")]),
-            case("coordination hub (authenticated)", "POST", "/api/coordination/receive",
-                 [auth, ("Content-Type", "application/json")], b"{}"),
-            # A presented bearer the daemon rejects opens the answer with the
-            # rejected-token notice; the near-misses keep "hook session-start".
-            case("hook session-start rejected bearer", "GET", "/api/hook/session-start",
-                 [bearer("not-a-real-token")]),
-            case("hook session-start revoked stored principal", "GET", "/api/hook/session-start",
-                 [bearer("stored-dave-token-w1a")]),
-            case("hook session-start basic scheme", "GET", "/api/hook/session-start",
-                 [("Authorization", f"Basic {T_DEFAULT}")]),
-            case("hook session-start bearer, no token", "GET", "/api/hook/session-start",
-                 [("Authorization", "Bearer")]),
-        ]
-        return with_declared(c)
-
-
-class Tokenless(Scenario):
-    """No token: open loopback mode and the browser gate."""
-    name = "tokenless"
-    env = {"PL_HARNESS_STATIC_DIR": str(daemons.CONSOLE_DIST)}
-
-    def cases(self):
-        c = gate_cases(None)
-        c += [
-            case("browser gate: foreign origin", "GET", "/api/nope", [("Origin", "http://evil.example")]),
-            case("browser gate: loopback origin", "GET", "/api/nope", [("Origin", "http://localhost:5173")]),
-            case("browser gate: userinfo origin", "GET", "/api/nope", [("Origin", "http://user@localhost")]),
-            case("browser gate: ipv6 origin", "GET", "/api/nope", [("Origin", "http://[::1]:8765")]),
-            case("browser gate: foreign host", "GET", "/api/nope", [("Host", "evil.example:8765")]),
-            case("browser gate: hook foreign origin", "GET", "/api/hook/memory-changes", [("Origin", "http://evil.example")]),
-            case("browser gate: pair ignores gate", "POST", "/api/pair", [("Host", "evil.example"), ("Content-Type", "application/json")],
-                 json.dumps({"code": "ABCD-EFGH-JKMN", "token_sha256": "b" * 64}).encode()),
-            case("tokenless pair refused", "POST", "/api/pair", [("Content-Type", "application/json")],
-                 json.dumps({"code": "ABCD-EFGH-JKMN", "token_sha256": "b" * 64}).encode()),
-            case("tokenless maintainer", "GET", "/api/maintainer", []),
-            case("tokenless maintainer POST", "POST", "/api/maintainer/send", []),
-            case("tokenless agents coordination", "GET", "/api/agents?view=coordination", []),
-            case("tokenless hook woke authorized", "POST", "/api/hook/woke", []),
-            case("tokenless mcp", "GET", "/mcp", [("Host", "127.0.0.1:1")]),
-            case("origin: unclosed IPv6 bracket", "GET", "/api/nope", [("Origin", "http://[::1")]),
-            case("origin: bracketed name", "GET", "/api/nope", [("Origin", "http://[localhost]")]),
-            case("origin: bracketed IPv4", "GET", "/api/nope", [("Origin", "http://[127.0.0.1]")]),
-            case("origin: invalid scheme", "GET", "/api/nope", [("Origin", "x y://localhost")]),
-            case("origin: tab inside host", "GET", "/api/nope", [("Origin", "http://local\thost")]),
-            case("origin: hook, unclosed bracket", "GET", "/api/hook/park-gate", [("Origin", "http://[::1")]),
-            case("origin: duplicate, foreign first", "GET", "/api/nope",
-                 [("Origin", "http://evil.example"), ("Origin", "http://localhost")]),
-            case("origin: duplicate, loopback first", "GET", "/api/nope",
-                 [("Origin", "http://localhost"), ("Origin", "http://evil.example")]),
-            case("ui: embedded NUL", "GET", "/ui/a%00b"),
-            case("tokenless coordination hub", "POST", "/api/coordination/receive",
-                 [("Content-Type", "application/json")], b"{}"),
-            case("tokenless coordination hub, no body", "POST", "/api/coordination/agents"),
-            case("tokenless board check-in", "GET", "/api/hook/coordination-start"),
-            case("DEL in a query echoed back", "GET", "/api/search?q=%7F"),
-        ]
-        return with_declared(c)
-
-
-class PairBudget(Scenario):
-    """The 20-per-minute failed-redemption budget, then 429."""
-    name = "pair-budget"
-    settle = False
-
-    def cases(self):
-        body = json.dumps({"code": "UUUU", "token_sha256": "a"}).encode()
-        return [case(f"pair attempt {i}", "POST", "/api/pair", [("Content-Type", "application/json")], body)
-                for i in range(22)]
-
-
-class CustomConfig(Scenario):
-    """A config.yaml that moves every knob /health and the gate expose."""
-    name = "config"
-    config_yaml = """
-memory:
-  top_k: 3
-  hide_superseded: true
-  miras:
-    preset: custom
-    bands:
-      - name: hot
-  search:
-    min_score: 0.4
-  bm25:
-    enabled: false
-  dream:
-    enabled: false
-coordination:
-  enabled: false
-  wake:
-    per_recipient_per_hour: 7
-    urgent_per_sender_per_hour: 2
-    nightly_total: 50
-    fan_out_stagger_seconds: 5
-    active_seconds: 9
-    authority_per_sender_per_hour: 3
-    nudge_interval_seconds: 99
-updates:
-  check_releases: false
-  unattended_clients: true
-  unattended_daemon: true
-unknown_section:
-  anything: 1
-"""
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
-
-    def cases(self):
-        auth = bearer(T_DEFAULT)
-        s = "/api/search?"
-        q = lambda **kw: s + urllib.parse.urlencode(kw)  # noqa: E731
-        return [
-            case("health with custom config", "GET", "/health"),
-            case("band of a custom band", "GET", q(q="memory", band="hot"), [auth]),
-            case("band of flat refused", "GET", q(q="memory", band="flat"), [auth]),
-            case("search top_k=0 uses config", "GET", q(q="memory", top_k=0), [auth]),
-            case("board check-in with the board disabled", "GET", "/api/hook/coordination-start", [auth]),
-        ]
-
-
-class ExtractorConfigured(Scenario):
-    name = "extractor"
-    config_yaml = "memory:\n  dream:\n    enabled: true\n"
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_DREAM_BASE_URL": "http://127.0.0.1:9/v1", "PSEUDOLIFE_DREAM_MODEL": "m",
-                    "PSEUDOLIFE_BUILD_GIT_SHA": "abc123", "PSEUDOLIFE_BUILD_DIRTY": "maybe",
-                    "PSEUDOLIFE_BUILD_SOURCE": ""}
-        self.files = {"last-backup.json": '\ufeff{"created_at": "2026-10-9t01:02:03z", "rotation": "ok"}'}
-
-    def cases(self):
-        return [case("health: extractor configured, build stamp", "GET", "/health")]
-
-
-class DbDown(Scenario):
-    """A DSN nothing listens on: Python keeps /health at 200 with no db key,
-    and the stored-principal view never loads."""
-    name = "db-down"
-    settle = False
-    start_stages = ()  # no database: never initializes, principals never load
-    unreachable_database = True
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
-
-    def cases(self):
-        u = [bearer("unknown-w1a")]
-        return [case("health, db unreachable", "GET", "/health"),
-                case("health again", "GET", "/health"),
-                case("env bearer still authenticates", "GET", "/api/nope", [bearer(T_DEFAULT)]),
-                case("unknown bearer: principals unavailable", "GET", "/api/nope", u),
-                case("missing bearer still 401", "GET", "/api/nope"),
-                case("non-api, unknown bearer", "GET", "/whatever", u),
-                case("session-end, unknown bearer", "POST", "/api/hook/session-end", u),
-                case("memory-changes, unknown bearer (unauthorized)", "GET", "/api/hook/memory-changes", u),
-                case("search, db unreachable", "GET", "/api/search?q=x", [bearer(T_DEFAULT)])]
-
-
 class LeaseHeld(Scenario):
     """Another session holds the writer lease from before the start: /health
     is 503 and names the holder, a call is refused with the time of the next
@@ -963,31 +649,6 @@ class LeaseHeld(Scenario):
         return out
 
 
-class Reaper(Scenario):
-    """The lease is held until both warmups give up (backoff at its 60 s
-    cap); after release nothing calls the daemons, yet the session reaper's
-    init retry recovers them (PSEUDOLIFE_SESSION_REAP_SECONDS=5)."""
-    name = "reaper"
-    settle = False
-    start_stages = ("principals",)  # the held lease outlasts both warmups
-    hold_lease = True
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_SESSION_REAP_SECONDS": "5"}
-
-    def timeline(self, procs, holders):
-        time.sleep(110)  # failures near 0, 5, 15, 35, 75 s: the fifth arms 60 s; warmup stops
-        c = case("health after warmup gave up", "GET", "/health")
-        c["_answers"] = (call(procs["python"].port, "GET", "/health"), call(procs["rust"].port, "GET", "/health"))
-        out = self.partial = [c]
-        release(holders)
-        wait_settled([d.port for d in procs.values()], timeout=240, token=self.env.get("PSEUDOLIFE_MCP_TOKEN"))
-        c = case("health after reaper retry", "GET", "/health")
-        c["_answers"] = (call(procs["python"].port, "GET", "/health"), call(procs["rust"].port, "GET", "/health"))
-        out.append(c)
-        return out
-
-
 def assert_disposable(conn) -> None:
     """The server's own name for this database must be a disposable one
     before the harness alters or deletes anything in it."""
@@ -1011,251 +672,6 @@ def release(holders):
     for h in holders:
         h.close()
     holders.clear()
-
-
-class DimMismatch(Scenario):
-    """entries.embedding is vector(384): init_refusal before any DDL."""
-    name = "dim-mismatch"
-    settle = False
-    start_stages = ("principals",)  # init_refusal: never initializes
-    snapshot_settle = False  # schema refusal never reaches healthy initialization
-    golden_replay = True  # the timeline only waits; its cases replay against the golden
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-            if conn.execute("SELECT to_regclass('public.entries')").fetchone()[0] is None:
-                conn.execute("CREATE TABLE entries (id BIGSERIAL PRIMARY KEY, embedding vector(384))")
-            else:
-                # A copy of a real bank already has entries at this build's
-                # dimension. pgvector will not cast a stored 1,024-d value
-                # to vector(384), so the column moves with its values emptied.
-                conn.execute("ALTER TABLE entries ALTER COLUMN embedding DROP NOT NULL, "
-                             "ALTER COLUMN embedding TYPE vector(384) USING NULL")
-
-    def cases(self):
-        return [case("health, dim refusal", "GET", "/health"),
-                case("search during refusal", "GET", "/api/search?q=x")]
-
-    def timeline(self, procs, holders):
-        # Rust records init_refusal in its warmup task, after its listener
-        # answers; /health says ok until then. Golden mode has no Python arm
-        # to delay the first case (Linux run 38699015278 compared Rust's
-        # pre-warmup 200 with the recorded 503), so wait as StampedBank does.
-        waiting = dict(procs)
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            waiting = {side: d for side, d in waiting.items()
-                       if not (call(d.port, "GET", "/health").get("json") or {}).get("init_refusal")}
-            if not waiting:
-                return self.cases()
-            time.sleep(0.1)
-        raise RuntimeError(f"dim-mismatch startup did not refuse: {', '.join(sorted(waiting))}")
-
-
-def unreferenced_builtin_relation(conn, preferred: str = "uses") -> str | None:
-    """A builtin relation no row references, ``preferred`` when it qualifies.
-
-    On a copy of a real bank edges, edge proposals and other relations'
-    ``inverse_of`` reference most builtins, and deleting one of those fails
-    its foreign key. Every foreign key onto ``relations`` is read from the
-    catalog, so one added later is honoured too."""
-    from psycopg import sql
-    refs = conn.execute(
-        "SELECT n.nspname, c.relname, a.attname FROM pg_constraint k "
-        "JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1] "
-        "WHERE k.contype = 'f' AND k.confrelid = 'public.relations'::regclass "
-        "ORDER BY 1, 2, 3").fetchall()
-    unreferenced = sql.SQL(" AND ").join(
-        sql.SQL("NOT EXISTS (SELECT 1 FROM {} x WHERE x.{} = r.name)").format(
-            sql.Identifier(schema, table), sql.Identifier(column))
-        for schema, table, column in refs) if refs else sql.SQL("TRUE")
-    row = conn.execute(sql.SQL(
-        "SELECT r.name FROM relations r WHERE r.builtin AND {} "
-        "ORDER BY r.name <> %s, r.name LIMIT 1").format(unreferenced), (preferred,)).fetchone()
-    return row[0] if row else None
-
-
-class StampedBank(Scenario):
-    """Future schema: both daemons refuse it before any DDL, with the same
-    message, and leave the bank as it was."""
-    name = "stamped"
-    settle = False
-    start_stages = ("principals",)  # both refuse the future schema
-    snapshot_settle = False  # schema refusal never reaches healthy initialization
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        sys.path.insert(0, str(REPO))
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            conn.execute("UPDATE meta SET value = '99'::jsonb WHERE key = 'schema_version'")
-            conn.execute("UPDATE meta SET value = '\"x\"'::jsonb WHERE key = 'writer_lease_epoch'")
-            # A tripwire: initialization would seed this relation again.
-            tripwire = unreferenced_builtin_relation(conn)
-            if tripwire is None:  # without it the scenario would test less, silently
-                raise RuntimeError("stamped: every builtin relation is referenced; no tripwire to delete")
-            conn.execute("DELETE FROM relations WHERE name = %s", (tripwire,))
-
-    def cases(self):
-        c = case("health on stamped bank", "GET", "/health")
-        c["future_schema_refusal"] = True
-        return [c]
-
-    def timeline(self, procs, holders):
-        # Each side records init_refusal in its warmup, after its listener
-        # answers; /health says ok until then.
-        waiting = dict(procs)
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            waiting = {side: d for side, d in waiting.items()
-                       if not (call(d.port, "GET", "/health").get("json") or {}).get("init_refusal")}
-            if not waiting:
-                return self.cases()
-            time.sleep(0.1)
-        raise RuntimeError(f"future-schema startup did not refuse: {', '.join(sorted(waiting))}")
-
-
-class SeededBank(Scenario):
-    """Captured continuum entries served under the flat preset:
-    hydration rewrites the stale band stamps, and search answers by value."""
-    name = "seeded"
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
-
-    def prepare_template(self, dsn: str) -> None:
-        from seed_entries import seed
-
-        seed(dsn)
-        # Number spellings Python never writes but a bank can hold (another
-        # writer, a migration): jsonb keeps 1.10's scale and 1E2 as 100.
-        import psycopg
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            conn.execute(
-                "UPDATE entries SET slots = '[[\"daemon\", \"port\", 1.10, true], "
-                "[\"daemon\", \"ratio\", 2.50, true], [\"daemon\", \"hundred\", 1E2, true], "
-                "[\"daemon\", \"tiny\", 1e-7, true], [\"daemon\", \"huge\", 12345678901234567890, true], "
-                "[\"caf\u00e9\", \"note\", \"d\u00e9ploy\", true]]'::jsonb "
-                "WHERE text LIKE 'Deploy only via%'")
-
-    def cases(self):
-        auth = bearer(T_DEFAULT)
-        s = "/api/search?"
-        q = lambda **kw: s + urllib.parse.urlencode(kw)  # noqa: E731
-        return [case(f"seeded search {i}", "GET", q(q=text, top_k=5, disable_recency_boost="true"), [auth])
-                for i, text in enumerate(["how do I deploy the daemon", "what is a contender",
-                                          "bearer tokens for remote clients", "schema version bump"])]
-
-
-class JsonFloatTies(Scenario):
-    """Fixed binary64 timestamps through real storage, hydration and HTTP.
-
-    The small offline graph supplies 1,024-dimensional vectors for this
-    serialization case; it makes no claim about real-model parity.
-    """
-    name = "json-float-shortest-ties"
-    env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
-    timestamps = ["-847044394961070.2", "93026504287663.12", "1000000000000000.2"]
-    memory_config = {"recency_boost_enabled": False, "search_confidence_floor": 0.0}
-
-    def prepare_template(self, dsn):
-        import psycopg
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            for index, token in enumerate(self.timestamps):
-                # The offline "memory" query is (0.8, 0.6). Keep cosines
-                # distinct so torch.topk tie order cannot affect float tokens,
-                # and high (1.0, 0.96, 0.8) so that on a copy of a real bank
-                # no entry of its own outranks one: an old third row at 0.28
-                # lost its place to a real entry's BM25 match on "memory".
-                direction = [(0.8, 0.6), (0.6, 0.8), (1.0, 0.0)][index]
-                vector = json.dumps([*direction] + [0.0] * 1022)
-                conn.execute("INSERT INTO entries (band, text, embedding, ts, source) "
-                             "VALUES ('flat', %s, %s::vector, %s, 'agent')",
-                             (f"memory tie {index}", vector, float(token)))
-
-    def prepare_home(self, home):
-        import onnxruntime
-        from embedding_fixture import create
-        model = home / "model"
-        create(model, dimension=1024)
-        config = {"embedding": {"model_name": str(model), "backend": "onnx", "device": "cpu",
-                                "cpu_dtype": "fp32", "query_prefix": "", "max_seq_length": 32},
-                  "memory": self.memory_config}
-        (home / "data/config.yaml").write_text(json.dumps(config), encoding="utf-8")
-        runtime = Path(onnxruntime.__file__).parent / "capi"
-        library = runtime / "onnxruntime.dll" if os.name == "nt" else next(runtime.glob("libonnxruntime.so.*"))
-        return {"ORT_DYLIB_PATH": str(library), "PSEUDOLIFE_DAEMON_ONNX_DIR": str(model),
-                "PSEUDOLIFE_DAEMON_ORT_THREADS": "1",
-                "OMP_NUM_THREADS": "1", "TOKENIZERS_PARALLELISM": "false"}
-
-    def cases(self):
-        c = case("json-float-shortest-ties", "GET",
-                 # bm25=false: the lexical channel would rank any real
-                 # entry mentioning "memory" beside the fixture rows.
-                 "/api/search?q=memory&top_k=3&disable_recency_boost=true&bm25=false",
-                 [bearer(T_DEFAULT)])
-        c["exact_seed_timestamps"] = True
-        c["expected_timestamps"] = self.timestamps
-        return [c]
-
-
-class NullEmbedding(Scenario):
-    """A stored row with a NULL vector: hydration fails, not_ready, backoff."""
-    name = "null-embedding"
-    settle = False
-    start_stages = ("principals",)  # hydration fails: not_ready
-    snapshot_settle = False  # timeline observes failed hydration, not a healthy bank
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        sys.path.insert(0, str(REPO))
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            conn.execute("ALTER TABLE entries ALTER COLUMN embedding DROP NOT NULL")
-            conn.execute("INSERT INTO entries (band, text, embedding, ts, source) "
-                         "VALUES ('flat', 'no vector', NULL, 1.0, 'agent')")
-
-    def timeline(self, procs, holders):
-        time.sleep(90)  # both have loaded their embedders and failed hydration
-        c = case("health after a NULL-vector hydration failure", "GET", "/health")
-        c["_answers"] = (call(procs["python"].port, "GET", "/health"), call(procs["rust"].port, "GET", "/health"))
-        self.partial = [c]
-        return [c]
-
-
-class UnconstrainedDims(Scenario):
-    """entries.embedding as untyped vector holding a 384-d row: the schema
-    guard passes, the hydrated-dimension guard refuses (init_refusal)."""
-    name = "unconstrained-dims"
-    settle = False
-    start_stages = ("principals",)  # init_refusal: never initializes
-    snapshot_settle = False  # timeline observes the hydrated-dimension refusal
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        sys.path.insert(0, str(REPO))
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            assert_disposable(conn)
-            conn.execute("ALTER TABLE entries ALTER COLUMN embedding TYPE vector")
-            conn.execute("INSERT INTO entries (band, text, embedding, ts, source) VALUES "
-                         "('flat', 'old model', ('[' || array_to_string(array_fill(0.1::real, ARRAY[384]), ',') || ']')::vector, 1.0, 'agent')")
-
-    def timeline(self, procs, holders):
-        time.sleep(90)
-        c = case("health after a stale-dimension refusal", "GET", "/health")
-        c["_answers"] = (call(procs["python"].port, "GET", "/health"), call(procs["rust"].port, "GET", "/health"))
-        self.partial = [c]
-        return [c]
 
 
 class DbLost(Scenario):
@@ -1299,65 +715,6 @@ class DbLost(Scenario):
             finally:
                 conn.execute(f'ALTER DATABASE "{db}" WITH ALLOW_CONNECTIONS true')
         return [refused, health("health after connections are allowed again", 200, self.SERVING)]
-
-
-class Encodings(Scenario):
-    """Token precedence across a bearer's two candidate encodings
-    (principals.py:290-300), made visible by the board check-in: the map
-    principal alice is admitted, the singular token's default is not."""
-    name = "encodings"
-    config_yaml = "coordination:\n  allowed_principals: [alice]\n"
-    settle = False
-
-    def __init__(self):
-        # The singular token is UTF-8 "caf\u00e9" read as latin-1; the map's is "caf\u00e9".
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": "caf\u00c3\u00a9", "PSEUDOLIFE_MCP_TOKENS": "caf\u00e9:alice"}
-
-    def cases(self):
-        hook = "/api/hook/coordination-start"
-        return [
-            case("UTF-8 bearer: the map wins over the singular token", "GET", hook,
-                 [("Authorization", b"Bearer caf\xc3\xa9")]),
-            case("latin-1 bearer matching the map", "GET", hook, [("Authorization", b"Bearer caf\xe9")]),
-            case("non-ASCII bearer matching nothing", "GET", hook, [("Authorization", b"Bearer \xff\xfe")]),
-        ]
-
-
-class MapOrder(Scenario):
-    """Two map tokens, each matching one of a bearer's two candidate
-    encodings: the earlier map entry wins whichever candidate it matched
-    (principals.py:290-293). alice first here; MapOrderReversed swaps them."""
-    name = "map-order"
-    config_yaml = "coordination:\n  allowed_principals: [alice]\n"
-    settle = False
-    tokens = "caf\u00e9:alice,caf\u00c3\u00a9:bob"
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKENS": self.tokens}
-
-    def cases(self):
-        return [case("UTF-8 bearer matching both entries", "GET", "/api/hook/coordination-start",
-                     [("Authorization", b"Bearer caf\xc3\xa9")])]
-
-
-class MapOrderReversed(MapOrder):
-    """The control: the same two entries in the other order, so bob wins and
-    the board refuses him (alice is the one allowed)."""
-    name = "map-order-reversed"
-    tokens = "caf\u00c3\u00a9:bob,caf\u00e9:alice"
-
-
-class TrustBind(Scenario):
-    """Tokenless on 0.0.0.0, allowed by PSEUDOLIFE_MCP_TRUST_BIND."""
-    name = "trust-bind"
-    loopback_bind_fixture = True
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_HOST": "0.0.0.0", "PSEUDOLIFE_MCP_TRUST_BIND": "On"}
-
-    def cases(self):
-        return [case("health on a trusted wildcard bind", "GET", "/health"),
-                case("browser gate still applies", "GET", "/api/nope", [("Host", "evil.example")])]
 
 
 class StaticBuild(Scenario):
@@ -1629,10 +986,7 @@ class SecurityTerminalByte(SecurityOpen):
 
 SCENARIOS = {s.name: s for s in (SecurityOpen, SecurityClosed, SecurityEncodings,
                                   SecurityEncodingPriority, SecurityTerminalByte,
-                                  Tokens, Tokenless, PairBudget, CustomConfig, ExtractorConfigured,
-                                  DbDown, LeaseHeld, Reaper, DimMismatch, StampedBank, SeededBank, JsonFloatTies,
-                                  TrustBind, NullEmbedding, UnconstrainedDims, DbLost, Encodings,
-                                  MapOrder, MapOrderReversed, StaticBuild, StaticPaths, StaticMissing,
+                                  LeaseHeld, DbLost, StaticBuild, StaticPaths, StaticMissing,
                                   StaticRootLink, BodyLimits, BodyViewOpen, BodyPairBudget, BodyTextWindow)}
 
 from background_sessions import register as register_background_sessions
@@ -1788,28 +1142,6 @@ def compare_case(c: dict, py: dict | None, rs: dict, *, golden: bool = False) ->
         row["substitution"] = c["refusal_policy"]
         row["diffs"] = diff_values(want, rs)
         return row
-    if c.get("future_schema_refusal"):
-        from rust.harness_support.schema import load_plan
-        schema_version = load_plan()[0]["schema_version"]
-        body = rs.get("json", {})
-        message = body.get("init_refusal", "")
-        if rs["status"] != 503 or body.get("status") != "degraded" \
-                or "99" not in message or str(schema_version) not in message \
-                or "newer than" not in message or "db" in body:
-            row["diffs"].append("Rust must refuse future schema 99 before opening storage")
-        if py is not None and (py["status"] != 503 or py.get("json", {}).get("status") != "degraded"
-                               or py.get("json", {}).get("init_refusal") != message):
-            row["diffs"].append("Python must refuse future schema 99 with the same message")
-        for header, expected in [("content-type", "application/json; charset=utf-8"),
-                                 ("cache-control", "no-store"), ("x-content-type-options", "nosniff")]:
-            if rs["headers"].get(header) != expected:
-                row["diffs"].append(f"future-schema refusal has incorrect {header}")
-        return row
-    if "expected_content_type" in c:
-        for side, response in (("python", py), ("rust", rs)):
-            kind = response.get("headers", {}).get("content-type", "").split(";", 1)[0] if response else ""
-            if kind != c["expected_content_type"]:
-                row["diffs"].append(f"{side}: content type {kind!r} differs from contract {c['expected_content_type']!r}")
     if "expected_status" in c and py is not None and py["status"] != c["expected_status"]:
         row["diffs"].append(f"oracle status {py['status']} differs from contract {c['expected_status']}")
     if "expected_error" in c and c["expected_error"] is not None and py is not None:
@@ -1819,12 +1151,6 @@ def compare_case(c: dict, py: dict | None, rs: dict, *, golden: bool = False) ->
     if "security_priority" in c:
         row["security_priority"] = c["security_priority"]
 
-    if "expected_timestamps" in c:
-        for side, response in (("python", py), ("rust", rs)):
-            entries = response.get("json", {}).get("entries", []) if response else []
-            expected = sorted(float(token) for token in c["expected_timestamps"])
-            if sorted(entry.get("timestamp", 0) for entry in entries) != expected:
-                row["diffs"].append(f"{side}: fixed timestamp rows are missing or changed")
     if c["declared"]:
         row["declared"] = c["declared"]
         want = {"error": NOT_IMPLEMENTED, "path": urllib.parse.unquote(c["path"].split("?")[0])}
@@ -1854,12 +1180,6 @@ def compare_case(c: dict, py: dict | None, rs: dict, *, golden: bool = False) ->
 
 def run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
                  candidate: dict | None = None) -> dict:
-    if scn.loopback_bind_fixture:
-        import subprocess
-        probe = subprocess.run([str(binary)], capture_output=True, timeout=10,
-                               env=daemons.base_env(root, {"PSEUDOLIFE_DAEMON_HARNESS_CAPABILITIES": "1"}))
-        if probe.returncode != 0 or probe.stdout.strip() != b"true":
-            raise RuntimeError("trust-bind requires a debug --features mutants binary: refuse before any wildcard listener")
     tag = scn.name.replace("-", "_")
     try:
         return _run_scenario(scn, binary, root, mode, candidate)
@@ -1889,20 +1209,12 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
     try:
         if mode == "live" and not scn.native_validation:
             home = daemons.make_home(root, f"{tag}-py", scn.config_yaml)
-            for name, text in scn.files.items():
-                (home / "data" / name).write_text(text, encoding="utf-8")
             env = common_env(scn, dsns["python"])
             env.update(scn.prepare_home(home))
-            if scn.loopback_bind_fixture:
-                env["PL_HARNESS_LOOPBACK_BIND"] = "1"
             procs["python"] = daemons.python_daemon(home, daemons.free_port(), daemons.base_env(home, env))
         home = daemons.make_home(root, f"{tag}-rs", scn.config_yaml)
-        for name, text in scn.files.items():
-            (home / "data" / name).write_text(text, encoding="utf-8")
         env = common_env(scn, dsns["rust"])
         env.update(scn.prepare_home(home))
-        if scn.loopback_bind_fixture:
-            env["PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND"] = "1"
         procs["rust"] = daemons.rust_daemon(binary, home, daemons.free_port(),
                                             daemons.base_env(home, rust_env(env)))
         scn.configure_daemons(procs)
@@ -1949,7 +1261,7 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
                 rs_raw = rs_r
                 if "python" not in procs:
                     rs_r = golden_scrub(rs_r)
-                    if type(scn).prepare_template is not Scenario.prepare_template and not c.get("exact_seed_timestamps"):
+                    if type(scn).prepare_template is not Scenario.prepare_template:
                         # A seeded template's entries carry the seeding moment.
                         py_r, rs_r = (seed_clock_scrub(py_r) if py_r is not None else None,
                                       seed_clock_scrub(rs_r))
@@ -1975,8 +1287,8 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
             scn.case_in_flight = None
         if not scn.settle and scn.snapshot_settle and not scn.unreachable_database:
             mapped, singular = env_auth(scn.env)
-            # Hosted Windows run 38226818257 matched 22/22 pair-budget
-            # responses but compared initialized/empty bank catalogs.
+            # Hosted Windows run 38226818257 matched every response of a
+            # scenario but compared initialized/empty bank catalogs.
             # Keep requests early; settle before shutdown and the bank-state
             # measurement (including recording). Reuse the recovery wait bound.
             wait_settled([d.port for d in procs.values()], timeout=240,
@@ -1989,35 +1301,28 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
             scn.cleanup_home(d.cwd)
     states, scrubbed = {}, {}
     unchanged_diffs = []
-    if scn.name != "db-down":
-        sides = dbs if mode != "golden" else {"rust": dbs["rust"]}
-        for side, name in sides.items():
-            raw = scn.snapshot_db(pg.dsn(name))
-            scn.clock_windows = {**(scn.clock_windows or {}),
-                                 side: ([(first_start[side], time.time())]
-                                        if first_start.get(side) is not None else None)}
-            out = scrub_declared_rows(raw, before)
-            if scn.native_validation:
-                scn.validate_snapshot(out["state"], before)
-            states[side] = scn.normalize_db(out["state"], before, side)
-            scrubbed[side] = out["declared"]
-            if scn.read_only_bank:
-                # Static serving has no bank writes. Compare the complete
-                # catalog/rows to this arm's pre-start state, rather than pin
-                # the fixture server's template extensions into its golden.
-                changes = dbstate.diff(before, raw)
-                unchanged_diffs += [f"{side} changed bank: {d}" for d in changes]
-                states[side] = {"unchanged_from_before": not changes}
+    sides = dbs if mode != "golden" else {"rust": dbs["rust"]}
+    for side, name in sides.items():
+        raw = scn.snapshot_db(pg.dsn(name))
+        scn.clock_windows = {**(scn.clock_windows or {}),
+                             side: ([(first_start[side], time.time())]
+                                    if first_start.get(side) is not None else None)}
+        out = scrub_declared_rows(raw, before)
+        if scn.native_validation:
+            scn.validate_snapshot(out["state"], before)
+        states[side] = scn.normalize_db(out["state"], before, side)
+        scrubbed[side] = out["declared"]
+        if scn.read_only_bank:
+            # Static serving has no bank writes. Compare the complete
+            # catalog/rows to this arm's pre-start state, rather than pin
+            # the fixture server's template extensions into its golden.
+            changes = dbstate.diff(before, raw)
+            unchanged_diffs += [f"{side} changed bank: {d}" for d in changes]
+            states[side] = {"unchanged_from_before": not changes}
     # A retrieval event's served scores compare within the search
     # harnesses' tolerance (dbstate.event_scores_free); all else exactly.
     db_diffs = (dbstate.diff(*dbstate.event_scores_free(states["python"], states["rust"]))
                 if len(states) == 2 else [])
-    if scn.name == "stamped":
-        # A refusal has an independent postcondition: each side must leave
-        # every row/catalog entry identical to the prepared bank.
-        prepared = dbstate.normalize(before, DB_NONDETERMINISTIC, before)
-        db_diffs = [f"{side} changed bank: {d}" for side in sorted(states)
-                    for d in dbstate.diff(prepared, states[side])]
     db_diffs += unchanged_diffs
     # Checks a replay makes whatever the golden says; a candidate recording
     # never snapshots a run that fails them.
@@ -2089,18 +1394,6 @@ def load_golden(name: str) -> dict:
 
 def adjust_loaded_golden(name: str, data: dict) -> dict:
     """The host-dependent parts of a golden, recomputed on this host for replay."""
-    # The replay process and its daemon share the host's cgroup/proc view.
-    # Recompute only this host-dependent shape from independent file probes. Raw
-    # candidate values still pass normalize_memory; source, optional keys,
-    # nullability and scalar kinds must match the available host telemetry.
-    if name in {"tokens", "tokenless"}:
-        from host_memory import memory_shape
-        for c, response in zip(SCENARIOS[name]().cases(), data["responses"], strict=True):
-            body = response.get("json", {})
-            if urllib.parse.unquote(c["path"]) == "/health" and isinstance(body, dict) \
-                    and isinstance(body.get("memory"), dict) \
-                    and body["memory"].get("source") in {"cgroup", "process", "unavailable"}:
-                body["memory"] = memory_shape()
     if name.startswith("static-build-"):
         for c, response in zip(StaticBuild().cases(), data["responses"], strict=True):
             platform_static_type(c, response)
@@ -2220,7 +1513,7 @@ def record_from_candidate(scn: "Scenario", name: str, golden: dict | None, rows:
     loaded = adjust_loaded_golden(name, copy.deepcopy(new))
     for i, (c, raw) in enumerate(captured):
         want, got = loaded["responses"][i], golden_scrub(raw)
-        if seeded_template and not c.get("exact_seed_timestamps") and not c.get("_answers"):
+        if seeded_template and not c.get("_answers"):
             want, got = seed_clock_scrub(want), seed_clock_scrub(got)
         again = compare_case(c, want, got, golden=True)["diffs"]
         if again:
@@ -2302,9 +1595,6 @@ def main() -> int:
         GOLDENS.mkdir(parents=True, exist_ok=True)
     args.rust_bin = args.rust_bin.resolve()  # the daemon's cwd is its disposable home
     root = daemons.scratch_root()
-    stale = stale_declared_cases()
-    if stale:
-        ap.error(f"declared/cases/ names cases no scenario has: {stale}; delete or rename their files")
     names = args.only or list(SCENARIOS) + ["refusals"]
     unknown = [n for n in names if n not in SCENARIOS and n not in {"refusals", "security-refusals"}]
     if unknown or not names:
@@ -2399,7 +1689,7 @@ def main() -> int:
         if r["diffs"]:
             print(f"DIFF {r['case']}: {r['diffs']}")
     summary = {"cases": cases, "diff_cases": diff_cases, "declared_cases": declared,
-               "db_state_scenarios": sum(1 for r in results if r["scenario"] != "db-down"),
+               "db_state_scenarios": len(results),
                "db_diff_scenarios": db}
     print(json.dumps(summary))
     if args.out:

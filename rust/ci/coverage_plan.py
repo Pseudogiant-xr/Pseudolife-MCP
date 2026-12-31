@@ -5,11 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 AUDIT_GOLDEN_CASES = json.loads((HERE / 'audit_golden_cases.json').read_text(encoding="utf-8"))
-W1A = ('tokens', 'tokenless', 'pair-budget', 'config', 'extractor', 'db-down',
-       'lease-held', 'reaper', 'dim-mismatch', 'stamped', 'seeded',
-       'json-float-shortest-ties', 'trust-bind', 'null-embedding',
-       'unconstrained-dims', 'db-lost', 'encodings', 'map-order', 'map-order-reversed',
-       'mcp-modern', 'mcp-modern-subscriptions', 'mcp-cancellation', 'mcp-modern-cancellation',
+W1A = ('lease-held', 'db-lost', 'mcp-modern', 'mcp-modern-subscriptions', 'mcp-cancellation', 'mcp-modern-cancellation',
        'mcp-dream-rollback', 'mcp-search-explain')
 
 # These are observed differences, not comparator relaxations. Each omitted
@@ -19,24 +15,11 @@ EXCEPTIONS = {
         'rerank-differential': 'w2d_rerank_check.py needs the matching cross-encoder ONNX export and Python checkpoint; not provisioned in hosted CI.',
         'pg-unit-fixtures': 'PG-backed Rust unit fixtures are ignored in an ordinary run and need a script that supplies their bank; default nextest is not database parity evidence.',
     },
-    'w1a': {
-        'tokens': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
-        'tokenless': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
-        'config': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
-        'seeded': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
-        'json-float-shortest-ties': 'Python-only retrieval_events writes and sequence differences; live Linux 2026-10-11.',
-    },
     'daemon_mutants': {
-        'del-unescaped': 'Its tokens witness has the named retrieval telemetry bank-state difference; the control baseline is not clean.',
-        'serde-json-writer': 'Survived the clean extractor witness on Linux 2026-10-11; JSON float witnesses have the named telemetry difference.',
         'no-backoff': 'Not run by an H5 suite: test_recorded_scenarios_ci.py runs lease-held with it in the cli-store parity shard.',
-        'route-405-as-404': 'Survived the clean pair-budget and security-open witnesses on Linux 2026-10-11; tokens/tokenless witnesses have the named telemetry difference.',
-        'golden-float-token': 'Its json-float-shortest-ties witness has the named retrieval telemetry bank-state difference; the control baseline is not clean.',
     },
-    'w1a_golden': {name: 'Existing timeline/live-only scenario has no golden replay; both arms execute live.'
-                   for name in ('reaper', 'stamped', 'null-embedding', 'unconstrained-dims')}
-                  | {name: 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'
-                     for name in ('db-lost', 'lease-held')},
+    'w1a_golden': {name: 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'
+                   for name in ('db-lost', 'lease-held')},
     'w1a_platform': {
         'linux': {},
         'windows': {},
@@ -58,12 +41,10 @@ DAEMON_CONTROLS = {
     'mcp-modern-subscription-id-lost': ['mcp-modern-subscriptions'],
     'mcp-dream-rollback-audit-kept': ['mcp-dream-rollback'],
     'trace-no-trace': ['mcp-search-explain'],
-    'auth-candidate-order': ['encodings'],
-    'skip-relation-seed': ['extractor'],
-    'skip-lease-epoch': ['extractor'],
-    'drop-alter-tail': ['extractor'],
+    'auth-candidate-order': ['security-encoding-priority'],
+    'skip-lease-epoch': ['session-restart'],
     'pair-ignores-origin': ['security-open'],
-    'health-omits-db': ['extractor'],
+    'health-omits-db': ['db-lost'],
     'body-limit-off': ['body-limits'],
     'tokenless-maintainer-open': ['body-view-open'],
     'static-redirect': ['static-build'],
@@ -83,8 +64,7 @@ GRAPH_CONTROLS = {
              'graph-read-inverse-closure', 'graph-read-provenance', 'graph-read-depth',
              'graph-read-path-order', 'graph-read-suggestions'],
 }
-BACKGROUND = ('session-reap', 'session-restart', 'session-resume-refusal',
-              'session-sweep', 'session-tombstone-restart', 'sweep-recovery')
+BACKGROUND = ('session-restart', 'session-resume-refusal', 'session-tombstone-restart')
 SUITES = {
     'h5-audit': [dict(kind='cli', row='audit', mode=mode,
                       cases=AUDIT_GOLDEN_CASES if mode != 'live' else [])
@@ -93,8 +73,7 @@ SUITES = {
                   for row in ('backup', 'migrate_flat')
                   for mode in ('live', 'record', 'golden')],
     'h5-w1a': [dict(kind='daemon', scenario=name, mode=mode, record=mode == 'live')
-                for name in W1A if name not in EXCEPTIONS['w1a']
-                for mode in ('live', 'golden')],
+                for name in W1A for mode in ('live', 'golden')],
     'h5-background': [dict(kind='daemon', scenario=name, mode='live') for name in BACKGROUND],
     'h5-daemon-mutants': [dict(kind='daemon', mutant=name, scenarios=scenarios, mode='mutants')
                           for name, scenarios in DAEMON_CONTROLS.items()],

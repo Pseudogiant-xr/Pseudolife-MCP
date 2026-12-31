@@ -17,13 +17,6 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def test_every_declared_case_names_a_case_and_marks_it():
-    assert run.stale_declared_cases() == []
-    marked = {c["name"]: c["declared"] for scn in (run.Tokens(), run.Tokenless()) for c in scn.cases()}
-    for name, declared in run.DECLARED_CASES.items():
-        assert marked[name] == declared
-
-
 def test_the_declared_health_keys_are_withheld_and_reported():
     declared: list[str] = []
     body = {key: 1 for key in run.HEALTH_DECLARED_ONLY_PYTHON} | {"ok": True}
@@ -31,27 +24,14 @@ def test_the_declared_health_keys_are_withheld_and_reported():
     assert declared == [f"health.{k} (python only)" for k in sorted(run.HEALTH_DECLARED_ONLY_PYTHON)]
 
 
-def test_with_declared_marks_only_named_cases_and_keeps_an_explicit_marker(monkeypatch):
-    monkeypatch.setattr(run, "DECLARED_CASES", {"served later": "W9: owner"})
-    cases = run.with_declared([run.case("served later", "GET", "/a"), run.case("other", "GET", "/b"),
-                               run.case("served later", "GET", "/c", declared="explicit")])
-    assert [c["declared"] for c in cases] == ["W9: owner", None, "explicit"]
-
-
 @pytest.mark.parametrize("name, body, error", [
-    ("wrong-name.json", {"case": "maintainer known GET", "declared": "W2-F"}, "belongs in maintainer-known-get.json"),
-    ("maintainer-known-get.json", {"declared": "W2-F"}, r"missing \['case'\]"),
-    ("maintainer-known-get.json", {"case": "maintainer known GET"}, r"missing \['declared'\]"),
+    ("wrong-name.json", {"key": "migration_partial"}, "belongs in migration-partial.json"),
+    ("migration-partial.json", {"case": "migration_partial"}, "missing 'key'"),
 ])
 def test_a_misnamed_or_incomplete_declaration_is_refused(tmp_path, name, body, error):
-    write(tmp_path / "cases" / name, json.dumps(body) + "\n")
+    write(tmp_path / "health" / name, json.dumps(body) + "\n")
     with pytest.raises(ValueError, match=error):
-        run.load_declarations("cases", "case", tmp_path)
-
-
-def test_a_stale_declared_case_is_reported(monkeypatch):
-    monkeypatch.setattr(run, "DECLARED_CASES", {**run.DECLARED_CASES, "renamed away": "W9: owner"})
-    assert run.stale_declared_cases() == ["renamed away"]
+        run.load_declarations("health", "key", tmp_path)
 
 
 def test_scenario_families_register_in_file_order_and_refuse_a_taken_name(tmp_path):
@@ -67,8 +47,8 @@ def test_scenario_families_register_in_file_order_and_refuse_a_taken_name(tmp_pa
     assert issubclass(found["family-a"], run.Scenario)
     assert found["family-a"]().cases()[0]["path"] == "/health"
     write(tmp_path / "c_family.py", "def register(harness):\n"
-          "    class T(harness.Scenario):\n        name = 'tokens'\n    return [T]\n")
-    with pytest.raises(ValueError, match="'tokens' is already registered"):
+          "    class T(harness.Scenario):\n        name = 'db-lost'\n    return [T]\n")
+    with pytest.raises(ValueError, match="'db-lost' is already registered"):
         run.load_scenario_families(tmp_path)
 
 

@@ -11,6 +11,28 @@ sys.path.insert(0, str(ROOT / "rust" / "daemon" / "harness"))
 import run
 
 
+class Early(run.Scenario):
+    """Asks before the daemon has settled, like none of the registered
+    scenarios whose cases ``run.py`` sends itself."""
+    name = "early"
+    settle = False
+    env = {"PSEUDOLIFE_MCP_TOKEN": "singular", "PSEUDOLIFE_MCP_TOKENS": "mapped:alice"}
+
+    def cases(self):
+        return [run.case(f"early {i}", "GET", "/nope") for i in range(3)]
+
+
+class EarlyMapped(Early):
+    """No singular token: the first of the map's tokens settles it."""
+    env = {"PSEUDOLIFE_MCP_TOKENS": "mapped:alice,second:bob"}
+
+
+class Refused(Early):
+    """Never initializes, so nothing waits for it."""
+    name = "refused"
+    snapshot_settle = False
+
+
 @pytest.fixture
 def snapshot_harness(monkeypatch, tmp_path):
     events = []
@@ -51,7 +73,7 @@ def snapshot_harness(monkeypatch, tmp_path):
     return events, complete
 
 
-@pytest.mark.parametrize("scenario", [run.PairBudget, run.Encodings, run.MapOrder, run.MapOrderReversed])
+@pytest.mark.parametrize("scenario", [Early, EarlyMapped])
 @pytest.mark.parametrize("mode", ["live", "golden", "candidate"])
 def test_early_requests_then_settle_then_snapshot_and_record(snapshot_harness, tmp_path, scenario, mode):
     events, complete = snapshot_harness
@@ -75,18 +97,13 @@ def test_early_requests_then_settle_then_snapshot_and_record(snapshot_harness, t
     expected_ports = [1, 2] if mode == "live" else [2]
     assert events[wait_index][1] == expected_ports
     assert events[wait_index][2]["timeout"] > 0
-    expected_token = scn.env.get("PSEUDOLIFE_MCP_TOKEN")
-    if isinstance(scn, run.MapOrder):
-        expected_token = scn.tokens.split(",")[0].rpartition(":")[0]
-    assert events[wait_index][2]["token"] == expected_token
+    assert events[wait_index][2]["token"] == ("singular" if scenario is Early else "mapped")
     if mode == "candidate":
         assert result["written"], result.get("refused")
         assert run.load_golden(scn.name)["db_state"] == run.golden_scrub(complete)
 
 
-@pytest.mark.parametrize("scenario", [run.DbDown, run.BodyLimits, run.StaticBuild,
-                                      run.SecurityOpen, run.DimMismatch, run.StampedBank,
-                                      run.NullEmbedding, run.UnconstrainedDims])
+@pytest.mark.parametrize("scenario", [Refused, run.BodyLimits, run.StaticBuild, run.SecurityOpen])
 def test_uninitializable_scenarios_keep_bank_comparisons_without_wait(snapshot_harness, tmp_path, scenario):
     events, _ = snapshot_harness
     scn = scenario()
@@ -98,23 +115,19 @@ def test_uninitializable_scenarios_keep_bank_comparisons_without_wait(snapshot_h
     assert not any(event[0] == "wait" for event in events)
     assert not result["db_diffs"]
     snapshots = [event[1] for event in events if event[0] == "dump"]
-    if scenario is run.DbDown:
-        assert len(snapshots) == 1
-    else:
-        assert snapshots[-2:] == ["python", "rust"]
+    assert snapshots[-2:] == ["python", "rust"]
 
 
 def test_snapshot_timeout_is_a_failure_and_stops_both_arms(snapshot_harness, tmp_path, monkeypatch):
     events, _ = snapshot_harness
     monkeypatch.setattr(run, "wait_settled", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("not settled")))
     with pytest.raises(RuntimeError, match="not settled"):
-        run._run_scenario(run.PairBudget(), tmp_path / "daemon", tmp_path, "live")
+        run._run_scenario(Early(), tmp_path / "daemon", tmp_path, "live")
     assert {event[1] for event in events if event[0] == "stop"} == {"python", "rust"}
     assert not any(event[0] == "dump" and event[1] in {"python", "rust"} for event in events)
 
 
-@pytest.mark.parametrize("scenario", [run.DimMismatch, run.StampedBank, run.NullEmbedding,
-                                      run.UnconstrainedDims, run.BodyLimits, run.SecurityOpen])
+@pytest.mark.parametrize("scenario", [Refused, run.BodyLimits, run.SecurityOpen])
 def test_no_wait_policy_still_detects_bank_changes(snapshot_harness, tmp_path, monkeypatch, scenario):
     scn = scenario()
     scn.prepare_template = lambda dsn: None
@@ -134,10 +147,9 @@ def test_no_wait_policy_still_detects_bank_changes(snapshot_harness, tmp_path, m
     assert result["db_diffs"]
 
 
-@pytest.mark.parametrize("name", ["sweep-pruning", "sweep-recovery"])
 @pytest.mark.parametrize("mutate_catalog", [False, True])
 def test_sweep_compares_the_rust_snapshot_without_waiting(
-        snapshot_harness, tmp_path, monkeypatch, name, mutate_catalog):
+        snapshot_harness, tmp_path, monkeypatch, mutate_catalog):
     events, _ = snapshot_harness
     seed = {"catalog": {"sequences": []}, "rows": {
         "public.meta": {"columns": ["key", "value"], "rows": [["writer_lease_epoch", 1]]},
@@ -168,7 +180,7 @@ def test_sweep_compares_the_rust_snapshot_without_waiting(
     def refuse_python(*args):
         pytest.fail("the native pruning scenario started a Python daemon")
 
-    scn = run.SCENARIOS[name]()
+    scn = run.SCENARIOS["sweep-pruning"]()
     scn.prepare_template = lambda dsn: setattr(scn, "before", copy.deepcopy(seed))
     witness = run.case("pruning milestone", "OBSERVE", "/background/sweep-state")
     witness["_answers"] = (None, {"status": 200})
@@ -183,36 +195,7 @@ def test_sweep_compares_the_rust_snapshot_without_waiting(
         result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live")
         assert not result["db_diffs"]
     assert [event[1] for event in events if event[0] == "dump"] == [
-        f"pl_cf_{run.pg.SLICE}_{name.replace('-', '_')}_t", "rust",
+        f"pl_cf_{run.pg.SLICE}_sweep_pruning_t", "rust",
     ]
     assert [event[1] for event in events if event[0] == "start"] == ["rust"]
     assert not any(event[0] == "wait" for event in events)
-
-
-def test_dim_mismatch_waits_for_rust_to_refuse_before_its_first_case(snapshot_harness, tmp_path, monkeypatch):
-    """Rust records its init refusal in a warmup task that starts after its
-    listener answers, and /health says ok until then. Golden mode has no
-    Python arm to delay the first case, so the scenario must wait for the
-    refusal itself: Linux run 38699015278 compared Rust's pre-warmup 200 ok
-    with the recorded 503."""
-    events, _ = snapshot_harness
-    refusal = {"status": 503, "headers": {}, "json": {"status": "degraded", "init_refusal": "dimension"}}
-    warming = {"status": 200, "headers": {}, "json": {"status": "ok"}}
-    rust_health = []
-
-    def call(port, method, path, *args, **kwargs):
-        events.append(("request", port))
-        if port == 2 and path == "/health":
-            rust_health.append(path)
-            if len(rust_health) <= 2:
-                return copy.deepcopy(warming)
-        return copy.deepcopy(refusal)
-
-    monkeypatch.setattr(run, "call", call)
-    scn = run.DimMismatch()
-    scn.prepare_template = lambda dsn: None
-    run.save_golden(scn.name, [{"_python": run.normalize_response(refusal, c["path"], [])}
-                               for c in scn.cases()], None)
-    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "golden")
-    assert [c["diffs"] for c in result["cases"]] == [[], []]
-    assert len(rust_health) > 2
