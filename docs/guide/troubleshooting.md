@@ -97,11 +97,9 @@ has an `extractor` field that says why:
   model in the background when it starts, so a very early first call can
   take longer.
 - **A session starts with "the memory daemon refused this machine's
-  token".** The token was rotated or revoked on the daemon's host, or was
-  never issued there. Pair again: on the daemon's host run
-  `pseudolife-mcp invite <name>`, then on this machine
-  `pseudolife-mcp connect <daemon-url> --read-code`
-  ([more](remote-bank.md#troubleshooting)).
+  token".** [Restore the affected app's login](remote-bank.md#troubleshooting).
+  A paired name needs `--replace` for a new code. Redeeming it invalidates
+  the old token for every app using that name.
 - **The tools vanish after an upgrade, or the client's log says
   "Connection closed"**, with a registration that still runs the retired
   Python client: rerun the installer, which moves the registration to the

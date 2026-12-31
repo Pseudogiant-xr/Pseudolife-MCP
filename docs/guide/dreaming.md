@@ -1500,15 +1500,19 @@ section above).
   date information — otherwise the event stores undated with the
   source's verbatim `occurred_phrase` ("a while back") and sorts behind
   dated rows. A date is never fabricated.
-- **Additive-only.** Nothing updates a stored event; contradiction
-  handling sets `invalidated_at` (invalidated rows stop serving but stay
-  auditable). Exact restatements dedup against the live row.
+- **Corrections and deletions.** An exact restatement reuses the live
+  event. Superseding or consolidating its recorded source sets
+  `invalidated_at` on the event. It stays in the bank for audit and
+  disappears from date searches. Forgetting the source deletes the event,
+  even if it was already invalidated, and clears its actor and description
+  from the dream journal. A dream still processing the source skips the
+  event if the note is gone or superseded when it comes to write it.
+  These rules depend on the event having a recorded source entry.
 - **Gated like claims.** The literal gate applies to event descriptions
   (batch scope, same `enforce`/`log`/`off` modes and counters).
 - **Journaled like claims.** Event writes journal into the run's
   pre-image journal (kind `event`), so `memory_dream(action="rollback")`
-  deletes exactly the rows that pass created — safe precisely because
-  records are additive-only.
+  deletes the events that pass created and skips any already gone.
 - **Serving.** A temporally-cued `memory_search` (when/first/before…, or
   an explicit year-first calendar date like `2026-08-08`) adds an
   `events` block: matching live events, oldest first, each with

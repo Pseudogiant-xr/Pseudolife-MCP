@@ -122,7 +122,9 @@ After the extractor choice, the installer:
    (`pseudolife-mcp console`, which other runs name instead of running).
 
 You can run the installer again at any time, and `--extractor <mode>`
-switches the extractor.
+switches the extractor. If an app stays disconnected, check whether
+[Docker could verify the bank's address](configuration.md#token-files-stored-for-an-address)
+or [the program the app starts is missing](configuration.md#missing-launcher).
 
 **The agent board and the token.** The token that step 1 creates also turns
 the [agent board](configuration.md#turning-the-board-on) on. A rerun on an

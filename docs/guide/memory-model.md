@@ -1184,6 +1184,10 @@ is `invalid_argument` naming the parameter, never echoing its value.
 The REST route `POST /api/facts/set` answers `400` with the same code and
 message to text that cannot be stored. It also answers `400` to `null` or an
 object in place of text, and to a confidence that its column cannot hold.
+On `/api/facts/set`, `/api/facts/resolve` and `/api/facts/forget`, supply
+the entity and attribute names as JSON strings. Other types return `400`
+with the field to correct. To forget all facts for an entity, omit
+`attribute` entirely. An explicit `null` is refused.
 
 **A no-op stays a success, with a `note`.** The call returns its usual
 fields plus one sentence saying what happened and what to do:
