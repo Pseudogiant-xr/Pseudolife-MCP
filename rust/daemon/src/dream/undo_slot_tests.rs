@@ -289,7 +289,8 @@ fn a_slot_the_run_wrote_twice_is_undone_whole() {
 }
 
 /// The dream made a list of a single value, somebody respelled that value in
-/// it, and the undo makes it a single value again: in their spelling.
+/// it, and the undo makes it a single value again: in their spelling. So it
+/// does when a later dream took the entry and its undo wrote it again.
 #[test]
 fn a_list_undone_keeps_the_spelling_somebody_gave_its_entry() {
     let add = |store: &mut CortexStore, member: &str, now: f64, by: By| {
@@ -314,23 +315,35 @@ fn a_list_undone_keeps_the_spelling_somebody_gave_its_entry() {
             confirm_only: false,
         })
     };
-    let mut store = CortexStore::default();
-    write(&mut store, "billing", 1.0, By::Hand);
-    assert_eq!(
-        add(&mut store, "ledger", 10.0, By::Dream).action,
-        "member_added"
-    );
-    let respelled = add(&mut store, "Billing", 15.0, By::Hand);
-    assert_eq!(respelled.action, "member_respelled");
-    let rows = [Slot {
-        kind: "member".into(),
-        ..row("member_added", Some("billing"), "ledger", 10.0)
-    }];
-    let (got, store) = undo(store, &rows, window(9.0), 20.0);
-    assert_eq!(got, [REVERTED]);
-    assert_eq!(current(&store), Some("Billing"));
-    let live = &store.records[store.current[&slot_key("Dana", "team")]];
-    assert_eq!(live.embedding.as_deref(), Some(&[0.0, 15.0][..]));
+    for taken_later in [false, true] {
+        let mut store = CortexStore::default();
+        write(&mut store, "billing", 1.0, By::Hand);
+        let added = add(&mut store, "ledger", 10.0, By::Dream);
+        assert_eq!(added.action, "member_added");
+        let respelled = add(&mut store, "Billing", 15.0, By::Hand);
+        assert_eq!(respelled.action, "member_respelled");
+        if taken_later {
+            let taken = store.remove_member("Dana", "team", "Billing", 20.0, Some("agent"), true);
+            assert_eq!(taken.action, "member_removed");
+            let rows = [Slot {
+                kind: "member".into(),
+                prev_kind: Some("set".into()),
+                ..row("member_removed", Some("Billing"), "Billing", 20.0)
+            }];
+            let (got, undone) = undo(store, &rows, window(19.0), 30.0);
+            assert_eq!(got, [REVERTED]);
+            store = undone;
+        }
+        let rows = [Slot {
+            kind: "member".into(),
+            ..row("member_added", Some("billing"), "ledger", 10.0)
+        }];
+        let (got, store) = undo(store, &rows, window(9.0), 40.0);
+        assert_eq!(got, [REVERTED]);
+        assert_eq!(current(&store), Some("Billing"), "{taken_later}");
+        let live = &store.records[store.current[&slot_key("Dana", "team")]];
+        assert_eq!(live.embedding.as_deref(), Some(&[0.0, 15.0][..]));
+    }
 }
 
 /// A value replaced by its own new spelling was never parked, so an undo

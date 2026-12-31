@@ -352,9 +352,18 @@ impl CortexStore {
 
     /// The member at `i` takes the spelling of a deliberate add. It stays the
     /// same member: since when it holds, who backed it and the number of
-    /// members do not change. The old spelling is kept on it and in the audit
-    /// log, and a value parked in any spelling of it is settled.
+    /// members do not change. A `retired` row keeps the old spelling for the
+    /// history: an undo looks for what a dream replaced among `superseded` and
+    /// `removed` rows only. A value parked in any spelling of the member is
+    /// settled.
     fn respell_member(&mut self, key: &SlotKey, i: usize, w: &MemberWrite<'_>) -> MemberOutcome {
+        let mut past = self.records[i].clone();
+        past.id = 0;
+        past.status = "retired".into();
+        past.superseded_at = Some(w.now);
+        past.superseded_by_value = Some(w.member.to_string());
+        past.raw.remove("superseded_by_value");
+        self.records.push(past);
         self.confirm_member(key, i, w);
         let anchor = LogAnchor::of(&self.records[i]);
         let m = &mut self.records[i];
@@ -1405,6 +1414,15 @@ mod tests {
             (Some(5000), &["user".to_string()][..])
         );
         assert_eq!(s.members("docs", "files").len(), MAX_CURRENT_MEMBERS);
+        // The old spelling is a row of its own, with what was true of it.
+        let past = s.records.last().unwrap();
+        assert_eq!((past.value.as_str(), past.id), ("docs/manual.md", 0));
+        assert_eq!(
+            (past.status.as_str(), past.superseded_at),
+            ("retired", Some(5.0))
+        );
+        assert_eq!(past.superseded_by_value.as_deref(), Some("docs/MANUAL.md"));
+        assert_eq!((past.last_confirmed, past.tx_time), (1.0, Some(1.0)));
         let row = s.supersession_log.last().unwrap();
         assert_eq!(
             (&row["decision"], &row["old_value"], &row["new_value"]),

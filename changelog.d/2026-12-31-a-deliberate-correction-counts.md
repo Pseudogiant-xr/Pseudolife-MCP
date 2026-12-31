@@ -8,12 +8,13 @@
   same text, apart from spaces around it, confirms a fact.
 - **A list entry takes a new spelling.** `memory_set_add` with other capitals
   changes the entry and answers `member_respelled`, with the old spelling as
-  `replaced`. The list does not grow, and `memory_history` shows the change.
-- **The answer says what happened.** When a shorter value replaced a longer
-  one, a `note` says how to put the longer one back. An agent's near-repeat
-  of something you said yourself still does not replace it: it waits as an
-  open question for you, where it was silently dropped before. A fact holds
-  one open question, so the new one takes the place of an older one, and the
-  answer names that.
+  `replaced`. The list does not grow, and `memory_history` keeps every
+  spelling with its dates.
+- **The answer says what happened.** When a value replaced a longer one that
+  shares most of its words, a `note` says how to put the longer one back. An
+  agent's near-repeat of something you said yourself still does not replace
+  it: it waits as an open question for you, where it was silently dropped
+  before. A fact holds one open question, so the new one takes the place of
+  an older one, and the answer names that.
 - What a dream reads out of a note by itself follows the old rule: another
   spelling or a shorter form of a fact changes nothing.

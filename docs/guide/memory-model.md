@@ -367,10 +367,12 @@ value is already current, *confirms* it — bumping `last_confirmed` and, if
 higher, confidence, rather than inserting a duplicate. The same value means
 the same text, ignoring case and leading or trailing whitespace. An add in
 other capitals gives the member the new spelling: the answer is
-`member_respelled` with the old spelling as `replaced`, the number of members
-stays the same, and `memory_history` shows the change as a `respelled` event.
-A dream's add in other capitals only confirms the member. The store
-does not judge whether two wordings mean the same thing, so "Visits his
+`member_respelled` with the old spelling as `replaced`, and the number of
+members stays the same. `memory_history` shows the old spelling as removed and
+the new one as added at that moment, each naming the other (`respelled_to`,
+`respelled_from`). The member keeps who backed it, also when an agent respells
+one the user stated. A dream's add in other capitals only confirms the member.
+The store does not judge whether two wordings mean the same thing, so "Visits his
 parents" beside "Visits parents", or "5 km" beside "five kilometres", are
 two members. An add lists, as `contained_members`, up to three current
 members whose words all appear in the new one, or that hold all of its
@@ -649,9 +651,9 @@ correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
 From `memory_fact_set` or the Console a shorter value is always a correction
-(see "Deliberate write / correction" above). It supersedes, and the answer's
-`note` says how to put the longer value back if you only meant to confirm
-it. Against a stronger tier's value it parks. A slot holds one parked value,
+(see "Deliberate write / correction" above). It supersedes. When it shares
+most of its words with the longer value, the answer's `note` says how to put
+that one back if you only meant to confirm it. Against a stronger tier's value it parks. A slot holds one parked value,
 so it then takes the place of the one parked before: the answer names that
 one in `supersedes_value`, and the history keeps it.
 

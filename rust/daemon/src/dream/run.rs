@@ -1820,7 +1820,7 @@ impl Pass<'_> {
         value: &str,
         tier_entry: Option<usize>,
         claim_tier: &str,
-    ) -> (Option<&'static str>, String, bool) {
+    ) -> (Option<&'static str>, String, bool, Option<f64>) {
         let trust = self.trust(tier_entry);
         let low = gates::quarantine_low_trust(trust.as_ref(), &self.cfg.trusted_sources);
         let witness = gates::quarantine_witness(trust.as_ref());
@@ -1837,12 +1837,12 @@ impl Pass<'_> {
         let marked =
             found.is_some_and(|r| r.provenance.iter().any(|p| p == "quarantine:low_trust"));
         let witnesses: Vec<String> = found.map(|r| r.provenance.clone()).unwrap_or_default();
-        let matched = found.is_some();
+        let parked_at = found.map(|r| r.asserted_at);
         drop(snap);
         if let Some(cv) = &cur_value
             && (norm_value(cv) == want || is_compression_echo(value, cv))
         {
-            return (None, witness, false);
+            return (None, witness, false, parked_at);
         }
         if marked {
             let independent = !low || !witnesses.contains(&witness);
@@ -1854,15 +1854,15 @@ impl Pass<'_> {
             } else {
                 "hold"
             };
-            return (Some(route), witness, low);
+            return (Some(route), witness, low, parked_at);
         }
-        if matched {
-            return (low.then_some("hold_ordinary"), witness, low);
+        if parked_at.is_some() {
+            return (low.then_some("hold_ordinary"), witness, low, parked_at);
         }
         if low {
-            return (Some("park"), witness, low);
+            return (Some("park"), witness, low, parked_at);
         }
-        (None, witness, low)
+        (None, witness, low, parked_at)
     }
 
     /// The claim-derived arguments every scalar write shares
@@ -2171,10 +2171,10 @@ impl Pass<'_> {
                 crate::set_members::set_remove(self.svc, self.ready, a).await?
             }
             None => {
-                let (route, witness, low) = if cfg.quarantine_low_trust {
+                let (route, witness, low, parked_at) = if cfg.quarantine_low_trust {
                     self.quarantine_route(&ent, &attr, &claim.value, tier_entry, &origin)
                 } else {
-                    (None, String::new(), false)
+                    (None, String::new(), false, None)
                 };
                 let args = || {
                     let mut a = self.claim_args(&ent, &attr, claim, src, &origin);
@@ -2195,6 +2195,7 @@ impl Pass<'_> {
                         r.support = origin.clone();
                         r.dream = true;
                         r.expect_value = Some(claim.value.clone());
+                        r.expect_parked_at = parked_at;
                         r.before_write = before_write.clone();
                         r.source = source.clone();
                         let rr =

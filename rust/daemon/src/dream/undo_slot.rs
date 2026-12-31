@@ -535,7 +535,7 @@ impl<'a> SlotUndo<'a> {
             .find_map(|r| r.slot_embedding.clone());
         // An entry somebody respelled keeps their spelling. One that only
         // stood beside the value in other capitals gives way to the value.
-        let respelled = member.filter(|m| m.respelled_from().is_some());
+        let respelled = member.filter(|m| self.respelled(m));
         let w = FactWrite {
             entity: &row.entity,
             attribute: &row.attribute,
@@ -566,6 +566,13 @@ impl<'a> SlotUndo<'a> {
         let keep = self.direct_backing(row, cur, &support);
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         REVERTED.into()
+    }
+
+    /// Somebody gave the list entry `m` its spelling. The row of the old one
+    /// says so also after an undo has written the entry again.
+    fn respelled(&self, m: &CortexRecord) -> bool {
+        let given = |r: &CortexRecord| r.respelled_to() == Some(m.value.as_str());
+        m.respelled_from().is_some() || self.store.records.iter().any(given)
     }
 
     /// What the value the row displaced keeps, joined by `member` and by a

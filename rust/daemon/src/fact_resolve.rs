@@ -33,6 +33,10 @@ pub(crate) struct ResolveArgs {
     pub support: String,
     pub dream: bool,
     pub expect_value: Option<String>,
+    /// `asserted_at` of the parked record the caller looked at. Another one
+    /// in its place, also of the same value in other capitals, is not
+    /// accepted.
+    pub expect_parked_at: Option<f64>,
     pub before_write: Option<BeforeWrite>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -51,6 +55,7 @@ impl ResolveArgs {
             support: RESOLVE_SUPPORT.into(),
             dream: false,
             expect_value: None,
+            expect_parked_at: None,
             before_write: None,
             source: Default::default(),
         }
@@ -163,7 +168,12 @@ pub(crate) async fn cortex_resolve(
         if let Some(look) = &a.before_write {
             look(s);
         }
-        s.resolve(
+        let parked = s.contenders_for(&a.entity, &a.attribute);
+        let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
+        if a.accept && a.expect_parked_at.is_some_and(another) {
+            return Err("contender_changed");
+        }
+        Ok(s.resolve(
             &a.entity,
             &a.attribute,
             a.accept,
@@ -173,8 +183,12 @@ pub(crate) async fn cortex_resolve(
             a.dream,
             a.expect_value.as_deref(),
             &source,
-        )
+        ))
     });
+    let res = match res {
+        Ok(res) => res,
+        Err(reason) => return Ok(a.unresolved(reason)),
+    };
     let Some(res) = res else {
         return Ok(a.unresolved_hinted("no_contender", a.no_contender_hint()));
     };

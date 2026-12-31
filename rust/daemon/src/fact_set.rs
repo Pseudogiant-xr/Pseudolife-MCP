@@ -540,9 +540,13 @@ pub(crate) async fn cortex_write(
     Ok(Value::Object(out))
 }
 
+/// The note of a write that parked in the place of another parked value.
+pub(crate) const PUSHED_OUT: &str = "Parked. A slot holds one parked value, so this one took the \
+                                     place of another: supersedes_value, kept in memory_history.";
+
 /// What a deliberate write replaced that its caller may not have meant to:
-/// a longer value it repeats in fewer words, or another parked value. Both
-/// stay in the history, and `supersedes_value` names them.
+/// a longer value it shares most of its words with, or another parked value.
+/// Both stay in the history, and `supersedes_value` names them.
 fn replaced_note(
     a: &CortexWriteArgs,
     action: &str,
@@ -559,17 +563,14 @@ fn replaced_note(
                 && crate::stores::cortex_write::is_compression_echo(&a.value, old) =>
         {
             Some(
-                "This shorter value replaced a longer one that says the same and more. If you \
-                 only meant to confirm it, write the old value again: supersedes_value, whole \
-                 in memory_history.",
+                "This value replaced a longer one that shares most of its words. If you only \
+                 meant to confirm the longer one, write it again: supersedes_value, whole in \
+                 memory_history.",
             )
         }
         // A contender parked before and confirmed now keeps the link of the
         // write that parked it.
-        "contested" if record.asserted_at == now => Some(
-            "Parked. A slot holds one parked value, so this one took the place of another: \
-             supersedes_value, kept in memory_history.",
-        ),
+        "contested" if record.asserted_at == now => Some(PUSHED_OUT),
         _ => None,
     }
 }

@@ -172,10 +172,20 @@ impl CortexRecord {
     /// entry the old-names migration made of a single value can keep that
     /// value's own link, to other words.
     pub fn respelled_from(&self) -> Option<&str> {
+        self.other_spelling(&self.supersedes_value)
+    }
+
+    /// The spelling somebody gave this list entry next, on the row that
+    /// keeps the old one (`respell_member`).
+    pub fn respelled_to(&self) -> Option<&str> {
+        self.other_spelling(&self.superseded_by_value)
+    }
+
+    fn other_spelling<'a>(&self, link: &'a Option<String>) -> Option<&'a str> {
         use super::cortex_write::norm_value;
-        let from = self.supersedes_value.as_deref()?;
-        let same = from != self.value && norm_value(from) == norm_value(&self.value);
-        (self.kind == "member" && same).then_some(from)
+        let other = link.as_deref()?;
+        let same = other != self.value && norm_value(other) == norm_value(&self.value);
+        (self.kind == "member" && same).then_some(other)
     }
 
     /// `CortexRecord.origin`: the strongest tier in `support`, or "".

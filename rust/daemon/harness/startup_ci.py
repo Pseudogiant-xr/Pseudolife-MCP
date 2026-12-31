@@ -288,6 +288,7 @@ BANK_IDENTITY_CHECKS = (
     # A deliberate correction counts: another spelling, a shorter value.
     "fact_set::deliberate_tests::a_deliberate_correction_of_a_fact_counts",
     "fact_set::deliberate_tests::a_weaker_writers_near_repeat_parks_and_names_what_it_pushed_out",
+    "fact_set::deliberate_tests::a_dream_promotes_only_the_parked_value_it_looked_at",
     "fact_set::deliberate_tests::a_member_takes_a_new_spelling_and_keeps_it_after_a_restart",
     # Issue #1517: the dream status names what waits for a person.
     "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",

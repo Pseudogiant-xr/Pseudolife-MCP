@@ -304,11 +304,17 @@ pub(crate) async fn set_add(
     w.session_id = ws
         .resolve_session(&stamp.caller)
         .map_err(ToolError::Invalid)?;
-    let outcome = ready.cortex.write(|s| {
+    let (outcome, pushed_out) = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {
             look(s);
         }
-        s.add_member(&w)
+        let outcome = s.add_member(&w);
+        // Parked now, in the place of another parked value.
+        let parked = outcome.record.filter(|_| outcome.action == "contested");
+        let parked = parked.map(|i| &s.records[i]);
+        let parked = parked.filter(|r| a.deliberate && r.asserted_at == w.now);
+        let pushed_out = parked.and_then(|r| r.supersedes_value.clone());
+        (outcome, pushed_out)
     });
     // Every outcome, invalid and capped included, may mint the subject,
     // except a confirm-only add's: it confirms a member the slot holds or
@@ -335,6 +341,10 @@ pub(crate) async fn set_add(
     );
     if let Some(old) = &outcome.replaced {
         out["replaced"] = json!(old);
+    }
+    if let Some(old) = &pushed_out {
+        out["supersedes_value"] = json!(old);
+        out["note"] = json!(crate::fact_set::PUSHED_OUT);
     }
     Ok(crate::episode_tools::warned(out, stamp.warning))
 }

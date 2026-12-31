@@ -257,32 +257,29 @@ pub(crate) fn history(
 ) -> Value {
     let mut out = Map::new();
     if store.slot_kind(entity, attribute) == Some("set") {
-        // Each member adds an "added" event, once respelled a "respelled" one
-        // with the spelling before, and once removed a "removed" one; ties
-        // break in that order, then by member row order.
+        // Each member row adds an "added" event and, once removed, a
+        // "removed" one; ties break adds before removes, then by member row
+        // order. A new spelling ends the row of the old one and starts its
+        // own, and each names the other.
         let mut versions: Vec<(f64, (u8, usize), Value)> = Vec::new();
         for (idx, r) in store.member_rows(entity, attribute).into_iter().enumerate() {
-            versions.push((
-                r.asserted_at,
-                (0, idx),
-                json!({"value": r.value, "event": "added", "at": r.asserted_at}),
-            ));
-            if let (Some(from), Some(at)) = (r.respelled_from(), r.tx_time) {
-                versions.push((
-                    at,
-                    (1, idx),
-                    json!({"value": r.value, "event": "respelled", "from": from, "at": at}),
-                ));
+            let from = r.respelled_from();
+            let at = from.and(r.tx_time).unwrap_or(r.asserted_at);
+            let mut added = json!({"value": r.value, "event": "added", "at": at});
+            if let Some(from) = from {
+                added["respelled_from"] = json!(from);
             }
-            if r.status == "removed"
+            versions.push((at, (0, idx), added));
+            let to = r.respelled_to();
+            if (r.status == "removed" || to.is_some())
                 && let Some(at) = r.superseded_at
                 && !crate::mutants::active("mcp-history-set-no-removed")
             {
-                versions.push((
-                    at,
-                    (2, idx),
-                    json!({"value": r.value, "event": "removed", "at": at}),
-                ));
+                let mut removed = json!({"value": r.value, "event": "removed", "at": at});
+                if let Some(to) = to {
+                    removed["respelled_to"] = json!(to);
+                }
+                versions.push((at, (1, idx), removed));
             }
         }
         if let Some(c) = cutoff {

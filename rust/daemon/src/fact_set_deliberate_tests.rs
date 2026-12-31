@@ -96,6 +96,7 @@ async fn a_deliberate_correction_of_a_fact_counts() {
     assert_eq!(got["action"], "superseded", "{got}");
     assert_eq!(got["supersedes_value"], LONG, "{got}");
     let note = got["note"].as_str().unwrap_or_default();
+    assert!(note.contains("shares most of its words"), "{got}");
     assert!(note.contains("supersedes_value"), "{got}");
     let got = set(&app, "deploy", LONG, "agent").await;
     assert_eq!(
@@ -155,12 +156,52 @@ async fn a_weaker_writers_near_repeat_parks_and_names_what_it_pushed_out() {
     assert_eq!(now["record"]["value"], "docs/MANUAL.md", "{now}");
 }
 
+/// A dream reads a parked value, and before it promotes that one somebody
+/// parks another spelling in its place, which no witness has confirmed.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_promotes_only_the_parked_value_it_looked_at() {
+    let app = open().await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let write = |value: &'static str, confidence: f64| {
+        let args = json!({
+            "entity": "docs", "attribute": "guide", "value": value, "confidence": confidence,
+        });
+        call(&app, "memory_fact_set", args)
+    };
+    write("the wiki", 0.99).await;
+    assert_eq!(write("docs/manual.md", 0.5).await["action"], "contested");
+    let parked = || {
+        let store = ready.cortex.snapshot();
+        let parked = store.contenders_for("docs", "guide");
+        (parked[0].value.clone(), parked[0].asserted_at)
+    };
+    let promote = |seen: f64| {
+        let mut r = crate::fact_resolve::ResolveArgs::new("docs", "guide", true);
+        (r.dream, r.support) = (true, "agent".into());
+        r.expect_value = Some("docs/manual.md".into());
+        r.expect_parked_at = Some(seen);
+        crate::fact_resolve::cortex_resolve(&app.service, &ready, r)
+    };
+    let (_, seen) = parked();
+    assert_eq!(write("docs/MANUAL.md", 0.5).await["action"], "contested");
+    let got = promote(seen).await.unwrap();
+    assert_eq!(got["reason"], "contender_changed", "{got}");
+    let now = read(&app, "memory_fact_get", "guide").await;
+    assert_eq!(now["record"]["value"], "the wiki", "{now}");
+    let (value, seen) = parked();
+    assert_eq!(value, "docs/MANUAL.md");
+    assert_eq!(promote(seen).await.unwrap()["resolved"], true);
+}
+
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_member_takes_a_new_spelling_and_keeps_it_after_a_restart() {
     let app = open().await;
-    add(&app, "docs/manual.md").await;
+    add(&app, "Docs/Manual.md").await;
     add(&app, "README").await;
+    let got = add(&app, "docs/manual.md").await;
+    assert_eq!(got["replaced"], "Docs/Manual.md", "{got}");
     let got = add(&app, "docs/MANUAL.md").await;
     assert_eq!(got["action"], "member_respelled", "{got}");
     assert_eq!(got["member"], "docs/MANUAL.md", "{got}");
@@ -181,17 +222,60 @@ async fn a_member_takes_a_new_spelling_and_keeps_it_after_a_restart() {
         let mut members: Vec<&str> = members.map(|m| m["value"].as_str().unwrap()).collect();
         members.sort_unstable();
         assert_eq!(members, ["README", "docs/MANUAL.md"], "{now}");
+        // Every spelling is in the history, each until the next one.
         let history = read(&app, "memory_history", "files").await;
-        let respelled: Vec<&Value> = history["versions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v["event"] == "respelled")
+        let ended = |old: &str, new: &str| {
+            let events = history["versions"].as_array().unwrap();
+            let at = |value: &str, event: &str, key: &str, other: &str| {
+                let found = events
+                    .iter()
+                    .find(|v| v["value"] == value && v["event"] == event && v[key] == other);
+                found.unwrap_or_else(|| panic!("{value} {event}: {history}"))["at"].clone()
+            };
+            let end = at(old, "removed", "respelled_to", new);
+            assert_eq!(end, at(new, "added", "respelled_from", old), "{history}");
+            end.as_f64().unwrap()
+        };
+        let first = ended("Docs/Manual.md", "docs/manual.md");
+        let second = ended("docs/manual.md", "docs/MANUAL.md");
+        assert_eq!(history["count"], 6, "{history}");
+        // What the list said on a day in between.
+        let day = json!({"entity": "docs", "attribute": "files", "as_of": (first + second) / 2.0});
+        let then = call(&app, "memory_history", day).await;
+        let values = then["versions"].as_array().unwrap().iter();
+        let values: Vec<_> = values
+            .map(|v| (v["value"].as_str().unwrap(), v["event"].as_str().unwrap()))
             .collect();
-        assert_eq!(respelled.len(), 1, "{history}");
-        assert_eq!(respelled[0]["value"], "docs/MANUAL.md", "{history}");
-        assert_eq!(respelled[0]["from"], "docs/manual.md", "{history}");
+        let want = [
+            ("Docs/Manual.md", "added"),
+            ("README", "added"),
+            ("docs/manual.md", "added"),
+            ("Docs/Manual.md", "removed"),
+        ];
+        assert_eq!(values, want, "{then}");
     }
+
+    // A total never becomes a list. An add that parks beside it in the place
+    // of another parked value names that one, once.
+    set(&app, "pages", "32 Pages", "agent").await;
+    let pages = |member: &'static str| {
+        let args = json!({"entity": "docs", "attribute": "pages", "member": member});
+        call(&app, "memory_set_add", args)
+    };
+    let got = pages("34 Pages").await;
+    assert_eq!(got["action"], "contested", "{got}");
+    assert!(got.get("supersedes_value").is_none(), "{got}");
+    let got = pages("32 pages").await;
+    assert_eq!(got["action"], "contested", "{got}");
+    assert_eq!(got["supersedes_value"], "34 Pages", "{got}");
+    assert!(
+        got["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("one parked value"))
+    );
+    let got = pages("32 pages").await;
+    assert_eq!(got["action"], "contested", "{got}");
+    assert!(got.get("supersedes_value").is_none(), "{got}");
 
     // A single value and its other spelling make a list of one.
     set(&app, "one", "docs/manual.md", "agent").await;
