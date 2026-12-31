@@ -12064,7 +12064,8 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   a day old, and backs up if so. A run missed because the computer was off,
   asleep or without Docker is therefore made up within about an hour. A
   backup that you make by hand counts too. After a failure it waits six hours
-  before it tries again.
+  before it tries again, but only one hour if another command held the update
+  lock or a container of the bank was not there.
 - **Where they go.** `~/.pseudolife-mcp/backups`, outside every Docker
   volume. On Linux and macOS only your user can read them; on Windows they
   have the permissions of your user folder.
