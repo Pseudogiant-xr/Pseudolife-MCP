@@ -6321,6 +6321,9 @@ its own repository (`pseudolife-daemon-rust` on a Rust host,
 `docker compose … up -d --no-deps pseudolife-daemon` command that
 redeploys it. A daemon that comes back healthy at a version other than the
 one pulled fails the update with that rollback and moves no client.
+PostgreSQL's image gets such a tag when the update recreates its container.
+Of both, the newest `--keep-rollbacks` (default 2) stay
+([what is removed](../runbooks/docker-disk-retention.md)).
 
 **Other details:**
 

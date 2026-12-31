@@ -28,9 +28,15 @@
 //!   cluster. On failure it restores the previous container from the files
 //!   it was created from and the rollback tag, and fails the update.
 //!
+//! * [`Update::postgres_retire`] runs after the update succeeded: it removes
+//!   the rollback images older moves left, past `--keep-rollbacks`.
+//!
 //! Nothing here runs `down`, removes a volume, changes ownership or asks.
 use super::*;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
 /// Seconds Compose gives the old PostgreSQL container to stop before it
@@ -593,14 +599,36 @@ pub(crate) fn check_mounts(
 /// digest, with or without a tag, has it dropped first; a colon inside a
 /// registry's `host:port` is not a tag either.
 pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
+    let (repository, tag) = repository_and_tag(image);
+    format!("{repository}:{tag}-{suffix}")
+}
+
+fn repository_and_tag(image: &str) -> (&str, &str) {
     let name = image.split('@').next().unwrap_or(image);
-    let (repository, tag) = match name.rsplit_once(':') {
+    match name.rsplit_once(':') {
         Some((repository, tag)) if !repository.is_empty() && !tag.contains('/') => {
             (repository, tag)
         }
         _ => (name, "latest"),
-    };
-    format!("{repository}:{tag}-{suffix}")
+    }
+}
+
+/// Docker said that it has no such image, not that it could not answer.
+pub(super) fn no_such_image(out: &str) -> bool {
+    out.to_lowercase().contains("no such image")
+}
+
+/// `reference` is a release's own tag in `repository`: `18-0.35.0`, with
+/// nothing after the version. A moving tag (`18`), a rollback tag and any
+/// other name are not.
+fn release_tag(repository: &str, reference: &str) -> bool {
+    reference
+        .strip_prefix(repository)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|tag| tag.split_once('-'))
+        .is_some_and(|(major, version)| {
+            !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit()) && plain_release(version)
+        })
 }
 
 impl Update {
@@ -927,6 +955,9 @@ impl Update {
                 "the PostgreSQL override replaces the verified ARM image. Remove the image override and retry. Nothing was deployed",
             ));
         }
+        // An image that was here before this run is not this run's to remove.
+        let (code, out) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", &plan.image]);
+        let fresh = code != 0 && no_such_image(&out);
         self.step(format!(
             "pulling {} (this release's PostgreSQL image)...",
             plan.image
@@ -944,6 +975,9 @@ impl Update {
         self.verify_arm_image(&plan.image)?;
         if let Some(why) = self.postgres_probe(plan)? {
             self.postgres_leave(why.update_text(&plan.image));
+            if fresh {
+                self.discard_refused_image(&plan.image);
+            }
             return Ok(false);
         }
         Ok(true)
@@ -1190,6 +1224,113 @@ impl Update {
         (code != 0).then(|| format!("docker compose up exited {code}"))
     }
 
+    /// Where the PostgreSQL rollback overlays are written.
+    fn postgres_overlays(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(data) = &self.data_override {
+            return data.join("update-engine");
+        }
+        data_dir().join("update-engine")
+    }
+
+    /// After an update that moved PostgreSQL has succeeded: retire what older
+    /// moves left (issue #2228). Of this project's PostgreSQL rollback tags
+    /// the newest `--keep-rollbacks` stay, as the daemon's do. An image that
+    /// lost its last rollback tag also loses the overlays that named the
+    /// removed tags and the release tags it was pulled under, which would
+    /// otherwise keep it on the disk. Failures warn; none fails the update.
+    pub(crate) fn postgres_retire(&mut self, plan: &Plan) {
+        let repository = repository_and_tag(&plan.image).0.to_owned();
+        let removed = self.retire_rollbacks(&repository);
+        for id in removed.iter().map(|(_, id)| id).collect::<BTreeSet<_>>() {
+            let (code, out) =
+                self.docker_call(&["image", "inspect", "--format", "{{json .RepoTags}}", id]);
+            // Gone with its last tag, or its names cannot be read.
+            let left: Vec<String> = match code {
+                0 => match serde_json::from_str(out.trim()) {
+                    Ok(left) => left,
+                    Err(_) => continue,
+                },
+                _ if no_such_image(&out) => vec![],
+                _ => continue,
+            };
+            // Another name (another project's rollback tag, an operator's, a
+            // build's) keeps the image, so removing ours would free nothing.
+            if !left.iter().all(|tag| release_tag(&repository, tag)) {
+                continue;
+            }
+            let tags: Vec<_> = removed
+                .iter()
+                .filter(|(_, of)| of == id)
+                .map(|(tag, _)| tag.as_str())
+                .collect();
+            self.remove_overlays(&tags);
+            if !left.is_empty() && self.image_unused(id) {
+                for tag in &left {
+                    self.remove_image(tag);
+                }
+            }
+        }
+    }
+
+    /// Removes the rollback overlays that name one of `tags`, whose image is
+    /// gone: such a file can restore nothing.
+    fn remove_overlays(&mut self, tags: &[&str]) {
+        let Ok(entries) = fs::read_dir(self.postgres_overlays()) else {
+            return;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let ours = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("docker-compose.rollback-pg-") && name.ends_with(".json")
+                });
+            let names_one = || {
+                fs::read(&path)
+                    .ok()
+                    .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+                    .is_some_and(|body| {
+                        body["services"][PG_SERVICE]["image"]
+                            .as_str()
+                            .is_some_and(|image| tags.contains(&image))
+                    })
+            };
+            if ours && names_one() && fs::remove_file(&path).is_err() {
+                self.warn(format!(
+                    "could not remove the old PostgreSQL rollback overlay {}; remove it by hand",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// No container, running or stopped, uses the image `id` or one built on
+    /// it. A Docker that does not answer counts as used.
+    fn image_unused(&self, id: &str) -> bool {
+        let (code, out) = self.docker_call(&["ps", "-aq", "--filter", &format!("ancestor={id}")]);
+        code == 0 && out.trim().is_empty()
+    }
+
+    fn remove_image(&mut self, tag: &str) {
+        if self.docker_call(&["image", "rm", tag]).0 != 0 {
+            self.warn(format!(
+                "could not remove the unused PostgreSQL image {tag} (docker image rm); remove it by hand if the disk is short"
+            ));
+        } else {
+            self.step(format!("removed the unused PostgreSQL image {tag}"));
+        }
+    }
+
+    /// The release image a refused move pulled and nothing uses.
+    fn discard_refused_image(&mut self, image: &str) {
+        let (code, id) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", image]);
+        let id = id.trim().to_owned();
+        if code == 0 && !id.is_empty() && self.image_unused(&id) {
+            self.remove_image(image);
+        }
+    }
+
     /// After the backup and the daemon's rollback tag, before the daemon is
     /// recreated. `daemon_id` is the daemon container recorded before
     /// anything changed: after a restore it must still answer. Returns the
@@ -1217,10 +1358,11 @@ impl Update {
                 "the compose files or env file {PG_SERVICE} is defined by changed during the backup; rerun {rerun}. Nothing was deployed"
             )));
         }
-        let suffix = if self.o.rollback_suffix.is_empty() {
+        // The daemon's own form, which retention knows as this project's.
+        let suffix = if self.o.rollback_suffix.is_empty() && self.rollback_scope.is_none() {
             format!("pre-update-{}", stamp())
         } else {
-            self.o.rollback_suffix.clone()
+            self.rollback_suffix()
         };
         let tag = rollback_reference(&plan.image, &suffix);
         let (code, prior) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", &tag]);
@@ -1243,14 +1385,7 @@ impl Update {
                 "could not tag the running PostgreSQL image as {tag} for rollback; check docker image ls, then rerun {rerun}. Nothing was deployed"
             )));
         }
-        #[cfg(test)]
-        let directory = self
-            .data_override
-            .clone()
-            .unwrap_or_else(data_dir)
-            .join("update-engine");
-        #[cfg(not(test))]
-        let directory = data_dir().join("update-engine");
+        let directory = self.postgres_overlays();
         let overlay = directory.join(format!(
             "docker-compose.rollback-pg-{}-{}.json",
             stamp(),

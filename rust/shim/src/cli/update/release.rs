@@ -1524,6 +1524,9 @@ impl Update {
             before_recreate,
             postgres_plan.as_ref(),
         )?;
+        if let Some(plan) = &postgres_plan {
+            self.postgres_retire(plan);
+        }
         Ok(())
     }
 
@@ -1576,6 +1579,9 @@ impl Update {
             &env,
             "cannot resolve the Compose project; check its files and env file, then retry; nothing was changed",
         )?;
+        // Without it PostgreSQL still moves, under a rollback tag that names
+        // no project and that no retention removes.
+        let _ = self.set_rollback_scope(&config, &context.running);
         let daemon = context.running["Id"]
             .as_str()
             .unwrap_or(DAEMON_CONTAINER)
@@ -1629,6 +1635,7 @@ impl Update {
             }
             let _ = std::io::stdout().flush();
         }
+        self.postgres_retire(&plan);
         Ok(())
     }
 
@@ -1670,7 +1677,7 @@ impl Update {
     fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<()> {
         let fresh = self.defaulted_engine && image != IMPORT_IMAGE && {
             let (code, out) = self.docker_call(&["image", "inspect", image]);
-            code != 0 && out.to_lowercase().contains("no such image")
+            code != 0 && postgres::no_such_image(&out)
         };
         self.step(format!("pulling {image}..."));
         if self

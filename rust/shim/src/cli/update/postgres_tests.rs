@@ -8,6 +8,10 @@ const IDENTITY_OK: &str = "7300000000000000001";
 const PGDATA: &str = "/var/lib/postgresql/18/docker";
 const BANK: &str = "pseudolife-mcp-bank-pg18";
 const IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0";
+const PG_REPOSITORY: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg";
+/// The release image's id and creation time.
+const RELEASE_ID: &str = "sha256:release";
+const RELEASED: &str = "2026-07-01T00:00:00Z";
 /// What [`IMAGE_FACTS`] prints in the published 0.28.0 image (measured on a
 /// Linux dev box, 8 December 2026).
 const BOOKWORM: &str = "os=debian
@@ -57,6 +61,14 @@ struct HostState {
     running_facts: Option<String>,
     image_facts: Option<String>,
     existing_tag: Option<String>,
+    /// (reference, created, image id) of each local image tag.
+    images: Vec<(String, String, String)>,
+    /// (container id, image id, running) of every container but PostgreSQL's.
+    others: Vec<(String, String, bool)>,
+    /// The one question about images or containers Docker does not answer.
+    silent: Option<&'static str>,
+    /// The same, for its first time only.
+    silent_once: Option<&'static str>,
     generation: u32,
 }
 
@@ -180,6 +192,10 @@ impl Host {
             running_facts: Some(BOOKWORM.into()),
             image_facts: Some(BOOKWORM.into()),
             existing_tag: None,
+            images: vec![],
+            others: vec![],
+            silent: None,
+            silent_once: None,
             generation: 0,
         };
         Host {
@@ -265,7 +281,93 @@ impl Host {
                     (1, String::new())
                 }
             }
-            ["pull", _] => (0, String::new()),
+            _ if s
+                .silent
+                .is_some_and(|question| a.join(" ").starts_with(question)) =>
+            {
+                (1, "Cannot connect to the Docker daemon".into())
+            }
+            _ if s
+                .silent_once
+                .is_some_and(|question| a.join(" ").starts_with(question)) =>
+            {
+                s.silent_once = None;
+                (1, "Cannot connect to the Docker daemon".into())
+            }
+            ["pull", image] => {
+                s.images.retain(|(name, ..)| name != image);
+                s.images
+                    .push(((*image).into(), RELEASED.into(), RELEASE_ID.into()));
+                (0, String::new())
+            }
+            ["ps", "-q"] => (
+                0,
+                s.others
+                    .iter()
+                    .filter(|(_, _, running)| *running)
+                    .map(|(id, ..)| format!("{id}\n"))
+                    .chain(["postgres\n".to_owned()])
+                    .collect(),
+            ),
+            ["ps", "-aq", "--filter", filter] => {
+                let wanted = filter.strip_prefix("ancestor=").unwrap();
+                let postgres = s.container["Image"].as_str().unwrap();
+                (
+                    0,
+                    s.others
+                        .iter()
+                        .map(|(id, image, _)| (id.as_str(), image.as_str()))
+                        .chain([("postgres", postgres)])
+                        .filter(|(_, image)| *image == wanted)
+                        .map(|(id, _)| format!("{id}\n"))
+                        .collect(),
+                )
+            }
+            ["inspect", "--format", "{{.Image}}", ids @ ..] => (
+                0,
+                ids.iter()
+                    .map(|id| {
+                        let image = s.others.iter().find(|(name, ..)| name == id).map_or_else(
+                            || s.container["Image"].as_str().unwrap(),
+                            |(_, image, _)| image,
+                        );
+                        format!("{image}\n")
+                    })
+                    .collect(),
+            ),
+            ["image", "ls", repository, ..] => (
+                0,
+                s.images
+                    .iter()
+                    .filter(|(name, ..)| name.starts_with(&format!("{repository}:")))
+                    .map(|(name, ..)| format!("{name}\n"))
+                    .collect(),
+            ),
+            ["image", "inspect", "--format", "{{.Created}}|{{.Id}}", name] => s
+                .images
+                .iter()
+                .find(|(tag, ..)| tag == name)
+                .map_or((1, "Error: No such image".into()), |(_, created, id)| {
+                    (0, format!("{created}|{id}"))
+                }),
+            ["image", "inspect", "--format", "{{json .RepoTags}}", id] => {
+                let tags: Vec<_> = s
+                    .images
+                    .iter()
+                    .filter(|(_, _, of)| of == id)
+                    .map(|(name, ..)| name)
+                    .collect();
+                if tags.is_empty() {
+                    (1, "Error: No such image".into())
+                } else {
+                    (0, json!(tags).to_string())
+                }
+            }
+            ["rmi", name] | ["image", "rm", name] => {
+                let before = s.images.len();
+                s.images.retain(|(tag, ..)| tag != name);
+                (i32::from(s.images.len() == before), String::new())
+            }
             ["image", "inspect", "-f", "{{json .Config.Env}}", _] => (
                 0,
                 json!(
@@ -276,13 +378,25 @@ impl Host {
                 )
                 .to_string(),
             ),
-            ["image", "inspect", "-f", "{{.Id}}", _] => match &s.existing_tag {
+            ["image", "inspect", "-f", "{{.Id}}", name] => match &s.existing_tag {
                 Some(id) => (0, id.clone()),
-                None => (1, "Error: No such image".into()),
+                None => s
+                    .images
+                    .iter()
+                    .find(|(tag, ..)| tag == name)
+                    .map_or((1, "Error: No such image".into()), |(_, _, id)| {
+                        (0, id.clone())
+                    }),
             },
             // A log line can hold bank data: it must never reach a report.
             ["logs", ..] => (0, "ERROR: duplicate key value (secret-row-value)".into()),
-            ["tag", ..] | ["restart", ..] => (0, String::new()),
+            ["tag", id, name] => {
+                s.images.retain(|(tag, ..)| tag != name);
+                s.images
+                    .push(((*name).into(), "2026-06-01T00:00:00Z".into(), (*id).into()));
+                (0, String::new())
+            }
+            ["restart", ..] => (0, String::new()),
             ["compose", .., "config", "--hash", PG_SERVICE] => {
                 let hash = if release {
                     &s.release_hash
@@ -315,6 +429,7 @@ impl Host {
                         return (1, "restore failed".into());
                     }
                     s.container["Id"] = json!(format!("restored-{}", s.generation));
+                    s.container["Image"] = json!("sha256:oldimage");
                     s.status = "running".into();
                     s.health = "healthy".into();
                     s.identity = if s.restore_other_cluster {
@@ -342,6 +457,7 @@ impl Host {
                     }
                 }
                 s.container["Id"] = json!(format!("new-{}", s.generation));
+                s.container["Image"] = json!(RELEASE_ID);
                 (0, String::new())
             }
             _ => (1, format!("unscripted: {a:?}")),
@@ -2142,16 +2258,17 @@ fn the_facts_probe_ignores_other_output() {
 /// a PostgreSQL container created from the published 0.28.0 bundle moves
 /// once to the next release's per-release image, stays put when only the
 /// daemon changes, moves again on the release after (the files the first
-/// update used still render under the new release's environment), and a
-/// host whose cluster was created on Debian 13 is left as it is. Run by hand
-/// on a Linux dev box:
+/// update used still render under the new release's environment), retires the
+/// images older moves left (issue #2228), and a host whose cluster was
+/// created on Debian 13 is left as it is. Run by hand on a Linux dev box:
 ///
 /// * `PSEUDOLIFE_PG_PROBE=1`;
 /// * `PSEUDOLIFE_PG_PROBE_BUNDLE`: a directory holding v0.28.0's
 ///   `ops/docker-compose.yml` and `ops/docker-compose.ghcr.yml`;
 /// * `PSEUDOLIFE_PG_PROBE_REGISTRY`: a registry (`127.0.0.1:5055`) holding
-///   `pseudolife-pg:18-0.28.1` and `:18-0.28.2` (Debian 12 candidates) and
-///   `:trixie` (a Debian 13 build).
+///   `pseudolife-pg:18-0.28.1`, `:18-0.28.2` and `:18-0.28.3` (three
+///   different Debian 12 candidates) and `:trixie` (a Debian 13 build), none
+///   of them on the Docker host itself under another name.
 ///
 /// It refuses to start while a `pseudolife-mcp-postgres` container of any
 /// other project exists, and leaves its containers and volumes
@@ -2241,6 +2358,7 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
     let next = release("0.28.1", "0.28.1", "0.28.1");
     let daemon_only = release("0.28.2", "0.28.1", "0.28.2");
     let after = release("0.28.3", "0.28.2", "0.28.3");
+    let last = release("0.28.4", "0.28.3", "0.28.4");
     let env_file = |volume: &str| {
         let path = layout.root.join(format!("{volume}.env"));
         fs::write(
@@ -2303,6 +2421,12 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
         u.o.health_delay_ms = 1000;
         u.health_probe = Some(|| Some(json!({"status": "ok"})));
         u.data_override = Some(layout.data.clone());
+        u.o.keep_rollbacks = 1;
+        u.set_rollback_scope(
+            &json!({"name": PROJECT}),
+            &json!({"Mounts": [{"Destination": "/data", "Name": "pl-pg-2224-state"}]}),
+        )
+        .unwrap();
         let env: Environment = [("PSEUDOLIFE_IMAGE_TAG".to_owned(), tag.to_owned())].into();
         let plan = u
             .postgres_plan(&Inputs {
@@ -2356,8 +2480,33 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
     u.postgres_apply(&plan, "no-daemon").unwrap();
     assert_eq!(image(), format!("{registry}/pseudolife-pg:18-0.28.2"));
     intact();
+    let kept = |name: &str| run(&["image", "inspect", name]).0;
+    let id_of = |name: &str| run(&["image", "inspect", "-f", "{{.Id}}", name]).1;
+    let second = format!("{registry}/pseudolife-pg:18-0.28.1");
+    let second_id = id_of(&second);
+    let second_rollback = u.report.rollback["postgres"].clone();
 
-    // 4. A host whose cluster was created on Debian 13 (an installer's
+    // 4. One more move, and what older moves left is retired: the image of
+    //    two releases ago is gone with its overlay, the previous one stays.
+    let (mut u, plan) = probe(&last, "0.28.4", &env);
+    let plan = plan.unwrap_or_else(|| panic!("left behind: {:?}", u.report.steps));
+    assert!(u.postgres_pull(&plan).unwrap(), "{:?}", u.report.steps);
+    u.postgres_apply(&plan, "no-daemon").unwrap();
+    assert!(kept(&second_id));
+    u.postgres_retire(&plan);
+    eprintln!("retired: {:?}", u.report.steps);
+    assert!(!kept(&second) && !kept(&second_id));
+    assert!(!kept(second_rollback["tag"].as_str().unwrap()));
+    assert!(!Path::new(second_rollback["overlay"].as_str().unwrap()).exists());
+    let previous = &u.report.rollback["postgres"];
+    assert!(kept(previous["tag"].as_str().unwrap()));
+    assert!(Path::new(previous["overlay"].as_str().unwrap()).exists());
+    // Its other name is no release's: the image a floating tag still names.
+    assert!(kept("ghcr.io/pseudogiant-xr/pseudolife-pg:18"));
+    assert_eq!(image(), format!("{registry}/pseudolife-pg:18-0.28.3"));
+    intact();
+
+    // 5. A host whose cluster was created on Debian 13 (an installer's
     //    build on the floating base) is left on its own image.
     let trixie = compose.join("0.27.9");
     fs::create_dir_all(&trixie).unwrap();
@@ -2384,6 +2533,7 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
         "{line}"
     );
     eprintln!("trixie host: {line}");
+    assert!(!kept(&second), "the refused image is removed again");
     assert_eq!(run(&["inspect", "-f", "{{.Id}}", PG_CONTAINER]).1, id);
     assert_eq!(image(), format!("{registry}/pseudolife-pg:trixie"));
     assert_eq!(collation(), "2.41/2.41");
@@ -2661,4 +2811,298 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
     assert!(calls.lines().all(|c| !c.starts_with("unpause")), "{calls}");
     let message = outcome.map(|_: ((), bool)| ()).unwrap_err().message;
     assert!(message.contains("may still have taken effect"), "{message}");
+}
+
+/// An update of the Compose project the retention tests stand for.
+fn scoped(host: &Host, layout: &Layout, keep: usize) -> Update {
+    let mut u = update(host, layout);
+    u.o.keep_rollbacks = keep;
+    u.set_rollback_scope(
+        &json!({"name": "pseudolife-mcp"}),
+        &json!({"Mounts": [{"Destination": "/data", "Name": "pseudolife-mcp_data"}]}),
+    )
+    .unwrap();
+    u
+}
+
+/// A PostgreSQL rollback tag an earlier update of this project took.
+fn own_tag(u: &Update, version: &str, stamp: &str) -> String {
+    let scope = u.rollback_scope.as_deref().unwrap();
+    format!("{PG_REPOSITORY}:18-{version}-pre-update-pl-{scope}-{stamp}")
+}
+
+fn overlay_for(layout: &Layout, name: &str, image: &str) -> PathBuf {
+    let directory = layout.data.join("update-engine");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(name);
+    fs::write(
+        &path,
+        json!({"services": {PG_SERVICE: {"image": image}}}).to_string(),
+    )
+    .unwrap();
+    path
+}
+
+/// Moves PostgreSQL and retires what earlier moves left, as a successful
+/// update does.
+fn move_and_retire(u: &mut Update, layout: &Layout) -> String {
+    let plan = plan(u, layout).unwrap().expect("a plan");
+    assert!(u.postgres_pull(&plan).unwrap());
+    u.postgres_apply(&plan, "daemon-id").unwrap();
+    u.postgres_retire(&plan);
+    u.report.rollback["postgres"]["tag"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn tags(host: &Host) -> Vec<String> {
+    let mut tags: Vec<_> = host
+        .state
+        .lock()
+        .unwrap()
+        .images
+        .iter()
+        .map(|(tag, ..)| tag.clone())
+        .collect();
+    tags.sort();
+    tags
+}
+
+fn warnings(u: &Update) -> Vec<&String> {
+    u.report
+        .steps
+        .iter()
+        .filter(|step| step.starts_with("WARNING: "))
+        .collect()
+}
+
+/// A host two older moves left images on: per release its own tag and the
+/// rollback tag the next update took, named after the release moved to.
+fn host_with_older_moves(
+    layout: &Layout,
+    host: &Host,
+    u: &Update,
+) -> [(String, String, PathBuf); 2] {
+    let left = [
+        ("0.25.0", "0.26.0", "20260401-000000"),
+        ("0.26.0", "0.27.0", "20260501-000000"),
+    ]
+    .map(|(of, to, stamp)| {
+        let rollback = own_tag(u, to, stamp);
+        let overlay = overlay_for(
+            layout,
+            &format!("docker-compose.rollback-pg-{stamp}-{of}.json"),
+            &rollback,
+        );
+        (format!("{PG_REPOSITORY}:18-{of}"), rollback, overlay)
+    });
+    host.set(|s| {
+        for (i, (release, rollback, _)) in left.iter().enumerate() {
+            for tag in [release, rollback] {
+                s.images.push((
+                    tag.clone(),
+                    format!("2026-0{}-01T00:00:00Z", i + 4),
+                    format!("sha256:older-{i}"),
+                ));
+            }
+        }
+        // The image PostgreSQL runs on before this update.
+        s.images.push((
+            format!("{PG_REPOSITORY}:18-0.27.0"),
+            "2026-06-01T00:00:00Z".into(),
+            "sha256:oldimage".into(),
+        ));
+    });
+    left
+}
+
+#[test]
+fn an_update_keeps_the_last_postgres_rollback_images_and_frees_the_rest() {
+    // Issue #2228: every release moved PostgreSQL and nothing removed the
+    // image it left.
+    let (layout, host) = standard();
+    let mut u = scoped(&host, &layout, 2);
+    let [oldest, older] = host_with_older_moves(&layout, &host, &u);
+    // Never this project's to remove.
+    let scope = u.rollback_scope.clone().unwrap();
+    let foreign = [
+        format!(
+            "{PG_REPOSITORY}:18-0.25.0-pre-update-pl-{}-20260101-000000",
+            "0".repeat(64)
+        ),
+        format!("{PG_REPOSITORY}:18-0.24.0-pre-update-20260101-000000"),
+        format!("{PG_REPOSITORY}:18-0.24.0-pre-update-pl-{scope}-20260101-000000-keep"),
+        format!("{PG_REPOSITORY}:18"),
+        format!("{PG_REPOSITORY}:18-0.24.0"),
+    ];
+    let other_overlay = overlay_for(&layout, "docker-compose.rollback-pg-1-2.json", &foreign[2]);
+    host.set(|s| {
+        for (i, tag) in foreign.iter().enumerate() {
+            s.images.push((
+                tag.clone(),
+                "2020-01-01T00:00:00Z".into(),
+                format!("sha256:foreign-{i}"),
+            ));
+        }
+    });
+    let taken = move_and_retire(&mut u, &layout);
+    assert!(
+        taken.contains(&format!("-pre-update-pl-{scope}-")),
+        "{taken}"
+    );
+    let mut kept = foreign.to_vec();
+    kept.extend([
+        older.0,
+        older.1,
+        taken,
+        format!("{PG_REPOSITORY}:18-0.27.0"),
+        IMAGE.to_owned(),
+    ]);
+    kept.sort();
+    assert_eq!(tags(&host), kept);
+    assert!(!oldest.2.exists());
+    assert!(older.2.exists() && other_overlay.exists());
+    assert_eq!(warnings(&u), Vec::<&String>::new());
+}
+
+#[test]
+fn the_way_back_from_this_update_survives_when_none_are_to_be_kept() {
+    let (layout, host) = standard();
+    let mut u = scoped(&host, &layout, 0);
+    let [oldest, older] = host_with_older_moves(&layout, &host, &u);
+    let taken = move_and_retire(&mut u, &layout);
+    let tags = tags(&host);
+    assert!(tags.contains(&taken), "{tags:?}");
+    assert!(Path::new(u.report.rollback["postgres"]["overlay"].as_str().unwrap()).exists());
+    for gone in [&oldest, &older] {
+        assert!(
+            !tags.contains(&gone.0) && !tags.contains(&gone.1),
+            "{tags:?}"
+        );
+    }
+}
+
+#[test]
+fn an_older_image_something_still_names_or_uses_stays() {
+    let elsewhere = format!(
+        "{PG_REPOSITORY}:18-0.25.0-pre-update-pl-{}-20260402-000000",
+        "0".repeat(64)
+    );
+    for case in ["running", "stopped", "named", "unanswered"] {
+        let (layout, host) = standard();
+        let mut u = scoped(&host, &layout, 1);
+        let [oldest, older] = host_with_older_moves(&layout, &host, &u);
+        host.set(|s| match case {
+            "running" => s
+                .others
+                .push(("other".into(), "sha256:older-0".into(), true)),
+            "stopped" => s
+                .others
+                .push(("other".into(), "sha256:older-0".into(), false)),
+            "named" => s.images.push((
+                elsewhere.clone(),
+                "2026-04-01T00:00:00Z".into(),
+                "sha256:older-0".into(),
+            )),
+            _ => s.silent = Some("ps -aq"),
+        });
+        move_and_retire(&mut u, &layout);
+        let tags = tags(&host);
+        // The release tag, which is what still holds the image, stays.
+        assert!(tags.contains(&oldest.0), "{case}: {tags:?}");
+        assert_eq!(tags.contains(&oldest.1), case == "running", "{case}");
+        assert_eq!(
+            oldest.2.exists(),
+            ["running", "named"].contains(&case),
+            "{case}"
+        );
+        assert_eq!(tags.contains(&elsewhere), case == "named", "{case}");
+        // The next one is removed as usual where Docker answers.
+        assert_eq!(tags.contains(&older.0), case == "unanswered", "{case}");
+        assert_eq!(warnings(&u), Vec::<&String>::new(), "{case}");
+    }
+}
+
+#[test]
+fn a_postgres_image_docker_does_not_remove_never_fails_the_update() {
+    for (silent, warning) in [
+        (
+            "image ls",
+            "rollback-tag retention failed (deploy continues)",
+        ),
+        ("rmi", "failed; leaving it"),
+        ("image rm", "remove it by hand if the disk is short"),
+    ] {
+        let (layout, host) = standard();
+        let mut u = scoped(&host, &layout, 2);
+        let [oldest, _] = host_with_older_moves(&layout, &host, &u);
+        host.set(|s| s.silent = Some(silent));
+        move_and_retire(&mut u, &layout);
+        let warnings = warnings(&u);
+        assert_eq!(warnings.len(), 1, "{silent}: {warnings:?}");
+        assert!(warnings[0].contains(warning), "{silent}: {warnings:?}");
+        assert!(tags(&host).contains(&oldest.0), "{silent}");
+    }
+}
+
+#[test]
+fn a_refused_move_leaves_no_unused_release_image() {
+    // The second case of issue #2228: the refusal repeats on every update.
+    let (layout, host) = standard();
+    host.set(|s| s.image_facts = Some(TRIXIE.into()));
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(!u.postgres_pull(&plan).unwrap());
+    assert!(left(&u).contains("issue #2225"));
+    assert_eq!(tags(&host), Vec::<String>::new());
+    assert_eq!(warnings(&u), Vec::<&String>::new());
+}
+
+#[test]
+fn a_refused_release_image_that_was_here_or_is_used_stays() {
+    for case in [
+        "here before",
+        "unknown before",
+        "stopped container",
+        "unanswered",
+    ] {
+        let (layout, host) = standard();
+        host.set(|s| {
+            s.image_facts = Some(TRIXIE.into());
+            match case {
+                "here before" => {
+                    s.images
+                        .push((IMAGE.into(), RELEASED.into(), RELEASE_ID.into()));
+                }
+                "unknown before" => s.silent_once = Some("image inspect -f {{.Id}}"),
+                "stopped container" => {
+                    s.others.push(("other".into(), RELEASE_ID.into(), false));
+                }
+                _ => s.silent = Some("ps -aq"),
+            }
+        });
+        let mut u = update(&host, &layout);
+        let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+        assert!(!u.postgres_pull(&plan).unwrap());
+        assert_eq!(tags(&host), [IMAGE], "{case}");
+        assert_eq!(warnings(&u), Vec::<&String>::new(), "{case}");
+    }
+}
+
+#[test]
+fn only_a_releases_own_tag_counts_as_one() {
+    let is = |reference: &str| release_tag(PG_REPOSITORY, reference);
+    assert!(is(IMAGE));
+    for other in [
+        PG_REPOSITORY.to_owned(),
+        format!("{PG_REPOSITORY}:18"),
+        format!("{PG_REPOSITORY}:latest"),
+        format!("{PG_REPOSITORY}:18-local"),
+        format!("{IMAGE}-pre-update-20260101-000000"),
+        format!("{IMAGE}-keep"),
+        "pseudolife-pg:18-0.28.0".to_owned(),
+    ] {
+        assert!(!is(&other), "{other}");
+    }
 }
