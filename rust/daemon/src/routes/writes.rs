@@ -176,16 +176,7 @@ fn service_error(e: ToolError) -> Failure {
         ToolError::Internal(e) => Failure(500, e.to_string()),
         ToolError::FileNotFound(s) => Failure(500, s),
         ToolError::Refused { code, detail, .. } => {
-            // Not the caller's fault: the same call again is what helps.
-            let status = if code == crate::fact_set::IN_DOUBT {
-                503
-            } else {
-                400
-            };
-            Failure(
-                status,
-                detail.map_or(code.clone(), |s| format!("{code}: {s}")),
-            )
+            Failure(400, detail.map_or(code.clone(), |s| format!("{code}: {s}")))
         }
     }
 }
@@ -408,15 +399,6 @@ mod dream_run_route_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A call the caller has to repeat as it is, is not a bad request.
-    #[test]
-    fn a_save_refused_in_doubt_is_not_the_callers_fault() {
-        let refused = |code| service_error(ToolError::refused(code, Some("why")));
-        let Failure(status, text) = refused(crate::fact_set::IN_DOUBT);
-        assert_eq!((status, &*text), (503, "save_unconfirmed: why"));
-        assert_eq!(refused("unstorable_text").0, 400);
-    }
 
     #[test]
     fn console_numeric_conversions_keep_python_coercion_and_exception_classes() {

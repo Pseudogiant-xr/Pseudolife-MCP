@@ -89,6 +89,20 @@ impl Ready {
         }
     }
 
+    /// For a call that has just taken `write` and may answer from memory
+    /// alone. On a writer session that ended while it waited, the call before
+    /// it may have saved what memory does not show yet: the answer is then the
+    /// error this call's own save would give (#2486). A `COMMIT` refused on a
+    /// session that lives changed nothing, so it stops no call here.
+    pub(crate) fn still_connected(&self) -> Result<(), crate::mcp::dispatch::ToolError> {
+        if self.storage.client().is_closed() {
+            return Err(crate::fact_set::internal(
+                "the PostgreSQL connection was lost while the call waited",
+            ));
+        }
+        Ok(())
+    }
+
     /// `self._hlc.tick()`, with the clock re-seeded first from the stored
     /// high-water mark as `_reseed_hlc` seeds it (`service.py:1642-1669`).
     /// Observing the same mark again is a no-op, and the mark changes only
@@ -702,6 +716,9 @@ impl Service {
         // The recorded state describes the resident stores this replaces.
         inner.shadow = None;
         let storage = self.ensure_storage(&mut inner).await?;
+        // This build reads the bank, so an earlier COMMIT of unknown outcome
+        // needs no second read at the next call.
+        crate::txn::take_commit_outcome_unknown();
         crate::migrate_flat_config::require_config_finalized(
             storage.client(),
             &self.data_dir,
@@ -824,10 +841,6 @@ impl Service {
                 inner.shadow = shadow;
                 if self.config.read_only {
                     eprintln!("read-only shadow: resident state refreshed");
-                } else {
-                    // Settles a COMMIT that was in doubt before this build,
-                    // which would refuse this call's own save.
-                    self.reread_after_commit_unknown(&inner).await?;
                 }
                 Ok(ready)
             }
@@ -1040,6 +1053,7 @@ impl Service {
         };
         let fresh = Arc::new(fresh);
         crate::episodes::writer_session_replaced();
+        crate::txn::writer_session_replaced();
         inner.storage = Some(fresh.clone());
         let republished = inner
             .ready

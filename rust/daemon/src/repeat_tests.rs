@@ -4,8 +4,13 @@
 
 use super::*;
 use crate::http::App;
+use crate::mcp::dispatch::ToolError;
 use crate::read::fact_get::alias_tests::{call, try_call};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 /// What a call touches in the bank, in rows a test can compare. Times, ids
 /// and clocks differ from run to run and are left out.
@@ -207,8 +212,8 @@ impl Bank {
         out
     }
 
-    /// Memory holds what the bank holds, and nothing waits to be saved.
-    async fn agrees(&self, at: &str) {
+    /// How memory differs from the bank, if it does.
+    async fn differs(&self) -> Option<String> {
         let rows = self.rows().await;
         let stored: Vec<String> = rows
             .iter()
@@ -219,15 +224,31 @@ impl Bank {
             })
             .map(|r| r.split('|').take(4).collect::<Vec<_>>().join("|"))
             .collect();
-        assert_eq!(self.memory(), stored, "{at}: memory and bank differ");
+        let held = self.memory();
+        (held != stored).then(|| format!("memory holds {held:#?}, the bank {stored:#?}"))
+    }
+
+    /// The slots that wait to be saved.
+    fn waiting(&self) -> Vec<String> {
         let facts = self.ready.cortex.snapshot();
-        assert!(
-            facts.dirty_slots.is_empty()
-                && !facts.meta_dirty
-                && self.ready.world.snapshot().dirty_slots.is_empty()
-                && self.ready.lessons.snapshot().dirty_slots.is_empty(),
-            "{at}: something waits to be saved"
-        );
+        let world = self.ready.world.snapshot();
+        let lessons = self.ready.lessons.snapshot();
+        let mut out: Vec<String> = facts
+            .dirty_slots
+            .iter()
+            .map(|k| format!("fact {k:?}"))
+            .chain(world.dirty_slots.iter().map(|k| format!("world {k:?}")))
+            .chain(lessons.dirty_slots.iter().map(|k| format!("lesson {k:?}")))
+            .chain(facts.meta_dirty.then(|| "the audit log".into()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Memory holds what the bank holds, and nothing waits to be saved.
+    async fn agrees(&self, at: &str) {
+        assert_eq!(self.differs().await, None, "{at}");
+        assert_eq!(self.waiting(), [""; 0], "{at}: something waits to be saved");
     }
 }
 
@@ -253,7 +274,7 @@ struct Case {
 }
 
 impl Case {
-    async fn ask(&self, bank: &Bank) -> Result<Value, crate::mcp::dispatch::ToolError> {
+    async fn ask(&self, bank: &Bank) -> Result<Value, ToolError> {
         try_call(&bank.app, self.tool, self.args.clone()).await
     }
 }
@@ -755,74 +776,6 @@ async fn waits_for_the_lock<T>(bank: &Bank, ask: &mut (impl Future<Output = T> +
         .expect("the call reaches the write lock");
 }
 
-/// A call that was already waiting when another one's COMMIT went
-/// unanswered changes nothing: memory may be behind the bank until the next
-/// call has read it again. That next call does the work when the COMMIT did
-/// not arrive. When it did, the change is there once, and the answer is that
-/// of a call with nothing left to do.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_waiting_call_changes_nothing_after_an_unanswered_commit() {
-    let dsn = test_dsn();
-    let model = fixture_model();
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let mut failed = Vec::new();
-    for case in cases() {
-        let name = case.name;
-        let bank = filled(&dsn, &model, case.purged).await;
-        let before = bank.rows().await;
-        let held = bank.ready.write.lock().await;
-        let mut ask = Box::pin(case.ask(&bank));
-        waits_for_the_lock(&bank, &mut ask).await;
-        crate::txn::set_commit_outcome_unknown_for_test(true);
-        drop(held);
-        if let Ok(v) = ask.await {
-            failed.push(format!("{name}, waiting: answered {v}"));
-        }
-        if bank.rows().await != before {
-            failed.push(format!("{name}, waiting: changed the bank"));
-        }
-        if let Err(e) = case.ask(&bank).await {
-            failed.push(format!("{name}, the next call: {e:?}"));
-        }
-        let after = bank.rows().await;
-        if after == before {
-            failed.push(format!("{name}, the next call changed nothing"));
-        }
-        bank.agrees(name).await;
-        let nothing_left = timeless(&case.ask(&bank).await.unwrap());
-        bank.close().await;
-
-        // Two such calls: the first one's COMMIT arrives, its answer does not.
-        let bank = filled(&dsn, &model, case.purged).await;
-        let held = bank.ready.write.lock().await;
-        let mut first = Box::pin(case.ask(&bank));
-        waits_for_the_lock(&bank, &mut first).await;
-        let mut second = Box::pin(case.ask(&bank));
-        waits_for_the_lock(&bank, &mut second).await;
-        crate::txn::lost_answer::arm(1);
-        drop(held);
-        let (first, second) = tokio::join!(first, second);
-        for v in [first, second].into_iter().flatten() {
-            failed.push(format!("{name}, landed: answered {v}"));
-        }
-        if bank.rows().await != after {
-            failed.push(format!("{name}, landed: not the change, once"));
-        }
-        match case.ask(&bank).await {
-            Ok(v) if timeless(&v) == nothing_left => (),
-            other => failed.push(format!("{name}, landed: the repeat answered {other:?}")),
-        }
-        if bank.rows().await != after {
-            failed.push(format!("{name}, landed: the repeat changed the bank"));
-        }
-        bank.agrees(name).await;
-        bank.close().await;
-    }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
-}
-
 /// Compaction purged a slot's last records from memory and its save failed,
 /// so the bank still holds them. A forget of the whole entity erases them
 /// with the rest. A forget of that slot alone finds nothing, says so and
@@ -862,386 +815,6 @@ async fn db_a_forget_erases_history_that_waits_to_be_purged() {
     bank.close().await;
 }
 
-/// A save that is already waiting while another call's change goes
-/// unconfirmed: `erase` is that other call, `args` the waiting one.
-struct Waiting {
-    name: &'static str,
-    erase: Value,
-    table: &'static str,
-    tool: &'static str,
-    args: Value,
-}
-
-/// What `memory_store` keeps of [`PROMOTED`].
-const PROMOTED: &str = "sample port: 9002";
-
-impl Waiting {
-    async fn ask(&self, bank: &Bank) -> Result<Value, crate::mcp::dispatch::ToolError> {
-        if self.tool != "memory_store" {
-            return try_call(&bank.app, self.tool, self.args.clone()).await;
-        }
-        // Promotion is off by default, so this one takes its own settings.
-        let ready = bank.shadow.service.ensure_init_inner().await.unwrap();
-        let mut memory = bank.shadow.service.config.memory.clone();
-        memory.cortex_auto_promote = true;
-        crate::store::memory_store(
-            &bank.shadow.service,
-            &ready,
-            &memory,
-            &crate::episodes::Caller::default(),
-            "fixture",
-            self.args.as_object().unwrap(),
-        )
-        .await
-    }
-
-    /// The bank it starts from: [`filled`], a list, and a note that backs a
-    /// fact whose slot waits for a save.
-    async fn bank(&self, dsn: &str, model: &std::path::Path) -> Bank {
-        let bank = filled(dsn, model, false).await;
-        for member in ["hammer", "saw"] {
-            let tool = json!({"entity": "Sample", "attribute": "tools", "member": member});
-            bank.call("memory_set_add", tool).await;
-        }
-        if self.name == "delete a note" {
-            let note = Waiting {
-                tool: "memory_store",
-                args: json!({"text": "depot port: 7000", "source": "fixture"}),
-                name: "",
-                erase: Value::Null,
-                table: "",
-            };
-            let out = Box::pin(note.ask(&bank)).await.unwrap();
-            assert_eq!(out["cortex_promoted"], 1, "{out}");
-            let key = crate::stores::cortex::slot_key("depot", "port");
-            bank.ready.cortex.write(|s| s.dirty_slots.insert(key));
-        }
-        bank
-    }
-
-    async fn erase(&self, bank: &Bank) -> Result<Value, crate::mcp::dispatch::ToolError> {
-        try_call(&bank.app, "memory_forget", self.erase.clone()).await
-    }
-
-    /// The other call and then this one, this one waiting for the write lock
-    /// before the other changes anything.
-    async fn race(&self, bank: &Bank) -> [Result<Value, crate::mcp::dispatch::ToolError>; 2] {
-        let held = bank.ready.write.lock().await;
-        let mut first = Box::pin(self.erase(bank));
-        waits_for_the_lock(bank, &mut first).await;
-        let mut second = Box::pin(self.ask(bank));
-        waits_for_the_lock(bank, &mut second).await;
-        drop(held);
-        tokio::join!(first, second).into()
-    }
-}
-
-fn waiting_saves() -> Vec<Waiting> {
-    let case = |name, scope: &str, entity: &str, attribute: &str, tool, args| Waiting {
-        name,
-        erase: json!({"scope": scope, "entity": entity, "attribute": attribute}),
-        table: if scope == "world" {
-            "world_facts"
-        } else {
-            "facts"
-        },
-        tool,
-        args,
-    };
-    let slot = |attribute: &str, more: Value| {
-        let mut args = json!({"entity": "Sample", "attribute": attribute});
-        args.as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
-        args
-    };
-    vec![
-        case(
-            "set a fact",
-            "fact",
-            "Sample",
-            "port",
-            "memory_fact_set",
-            slot("port", json!({"value": "9002", "origin": "user"})),
-        ),
-        case(
-            "add to a list",
-            "fact",
-            "Sample",
-            "tools",
-            "memory_set_add",
-            slot("tools", json!({"member": "chisel"})),
-        ),
-        case(
-            "remove from a list",
-            "fact",
-            "Sample",
-            "tools",
-            "memory_set_remove",
-            slot("tools", json!({"member": "saw"})),
-        ),
-        case(
-            "set a world fact",
-            "world",
-            "Outside",
-            "speed",
-            "memory_world_set",
-            json!({"entity": "Outside", "attribute": "speed", "value": "13",
-                   "source_url": "https://example.com/b"}),
-        ),
-        case(
-            "store a note that states a fact",
-            "fact",
-            "Sample",
-            "port",
-            "memory_store",
-            json!({"text": PROMOTED, "source": "fixture"}),
-        ),
-        case(
-            "delete a note",
-            "fact",
-            "depot",
-            "port",
-            "memory_forget",
-            json!({"scope": "memory", "substring": "depot port: 7000"}),
-        ),
-    ]
-}
-
-/// The bank's rows without the ids of notes, which differ from run to run,
-/// and the notes.
-async fn rows_and_notes(bank: &Bank) -> Vec<String> {
-    let id = regex::Regex::new(r"entry[: ]\d+").unwrap();
-    let mut out: Vec<String> = bank
-        .rows()
-        .await
-        .iter()
-        .map(|r| id.replace_all(r, "entry:n").into_owned())
-        .collect();
-    let notes = "SELECT 'note: ' || text FROM entries ORDER BY text";
-    let notes = bank.shadow.side.query(notes, &[]).await.unwrap();
-    out.extend(notes.iter().map(|r| r.get::<_, String>(0)));
-    out.sort();
-    out
-}
-
-/// A save that was already waiting when another call's change went
-/// unconfirmed is refused and told to come again: it neither brings back
-/// what that change erased nor, when the change was really undone, loses
-/// anything. The same call again then does its work, once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_waiting_save_is_refused_while_a_change_is_unconfirmed() {
-    let dsn = test_dsn();
-    let model = fixture_model();
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let mut failed = Vec::new();
-    for case in waiting_saves() {
-        for landed in [true, false] {
-            let at = format!("{}, landed: {landed}", case.name);
-            // What an undisturbed bank holds: after the other call if it
-            // landed, and after this one.
-            let bank = case.bank(&dsn, &model).await;
-            if landed {
-                case.erase(&bank).await.unwrap();
-            }
-            let between = rows_and_notes(&bank).await;
-            case.ask(&bank).await.unwrap();
-            let after = rows_and_notes(&bank).await;
-            // The erased list has no member left to remove.
-            let nothing_left = landed && case.tool == "memory_set_remove";
-            assert_eq!(between == after, nothing_left, "{at}: the control");
-            bank.close().await;
-
-            let bank = case.bank(&dsn, &model).await;
-            if landed {
-                crate::txn::lost_answer::arm(1);
-            } else {
-                // A sequence is not rolled back: exactly the first COMMIT
-                // is refused.
-                bank.shadow
-                    .exec(&format!(
-                        "DROP SEQUENCE IF EXISTS refusals; CREATE SEQUENCE refusals; \
-                         CREATE OR REPLACE FUNCTION refuse_once() RETURNS trigger \
-                         LANGUAGE plpgsql AS $$ BEGIN IF nextval('refusals') = 1 THEN \
-                         RAISE EXCEPTION 'refused once'; END IF; RETURN NULL; END $$; \
-                         CREATE CONSTRAINT TRIGGER refuse_late AFTER INSERT OR UPDATE OR \
-                         DELETE ON {} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
-                         EXECUTE FUNCTION refuse_once()",
-                        case.table
-                    ))
-                    .await;
-            }
-            let [erased, saved] = case.race(&bank).await;
-            if let Ok(v) = erased {
-                failed.push(format!("{at}: the unconfirmed call answered {v}"));
-            }
-            match saved {
-                Ok(v) => failed.push(format!("{at}: the waiting call answered {v}")),
-                Err(e) => {
-                    let told = crate::mcp::envelope::error_payload(case.tool, &e);
-                    if told["error"] != crate::fact_set::IN_DOUBT
-                        || !told["message"]
-                            .as_str()
-                            .unwrap()
-                            .contains("Make the same call again")
-                    {
-                        failed.push(format!("{at}: the waiting call was told {told}"));
-                    }
-                }
-            }
-            if !landed {
-                bank.accept(case.table).await;
-            }
-            let held = rows_and_notes(&bank).await;
-            if held != between {
-                failed.push(format!("{at}: the bank holds {held:#?}, not {between:#?}"));
-            }
-            if let Err(e) = case.ask(&bank).await {
-                failed.push(format!("{at}: the repeat answered {e:?}"));
-            }
-            let held = rows_and_notes(&bank).await;
-            if held != after {
-                failed.push(format!("{at}: after the repeat {held:#?}, not {after:#?}"));
-            }
-            let bank = bank.restart(&dsn, &model).await;
-            if rows_and_notes(&bank).await != held {
-                failed.push(format!("{at}: a stop changed the bank"));
-            }
-            bank.close().await;
-        }
-    }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
-}
-
-/// Each store's save is refused while a change is unconfirmed, and says
-/// nothing when there is nothing to save.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_every_store_refuses_its_save_while_a_change_is_unconfirmed() {
-    let dsn = test_dsn();
-    let model = fixture_model();
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let bank = filled(&dsn, &model, false).await;
-    let (svc, ready) = (&bank.shadow.service, &bank.ready);
-    let before = bank.rows().await;
-    crate::txn::set_commit_outcome_unknown_for_test(true);
-    let save = async || {
-        [
-            crate::fact_set::save_cortex(svc, ready).await.is_ok(),
-            crate::world_tools::save_world(svc, ready).await.is_ok(),
-            crate::forget_tools::save_lessons(svc, ready).await.is_ok(),
-        ]
-    };
-    assert_eq!(save().await, [true; 3], "nothing to save");
-    ready.cortex.write(|s| s.meta_dirty = true);
-    assert_eq!(save().await, [false, true, true], "the facts' log");
-    ready.cortex.write(|s| {
-        s.meta_dirty = false;
-        s.forget("Sample", Some("port"));
-        s.meta_dirty = false;
-    });
-    ready.world.write(|s| s.retire("Outside", None, 1.0));
-    ready
-        .lessons
-        .write(|s| s.retire("Run the press", None, 1.0));
-    assert_eq!(save().await, [false; 3], "a changed slot each");
-    assert_eq!(bank.rows().await, before);
-    // The next call reads the bank again: what was refused is gone.
-    bank.call("memory_stats", json!({})).await;
-    bank.agrees("after the next call").await;
-    assert_eq!(bank.rows().await, before);
-    bank.close().await;
-}
-
-/// The dream's lesson batch saves from its own copy of the lessons: it
-/// leaves a forgotten lesson forgotten and its signals for a later dream.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_dreams_lessons_wait_while_a_change_is_unconfirmed() {
-    let dsn = test_dsn();
-    let model = fixture_model();
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let bank = filled(&dsn, &model, false).await;
-    bank.shadow
-        .exec(&format!(
-            "DELETE FROM outcome_signals; INSERT INTO outcome_signals (task, outcome, detail, \
-             polarity, origin, created_at) VALUES ('Run the press', 'success', 'clean sheets', \
-             '+', 'action', {})",
-            crate::episodes::now()
-        ))
-        .await;
-    let claims = json!({"lessons": [{"task": "Run the press", "aspect": "order",
-                                     "lesson": "paper before ink"}]});
-    let extractor =
-        crate::dream::extractor::Extractor::Compat(Box::new(crate::dream::extractor::Compat::new(
-            &crate::service::tests::serve_completions(claims.to_string()),
-            "fixture-model",
-            None,
-            1024,
-            30.0,
-            None,
-        )));
-    let caller = crate::episodes::Caller::default();
-    let dream = || {
-        crate::dream::lessons::synthesize_lessons(
-            &bank.shadow.service,
-            &bank.shadow.service.config.memory,
-            &bank.ready,
-            &caller,
-            "fixture",
-            &extractor,
-        )
-    };
-    let forget = json!({"scope": "lesson", "entity": "Run the press", "attribute": "order"});
-    crate::txn::lost_answer::arm(1);
-    try_call(&bank.app, "memory_forget", forget)
-        .await
-        .unwrap_err();
-    let forgotten = bank.rows().await;
-    let signals = async || {
-        let count = "SELECT count(*) FROM outcome_signals WHERE consumed_at IS NULL";
-        let row = bank.shadow.side.query_one(count, &[]).await.unwrap();
-        row.get::<_, i64>(0)
-    };
-    assert_eq!(signals().await, 1);
-    let out = dream().await.unwrap();
-    let error = out["error"].as_str().unwrap_or_default();
-    assert!(error.starts_with(crate::fact_set::IN_DOUBT), "{out}");
-    assert_eq!(out["lessons"], 0, "{out}");
-    assert_eq!(bank.rows().await, forgotten);
-    assert_eq!(signals().await, 1, "the signal still waits");
-
-    bank.call("memory_stats", json!({})).await;
-    let out = dream().await.unwrap();
-    assert_eq!(out["lessons"], 1, "{out}");
-    assert_eq!(signals().await, 0);
-    bank.agrees("after the next dream").await;
-    bank.close().await;
-}
-
-/// A bank read afresh holds every change that landed, so the call that
-/// read it is not refused for an earlier unconfirmed one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_call_that_reads_the_bank_afresh_is_not_refused() {
-    let dsn = test_dsn();
-    let model = fixture_model();
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let bank = filled(&dsn, &model, false).await;
-    crate::txn::set_commit_outcome_unknown_for_test(true);
-    bank.shadow.service.inner.lock().await.ready = None;
-    let set = json!({"entity": "Sample", "attribute": "port", "value": "9002", "origin": "user"});
-    let out = bank.call("memory_fact_set", set).await;
-    assert_eq!(out["action"], "superseded", "{out}");
-    assert!(!crate::txn::commit_outcome_unknown());
-    bank.close().await;
-}
-
 /// Forgetting a lesson that is not there has nothing to do, so it answers
 /// that also while memory cannot catch up with the bank's lessons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1267,5 +840,568 @@ async fn db_forgetting_no_lesson_needs_no_catching_up() {
     assert!(one.is_err(), "there is a lesson to forget: {one:?}");
     let out = bank.call("memory_forget", forget("Run the press")).await;
     assert_eq!(out["removed"], 2, "{out}");
+    bank.close().await;
+}
+
+/// The way to the test database, which can lose the answer to a COMMIT:
+/// the database takes it, the answer goes nowhere, and once told to, the
+/// door drops that connection. Later connections pass.
+#[derive(Default)]
+struct Door {
+    armed: AtomicBool,
+    landed: Notify,
+    cut: Notify,
+}
+
+impl Door {
+    /// A door before `dsn`, and the DSN that goes through it.
+    async fn before(dsn: &str) -> (Arc<Door>, String) {
+        let (head, tail) = dsn.split_once('@').expect("a DSN with a login");
+        let (server, name) = tail.split_once('/').expect("a DSN with a database");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let through = format!("{head}@{}/{name}", listener.local_addr().unwrap());
+        let door = Arc::new(Door::default());
+        let (this, server) = (door.clone(), server.to_string());
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let server = TcpStream::connect(&server).await.unwrap();
+                tokio::spawn(this.clone().carry(client, server));
+            }
+        });
+        (door, through)
+    }
+
+    async fn carry(self: Arc<Self>, mut client: TcpStream, mut server: TcpStream) {
+        let (mut from_client, mut to_client) = client.split();
+        let (mut from_server, mut to_server) = server.split();
+        let (mut asked, mut answered) = (vec![0u8; 16384], vec![0u8; 16384]);
+        let mut held = false;
+        loop {
+            tokio::select! {
+                n = from_client.read(&mut asked) => {
+                    let Ok(n @ 1..) = n else { return };
+                    let commit = asked[..n].windows(7).any(|w| w == b"COMMIT\0");
+                    held |= commit && self.armed.swap(false, Ordering::SeqCst);
+                    if to_server.write_all(&asked[..n]).await.is_err() {
+                        return;
+                    }
+                }
+                n = from_server.read(&mut answered) => {
+                    let Ok(n @ 1..) = n else { return };
+                    if held {
+                        self.landed.notify_one();
+                        return self.cut.notified().await;
+                    }
+                    if to_client.write_all(&answered[..n]).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The writer's own session in the database.
+async fn backend(ready: &Ready) -> i32 {
+    let client = ready.storage.client();
+    let row = client.query_one("SELECT pg_backend_pid()", &[]).await;
+    row.unwrap().get(0)
+}
+
+/// Until both ends of the lost session know that it is gone.
+async fn gone(bank: &Bank, pid: i32) {
+    let ended = async {
+        loop {
+            let left = "SELECT count(*) FROM pg_stat_activity WHERE pid = $1";
+            let row = bank.shadow.side.query_one(left, &[&pid]).await.unwrap();
+            if row.get::<_, i64>(0) == 0 && bank.ready.storage.client().is_closed() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(60), ended).await;
+    ended.expect("the lost session ends");
+}
+
+/// A call of [`Pair`]: a tool, `memory_store` with facts promoted, or
+/// `fold`, the dream's merge of two world facts that say the same.
+struct Ask {
+    tool: &'static str,
+    args: Value,
+}
+
+impl Ask {
+    async fn ask(&self, bank: &Bank) -> Result<Value, ToolError> {
+        let service = &bank.shadow.service;
+        match self.tool {
+            "memory_store" => {
+                let ready = service.ensure_init_inner().await.map_err(lost)?;
+                let mut memory = service.config.memory.clone();
+                memory.cortex_auto_promote = true;
+                let caller = crate::episodes::Caller::default();
+                let args = self.args.as_object().unwrap();
+                crate::store::memory_store(service, &ready, &memory, &caller, "fixture", args).await
+            }
+            "fold" => {
+                let ready = service.ensure_init_inner().await.map_err(lost)?;
+                let writes = ready.writes.clone();
+                let fold = async move { fold_twins(&ready, false).await };
+                match writes.spawn(fold).await.unwrap()? {
+                    true => Ok(json!({"folded": true})),
+                    false => Err(lost("not folded".into())),
+                }
+            }
+            tool => try_call(&bank.app, tool, self.args.clone()).await,
+        }
+    }
+}
+
+fn lost(why: String) -> ToolError {
+    crate::fact_set::internal(why)
+}
+
+async fn fold_twins(ready: &Ready, bind: bool) -> Result<bool, ToolError> {
+    crate::dream::curation_judge::fold_world_twins(ready, ["Second twin", "First twin"], bind).await
+}
+
+/// An answer, or a refusal the caller reads, in a form a test can compare.
+fn said(answer: &Result<Value, ToolError>) -> String {
+    match answer {
+        Ok(v) => timeless(v).to_string(),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+/// Two calls, the second one made while the first is saving.
+struct Pair {
+    name: String,
+    purged: bool,
+    first: Ask,
+    second: Ask,
+}
+
+impl Pair {
+    async fn bank(&self, dsn: &str, model: &std::path::Path) -> Bank {
+        let bank = filled(dsn, model, self.purged).await;
+        for member in ["hammer", "saw"] {
+            let tool = json!({"entity": "Sample", "attribute": "tools", "member": member});
+            bank.call("memory_set_add", tool).await;
+        }
+        if self.second.tool == "fold" {
+            for twin in ["First twin", "Second twin"] {
+                world(&bank, twin, "pace", "40").await;
+            }
+            assert!(fold_twins(&bank.ready, true).await.unwrap());
+            // A save the database refused, which still waits.
+            bank.refuse("world_facts", false).await;
+            let set = json!({"entity": "Outside", "attribute": "speed", "value": "13",
+                             "source_url": "https://example.com/b"});
+            try_call(&bank.app, "memory_world_set", set)
+                .await
+                .unwrap_err();
+            bank.accept("world_facts").await;
+        }
+        if self.second.args["substring"] == NOTE {
+            let note = json!({"text": NOTE, "source": "fixture"});
+            bank.call("memory_store", note).await;
+            // The note alone backs the disputed fact.
+            let id = bank.ready.bank.read().unwrap().entries.last().unwrap().id;
+            let backs = format!("entry:{id}");
+            bank.shadow
+                .exec(&format!(
+                    "UPDATE facts SET provenance = '[\"{backs}\"]' WHERE value = 'north'"
+                ))
+                .await;
+            bank.ready.cortex.write(|c| {
+                let north = c.records.iter_mut().find(|r| r.value == "north");
+                north.unwrap().provenance = vec![backs];
+            });
+        }
+        bank
+    }
+}
+
+const NOTE: &str = "the note about the office";
+
+fn pairs() -> Vec<Pair> {
+    let ask = |tool, args| Ask { tool, args };
+    let forget = |scope: &str, entity: &str, attribute: &str| {
+        let args = json!({"scope": scope, "entity": entity, "attribute": attribute});
+        ask("memory_forget", args)
+    };
+    let restore = |store: &str, src: &str| {
+        let args = json!({"action": "restore_slot", "store": store, "src": src});
+        ask("memory_graph_review", args)
+    };
+    let sample = |tool, attribute: &str, key: &str, value: &str| {
+        let mut args = json!({"entity": "Sample", "attribute": attribute, key: value});
+        if tool == "memory_fact_set" {
+            args["origin"] = json!("user");
+        }
+        ask(tool, args)
+    };
+    let pair = |name: &str, first, second| Pair {
+        name: name.into(),
+        purged: false,
+        first,
+        second,
+    };
+    let mut all: Vec<Pair> = cases()
+        .into_iter()
+        .map(|c| Pair {
+            name: format!("{}, twice", c.name),
+            purged: c.purged,
+            first: ask(c.tool, c.args.clone()),
+            second: ask(c.tool, c.args),
+        })
+        .collect();
+    all.extend([
+        pair(
+            "a fact set after its forget",
+            forget("fact", "Sample", "port"),
+            sample("memory_fact_set", "port", "value", "9002"),
+        ),
+        pair(
+            "a member added after the list's forget",
+            forget("fact", "Sample", "tools"),
+            sample("memory_set_add", "tools", "member", "chisel"),
+        ),
+        pair(
+            "a member removed after the list's forget",
+            forget("fact", "Sample", "tools"),
+            sample("memory_set_remove", "tools", "member", "saw"),
+        ),
+        pair(
+            "a single value set after a list's forget",
+            forget("fact", "Sample", "tools"),
+            sample("memory_fact_set", "tools", "value", "a hammer"),
+        ),
+        pair(
+            "a world fact set after its forget",
+            forget("world", "Outside", "speed"),
+            ask(
+                "memory_world_set",
+                json!({"entity": "Outside", "attribute": "speed", "value": "13",
+                       "source_url": "https://example.com/b"}),
+            ),
+        ),
+        pair(
+            "a note that states a fact after its forget",
+            forget("fact", "Sample", "port"),
+            ask(
+                "memory_store",
+                json!({"text": "sample port: 9002", "source": "fixture"}),
+            ),
+        ),
+        pair(
+            "a note deleted after the fact it does not back was accepted",
+            ask(
+                "memory_fact_resolve",
+                json!({"entity": "Sample", "attribute": "office", "accept": true}),
+            ),
+            ask(
+                "memory_forget",
+                json!({"scope": "memory", "substring": NOTE}),
+            ),
+        ),
+        pair(
+            "a world fact's forget after its restore",
+            restore("world", "Gone|speed"),
+            forget("world", "Gone", "speed"),
+        ),
+        pair(
+            "a lesson's forget after its restore",
+            restore("lesson", "Old task|order"),
+            forget("lesson", "Old task", "order"),
+        ),
+        pair(
+            "a world fact's restore after its forget",
+            forget("world", "Outside", "speed"),
+            restore("world", "Outside|speed"),
+        ),
+        pair(
+            "a contender accepted after the slot's forget",
+            forget("fact", "Sample", "office"),
+            ask(
+                "memory_fact_resolve",
+                json!({"entity": "Sample", "attribute": "office", "accept": true}),
+            ),
+        ),
+        pair(
+            "a member added after a single value's forget",
+            forget("fact", "Sample", "port"),
+            sample("memory_set_add", "port", "member", "9002"),
+        ),
+        pair(
+            "a dream's merge after a world fact's forget",
+            forget("world", "Outside", "speed"),
+            ask("fold", Value::Null),
+        ),
+    ]);
+    all
+}
+
+/// The bank's rows without the ids of notes, which differ from run to run,
+/// and the notes.
+async fn rows_and_notes(bank: &Bank) -> Vec<String> {
+    let id = regex::Regex::new(r"entry[: ]\d+").unwrap();
+    let mut out: Vec<String> = bank
+        .rows()
+        .await
+        .iter()
+        .map(|r| id.replace_all(r, "entry:n").into_owned())
+        .collect();
+    let notes = "SELECT 'note: ' || text FROM entries ORDER BY text";
+    let notes = bank.shadow.side.query(notes, &[]).await.unwrap();
+    out.extend(notes.iter().map(|r| r.get::<_, String>(0)));
+    out.sort();
+    out
+}
+
+/// The connection is cut after the database took a COMMIT and before its
+/// answer arrived, while another call is made. A call that already waited
+/// holds the lost connection: it answers an error and saves nothing, and
+/// made again it does its work. A call that gets the new connection before
+/// the first one has even heard of the loss reads the bank again and does
+/// its work at once. Either way the bank is that of the two calls made one
+/// after the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let (door, through) = Door::before(&dsn).await;
+    let mut failed = Vec::new();
+    for pair in pairs() {
+        // One after the other, undisturbed.
+        let bank = pair.bank(&dsn, &model).await;
+        let before = rows_and_notes(&bank).await;
+        pair.first.ask(&bank).await.unwrap();
+        let between = rows_and_notes(&bank).await;
+        assert_ne!(
+            before, between,
+            "{}: the control changed nothing",
+            pair.name
+        );
+        let answer = timeless(&pair.second.ask(&bank).await.unwrap());
+        let after = rows_and_notes(&bank).await;
+        // A deleted note leaves the slots it was a source of waiting.
+        let waiting = bank.waiting();
+        bank.close().await;
+
+        for reconnects in [false, true] {
+            let at = format!("{}, on the new connection: {reconnects}", pair.name);
+            let bank = pair.bank(&through, &model).await;
+            let pid = backend(&bank.ready).await;
+            let heard = crate::txn::unheard::arm();
+            door.armed.store(true, Ordering::SeqCst);
+            let mut first = Box::pin(pair.first.ask(&bank));
+            waits_for_the_lock(&bank, &mut first).await;
+            let landed = tokio::time::timeout(Duration::from_secs(60), door.landed.notified());
+            landed.await.expect("the COMMIT reaches the database");
+            // The first call holds the write lock until it has heard.
+            assert!(bank.ready.write.try_lock().is_err(), "{at}");
+            let mut second = Box::pin(pair.second.ask(&bank));
+            if !reconnects {
+                waits_for_the_lock(&bank, &mut second).await;
+            }
+            door.cut.notify_one();
+            gone(&bank, pid).await;
+            if reconnects {
+                // Until it waits for the first call, be it to read the bank
+                // or, wrongly, to write.
+                while bank.ready.writes.running() < 2 && !crate::txn::commit_outcome_unknown() {
+                    tokio::select! {
+                        out = &mut second => panic!("{at}: it did not wait: {out:?}"),
+                        () = tokio::time::sleep(Duration::from_millis(5)) => (),
+                    }
+                }
+            }
+            drop(heard);
+            let (first, second) = tokio::join!(first, second);
+            if let Ok(v) = first {
+                failed.push(format!("{at}: the call that lost its answer gave {v}"));
+            }
+            if reconnects {
+                match second {
+                    Ok(v) if timeless(&v) == answer => (),
+                    other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
+                }
+            } else {
+                if !matches!(second, Err(ToolError::Internal(_))) {
+                    failed.push(format!("{at}: answered {second:?}"));
+                }
+                let held = rows_and_notes(&bank).await;
+                if held != between {
+                    failed.push(format!("{at}: holds {held:#?}, not {between:#?}"));
+                }
+                match pair.second.ask(&bank).await {
+                    Ok(v) if timeless(&v) == answer => (),
+                    other => failed.push(format!("{at}: the repeat gave {other:?}, not {answer}")),
+                }
+            }
+            let held = rows_and_notes(&bank).await;
+            if held != after {
+                failed.push(format!("{at}: in the end {held:#?}, not {after:#?}"));
+            }
+            if let Some(how) = bank.differs().await {
+                failed.push(format!("{at}: in the end {how}"));
+            }
+            if bank.waiting() != waiting {
+                failed.push(format!("{at}: waits {:?}, not {waiting:?}", bank.waiting()));
+            }
+            let bank = bank.restart(&through, &model).await;
+            if rows_and_notes(&bank).await != held {
+                failed.push(format!("{at}: a stop changed the bank"));
+            }
+            bank.close().await;
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The database refuses a COMMIT on a connection that lives: nothing was
+/// saved and memory was not changed, so a call that already waited decides
+/// from the truth and does its work as if the refused one had never been.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_waiting_call_does_its_work_after_a_refused_commit() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let mut failed = Vec::new();
+    for pair in pairs() {
+        let at = &pair.name;
+        let bank = pair.bank(&dsn, &model).await;
+        let answer = said(&pair.second.ask(&bank).await);
+        let after = rows_and_notes(&bank).await;
+        // A deleted note leaves the slots it was a source of waiting.
+        let waiting = bank.waiting();
+        bank.close().await;
+
+        let bank = pair.bank(&dsn, &model).await;
+        let args = pair.first.args.to_string();
+        let table = ["world", "lesson"].iter().position(|t| args.contains(t));
+        let table = table.map_or("facts", |i| ["world_facts", "lessons"][i]);
+        // A sequence is not rolled back: exactly the first COMMIT is refused.
+        bank.shadow
+            .exec(&format!(
+                "DROP SEQUENCE IF EXISTS refusals; CREATE SEQUENCE refusals; \
+                 CREATE OR REPLACE FUNCTION refuse_once() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN IF nextval('refusals') = 1 THEN \
+                 RAISE EXCEPTION 'refused once'; END IF; RETURN NULL; END $$; \
+                 CREATE CONSTRAINT TRIGGER refuse_late AFTER INSERT OR UPDATE OR \
+                 DELETE ON {table} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+                 EXECUTE FUNCTION refuse_once()"
+            ))
+            .await;
+        // The first call has the write lock before the second one asks: it
+        // stops there until it hears of the refusal.
+        let heard = crate::txn::unheard::arm();
+        let mut first = Box::pin(pair.first.ask(&bank));
+        waits_for_the_lock(&bank, &mut first).await;
+        let holds = async {
+            while bank.ready.write.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let holds = tokio::time::timeout(Duration::from_secs(60), holds).await;
+        holds.expect("the first call takes the write lock");
+        let mut second = Box::pin(pair.second.ask(&bank));
+        waits_for_the_lock(&bank, &mut second).await;
+        drop(heard);
+        let (first, second) = tokio::join!(first, second);
+        if let Ok(v) = first {
+            failed.push(format!("{at}: the refused call gave {v}"));
+        }
+        if said(&second) != answer {
+            failed.push(format!("{at}: answered {second:?}, not {answer}"));
+        }
+        bank.accept(table).await;
+        let held = rows_and_notes(&bank).await;
+        if held != after {
+            failed.push(format!("{at}: holds {held:#?}, not {after:#?}"));
+        }
+        if let Some(how) = bank.differs().await {
+            failed.push(format!("{at}: {how}"));
+        }
+        if bank.waiting() != waiting {
+            failed.push(format!("{at}: waits {:?}, not {waiting:?}", bank.waiting()));
+        }
+        bank.close().await;
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A bank read from scratch holds whatever an unanswered COMMIT brought, so
+/// the call after it does not read everything a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_bank_read_from_scratch_is_not_read_again() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = filled(&dsn, &model, false).await;
+    crate::txn::set_commit_outcome_unknown_for_test(true);
+    bank.shadow.service.inner.lock().await.ready = None;
+    let set = json!({"entity": "Sample", "attribute": "port", "value": "9002", "origin": "user"});
+    let out = bank.call("memory_fact_set", set).await;
+    assert_eq!(out["action"], "superseded", "{out}");
+    assert!(!crate::txn::commit_outcome_unknown());
+    bank.close().await;
+}
+
+/// The answer lost is that of reopening the note's episode: the note goes
+/// down with the connection, and the same call again stores it once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_note_is_stored_once_when_reopening_its_episode_lost_the_answer() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let (door, through) = Door::before(&dsn).await;
+    let bank = filled(&through, &model, false).await;
+    let now = crate::episodes::now();
+    bank.shadow
+        .exec(&format!(
+            "INSERT INTO episodes (id, title, started_at, ended_at, session_key,              closed_by_new_start) VALUES ('0123456789abcdef', 'Printing', {}, {}, 'print', false)",
+            now - 60.0,
+            now - 5.0
+        ))
+        .await;
+    let bank = bank.restart(&through, &model).await;
+    let store = Ask {
+        tool: "memory_store",
+        args: json!({"text": "sample port: 9002", "source": "fixture",
+                     "episode": "0123456789abcdef"}),
+    };
+    let pid = backend(&bank.ready).await;
+    door.armed.store(true, Ordering::SeqCst);
+    let mut first = Box::pin(store.ask(&bank));
+    waits_for_the_lock(&bank, &mut first).await;
+    let landed = tokio::time::timeout(Duration::from_secs(60), door.landed.notified());
+    landed.await.expect("the COMMIT reaches the database");
+    let open = "SELECT ended_at IS NULL FROM episodes WHERE id = '0123456789abcdef'";
+    let row = bank.shadow.side.query_one(open, &[]).await.unwrap();
+    assert!(row.get::<_, bool>(0), "the COMMIT is that of the reopening");
+    door.cut.notify_one();
+    let out = first.await;
+    assert!(matches!(out, Err(ToolError::Internal(_))), "{out:?}");
+    gone(&bank, pid).await;
+    let notes = async || {
+        let rows = rows_and_notes(&bank).await;
+        rows.iter().filter(|r| r.starts_with("note: ")).count()
+    };
+    assert_eq!(notes().await, 0);
+    let out = store.ask(&bank).await.unwrap();
+    assert_eq!(out["cortex_promoted"], 1, "{out}");
+    assert_eq!(notes().await, 1);
+    bank.agrees("after the repeat").await;
     bank.close().await;
 }

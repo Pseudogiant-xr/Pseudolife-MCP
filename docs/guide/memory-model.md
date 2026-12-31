@@ -1160,26 +1160,18 @@ The general codes are `invalid_argument`, `unknown_parameter`,
 documents directories),
 `unstorable_text` (text that PostgreSQL cannot store: a NUL character, or names
 or a list item too long for its indexes; the message names the field and what
-to change), `save_unconfirmed` (below), `internal_error` (the cause stays in
-the daemon log) and
+to change), `internal_error` (the cause stays in the daemon log) and
 `coordination_unavailable` (the board failed inside the call). A tool's own
 coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
 On a write tool, `internal_error` and `coordination_unavailable` add
 `mutation: "unknown"`: the write may or may not have happened.
 
-**`save_unconfirmed` means: make the same call again.** When the database does
-not confirm a change, the daemon cannot know whether it was saved. Until it
-has read the bank again, which the next call does first, it saves no fact,
-world fact or lesson, because a save from memory could bring back what was
-just forgotten. A call caught in between is refused with this code, and its
-change was not saved.
-
 **A repeated `memory_store` stores a second copy.** If the answer to a
 `memory_store` was lost, the note may already be in the bank. Making the call
 again stores it once more: with the default settings the daemon keeps every
 note it is given, also one it already holds. That is meant, because it cannot
-tell a repeat from a note you want to store twice. If the copy bothers you,
-search for the text first, or remove a copy with `memory_forget`.
+tell a repeat from a note you want to store twice. To avoid the copy, search
+for the text before you make the call again.
 
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have

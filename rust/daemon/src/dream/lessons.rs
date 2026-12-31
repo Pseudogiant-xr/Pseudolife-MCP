@@ -539,9 +539,6 @@ pub async fn synthesize_lessons(
     let mut batch = Batch::default();
     let result: Result<(), ToolError> = async {
         let embeddings = embedded?;
-        // This batch saves its own copy of the lessons. Its signals stay
-        // unhandled, so a later dream takes them up again.
-        crate::fact_set::refuse_in_doubt().map_err(|e| internal(super::judge::err_text(&e)))?;
         let ws_ref = &*ws;
         let mut staged: LessonStore = (*ready.lessons.snapshot()).clone();
         let handled_status: Vec<i64> = plain_handled.iter().chain(&rule_handled).copied().collect();

@@ -478,7 +478,6 @@ pub(crate) type LessonLink = (String, Option<String>, String);
 
 impl SlotChange {
     pub(crate) async fn begin(ready: &Ready, store: Store) -> Result<SlotChange, ToolError> {
-        crate::fact_set::refuse_in_doubt()?;
         // Readers mirror a forget's lesson retirements without the write
         // lock; done first, none is pending while the copy is out.
         if matches!(store, Store::Lesson) {
@@ -560,8 +559,6 @@ async fn restore(
     entity: &str,
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
-    // Before any look at the bank, which may be ahead of the stores.
-    crate::fact_set::refuse_in_doubt()?;
     // `_ensure_init`'s read barrier for committed cascade retirements.
     crate::forget_tools::ensure_lessons_refreshed(ready)
         .await

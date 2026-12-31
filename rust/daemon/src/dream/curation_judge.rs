@@ -1152,6 +1152,32 @@ async fn apply_slot_duplicate(
     }
 }
 
+/// The merge of two world facts that say the same, `[kept, removed]`, as the
+/// tick applies it; with `bind`, only its judgment is recorded.
+#[cfg(test)]
+pub(crate) async fn fold_world_twins(
+    ready: &Ready,
+    entities: [&str; 2],
+    bind: bool,
+) -> Result<bool, ToolError> {
+    let snaps = resident_snapshots(ready, Store::World)?;
+    let [a, b] = entities.map(|e| snaps.values().find(|s| vs(s, "entity") == Some(e)).unwrap());
+    let ev = capture_pair_evidence(Store::World, a, b).unwrap();
+    let _lock = ready.write.lock().await;
+    let client = ready.storage.client();
+    if bind {
+        let judged = json!({pair_id(&ev): {"action": "pending"}});
+        in_txn(client, |c| async move {
+            rj::set_meta(c, BINDINGS_META, &judged).await
+        })
+        .await?;
+        return Ok(true);
+    }
+    let verdict = json!({"verdict": "duplicate", "keep": "a", "fold": null});
+    let verdict = verdict.as_object().unwrap();
+    apply_slot_duplicate(client, ready, &ev, verdict, None, true).await
+}
+
 // ── the tick ─────────────────────────────────────────────────────────────
 
 /// A pair's memoised verdict as the replay rebuilds it (`verdict`, `keep`,

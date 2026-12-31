@@ -701,11 +701,6 @@ async fn store_body(
         Vec::new()
     };
     let mut ws = ready.write.lock().await;
-    if !slots.is_empty() {
-        // Before the note is saved: a refusal of its facts' save afterwards
-        // would answer an error, and the same call again store it twice.
-        crate::fact_set::refuse_in_doubt()?;
-    }
     let client = ready.storage.client();
     let mut session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
     let resolved = ws.resolve_handle(client, episode).await;
