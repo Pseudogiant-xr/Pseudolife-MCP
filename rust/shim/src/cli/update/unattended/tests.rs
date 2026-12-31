@@ -112,7 +112,7 @@ fn health_version_missing_is_unable_to_check_and_lock_io_is_not_busy() {
     }
     assert!(!busy(&UpdateError::usage("cannot take the update lock")));
     assert!(busy(&UpdateError::usage(
-        "another pseudolife-mcp update is running (pid unknown); nothing was changed"
+        "another pseudolife-mcp update, restore, backup or move is running (pid unknown); nothing was changed"
     )));
 }
 

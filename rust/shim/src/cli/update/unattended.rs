@@ -815,9 +815,7 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
 pub(super) fn busy(error: &UpdateError) -> bool {
     error.exit_code == 4
         || error.message.starts_with(super::LEFT_BEHIND)
-        || error
-            .message
-            .starts_with("another pseudolife-mcp update is running (pid ")
+        || error.message.starts_with(super::LOCK_HELD)
 }
 
 #[cfg(test)]

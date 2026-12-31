@@ -643,8 +643,11 @@ configured.
 Run `pseudolife-mcp doctor --host codex` (or `--host claude-code`) from the
 registered command's environment. The `coordination` snapshot separates
 daemon reachability, bearer admission, saved-instance registration, advertised
-tools and configured wake. `ok` remains the runtime/MCP check; selecting
-`--agent-state` additionally requires successful registration verification.
+tools and configured wake. `ok` covers the runtime and MCP check, an extractor
+that dreams can reach, and hooks that you allowed or installed
+([Troubleshooting](troubleshooting.md#start-here) says when a machine without
+them stays ok); selecting `--agent-state` additionally requires successful
+registration verification.
 `generic` reports unsupported idle wake and next-turn pull; `claude-desktop`
 reports no per-conversation mailbox. A healthy endpoint or configured doorbell
 does not establish enqueue, host wake, receive or ack.
@@ -5504,7 +5507,8 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   a day old, and backs up if so. A run missed because the computer was off,
   asleep or without Docker is therefore made up within about an hour. A
   backup that you make by hand counts too. After a failure it waits six hours
-  before it tries again.
+  before it tries again, but only one hour if another command held the update
+  lock or a container of the bank was not there.
 - **Where they go.** `~/.pseudolife-mcp/backups`, outside every Docker
   volume. On Linux and macOS only your user can read them; on Windows they
   have the permissions of your user folder.
@@ -7105,7 +7109,8 @@ unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
 (under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
 drops it if the process dies, and the holder's pid sits beside it in
 `update.lock.pid`. An attended run that finds it held exits 2 with
-"another pseudolife-mcp update is running (pid N)" and changes nothing; the
+"another pseudolife-mcp update, restore, backup or move is running (pid N)"
+and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a
 failure. The unattended run reads the daemon's version again after taking
 the lock and before the backup and the rollback tag, so a release an

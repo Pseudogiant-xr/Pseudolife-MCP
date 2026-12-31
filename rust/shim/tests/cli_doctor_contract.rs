@@ -915,6 +915,192 @@ fn a_dream_stall_is_reported_and_the_handshake_runs() {
     assert!(line.starts_with("stalled (signed_out)"), "{line}");
 }
 
+/// A daemon that is healthy in every other way, with an extractor set, and
+/// its answer to doctor's question about it (none from an older daemon).
+fn extractor_fixture(health: Value, check: Option<Value>) -> Fixture {
+    let mut body = json!({"status": "ok", "version": env!("CARGO_PKG_VERSION")});
+    for (key, value) in health.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    Fixture::start_with(Setup {
+        health: vec![Reply::Http(200, body.to_string())],
+        lists: vec![Reply::Result(json!({"tools": [
+            annotated("memory_search"), annotated("memory_agents"), annotated("memory_message")]}))],
+        gets: vec![(
+            EXTRACTOR_CHECK,
+            check
+                .map_or_else(
+                    // An older daemon ignores the query and answers its status.
+                    || json!({"enabled": true, "running": null}),
+                    |found| json!({"extractor_check": found}),
+                )
+                .to_string(),
+        )],
+        ..Setup::default()
+    })
+}
+
+const EXTRACTOR_CHECK: &str = "/api/dream/status?extractor=check";
+
+fn extractor_questions(fixture: &Fixture) -> usize {
+    let records = fixture.records.lock().unwrap();
+    records.iter().filter(|r| r.path == EXTRACTOR_CHECK).count()
+}
+
+#[test]
+fn a_dreamer_that_cannot_be_reached_fails_the_report_with_the_fix() {
+    let home = Home::new();
+    let line = "nothing answers at http://pseudolife-extractor:8081/v1; start the extractor";
+    let fixture = extractor_fixture(
+        json!({"extractor": "configured"}),
+        Some(json!({"state": "unreachable", "line": line})),
+    );
+    let output = diagnose(&home, &fixture.url).output().unwrap();
+    let map = report(&output);
+    assert_ordinary(&map, &output);
+    assert_eq!(map["tool_count"], json!(3), "{map:?}");
+    assert_eq!(map["ok"], json!(false));
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(map["error"], json!("SetupIncomplete"));
+    for key in ["dreams", "recovery"] {
+        let text = map[key].as_str().unwrap();
+        assert!(text.contains("start the extractor"), "{key}: {text}");
+    }
+    assert_eq!(extractor_questions(&fixture), 1);
+}
+
+#[test]
+fn a_check_that_gets_no_answer_is_said_and_is_not_an_older_daemon() {
+    let home = Home::new();
+    let fixture = Fixture::start_with(Setup {
+        health: vec![Reply::Http(
+            200,
+            json!({"status": "ok", "version": env!("CARGO_PKG_VERSION"),
+                "extractor": "configured"})
+            .to_string(),
+        )],
+        lists: vec![Reply::Result(json!({"tools": [
+            annotated("memory_search"), annotated("memory_agents"), annotated("memory_message")]}))],
+        gets: vec![(EXTRACTOR_CHECK, String::new())],
+        ..Setup::default()
+    });
+    let output = diagnose(&home, &fixture.url).output().unwrap();
+    let map = report(&output);
+    assert_ordinary(&map, &output);
+    assert_handshake_passed(&map, &output);
+    let line = map["dreams"].as_str().unwrap();
+    assert!(line.contains("did not say in time"), "{line}");
+}
+
+#[test]
+fn a_repaired_dreamer_passes_before_the_next_dream_closes_the_stall() {
+    let line = "Pseudolife-MCP: dreams stalled; start the extractor";
+    let stalled = json!({"extractor": "stalled", "stall": {
+        "reason": "extractor_unreachable", "cause": "connection_refused", "line": line}});
+    for (state, ok) in [("answers", true), ("unreachable", false)] {
+        let home = Home::new();
+        let found = json!({"state": state, "line": null});
+        let fixture = extractor_fixture(stalled.clone(), Some(found));
+        let output = diagnose(&home, &fixture.url).output().unwrap();
+        let map = report(&output);
+        assert_ordinary(&map, &output);
+        assert_eq!(map["ok"], json!(ok), "{state}: {map:?}");
+        assert_eq!(output.status.code(), Some(i32::from(!ok)), "{state}");
+        assert!(map["dreams"].as_str().unwrap().contains(line), "{state}");
+        assert_eq!(extractor_questions(&fixture), 1, "{state}");
+    }
+}
+
+#[test]
+fn a_machine_without_a_dreamer_and_an_older_daemon_stay_ok() {
+    for (health, check, asked, line) in [
+        (
+            json!({"extractor": "none"}),
+            None,
+            0,
+            "off - no extractor is set up",
+        ),
+        (
+            json!({"extractor": "disabled"}),
+            None,
+            0,
+            "off - dreaming is turned off",
+        ),
+        (
+            json!({"extractor": "configured"}),
+            None,
+            1,
+            "no stall reported",
+        ),
+        (json!({}), None, 0, "no stall reported"),
+        (
+            json!({"extractor": "configured"}),
+            Some(json!({"state": "answers", "line": null})),
+            1,
+            "no stall reported",
+        ),
+    ] {
+        let home = Home::new();
+        let fixture = extractor_fixture(health.clone(), check);
+        let output = diagnose(&home, &fixture.url).output().unwrap();
+        let map = report(&output);
+        assert_ordinary(&map, &output);
+        assert_handshake_passed(&map, &output);
+        assert_eq!(map["dreams"], json!(line), "{health}");
+        assert_eq!(extractor_questions(&fixture), asked, "{health}");
+    }
+}
+
+#[test]
+fn hooks_that_were_allowed_and_are_gone_fail_the_report_and_others_are_a_note() {
+    for lost in [true, false] {
+        let home = Home::new();
+        let (codex, claude) = (home.0.join("codex"), home.0.join("claude"));
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::create_dir_all(claude.join("plugins")).unwrap();
+        std::fs::write(
+            codex.join("config.toml"),
+            "[mcp_servers.pseudolife-memory]\ncommand = \"pseudolife-mcp\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            claude.join(".claude.json"),
+            json!({"mcpServers": {"pseudolife-memory": {"command": "pseudolife-mcp"}}}).to_string(),
+        )
+        .unwrap();
+        if lost {
+            std::fs::write(
+                claude.join("plugins/installed_plugins.json"),
+                json!({"version": 2, "plugins": {"pseudolife-memory@pseudolife-mcp":
+                    [{"installPath": home.0.join("gone").to_string_lossy()}]}})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let fixture = healthy_fixture();
+        let output = diagnose(&home, &fixture.url).output().unwrap();
+        let map = report(&output);
+        assert_ordinary(&map, &output);
+        let line = |key: &str| map[key].as_str().unwrap().to_owned();
+        assert!(line("codex_hooks").starts_with("not installed, and no choice is recorded: "));
+        for way in ["--codex-hook-trust yes", "--codex-hooks skip"] {
+            assert!(line("codex_hooks").contains(way), "{way}");
+        }
+        if lost {
+            assert!(line("claude_code_hooks").starts_with("missing: "));
+            assert_eq!(map["ok"], json!(false));
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(map["error"], json!("SetupIncomplete"));
+            assert!(line("recovery").contains("claude plugin install"));
+            assert!(!line("recovery").contains("Codex"), "{}", line("recovery"));
+        } else {
+            assert!(line("claude_code_hooks").starts_with("not installed: "));
+            assert_handshake_passed(&map, &output);
+            assert!(!map.contains_key("recovery"));
+        }
+    }
+}
+
 #[test]
 fn an_invalid_daemon_url_is_named_without_any_request() {
     let home = Home::new();

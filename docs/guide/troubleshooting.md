@@ -14,7 +14,24 @@ curl http://127.0.0.1:8765/health
 
 `doctor` checks the client, the daemon it reaches and each agent's
 registration, and prints a report that contains `"ok": true` when all is
-well. `/health` needs no login. It reports the daemon's `version`, the
+well. `ok` is `false`, and `recovery` says what to do, also when:
+
+- no dream can reach an extractor (`dreams`): notes are kept, but no facts
+  are drawn from them;
+- Codex has neither the plugin nor the folder of the installed hooks
+  (`pseudolife/hooks` in the Codex home), although you allowed them or its
+  configuration still names files in that folder (`codex_hooks`);
+- the folder of Claude Code's plugin is gone (`claude_code_hooks`).
+
+Without its hooks, an agent's sessions start without a memory briefing.
+
+A machine that you set up without an extractor or without hooks stays
+`"ok": true`, and the line says so. If an agent has no hooks and `doctor`
+cannot tell whether you wanted them, `ok` also stays `true`, and the line
+gives both ways on. For Codex you can record the choice: run the installer
+with `--codex-hooks skip` (`-CodexHooks skip` on Windows).
+
+`/health` needs no login. It reports the daemon's `version`, the
 schema version, the storage backend, whether a token is required, and
 `persist_errors`: the number of saves that failed to reach PostgreSQL. If
 that is not zero, read `docker logs pseudolife-mcp-daemon`.
