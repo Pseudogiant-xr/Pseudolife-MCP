@@ -7,11 +7,12 @@
 
 use super::*;
 
-/// The live values of a slot, `(value, status)`, sorted, resident and saved.
+/// The live values of a slot, sorted, resident and saved: `(value, status)`,
+/// or `(value, "member")` for an entry of a list.
 async fn live(ready: &Ready, attribute: &str) -> Vec<(String, String)> {
     let short = |rows: Vec<Live>| -> Vec<(String, String)> {
         rows.into_iter()
-            .map(|(v, status, ..)| (v, status))
+            .map(|(v, status, kind, ..)| (v, if kind == "member" { kind } else { status }))
             .collect()
     };
     let now = short(resident(ready, "Team", attribute));
@@ -39,16 +40,18 @@ async fn entry(app: &crate::http::App, how: &str, attribute: &str, member: &str)
 }
 
 /// The note for each slot, saved in this order.
-const NOTES: [&str; 6] = [
+const NOTES: [&str; 7] = [
     "The standup of the team starts at nine every morning.",
     "The room of the team is Everest on the third floor.",
     "The tools of the team include Jenkins for the builds.",
     "The guests of the team no longer include Robin this year.",
     "The color of the team is green on every poster.",
     "The lead of the team is Alex since the spring.",
+    "The mascot of the team is an otter.",
 ];
 
-/// What somebody does to the slots: each time the opposite of its note.
+/// What somebody does to the slots: each time the opposite of its note, but
+/// for the last, where they say the same and the note's reader makes a list.
 async fn corrections(app: &crate::http::App) {
     fact(app, "Team", "standup", "ten", None).await;
     fact(app, "Team", "room", "Denali", Some("user")).await;
@@ -56,6 +59,7 @@ async fn corrections(app: &crate::http::App) {
     entry(app, "memory_set_add", "guests", "Robin").await;
     fact(app, "Team", "color", "red", None).await;
     fact(app, "Team", "lead", "Kim", None).await;
+    fact(app, "Team", "mascot", "otter", None).await;
 }
 
 fn claims() -> Vec<Cited> {
@@ -66,6 +70,7 @@ fn claims() -> Vec<Cited> {
         op("Team", "guests", "Robin", "remove", 3),
         op("Team", "color", "green", "add", 4),
         said("Team", "lead", "Alex", 0.7, Some(5)),
+        op("Team", "mascot", "otter", "add", 6),
     ]
 }
 
@@ -99,10 +104,11 @@ async fn a_correction_made_after_the_note_stays() {
     for (attribute, left) in [
         ("standup", want(&[("ten", "current")])),
         ("room", want(&[("Denali", "current")])),
-        ("tools", want(&[("Forge", "current")])),
-        ("guests", want(&[("Dana", "current"), ("Robin", "current")])),
+        ("tools", want(&[("Forge", "member")])),
+        ("guests", want(&[("Dana", "member"), ("Robin", "member")])),
         ("color", want(&[("red", "current")])),
         ("lead", want(&[("Kim", "current")])),
+        ("mascot", want(&[("otter", "current")])),
     ] {
         let now = live(&ready, attribute).await;
         if now != left {
@@ -124,14 +130,12 @@ async fn a_note_newer_than_the_correction_still_updates_it() {
             "room",
             want(&[("Denali", "current"), ("Everest", "contested")]),
         ),
-        (
-            "tools",
-            want(&[("Forge", "current"), ("Jenkins", "current")]),
-        ),
-        ("guests", want(&[("Dana", "current")])),
-        ("color", want(&[("green", "current"), ("red", "current")])),
+        ("tools", want(&[("Forge", "member"), ("Jenkins", "member")])),
+        ("guests", want(&[("Dana", "member")])),
+        ("color", want(&[("green", "member"), ("red", "member")])),
         // Said twice, so a dream's reading is not sure enough to replace it.
         ("lead", want(&[("Alex", "contested"), ("Kim", "current")])),
+        ("mascot", want(&[("otter", "member")])),
     ] {
         let now = live(&ready, attribute).await;
         if now != left {
@@ -202,4 +206,36 @@ async fn a_promotion_shuts_out_no_newer_note() {
     let updates = [said("Team", "eviction", "ARC", 0.9, Some(0))];
     pass_over(&svc, &ready, &[newer], &updates, &[]).await;
     assert_eq!(live(&ready, "eviction").await, want(&[("ARC", "current")]));
+}
+
+/// The notes wait while another dream confirms the correction, the history is
+/// cleaned up and the daemon starts again: they are still the older word.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_holds_over_a_restart_while_older_notes_wait() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for tool in ["Jenkins", "Forge"] {
+        entry(&app, "memory_set_add", "tools", tool).await;
+    }
+    let (nine, jenkins) = (NOTES[0], NOTES[2]);
+    let ten = "The standup of the team starts at ten from now on.";
+    for text in [nine, jenkins, ten] {
+        note(&svc, &ready, text, "claude").await;
+    }
+    fact(&app, "Team", "standup", "ten", None).await;
+    entry(&app, "memory_set_remove", "tools", "Jenkins").await;
+    let confirms = [said("Team", "standup", "ten", 0.7, Some(0))];
+    pass_over(&svc, &ready, &[ten], &confirms, &[]).await;
+    svc.compact_superseded(&ready, 0, 0.0).await;
+    let dim = ready.embedder.embedding_dim();
+    let started = crate::stores::cortex::hydrate(ready.storage.client(), dim).await;
+    ready.cortex.write(|s| *s = started.unwrap());
+    let claims = [
+        said("Team", "standup", "nine", 0.9, Some(0)),
+        op("Team", "tools", "Jenkins", "add", 1),
+    ];
+    pass_over(&svc, &ready, &[nine, jenkins], &claims, &[]).await;
+    assert_eq!(live(&ready, "standup").await, want(&[("ten", "current")]));
+    assert_eq!(live(&ready, "tools").await, want(&[("Forge", "member")]));
 }

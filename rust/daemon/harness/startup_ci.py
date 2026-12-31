@@ -206,6 +206,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::older_note::an_older_note_promotes_no_parked_value_over_a_correction",
     "dream::run::preimage_tests::rollback_recorded::older_note::a_newer_note_still_promotes_a_parked_value",
     "dream::run::preimage_tests::rollback_recorded::older_note::a_promotion_shuts_out_no_newer_note",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_correction_holds_over_a_restart_while_older_notes_wait",
     # Issue #2721: an undo keeps what came after the dream.
     "dream::run::preimage_tests::rollback_recorded::later::a_skip_never_quotes_a_forgotten_value_with_an_older_copy",
     "dream::run::preimage_tests::rollback_recorded::later::a_direct_removal_counts_even_when_undo_takes_the_last_member",

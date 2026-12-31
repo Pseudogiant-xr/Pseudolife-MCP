@@ -201,7 +201,7 @@ fn a_value_put_back_keeps_who_said_it_without_its_history() {
         assert_eq!((live.asserted_at, live.last_confirmed), (40.0, 40.0));
         assert_eq!(since(live), if by.is_some() { 20.0 } else { 10.0 });
 
-        store.compact(0, 0.0, 45.0, &[(9.0, 12.0)]);
+        store.compact(0, 0.0, 45.0, &[(9.0, 12.0)], None);
         assert_eq!(store.records.len(), 1);
         let rows = [row("inserted", None, "payments", 10.0)];
         let (got, store) = undo(store, &rows, window(9.0), 50.0);
@@ -406,4 +406,55 @@ fn a_parked_value_spelled_anew_stays_when_the_dream_is_undone() {
     let (got, store) = undo(store, &rows, window(9.0), 20.0);
     assert_eq!(got, [WRITTEN_ELSEWHERE]);
     assert_eq!(parked(&store), ["Payments"]);
+}
+
+/// Whether a dream over a note saved at `said_at` is held off the slot.
+fn older(store: &CortexStore, said_at: f64) -> bool {
+    let key = slot_key("Dana", "team");
+    store
+        .outdated_by(&key, "sales", Some(said_at), false)
+        .is_some()
+}
+
+/// The undo is nobody's word on the value. What it leaves or puts back counts
+/// from when somebody said it last (#2842).
+#[test]
+fn an_undo_does_not_date_the_value_it_leaves() {
+    // The agent put the old value back at 20, before the undo.
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    write(&mut store, "payments", 10.0, By::Dream);
+    let rows = [row("superseded", Some("billing"), "payments", 10.0)];
+    write(&mut store, "billing", 20.0, By::Hand);
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("billing"))
+    );
+    assert!(older(&store, 15.0) && !older(&store, 30.0));
+
+    // Another dream did, and the agent's word is from 5.
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    write(&mut store, "billing", 5.0, By::Hand);
+    write_at(&mut store, "payments", 10.0, By::Dream, 0.95);
+    write_at(&mut store, "billing", 20.0, By::Dream, 0.95);
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("billing"))
+    );
+    assert!(older(&store, 3.0) && !older(&store, 8.0));
+
+    // A dream had made the agent's parked value current, and the next one
+    // replaced it.
+    let (mut store, _) = taken_over();
+    write_at(&mut store, "ledger", 20.0, By::Dream, 0.95);
+    let rows = [row("superseded", Some("payments"), "ledger", 20.0)];
+    let (got, store) = undo(store, &rows, window(19.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("payments"))
+    );
+    assert!(older(&store, 1.0) && !older(&store, 8.0));
 }

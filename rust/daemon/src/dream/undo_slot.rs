@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::labels::Resolved;
 use crate::stores::cortex::{CortexRecord, CortexStore, SlotKey, slot_key};
 use crate::stores::cortex_members::MemberWrite;
-use crate::stores::cortex_write::{FactWrite, by_hand, norm_support, norm_value};
+use crate::stores::cortex_write::{FactWrite, by_hand, norm_support, norm_value, said_by_hand};
 use crate::stores::sources::{self, EntryState, Settled, Source};
 
 /// `_DIRECT_TIERS` (`cortex.py:210`).
@@ -153,17 +153,20 @@ fn confirmed_since(r: &CortexRecord, at: f64) -> bool {
 }
 
 /// When the user, an agent or a promoted note last said the record's value,
-/// as far as it tells: its last confirm may have been theirs. None where only
-/// dreams wrote it.
+/// as far as it tells: the last confirm of a value from a promoted note may
+/// have been theirs. None where only dreams wrote it.
 fn said(r: &CortexRecord) -> Option<f64> {
     let since = since(r);
-    (by_hand(r) || !names(r).is_empty()).then(|| {
-        if confirmed_since(r, since) {
-            r.last_confirmed
-        } else {
-            since
-        }
-    })
+    let promoted = || {
+        (!names(r).is_empty()).then(|| {
+            if confirmed_since(r, since) {
+                r.last_confirmed
+            } else {
+                since
+            }
+        })
+    };
+    said_by_hand(r).or_else(promoted)
 }
 
 /// The names of the notes promoted onto the record.
@@ -612,7 +615,8 @@ impl<'a> SlotUndo<'a> {
     /// The previous value is back already, by somebody's later write at
     /// `cur`: that record stays as they wrote it, and only the tiers and
     /// sources the value had before the dream join it. The undo confirms it,
-    /// as it does what it puts back itself ([`Standing`]).
+    /// as it does what it puts back itself ([`Standing`]): stamped anew, and
+    /// when somebody last said it stays in `valid_time`.
     fn join_prev(&mut self, row: &Slot, cur: usize) -> String {
         let tiers = self.prev_tiers(row);
         let source = match self.carried(row, &[]) {
@@ -620,9 +624,16 @@ impl<'a> SlotUndo<'a> {
             Settled::Forgotten(_) => return SOURCE_FORGOTTEN.into(),
         };
         let keep = self.direct_backing(row, cur, "");
+        let before = self.displaced(row).and_then(said_by_hand);
         let r = &mut self.store.records[cur];
-        r.last_confirmed = self.stamp.now;
+        let words = [said(r), before].into_iter().flatten();
+        let word = words.reduce(f64::max).unwrap_or(since(r));
         sources::merge(&mut r.provenance, &source);
+        if by_hand(r) {
+            r.valid_time = Some(word);
+            r.asserted_at = self.stamp.now;
+        }
+        r.last_confirmed = self.stamp.now;
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         self.store.dirty_slots.insert(row.key());
         REVERTED.into()

@@ -231,15 +231,6 @@ pub fn merge(provenance: &mut Vec<String>, source: &Source) {
     }
 }
 
-/// Whether a hand write created the record, by its first source: a mark that
-/// joined later stands behind the creator's.
-pub fn created_by_hand(provenance: &[String]) -> bool {
-    let mut sources = provenance.iter().filter(|t| is_reserved(t));
-    sources
-        .find(|t| *t != SOURCES_FORGOTTEN)
-        .is_some_and(|t| t == HAND)
-}
-
 /// Every entry a record names, known or not: the ids whose liveness a
 /// forget must look up.
 pub fn named_entries(provenance: &[String]) -> BTreeSet<i64> {

@@ -1169,7 +1169,7 @@ async fn an_undo_keeps_what_a_note_said(source: &str) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged >= 2, "nothing was compacted: {purged}");
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
@@ -1328,7 +1328,7 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
         let later = now() + 31.0 * 86400.0;
         ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
     let other = [said("Bob", "drink", "coffee", 0.8, None)];
@@ -2000,7 +2000,7 @@ async fn clear_then_undo(compact: bool) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged > 0);
         crate::fact_set::save_cortex(svc, ready).await.unwrap();
     } else {

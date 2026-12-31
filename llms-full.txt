@@ -2719,8 +2719,9 @@ by the rules above.
 - An agent that works through a `/dream` session with the tools writes
   deliberately. What it copies out of an old note counts as a correction,
   because the tool cannot see the note.
-- An entry taken out before 0.35.0 carries no mark of who did it, so an older
-  note can still put it back.
+- What was written before 0.30.0, or taken out of a list before 0.35.0, carries
+  no mark that somebody did it, so an older note can still replace it or put it
+  back, until somebody says it again.
 
 One exception: members added by `memory_set_add`, which passes no origin,
 carry no tier (empty support, empty origin) and are not guarded against a

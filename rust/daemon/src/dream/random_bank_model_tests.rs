@@ -460,6 +460,15 @@ impl Model {
                 Did::Wrote(value)
             }
             (Claim::Entry(..), _) if !self.fits(slot, value) => return None,
+            // An older note that says the value too makes no list of it.
+            (Claim::Entry(..), Some(Slot::One(v, held)))
+                if *v == value && held.over.contains(&id) =>
+            {
+                let mut held = held.clone();
+                held.notes.insert(id);
+                self.slots.insert(slot, Slot::One(v, held));
+                Did::Confirmed
+            }
             (Claim::Entry(..), _) => {
                 let had = self.members(slot).contains(&value) || self.value(slot) == Some(value);
                 self.add(slot, value, Held::note(id));

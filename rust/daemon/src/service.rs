@@ -1248,7 +1248,7 @@ impl Service {
     /// purged rows. Under the write lock, as every canonical write is, so no
     /// write sees the records shift under it. A failed save is logged and
     /// counted (`persist_errors`); the slots stay dirty for the next save.
-    async fn compact_superseded(&self, ready: &Ready, keep: i64, min_age: f64) {
+    pub(crate) async fn compact_superseded(&self, ready: &Ready, keep: i64, min_age: f64) {
         if crate::mutants::active("compaction-off") {
             return;
         }
@@ -1276,9 +1276,13 @@ impl Service {
         // The history a dream rollback can still restore from is kept;
         // unread, the cortex is left alone this tick rather than purge it.
         let facts = match crate::dream::rollback::replayable_windows(ready).await {
-            Ok(replayable) => ready
-                .cortex
-                .write(|s| s.compact(keep, min_age, now, &replayable)),
+            Ok(replayable) => {
+                let unread =
+                    crate::dream::service::oldest_unread(ready, &self.runtime_config().dream);
+                ready
+                    .cortex
+                    .write(|s| s.compact(keep, min_age, now, &replayable, unread))
+            }
             Err(e) => {
                 eprintln!("compaction: cortex skipped, dream runs unread: {e}");
                 0

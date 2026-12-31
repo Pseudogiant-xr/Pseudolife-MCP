@@ -2229,7 +2229,7 @@ impl Pass<'_> {
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {
                             self.c.qt_promoted += 1;
                             Ok(json!({"action": "quarantine_promoted",
-                                      "last_confirmed": rr["record"]["tx_time"]}))
+                                      "asserted_at": rr["record"]["tx_time"]}))
                         } else {
                             let mut a = args();
                             a.provenance = marked(low, &witness);
@@ -2335,7 +2335,7 @@ impl Pass<'_> {
                     action.as_str(),
                     "inserted" | "superseded" | "quarantine_promoted"
                 )
-                .then(|| res["last_confirmed"].as_f64())
+                .then(|| res["asserted_at"].as_f64())
                 .flatten(),
             };
             add_run_slot(self.ready, run_id, row).await?;
