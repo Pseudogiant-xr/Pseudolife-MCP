@@ -165,14 +165,12 @@ impl Engine {
                     return none();
                 };
                 let c = &self.containers[i].1;
-                return (
-                    0,
-                    match *format {
-                        "{{.Id}}" => c["Id"].as_str().unwrap().to_owned(),
-                        "{{json .Config.Env}}" => c["Config"]["Env"].to_string(),
-                        _ => format!("{}|{}|healthy", c["Id"].as_str().unwrap(), status(c)),
-                    },
-                );
+                let id = c["Id"].as_str().unwrap();
+                return match *format {
+                    "{{.Id}}" => (0, id.to_owned()),
+                    "{{json .Config.Env}}" => (0, c["Config"]["Env"].to_string()),
+                    _ => postgres::state_answer(format, id, status(c), "healthy"),
+                };
             }
             ["exec", PG_CONTAINER, "sh", ..] => return (0, CLUSTER.into()),
             ["exec", "-i", _, "curl", ..] if self.python => {
