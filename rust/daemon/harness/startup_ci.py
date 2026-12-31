@@ -326,6 +326,10 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
     # Issue #2607: a removed twin cannot erase an explicit statement.
     "dream::judge::merge_queue_tests::accepts::a_removed_twin_yields_only_to_a_stated_link_in_either_direction",
+    # Issue #2609: preserve independent support alongside recorded notes.
+    "dream::judge::merge_queue_tests::accepts::forgetting_a_note_keeps_independent_link_support",
+    "dream::judge::merge_queue_tests::accepts::merged_link_keeps_support_when_forgetting_either_name",
+    "dream::judge::merge_queue_tests::accepts::a_revived_link_starts_with_its_own_support",
     # What the deep dream merges on its own, what it queues instead, and what
     # its junk delete leaves alone.
     "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",

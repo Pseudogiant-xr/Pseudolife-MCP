@@ -215,8 +215,8 @@ impl Fold<'_> {
         rehome_entity_proposals(&self).await
     }
 
-    /// The record of an edge the fold joined to its duplicate and left with
-    /// no evidence row (`graph::join_duplicate_edges`): a `moved` row, which
+    /// The record of two joined edges with evidence on just one side
+    /// (`graph::join_duplicate_edges`): a `moved` row, which
     /// counts nowhere, naming the `entries` its evidence named and `without`,
     /// the one of the two edges that had none. Written while both edges are
     /// still there.
