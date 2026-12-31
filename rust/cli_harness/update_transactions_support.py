@@ -140,6 +140,7 @@ elif a[:1]==["create"] and "keep-volumes" in a[a.index("--name")+1]:
    "Config":{"Labels":dict(v.split("=",1) for f,v in zip(a,a[1:]) if f=="--label")}}
 elif a[:1]==["start"] and "keep-volumes" in a[-1]:s["keepers"][a[-1]]["State"]["Running"]=True
 elif a[:2]==["rm","--force"] and "keep-volumes" in a[-1]:s.get("keepers",{}).pop(a[-1],None)
+elif a[:1]==["ps"] and "label=org.pseudolife.keeps-volumes" in a:out="\n".join(s.get("keepers",{}))
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
  if "--format" in a: out=s["running"]["Image"]
@@ -174,7 +175,6 @@ elif a[:1]==["port"]:out="127.0.0.1:9876" if a[-1]=="8765/tcp" else "127.0.0.1:5
 elif a[:2]==["volume","inspect"]:
  if s.get("volume_inspect_failure"):code=1
  else:out=json.dumps(s.get("volume_inspections",{}).get(a[-1],[]))
-elif a[:1]==["ps"] and "label=org.pseudolife.keeps-volumes" in a:out="\n".join(s.get("keepers",{}))
 elif a[:1]==["ps"]: out=s["running"]["Id"]
 elif a[:1]==["pull"]:
  rust="-rust:" in a[-1];archived="@sha256:" in a[-1]
