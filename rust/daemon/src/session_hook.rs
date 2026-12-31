@@ -657,7 +657,7 @@ fn capacity_notice(size: usize, memory: &crate::config::MemoryConfig) -> Option<
 /// `hook_session_start`: the rejected-token notice, the notices (a newer
 /// release, else a plugin version mismatch, else a hooks mismatch), for an
 /// authorized caller the
-/// dream-stall and (fresh starts only) capacity and review-queue lines, the session's
+/// dream-stall and (fresh starts only) backup, capacity and review-queue lines, the session's
 /// registration and handle line, then the startup body, or the continued
 /// context on a resume or compaction. Never fails.
 pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
@@ -712,6 +712,10 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
             prefix.push(stall);
         }
         if !is_continued(q.source) {
+            let backups = crate::backup_notice::line(&app.service.data_dir);
+            if !backups.is_empty() {
+                prefix.push(backups);
+            }
             let size = ready.bank.read().expect("bank lock").entries.len();
             if let Some(line) = capacity_notice(size, &app.service.config.memory) {
                 prefix.push(line);

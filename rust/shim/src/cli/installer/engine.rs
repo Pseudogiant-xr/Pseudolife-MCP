@@ -682,6 +682,7 @@ fn ownership() -> Result<()> {
     let stamp = crate::cli::update::seams::stamp();
     let request = crate::cli::restore_cli::docker_backup::Request {
         keep_days: 7.0,
+        thin: true,
         ..Default::default()
     };
     ownership_order(

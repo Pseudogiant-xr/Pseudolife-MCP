@@ -765,6 +765,9 @@ impl engine::Hosts for NoHosts {
     fn target_health(&mut self, _: &str) -> Option<serde_json::Value> {
         unreachable!()
     }
+    fn retire_backup(&mut self) -> Result<(), String> {
+        unreachable!()
+    }
     fn repoint(&mut self, _: &str) -> Result<Vec<String>, engine::Unfinished> {
         unreachable!()
     }

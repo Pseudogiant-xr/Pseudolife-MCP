@@ -287,6 +287,8 @@ fn client_messages_name_known_modes() {
         "and retry",
         "as a stdio",
         "cannot inspect",
+        "client could not be found",
+        "client is older than",
         "client. The move",
         "client (move looks",
         "is not installed",
