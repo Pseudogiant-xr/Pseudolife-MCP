@@ -60,6 +60,8 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
+    # run.py's `reaper`, without its waits.
+    "service::tests::the_reaper_brings_the_bank_up_once_its_lease_is_free",
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
@@ -109,6 +111,10 @@ BANK_IDENTITY_CHECKS = (
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
     "store::save_tests::a_drop_that_was_committed_is_counted_once",
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    # commit_loss.py's calls that write in most places: committed, its answer lost.
+    "store::lost_answer_tests::a_consolidation_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_reinstatement_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
@@ -378,6 +384,16 @@ BANK_IDENTITY_CHECKS = (
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",
+    "dream::run::preimage_tests::storable_claims::retry::a_lone_note_waits_for_the_model_and_then_yields_its_fact",
+    "dream::run::preimage_tests::storable_claims::retry::an_unreadable_answer_names_the_note_and_the_next_one_is_read",
+    "dream::run::preimage_tests::storable_claims::retry::all_failed_probes_hold_the_batch_until_one_note_works",
+    "dream::run::preimage_tests::storable_claims::retry::automatic_dreams_share_a_pause_and_a_manual_run_can_recover",
+    "dream::run::preimage_tests::storable_claims::retry::only_an_explicit_input_refusal_can_set_aside_a_lone_note",
+    "dream::run::preimage_tests::storable_claims::retry::a_lost_acknowledgement_does_not_confirm_a_quarantine",
+    "dream::run::preimage_tests::storable_claims::retry::two_unexplained_refusals_cannot_hide_a_readable_third_note",
+    "dream::run::preimage_tests::storable_claims::retry::disabling_and_reenabling_dreams_clears_the_pause",
+    "dream::run::preimage_tests::storable_claims::retry::ambiguous_probes_pause_even_after_a_batch_input_error",
+    "dream::run::preimage_tests::storable_claims::retry::an_outage_mid_isolation_leaves_every_note_pending_for_recovery",
     "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
     "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
     "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
@@ -456,6 +472,12 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
                     result[test] = {"exit_code": None, "timed_out": True, "accepted": False}
                     continue
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
+                if test.endswith("::a_lost_acknowledgement_does_not_confirm_a_quarantine"):
+                    note = re.search(r"fixture note ID: (\d+)", run.stdout)
+                    accepted = accepted and note is not None and (
+                        f"dream: quarantine candidate memory IDs [{note[1]}] awaiting acknowledgement"
+                        in run.stderr.splitlines()
+                    )
                 result[test] = {"exit_code": run.returncode, "accepted": accepted}
                 if not accepted:
                     print(run.stdout, end="")

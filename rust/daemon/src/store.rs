@@ -18,6 +18,8 @@ use crate::txn;
 
 #[cfg(test)]
 pub(crate) mod gate_tests;
+#[cfg(test)]
+mod lost_answer_tests;
 mod promotion;
 #[cfg(test)]
 mod promotion_tests;

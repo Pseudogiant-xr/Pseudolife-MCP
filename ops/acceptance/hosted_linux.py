@@ -18,6 +18,8 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from traceback import extract_tb
 
+from rust.ci import pg_image_identity
+
 from . import hosted, matrix
 from .hosted import (
     CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
@@ -290,6 +292,8 @@ def image_observation(container_id, existing_images):
         "architecture": architecture if architecture in ("arm64", "amd64") else None,
         "os": operating_system if operating_system in ("linux", "windows") else None,
         "has_repository_digest": bool(image.get("RepoDigests")),
+        "repository_digests": [ref for ref in image.get("RepoDigests") or []
+                               if OFFICIAL_IMAGE.fullmatch(ref) and "@sha256:" in ref],
         "present_before_install": container["Image"].removeprefix("sha256:") in existing_images,
         "build_source": source if source in ("checkout", "release") else None,
         "engine_from_image": engine,
@@ -395,6 +399,62 @@ def native_images(images):
     )
 
 
+def stock_images(images, release, *, updated):
+    """The installer builds PostgreSQL locally. Only update pulls its release image."""
+    if len(images) != 2 or not all(
+        image and image["architecture"] == "arm64" and image["os"] == "linux" for image in images
+    ):
+        return False
+    services = {image["container"]: image for image in images}
+    if services.keys() != {DAEMON, POSTGRES}:
+        return False
+    daemon, pg = services[DAEMON], services[POSTGRES]
+    daemon_ref = f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"
+    if (daemon["build_source"] != "release" or daemon["engine_from_image"] != "rust"
+            or daemon_ref not in daemon["repository_digests"]):
+        return False
+    if not updated:
+        return pg["image"] == "pseudolife-pg:18"
+    return f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}" in pg["repository_digests"]
+
+
+def check_stock_postgres(receipt):
+    facts = docker("exec", POSTGRES, "sh", "-c", pg_image_identity.IMAGE_FACTS)
+    try:
+        pg_image_identity.compare(POSTGRES, pg_image_identity.parse(facts.output.decode()), pg_image_identity.baseline())
+        matches = True
+    except pg_image_identity.Refused:
+        matches = False
+    receipt.observe("docker exec <postgres> <image facts>", facts, facts.code == 0 and matches,
+                    "The installed PostgreSQL matched the release baseline for OS, libc, ICU and PostgreSQL major.")
+
+
+def update_stock_images(receipt, peer, release):
+    def postgres_id():
+        result = docker("inspect", "--format", "{{.Id}}", POSTGRES)
+        require(result.code == 0 and result.output.strip(), "The runner identified the PostgreSQL container.")
+        return result.output.strip()
+
+    previous = postgres_id()
+    # Reinstall at the same version so the update records its backup in the
+    # daemon rollback report, even when only PostgreSQL differs.
+    result = command([peer.owner_executable, "update", "--daemon-only", "--tag", release.version,
+                      "--reinstall", "--json"], env=peer.owner_env, cwd=peer.checkout, timeout=600, stdout_only=True)
+    report = result.json()
+    try:
+        dump = Path(report["rollback"]["backup"]["dump"])
+        recreated = report["postgres"]["state"] == "recreated" and dump.is_file() and dump.stat().st_size > 0
+    except (TypeError, KeyError, ValueError):
+        recreated = False
+    receipt.observe(f"{CLIENT} update --daemon-only --tag <release> --reinstall --json", result,
+                    result.code == 0 and recreated and postgres_id() != previous,
+                    "The update saved a database dump and replaced the PostgreSQL container.")
+    images = [image_observation(name, set()) for name in (DAEMON, POSTGRES)]
+    require(stock_images(images, release, updated=True) and peer.sample()["status"] == 200,
+            "After update both running arm64 images matched the published indexes and the daemon accepted a read.")
+    receipt.steps[-1]["running_containers"] = images
+
+
 def stock_connection(release, profile, repo, scratch, engine, *, legacy=False):
     if engine not in matrix.DAEMON_ENGINES:
         raise Unavailable("The stock daemon engine was not identified from the running image.")
@@ -413,7 +473,8 @@ def stock_connection(release, profile, repo, scratch, engine, *, legacy=False):
     env = profile.env | {TOKEN_FILE: str(token_file), DAEMON_URL: LOOPBACK, "PSEUDOLIFE_MCP_NO_SPAWN": "1"}
     if legacy:
         env["PATH"] += os.pathsep + os.environ["PATH"]
-    peer = Peer(DAEMONS[1], LOOPBACK, token_file, str(profile.installed_launcher), env, repo, engine)
+    kind = DAEMONS[2] if release.pg_digest else DAEMONS[1]
+    peer = Peer(kind, LOOPBACK, token_file, str(profile.installed_launcher), env, repo, engine)
     require(peer.sample()["status"] == 200, "The stock daemon accepted its disposable token.")
     return peer
 
@@ -513,7 +574,7 @@ def first_session(receipt, profile, repo, template=None):
 
 def clean_install(receipt, release, repo, profile, peer, scratch):
     first, session_template = matrix.commands(receipt.scenario, receipt.platform)
-    if peer.kind == DAEMONS[1]:
+    if peer.kind in (DAEMONS[1], DAEMONS[2]):
         first_session(receipt, profile, repo, session_template)
         return
     paired_install(receipt, repo, profile, peer, template=first, release=release)
@@ -784,7 +845,7 @@ def stock_upgrade(receipt, release, repo, profile, peer, scratch):
 
 
 def ordinary(receipt, release, repo, profile, peer, scratch):
-    if peer.kind == DAEMONS[1]:
+    if peer.kind in (DAEMONS[1], DAEMONS[2]):
         start = monotonic()
         with session(peer.owner_executable, [], peer.owner_env, repo) as mcp:
             mcp.tool("memory_agents", action="update", project="hosted-acceptance", status="fixture")
@@ -902,7 +963,7 @@ def displaced_archive(release, profile, scratch):
 
 
 def failure(receipt, release, repo, profile, peer, scratch):
-    local = peer.kind == DAEMONS[1]
+    local = peer.kind in (DAEMONS[1], DAEMONS[2])
     if local:
         flags = DOCKER_FLAGS
         docker_before = DockerFixture.inventory()
@@ -1045,7 +1106,7 @@ def diagnostic_note(error):
 
 
 def probe_stock(release, provenance, result, repo, profile, scratch, by_name, output):
-    """The stock clean install row. The client rows use the test peer instead."""
+    """Check the stock install, then use the updated stack for the remaining client probes."""
     clean = by_name["clean-install"]
     clean.fixture_notes.append(STOCK_CODEX_NOTE)
     clean.client_engine = client_engine(result, profile, release)
@@ -1058,13 +1119,17 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
         clean.note = ("The stock installer exited non-zero." if provenance["daemon_healthy"]
                       else "The stock installer did not leave a healthy daemon.")
         return
-    if not native_images(provenance["running_containers"]):
+    if release.pg_digest:
+        if not stock_images(provenance["running_containers"], release, updated=False):
+            clean.status, clean.note = "fail", "Expected the published arm64 Rust daemon and a native local PostgreSQL image."
+            return
+    elif not native_images(provenance["running_containers"]):
         clean.note = "The stock installer did not produce the identified native arm64 checkout stack."
         return
     try:
         engine = next(image["engine_from_image"] for image in provenance["running_containers"]
                       if image["container"] == DAEMON)
-        clean.daemon, clean.daemon_engine = DAEMONS[1], engine
+        clean.daemon, clean.daemon_engine = DAEMONS[2] if release.pg_digest else DAEMONS[1], engine
         peer = stock_connection(release, profile, repo, scratch, engine)
     except Unavailable as error:
         clean.note = str(error)
@@ -1075,17 +1140,29 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
     clean.daemon, clean.daemon_engine = peer.kind, peer.engine
     scope = scratch / clean.scenario
     scope.mkdir()
-    run_case(clean, lambda: clean_install(clean, release, repo, profile, peer, scope))
+
+    def install_and_check():
+        if release.pg_digest:
+            check_stock_postgres(clean)
+        clean_install(clean, release, repo, profile, peer, scope)
+        if release.pg_digest:
+            update_stock_images(clean, peer, release)
+
+    run_case(clean, install_and_check)
     clean.checkpoint(output, release)
+    if release.pg_digest and clean.status == "pass":
+        for scenario, probe in zip(CLIENT_ROWS, (ordinary, failure, bank_recovery), strict=True):
+            row = by_name[scenario]
+            row.daemon, row.daemon_engine = peer.kind, peer.engine
+            row.fixture_notes.append(STOCK_CODEX_NOTE)
+            scope = scratch / scenario
+            scope.mkdir()
+            run_case(row, lambda: probe(row, release, repo, profile, peer, scope))
+            row.checkpoint(output, release)
 
 
-# The maintainer's decision of 23 November 2026: the daemon is not supported
-# on Linux arm64 for now (no arm64 daemon image, issue #1872), so these
-# client rows are not run here. A client on arm64 against a daemon on a
-# supported host is not ruled out. The two stock rows stay as witnesses.
 CLIENT_ROWS = ("ordinary-native-use", "failure-and-retry", "bank-recovery")
-NOT_SUPPORTED = ("Not run: the daemon is not supported on Linux arm64 for now, because no arm64 daemon image is "
-                 "published (issue #1872).")
+NOT_SUPPORTED = "The selected release has no verified pair of Linux arm64 server images."
 
 
 def run(tag, platform, output):
@@ -1106,6 +1183,10 @@ def run(tag, platform, output):
             REDACTOR.path(scratch, "<scratch>")
             free_space(scratch)
             release = published_release(tag, platform, scratch / "release")
+            if release.pg_digest:
+                for receipt in receipts:
+                    if receipt.scenario in CLIENT_ROWS:
+                        receipt.note = "The native stock installation could not be verified."
             path = native_path(scratch, prepare_codex(platform, scratch))
             before_docker = DockerFixture()
             by_name = {row.scenario: row for row in receipts}

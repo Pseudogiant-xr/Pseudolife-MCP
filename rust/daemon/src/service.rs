@@ -308,9 +308,17 @@ impl Service {
     /// Replace the running settings with `next`. Only the Console's save
     /// calls it, under its write lock and after the file was replaced, so
     /// nothing here can fail. A run that is going keeps the snapshot it took.
-    pub(crate) fn publish_config(&self, next: Config) {
+    pub(crate) fn publish_config(&self, mut next: Config) {
+        let current = self.runtime_config();
+        // An in-flight dream keeps its old revision. Its failure cannot
+        // pause a repaired extractor, even after a disable/enable cycle.
+        next.dream.revision = if current.dream == next.dream {
+            current.dream.revision.clone()
+        } else {
+            Arc::new(())
+        };
         let schedule = |c: &Config| (c.dream.enabled, c.dream.sweep_interval_seconds);
-        if schedule(&self.runtime_config()) != schedule(&next) {
+        if schedule(&current) != schedule(&next) {
             // Before the new interval can be read: the overdue rule must not
             // hold the time waited under the old schedule against the new one.
             self.dream_run
@@ -1819,6 +1827,70 @@ mod tests {
         ] {
             assert!(!message.contains(gone), "{gone}: {message}");
         }
+    }
+
+    /// Another process holds the bank until the warmup gives up, which it
+    /// does once a failed try arms the longest wait. After that wait the
+    /// session reaper brings the bank up with nobody calling. The waits are
+    /// not sat out: the first four tries are counted as failed, and the last
+    /// wait is set to end at once.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn the_reaper_brings_the_bank_up_once_its_lease_is_free() {
+        let dsn = identity_test_dsn();
+        let model =
+            PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+        let mut config = Config::default();
+        config.embedding.model_name = "pseudolife-test/reaper-fixture".into();
+        let service = Arc::new(Service::new(
+            config,
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            model.parent().unwrap().to_owned(),
+            dsn.clone(),
+            false,
+        ));
+        let embedder = Embedder::load_config(&service.config.embedding, Some(&model), 1).unwrap();
+        service.use_embedder(Arc::new(embedder)).await;
+        let config = crate::storage::parse_dsn(&dsn).unwrap();
+        let (holder, _task) = crate::storage::connect(&config, Duration::from_secs(10))
+            .await
+            .unwrap();
+        let lease = "hashtextextended('pseudolife-bank-writer', 0)";
+        let lock = |call: &str| format!("SELECT {call}({lease})");
+        holder
+            .batch_execute(&lock("pg_advisory_lock"))
+            .await
+            .unwrap();
+
+        service.inner.lock().await.failures = 4;
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        tokio::time::timeout(Duration::from_secs(20), service.warmup(stopped))
+            .await
+            .expect("the warmup gives up while the bank is held");
+        let refusal = service.snapshot().not_ready.unwrap();
+        assert!(
+            refusal.contains("another process holds the writer lease"),
+            "{refusal}"
+        );
+        assert_eq!(service.inner.lock().await.backoff_s, RETRY_MAX_S);
+
+        let background = crate::background::Background::default();
+        assert!(background.start_session_reaper(service.clone(), 0.01, 3600.0));
+        holder
+            .batch_execute(&lock("pg_advisory_unlock"))
+            .await
+            .unwrap();
+        assert!(service.snapshot().ready.is_none());
+        service.inner.lock().await.retry_at = Some(Instant::now());
+        let ready = async {
+            while service.snapshot().ready.is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), ready)
+            .await
+            .expect("the reaper brings the bank up");
+        background.shutdown(service.as_ref()).await;
     }
 
     /// An access-count sync the bank refuses is retried by the next

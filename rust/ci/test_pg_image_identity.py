@@ -95,3 +95,15 @@ def test_a_baseline_missing_a_fact_is_refused(tmp_path):
     path.write_text('{"facts": {"os": "debian"}}', encoding="utf-8")
     with pytest.raises(pii.Refused, match="must name every one"):
         pii.baseline(path)
+
+
+def test_previous_arm_probe_is_skipped_only_for_an_amd64_predecessor():
+    amd = {"platform": {"os": "linux", "architecture": "amd64"}}
+    arm = {"platform": {"os": "linux", "architecture": "arm64"}}
+    attestation = {"platform": {"os": "unknown", "architecture": "unknown"}}
+    assert not pii.has_previous([amd, attestation], "arm64")
+    assert pii.has_previous([amd, attestation], "amd64")
+    assert pii.has_previous([amd, attestation, arm, attestation], "arm64")
+    for invalid in ([], [arm], [amd, amd], [amd, {}], [amd, arm, arm]):
+        with pytest.raises(pii.Refused):
+            pii.has_previous(invalid, "arm64")

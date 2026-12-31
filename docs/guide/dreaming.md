@@ -105,11 +105,41 @@ The daemon runs a background sweep every
 backlog+quiescence trigger and, if it fires, runs a dream with the
 configured extractor. Under the single-writer cortex a *successful* pass
 that finds no canonical facts writes no facts and acknowledges the input
-batch. A **failed** call (timeout, network, malformed output) instead leaves
-those entries **pending**, so the next sweep retries them — up to three
-times. A batch that keeps failing is re-run entry by entry; individual
-offenders are quarantined and acknowledged under the existing retry policy,
-so one unparseable memory cannot stall consolidation indefinitely.
+batch. If the extractor is unavailable, refuses a login or model, times
+out or returns an unrecognisable response envelope, the memories stay
+**pending**. The next automatic attempt waits one sweep interval (normally
+10 minutes). The delay doubles on consecutive service failures up to one
+hour. If the model gives an unreadable answer between two service failures,
+the second failure restarts the delay at one interval (normally 10 minutes).
+The sweep and SessionEnd share that pause even when new notes arrive.
+A successful extraction, changed dream settings, a restart or a manual run
+clears it. A manual run can try straight away. The stall notice gives the
+earliest retry time. A sweep still needs a due backlog.
+
+An unreadable model answer inside a valid response, or a refusal the
+daemon recognises as an input length error, counts against the input. After
+three such failures on a lone memory the dream sets it aside and moves on.
+It reports the count in `quarantined` and the memory IDs in
+`quarantined_ids`. The notes remain searchable.
+
+With several memories, the third input failure on the same batch triggers
+a separate try for each note. An unexplained HTTP 400 or 500 also counts
+towards this check. On its own, a note that gets this response stays
+pending. With vLLM 0.19's HTTP 400 message about the prompt's token count,
+a lone overlong note can wait for another note to arrive and then for up
+to three more refusals on the same batch before the dream tries each note
+separately. During these individual tries the dream keeps going past
+unexplained refusals to reach later notes. A definite service failure
+stops the check immediately.
+
+If no note works, the whole batch stays pending. The automatic delay
+also applies when these individual calls get unexplained refusals.
+With the default batch of 40 notes this can mean 41 extraction calls
+in one attempt, then a pause before the next attempt. If at least one
+note works and the check finishes, the dream sets aside the notes that
+failed their individual tries. This lets a readable note through even
+when several earlier notes fail.
+
 There is no regex fallback either way. The extractor timeout defaults to
 **240s** in code; the Docker stack ships **480s**
 (`PSEUDOLIFE_DREAM_TIMEOUT_SECONDS` in the compose file) because the
@@ -971,7 +1001,7 @@ daemon restart forgets them):
   quarantined, member_added_with_contained, literal_exempt_confirmed,
   hold_phase, error, detail}`, where
   `outcome` is `finished`, `held` (the cursor was held: nothing
-  consolidated, the next sweep retries), `failed`, or `abandoned` (the pass stopped without a result,
+  consolidated, a later sweep retries), `failed`, or `abandoned` (the pass stopped without a result,
   which only a daemon error does; the daemon log has the cause). A
   `finished` run with `quarantined` equal to `pulled` set every memory
   aside for retry. `detail` is the cause in words when there is one (the
@@ -1038,8 +1068,8 @@ Tier 2 with a *cloud* endpoint sends memory text off-box — a local model
 
 ## When dreaming stalls
 
-A dream whose extraction fails holds its cursor and retries next sweep, so
-nothing is lost, but nothing is consolidated either. The daemon keeps a
+A dream that cannot reach its extractor holds its cursor and retries
+after the pause described above. The notes stay pending. The daemon keeps a
 stall record and reports it:
 
 - **When it opens.** On the second consecutive failed extraction (one is

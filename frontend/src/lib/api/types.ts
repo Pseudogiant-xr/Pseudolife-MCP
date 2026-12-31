@@ -209,7 +209,7 @@ export interface DreamRunResult {
   running?: DreamRunning;
   detail?: string;
   error?: string;
-  /** The cursor was held: nothing consolidated, the next sweep retries. */
+  /** The backlog stays queued. Automatic retries may be paused. */
   extractor_failed?: boolean;
   /** "extract" (the extractor) or "write" (the database). */
   hold_phase?: string;
