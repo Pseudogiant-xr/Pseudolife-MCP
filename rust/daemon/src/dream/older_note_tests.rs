@@ -40,7 +40,7 @@ async fn entry(app: &crate::http::App, how: &str, attribute: &str, member: &str)
 }
 
 /// The note for each slot, saved in this order.
-const NOTES: [&str; 7] = [
+const NOTES: [&str; 8] = [
     "The standup of the team starts at nine every morning.",
     "The room of the team is Everest on the third floor.",
     "The tools of the team include Jenkins for the builds.",
@@ -48,10 +48,12 @@ const NOTES: [&str; 7] = [
     "The color of the team is green on every poster.",
     "The lead of the team is Alex since the spring.",
     "The mascot of the team is an otter.",
+    "The port of the team is 9090 behind the proxy.",
 ];
 
 /// What somebody does to the slots: each time the opposite of its note, but
-/// for the last, where they say the same and the note's reader makes a list.
+/// for the mascot, where they say the same and the note's reader makes a list.
+/// The agent's port parks behind the user's.
 async fn corrections(app: &crate::http::App) {
     fact(app, "Team", "standup", "ten", None).await;
     fact(app, "Team", "room", "Denali", Some("user")).await;
@@ -60,6 +62,7 @@ async fn corrections(app: &crate::http::App) {
     fact(app, "Team", "color", "red", None).await;
     fact(app, "Team", "lead", "Kim", None).await;
     fact(app, "Team", "mascot", "otter", None).await;
+    fact(app, "Team", "port", "9191", None).await;
 }
 
 fn claims() -> Vec<Cited> {
@@ -71,6 +74,7 @@ fn claims() -> Vec<Cited> {
         op("Team", "color", "green", "add", 4),
         said("Team", "lead", "Alex", 0.7, Some(5)),
         op("Team", "mascot", "otter", "add", 6),
+        said("Team", "port", "9090", 0.7, Some(7)),
     ]
 }
 
@@ -81,8 +85,9 @@ async fn after_a_dream(corrected_last: bool) -> (Arc<Ready>, i64) {
         entry(&app, "memory_set_add", "tools", tool).await;
     }
     entry(&app, "memory_set_add", "guests", "Dana").await;
-    // Said before every note, and said again below.
+    // Said before every note; the lead is said again below.
     fact(&app, "Team", "lead", "Kim", None).await;
+    fact(&app, "Team", "port", "8080", Some("user")).await;
     if !corrected_last {
         corrections(&app).await;
     }
@@ -109,6 +114,7 @@ async fn a_correction_made_after_the_note_stays() {
         ("color", want(&[("red", "current")])),
         ("lead", want(&[("Kim", "current")])),
         ("mascot", want(&[("otter", "current")])),
+        ("port", want(&[("8080", "current"), ("9191", "contested")])),
     ] {
         let now = live(&ready, attribute).await;
         if now != left {
@@ -136,6 +142,7 @@ async fn a_note_newer_than_the_correction_still_updates_it() {
         // Said twice, so a dream's reading is not sure enough to replace it.
         ("lead", want(&[("Alex", "contested"), ("Kim", "current")])),
         ("mascot", want(&[("otter", "member")])),
+        ("port", want(&[("8080", "current"), ("9090", "contested")])),
     ] {
         let now = live(&ready, attribute).await;
         if now != left {

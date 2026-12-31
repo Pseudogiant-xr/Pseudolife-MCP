@@ -907,6 +907,14 @@ impl CortexStore {
                 record: e,
             };
         }
+        if w.dream
+            && let Some(e) = self.active_contender(&key)
+            && w.said_at
+                .is_some_and(|note| said_after(&self.records[e], note))
+        {
+            // The slot's one open question is somebody's later word.
+            return self.older_note(e, w);
+        }
         let mut supersedes = None;
         let mut raw_supersedes = None;
         if let Some(e) = self.active_contender(&key) {
