@@ -205,7 +205,7 @@ fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
     for (said, quoted) in [
         (
             "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
-            "(failed to connect to the docker API at ...)",
+            "(failed to connect to the docker API at ...: no such file or directory)",
         ),
         (
             "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
@@ -213,11 +213,11 @@ fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
         ),
         (
             "error during connect: Get \"https://build.example.com:2376/v1.51/containers/x/json\": dial tcp: lookup build.example.com: no such host",
-            "(error during connect: Get ...)",
+            "(error during connect: Get ...: no such host)",
         ),
         (
-            "Failed to initialize: unable to resolve docker endpoint: context \"work\": context not found",
-            "(Failed to initialize: unable to resolve docker endpoint: context ...)",
+            "Failed to initialize: unable to resolve docker endpoint: context \"work\": context not found: open /home/someone/.docker/contexts/meta/0/meta.json: no such file or directory",
+            "(Failed to initialize: unable to resolve docker endpoint: context ...: no such file or directory)",
         ),
         // A malformed host setting, and an ssh host.
         (
@@ -383,5 +383,58 @@ fn a_container_that_went_during_invite_is_not_an_old_image() {
             !old,
             "{said:?}: {stderr}"
         );
+    }
+}
+
+/// `move` and `backup` ask Docker first of all: they name the cause that it
+/// gives and leave out the address.
+#[test]
+fn move_and_backup_name_the_cause_and_leave_out_the_address() {
+    let home = Home::new();
+    let ssh = home.docker("ssh is not asked");
+    let suffix = if cfg!(windows) { ".cmd" } else { "" };
+    fs::rename(ssh, home.0.join("bin").join(format!("ssh{suffix}"))).unwrap();
+    let to = [
+        "move",
+        "--to",
+        "box",
+        "--target-url",
+        "http://192.0.2.7:8765",
+    ];
+    for (said, cause) in [
+        (
+            "Failed to initialize: unable to resolve docker endpoint: invalid bind address format: http://someone:pw1@build.example.com:2376",
+            "invalid bind address format: ...; docker version shows the rest",
+        ),
+        (
+            "error during connect: Get \"http://docker.example.com/v1.56/version\": command [ssh -l someone -- build.example.com docker system dial-stdio] has exited with exit status 255",
+            "error during connect: Get ...; docker version shows the rest",
+        ),
+        (
+            "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+            "permission denied while trying to connect to the docker API at ...",
+        ),
+        (
+            "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
+            "failed to connect to the docker API at ...: no such file or directory",
+        ),
+        (
+            "failed to connect to the docker API at unix:///var/run/docker.sock: connect: no such file or directory: http://someone:pw1@build.example.com:2376",
+            "failed to connect to the docker API at ...",
+        ),
+    ] {
+        let docker = home.docker(said);
+        for arguments in [
+            vec!["backup"],
+            [&to[..], &["--dry-run"]].concat(),
+            [&to[..], &["--dry-run", "--json"]].concat(),
+            [&to[..], &["--yes"]].concat(),
+            [&to[..], &["--yes", "--json"]].concat(),
+        ] {
+            let arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
+            let output = home.run(&docker, &arguments);
+            assert!(!output.status.success(), "{arguments:?} after {said:?}");
+            quotes(&output, cause);
+        }
     }
 }

@@ -126,12 +126,8 @@ fn listed(ran: &docker::Ran) -> Configured {
         ));
     }
     if ran.code != 0 {
-        let said = String::from_utf8_lossy(&ran.stderr)
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map_or_else(String::new, |line| format!(": {line}"));
+        let said = crate::pg::resolution::plain_cause(&String::from_utf8_lossy(&ran.stderr))
+            .map_or_else(String::new, |said| format!(": {said}"));
         return Configured::Unknown(format!("docker ps -a exited {}{said}", ran.code));
     }
     let names = String::from_utf8_lossy(&ran.stdout).into_owned();
@@ -2887,7 +2883,9 @@ mod tests {
         };
         assert_eq!(
             listed(&down),
-            Configured::Unknown("docker ps -a exited 1: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?".into())
+            Configured::Unknown(
+                "docker ps -a exited 1: Cannot connect to the Docker daemon at ...; docker version shows the rest".into()
+            )
         );
         let slow = Ran {
             code: 1,

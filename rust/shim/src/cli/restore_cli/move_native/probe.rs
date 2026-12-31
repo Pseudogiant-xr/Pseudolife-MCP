@@ -214,9 +214,14 @@ pub(super) fn gather_at<D: Docker>(
     // inspect check names only its own causes.
     let engine = bank.run(&["version", "--format", "{{.Server.Version}}"], QUERY_TIME);
     if !engine.ok() {
+        let said = String::from_utf8_lossy(&engine.stderr);
+        let cause = engine
+            .fault
+            .clone()
+            .or_else(|| crate::pg::resolution::plain_cause(&said))
+            .unwrap_or_else(|| format!("it exited {}", engine.code));
         return Err(format!(
-            "Docker cannot be used here ({}); run move as a user who can run docker (or set PSEUDOLIFE_DOCKER to a docker that works), then retry",
-            why(&engine)
+            "Docker cannot be used here ({cause}); run move as a user who can run docker (or set PSEUDOLIFE_DOCKER to a docker that works), then retry"
         ));
     }
     let chosen = bank::select(&mut bank, &Selectors::default()).map_err(text)?;
