@@ -261,7 +261,8 @@ pub fn rank_traced(
     // the live note, if the caller's filters admit that one. The candidates
     // stay the same, so no other note's score changes before a rerank. A slot
     // names the subject of its own row only, so the slot channel serves the
-    // row it finds.
+    // row it finds; it runs before BM25 and the timeline, which then pass over
+    // the text as already served.
     let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
         .filter(|(_, name)| band_ok(name))
         .flat_map(|(members, _)| members)

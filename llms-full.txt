@@ -3533,14 +3533,20 @@ superseded. Whole-note replacement remains available through
 
 When a live note has exactly the same text as a superseded one (a value
 corrected there and back, or saved again), a search that finds the text by
-meaning, by its words or by the timeline serves the live note alone. The
+meaning, by its words or by the timeline serves the live note. The
 superseded one can still be served, and marked, in three cases:
 
 - a filter (`sources`, `tags`, `episodes` or `bands`) leaves the live note out;
-- only the note's entity slots match the question, not its text ("I sold it",
-  saved in a session about a car, is found by the car's name);
+- the question matches the entity slots stored with the superseded note, and
+  the search by meaning did not find the text ("I sold it", saved in a session
+  about a car, is found by the car's name). It is then served beside the live
+  note or instead of it, also when the words of the text match;
 - it stands next to a hit as one of the neighbours that
   `memory.search.contiguity_neighbors` adds (off by default).
+
+With that setting on, the neighbours around such a live note are the lines
+saved beside it, in the session of the correction, and not those around the
+superseded note.
 
 ```yaml
 memory:
