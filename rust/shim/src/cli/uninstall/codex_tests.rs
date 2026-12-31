@@ -42,31 +42,6 @@ fn an_entry_with_one_added_setting_is_the_users() {
     assert_eq!(whose("command = \"/other\"\n"), Entry::Other);
 }
 
-/// The user deletes what this names, so a line of their own is never in it.
-#[test]
-fn only_the_servers_own_lines_are_named_for_deletion() {
-    let text = "model = \"x\"\n\n[mcp_servers.pseudolife-memory.env]\nA = \"1\"\nB = \"2\"\n\n[mcp_servers.other]\ncommand = \"o\"\n[mcp_servers.\"pseudolife-memory\"]\nenabled = false\n";
-    assert_eq!(theirs(text), "line(s) 3-5, 9-10");
-    assert_eq!(
-        theirs(
-            "# pseudolife-memory helps\ndeveloper_instructions = \"\"\"\nAsk\npseudolife-memory = first\n\"\"\"\nmcp_servers.pseudolife-memory.required = true\n[mcp_servers.other]\nargs = [\"pseudolife-memory\"]\n"
-        ),
-        "line(s) 6"
-    );
-    assert_eq!(
-        theirs(
-            "[mcp_servers.pseudolife-memory]\n# my note\nrequired = true\nenv = { A = \"1\" }\n\n# next\n[mcp_servers.pseudolife-memory-2]\ncommand = \"o\"\n"
-        ),
-        "line(s) 1, 3-4"
-    );
-    for whole in [
-        "mcp_servers = { pseudolife-memory = { required = true } }\n",
-        "[mcp_servers.other]\ncommand = \"o\"\n",
-    ] {
-        assert_eq!(theirs(whole), "the setting mcp_servers.pseudolife-memory");
-    }
-}
-
 #[test]
 fn an_events_name_in_codexs_approvals() {
     assert_eq!(state_event("SessionStart"), "session_start");

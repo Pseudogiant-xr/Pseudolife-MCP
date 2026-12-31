@@ -79,9 +79,15 @@ impl Machine {
         self.home.join(".pseudolife-mcp")
     }
 
+    /// Whether the user made that folder a link. What it leads to can be a
+    /// folder of theirs, so it is treated like the one below.
+    fn own_is_link(&self) -> bool {
+        apps::link_to(&self.home, &self.own()).is_some()
+    }
+
     /// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, where it is another
-    /// one and is there. Whatever is in it is the user's; an update has only
-    /// its lock there.
+    /// one and is there. Whatever is in it is the user's: this command writes
+    /// and removes nothing there.
     fn elsewhere(&self) -> Option<&Path> {
         (self.data.is_dir() && !runtime::same_path(&self.data, &self.own()))
             .then_some(self.data.as_path())
@@ -493,19 +499,37 @@ fn is_yes(answer: &str) -> bool {
 }
 
 struct Locks {
-    _updates: Vec<crate::cli::update::UpdateLock>,
+    _update: Option<crate::cli::update::UpdateLock>,
     _runtimes: Option<runtime::UpdateLock>,
 }
 
 fn locks(machine: &Machine) -> Result<Locks, String> {
-    // An update that was started with another environment holds the other one.
+    use crate::cli::lease::lock;
+    // An update that was started with another environment holds the lock in
+    // the other folder. That one is the user's, so its lock is only looked
+    // at; the lock on the program's versions keeps such an update out.
     let own = machine.own();
-    let updates = [Some(own.as_path()), machine.elsewhere()]
-        .into_iter()
-        .flatten()
-        .map(|folder| crate::cli::update::UpdateLock::acquire_in(folder, None))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|why| why.to_string())?;
+    let linked = files::LOCKS
+        .iter()
+        .any(|name| apps::link_to(&machine.home, &own.join(name)).is_some());
+    let looked_at = [linked.then_some(own.as_path()), machine.elsewhere()];
+    for folder in looked_at.into_iter().flatten() {
+        let file = folder.join(files::LOCKS[0]);
+        if file.is_file() && matches!(lock::probe(&file), Ok(Some(true))) {
+            return Err(format!(
+                "another pseudolife-mcp update is running (it holds {}); nothing was changed. Run this again when it has finished",
+                file.display()
+            ));
+        }
+    }
+    let update = if linked {
+        None
+    } else {
+        Some(
+            crate::cli::update::UpdateLock::acquire_in(&own, None)
+                .map_err(|why| why.to_string())?,
+        )
+    };
     let runtimes = if machine.layout.root.is_dir() {
         Some(
             runtime::UpdateLock::acquire(&machine.layout)
@@ -515,7 +539,7 @@ fn locks(machine: &Machine) -> Result<Locks, String> {
         None
     };
     Ok(Locks {
-        _updates: updates,
+        _update: update,
         _runtimes: runtimes,
     })
 }

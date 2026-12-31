@@ -205,38 +205,6 @@ fn text(path: &Path) -> Result<Option<String>, String> {
         .transpose()
 }
 
-/// `1-3, 7`.
-fn ranges(numbers: &[usize]) -> String {
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    for number in numbers {
-        match out.last_mut() {
-            Some((_, last)) if *last + 1 == *number => *last = *number,
-            _ => out.push((*number, *number)),
-        }
-    }
-    out.iter()
-        .map(|(first, last)| {
-            if first == last {
-                first.to_string()
-            } else {
-                format!("{first}-{last}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// What the user deletes from `text`, a project's settings: the lines that
-/// set our server, and never one that only speaks of it.
-fn theirs(text: &str) -> String {
-    let lines = cut::toml_lines(text, &server());
-    if lines.is_empty() {
-        format!("the setting {}", server().join("."))
-    } else {
-        format!("line(s) {}", ranges(&lines))
-    }
-}
-
 /// What becomes of the user's own entry, over which a project's lies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Left {
@@ -286,9 +254,9 @@ fn projects(machine: &Machine, config: &Path, data: &toml::Value) -> Vec<Result<
                 }
                 if !required {
                     return Some(Ok(format!(
-                        "the project's own entry in {}, {} (Codex says in that folder that it cannot start; delete that to stop it)",
-                        machine.shown(&path),
-                        theirs(&text)
+                        "the project's own entry {} in {} (Codex says in that folder that it cannot start; delete that entry to stop it)",
+                        server().join("."),
+                        machine.shown(&path)
                     )));
                 }
                 "requires Pseudolife's program"
@@ -302,10 +270,10 @@ fn projects(machine: &Machine, config: &Path, data: &toml::Value) -> Vec<Result<
                 "has settings for Pseudolife that only work together with its entry in your own settings"
             };
             Some(Err(format!(
-                "Codex would no longer start in {}: {} {why}. Delete {} of that file, then run this again",
+                "Codex would no longer start in {}: {} {why}. Take the setting {}, with everything in it, out of that file, then run this again",
                 folder.display(),
                 path.display(),
-                theirs(&text)
+                server().join(".")
             )))
         })
         .collect()
@@ -573,12 +541,24 @@ fn setup_file(name: &str) -> bool {
     )
 }
 
+/// Whether our marketplace stays because of what the user chose for it.
+fn market_stays(config: &Path) -> bool {
+    text(config)
+        .ok()
+        .flatten()
+        .and_then(|text| cut::toml(&text).ok())
+        .is_some_and(|data| chosen(&data).is_some())
+}
+
 /// `<Codex home>/pseudolife` and the plugin's copies.
 fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
     let own = home.join("pseudolife");
+    let own_is_ours =
+        !apps::not_through_links(machine, plan, GROUP, home, vec![own.clone()]).is_empty();
     let names: Vec<String> = std::fs::read_dir(&own)
         .into_iter()
         .flatten()
+        .filter(|_| own_is_ours)
         .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
         // The copies are named with all others.
         .filter(|name| name != LOCK_NAME && !apps::is_copy(name))
@@ -590,28 +570,29 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
             format!("{} other file(s) in {}", others.len(), machine.shown(&own)),
         );
     }
-    let cache = home.join("plugins").join("cache").join(MARKETPLACE);
-    let clone = home.join(".tmp").join("marketplaces").join(MARKETPLACE);
-    // A marketplace that stays keeps its copy, and what else came from it.
-    let stays = text(&home.join("config.toml"))
-        .ok()
-        .flatten()
-        .and_then(|text| cut::toml(&text).ok())
-        .is_some_and(|data| chosen(&data).is_some());
-    let mut paths = if stays {
-        vec![cache.join("pseudolife-memory")]
-    } else {
-        vec![cache, clone]
-    };
-    paths.push(
+    let came = vec![
+        home.join("plugins").join("cache").join(MARKETPLACE),
+        home.join(".tmp").join("marketplaces").join(MARKETPLACE),
+    ];
+    let mut paths = vec![
         home.join("plugins")
             .join("data")
             .join("pseudolife-memory-pseudolife-mcp"),
-    );
-    paths.retain(|path| path.symlink_metadata().is_ok());
+    ];
+    // A marketplace that stays keeps every file that came from it.
+    let config = home.join("config.toml");
+    let stays = market_stays(&config);
+    if stays {
+        apps::its_files(machine, plan, GROUP, &came);
+    } else {
+        paths.extend(came);
+    }
+    let mine = mine.iter().map(|name| own.join(name)).collect();
+    let mine = apps::not_through_links(machine, plan, GROUP, home, mine);
+    let mut paths = apps::not_through_links(machine, plan, GROUP, home, paths);
     let mut shown: Vec<String> = paths.iter().map(|path| machine.shown(path)).collect();
     let empty = std::fs::read_dir(&own).is_ok_and(|mut names| names.next().is_none());
-    if !mine.is_empty() || empty || own.join(LOCK_NAME).exists() {
+    if own_is_ours && (!mine.is_empty() || empty || own.join(LOCK_NAME).exists()) {
         shown.insert(0, machine.shown(&own));
     }
     let lock = home.join(LOCK_NAME);
@@ -621,20 +602,24 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
     if shown.is_empty() {
         return;
     }
-    paths.extend(mine.iter().map(|name| own.join(name)));
+    paths.extend(mine);
+    let home = home.to_owned();
     plan.step(
         GROUP,
         format!("its files in {}", shown.join(", ")),
         move || {
             let remove = || {
+                if market_stays(&config) != stays {
+                    return Err(format!("the marketplace {MARKETPLACE} changed meanwhile"));
+                }
                 paths.iter().try_for_each(|path| {
-                    remove_folder(path)?;
+                    remove_folder(&home, path)?;
                     crate::fault::point();
                     Ok(())
                 })
             };
             // Setup writes that folder under a lock in it.
-            if own.is_dir() {
+            if own.is_dir() && apps::link_to(&home, &own).is_none() {
                 apps::locked(&own.join("connection.json"), "Codex", remove)?;
             } else {
                 remove()?;

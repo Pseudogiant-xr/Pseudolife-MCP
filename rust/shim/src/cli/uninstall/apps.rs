@@ -809,9 +809,30 @@ fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
     ways
 }
 
-/// The plugin as Claude Code installed it: two records, and its folders.
+/// Whether our marketplace stays because of what the user chose for it, in
+/// either of the files in which Claude Code records it.
+fn market_stays() -> bool {
+    let known = registrations::claude_config_dir()
+        .join("plugins")
+        .join("known_marketplaces.json");
+    let settings = crate::cli::connect::paths::claude_settings().ok();
+    let chose = |path: &Path, way: &[At]| {
+        read(path)
+            .ok()
+            .flatten()
+            .is_some_and(|data| chosen(&data, way).is_some())
+    };
+    chose(&known, &way(&[MARKETPLACE]))
+        || settings.is_some_and(|settings| {
+            chose(&settings, &way(&["extraKnownMarketplaces", MARKETPLACE]))
+        })
+}
+
+/// The plugin as Claude Code installed it: two records, and its folders. A
+/// marketplace that stays keeps every file that came from it.
 fn plugin<'a>(machine: &'a Machine, plan: &mut Plan<'a>, group: &'static str) {
-    let root = registrations::claude_config_dir().join("plugins");
+    let home = registrations::claude_config_dir();
+    let root = home.join("plugins");
     let mut records = vec![(
         root.join("installed_plugins.json"),
         way(&["plugins", PLUGIN]),
@@ -819,54 +840,143 @@ fn plugin<'a>(machine: &'a Machine, plan: &mut Plan<'a>, group: &'static str) {
     let mut folders = vec![root.join("data").join("pseudolife-memory-pseudolife-mcp")];
     let known = root.join("known_marketplaces.json");
     let market = way(&[MARKETPLACE]);
-    let cache = root.join("cache").join(MARKETPLACE);
+    let came = vec![
+        root.join("cache").join(MARKETPLACE),
+        root.join("marketplaces").join(MARKETPLACE),
+    ];
     let why = read(&known)
         .ok()
         .flatten()
         .and_then(|data| chosen(&data, &market));
     if let Some(why) = why {
-        // It keeps its copy, and what else came from it.
         plan.stays(group, chosen_market(&why, &machine.shown(&known)));
-        folders.push(cache.join("pseudolife-memory"));
+    }
+    let stays = market_stays();
+    if stays {
+        its_files(machine, plan, group, &came);
     } else {
         records.push((known, market));
-        folders.extend([cache, root.join("marketplaces").join(MARKETPLACE)]);
+        folders.extend(came);
     }
+    let folders = not_through_links(machine, plan, group, &home, folders);
     let recorded = records.iter().any(|(path, way)| {
         read(path)
             .ok()
             .flatten()
             .is_some_and(|data| cut::value(&data, way).is_some())
     });
-    if !recorded && !folders.iter().any(|folder| folder.is_dir()) {
+    if !recorded && folders.is_empty() {
         return;
     }
     plan.step(
         group,
         format!("its plugin in {}", machine.shown(&root)),
         move || {
+            if market_stays() != stays {
+                return Err(format!("the marketplace {MARKETPLACE} changed meanwhile"));
+            }
             for (path, way) in &records {
                 rewrite(App::ClaudeCode, path, |text| {
                     cut::json_without(text, std::slice::from_ref(way))
                 })?;
             }
-            folders.iter().try_for_each(|folder| remove_folder(folder))
+            folders
+                .iter()
+                .try_for_each(|folder| remove_folder(&home, folder))
         },
     );
 }
 
-/// Removes a folder that is ours as a whole, never through a link.
-pub(super) fn remove_folder(folder: &Path) -> Result<(), String> {
+/// Names the files of a marketplace that stays.
+pub(super) fn its_files(
+    machine: &Machine,
+    plan: &mut Plan,
+    group: &'static str,
+    folders: &[PathBuf],
+) {
+    let shown: Vec<_> = folders
+        .iter()
+        .filter(|folder| folder.symlink_metadata().is_ok())
+        .map(|folder| machine.shown(folder))
+        .collect();
+    if !shown.is_empty() {
+        plan.stays(
+            group,
+            format!(
+                "what came from the marketplace {MARKETPLACE}, which stays: {}",
+                shown.join(", ")
+            ),
+        );
+    }
+}
+
+/// The first link on the way from the folder `within` to `path`, `path`
+/// itself included. Whoever made it can have led it to a folder of their own,
+/// where a name proves nothing.
+pub(super) fn link_to(within: &Path, path: &Path) -> Option<PathBuf> {
+    let mut at = within.to_owned();
+    path.strip_prefix(within)
+        .ok()?
+        .components()
+        .find_map(|part| {
+            at.push(part);
+            std::fs::symlink_metadata(&at)
+                .is_ok_and(|meta| crate::runtime::redirect(&meta))
+                .then(|| at.clone())
+        })
+}
+
+/// Those of `paths` that are there and that no link below the folder `within`
+/// leads to. The others stay, and are named.
+pub(super) fn not_through_links(
+    machine: &Machine,
+    plan: &mut Plan,
+    group: &'static str,
+    within: &Path,
+    paths: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let (linked, mine): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .filter(|path| path.symlink_metadata().is_ok())
+        .partition(|path| link_to(within, path).is_some());
+    let mut links: Vec<_> = linked
+        .iter()
+        .filter_map(|path| link_to(within, path))
+        .collect();
+    links.sort();
+    links.dedup();
+    for link in links {
+        plan.stays(
+            group,
+            format!(
+                "{}, and what it leads to (it is a link of yours to another place)",
+                machine.shown(&link)
+            ),
+        );
+    }
+    mine
+}
+
+/// Removes a folder or a file that is ours as a whole and lies below the
+/// folder `within`, never through a link.
+pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> {
     let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    if !folder.starts_with(within) || folder == within {
+        return Err(format!(
+            "{} is not in {}",
+            folder.display(),
+            within.display()
+        ));
+    }
+    if let Some(link) = link_to(within, folder) {
+        return Err(format!(
+            "{} became a link to another place meanwhile",
+            link.display()
+        ));
+    }
     let removed = match std::fs::symlink_metadata(folder) {
         Err(error) if gone(&error) => return Ok(()),
         Err(error) => Err(error),
-        Ok(meta) if crate::runtime::redirect(&meta) => {
-            return Err(format!(
-                "{} is a link to another place; remove it yourself",
-                folder.display()
-            ));
-        }
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(folder),
         Ok(_) => std::fs::remove_file(folder),
     };

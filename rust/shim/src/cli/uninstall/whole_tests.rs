@@ -78,7 +78,11 @@ impl Home {
 
     /// What an install for every app adds.
     fn install(&self) {
-        let layout = self.layout();
+        self.install_at(&self.layout());
+    }
+
+    /// The same with the program at a place of the user's choice.
+    fn install_at(&self, layout: &Layout) {
         let binary = self.path("downloaded");
         let head: &[u8] = if cfg!(windows) {
             b"MZ"
@@ -89,10 +93,10 @@ impl Home {
         };
         for version in ["0.1.0", "0.2.0"] {
             std::fs::write(&binary, [head, version.as_bytes()].concat()).unwrap();
-            runtime::install_binary(&layout, version, version, None, &binary).unwrap();
+            runtime::install_binary(layout, version, version, None, &binary).unwrap();
         }
         std::fs::remove_file(binary).unwrap();
-        runtime::registrations::expose_launcher(&layout);
+        runtime::registrations::expose_launcher(layout);
         let program = serde_json::json!(layout.launcher).to_string();
         let entry = format!(
             "{{\"type\": \"stdio\", \"command\": {program}, \"args\": [], \"env\": {{\"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://bank.example.com:8787/mcp\"}}}}"
@@ -227,6 +231,17 @@ impl Home {
         stop: Option<u32>,
         arguments: &[&str],
     ) -> (i32, String) {
+        let data = data.map(|data| ("PSEUDOLIFE_MCP_DATA_DIR", data));
+        self.run_in(data.as_slice(), stop, arguments)
+    }
+
+    /// The same with `variables` set.
+    fn run_in(
+        &self,
+        variables: &[(&str, &Path)],
+        stop: Option<u32>,
+        arguments: &[&str],
+    ) -> (i32, String) {
         let tools = self.path("stand-in");
         std::fs::create_dir_all(tools.join("systemd/private")).unwrap();
         #[cfg(unix)]
@@ -275,9 +290,7 @@ impl Home {
         ] {
             child.env_remove(name);
         }
-        if let Some(data) = data {
-            child.env("PSEUDOLIFE_MCP_DATA_DIR", data);
-        }
+        child.envs(variables.iter().copied());
         if let Some(stop) = stop {
             child.env(crate::fault::STOP_AT, stop.to_string());
         }
@@ -425,8 +438,218 @@ fn theirs(home: &Home, name: &str) {
         "github.token",
         "claude-shim.log",
         "notes",
+        // Another tool's, which nobody holds.
+        "update.lock",
+        "update.lock.pid",
     ] {
         home.write(&format!("{name}/{file}"), "mine");
+    }
+    home.write("theirs/pseudolife-memory/a", "mine");
+    #[cfg(unix)]
+    for (to, link) in [("notes", "a-file"), ("../theirs", "a-folder"), ("no", "x")] {
+        std::os::unix::fs::symlink(to, home.path(name).join(link)).unwrap();
+    }
+}
+
+/// Everything in `folder`, byte for byte: each file with what it holds, each
+/// link with where it leads, and each folder with the time of the last change
+/// in it, which also tells of a file that came and went.
+fn exactly(folder: &Path) -> BTreeMap<PathBuf, (Option<std::time::SystemTime>, Vec<u8>)> {
+    let mut found = BTreeMap::new();
+    let meta = std::fs::symlink_metadata(folder).unwrap();
+    let time = meta.modified().unwrap();
+    if meta.is_dir() {
+        found.insert(folder.to_owned(), (Some(time), Vec::new()));
+        for entry in std::fs::read_dir(folder).unwrap() {
+            found.extend(exactly(&entry.unwrap().path()));
+        }
+    } else if meta.is_symlink() {
+        let to = std::fs::read_link(folder).unwrap();
+        found.insert(
+            folder.to_owned(),
+            (None, to.to_string_lossy().into_owned().into_bytes()),
+        );
+    } else {
+        let held = std::fs::read(folder).unwrap();
+        found.insert(folder.to_owned(), (Some(time), held));
+    }
+    found
+}
+
+/// The folder of the user's that the variable names is the same after the
+/// whole command as before it, with links, another tool's lock and files that
+/// nobody knows in it, also when our own folder is a link to it.
+#[test]
+fn a_folder_of_the_users_is_the_same_byte_for_byte() {
+    let home = Home::new();
+    theirs(&home, "mine");
+    let folders = [home.path("mine"), home.path("theirs")];
+    let look = || folders.each_ref().map(|folder| exactly(folder));
+    home.install();
+    let before = look();
+    for arguments in [&["--dry-run"], &["--yes"], &["--yes"]] {
+        let (code, text) = home.run_with(Some(&folders[0]), None, arguments);
+        assert_eq!(code, 0, "{text}");
+        assert!(look() == before, "{arguments:?}: {text}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("mine", home.path(".pseudolife-mcp")).unwrap();
+        home.install();
+        let before = look();
+        for data in [None, Some(folders[0].as_path())] {
+            let (code, text) = home.run_with(data, None, &["--yes"]);
+            assert_eq!(code, 0, "{text}");
+            assert!(look() == before, "{text}");
+            assert!(home.path(".pseudolife-mcp").is_symlink(), "{text}");
+            // The first run names it; the second finds nothing to do.
+            let said = if data.is_none() {
+                "the folder ~/.pseudolife-mcp, and what it leads to"
+            } else {
+                "is not installed here"
+            };
+            assert!(text.contains(said), "{text}");
+        }
+        // An update that works there is still seen.
+        home.install();
+        let _lock = crate::cli::update::UpdateLock::acquire_in(&folders[0], None).unwrap();
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("update is running"), "{text}");
+    }
+}
+
+/// A folder of ours that the user replaced by a link can lead to one of
+/// theirs. The link and everything behind it stay, whichever folder on the
+/// way it is.
+#[cfg(unix)]
+#[test]
+fn nothing_goes_through_a_link_of_the_users() {
+    for link in [
+        ".codex/plugins/cache/pseudolife-mcp",
+        ".codex/plugins/cache",
+        ".codex/.tmp",
+        ".codex/pseudolife",
+        ".codex/pseudolife/hooks",
+        ".claude/plugins/cache/pseudolife-mcp",
+        ".claude/plugins/marketplaces",
+        ".claude/plugins/data",
+        ".pseudolife-mcp/downloads",
+        ".cache/pseudolife-mcp",
+    ] {
+        let home = Home::new();
+        home.install();
+        for name in [
+            "a",
+            "hooks/a",
+            "agents/a",
+            "token",
+            "extractor-settings/a",
+            "pseudolife-memory/a",
+            "marketplaces/pseudolife-mcp/a",
+            "pseudolife-mcp/pseudolife-memory/a",
+            "pseudolife-memory-pseudolife-mcp/a",
+        ] {
+            home.write(&format!("mine/{name}"), "mine");
+        }
+        let path = home.path(link);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.path("mine"), &path).unwrap();
+        let before = exactly(&home.path("mine"));
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{link}: {text}");
+        assert!(exactly(&home.path("mine")) == before, "{link}: {text}");
+        assert!(path.is_symlink(), "{link}");
+        let named = format!(
+            "{}, and what it leads to",
+            Path::new("~").join(link).display()
+        );
+        assert!(text.contains(&named), "{link}: {text}");
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{link}: {text}");
+        assert!(text.contains("is not installed here"), "{link}: {text}");
+    }
+}
+
+/// Where the user chose the place of the program, only what holds the record
+/// of an install goes, and no folder.
+#[test]
+fn a_place_that_the_user_chose_keeps_what_is_theirs() {
+    let home = Home::new();
+    for name in [
+        "apps/202612/photo",
+        "apps/000001.removing-native-mine/a",
+        "apps/.removing-old/a",
+        "apps/.in-use-my.lock",
+        "tools/other",
+    ] {
+        home.write(name, "mine");
+    }
+    let before = home.files();
+    let layout = Layout {
+        root: home.path("apps"),
+        launcher: home.path("tools").join(runtime::BINARY),
+        user_bin: None,
+        user_path: false,
+    };
+    let place: [(&str, &Path); 2] = [
+        ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
+        ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
+    ];
+    // The version after the highest number that is there.
+    std::fs::rename(home.path("apps/202612"), home.path("away")).unwrap();
+    home.install_at(&layout);
+    std::fs::rename(home.path("away"), home.path("apps/202612")).unwrap();
+    let (code, text) = home.run_in(&place, None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.files(), before, "{text}");
+    let (_, text) = home.run_in(&place, None, &["--yes"]);
+    assert!(text.contains("is not installed here"), "{text}");
+    // Stopped anywhere, the next run finishes it there, too.
+    let next = std::sync::atomic::AtomicU32::new(1);
+    let steps = || {
+        let home = Home::new();
+        home.write("apps/202612/photo", "mine");
+        let before = home.files();
+        let stop = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::fs::rename(home.path("apps/202612"), home.path("away")).unwrap();
+        let layout = Layout {
+            root: home.path("apps"),
+            launcher: home.path("tools").join(runtime::BINARY),
+            ..layout.clone()
+        };
+        home.install_at(&layout);
+        std::fs::rename(home.path("away"), home.path("apps/202612")).unwrap();
+        let place: [(&str, &Path); 2] = [
+            ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
+            ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
+        ];
+        let (stopped, _) = home.run_in(&place, Some(stop), &["--yes"]);
+        let (code, text) = home.run_in(&place, None, &["--yes"]);
+        assert_eq!(code, 0, "stop {stop}: {text}");
+        let mut left = home.files();
+        left.retain(|name, _| !name.contains(".client-native-") && !name.contains(".bak-"));
+        assert_eq!(left, before, "stop {stop}: {text}");
+        stopped != 0
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| while steps() {});
+        }
+    });
+    let steps = next.into_inner();
+    assert!(steps > 20, "only {steps} steps");
+    // A folder that is empty now was the user's, too.
+    for name in ["apps", "tools"] {
+        std::fs::remove_dir_all(home.path(name)).unwrap();
+    }
+    home.install_at(&layout);
+    let (code, text) = home.run_in(&place, None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    for folder in ["apps", "tools"] {
+        let left = std::fs::read_dir(home.path(folder)).unwrap().count();
+        assert_eq!(left, 0, "{folder}: {text}");
     }
 }
 
@@ -550,6 +773,8 @@ fn a_marketplace_that_the_user_chose_stays_and_is_named() {
     const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
     let codex_clone = ".codex/.tmp/marketplaces/pseudolife-mcp/x";
     let claude_clone = ".claude/plugins/marketplaces/pseudolife-mcp/x";
+    let codex_cache = ".codex/plugins/cache/pseudolife-mcp/pseudolife-memory/x";
+    let claude_cache = ".claude/plugins/cache/pseudolife-mcp/pseudolife-memory/x";
     let known = ".claude/plugins/known_marketplaces.json";
     let with = |url: &str, reference: Option<&str>| {
         let home = Home::new();
@@ -582,19 +807,27 @@ fn a_marketplace_that_the_user_chose_stays_and_is_named() {
             "{\"mine\": {}}",
             &format!("{{\"mine\": {{}}, {claude}}}"),
         );
-        for clone in [codex_clone, claude_clone] {
-            home.write(clone, "x");
+        let came = [codex_clone, claude_clone, codex_cache, claude_cache];
+        for file in came {
+            home.write(file, "x");
         }
-        home.write(
-            ".codex/plugins/cache/pseudolife-mcp/pseudolife-memory/x",
-            "x",
-        );
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "{text}");
         if home.path(codex_clone).exists() {
-            // Theirs: only the plugin and our settings beside it went.
-            before.insert(codex_clone.into(), "x".into());
-            before.insert(claude_clone.into(), "x".into());
+            // Theirs, with every file that came from it: only our settings
+            // beside it went.
+            for file in came {
+                before.insert(file.into(), "x".into());
+                let folder = Path::new(file)
+                    .ancestors()
+                    .find(|folder| folder.ends_with("pseudolife-mcp"));
+                let folder = Path::new("~").join(folder.unwrap());
+                let folder = folder.display().to_string().replace('\\', "/");
+                assert!(
+                    text.replace('\\', "/").contains(&folder),
+                    "{folder}: {text}"
+                );
+            }
             before.insert(known.into(), home.read(known));
             for file in [".codex/config.toml", ".claude/settings.json"] {
                 before.insert(file.into(), home.read(file));
@@ -682,8 +915,7 @@ fn stopped_at(stop: u32, before: &Files, data: Option<&str>) -> bool {
             assert!(
                 name.starts_with(&base)
                     || name == ".local/bin/pseudolife-mcp"
-                    || name.starts_with(".pseudolife-mcp/update.lock")
-                    || (data.is_some() && name.starts_with("mine/update.lock")),
+                    || name.starts_with(".pseudolife-mcp/update.lock"),
                 "stop {stop}: {name}"
             );
         }
@@ -867,7 +1099,14 @@ fn an_open_session_is_named_without_a_folder_to_delete() {
     home.install();
     home.write(".pseudolife-mcp/backups/b.sql", "a bank");
     let session = home.layout().root.join("session");
-    std::fs::copy("/bin/sleep", &session).unwrap();
+    // A program of its own copies it: a test beside this one that starts a
+    // process would hand it our open file, and Linux starts no such program.
+    let copied = std::process::Command::new("cp")
+        .arg("/bin/sleep")
+        .arg(&session)
+        .status()
+        .unwrap();
+    assert!(copied.success());
     let mut open = std::process::Command::new(&session)
         .arg("60")
         .spawn()
@@ -1094,7 +1333,7 @@ fn what_the_user_changed_stays_and_is_named() {
         "CLAUDE.md",
         "backups",
         "notes.txt",
-        "line(s) 1-2 (Codex says",
+        "the project's own entry mcp_servers.pseudolife-memory in",
     ] {
         assert!(text.contains(named), "{named}: {text}");
     }
@@ -1131,19 +1370,13 @@ fn a_project_that_codex_could_not_open_any_more_stops_it_first() {
         let file = home.path(project).join(".codex").join("config.toml");
         assert!(text.contains(&file.display().to_string()), "{text}");
     }
-    assert!(text.contains("Delete line(s) 4-5 of that file"), "{text}");
-    assert_eq!(home.files(), before);
-    // Lines that cannot be told apart from the user's are not named.
-    home.write(
-        "one/.codex/config.toml",
-        "mcp_servers = { other = { command = \"o\" }, pseudolife-memory = { required = true } }\n",
-    );
-    let (code, text) = home.run(&["--yes"]);
-    assert_eq!(code, 2, "{text}");
+    // The setting is named, and no lines: one of the user's can be among them.
     assert!(
-        text.contains("Delete the setting mcp_servers.pseudolife-memory of that file"),
+        text.contains("Take the setting mcp_servers.pseudolife-memory, with everything in it, out of that file"),
         "{text}"
     );
+    assert!(!text.contains("line(s)"), "{text}");
+    assert_eq!(home.files(), before);
 }
 
 #[test]
@@ -1251,7 +1484,7 @@ fn a_projects_settings_count_as_codex_will_see_them() {
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 2, "{text}");
     assert!(
-        text.contains("requires Pseudolife's program. Delete line(s) 1-2"),
+        text.contains("requires Pseudolife's program. Take the setting mcp_servers."),
         "{text}"
     );
     assert_eq!(home.files(), before);
@@ -1355,7 +1588,7 @@ fn a_program_that_cannot_be_removed_leaves_a_command_or_says_what_to_delete() {
     let (code, text) = home.run(&["--yes"]);
     writable(&current.path, 0o700);
     assert_eq!(code, 1, "{text}");
-    let folder = format!("what is left of it yourself: {}\n", layout.root.display());
+    let folder = format!("what is left of it yourself: {}\n", current.path.display());
     assert!(
         text.contains("Pseudolife no longer runs on this computer") && text.contains(&folder),
         "{text}"

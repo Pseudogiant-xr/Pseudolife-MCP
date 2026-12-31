@@ -162,10 +162,14 @@ fn built_on(folder: &Path, name: &str) -> Option<String> {
         let leads = target
             .as_ref()
             .is_some_and(|target| is_unit(target.file_name()));
-        if own_links(name).iter().any(|link| link == shown) && leads {
+        let own_link = own_links(name).iter().any(|link| link == shown);
+        if own_link && leads {
             continue;
         }
         let shown = shown.display();
+        if own_link && target.is_none() {
+            return Some(format!("{shown} is a file of yours"));
+        }
         if target.is_some() && (leads || is_unit(file)) {
             return Some(format!("{shown} is a link of yours"));
         }

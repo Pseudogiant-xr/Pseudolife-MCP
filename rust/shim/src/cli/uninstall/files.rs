@@ -1,8 +1,8 @@
 //! Pseudolife's own folder: logins, records and logs go; whatever holds
 //! memory, and whatever this list does not know, stays and is named.
-use super::apps::remove_folder;
+use super::apps::{link_to, not_through_links, remove_folder};
 use super::{Machine, Plan};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The containers of a bank that runs on this computer.
 const CONTAINERS: [&str; 3] = [
@@ -58,6 +58,8 @@ enum Item {
     Lock,
     /// It holds memory, or belongs to a bank on this computer.
     Bank,
+    /// The user made it a link, so what is behind it can be theirs.
+    Link,
     Unknown,
 }
 
@@ -95,6 +97,9 @@ fn item(name: &str) -> Item {
 
 /// What is in our own folder, by name.
 fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
+    if machine.own_is_link() {
+        return Vec::new();
+    }
     let theirs = machine
         .elsewhere()
         .and_then(|folder| std::fs::canonicalize(folder).ok());
@@ -103,7 +108,12 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
         .flatten()
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let item = item(&entry.file_name().to_string_lossy());
+            let item = match item(&entry.file_name().to_string_lossy()) {
+                Item::Working | Item::Login if link_to(&machine.own(), &entry.path()).is_some() => {
+                    Item::Link
+                }
+                item => item,
+            };
             // The user's folder can be below ours.
             let holds = theirs.as_ref().is_some_and(|theirs| {
                 std::fs::canonicalize(entry.path()).is_ok_and(|path| theirs.starts_with(path))
@@ -115,8 +125,9 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
     found
 }
 
-/// Where the extractors note the settings they run with.
-fn settings_notes() -> Option<PathBuf> {
+/// The folder for caches, and where in it the extractors note the settings
+/// they run with.
+fn settings_notes() -> Option<(PathBuf, PathBuf)> {
     // Windows itself answers with the signed-in user's folder, also where the
     // environment names another one, as it does in tests.
     let named = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows));
@@ -124,7 +135,8 @@ fn settings_notes() -> Option<PathBuf> {
         .filter(|folder| !folder.is_empty())
         .map(PathBuf::from)
         .or_else(dirs::cache_dir)?;
-    Some(cache.join("pseudolife-mcp").join("extractor-settings"))
+    let notes = cache.join("pseudolife-mcp").join("extractor-settings");
+    Some((cache, notes))
 }
 
 pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -145,7 +157,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             plan.step(GROUP, what, move || {
                 for (path, item) in found(machine) {
                     if item == wanted {
-                        remove_folder(&path)?;
+                        remove_folder(&machine.own(), &path)?;
                         crate::fault::point();
                     }
                 }
@@ -155,12 +167,16 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     };
     remove(format!("logs and records in {shown}"), Item::Working);
     remove(format!("this computer's logins in {shown}"), Item::Login);
-    if let Some(notes) = settings_notes().filter(|notes| notes.is_dir()) {
+    let notes = settings_notes().and_then(|(cache, notes)| {
+        let mut mine = not_through_links(machine, plan, GROUP, &cache, vec![notes]);
+        Some((cache, mine.pop()?))
+    });
+    if let Some((cache, notes)) = notes {
         plan.step(
             GROUP,
             format!("records in {}", machine.shown(&notes)),
             move || {
-                remove_folder(&notes)?;
+                remove_folder(&cache, &notes)?;
                 if let Some(folder) = notes.parent() {
                     // It stays while anything else is in it.
                     let _ = std::fs::remove_dir(folder);
@@ -193,6 +209,20 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             ),
         );
     }
+    for path in list(Item::Link) {
+        plan.stays(
+            GROUP,
+            format!("{path}, and what it leads to (it is a link of yours to another place)"),
+        );
+    }
+    if machine.own_is_link() {
+        plan.stays(
+            GROUP,
+            format!(
+                "the folder {shown}, and what it leads to (it is a link of yours to another place). This computer's logins are in it, in the files named *.token and in the folder banks"
+            ),
+        );
+    }
     if let Some(folder) = machine.elsewhere() {
         let login = if folder.join(UPDATE_LOGIN).is_file() {
             format!("; the file {UPDATE_LOGIN} in it is a login of Pseudolife's scheduled update")
@@ -215,13 +245,15 @@ const UPDATE_LOGIN: &str = "unattended-update.token";
 /// The files of an update's lock.
 pub(super) const LOCKS: [&str; 2] = ["update.lock", "update.lock.pid"];
 
-/// Those in our own folder and in the one that the user named.
+/// Those in our own folder. Any other folder keeps its files, whoever holds
+/// a lock there.
 fn locks(machine: &Machine) -> Vec<PathBuf> {
-    let folders = [Some(machine.own()), machine.elsewhere().map(Path::to_owned)];
-    folders
+    if machine.own_is_link() {
+        return Vec::new();
+    }
+    LOCKS
+        .map(|name| machine.own().join(name))
         .into_iter()
-        .flatten()
-        .flat_map(|folder| LOCKS.map(|name| folder.join(name)))
         .filter(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
         .collect()
 }
@@ -236,7 +268,9 @@ pub(super) fn finish(machine: &Machine) {
     for path in locks(machine) {
         let _ = std::fs::remove_file(path);
     }
-    let _ = std::fs::remove_dir(machine.own());
+    if !machine.own_is_link() {
+        let _ = std::fs::remove_dir(machine.own());
+    }
 }
 
 #[cfg(test)]

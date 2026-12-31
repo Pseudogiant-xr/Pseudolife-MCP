@@ -21,4 +21,18 @@ fn only_what_an_install_writes_is_taken_for_the_program() {
     assert!(beside_launcher(&layout, &format!("{BINARY}.json")));
     assert!(!beside_launcher(&layout, BINARY));
     assert!(!beside_launcher(&layout, "other"));
+    for name in [".native-update.lock", ".in-use-000001.lock"] {
+        assert!(lock_file(name), "{name}");
+    }
+    for name in [".in-use-my.lock", "update.lock", ".in-use-000001"] {
+        assert!(!lock_file(name), "{name}");
+    }
+    assert!(aside(".removing-0123456789abcdef0123456789abcdef"));
+    for name in [
+        ".removing-",
+        ".removing-old",
+        ".removing-0123456789abcdef0123456789abcdeg",
+    ] {
+        assert!(!aside(name), "{name}");
+    }
 }

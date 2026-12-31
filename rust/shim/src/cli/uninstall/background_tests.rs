@@ -129,7 +129,7 @@ fn a_service_that_the_user_built_on_is_left_alone() {
         }
     };
     assert_eq!(find(&write("a.timer", "[Timer]\nUnit=a.service\n")), None);
-    let changes: [(&str, Change); 11] = [
+    let changes: [(&str, Change); 12] = [
         ("a.timer", &write("a.timer", "[Timer]\nUnit = b.service\n")),
         ("a.timer.d/x.conf", &write("a.timer.d/x.conf", "[Timer]\n")),
         ("a.service.d/x.conf", &write("a.service.d/x.conf", "")),
@@ -144,6 +144,11 @@ fn a_service_that_the_user_built_on_is_left_alone() {
             "default.target.wants/a.service",
             &link("/mine/x.service", "default.target.wants/a.service"),
         ),
+        ("timers.target.wants/a.timer", &|top: &Path| {
+            let path = top.join("timers.target.wants/a.timer");
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(path, "[Timer]\n").unwrap();
+        }),
         ("c.timer", &write("c.timer", "[Timer]\nUnit=a.service\n")),
         (
             "c.service",

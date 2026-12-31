@@ -29,7 +29,66 @@ fn beside_launcher(layout: &Layout, name: &str) -> bool {
         || name.starts_with(".python-launcher-record.old-native-")
 }
 
-/// A version's folder, or what an update left of one.
+/// Whether the program is where an install puts it by itself, in folders
+/// that are ours. Anywhere else the user chose the folder
+/// (`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or a link), so
+/// a name alone proves nothing there, and no folder goes for being empty.
+fn own_place(layout: &Layout) -> bool {
+    let Some(base) = layout.root.parent() else {
+        return false;
+    };
+    let bin = base.join("bin");
+    base.file_name()
+        .is_some_and(|name| name == "pseudolife-mcp")
+        && layout.root == base.join("runtimes")
+        && layout.launcher == bin.join(BINARY)
+        && [base, &layout.root, &bin].iter().all(|folder| {
+            !std::fs::symlink_metadata(folder).is_ok_and(|meta| runtime::redirect(&meta))
+        })
+}
+
+/// Whether the folder holds the record that an install writes into each
+/// version.
+fn marked(folder: &Path) -> bool {
+    let record = folder.join(runtime::MARKER);
+    runtime::plain_file(&record)
+        && std::fs::read(record)
+            .is_ok_and(|text| serde_json::from_slice::<runtime::Marker>(&text).is_ok())
+}
+
+/// The versions' folders, and what an update left of one.
+fn versions(layout: &Layout) -> Vec<PathBuf> {
+    let ours = own_place(layout);
+    let mut found = entries(&layout.root, version);
+    found.retain(|folder| {
+        super::apps::link_to(&layout.root, folder).is_none() && (ours || marked(folder))
+    });
+    found
+}
+
+/// Whether the file beside the launcher is the record of the earlier Python
+/// client, which names the folder of the versions.
+fn python_record(layout: &Layout, file: &Path) -> bool {
+    std::fs::read(file)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .and_then(|record| Some(PathBuf::from(record.get("root")?.as_str()?)))
+        .is_some_and(|root| runtime::same_path(&root, &layout.root))
+}
+
+/// What an install wrote beside the launcher.
+fn beside(layout: &Layout) -> Vec<PathBuf> {
+    let ours = own_place(layout);
+    let bin = layout.launcher.parent().unwrap_or(Path::new(""));
+    let mut found = entries(bin, |name| beside_launcher(layout, name));
+    found.retain(|file| {
+        let record = file.extension().is_some_and(|kind| kind == "json");
+        ours || !record || python_record(layout, file)
+    });
+    found
+}
+
+/// A version's folder, or what an update left of one, by its name.
 fn version(name: &str) -> bool {
     let number = name.split('.').next().unwrap_or_default();
     runtime::sequence(number).is_some()
@@ -37,11 +96,17 @@ fn version(name: &str) -> bool {
 }
 
 fn lock_file(name: &str) -> bool {
-    name == ".native-update.lock" || (name.starts_with(".in-use-") && name.ends_with(".lock"))
+    name == ".native-update.lock"
+        || name
+            .strip_prefix(".in-use-")
+            .and_then(|name| name.strip_suffix(".lock"))
+            .is_some_and(|name| runtime::sequence(name).is_some())
 }
 
+/// A folder that [`remove_program`] made.
 fn aside(name: &str) -> bool {
-    name.starts_with(".removing-")
+    name.strip_prefix(".removing-")
+        .is_some_and(|id| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok())
 }
 
 fn entries(folder: &Path, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
@@ -64,7 +129,7 @@ fn current(layout: &Layout) -> Option<PathBuf> {
 
 fn earlier(layout: &Layout) -> Vec<PathBuf> {
     let current = current(layout);
-    entries(&layout.root, version)
+    versions(layout)
         .into_iter()
         .filter(|path| current.as_ref() != Some(path))
         .collect()
@@ -74,11 +139,9 @@ fn earlier(layout: &Layout) -> Vec<PathBuf> {
 /// program, or the earlier Python client's, which has a record beside it.
 fn launcher_is_ours(layout: &Layout) -> bool {
     !runtime::launcher_is_foreign(layout)
-        || entries(layout.launcher.parent().unwrap_or(Path::new("")), |name| {
-            name.ends_with(".json") && beside_launcher(layout, name)
-        })
-        .len()
-            == 1
+        || beside(layout)
+            .iter()
+            .any(|file| file.extension().is_some_and(|kind| kind == "json"))
 }
 
 pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -95,6 +158,11 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     }
     let base = layout.root.parent().unwrap_or(&layout.root);
     let bin = layout.launcher.parent().unwrap_or(Path::new(""));
+    let place = if own_place(layout) {
+        base
+    } else {
+        &layout.root
+    };
     // An overridden layout can lie in any folder of the user's.
     if base.join("bin") == bin {
         let others = entries(base, |name| {
@@ -115,7 +183,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         plan.step(GROUP, "its earlier versions", move || {
             // What an earlier run moved out of the way can still be in use.
             for folder in entries(&layout.root, aside) {
-                let _ = remove_folder(&folder);
+                let _ = remove_folder(&layout.root, &folder);
             }
             earlier(layout)
                 .iter()
@@ -124,11 +192,11 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     }
     if (launcher && launcher_is_ours(layout))
         || current(layout).is_some()
-        || !entries(bin, |name| beside_launcher(layout, name)).is_empty()
+        || !beside(layout).is_empty()
     {
         plan.step(
             GROUP,
-            format!("the program in {}", machine.shown(base)),
+            format!("the program in {}", machine.shown(place)),
             move || {
                 if launcher_is_ours(layout) {
                     // The last look before Codex could no longer start.
@@ -139,10 +207,10 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                     remove_program(layout, &layout.launcher)?;
                     crate::fault::point();
                 }
-                for path in entries(bin, |name| beside_launcher(layout, name)) {
+                for path in beside(layout) {
                     remove_program(layout, &path)?;
                 }
-                for path in entries(&layout.root, version) {
+                for path in versions(layout) {
                     remove_version(layout, &path)?;
                 }
                 Ok(())
@@ -203,12 +271,15 @@ fn link(layout: &Layout) -> Option<PathBuf> {
     (target == layout.launcher || runtime::same_path(&link, &layout.launcher)).then_some(link)
 }
 
-/// Removes a version's folder. Its program can be running.
+/// Removes a version's folder. Its program can be running. It goes first, so
+/// that what a run that is stopped here leaves still holds its record.
 fn remove_version(layout: &Layout, folder: &Path) -> Result<(), String> {
-    if cfg!(windows) && folder.join(BINARY).is_file() {
-        remove_program(layout, &folder.join(BINARY))?;
+    let program = folder.join(BINARY);
+    if super::apps::link_to(&layout.root, &program).is_none() && program.is_file() {
+        remove_program(layout, &program)?;
+        crate::fault::point();
     }
-    remove_folder(folder)?;
+    remove_folder(&layout.root, folder)?;
     crate::fault::point();
     Ok(())
 }
@@ -246,16 +317,15 @@ pub(super) fn locks_left(machine: &Machine) -> bool {
 /// What a run could not remove after the launcher was gone. Never the folder
 /// that holds these: a memory bank can be in there.
 pub(super) fn left(layout: &Layout) -> Vec<String> {
-    let bin = layout.launcher.parent().unwrap_or(Path::new(""));
-    let mut left = entries(bin, |name| beside_launcher(layout, name));
-    if !entries(&layout.root, |name| version(name) || aside(name)).is_empty() {
-        left.push(layout.root.clone());
-    }
+    let mut left = beside(layout);
+    left.extend(versions(layout));
+    left.extend(entries(&layout.root, aside));
     left.extend(link(layout));
     #[allow(unused_mut)]
     let mut left: Vec<_> = left.iter().map(|path| path.display().to_string()).collect();
     #[cfg(windows)]
     if layout.user_path && path::listed(layout) {
+        let bin = layout.launcher.parent().unwrap_or(Path::new(""));
         left.push(format!("{} in your user PATH", bin.display()));
     }
     left
@@ -267,7 +337,18 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
     super::files::finish(machine);
     let layout = &machine.layout;
     for left in entries(&layout.root, |name| lock_file(name) || aside(name)) {
-        let _ = remove_folder(&left);
+        let _ = remove_folder(&layout.root, &left);
+    }
+    if !own_place(layout) {
+        // The folders are the user's, also when nothing is left in them.
+        let left = entries(&layout.root, |name| aside(name) || lock_file(name));
+        let left: Vec<_> = left.iter().map(|path| path.display().to_string()).collect();
+        return (!left.is_empty()).then(|| {
+            format!(
+                "Close the apps that still run Pseudolife, then delete what they kept in use: {}",
+                left.join(", ")
+            )
+        });
     }
     let bin = layout.launcher.parent().map(Path::to_owned);
     let base = layout.root.parent().map(Path::to_owned);

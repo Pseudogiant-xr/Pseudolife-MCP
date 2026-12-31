@@ -1055,13 +1055,15 @@ settings. A service or a scheduled task that starts exactly what
 Pseudolife's setup wrote goes, also when you gave it another start time,
 because it could only fail without the program. One that starts anything
 else stays and is named, and so does a service that you built something on,
-such as a drop-in file, a link or another timer. If `PSEUDOLIFE_MCP_DATA_DIR`
-names a folder other than `~/.pseudolife-mcp`, the command leaves everything
-in it alone and names the folder. A plugin marketplace that you set to a
-branch or a repository of your own stays, too. If the command stops in the
-middle, run it again. Do not set Pseudolife up again while it runs: that is
-not protected against. If the command itself is gone by then, only files
-without a use are left:
+such as a drop-in file, a link or another timer. If
+`PSEUDOLIFE_MCP_DATA_DIR` names a folder other than `~/.pseudolife-mcp`, the
+command leaves everything in it alone and names the folder. It does the same
+where you put a link in the place of a folder of Pseudolife's. A plugin
+marketplace that you set to a branch or a repository of your own stays, too,
+with every file that came from it. If the command stops in the middle, run
+it again. Do not set Pseudolife up again while it runs: that is not
+protected against. If the command itself is gone by then, only files without
+a use are left:
 
 - **Linux and macOS:** delete the folders `bin` and `runtimes` in
   `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
