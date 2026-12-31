@@ -1933,7 +1933,9 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 ### `memory_graph_review`
 
-- `relate` links a pair *and* dismisses its duplicate proposal in one call.
+- `relate` links a pair *and* marks it as no duplicate in one call, both or
+  neither. The analyzer then stops proposing the pair. A merge proposal that
+  is already queued for it stays pending.
 - Merge/entity decisions are audit-stamped `decided_by=agent` over MCP,
   `human` via Console.
 - `list` takes `scope=<memory source>` (the project scope of the Console's
@@ -1941,7 +1943,8 @@ Five rows above are summaries. The rest of what those tools do follows.
   carry that source. Queued proposals (`proposed_link` / `merge_candidate`
   / `junk_candidate`) always list. Omit it or pass `"all"` for everything;
   it is not a finding-kind filter.
-- `proposal_ids` settles many id-actions in one call.
+- `proposal_ids` settles many id-actions in one call, each on its own: an
+  error is reported beside its id, and the other ids keep their results.
 - An entity merge moves the pending proposals that named the folded entity
   onto the survivor under new ids, without their votes (or closes them with
   an audit row), so an id-action answering `not_pending` means list again.
@@ -4405,7 +4408,9 @@ that server's and is left alone.
 
 *With an API key set.* The daemon asks an endpoint with a key for exactly the
 model that is set and does not look for an older shim there. This matters only
-for a shim from an earlier release that keeps running.
+for a shim from an earlier release that keeps running. When dreams stall and
+such a shim may be the cause, the [dream-stall line](#when-dreaming-stalls)
+and `pseudolife-mcp doctor` name the key setting and the successor models.
 
 - A Codex CLI shim needs no key. Take one left from an earlier endpoint out
   wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
@@ -5553,6 +5558,10 @@ were asked for: a CLI shim answers a name outside its own family (a
 2026-09-03 turned a configured `claude-fable-5` second opinion into the
 first opinion's model.
 
+- A judge set to an alias (`extractor`, `bench` or `judge`) is identified by
+  the endpoint's `/models` list only where no API key is set. With a key, the
+  model that its reply names counts, because a gateway can list one model and
+  answer with another.
 - Each merge-judge result counts a served-vs-requested mismatch
   (`served_model_mismatch`, with the names in `served_model_mismatches`) and
   logs a warning, and counts same-model reject pairs it refused
@@ -5958,6 +5967,11 @@ accept or a reject. A moved proposal shows no votes and is judged afresh,
 because votes on the old pair say nothing about the new one. Accepting or
 rejecting an old id answers `not_pending`, so list again
 (`memory_graph_review(action="list")`) and decide on the new ids.
+
+Where both entities held the same link and one copy had been removed, a link
+that was stated by a user or accepted in the review (origin `user` or
+`action`) stays, and one marked `agent` goes. The result is the same
+whichever name the merge keeps.
 
 See [the deep-dream runbook](../runbooks/deep-dream.md) for the operator
 procedure.
@@ -7674,6 +7688,10 @@ set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
+`--stop --owner ID` stops only that owner's watcher, on whichever state file
+it runs. With `--state`, a watcher running on that file is stopped, whoever
+owns it. If none runs there, the watcher of the owner is stopped instead,
+also when it runs on another file.
 It exits 2 when `gh` is missing or fails five polls in a row (an answer it
 cannot read counts as a failure), when its state cannot be written (after
 telling the owner, once it has started), or when the board refuses it. A
@@ -8348,10 +8366,12 @@ prefixes the same way, resolved among the caller's own mail
 (`ambiguous_reply`, `ambiguous_message_id`), so another mailbox's ids
 neither resolve nor make a prefix ambiguous. A direct send's receipt names
 the `recipient_agent_id` it resolved to. `to: "project:<name>"` sends to
-every attached, non-idle agent in that project except the sender, and
+every attached, non-idle agent in that project except the sender (the whole
+name counts, in upper or lower case alike), and
 `to: "all"` to every attached, non-idle agent on the board except the
 sender: the peers the list shows with `adapter_available`. One request id
-covers the burst, so a retry with it sends nothing again. The answer holds
+covers the burst, so a retry with it, `to` spelled as before, sends nothing
+again. The answer holds
 `recipients` and one receipt per recipient with its `message_id`, its
 `recipient_agent_id`, a `path` (`live` for an attached peer that opted into
 wake, `pull` for any other) and the
@@ -12260,7 +12280,13 @@ documents since v57, are in Postgres).
   current state). A rehearsal and a real restore both read the dump and the
   state archive to their end first and stop, with nothing changed, if one is
   cut off or damaged. The safety backup a real
-  restore takes removes no older backup, whatever its age.
+  restore takes removes no older backup, whatever its age. A real restore
+  stops with the bank unchanged if Docker cannot confirm that the daemon
+  has stopped. With a state archive it also saves the stopped daemon's
+  current state as `pseudolife_safety_state-<stamp>-<random>.tgz` in the
+  backup folder and prints the path. If it cannot save that copy, it stops
+  before it replaces the database or the state, and the daemon stays
+  stopped. Rotation leaves that copy alone, so it stays until you delete it.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
@@ -15429,12 +15455,15 @@ An installer that stops names what it found and the fix:
 
 ## The daemon
 
-- **A port is already in use.** The stack needs `127.0.0.1:8765` (the
-  daemon) and `127.0.0.1:5433` (PostgreSQL), and neither number can be
-  changed. If the installer says that a port belongs to another service,
-  stop or reconfigure that service and rerun. If it says that no service
-  answers on the port, a service that stopped a moment ago most likely
-  held it: rerun in about a minute.
+- **A port is already in use.** The stack uses `127.0.0.1:8765` (the
+  daemon) and `127.0.0.1:5433` (PostgreSQL). The installer has no
+  setting for either number and checks both before it changes anything.
+  Where a Compose override publishes the daemon on another port, the
+  installer waits for it at the address that Docker reports. If the
+  installer says that a port belongs to another service, stop or
+  reconfigure that service and rerun. If it says that no service answers
+  on the port, a service that stopped a moment ago most likely held it:
+  rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
@@ -15457,6 +15486,17 @@ An installer that stops names what it found and the fix:
   Your memory works as it did before the update. Restart the daemon to try
   again. If the notice stays, report it with the line of the daemon's log that
   begins with `old names:`. That line names no fact.
+- **Something you had removed shows once more after an update from an older
+  release.** This can happen once under a name with such a character, when the
+  correction succeeds. Forgetting it again removes it for good.
+- **Your computer uses a proxy.** A daemon at `127.0.0.1` or `localhost`
+  needs no `NO_PROXY`: the client, the installers, the session hooks and the
+  checkout restore scripts ask it directly. Up to 0.34.0 they asked through
+  the proxy, which cannot reach it. An app connected over HTTP instead of
+  through the client makes its own requests, by its own proxy rules, and so
+  does a `curl` that you run yourself. A daemon at any other address is asked
+  by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
+  says whether the proxy is used.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).

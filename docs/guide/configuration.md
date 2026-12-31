@@ -1175,6 +1175,10 @@ set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
+`--stop --owner ID` stops only that owner's watcher, on whichever state file
+it runs. With `--state`, a watcher running on that file is stopped, whoever
+owns it. If none runs there, the watcher of the owner is stopped instead,
+also when it runs on another file.
 It exits 2 when `gh` is missing or fails five polls in a row (an answer it
 cannot read counts as a failure), when its state cannot be written (after
 telling the owner, once it has started), or when the board refuses it. A
@@ -1849,10 +1853,12 @@ prefixes the same way, resolved among the caller's own mail
 (`ambiguous_reply`, `ambiguous_message_id`), so another mailbox's ids
 neither resolve nor make a prefix ambiguous. A direct send's receipt names
 the `recipient_agent_id` it resolved to. `to: "project:<name>"` sends to
-every attached, non-idle agent in that project except the sender, and
+every attached, non-idle agent in that project except the sender (the whole
+name counts, in upper or lower case alike), and
 `to: "all"` to every attached, non-idle agent on the board except the
 sender: the peers the list shows with `adapter_available`. One request id
-covers the burst, so a retry with it sends nothing again. The answer holds
+covers the burst, so a retry with it, `to` spelled as before, sends nothing
+again. The answer holds
 `recipients` and one receipt per recipient with its `message_id`, its
 `recipient_agent_id`, a `path` (`live` for an attached peer that opted into
 wake, `pull` for any other) and the
@@ -5761,7 +5767,13 @@ documents since v57, are in Postgres).
   current state). A rehearsal and a real restore both read the dump and the
   state archive to their end first and stop, with nothing changed, if one is
   cut off or damaged. The safety backup a real
-  restore takes removes no older backup, whatever its age.
+  restore takes removes no older backup, whatever its age. A real restore
+  stops with the bank unchanged if Docker cannot confirm that the daemon
+  has stopped. With a state archive it also saves the stopped daemon's
+  current state as `pseudolife_safety_state-<stamp>-<random>.tgz` in the
+  backup folder and prints the path. If it cannot save that copy, it stops
+  before it replaces the database or the state, and the daemon stays
+  stopped. Rotation leaves that copy alone, so it stays until you delete it.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
