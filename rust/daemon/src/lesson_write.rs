@@ -4,23 +4,22 @@
 //! lesson traversable from the graph: the task-type entity, the `about`
 //! object and the `prefers` / `avoids` edge between them.
 //!
-//! Two callers: the audit-snapshot restore (`graph_review_slots.rs`), which
-//! writes through the live store and saves the slot like any write, and
-//! lesson synthesis (`dream/lessons.rs`), which writes a staged copy inside
-//! its one transaction ([`write_staged`], the graph link on the borrowed
-//! client).
+//! Two callers, each on a copy of the store that is published once its one
+//! transaction is committed: the audit-snapshot restore
+//! (`graph_review_slots.rs`, [`write_on`]) and lesson synthesis
+//! (`dream/lessons.rs`, [`write_staged`], inside the transaction).
 
 // The bodies raise `ToolError` as the action modules do.
 #![allow(clippy::result_large_err)]
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use tokio_postgres::Client;
 
 use crate::episodes::{Caller, WriteState};
 use crate::mcp::dispatch::ToolError;
-use crate::service::{Ready, Service};
+use crate::service::Ready;
 use crate::stores::lessons::{LessonStore, LessonWrite};
 
 fn internal(e: impl std::fmt::Display) -> ToolError {
@@ -79,35 +78,15 @@ fn file_extension(s: &str) -> bool {
 
 /// `_link_lesson_graph(task, about, polarity)`: the task-type entity, the
 /// `about` object unless it is blank, the task itself, junk or a compound,
-/// and the `prefers` / `avoids` edge between them. Each statement is its
-/// own transaction, as Python's are outside a batch.
-pub(crate) async fn link_lesson_graph(
-    client: &Client,
-    task: &str,
-    about: Option<&str>,
-    polarity: &str,
-) -> Result<(), ToolError> {
-    link(client, task, about, polarity, false).await
-}
-
-/// [`link_lesson_graph`] inside a transaction the caller holds.
+/// and the `prefers` / `avoids` edge between them, on the client of a
+/// transaction the caller holds.
 pub(crate) async fn link_lesson_graph_in(
-    c: &Client,
-    task: &str,
-    about: Option<&str>,
-    polarity: &str,
-) -> Result<(), ToolError> {
-    link(c, task, about, polarity, true).await
-}
-
-async fn link(
     client: &Client,
     task: &str,
     about: Option<&str>,
     polarity: &str,
-    in_txn: bool,
 ) -> Result<(), ToolError> {
-    use crate::graph_write_tools::{resolve_or_create, resolve_or_create_in};
+    use crate::graph_write_tools::resolve_or_create_in;
     use crate::storage::graph::{self, norm_name};
     let tn = norm_name(task);
     if tn.is_empty() {
@@ -118,11 +97,7 @@ async fn link(
             .and_then(Value::as_i64)
             .ok_or_else(|| internal("entity without an id"))
     };
-    let node = if in_txn {
-        resolve_or_create_in(client, task, Some("task-type")).await?
-    } else {
-        resolve_or_create(client, task, Some("task-type")).await?
-    };
+    let node = resolve_or_create_in(client, task, Some("task-type")).await?;
     let tid = id_of(&node)?;
     let Some(about) = about.filter(|a| !a.is_empty()) else {
         return Ok(());
@@ -139,11 +114,7 @@ async fn link(
     if let Some(e) = crate::dream::extractor::unencodable(&[about]) {
         return Err(internal(e));
     }
-    let node = if in_txn {
-        resolve_or_create_in(client, about, None).await?
-    } else {
-        resolve_or_create(client, about, None).await?
-    };
+    let node = resolve_or_create_in(client, about, None).await?;
     let oid = id_of(&node)?;
     let relation = if polarity == "-" { "avoids" } else { "prefers" };
     let edge = graph::Edge {
@@ -155,13 +126,10 @@ async fn link(
         revive: true,
         source_entry_ids: &[],
     };
-    if in_txn {
-        graph::upsert_edge_body(client, edge).await
-    } else {
-        graph::upsert_edge(client, edge).await
-    }
-    .map_err(internal)?;
-    Ok(())
+    graph::upsert_edge_body(client, edge)
+        .await
+        .map_err(internal)
+        .map(|_| ())
 }
 
 // ── lesson_write ─────────────────────────────────────────────────────────
@@ -187,22 +155,18 @@ pub(crate) fn embed_text(task: &str, aspect: &str, lesson: &str) -> String {
     crate::storage::py_strip(&format!("{task} {aspect} {lesson}")).to_string()
 }
 
-/// `service.lesson_write`, under the write lock the caller holds (`ws`):
-/// the claim embedding, the writer and session stamps, an HLC tick, the
-/// store write, the graph link, then the slot save. Returns
-/// `{"action": ..., **_lesson_record_to_dict(rec)}`.
-pub(crate) async fn lesson_write(
-    svc: &Service,
+/// `service.lesson_write` on a copy of the store, under the write lock the
+/// caller holds (`ws`): the claim embedding, the writer and session stamps,
+/// an HLC tick and the store write. The graph link and the save are the
+/// caller's. Returns the written record's index.
+pub(crate) async fn write_on(
     ready: &Ready,
     ws: &WriteState,
     caller: &Caller,
     writer: &str,
     a: &LessonWriteArgs<'_>,
-) -> Result<Value, ToolError> {
-    // `_ensure_init`'s read barrier for committed cascade retirements.
-    crate::forget_tools::ensure_lessons_refreshed(ready)
-        .await
-        .map_err(internal)?;
+    store: &mut LessonStore,
+) -> Result<usize, ToolError> {
     let embedding =
         crate::fact_set::embed_held(ready, embed_text(a.task, a.aspect, a.lesson)).await?;
     let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
@@ -221,22 +185,8 @@ pub(crate) async fn lesson_write(
         writer_id: Some(writer),
         session_id: session.as_deref(),
     };
-    let (action, about, polarity, dict) = ready.lessons.write(|s| {
-        let (action, i) = s.write_fact(a.task, a.aspect, a.lesson, Some(embedding), &w);
-        let r = &s.records[i];
-        (
-            action,
-            r.about.clone(),
-            r.polarity.clone(),
-            crate::lesson_tools::record_to_dict(r),
-        )
-    });
-    link_lesson_graph(ready.storage.client(), a.task, about.as_deref(), &polarity).await?;
-    crate::forget_tools::save_lessons(svc, ready).await?;
-    let mut out = Map::new();
-    out.insert("action".into(), json!(action));
-    out.extend(dict);
-    Ok(Value::Object(out))
+    let (_, i) = store.write_fact(a.task, a.aspect, a.lesson, Some(embedding), &w);
+    Ok(i)
 }
 
 /// `_write_lesson_locked` on a staged store inside lesson synthesis'
