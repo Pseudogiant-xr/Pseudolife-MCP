@@ -53,6 +53,14 @@ struct Attempt {
     reason: String,
 }
 
+/// A backup that a checkout's script made because `update` ran it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ByUpdate {
+    at: u64,
+    /// The script's backup from before it.
+    before: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Record {
@@ -68,6 +76,9 @@ struct Record {
     /// What the bank lost, at its last backup, against those of the week
     /// before. Only said, never acted on.
     shrunk: Option<String>,
+    /// An update can be cut short, or fail, after its backup: the next one
+    /// must not take that backup for somebody's daily job.
+    by_update: Option<ByUpdate>,
 }
 
 fn unix(time: SystemTime) -> u64 {
@@ -519,11 +530,50 @@ const SCRIPT_DAY: Duration = Duration::from_secs(26 * 3600);
 /// script itself.
 pub(in crate::cli) fn script_backup() -> Option<u64> {
     let record = load().unwrap_or_default();
-    if left_alone() || !matches!(record.wanted, Wanted::Unset | Wanted::Other) {
+    if left_alone() || !undecided(&record) {
         return None;
     }
-    by_script(&docker_backup::asked("last-backup.json")?, now())
-        .filter(|made| speaks_against(&record, *made))
+    let at = now();
+    not_by_update(
+        &record,
+        by_script(&docker_backup::asked("last-backup.json")?, at)?,
+        at,
+    )
+    .filter(|made| speaks_against(&record, *made))
+}
+
+/// `update` ran the checkout's backup script. `before`: what
+/// [`script_backup`] said just before that.
+// Tests have a stand-in for it (`update::BackupJob`).
+#[cfg_attr(test, allow(dead_code))]
+pub(in crate::cli) fn script_ran(before: Option<u64>) {
+    if left_alone() || !undecided(&load().unwrap_or_default()) {
+        return;
+    }
+    let last = docker_backup::asked("last-backup.json").and_then(|last| by_script(&last, now()));
+    if let Some(own) = made_by_update(last, before) {
+        note(false, |record| record.by_update = Some(own));
+    }
+}
+
+/// The backup that the script made just now, if it got as far as its record.
+fn made_by_update(last: Option<u64>, before: Option<u64>) -> Option<ByUpdate> {
+    last.filter(|at| Some(*at) != before)
+        .map(|at| ByUpdate { at, before })
+}
+
+/// Whether a script's backup has a say in what happens to the job.
+fn undecided(record: &Record) -> bool {
+    matches!(record.wanted, Wanted::Unset | Wanted::Other)
+}
+
+/// The script's backup `made`, or the one from before it when an update made
+/// that one.
+fn not_by_update(record: &Record, made: u64, at: u64) -> Option<u64> {
+    match &record.by_update {
+        Some(own) if own.at == made => own.before.filter(|before| lately(*before, at)),
+        _ => Some(made),
+    }
 }
 
 /// The script's backup that speaks against a job. A set-up that failed had
@@ -540,7 +590,11 @@ fn by_script(last: &Value, at: u64) -> Option<u64> {
     let made = docker_backup::by_script(last)?;
     let made = chrono::NaiveDateTime::parse_from_str(made, "%Y-%m-%dT%H:%M:%SZ").ok()?;
     let made = u64::try_from(made.and_utc().timestamp()).ok()?;
-    (made <= at && at - made < SCRIPT_DAY.as_secs()).then_some(made)
+    lately(made, at).then_some(made)
+}
+
+fn lately(made: u64, at: u64) -> bool {
+    made <= at && at - made < SCRIPT_DAY.as_secs()
 }
 
 /// Give this computer's bank its daily backup, unless it has one or the user

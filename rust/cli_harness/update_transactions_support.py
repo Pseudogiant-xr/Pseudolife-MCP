@@ -47,6 +47,17 @@ DOCKER = r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
 s=json.loads(p.read_text());a=sys.argv[1:]
+# curl inside the server's container, asked on stdin (issue #2740): the
+# fixture's own server answers, and the state stays as it is.
+if a[:2]==["exec","-i"] and a[3:4]==["curl"]:
+ import re,urllib.request
+ if a[2]!=s["running"]["Id"]:sys.stderr.write("Error response from daemon: No such container: "+a[2]);sys.exit(1)
+ ask=dict(re.findall(r'^(url|header) = "(.*)"$',sys.stdin.read(),re.M))
+ url=ask["url"].replace(":8765",":"+s["config"]["services"]["pseudolife-daemon"]["ports"][0]["published"])
+ request=urllib.request.Request(url,headers=dict([ask["header"].split(": ",1)]) if "header" in ask else {})
+ try:reply=urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=10);body=reply.read().decode()+"\n"+str(reply.status)
+ except urllib.error.HTTPError as error:body="\n"+str(error.code)
+ sys.stdout.write(body);sys.exit(0)
 def models_overlay(s,files):
  # The Rust overlay that carries the models volume at /models: the checkout
  # one always, the release one when the row models it (models_overlay).
@@ -112,7 +123,11 @@ elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
   pg["Id"]="pg-new";pg["health"]=s.get("pg_comes") if s.get("pg_comes") in ("unhealthy","starting") else "healthy"
   # "starting" never turns healthy: the harness interrupts the wait.
   if pg["health"]=="starting":mark="pg-up-requested"
+  # The container carries its definition's hash also when it does not start.
+  if s.get("pg_hash_always"):pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
   if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
+# Compose's temporary name for a replacement; this fixture recreates at once.
+elif a[:1]==["inspect"] and "_pseudolife-" in a[-1]:code=1;out="Error: No such container"
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
  if "--format" in a: out=s["running"]["Image"]
@@ -181,6 +196,7 @@ elif a[:1]==["run"]:
  else:
   schema=s.get("target_schema",58) if "--schema-version" in a else s.get("archive_schema",59) if any("@sha256:" in v for v in a) else 58
   out=str(schema) if "--schema-version" in a else f"SCHEMA_META_VERSION = {schema}\n"
+elif a==["info","--format","{{.ID}}"]:out="ENGINE:FIXTURE"
 elif a[:1]==["tag"]:
  # The containerd image store: an ID no name refers to any more no longer resolves.
  if a[-2] in s.setdefault("orphaned",[]):code=1;out="Error response from daemon: No such image: "+a[-2]
@@ -285,8 +301,11 @@ raise SystemExit(code)
 
 
 BACKUP = r'''
-import gzip,io,json,os,pathlib,sys,tarfile
+import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]);s=json.loads(p.read_text());s["calls"].append(["fixture-backup",*sys.argv[1:]])
+# The script's record of the last backup, which it copies into the daemon.
+if s.get("script_records"):
+ s["last_backup"]=json.dumps({"dump":"x","created_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"rotation":"ok","tables":{}})
 p.write_text(json.dumps(s))
 if s["failure"]=="backup":raise SystemExit(1)
 a=sys.argv[1:];flag="-OutDir" if "-OutDir" in a else "--out-dir"
@@ -430,6 +449,9 @@ volumes:
                 name = self.path.rsplit("/", 1)[-1]
                 with (home / "native-requests.log").open("a", encoding="utf-8") as log:
                     log.write(name + "\n")
+                # A download the harness interrupts.
+                while json.loads(state_path.read_text() or "{}").get("native_hold"):
+                    time.sleep(0.05)
                 served = current.get("native", {}).get(name)
                 if served is None:
                     self.send_response(404)
@@ -471,7 +493,7 @@ volumes:
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
                 body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
-                                   "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
+                                   "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("answers", {}).get(current["running"]["Id"]) or current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,
                                    "updates": {"unattended_daemon": not current.get("unattended_daemon_off")}}).encode()

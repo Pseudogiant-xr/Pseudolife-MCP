@@ -38,7 +38,7 @@ pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
 /// 10 s default can kill a fast shutdown still writing its final checkpoint
 /// on a large or busy bank, which costs a crash recovery in the health wait
 /// that follows; two minutes is a generous bound, not a measured one.
-const PG_STOP_TIMEOUT: &str = "120";
+pub(super) const PG_STOP_TIMEOUT: &str = "120";
 /// The label Compose stamps on a container with its service's hash.
 pub(crate) const CONFIG_HASH: &str = "com.docker.compose.config-hash";
 /// Succeeds only while a running server uses the data directory `$1`: its
@@ -1042,7 +1042,7 @@ impl Update {
     }
 
     /// An interrupt (SIGINT, SIGTERM, SIGHUP) is pending.
-    fn postgres_interrupted(&self) -> bool {
+    pub(super) fn postgres_interrupted(&self) -> bool {
         #[cfg(test)]
         if self.cleanup_depth > 0 {
             return self
@@ -1086,7 +1086,7 @@ impl Update {
         }
     }
 
-    fn postgres_sleep(&self) {
+    pub(super) fn postgres_sleep(&self) {
         let delay = std::time::Duration::from_millis(self.o.health_delay_ms);
         #[cfg(unix)]
         signals::sleep(delay);
@@ -1101,7 +1101,7 @@ impl Update {
     /// server is reported unhealthy within about a minute, and a start on an
     /// existing cluster takes seconds (the Python step's 90 x 2 s, which the
     /// first real run on 13 November 2026 passed well inside).
-    fn postgres_wait_healthy(&self, previous_id: &str) -> Option<String> {
+    pub(super) fn postgres_wait_healthy(&self, previous_id: &str) -> Option<String> {
         let polls = self.o.health_retries.saturating_mul(4).max(1);
         let mut last = "it never started".to_owned();
         for poll in 0..polls {
@@ -1154,7 +1154,7 @@ impl Update {
     /// identifier in the control file of the data directory it names itself,
     /// since a different PGDATA in the same volume starts an empty cluster
     /// while the old directory still holds the old identifier.
-    fn postgres_verify_cluster(&self, plan: &Plan) -> Option<String> {
+    pub(super) fn postgres_verify_cluster(&self, data: &str, identity: &str) -> Option<String> {
         let (code, out) =
             self.docker_call(&["inspect", "-f", "{{json .Config.Env}}", PG_CONTAINER]);
         let env = if code == 0 {
@@ -1165,13 +1165,12 @@ impl Update {
         let Some(pgdata) = env_value(&env, "PGDATA") else {
             return Some("its data directory (PGDATA) could not be read".into());
         };
-        if !same_directory(&pgdata, &plan.pgdata) {
+        if !same_directory(&pgdata, data) {
             return Some(format!(
-                "it runs PostgreSQL on {pgdata}, not {} where the bank's cluster is",
-                plan.pgdata
+                "it runs PostgreSQL on {pgdata}, not {data} where the bank's cluster is"
             ));
         }
-        if self.postgres_identity(&pgdata).as_deref() != Some(plan.identity.as_str()) {
+        if self.postgres_identity(&pgdata).as_deref() != Some(identity) {
             return Some("it came up on a different cluster than the one it replaced".into());
         }
         None
@@ -1195,7 +1194,7 @@ impl Update {
         command.push(PG_SERVICE.into());
         // Compose errors can carry interpolated credentials: never print them
         // (captured, not streamed to the terminal).
-        let (code, _) = self.command(&command, Some(env), 1800, false);
+        let (code, _) = self.command_holding_lock(&command, Some(env), 1800, false);
         (code != 0).then(|| format!("docker compose up exited {code}"))
     }
 
@@ -1300,13 +1299,25 @@ impl Update {
         let rollback =
             json!({"tag": tag, "image_id": plan.image_id, "overlay": overlay, "restore": restore});
         self.step(format!("tagged the PostgreSQL rollback image: {tag}"));
-        // Written before the recreate, so an interrupted or killed run still
-        // leaves the way back on screen and in the report.
-        self.step(format!(
-            "PostgreSQL rollback overlay: {}; to bring {} back: {restore}",
-            overlay.display(),
-            self.restored("the previous container", "the previous image")
-        ));
+        // Before the recreate, so an interrupted or killed run leaves the way
+        // back: in the note its next run reads, or on screen for a caller
+        // that keeps none.
+        let noted = self
+            .interrupted_postgres(interrupted::PostgresSwap {
+                old: plan.container_id.clone(),
+                new_hash: Some(plan.release_hash.clone()),
+                pgdata: plan.pgdata.clone(),
+                identity: plan.identity.clone(),
+                restore: restore.clone(),
+            })
+            .map_err(|e| UpdateError::new(format!("{}. Nothing was deployed", e.message)))?;
+        if !noted {
+            self.step(format!(
+                "PostgreSQL rollback overlay: {}; to bring {} back: {restore}",
+                overlay.display(),
+                self.restored("the previous container", "the previous image")
+            ));
+        }
         self.step(format!(
             "recreating the PostgreSQL container on {}{} (same bank volume; the daemon waits)...",
             plan.image,
@@ -1373,7 +1384,7 @@ impl Update {
         let why = self
             .postgres_up(&plan.release_args, &plan.env, tail)
             .or_else(|| self.postgres_wait_healthy(&plan.container_id))
-            .or_else(|| self.postgres_verify_cluster(plan));
+            .or_else(|| self.postgres_verify_cluster(&plan.pgdata, &plan.identity));
         // A check an interrupt cut short (a pg_controldata read, a wait)
         // reports the interrupt, not the cut-short check's cause.
         let why = if self.postgres_interrupted() {
@@ -1504,7 +1515,7 @@ impl Update {
         if let Some(from) = upped_from {
             let why = self
                 .postgres_wait_healthy(&from)
-                .or_else(|| self.postgres_verify_cluster(plan));
+                .or_else(|| self.postgres_verify_cluster(&plan.pgdata, &plan.identity));
             return Restore {
                 why,
                 upped_from: Some(from),
@@ -1532,6 +1543,7 @@ impl Update {
                 interrupted: false,
             };
         }
+        self.interrupted_postgres_back(&now_id, restore_args, &plan.env);
         if let Some(why) = self.postgres_up(
             restore_args,
             &plan.env,
@@ -1545,7 +1557,7 @@ impl Update {
         }
         let why = self
             .postgres_wait_healthy(&now_id)
-            .or_else(|| self.postgres_verify_cluster(plan));
+            .or_else(|| self.postgres_verify_cluster(&plan.pgdata, &plan.identity));
         Restore {
             why,
             upped_from: Some(now_id),

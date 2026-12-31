@@ -983,6 +983,10 @@ def test_release_rust_activation_faults_never_commit_the_selection(tmp_path, nat
     if native and not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     with host(tmp_path, failure) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        # Docker gives the recreated container an ID of its own.
+        state["replacement_id"] = "replaced-daemon"
+        state_path.write_text(json.dumps(state))
         result = run_arm(repo, env, binary if native else None,
                          ["--engine", "rust", "--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1",
                           "--health-delay-ms", "0", "--rollback-tag", "pre-fixture"])
@@ -1000,10 +1004,14 @@ def test_release_rust_activation_faults_never_commit_the_selection(tmp_path, nat
             assert "rollback" in result.stdout.lower()
         if failure in ("health", "version", "read"):
             # The recreated container never passed its gate: a plain retry
-            # must not treat it as an accepted Rust selection.
-            retry = run_arm(repo, env, binary if native else None, ["--tag", "0.21.1", "--daemon-only", "--json"])
-            assert retry.returncode == 2, retry.stdout + retry.stderr
-            assert "rollback" in retry.stdout.lower()
+            # checks it once more (issue #2740) and must not treat it as an
+            # accepted Rust selection.
+            retry = run_arm(repo, env, binary if native else None,
+                            ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+            assert retry.returncode == 1, retry.stdout + retry.stderr
+            assert "the update to 0.21.1 did not finish, and " in retry.stdout, retry.stdout
+            assert "To go back to release 0.21.0 instead:" in retry.stdout and "docker compose" in retry.stdout, retry.stdout
+            assert not _accepted(env).exists()
             assert stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "up"]
 
 
