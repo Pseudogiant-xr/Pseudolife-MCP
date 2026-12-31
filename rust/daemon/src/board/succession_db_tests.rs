@@ -2,7 +2,7 @@
 //! thread comes back under a new address, through `dispatch` on a
 //! disposable bank. Run through `python -m board.boundary --succession`.
 //! Every takeover here comes from a real attach through the daemon; SQL only
-//! ages a lease, makes a row idle, marks a message as the maintainer's,
+//! ages a lease or send, makes a row idle, marks a message as the maintainer's,
 //! deletes message and agent rows as prune would, or revokes and rebinds a row as
 //! `pseudolife-mcp coordination-recovery` does, each said where it is done.
 //! Ids are synthetic placeholders.
@@ -662,6 +662,39 @@ async fn history_includes_only_mail_moved_to_this_reader() {
         ]
     );
     check(&f.call("history", json!({}), &peer.h, "alice").await);
+}
+
+/// The move belongs to the reader's principal. The send can belong to a
+/// different principal, and its original date still governs retention.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn moved_mail_from_another_principal_ages_out_at_the_send_cutoff() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("bob", "sender", claude()).await;
+    let a = f.register("alice", "earlier", claude()).await;
+    let b = f.register("alice", "reader", claude()).await;
+    let first = f.attach(&a, 'a', Some(route(206))).await;
+    let old = f.send(&peer, &a.id, "older").await;
+    let kept = f.send(&peer, &a.id, "retained").await;
+    f.detach(&a, &first, 'a').await;
+    f.attach(&b, 'b', Some(route(206))).await;
+    let before = f.call("history", json!({}), &b.h, "alice").await;
+    assert_eq!(before["messages"].as_array().unwrap().len(), 2, "{before}");
+    let expired = before["retained_since"].as_f64().unwrap() - 1.0;
+    let original = before["messages"][0]["created_at"].as_f64().unwrap();
+    // Age only the original send, leaving both moves inside retention.
+    let sql = "UPDATE coordination_events SET created_at=$1 WHERE event='send' AND message_id=$2";
+    let id = old["message_id"].as_str().unwrap();
+    f.sql(sql, &[&expired, &id]).await;
+    let after = f.call("history", json!({}), &b.h, "alice").await;
+    f.sql(sql, &[&original, &id]).await;
+    assert_eq!(after["messages"].as_array().unwrap().len(), 1, "{after}");
+    let entry = &after["messages"][0];
+    assert_eq!(entry["message_id"], kept["message_id"]);
+    assert_eq!(entry["sender_principal"], "bob");
+    assert_eq!(entry["sender_agent_id"], peer.id);
+    assert_eq!(entry["recipient_agent_id"], a.id);
 }
 
 /// The working control: the earlier row is released and nobody takes the
