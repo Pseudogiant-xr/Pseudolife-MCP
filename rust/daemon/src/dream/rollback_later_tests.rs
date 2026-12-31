@@ -2660,6 +2660,61 @@ async fn a_dream_stops_if_a_pending_hand_edit_still_cannot_be_saved_at_restart()
     Box::pin(restart_after_a_refused_edit(false)).await;
 }
 
+/// An undo saves the audit log whole too. While an earlier hand edit cannot
+/// be saved it changes nothing, or a stop would leave that edit's audit row
+/// without its value. Once the edit saves, a repeat undoes the dream.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_undo_waits_for_an_earlier_hand_edit_at_restart() {
+    use crate::store::gate_tests::{Who, open, try_call};
+
+    let f = open(
+        "undo-audit",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
+    )
+    .await;
+    fact(&f.app, "Dana", "desk", "one", None).await;
+    fact(&f.app, "Dana", "office", "south", None).await;
+    let id = start_run(&f.ready, 0.0, 1, "fixture").await.unwrap();
+    {
+        let caller = caller();
+        let mut dream = pass(&f.svc, &f.ready, &caller, id);
+        let office = claim("Dana", "office", "north", None);
+        dream
+            .claim(&office, None, None, &HashSet::new(), &mut Vec::new())
+            .await
+            .unwrap();
+        dream.finish_run("committed", Some(0.0)).await;
+    }
+    fail_slot(&f.ready, "desk").await;
+    let args = json!({"entity":"Dana", "attribute":"desk", "value":"two", "origin":"user"});
+    let hand = try_call(&f.app, "memory_fact_set", args, Who::default()).await;
+    assert!(hand.is_err(), "{hand:?}");
+    let out = rollback(&f.app, Some(json!(id))).await;
+    let f = Box::pin(f.reopen()).await;
+    let audits = |attr: &str, value: &str| {
+        let snap = f.ready.cortex.snapshot();
+        let log = &snap.supersession_log;
+        log.iter()
+            .filter(|e| e["attribute"] == attr && e["new_value"] == value)
+            .count()
+    };
+    assert_eq!(
+        (values(&f.ready, "Dana", "desk"), audits("desk", "two")),
+        (vec![("one".into(), "current".into())], 0),
+        "{out}"
+    );
+    assert_eq!(out["partial"], 1, "{out}");
+    assert_eq!(
+        values(&f.ready, "Dana", "office"),
+        [("north".into(), "current".into())]
+    );
+    mend_slot(&f.ready).await;
+    let out = rollback(&f.app, Some(json!(id))).await;
+    assert_eq!(out["reverted"], 1, "{out}");
+    left(&f.ready, "Dana", "office", &[("south", "current")], &out).await;
+}
+
 /// A save already refused when the pass starts is reported before a
 /// note can be acknowledged. A retry first saves the pending edit.
 #[tokio::test]
