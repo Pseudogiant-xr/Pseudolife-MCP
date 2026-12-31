@@ -163,9 +163,15 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
             Ok(Tier::Local)
         };
     }
+    // `run`'s own words for its time limit, or Docker's.
+    let said = if output.code == 124 && output.err == "timed out after 60s" {
+        output.err
+    } else {
+        crate::pg::resolution::plain_words(&output.err)
+            .unwrap_or_else(|| format!("exit {}", output.code))
+    };
     Err(Error::refused(crate::pg::resolution::silent(
-        &output.detail(),
-        container,
+        &said, container,
     )))
 }
 fn scoped_inspect(docker: &std::ffi::OsStr, container: &str, engine: bool) -> Vec<OsString> {

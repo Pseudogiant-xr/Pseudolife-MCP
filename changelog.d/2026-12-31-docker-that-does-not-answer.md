@@ -6,8 +6,10 @@
   `telemetry report`, `board-audit`, `restore` and the installers could then
   name the wrong cause, or go on as if nothing were installed. They now say
   that Docker did not answer and what to do; `maintainer`, `invite` and
-  `restore` do so also where an old lite folder is left on the computer. Only
-  Docker's own "no such container" counts as none.
+  `restore` do so also where an old lite folder is left on the computer.
+  Only Docker's own "no such container" counts as none. These commands, but not
+  the installers, quote the start of Docker's own message, such as "permission
+  denied".
 - `invite` no longer calls the server's image too old when the container went
   away while it asked.
 - `pseudolife-mcp update` on a computer whose apps reach the memory server at

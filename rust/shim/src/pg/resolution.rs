@@ -124,12 +124,38 @@ async fn probe(command: &[OsString]) -> std::io::Result<std::process::Output> {
     tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output()).await?
 }
 
+/// The first line of Docker's own error, for a message: only the plain words
+/// it opens with, then "..." for the rest. No message holds more of it: the
+/// quote ends at the first word that is more than letters, such as an address,
+/// a path or a quoted name. Its "WARNING:" lines are about its settings file,
+/// not the cause.
+pub(crate) fn plain_words(said: &str) -> Option<String> {
+    let line = said
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("WARNING:"))?;
+    let plain = |word: &&str| {
+        word.trim_end_matches([':', ';', ',', '.', '?'])
+            .chars()
+            .all(|c| c.is_alphabetic() || c == '-')
+    };
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let mut kept: Vec<&str> = words.iter().copied().take_while(plain).collect();
+    if kept.is_empty() {
+        return None;
+    }
+    if kept.len() < words.len() {
+        kept.push("...");
+    }
+    Some(kept.join(" "))
+}
+
 /// Why no command can run in a daemon container here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Missing {
     /// No Docker here, or its engine says that no such container runs.
     NoContainer,
-    /// Docker is here and did not say; these are its own words.
+    /// Docker is here and did not say; why, in its [`plain_words`] or ours.
     Silent(String),
 }
 impl Missing {
@@ -142,8 +168,8 @@ impl Missing {
         }
     }
 }
-/// What to tell the user of a Docker that only `said` this when it was asked
-/// for `container`.
+/// What to tell the user of a Docker that only `said` this (its [`plain_words`]
+/// or ours, never its raw line) when it was asked for `container`.
 pub fn silent(said: &str, container: &str) -> String {
     format!(
         "docker did not answer ({said}), so whether the bank runs here in the {container} container cannot be told: start Docker, run this as a user who can use it, or switch to the Docker that holds the bank (docker context ls lists them), and run this again. If the bank is on another computer, run this there"
@@ -167,8 +193,7 @@ pub async fn running(docker: &std::ffi::OsStr) -> Result<(), Missing> {
             Err(if says_no_container(&said) {
                 Missing::NoContainer
             } else {
-                let line = said.lines().map(str::trim).find(|line| !line.is_empty());
-                Missing::Silent(line.map_or_else(|| output.status.to_string(), str::to_owned))
+                Missing::Silent(plain_words(&said).unwrap_or_else(|| output.status.to_string()))
             })
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Missing::NoContainer),
@@ -252,6 +277,43 @@ pub async fn run_in_daemon(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What Docker 29.9.3 printed for each (`docker inspect d`), and older words.
+    #[test]
+    fn a_refusal_quotes_the_cause_and_leaves_out_the_address() {
+        for (said, quoted) in [
+            (
+                "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+                "permission denied while trying to connect to the docker API at ...",
+            ),
+            (
+                "Got permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get \"http://%2Fvar%2Frun%2Fdocker.sock/v1.24/containers/d/json\": dial unix /var/run/docker.sock: connect: permission denied",
+                "Got permission denied while trying to connect to the Docker daemon socket at ...",
+            ),
+            (
+                "Failed to initialize: unable to resolve docker endpoint: parse \"tcp://someone:p w@127.0.0.1:1\": net/url: invalid userinfo",
+                "Failed to initialize: unable to resolve docker endpoint: parse ...",
+            ),
+            (
+                "Failed to initialize: unable to resolve docker endpoint: invalid bind address format: http://someone:pw1@127.0.0.1:1",
+                "Failed to initialize: unable to resolve docker endpoint: invalid bind address format: ...",
+            ),
+            (
+                "error during connect: Get \"http://docker.example.com/v1.56/containers/d/json\": command [ssh -l someone -p 1 -o ConnectTimeout=30 -T -- 127.0.0.1 docker system dial-stdio] has exited with exit status 255",
+                "error during connect: Get ...",
+            ),
+            (
+                "WARNING: Error loading config file: open /home/someone/.docker/config.json: permission denied\n\nCannot connect to the Docker daemon. Is the docker daemon running?",
+                "Cannot connect to the Docker daemon. Is the docker daemon running?",
+            ),
+        ] {
+            assert_eq!(plain_words(said).as_deref(), Some(quoted), "{said}");
+        }
+        // Nothing plain to quote: the message stands without it.
+        for said in ["", "\n", "someone:pw1@127.0.0.1 refused", "WARNING: x"] {
+            assert_eq!(plain_words(said), None, "{said}");
+        }
+    }
+
     #[test]
     fn engines_preserve_boundaries_guard_and_terminal() {
         let args = vec!["--".into(), "-id with spaces".into(), "$(literal)".into()];

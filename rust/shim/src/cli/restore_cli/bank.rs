@@ -231,7 +231,11 @@ impl<D: Docker> Bank<'_, D> {
                     2,
                 ),
                 Absence::EngineDown => Stop(
-                    "the Docker engine is not answering; start Docker (Docker Desktop on Windows and macOS), or switch to the Docker that holds the bank you are restoring (docker context ls lists them), then retry. Nothing was restored".into(),
+                    format!(
+                        "the Docker engine is not answering{}; start Docker (Docker Desktop on Windows and macOS), or switch to the Docker that holds the bank you are restoring (docker context ls lists them), then retry. Nothing was restored",
+                        crate::pg::resolution::plain_words(&String::from_utf8_lossy(&ran.stderr))
+                            .map_or_else(String::new, |said| format!(" ({said})"))
+                    ),
                     2,
                 ),
                 Absence::NoContainer => Stop(
@@ -1125,12 +1129,19 @@ mod tests {
         );
         let down = bank.inspect("d").unwrap_err();
         assert!(
-            down.0.starts_with("the Docker engine is not answering;"),
+            down.0.starts_with(
+                "the Docker engine is not answering (Cannot connect to the Docker daemon at ...); start Docker"
+            ),
             "{down:?}"
         );
         // Words nobody listed: a missing socket in Docker 29's.
         let words = bank.inspect("d").unwrap_err();
-        assert_eq!(words, down);
+        assert!(
+            words.0.starts_with(
+                "the Docker engine is not answering (failed to connect to the docker API at ...); start Docker"
+            ),
+            "{words:?}"
+        );
         for _ in 0..5 {
             assert_eq!(bank.inspect("d").unwrap_err(), malformed("d"));
         }

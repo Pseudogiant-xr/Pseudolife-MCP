@@ -181,6 +181,16 @@ fn commands(home: &Home, port: u16) -> Vec<(Vec<String>, Option<&'static str>)> 
         .collect()
 }
 
+/// What the command printed names the cause and leaves out Docker's setting.
+fn quotes(output: &Output, cause: &str) {
+    let all = [&output.stderr[..], &output.stdout[..]].concat();
+    let all = String::from_utf8_lossy(&all);
+    for setting in ["someone", "pw1", "example.com", "docker.sock"] {
+        assert!(!all.contains(setting), "{all}");
+    }
+    assert!(all.contains(cause), "{cause}: {all}");
+}
+
 const SILENT: [&str; 3] = [
     "docker did not answer",
     "the Docker engine is not answering",
@@ -191,13 +201,37 @@ const SILENT: [&str; 3] = [
 fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
     let home = Home::new();
     let port = health();
-    for said in [
-        "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
-        "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
-        "error during connect: Get \"https://build.example.com:2376/v1.51/containers/x/json\": dial tcp: lookup build.example.com: no such host",
-        "Failed to initialize: unable to resolve docker endpoint: context \"work\": context not found",
+    // What Docker says, and the start of it that a message quotes.
+    for (said, quoted) in [
+        (
+            "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
+            "(failed to connect to the docker API at ...)",
+        ),
+        (
+            "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+            "(permission denied while trying to connect to the Docker daemon socket at ...)",
+        ),
+        (
+            "error during connect: Get \"https://build.example.com:2376/v1.51/containers/x/json\": dial tcp: lookup build.example.com: no such host",
+            "(error during connect: Get ...)",
+        ),
+        (
+            "Failed to initialize: unable to resolve docker endpoint: context \"work\": context not found",
+            "(Failed to initialize: unable to resolve docker endpoint: context ...)",
+        ),
+        // A malformed host setting, and an ssh host.
+        (
+            "Failed to initialize: unable to resolve docker endpoint: invalid bind address format: http://someone:pw1@build.example.com:2376",
+            "(Failed to initialize: unable to resolve docker endpoint: invalid bind address format: ...)",
+        ),
+        (
+            "error during connect: Get \"http://docker.example.com/v1.56/containers/x/json\": command [ssh -l someone -o ConnectTimeout=30 -T -- build.example.com docker system dial-stdio] has exited with exit status 255",
+            "(error during connect: Get ...)",
+        ),
     ] {
         let docker = home.docker(said);
+        let json = ["invite", "laptop", "--json"].map(str::to_owned);
+        quotes(&home.run(&docker, &json), quoted);
         for (arguments, none) in commands(&home, port) {
             let output = home.run(&docker, &arguments);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -206,9 +240,17 @@ fn a_docker_that_does_not_answer_is_never_read_as_no_container() {
                 SILENT.iter().any(|words| stderr.contains(words)),
                 "{arguments:?} after {said:?}: {stderr}"
             );
-            // Docker's own words, because they name the cause.
+            // Docker's own words, because they name the cause, without
+            // the address in them.
+            quotes(
+                &output,
+                if stderr.contains(SILENT[2]) {
+                    ""
+                } else {
+                    quoted
+                },
+            );
             if stderr.contains(SILENT[0]) {
-                assert!(stderr.contains(said), "{arguments:?}: {stderr}");
                 // The bank can be on another computer, whatever Docker does here.
                 assert!(stderr.contains("run this there"), "{arguments:?}: {stderr}");
             }

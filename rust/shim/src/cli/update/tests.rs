@@ -2736,7 +2736,9 @@ fn told_of_a_server_elsewhere(
         }
         (1, said.into())
     }));
-    let _ = update.detect_tier();
+    update.health_probe = Some(|| Some(json!({"status": "ok"})));
+    // The run goes on, whatever Docker said.
+    update.detect_tier().unwrap();
     set(&mut update);
     update.note_server_elsewhere();
     assert!(update.report.ok);
