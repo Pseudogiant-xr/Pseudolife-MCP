@@ -1340,7 +1340,9 @@ fn a_stop_that_outlived_its_repair_holds_the_lock() {
             }
             engine.lock().unwrap().answer(args)
         }));
+        seams::set_cut_off(true);
         update.settle_interrupted().unwrap();
+        seams::set_cut_off(false);
         assert!(!survivors.lock().unwrap().is_empty(), "{command}");
         let free = UpdateLock::acquire_in(&host.data, None).is_ok();
         assert_eq!(free, !holds, "{command}");
@@ -1350,6 +1352,28 @@ fn a_stop_that_outlived_its_repair_holds_the_lock() {
         }
         assert!(UpdateLock::acquire_in(&host.data, None).is_ok());
     }
+}
+
+/// An update that ran to its end frees the lock, whatever its commands left
+/// running: such a program may stay for days.
+#[cfg(unix)]
+#[test]
+fn a_program_that_outlived_an_ended_update_does_not_hold_the_lock() {
+    let _alone = Turn::take(true);
+    let host = Host::beside(vec![]);
+    let lock = UpdateLock::acquire_in(&host.data, None).unwrap();
+    let mut left = {
+        let _shared = lock.shared();
+        std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap()
+    };
+    drop(lock);
+    let free = UpdateLock::acquire_in(&host.data, None).is_ok();
+    left.kill().unwrap();
+    left.wait().unwrap();
+    assert!(free);
 }
 
 /// A `docker compose up` that outlives its killed updater still works on the
@@ -1379,7 +1403,9 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     let mut gone = start("0");
     let ended = gone.id();
     gone.wait().unwrap();
+    seams::set_cut_off(true);
     lock.take();
+    seams::set_cut_off(false);
     fs::write(&pid, format!("{ended}\n")).unwrap();
     let refused = || {
         UpdateLock::acquire_in(&host.data, None)

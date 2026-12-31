@@ -11,6 +11,7 @@
 //! differently on every platform, and on Unix it also leaves a marker file
 //! per step. The control puts the same plant on an absolute `PATH` directory
 //! and checks that every step runs it.
+mod common;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -210,7 +211,7 @@ fn a_docker_found_only_outside_path_beside_the_program_is_never_run() {
     } else {
         "pseudolife-mcp"
     });
-    fs::copy(env!("CARGO_BIN_EXE_pseudolife-stdio"), &program).unwrap();
+    common::cli::copy_program(env!("CARGO_BIN_EXE_pseudolife-stdio"), &program);
     plant(&app);
     let answers = answers(
         &program,

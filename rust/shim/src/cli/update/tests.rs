@@ -2931,3 +2931,26 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
         u.o.handoff = clients::handoff::inherited(Some("42".into()), None, None);
     });
 }
+
+/// What decides whether an ended update frees its lock: a command counts as
+/// cut off unless it ended by its own exit, whatever its code is.
+#[cfg(unix)]
+#[test]
+fn a_command_is_cut_off_unless_it_exits_by_itself() {
+    let run = |script: &str, timeout: u64| {
+        seams::set_cut_off(false);
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+        run_cli(&argv, None, timeout, false);
+        seams::cut_off()
+    };
+    assert!(!run("exit 0", 30));
+    assert!(!run("echo failed >&2; exit 1", 30));
+    assert!(run("sleep 30", 1), "its time limit");
+    assert!(run("kill -9 $$", 30), "a signal");
+    // A later command that ends well does not take that back.
+    run_cli(&["/bin/sh", "-c", ":"].map(str::to_owned), None, 30, false);
+    assert!(seams::cut_off());
+    seams::set_cut_off(false);
+    run_cli(&["/nonexistent/docker".to_owned()], None, 30, false);
+    assert!(!seams::cut_off(), "nothing started");
+}

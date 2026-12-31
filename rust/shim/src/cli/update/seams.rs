@@ -148,7 +148,48 @@ fn no_answer(stdout: &[u8]) -> bool {
 pub(crate) const MISSING: &str = "missing executable";
 pub(crate) use crate::pg::resolution::says_no_container;
 
+thread_local! {
+    /// Whether a command of this run ended other than by its own exit (a
+    /// time limit, an interrupt, a signal), so that a part of it may still
+    /// be at work.
+    static CUT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn cut_off() -> bool {
+    CUT_OFF.get()
+}
+pub(crate) fn set_cut_off(cut: bool) {
+    CUT_OFF.set(cut);
+}
+
 fn run_cli_output(
+    argv: &[String],
+    env: Option<&Environment>,
+    timeout: u64,
+    stream: bool,
+    stderr_tail: bool,
+    sink: Option<&mut StderrSink<'_>>,
+    input: Option<&str>,
+) -> (i32, String) {
+    let mut exited = false;
+    let result = run_cli_watched(
+        argv,
+        env,
+        timeout,
+        stream,
+        stderr_tail,
+        sink,
+        input,
+        &mut exited,
+    );
+    if !exited {
+        set_cut_off(true);
+    }
+    result
+}
+
+/// `exited`: the command ended by its own exit, or never started.
+#[allow(clippy::too_many_arguments)]
+fn run_cli_watched(
     argv: &[String],
     env: Option<&Environment>,
     timeout: u64,
@@ -156,6 +197,7 @@ fn run_cli_output(
     stderr_tail: bool,
     mut sink: Option<&mut StderrSink<'_>>,
     input: Option<&str>,
+    exited: &mut bool,
 ) -> (i32, String) {
     #[cfg(unix)]
     let _signals = match super::signals::Guard::new() {
@@ -226,6 +268,7 @@ fn run_cli_output(
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
+                *exited = true;
                 return (
                     1,
                     if e.kind() == std::io::ErrorKind::NotFound {
@@ -323,6 +366,7 @@ fn run_cli_output(
                 if job.complete().is_err() {
                     return (1, "cannot release completed command helpers".into());
                 }
+                *exited = status.code().is_some();
                 let code = status.code().unwrap_or(1);
                 let reason_only = code != 0 && no_answer(&out) && !err.trim_ascii().is_empty();
                 let bytes = if stderr_tail || reason_only {

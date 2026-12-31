@@ -7106,9 +7106,10 @@ One update runs at a time on a host. Every daemon-recreating run
 (`pseudolife-mcp update` in release or checkout mode, so also
 `ops/update.ps1` and `ops/update.sh`), every `--clients-only` run and the
 unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
-(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
-drops it if the process dies, and the holder's pid sits beside it in
-`update.lock.pid`. An attended run that finds it held exits 2 with
+(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit. After a
+kill, or a Docker command that was cut off, the lock stays held on Linux and
+macOS until the commands still at work have ended. The holder's pid sits
+beside it in `update.lock.pid`. An attended run that finds it held exits 2 with
 "another pseudolife-mcp update, restore, backup or move is running (pid N)"
 and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a

@@ -2159,7 +2159,16 @@ if cfg.get("wait_for"):
 if cfg.get("prompt"):
     print(cfg["prompt"], flush=True)
     record["answer"] = sys.stdin.readline().strip()
+if cfg.get("leaves"):
+    # A program that stays, as a detached helper of a real one does: it has
+    # every descriptor that this process inherited.
+    import subprocess
+    left = subprocess.Popen(["/bin/sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True, close_fds=False)
+    record["left"] = left.pid
 save()
+if cfg.get("killed"):
+    os.kill(os.getpid(), signal.SIGKILL)
 print(f"fixture {cfg['version']} updater: the newer code ran the daemon step", flush=True)
 if cfg.get("report") is not None and record["report_env"]:
     pathlib.Path(record["report_env"]).write_text(json.dumps(cfg["report"]))
@@ -2625,6 +2634,130 @@ def test_the_update_lock_outlives_a_killed_parent_while_the_target_updater_runs(
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline and Path(f"/proc/{child}").exists():
                     time.sleep(0.05)
+
+
+def _update_lock_is_free(env):
+    import fcntl
+    with open(Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock", "a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX open-file locks")
+@pytest.mark.parametrize("end, free", [("done", True), ("failed", True), ("cut-off", False), ("killed", False)])
+def test_a_program_the_target_updater_left_keeps_the_lock_only_after_a_cut(tmp_path, end, free):
+    # Every program of the target's updater has the lock's open file. One
+    # that stays behind must not refuse the next update, but a Docker command
+    # of an updater that was killed, or that it cut off, still may be at work.
+    import signal
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state_path.write_text(json.dumps(state))
+        code = 1 if end == "failed" else 0
+        report = {"mode": "release", "steps": ["fixture step"], "ok": code == 0, "exit_code": code}
+        if end == "cut-off":
+            report["command_cut_off"] = True
+        _newer_release(env, state_path, code=code, report=report, leaves=True, killed=end == "killed")
+        result = run_arm(repo, env, binary, ["--tag", NEWER, "--daemon-only", "--json"])
+        run, = _child_runs(env)
+        try:
+            os.kill(run["left"], 0)
+            assert result.returncode == (128 + signal.SIGKILL if end == "killed" else code), result.stdout
+            assert "command_cut_off" not in result.stdout
+            assert _update_lock_is_free(env) == free
+        finally:
+            os.kill(run["left"], signal.SIGKILL)
+        deadline = time.monotonic() + 15
+        while not _update_lock_is_free(env) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _update_lock_is_free(env)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX open-file locks")
+def test_the_target_updater_leaves_the_lock_to_the_one_that_started_it(tmp_path):
+    # The real client as the child, with the parent's open lock file as a full
+    # hand-off passes it on: the parent has work left when the child ends.
+    import fcntl
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state_path.write_text(json.dumps(state))
+        data = Path(env["PSEUDOLIFE_MCP_DATA_DIR"])
+        data.mkdir(parents=True, exist_ok=True)
+        with open(data / "update.lock", "a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            (data / "update.lock.pid").write_text(f"{os.getpid()}\n")
+            report = tmp_path / "report.json"
+            result = subprocess.run(
+                [binary, "update", "--tag", "0.21.1", "--daemon-only"], cwd=repo, capture_output=True, text=True,
+                timeout=60, pass_fds=(lock.fileno(),),
+                env={**env, "PSEUDOLIFE_UPDATE_HANDOFF": str(os.getpid()),
+                     "PSEUDOLIFE_UPDATE_HANDOFF_REPORT": str(report)})
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert "up" in stages(json.loads(state_path.read_text()))
+            assert "command_cut_off" not in json.loads(report.read_text())
+            assert not _update_lock_is_free(env)
+        assert _update_lock_is_free(env)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX open-file locks")
+@pytest.mark.parametrize("handed", [False, True], ids=["updater", "target-updater"])
+def test_a_killed_updaters_docker_command_keeps_the_lock_until_it_ends(tmp_path, handed):
+    import signal
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state_path.write_text(json.dumps(state))
+        # `docker compose up` works until the gate opens.
+        gate, working = tmp_path / "gate", tmp_path / "working"
+        docker = Path(env["HOME"]) / "programs/docker.py"
+        docker.write_text("import os, pathlib, sys, time\n"
+                          "if 'up' in sys.argv:\n"
+                          f" pathlib.Path({str(working)!r}).touch()\n"
+                          f" while not os.path.exists({str(gate)!r}): time.sleep(0.02)\n"
+                          " sys.exit(0)\n" + docker.read_text())
+        started, inherited = {}, None
+        if handed:
+            data = Path(env["PSEUDOLIFE_MCP_DATA_DIR"])
+            data.mkdir(parents=True, exist_ok=True)
+            import fcntl
+            inherited = open(data / "update.lock", "a+b")
+            fcntl.flock(inherited, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            (data / "update.lock.pid").write_text(f"{os.getpid()}\n")
+            started = {"PSEUDOLIFE_UPDATE_HANDOFF": str(os.getpid()),
+                       "PSEUDOLIFE_UPDATE_HANDOFF_REPORT": str(tmp_path / "report.json")}
+        proc = subprocess.Popen([binary, "update", "--tag", "0.21.1", "--daemon-only"], env={**env, **started},
+                                cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                pass_fds=(inherited.fileno(),) if inherited else ())
+        if inherited:
+            inherited.close()
+        try:
+            _await_file(working, proc)
+            proc.send_signal(signal.SIGKILL)
+            proc.wait(timeout=15)
+            assert not _update_lock_is_free(env)
+        finally:
+            gate.touch()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=15)
+        deadline = time.monotonic() + 15
+        while not _update_lock_is_free(env) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _update_lock_is_free(env)
 
 
 def test_an_unattended_run_with_the_daemon_knob_off_fetches_nothing(tmp_path):
