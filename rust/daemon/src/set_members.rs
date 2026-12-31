@@ -82,6 +82,7 @@ impl Args {
     fn add(self) -> SetAddArgs {
         let mut a = SetAddArgs::new(&self.entity, &self.attribute, &self.member);
         a.source = crate::stores::sources::Source::Hand;
+        a.deliberate = true;
         a
     }
 
@@ -140,6 +141,8 @@ pub(crate) struct SetAddArgs {
     pub origin: Option<String>,
     pub confidence: f64,
     pub dream: bool,
+    /// `MemberWrite::deliberate`: true only from `memory_set_add`.
+    pub deliberate: bool,
     /// Confirm an existing current member or write nothing, decided under
     /// the write lock (`MemberWrite::confirm_only`). Internal: only the
     /// dream's literal-gate exemption sets it; `memory_set_add`, the REST
@@ -164,6 +167,7 @@ impl SetAddArgs {
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
+            deliberate: false,
             confirm_only: false,
             handle: None,
             before_write: None,
@@ -291,6 +295,7 @@ pub(crate) async fn set_add(
         provenance: a.provenance.clone(),
         source,
         dream: a.dream,
+        deliberate: a.deliberate,
         confirm_only: a.confirm_only,
     };
     // Refused before the handle reopens a closed session.
@@ -320,7 +325,7 @@ pub(crate) async fn set_add(
         .members(&a.entity, &a.attribute)
         .len();
     drop(ws);
-    let out = answer(
+    let mut out = answer(
         &a.entity,
         &a.attribute,
         &a.member,
@@ -328,6 +333,9 @@ pub(crate) async fn set_add(
         count,
         &outcome.contained,
     );
+    if let Some(old) = &outcome.replaced {
+        out["replaced"] = json!(old);
+    }
     Ok(crate::episode_tools::warned(out, stamp.warning))
 }
 

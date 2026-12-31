@@ -168,6 +168,16 @@ impl CortexRecord {
         crate::session_handoff::is_handoff_key(&self.key)
     }
 
+    /// The spelling a list entry had before somebody gave it this one. An
+    /// entry the old-names migration made of a single value can keep that
+    /// value's own link, to other words.
+    pub fn respelled_from(&self) -> Option<&str> {
+        use super::cortex_write::norm_value;
+        let from = self.supersedes_value.as_deref()?;
+        let same = from != self.value && norm_value(from) == norm_value(&self.value);
+        (self.kind == "member" && same).then_some(from)
+    }
+
     /// `CortexRecord.origin`: the strongest tier in `support`, or "".
     pub fn origin(&self) -> &'static str {
         SUPPORT_PRECEDENCE

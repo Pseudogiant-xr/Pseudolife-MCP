@@ -169,9 +169,13 @@ impl CortexStore {
                 && norm_value(r.superseded_by_value.as_deref().unwrap_or("")) == want
                 && at >= since
                 && until.is_none_or(|u| at <= u)
-                && at_slot
-                    .iter()
-                    .any(|&o| o != i && self.records[o].asserted_at == at);
+                && at_slot.iter().any(|&o| {
+                    // A value replaced by its own new spelling was never
+                    // parked: the new one names it as what it replaced.
+                    o != i
+                        && self.records[o].asserted_at == at
+                        && self.records[o].supersedes_value.as_ref() != Some(&r.value)
+                });
             // `max(..., key=superseded_at)`: the first of equal maxima.
             if settled && best.is_none_or(|b| at > self.records[b].superseded_at.unwrap_or(0.0)) {
                 best = Some(i);

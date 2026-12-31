@@ -579,6 +579,26 @@ impl Service {
         self.inner.lock().await.embedder = Some(embedder);
     }
 
+    /// Test seam: end this service's session, and with it the writer lease,
+    /// so that a test can open the same bank again.
+    #[cfg(test)]
+    pub(crate) async fn release_bank(&self) {
+        let storage = {
+            let mut inner = self.inner.lock().await;
+            inner.ready = None;
+            inner.storage.take().expect("an open session")
+        };
+        self.update(|s| {
+            s.storage = None;
+            s.ready = None;
+            s.startup = None;
+        });
+        let Ok(storage) = Arc::try_unwrap(storage) else {
+            panic!("something still holds the session");
+        };
+        storage.close().await;
+    }
+
     pub async fn ensure_init(self: &Arc<Self>) -> Result<Arc<Ready>, String> {
         let me = self.clone();
         tokio::spawn(async move { me.init(false).await })

@@ -107,6 +107,8 @@ pub(crate) struct CortexWriteArgs {
     pub authority: LabelArg,
     pub distortion_tolerance: LabelArg,
     pub dream: bool,
+    /// `FactWrite::deliberate`: true only from the MCP and REST bindings.
+    pub deliberate: bool,
     pub before_write: Option<BeforeWrite>,
 }
 
@@ -131,6 +133,7 @@ impl CortexWriteArgs {
             authority: LabelArg::auto(),
             distortion_tolerance: LabelArg::auto(),
             dream: false,
+            deliberate: false,
             before_write: None,
         }
     }
@@ -155,6 +158,7 @@ impl CortexWriteArgs {
         w.authority = LabelArg::Requested(Some(text("authority", "auto")));
         w.distortion_tolerance = LabelArg::Requested(Some(text("distortion_tolerance", "auto")));
         w.source = crate::stores::sources::Source::Hand;
+        w.deliberate = true;
         w
     }
 }
@@ -478,6 +482,7 @@ pub(crate) async fn cortex_write(
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,
+        deliberate: a.deliberate,
     };
     let outcome = ready
         .cortex
@@ -526,10 +531,47 @@ pub(crate) async fn cortex_write(
             });
         out.insert("current".into(), current);
     }
+    if let Some(note) = replaced_note(&a, outcome.action, record, w.now) {
+        out.insert("note".into(), json!(note));
+    }
     if let Some(warning) = warning {
         out.insert("episode_warning".into(), json!(warning));
     }
     Ok(Value::Object(out))
+}
+
+/// What a deliberate write replaced that its caller may not have meant to:
+/// a longer value it repeats in fewer words, or another parked value. Both
+/// stay in the history, and `supersedes_value` names them.
+fn replaced_note(
+    a: &CortexWriteArgs,
+    action: &str,
+    record: &crate::stores::cortex::CortexRecord,
+    now: f64,
+) -> Option<&'static str> {
+    let old = record
+        .supersedes_value
+        .as_deref()
+        .filter(|_| a.deliberate)?;
+    match action {
+        "superseded"
+            if !record.is_session_handoff()
+                && crate::stores::cortex_write::is_compression_echo(&a.value, old) =>
+        {
+            Some(
+                "This shorter value replaced a longer one that says the same and more. If you \
+                 only meant to confirm it, write the old value again: supersedes_value, whole \
+                 in memory_history.",
+            )
+        }
+        // A contender parked before and confirmed now keeps the link of the
+        // write that parked it.
+        "contested" if record.asserted_at == now => Some(
+            "Parked. A slot holds one parked value, so this one took the place of another: \
+             supersedes_value, kept in memory_history.",
+        ),
+        _ => None,
+    }
 }
 
 /// `_ensure_subject_entity` (`service.py:1859`): mint the subject's graph
@@ -667,6 +709,10 @@ async fn emit_correction_signal(
 mod echo_tests;
 
 #[cfg(test)]
+#[path = "fact_set_deliberate_tests.rs"]
+mod deliberate_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -681,6 +727,7 @@ mod tests {
         assert_eq!(a.confidence, 0.6);
         assert!(a.provenance.is_empty() && a.stance.is_none());
         assert!(!a.force_contend && !a.dream);
+        assert!(a.deliberate);
         assert_eq!(a.freshness_class, "auto");
         for label in [&a.authority, &a.distortion_tolerance] {
             assert!(matches!(label, LabelArg::Requested(Some(v)) if v == "auto"));

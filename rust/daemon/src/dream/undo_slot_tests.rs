@@ -48,6 +48,7 @@ fn write_at(store: &mut CortexStore, value: &str, now: f64, by: By, sure: f64) -
         stance: None,
         force_contend: false,
         dream: by == By::Dream,
+        deliberate: by == By::Hand,
     });
     written.unwrap()
 }
@@ -285,4 +286,65 @@ fn a_slot_the_run_wrote_twice_is_undone_whole() {
     let (got, store) = undo(store, &rows, window(9.0), 50.0);
     assert_eq!(got, [REVERTED, REVERTED]);
     assert_eq!(current(&store), Some("billing"));
+}
+
+/// The dream made a list of a single value, somebody respelled that value in
+/// it, and the undo makes it a single value again: in their spelling.
+#[test]
+fn a_list_undone_keeps_the_spelling_somebody_gave_its_entry() {
+    let add = |store: &mut CortexStore, member: &str, now: f64, by: By| {
+        store.add_member(&MemberWrite {
+            entity: "Dana",
+            attribute: "team",
+            member,
+            embedding: vec![0.0, now as f32].into(),
+            confidence: 0.8,
+            now,
+            hlc: ((now * 1000.0) as i64, 0),
+            writer_id: Some("w".into()),
+            session_id: None,
+            support: Some("agent".into()),
+            provenance: Vec::new(),
+            source: match by {
+                By::Hand => Source::Hand,
+                _ => Source::Unknown,
+            },
+            dream: by == By::Dream,
+            deliberate: by == By::Hand,
+            confirm_only: false,
+        })
+    };
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    assert_eq!(
+        add(&mut store, "ledger", 10.0, By::Dream).action,
+        "member_added"
+    );
+    let respelled = add(&mut store, "Billing", 15.0, By::Hand);
+    assert_eq!(respelled.action, "member_respelled");
+    let rows = [Slot {
+        kind: "member".into(),
+        ..row("member_added", Some("billing"), "ledger", 10.0)
+    }];
+    let (got, store) = undo(store, &rows, window(9.0), 20.0);
+    assert_eq!(got, [REVERTED]);
+    assert_eq!(current(&store), Some("Billing"));
+    let live = &store.records[store.current[&slot_key("Dana", "team")]];
+    assert_eq!(live.embedding.as_deref(), Some(&[0.0, 15.0][..]));
+}
+
+/// A value replaced by its own new spelling was never parked, so an undo
+/// parks nothing in its name.
+#[test]
+fn a_replaced_spelling_is_not_taken_for_a_settled_contender() {
+    let mut store = CortexStore::default();
+    write(&mut store, "payments", 9.5, By::Hand);
+    write(&mut store, "Payments", 9.6, By::Hand);
+    write(&mut store, "ledger", 9.7, By::Hand);
+    write(&mut store, "payments", 10.0, By::Dream);
+    let rows = [row("superseded", Some("ledger"), "payments", 10.0)];
+    let (got, store) = undo(store, &rows, window(9.0), 20.0);
+    assert_eq!(got, [REVERTED]);
+    assert_eq!(current(&store), Some("ledger"));
+    assert_eq!(parked(&store), Vec::<&str>::new());
 }

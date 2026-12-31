@@ -69,6 +69,14 @@ slots](#set-valued-slots-schema-v26)), retrievable out of the context window.
   value at an existing slot supersedes the old (kept as audit history) when
   the write's tier is equal to or stronger than the standing value's. A
   weaker write parks as a contender instead (see "Provenance contenders").
+  Whoever names the slot and the value means that text: a value that differs
+  only in capitals ("docs/MANUAL.md" for "docs/manual.md") or repeats the old
+  one in fewer words is a new value too, and only the same text, outer spaces
+  aside, confirms. This holds for `memory_fact_set`, `memory_set_add` and
+  `POST /api/facts/set` (the Console's form), and so also for an agent that
+  works through a `/dream` session with these tools. What a dream or the
+  auto-promote reads out of a note by itself is not such a write: there a
+  different spelling or a shorter form only confirms what is stored.
 
 ### How current is this fact?
 
@@ -357,7 +365,11 @@ current instead of one.
 `memory_set_add(entity, attribute, member)` adds a member or, if the same
 value is already current, *confirms* it — bumping `last_confirmed` and, if
 higher, confidence, rather than inserting a duplicate. The same value means
-the same text, ignoring case and leading or trailing whitespace: the store
+the same text, ignoring case and leading or trailing whitespace. An add in
+other capitals gives the member the new spelling: the answer is
+`member_respelled` with the old spelling as `replaced`, the number of members
+stays the same, and `memory_history` shows the change as a `respelled` event.
+A dream's add in other capitals only confirms the member. The store
 does not judge whether two wordings mean the same thing, so "Visits his
 parents" beside "Visits parents", or "5 km" beside "five kilometres", are
 two members. An add lists, as `contained_members`, up to three current
@@ -624,17 +636,24 @@ compression echo) confirms it without raising its tier; only an exact
 restatement can. With `protect_provenance` off, these rules are off as
 well.
 
-A shorter value, from the dream or from `memory_fact_set`, that repeats
-most of the current value's words counts as such an echo and keeps the
-current value. It does not count when it adds or drops a number (in digits
-or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, says these in another order (2026-12-11 for
-2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
-tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
+A shorter value the dream reads that repeats most of the current value's
+words counts as such an echo and keeps the current value. It does not count
+when it adds or drops a number (in digits or in words, such as "six months"
+to "nine months"), a date, a time unit, a frequency or a measurement unit,
+says these in another order (2026-12-11 for 2026-11-12, "2-1" for "1-2"),
+adds a quantifier, comparative, state, tense or modal word or a new name, or
+carries a negation: then it is a correction and supersedes or parks like any
 other new value. A number the current value says twice and the new one once
 counts as dropped. The order of any other words is not compared, so a
 correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
+
+From `memory_fact_set` or the Console a shorter value is always a correction
+(see "Deliberate write / correction" above). It supersedes, and the answer's
+`note` says how to put the longer value back if you only meant to confirm
+it. Against a stronger tier's value it parks. A slot holds one parked value,
+so it then takes the place of the one parked before: the answer names that
+one in `supersedes_value`, and the history keeps it.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as

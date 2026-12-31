@@ -484,11 +484,13 @@ impl<'a> SlotUndo<'a> {
 
     fn vector(&self, row: &Slot) -> Arc<[f32]> {
         let want = norm_value(row.prev());
-        self.store
-            .records
-            .iter()
-            .filter(|r| norm_value(&r.value) == want)
-            .find_map(|r| r.embedding.clone())
+        let of = |same: &dyn Fn(&str) -> bool| {
+            let mut found = self.store.records.iter().filter(|r| same(&r.value));
+            found.find_map(|r| r.embedding.clone())
+        };
+        // Two spellings of a value have their own vectors.
+        of(&|v| v == row.prev())
+            .or_else(|| of(&|v| norm_value(v) == want))
             .or_else(|| self.vectors.get(&want).cloned())
             .unwrap_or_else(|| Arc::from(Vec::new()))
     }
@@ -531,12 +533,17 @@ impl<'a> SlotUndo<'a> {
             .records
             .iter()
             .find_map(|r| r.slot_embedding.clone());
+        // An entry somebody respelled keeps their spelling. One that only
+        // stood beside the value in other capitals gives way to the value.
+        let respelled = member.filter(|m| m.respelled_from().is_some());
         let w = FactWrite {
             entity: &row.entity,
             attribute: &row.attribute,
-            value: row.prev(),
+            value: respelled.map_or(row.prev(), |m| m.value.as_str()),
             raw: Default::default(),
-            embedding: self.vector(row),
+            embedding: respelled
+                .and_then(|m| m.embedding.clone())
+                .unwrap_or_else(|| self.vector(row)),
             slot_embedding,
             confidence: row.prev_confidence_or(),
             support: norm_support(Some(&support)),
@@ -552,6 +559,7 @@ impl<'a> SlotUndo<'a> {
             stance,
             force_contend: false,
             dream: false,
+            deliberate: false,
         };
         let cur = self.store.write_back(&w);
         self.stand(cur, standing);
@@ -835,6 +843,7 @@ impl<'a> SlotUndo<'a> {
             provenance: Vec::new(),
             source,
             dream: false,
+            deliberate: false,
             confirm_only: false,
         });
         // An assistant-origin member added back to a set that has since

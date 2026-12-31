@@ -285,6 +285,10 @@ BANK_IDENTITY_CHECKS = (
     "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
+    # A deliberate correction counts: another spelling, a shorter value.
+    "fact_set::deliberate_tests::a_deliberate_correction_of_a_fact_counts",
+    "fact_set::deliberate_tests::a_weaker_writers_near_repeat_parks_and_names_what_it_pushed_out",
+    "fact_set::deliberate_tests::a_member_takes_a_new_spelling_and_keeps_it_after_a_restart",
     # Issue #1517: the dream status names what waits for a person.
     "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
     # Issue #1516: a merge keeps the folded entity's review rows.

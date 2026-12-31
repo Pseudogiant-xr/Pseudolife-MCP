@@ -257,8 +257,9 @@ pub(crate) fn history(
 ) -> Value {
     let mut out = Map::new();
     if store.slot_kind(entity, attribute) == Some("set") {
-        // Each member adds an "added" event and, once removed, a "removed"
-        // one; ties break adds before removes, then by member row order.
+        // Each member adds an "added" event, once respelled a "respelled" one
+        // with the spelling before, and once removed a "removed" one; ties
+        // break in that order, then by member row order.
         let mut versions: Vec<(f64, (u8, usize), Value)> = Vec::new();
         for (idx, r) in store.member_rows(entity, attribute).into_iter().enumerate() {
             versions.push((
@@ -266,13 +267,20 @@ pub(crate) fn history(
                 (0, idx),
                 json!({"value": r.value, "event": "added", "at": r.asserted_at}),
             ));
+            if let (Some(from), Some(at)) = (r.respelled_from(), r.tx_time) {
+                versions.push((
+                    at,
+                    (1, idx),
+                    json!({"value": r.value, "event": "respelled", "from": from, "at": at}),
+                ));
+            }
             if r.status == "removed"
                 && let Some(at) = r.superseded_at
                 && !crate::mutants::active("mcp-history-set-no-removed")
             {
                 versions.push((
                     at,
-                    (1, idx),
+                    (2, idx),
                     json!({"value": r.value, "event": "removed", "at": at}),
                 ));
             }
