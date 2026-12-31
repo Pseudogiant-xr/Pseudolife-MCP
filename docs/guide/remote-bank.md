@@ -32,10 +32,9 @@ side was slow: `Board registration stopped at <step> (<code>): …; check
 that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
-registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it
-(`pseudolife-mcp doctor` checks that). Memory keeps
-working either way; fix that side, then start a new session.
+registration budget; check it is reachable (pseudolife-mcp doctor), then
+restart the session.` means the daemon or the link to it was slow.
+Memory keeps working either way. Fix that side, then start a new session.
 
 ### When the daemon is unreachable
 
@@ -1368,8 +1367,14 @@ line at the top of the instructions in place of the briefing, and the shim
 prints the same cause on stderr when it starts. The daemon cannot tell a
 revoked token from an unknown one, so the line says only "refused".
 
+If the same bank changed address, [move the client](#moving-a-client-to-a-new-daemon) first.
+Leave the old token file and its address record intact.
+
 For a local login managed by the installer, rerun it on the daemon host.
 Otherwise [name the affected app](#setting-up-a-client-machine) in `connect`.
+If you have a current [token file](#the-token-file) valid at the destination,
+run `pseudolife-mcp connect <url> --client <app> --token-file <path>`.
+A file stored for another address will be refused.
 
 If you need a new code, use this app's own [invite name](#adding-a-machine-invite-and-pair).
 If the login was shared, choose an unused name with the access this app

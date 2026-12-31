@@ -1006,3 +1006,54 @@ async fn the_log_records_each_mail_action_once_and_stays_chained() {
         last = (seq, hash);
     }
 }
+
+/// Delivery follows the roster's project filter. Retries still require the
+/// address as written, even when another spelling would reach the same peers.
+#[tokio::test]
+#[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
+async fn project_mail_matches_the_whole_case_folded_name() {
+    let r = Room::new(|_| {}).await;
+    let peer = |project: &'static str| r.f.session("peer", project, json!({}));
+    let first = peer("Pseudolife-MCP").await;
+    let second = peer("PseudoLife-MCP").await;
+    let short = peer("Pseudolife").await;
+    let long = peer("Pseudolife-MCP-docs").await;
+    let street = peer("Straße").await;
+    for s in [&first, &second, &short, &long, &street] {
+        r.f.join(s, false).await;
+    }
+    let request = |name: &str, id: &str| json!({"to": format!("project:{name}"), "text": id, "request_id": id});
+    let one = request("Pseudolife-MCP", "first");
+    let sent = r.f.call(&r.a, "send", one.clone()).await;
+    assert_eq!(sent["recipients"], 2, "{sent}");
+    let other = request("PseudoLife-MCP", "first");
+    r.f.declined(&r.a, "send", other, "request_conflict", &[])
+        .await;
+    let two = request("PseudoLife-MCP", "second");
+    let sent_again = r.f.call(&r.a, "send", two).await;
+    assert_eq!(sent_again["recipients"], 2, "{sent_again}");
+    for s in [&first, &second] {
+        assert_eq!(texts(&r.f.pending(s).await), ["first", "second"]);
+    }
+    for s in [&short, &long, &street] {
+        assert!(r.f.pending(s).await.is_empty());
+    }
+    r.f.call(&r.a, "send", request("STRASSE", "third")).await;
+    assert_eq!(texts(&r.f.pending(&street).await), ["third"]);
+
+    // Once all spellings together exceed the cap a fresh send is refused,
+    // but replay still returns the original two receipts.
+    for _ in 0..49 {
+        let extra = peer("pseudolife-mcp").await;
+        r.f.join(&extra, false).await;
+    }
+    assert_eq!(r.f.call(&r.a, "send", one).await, sent);
+    r.f.declined(
+        &r.a,
+        "send",
+        request("Pseudolife-MCP", "fourth"),
+        "fanout_too_large",
+        &["51 recipients, limit 50"],
+    )
+    .await;
+}

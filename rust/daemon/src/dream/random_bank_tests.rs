@@ -34,10 +34,11 @@ const OTHER: &str = "Sample alias";
 /// Steps of one random sequence.
 const LENGTH: usize = 24;
 /// The sequences of an ordinary run; `PL_BANK_SEEDS` names others. The first
-/// two fail when an undo puts the old value over a later one, the others when
-/// a refused save is not made up for by the next. After a change to
+/// two fail when an undo puts the old value over a later one, the next two when
+/// a refused save is not made up for by the next. The last exercises direct
+/// removals between two dreams and their undos. After a change to
 /// `generate`, choose seeds that still do and meet no known fault.
-const SEEDS: [u64; 4] = [17, 201, 464, 796];
+const SEEDS: [u64; 5] = [17, 201, 464, 796, 2_809_004];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.
@@ -477,7 +478,17 @@ fn start<'a>(f: &'a Fixture, (op, args): &(Op, Value)) -> Call<'a> {
                 .map_err(|e| json!(format!("{e:?}")))?;
             Ok(Value::Null)
         }),
-        Undo => Box::pin(call(f, "memory_dream", args)),
+        Undo => Box::pin(async move {
+            let answer = call(f, "memory_dream", args).await?;
+            if let Some(details) = answer["details"].as_array() {
+                for detail in details {
+                    if detail["outcome"] == "skipped:already_gone" {
+                        assert!(detail.get("previous_value").is_none(), "{detail}");
+                    }
+                }
+            }
+            Ok(answer)
+        }),
         Merge => Box::pin(call(f, "memory_graph_review", args)),
         op => Box::pin(call(f, request(op).0, args)),
     }
@@ -1114,18 +1125,6 @@ fn witnesses() -> Vec<(u32, Vec<Step>)> {
                 with(Resolve(false), Fault::Refused(1), Then::Repeat),
             ],
         ),
-        (
-            2809,
-            vec![
-                plain(Set(ROLE, "granite")),
-                plain(Store(1)),
-                plain(Dream(1, Claims::Value("spruce"))),
-                plain(Add(ROLE, "violin")),
-                plain(Remove(ROLE, "spruce")),
-                plain(Remove(ROLE, "violin")),
-                plain(Undo),
-            ],
-        ),
     ]
 }
 
@@ -1299,27 +1298,6 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
             return Some(2552);
         }
     }
-    // #2809: a dream replaced a value, the slot was made a list and all of it
-    // removed by hand, and the undo of the dream brings the old value back.
-    if let [
-        Set(ROLE, old),
-        Store(i),
-        Dream(j, Claims::Value(_)),
-        rest @ ..,
-    ] = &ops[..]
-        && i == j
-        && calm
-        && *last == plain_like(*last)
-        && last.op == Undo
-        && held().empty(ROLE)
-        && rest
-            .iter()
-            .all(|op| matches!(op, Add(ROLE, _) | Remove(ROLE, _)))
-        && shown == ("answered", "resident")
-        && only(&[row(ROLE, "scalar", old)], &[])
-    {
-        return Some(2809);
-    }
     // #2778: a forget that waited behind a save whose answer was lost.
     if ops.is_empty()
         && matches!(last.fault, Fault::Unanswered(_) | Fault::Cancelled(_))
@@ -1412,29 +1390,6 @@ async fn bank_operations() {
 }
 
 #[test]
-fn only_an_emptied_list_is_2809() {
-    let mut steps = vec![
-        plain(Set(ROLE, "granite")),
-        plain(Store(1)),
-        plain(Dream(1, Claims::Value("spruce"))),
-        plain(Add(ROLE, "violin")),
-        plain(Remove(ROLE, "spruce")),
-        plain(Undo),
-    ];
-    let d = Difference {
-        at: plain(Undo),
-        when: "answered",
-        view: "resident",
-        missing: vec![],
-        extra: vec![row(ROLE, "scalar", "granite")],
-        kept: vec![],
-    };
-    assert_eq!(known(&steps, &d), None);
-    steps.insert(5, plain(Remove(ROLE, "violin")));
-    assert_eq!(known(&steps, &d), Some(2809));
-}
-
-#[test]
 fn an_undo_leaves_an_entry_that_was_put_back() {
     let after = |ops: &[Op]| {
         let one = |ms: Vec<Model>, op: &Op| each(&ms, |m| m.after(*op));
@@ -1459,4 +1414,19 @@ fn an_undo_leaves_an_entry_that_was_put_back() {
     ops.insert(4, Add(ROLE, "violin"));
     let both = ["granite", "violin"].map(|v| row(ROLE, "member", v));
     assert_eq!(after(&ops), [both.to_vec()]);
+}
+
+#[test]
+fn undo_after_a_direct_removal_keeps_an_empty_slot_empty() {
+    for seed in (2_809_000..2_809_400).step_by(4) {
+        let steps = generate(seed, LENGTH);
+        assert!(in_order(&steps), "{steps:?}");
+        let models = steps.iter().fold(vec![Model::default()], |ms, step| {
+            each(&ms, |m| m.after(step.op))
+        });
+        assert!(!models.is_empty());
+        for m in models {
+            assert!(m.rows().iter().all(|r| r.0 != ROLE), "{steps:?}");
+        }
+    }
 }

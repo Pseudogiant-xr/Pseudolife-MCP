@@ -617,7 +617,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> u8 {
             emit(
                 true,
                 &format!(
-                    "flat migration: {}; entries={}; capacity={}\n",
+                    "flat migration: {}; entries={}; capacity>={}\n",
                     result["status"].as_str().unwrap(),
                     result["entries"],
                     result["capacity"]
@@ -1279,7 +1279,7 @@ mod docker_tests {
     #[test]
     fn runs_the_migration_in_the_daemon_image_against_the_stopped_container() {
         let calls = RefCell::new(Vec::new());
-        let stdout = "flat migration: migrated; entries=3; capacity=5250\n\
+        let stdout = "flat migration: migrated; entries=3; capacity>=5250\n\
             bank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n\
             state archive: /data/backups/migrate-flat-abc/pseudolife_lite_state-1.tar.gz\n\
             restore bank and config together: use your rehearsed external recovery tooling\n";
@@ -1393,7 +1393,7 @@ mod docker_tests {
                 (ABSENT.0, ABSENT.1.into()),
                 (
                     0,
-                    "flat migration: unchanged; entries=3; capacity=5250\n".into(),
+                    "flat migration: unchanged; entries=3; capacity>=5250\n".into(),
                 ),
             ],
         );
@@ -1530,7 +1530,7 @@ mod docker_tests {
             &calls,
             to_the_run((
                 0,
-                "flat migration: unchanged; entries=0; capacity=1\n".into(),
+                "flat migration: unchanged; entries=0; capacity>=1\n".into(),
             )),
         );
         docker_migrate(&full(), &mut host).unwrap();
@@ -1920,7 +1920,7 @@ mod docker_tests {
         // The report is stdout, which only the final message prints; the
         // live echo carries the host's own lines and stderr, never stdout.
         let echoed = std::sync::Mutex::new(String::new());
-        let report = "flat migration: migrated; entries=3; capacity=5250\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
+        let report = "flat migration: migrated; entries=3; capacity>=5250\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
         let calls = RefCell::new(Vec::new());
         let mut host = host(&calls, to_the_run((0, report.into())));
         host.echo = Box::new(|text| echoed.lock().unwrap().push_str(text));

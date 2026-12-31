@@ -228,14 +228,16 @@ pub(crate) async fn stats(
             })
             .collect()
     };
-    // The reference bank (`reference.size`, `reference.stats()`): its chunk
-    // count and distinct sources, read from the table as Python reads them;
-    // a failed read fails the call there too.
+    // New IDs are doc1:<document digest>:<position> (documents.rs).
+    // Pathless rows can only be grouped by their label. Count them
+    // separately even if a new document has the same label.
     let (ref_chunks, ref_documents) =
         crate::txn::with_client(ready.storage.client(), |db| async move {
             let row = db
                 .query_one(
-                    "SELECT count(*), count(DISTINCT source) FROM reference_chunks",
+                    "SELECT count(*), count(DISTINCT CASE \
+                     WHEN metadata->>'path_sha256' IS NULL THEN 'legacy:' || source \
+                     ELSE split_part(id, ':', 2) END) FROM reference_chunks",
                     &[],
                 )
                 .await?;

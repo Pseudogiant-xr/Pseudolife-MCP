@@ -576,7 +576,7 @@
    "x": 900,
    "y": 800,
    "t": "bank.rs · band matrix",
-   "s": "flat · 5,250 cap · cosine",
+   "s": "flat · 10,000 cap · cosine",
    "p": "rust/daemon/src/bank.rs",
    "d": [
     "Plain cosine stores + novelty surprise gate (neural MLP removed v0.5)",

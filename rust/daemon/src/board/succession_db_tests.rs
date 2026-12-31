@@ -2,8 +2,8 @@
 //! thread comes back under a new address, through `dispatch` on a
 //! disposable bank. Run through `python -m board.boundary --succession`.
 //! Every takeover here comes from a real attach through the daemon; SQL only
-//! ages a lease, makes a row idle, marks a message as the maintainer's,
-//! deletes a message row as prune would, or revokes and rebinds a row as
+//! ages a lease or send, makes a row idle, marks a message as the maintainer's,
+//! deletes message and agent rows as prune would, or revokes and rebinds a row as
 //! `pseudolife-mcp coordination-recovery` does, each said where it is done.
 //! Ids are synthetic placeholders.
 
@@ -337,6 +337,102 @@ async fn takeover(f: &Fixture, thread: u32) -> (Row, Row, Value) {
     (a, b, taken)
 }
 
+/// The earlier address can read its own mail while it is attached. A
+/// duplicate offer on that same thread must not undo the last takeover.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_refused_return_keeps_the_predecessor_until_it_takes_over() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let foreign = f.register("bob", "foreign", claude()).await;
+    let (a, b, taken) = takeover(&f, 202).await;
+    let back = f.attach(&a, 'c', Some(route(202))).await;
+    assert_eq!(
+        back["host"],
+        json!({"kind":"t3", "refused":"duplicate_route"})
+    );
+    let sent = f.send(&peer, &a.id, "attached").await;
+    assert_eq!(sent["recipient_agent_id"], a.id);
+    for view in [
+        sent.clone(),
+        f.listed(&peer, &a.id).await,
+        f.listed(&foreign, &a.id).await,
+    ] {
+        let text = view.to_string();
+        assert!(
+            !text.contains("mcp:00000000") && !text.contains(ENV),
+            "{view}"
+        );
+    }
+    assert_eq!(f.receive(&a).await[0]["message_id"], sent["message_id"]);
+    f.call(
+        "ack",
+        json!({"message_id": sent["message_id"]}),
+        &a.h,
+        "alice",
+    )
+    .await;
+    let unread = f.send(&peer, &a.id, "waiting").await["message_id"].clone();
+    f.heartbeat(&b, &taken, 'b').await;
+    assert!(f.receive(&b).await.is_empty());
+    assert_eq!(f.mail_on(&unread).await, (a.id.clone(), 0));
+
+    f.detach(&a, &back, 'c').await;
+    let (code, detail) = refused(f.try_send(&peer, &a.id, "late").await);
+    assert_eq!(code, "recipient_superseded");
+    assert!(detail.contains(&b.id), "{detail}");
+    let (_, detail) = refused(f.try_send(&foreign, &a.id, "foreign").await);
+    assert!(!detail.contains(&b.id), "{detail}");
+    f.heartbeat(&b, &taken, 'b').await;
+    let got = f.receive(&b).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["message_id"], unread);
+    assert_eq!(got[0]["addressed_to"], a.id);
+    assert_eq!(f.mail_on(&unread).await, (b.id.clone(), 1));
+
+    f.lapse(&b.id).await;
+    let reclaimed = f.attach(&a, 'd', Some(route(202))).await;
+    assert_eq!(reclaimed["host"], json!({"kind":"t3", "generation":2}));
+    let (_, detail) = refused(f.try_send(&peer, &b.id, "reversed").await);
+    assert!(detail.contains(&a.id), "{detail}");
+}
+
+/// A duplicate offer alone establishes no link. An earlier address on a
+/// different route cannot carry its old link over to the route it offered.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_refused_offer_does_not_create_or_transfer_a_link() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let holder = f.register("alice", "holder", claude()).await;
+    f.attach(&holder, 'a', Some(route(203))).await;
+    let mut other_env = route(205);
+    other_env["env"] = json!("other-environment");
+    let other = f.register("alice", "other environment", claude()).await;
+    f.attach(&other, 'a', Some(other_env.clone())).await;
+    let (thread, old_thread, _) = takeover(&f, 204).await;
+    let (env, old_env, _) = takeover(&f, 205).await;
+    let never = f.register("alice", "never held", claude()).await;
+    let foreign = f.register("bob", "foreign", claude()).await;
+    for (row, offer) in [
+        (&never, route(203)),
+        (&foreign, route(203)),
+        (&thread, route(203)),
+        (&env, other_env),
+    ] {
+        let back = f.attach(row, 'c', Some(offer)).await;
+        assert_eq!(back["host"]["refused"], "duplicate_route");
+        f.detach(row, &back, 'c').await;
+        let sent = f.send(&peer, &row.id, &row.id).await;
+        assert_eq!(sent["recipient_agent_id"], row.id);
+    }
+    for row in [&holder, &other, &old_thread, &old_env] {
+        assert!(f.receive(row).await.is_empty());
+    }
+}
+
 /// Slice 1's starting failure: a send to the earlier address of a thread
 /// another row of the same principal took over was accepted and never read.
 /// Now it is refused with the cause and the address to use, and writes
@@ -526,6 +622,175 @@ async fn waiting_mail_moves_to_the_successor_once() {
     .await;
     let e = entry(&f.call("history", json!({}), &peer.h, "alice").await);
     assert_eq!(e["state"], json!("acknowledged"), "{e}");
+}
+
+/// A move makes an older send visible after the reader's last cursor.
+/// The sender and the reader both keep the original envelope after prune.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn history_includes_only_mail_moved_to_this_reader() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let a = f.register("alice", "earlier", claude()).await;
+    let b = f.register("alice", "reader", claude()).await;
+    let other = f.register("alice", "other session", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(201))).await;
+    let moved = f.send(&peer, &a.id, "moving").await["message_id"].clone();
+    f.detach(&a, &attached, 'a').await;
+    let before = f.send(&peer, &b.id, "before move").await;
+    let first = f
+        .call("history", json!({"peer": peer.id}), &b.h, "alice")
+        .await;
+    assert_eq!(first["messages"][0]["message_id"], before["message_id"]);
+
+    let taken = f.attach(&b, 'b', Some(route(201))).await;
+    let at_move = f.call("history", json!({}), &b.h, "alice").await;
+    // Unacknowledged mail can follow the thread back to A, then to B
+    // again. Neither address should get a second history entry.
+    f.detach(&b, &taken, 'b').await;
+    let back = f.attach(&a, 'c', Some(route(201))).await;
+    let old = f.call("history", json!({}), &a.h, "alice").await;
+    assert_eq!(old["messages"].as_array().unwrap().len(), 2, "{old}");
+    f.detach(&a, &back, 'c').await;
+    f.attach(&b, 'd', Some(route(201))).await;
+    let again = f
+        .call("history", json!({"after": at_move["after"]}), &b.h, "alice")
+        .await;
+    assert_eq!(again["messages"], json!([]));
+    let got = f.receive(&b).await;
+    let received = got.iter().find(|m| m["message_id"] == moved).unwrap();
+    assert_eq!(received["addressed_to"], a.id);
+    let ack = f
+        .call("ack", json!({"message_id": moved}), &b.h, "alice")
+        .await;
+    let next = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": first["after"]}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    let check = |h: &Value| {
+        let entries = h["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["message_id"] == moved)
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1, "{h}");
+        let e = entries[0];
+        assert_eq!(e["recipient_agent_id"], a.id);
+        assert_eq!(e["text"], "succession proof moving");
+        assert_eq!(e["state"], "acknowledged");
+        assert_eq!(e["acknowledged_at"], ack["acknowledged_at"]);
+    };
+    check(&next);
+    // The last visible event is the move itself.
+    let empty = f
+        .call("history", json!({"after": next["after"]}), &b.h, "alice")
+        .await;
+    assert_eq!(empty["messages"], json!([]));
+    for row in [
+        &other,
+        &f.register("bob", "different principal", claude()).await,
+    ] {
+        let h = f.call("history", json!({}), &row.h, row.principal).await;
+        assert_eq!(h["messages"], json!([]));
+    }
+    let unrelated = f.send(&other, &b.id, "different peer").await;
+    let last = f.send(&peer, &b.id, "after move").await;
+    let filtered = f
+        .call("history", json!({"peer": other.id}), &b.h, "alice")
+        .await;
+    assert_eq!(
+        texts(filtered["messages"].as_array().unwrap()),
+        vec!["succession proof different peer".to_string()]
+    );
+    let page = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": first["after"], "limit": 1}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    check(&page);
+    assert_eq!(page["has_more"], true);
+    let end = f
+        .call(
+            "history",
+            json!({"peer": peer.id, "after": page["after"], "limit": 1}),
+            &b.h,
+            "alice",
+        )
+        .await;
+    assert_eq!(end["messages"][0]["message_id"], last["message_id"]);
+    assert_eq!(end["has_more"], false);
+
+    // Simulate pruning both the live messages and the original recipient.
+    f.sql(
+        "DELETE FROM coordination_messages WHERE message_id=$1",
+        &[&moved.as_str().unwrap()],
+    )
+    .await;
+    f.sql(
+        "DELETE FROM coordination_agents WHERE agent_id=$1",
+        &[&a.id],
+    )
+    .await;
+    let h = f.call("history", json!({}), &b.h, "alice").await;
+    check(&h);
+    let ids: Vec<_> = h["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["message_id"])
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            &before["message_id"],
+            &moved,
+            &unrelated["message_id"],
+            &last["message_id"]
+        ]
+    );
+    check(&f.call("history", json!({}), &peer.h, "alice").await);
+}
+
+/// The move belongs to the reader's principal. The send can belong to a
+/// different principal, and its original date still governs retention.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn moved_mail_from_another_principal_ages_out_at_the_send_cutoff() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("bob", "sender", claude()).await;
+    let a = f.register("alice", "earlier", claude()).await;
+    let b = f.register("alice", "reader", claude()).await;
+    let first = f.attach(&a, 'a', Some(route(206))).await;
+    let old = f.send(&peer, &a.id, "older").await;
+    let kept = f.send(&peer, &a.id, "retained").await;
+    f.detach(&a, &first, 'a').await;
+    f.attach(&b, 'b', Some(route(206))).await;
+    let before = f.call("history", json!({}), &b.h, "alice").await;
+    assert_eq!(before["messages"].as_array().unwrap().len(), 2, "{before}");
+    let expired = before["retained_since"].as_f64().unwrap() - 1.0;
+    let original = before["messages"][0]["created_at"].as_f64().unwrap();
+    // Age only the original send, leaving both moves inside retention.
+    let sql = "UPDATE coordination_events SET created_at=$1 WHERE event='send' AND message_id=$2";
+    let id = old["message_id"].as_str().unwrap();
+    f.sql(sql, &[&expired, &id]).await;
+    let after = f.call("history", json!({}), &b.h, "alice").await;
+    f.sql(sql, &[&original, &id]).await;
+    assert_eq!(after["messages"].as_array().unwrap().len(), 1, "{after}");
+    let entry = &after["messages"][0];
+    assert_eq!(entry["message_id"], kept["message_id"]);
+    assert_eq!(entry["sender_principal"], "bob");
+    assert_eq!(entry["sender_agent_id"], peer.id);
+    assert_eq!(entry["recipient_agent_id"], a.id);
 }
 
 /// The working control: the earlier row is released and nobody takes the
@@ -829,6 +1094,13 @@ async fn rows_without_a_takeover_are_never_linked() {
         .await,
         1,
         "the maintainer's mail stays where it was signed for"
+    );
+    let history = f
+        .call("history", json!({"peer": peer.id}), &n.h, "alice")
+        .await;
+    assert_eq!(
+        texts(history["messages"].as_array().unwrap()),
+        vec!["succession proof plain".to_string()]
     );
     // Withdrawn (marked by SQL, as a withdrawal of unread mail does), it is
     // no longer worth a resend: the flag goes with it.

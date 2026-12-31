@@ -7,8 +7,8 @@
   import ErrorState from "../components/ErrorState.svelte";
   import Icon from "../components/Icon.svelte";
   import { ApiError } from "../lib/api/client";
-  import { episodesApi, type Episode, type EpisodeSummary } from "../lib/api/episodes";
-  import { entryCount, episodeName, episodeSpan, isOpen, openCount, sortEpisodes } from "../lib/episodes";
+  import { episodesApi, type Episode, type EpisodeList, type EpisodeSummary } from "../lib/api/episodes";
+  import { entryCount, episodeName, episodeNote, episodeSpan, isOpen, openCount, sortEpisodes } from "../lib/episodes";
   import { explainError } from "../lib/errors";
   import { fmtDateTime, fmtNum, fmtRelative, plural, truncate } from "../lib/format";
   import { setQuery, setSubtitle, ui } from "../lib/state.svelte";
@@ -16,20 +16,27 @@
   const asApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(0, "client_error", null));
 
   // ---- timeline -------------------------------------------------------------
-  let episodes = $state<Episode[] | null>(null);
+  const pageSize = 200;
+  let limit = $state(pageSize);
+  let page = $state<EpisodeList | null>(null);
+  const episodes = $derived(page ? sortEpisodes(page) : null);
+  let loading = $state(false);
   let listError = $state<ApiError | null>(null);
   let listSeq = 0;
 
   async function loadList() {
     const seq = ++listSeq;
+    loading = true;
     try {
-      const r = await episodesApi.list(200);
+      const r = await episodesApi.list(limit);
       if (seq !== listSeq) return;
-      episodes = sortEpisodes(r);
+      page = r;
       listError = null;
     } catch (e) {
       if (seq !== listSeq) return;
       listError = asApiError(e);
+    } finally {
+      if (seq === listSeq) loading = false;
     }
   }
 
@@ -46,7 +53,8 @@
 
   const opened = $derived(episodes ? openCount(episodes) : 0);
   $effect(() => {
-    setSubtitle("episodes", episodes ? `${plural(episodes.length, "session")}, ${fmtNum(opened)} open` : "");
+    const sessions = plural(page?.total ?? episodes?.length ?? 0, "session");
+    setSubtitle("episodes", !episodes ? "" : page?.truncated ? sessions : `${sessions}, ${fmtNum(opened)} open`);
   });
 
   // ---- summary drawer ----------------------------------------------------------
@@ -133,8 +141,21 @@
     <section class="panel timeline" aria-labelledby="episodes-title">
       <div class="panel-head head">
         <h2 id="episodes-title" class="panel-title">Session timeline</h2>
-        <span class="meta">{plural(episodes.length, "episode")}{#if opened}, {fmtNum(opened)} open{/if}</span>
+        <span class="meta" role="status">
+          {#if page}{episodeNote(episodes.length, page)}{/if}{#if opened}, {fmtNum(opened)} open{page?.truncated ? " in this list" : ""}{/if}
+        </span>
       </div>
+      {#if page?.truncated}
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm more"
+          disabled={loading}
+          onclick={() => {
+            limit = (page?.count ?? limit) + pageSize;
+            void loadList();
+          }}>{loading ? "Loading…" : "Load more"}</button
+        >
+      {/if}
       <ol class="tl">
         {#each episodes as e (e.id)}
           {@const live = isOpen(e)}
@@ -262,7 +283,11 @@
   .timeline {
     padding: 18px 10px 10px;
   }
+  .more {
+    margin: 0 12px 10px;
+  }
   .head {
+    flex-wrap: wrap;
     padding: 0 12px 10px;
   }
   .row-skel {
