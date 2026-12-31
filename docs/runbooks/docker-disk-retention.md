@@ -307,8 +307,9 @@ where it is (the image has other collation libraries, #2225), it removes
 that image again, unless it was there before or a container uses it.
 
 PostgreSQL rollback tags without the `-pl-` part come from updates by 0.35.0
-and earlier. They do not say which project made them, so nothing removes
-them; the second pattern above lists them.
+and earlier, or from a stack that pins its own PostgreSQL image by a tag too
+long for it (over 33 characters). They do not say which project made them,
+so nothing removes them; the patterns above list them.
 
 **What these scripts will never do:** remove a tagged image (that's
 `ops/prune-rollbacks.ps1` / `.sh`), touch containers, or run

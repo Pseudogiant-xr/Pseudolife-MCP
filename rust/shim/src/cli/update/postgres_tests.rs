@@ -390,6 +390,10 @@ impl Host {
             },
             // A log line can hold bank data: it must never reach a report.
             ["logs", ..] => (0, "ERROR: duplicate key value (secret-row-value)".into()),
+            ["tag", _, name] if repository_and_tag(name).1.len() > 128 => (
+                1,
+                "Error parsing reference: invalid reference format".into(),
+            ),
             ["tag", id, name] => {
                 s.images.retain(|(tag, ..)| tag != name);
                 s.images
@@ -2984,12 +2988,41 @@ fn the_way_back_from_this_update_survives_when_none_are_to_be_kept() {
 }
 
 #[test]
+fn an_image_pinned_by_a_long_tag_still_moves_and_can_go_back() {
+    // An override's own image, tagged with a commit: with the project's
+    // scope the rollback tag would be longer than Docker accepts.
+    for (length, scoped_form) in [(33, true), (34, false), (40, false)] {
+        let (layout, host) = standard();
+        let pinned = format!("registry.example:5000/pg:{}", "c".repeat(length));
+        host.set(|s| s.release["services"][PG_SERVICE]["image"] = json!(pinned));
+        let mut u = scoped(&host, &layout, 2);
+        let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+        assert_eq!(plan.image, pinned);
+        u.postgres_apply(&plan, "daemon-id").unwrap();
+        u.postgres_retire(&plan);
+        let taken = u.report.rollback["postgres"]["tag"].as_str().unwrap();
+        assert!(
+            taken.starts_with(&format!("{pinned}-pre-update-")),
+            "{taken}"
+        );
+        assert_eq!(taken.contains("-pre-update-pl-"), scoped_form, "{taken}");
+        assert!(tags(&host).contains(&taken.to_owned()), "{taken}");
+    }
+}
+
+#[test]
 fn an_older_image_something_still_names_or_uses_stays() {
     let elsewhere = format!(
         "{PG_REPOSITORY}:18-0.25.0-pre-update-pl-{}-20260402-000000",
         "0".repeat(64)
     );
-    for case in ["running", "stopped", "named", "unanswered"] {
+    for case in [
+        "running",
+        "stopped",
+        "named",
+        "unanswered",
+        "names unanswered",
+    ] {
         let (layout, host) = standard();
         let mut u = scoped(&host, &layout, 1);
         let [oldest, older] = host_with_older_moves(&layout, &host, &u);
@@ -3005,6 +3038,7 @@ fn an_older_image_something_still_names_or_uses_stays() {
                 "2026-04-01T00:00:00Z".into(),
                 "sha256:older-0".into(),
             )),
+            "names unanswered" => s.silent = Some("image inspect --format {{json .RepoTags}}"),
             _ => s.silent = Some("ps -aq"),
         });
         move_and_retire(&mut u, &layout);
@@ -3014,12 +3048,16 @@ fn an_older_image_something_still_names_or_uses_stays() {
         assert_eq!(tags.contains(&oldest.1), case == "running", "{case}");
         assert_eq!(
             oldest.2.exists(),
-            ["running", "named"].contains(&case),
+            ["running", "named", "names unanswered"].contains(&case),
             "{case}"
         );
         assert_eq!(tags.contains(&elsewhere), case == "named", "{case}");
         // The next one is removed as usual where Docker answers.
-        assert_eq!(tags.contains(&older.0), case == "unanswered", "{case}");
+        assert_eq!(
+            tags.contains(&older.0),
+            case.contains("unanswered"),
+            "{case}"
+        );
         assert_eq!(warnings(&u), Vec::<&String>::new(), "{case}");
     }
 }

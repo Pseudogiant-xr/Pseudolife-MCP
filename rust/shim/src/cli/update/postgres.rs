@@ -45,6 +45,8 @@ pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
 /// on a large or busy bank, which costs a crash recovery in the health wait
 /// that follows; two minutes is a generous bound, not a measured one.
 const PG_STOP_TIMEOUT: &str = "120";
+/// The longest tag Docker accepts.
+const MAX_TAG: usize = 128;
 /// The label Compose stamps on a container with its service's hash.
 pub(crate) const CONFIG_HASH: &str = "com.docker.compose.config-hash";
 /// Succeeds only while a running server uses the data directory `$1`: its
@@ -1358,13 +1360,19 @@ impl Update {
                 "the compose files or env file {PG_SERVICE} is defined by changed during the backup; rerun {rerun}. Nothing was deployed"
             )));
         }
-        // The daemon's own form, which retention knows as this project's.
-        let suffix = if self.o.rollback_suffix.is_empty() && self.rollback_scope.is_none() {
-            format!("pre-update-{}", stamp())
+        // The daemon's own form, which retention knows as this project's. A
+        // stack that pins an image with a long tag has no room for it: the
+        // short form still names the way back, and no retention removes it.
+        let own = self.o.rollback_suffix.is_empty();
+        let short = || rollback_reference(&plan.image, &format!("pre-update-{}", stamp()));
+        let mut tag = if own && self.rollback_scope.is_none() {
+            short()
         } else {
-            self.rollback_suffix()
+            rollback_reference(&plan.image, &self.rollback_suffix())
         };
-        let tag = rollback_reference(&plan.image, &suffix);
+        if own && repository_and_tag(&tag).1.len() > MAX_TAG {
+            tag = short();
+        }
         let (code, prior) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", &tag]);
         if code == 0 && !prior.trim().is_empty() && prior.trim() != plan.image_id {
             if self.rerun_hint.is_some() {
