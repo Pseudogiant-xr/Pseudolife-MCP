@@ -779,7 +779,8 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
     let mut f = open("episode-sequences", YAML).await;
     side.exec(REWRITE_EVERY_ROW).await;
     let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in [1u64, 2, 3] {
+    // Far apart: near seeds run nearly the same sequence, some steps later.
+    for seed in [1u64, 1000, 2000] {
         // splitmix64
         let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut pick = move |n: usize| {
