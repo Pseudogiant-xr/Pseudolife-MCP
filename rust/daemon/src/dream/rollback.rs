@@ -298,6 +298,8 @@ impl Undo<'_> {
         if in_doubt() {
             return Ok(None);
         }
+        // The audit log is saved whole, so an edit still waiting goes first.
+        save_cortex(self.svc, ready).await?;
         let mut copy = ready.cortex.snapshot().slot_copy(key);
         let named: BTreeSet<i64> = copy
             .store
