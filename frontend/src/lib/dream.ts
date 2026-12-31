@@ -29,7 +29,7 @@ export function describeDreamRun(r: DreamRunResult, nowMs = Date.now()): DreamOu
     const what = r.hold_phase === "write" ? "writing its results to the database failed" : "the extractor failed";
     return {
       tone: "danger",
-      message: `The dream was held because ${what}${why ? ` (${why})` : ""}. Nothing was consolidated; the backlog stays queued and the next sweep retries it.`,
+      message: `The dream was held because ${what}${why ? ` (${why})` : ""}. Nothing was consolidated. The backlog stays queued. You can retry after fixing the problem.`,
     };
   }
   const pulled = r.pulled ?? 0;
@@ -152,7 +152,7 @@ export function describeLastRun(l: DreamLastRun): DreamOutcome {
       const what = l.hold_phase === "write" ? "writing its results to the database failed" : "the extractor failed";
       return {
         tone: "danger",
-        message: `${who} was held because ${what}${cause}. Nothing was consolidated; the backlog stays queued and the next sweep retries it.`,
+        message: `${who} was held because ${what}${cause}. Nothing was consolidated. The backlog stays queued. You can retry after fixing the problem.`,
       };
     }
     case "failed": {
@@ -164,7 +164,7 @@ export function describeLastRun(l: DreamLastRun): DreamOutcome {
       // Only a daemon error (a panic mid-pass) ends a run without a result.
       return {
         tone: "warn",
-        message: `${who} stopped unexpectedly, before it finished; the cause is in the daemon log. The next sweep picks up whatever it had not consolidated.`,
+        message: `${who} stopped unexpectedly. Check the daemon log for the cause and the backlog for memories still waiting.`,
       };
     default:
       return { tone: "warn", message: `${who} ended: ${words(l.outcome)}.` };
@@ -180,7 +180,7 @@ export function dreamHeadline(dream: DreamStatus | undefined): string {
   const backlog = dream?.backlog;
   if (backlog === undefined) return "Awake.";
   if (backlog === 0) return "Awake and up to date.";
-  return dream?.would_fire ? "Awake, with a dream due." : "Awake, with memories waiting.";
+  return dream?.would_fire ? "Awake, with a backlog ready for a dream." : "Awake, with memories waiting.";
 }
 
 /** The summary's backlog sentences (tracking failures are the caller's). */
@@ -194,11 +194,11 @@ export function dreamBacklogLines(dream: DreamStatus | undefined, nowMs = Date.n
     return s;
   }
   s.push(`${plural(backlog, "memory", "memories")} ${backlog === 1 ? "has" : "have"} arrived since the last dream.`);
-  // While a dream runs it is consolidating them; "due" would read as idle.
+  // While a dream runs it is consolidating them. "Ready" would read as idle.
   if (!dream?.running) {
     s.push(
       dream?.would_fire
-        ? "A dream is due on the next sweep."
+        ? "The backlog is ready. Automatic retries may be paused."
         : "The next dream waits for a fuller batch or a longer idle spell.",
     );
   }
@@ -255,6 +255,6 @@ export function pollInterval(dream: DreamStatus | undefined, busy: boolean): num
 /** The Dream panel's state tag (stall and tracking failures come first). */
 export function dreamStateTag(dream: DreamStatus): { tone: "ok" | "warn"; text: string } {
   if (dream.running) return { tone: "ok", text: "dreaming now" };
-  if (dream.would_fire) return { tone: "warn", text: "due on the next sweep" };
+  if (dream.would_fire) return { tone: "warn", text: "backlog ready" };
   return { tone: "ok", text: "waiting" };
 }

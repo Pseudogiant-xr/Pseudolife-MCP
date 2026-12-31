@@ -29,6 +29,7 @@ describe("describeDreamRun", () => {
     expect(o.tone).toBe("danger");
     expect(o.message).toContain("held");
     expect(o.message).toContain("CLI login expired");
+    expect(o.message).not.toContain("next sweep");
     expect(o.message).not.toContain("finished");
   });
 
@@ -105,11 +106,11 @@ describe("the dream in flight", () => {
 
   it("never says consolidating without a running dream", () => {
     expect(dreamHeadline(due)).not.toMatch(/consolidat|dreaming/i);
-    expect(dreamHeadline(due)).toBe("Awake, with a dream due.");
-    expect(dreamBacklogLines(due, NOW).join(" ")).toContain("A dream is due on the next sweep.");
-    expect(dreamStateTag(due).text).toBe("due on the next sweep");
+    expect(dreamHeadline(due)).toBe("Awake, with a backlog ready for a dream.");
+    expect(dreamBacklogLines(due, NOW).join(" ")).toContain("The backlog is ready. Automatic retries may be paused.");
+    expect(dreamStateTag(due).text).toBe("backlog ready");
     // An older daemon sends no running field at all: the same answer.
-    expect(dreamHeadline({ backlog: 1, would_fire: true })).toBe("Awake, with a dream due.");
+    expect(dreamHeadline({ backlog: 1, would_fire: true })).toBe("Awake, with a backlog ready for a dream.");
   });
 
   it("says a dream is running, who started it, when and how far it got", () => {
@@ -117,7 +118,7 @@ describe("the dream in flight", () => {
     expect(dreamHeadline(d)).toBe("Awake and dreaming now.");
     const lines = dreamBacklogLines(d, NOW).join(" ");
     expect(lines).toContain("Dreaming now, started by the background sweep 2 m ago: 12 of 40 memories done, 9 of 30 claims handled.");
-    expect(lines).not.toContain("due on the next sweep");
+    expect(lines).not.toContain("The backlog is ready.");
     expect(dreamStateTag(d)).toEqual({ tone: "ok", text: "dreaming now" });
   });
 
@@ -173,6 +174,7 @@ describe("the dream in flight", () => {
     const held = describeLastRun({ ...base, outcome: "held", hold_phase: "extract", detail: "HTTP 500" });
     expect(held.tone).toBe("danger");
     expect(held.message).toContain("the extractor failed (HTTP 500)");
+    expect(held.message).not.toContain("next sweep");
     const failed = describeLastRun({ ...base, outcome: "failed", error: "dream_disabled", detail: "dreaming is off" });
     expect(failed.message).toContain("failed: dream disabled (dreaming is off)");
     const internal = describeLastRun({ ...base, outcome: "failed", error: "internal_error" });
