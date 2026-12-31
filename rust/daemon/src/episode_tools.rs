@@ -274,8 +274,18 @@ async fn retitle_session(
                 .map_err(ToolError::Invalid)?;
         }
         match root {
-            // `start_session` keeps an open leaf for the key untitled.
-            None => ws.log.start_session(title.clone(), Some(key)),
+            // As `start_session`: an open leaf for the key stays untitled,
+            // else a new root opens, here once it is saved.
+            None => match ws.log.open_leaf_for(Some(&key)) {
+                Some(leaf) => leaf,
+                None => {
+                    let row = Episode::session(title.clone(), Some(key));
+                    let id = row.id.clone();
+                    save_title(ready, &mut ws, row).await.map_err(internal)?;
+                    ws.log.current_id = Some(id);
+                    ws.log.episodes.len() - 1
+                }
+            },
             Some(i) => {
                 retitle(ready, &mut ws, i, &title).await.map_err(internal)?;
                 i
@@ -307,6 +317,11 @@ pub(crate) async fn retitle(
 ) -> Result<(), String> {
     let mut row = ws.log.episodes[i].clone();
     row.title = title.to_string();
+    save_title(ready, ws, row).await
+}
+
+/// Saves `row` with the stamps of its entries; then memory takes both.
+async fn save_title(ready: &Ready, ws: &mut WriteState, row: Episode) -> Result<(), String> {
     let entries: Vec<i64> = if crate::mutants::active("mcp-session-title-no-entry-stamp") {
         Vec::new()
     } else {

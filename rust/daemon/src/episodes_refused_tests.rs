@@ -163,17 +163,20 @@ enum Op {
     MergeIntoNew,
     Rename,
     Title,
+    /// The title opens a session.
+    TitleNew,
     Prune,
     /// The empty episode gets a new title, or the one it has.
     RenameEmpty,
     KeepEmpty,
 }
 
-const OPS: [Op; 5] = [
+const OPS: [Op; 6] = [
     Op::Merge,
     Op::MergeIntoNew,
     Op::Rename,
     Op::Title,
+    Op::TitleNew,
     Op::Prune,
 ];
 
@@ -241,6 +244,7 @@ impl Scenario {
                 json!({"id": a_id, "title": format!("{n} renamed")}),
             ),
             Op::Title => ("", json!({"title": format!("{n} renamed")})),
+            Op::TitleNew => ("", json!({"title": format!("{n} fresh")})),
             Op::Prune => ("/api/episodes/prune", json!({})),
             Op::RenameEmpty => (
                 "/api/episodes/rename",
@@ -262,8 +266,13 @@ impl Scenario {
 
     /// The answer of a success, or the refusal.
     async fn ask(&self, f: &Fixture) -> Result<Value, Value> {
-        let out = if self.op == Op::Title {
-            let key = key_of(&format!("{} target", self.n));
+        let session = match self.op {
+            Op::Title => Some("target"),
+            Op::TitleNew => Some("fresh"),
+            _ => None,
+        };
+        let out = if let Some(session) = session {
+            let key = key_of(&format!("{} {session}", self.n));
             tool(f, "memory_session_title", self.body.clone(), &key).await
         } else {
             post(f, self.path, self.body.clone()).await
@@ -326,6 +335,10 @@ impl Scenario {
                 check("the old title is left", gone(of));
                 check("a stamp is left", has(note(of, &format!("{n} renamed"))));
             }
+            Op::TitleNew => {
+                check("no session is open", !gone("fresh"));
+                check("more is new", after.bank.len() == before.bank.len() + 1);
+            }
             Op::Prune => {
                 check("the empty episode is left", gone("empty"));
                 check("more is gone", after.bank.len() + 1 == before.bank.len());
@@ -364,6 +377,7 @@ async fn a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work() {
                 ("episodes", upsert, false),
                 ("entries", "UPDATE", true),
             ],
+            Op::TitleNew => &[("episodes", upsert, false), ("episodes", upsert, true)],
             Op::Prune => &[("episodes", "DELETE", false), ("episodes", "DELETE", true)],
             Op::RenameEmpty | Op::KeepEmpty => unreachable!("only in pairs"),
         };
@@ -494,7 +508,7 @@ async fn during_a_lost_answer(root: &str, pairs: &[(Op, Op)]) {
             n += 1;
             // Any of the two may need the empty episode.
             let needs = [first, second];
-            let needs = needs.iter().find(|op| !OPS[..4].contains(op));
+            let needs = needs.iter().find(|op| !OPS[..5].contains(op));
             let made = Scenario::new(&f, &side, *needs.unwrap_or(&first), n).await;
             let call = |op| Scenario::call(op, made.n.clone(), made.ids.clone());
             (call(first), call(second), made.n.clone())
