@@ -295,7 +295,15 @@ fn a_stall_whose_cause_is_gone_does_not_fail_the_report() {
 
 #[test]
 fn a_mode_that_leaves_no_extractor_is_named() {
-    let (line, broken) = said(json!({"extractor": "configured"}), Some(&check("none")));
+    let mut found = check("none");
+    let (line, broken) = said(json!({"extractor": "configured"}), Some(&found));
+    // The daemon's own line names the missing setting.
+    for text in [&line, &broken.unwrap()] {
+        assert!(text.contains("start it"), "{text}");
+    }
+    // A daemon before #2503 sends none.
+    found.line = None;
+    let (line, broken) = said(json!({"extractor": "configured"}), Some(&found));
     assert!(line.contains("the extractor mode allows only"), "{line}");
     // The Docker files always pass the variable, which wins over the setting.
     let recovery = broken.unwrap();

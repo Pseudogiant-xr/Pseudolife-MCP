@@ -223,7 +223,14 @@ pub(super) fn dreams(
     let said = health.get("extractor").and_then(Value::as_str);
     match said {
         Some("disabled") => return (json!("off - dreaming is turned off"), None),
-        Some("none") => return (json!("off - no extractor is set up"), None),
+        Some("none") => {
+            return (
+                json!(
+                    "off - no extractor is set up. To have facts drawn from new notes, set PSEUDOLIFE_DREAM_BASE_URL and PSEUDOLIFE_DREAM_MODEL in the daemon's environment and recreate the daemon, or fill in the Console's Extractor panel with the settings source config"
+                ),
+                None,
+            );
+        }
         _ => {}
     }
     let recovery = |line: &str| {
@@ -263,11 +270,15 @@ pub(super) fn dreams(
             json!(format!("no extractor can be reached: {line}")),
             recovery(&capitalised(&line)),
         ),
-        // `/health` sees an extractor in the settings, and no dream may use it.
-        "none" => (
-            json!(format!("no extractor can be used: {UNUSABLE}")),
-            recovery(&capitalised(UNUSABLE)),
-        ),
+        // `/health` sees an extractor in the settings, and no dream may use
+        // it. A daemon before #2503 does not say which setting is missing.
+        "none" => {
+            let line = check.line.as_ref().map_or(UNUSABLE, |_| line.as_str());
+            (
+                json!(format!("no extractor can be used: {line}")),
+                recovery(&capitalised(line)),
+            )
+        }
         "fallback" => (json!(format!("running on the fallback: {line}")), None),
         UNANSWERED => (
             json!(

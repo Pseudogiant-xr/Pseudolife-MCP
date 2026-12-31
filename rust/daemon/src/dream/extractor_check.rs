@@ -104,7 +104,10 @@ pub(super) async fn check_with(
         first = Some((found, url));
     }
     let Some(url) = fallback else {
-        return answer(NONE, None);
+        return answer(
+            NONE,
+            r.missing().map(|cause| missing_setting_line(&r, cause)),
+        );
     };
     let key = fallback_key_with(cfg, env);
     let second = probe_primary(url, retry_delay, key.as_deref(), &keys).await;
@@ -311,9 +314,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_incomplete_extractor_names_the_missing_setting() {
+        let cfg = DreamConfig::default();
+        let url = closed();
+        for (vars, want) in [
+            (
+                vec![("BASE_URL", url.as_str())],
+                "the extractor has an address but no model name",
+            ),
+            (
+                vec![
+                    ("BASE_URL", url.as_str()),
+                    ("MODEL", "m"),
+                    ("EXTRACTOR_MODE", "fallback"),
+                ],
+                "the fallback extractor has no address",
+            ),
+            (
+                vec![
+                    ("FALLBACK_BASE_URL", url.as_str()),
+                    ("FALLBACK_MODEL", "m"),
+                    ("EXTRACTOR_MODE", "primary"),
+                ],
+                "the extractor has no address",
+            ),
+        ] {
+            let (state, line) = ask(&cfg, false, &vars).await;
+            assert_eq!(state, NONE, "{line}");
+            assert!(line.starts_with(want), "{line}");
+        }
+    }
+
+    #[tokio::test]
     async fn no_extractor_and_dreaming_off_are_choices() {
         let on = DreamConfig::default();
-        assert_eq!(ask(&on, false, &[]).await.0, NONE);
+        let (state, line) = ask(&on, false, &[]).await;
+        assert_eq!(state, NONE);
+        assert!(line.contains("has no address"), "{line}");
         let off = DreamConfig {
             enabled: false,
             ..DreamConfig::default()

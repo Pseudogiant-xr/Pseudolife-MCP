@@ -396,7 +396,7 @@ describe("save outcome", () => {
 
     it("warns of a save that leaves dreams without an extractor, before and after it", () => {
       const source = (to: string) => ({ "memory.dream.extractor_source": to });
-      const none = /dreams have no extractor: they go through new memories without extracting facts/;
+      const none = /dreams have no extractor, so new memories wait/;
       for (const [from, patch, here] of [
         ["env", source("config"), empty],
         ["env", { ...source("config"), "memory.dream.extractor_model": "m" }, empty],

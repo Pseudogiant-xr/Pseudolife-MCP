@@ -212,6 +212,10 @@ pub async fn sweep(
             break (config, status);
         }
     };
+    // Nobody set an extractor up: every tick would only find that again.
+    if super::extractor::resolve_endpoints(&config.dream).unset() {
+        return Ok(());
+    }
     if status.get("would_fire").and_then(Value::as_bool) != Some(true)
         || crate::mutants::active("mcp-sweep-no-auto-dream")
     {
@@ -300,7 +304,8 @@ pub async fn stall_tick(
         tracker.check_overdue(
             status.get("backlog").and_then(Value::as_i64).unwrap_or(0),
             cfg.min_batch,
-            would_fire,
+            // Settings without a model are no failure of unknown cause.
+            would_fire && super::extractor::resolve_endpoints(cfg).missing().is_none(),
             cfg.sweep_interval_seconds,
         );
     }

@@ -330,6 +330,116 @@ async fn unbuildable_is_the_builders_configuration_error() {
     }
 }
 
+/// An unreadable answer counts against the memory only once the same service,
+/// under the same settings, read another one.
+#[test]
+fn a_service_is_vouched_for_by_another_memory_alone() {
+    use crate::dream::extractor::{Compat, ExtractorError};
+    let service = |url: &str, model: &str| {
+        Extractor::Compat(Box::new(Compat::new(url, model, None, 512, 10.0, None)))
+    };
+    let failure = |class: &str| {
+        ExtractFailure::Extractor(ExtractorError {
+            message: "extract failed".into(),
+            auth_failure: false,
+            redacted_auth_words: false,
+            cause: super::super::extractor::Cause::Other(class.into()),
+            detail: None,
+            model_unserved: None,
+            codex_refused: false,
+            input_too_long: false,
+            read: Some(super::super::extractor::ReadPart::Content),
+            connected: false,
+        })
+    };
+    let state = RunState::default();
+    let mut cfg = DreamConfig::default();
+    let x = service("http://a/v1", "m");
+    let blame = |cfg: &DreamConfig, x: &Extractor, ids: &[i64]| {
+        state.blame(cfg, x, &failure("JSONDecodeError"), ids)
+    };
+    assert_eq!(blame(&cfg, &x, &[7]), Fault::Ambiguous);
+    // Read, not acknowledged (its write failed), and pulled again.
+    state.read(&cfg, &x, &[7]);
+    assert_eq!(blame(&cfg, &x, &[7]), Fault::Ambiguous);
+    assert_eq!(blame(&cfg, &x, &[8]), Fault::Input);
+    state.read(&cfg, &x, &[8, 9]);
+    assert_eq!(blame(&cfg, &x, &[7]), Fault::Input);
+    for other in [service("http://b/v1", "m"), service("http://a/v1", "n")] {
+        assert_eq!(blame(&cfg, &other, &[3]), Fault::Ambiguous);
+    }
+    assert_eq!(
+        state.blame(&cfg, &x, &failure("NewError"), &[3]),
+        Fault::Service,
+        "an unknown failure stays the service's"
+    );
+    let old = cfg.clone();
+    cfg.revision = Arc::new(());
+    assert_eq!(blame(&cfg, &x, &[3]), Fault::Ambiguous);
+    // A dream that began before the save cannot vouch for the new settings.
+    state.read(&old, &x, &[1, 2]);
+    assert_eq!(blame(&cfg, &x, &[3]), Fault::Ambiguous);
+}
+
+/// A save ends the stall over a missing setting, or names the one that is
+/// missing now. Any other stall is not its business.
+#[test]
+fn a_save_ends_only_the_stall_over_a_missing_setting() {
+    let set = |url: Option<&str>, model: Option<&str>, fallback: Option<&str>| DreamConfig {
+        extractor_source: "config".into(),
+        extractor_mode: "primary".into(),
+        extractor_base_url: url.map(Into::into),
+        extractor_model: model.map(Into::into),
+        fallback_base_url: fallback.map(Into::into),
+        ..Default::default()
+    };
+    let half = set(Some("http://a/v1"), None, None);
+    for (saved, over) in [
+        (set(Some("http://a/v1"), Some("m"), None), true),
+        // No extractor at all is a choice.
+        (set(None, None, None), true),
+        (set(None, Some("m"), Some("http://b/v1")), false),
+    ] {
+        let mut tracker = StallTracker::default();
+        assert!(record_missing(&mut tracker, &half));
+        let since = tracker.snapshot().0["since"].clone();
+        assert_eq!(tracker.snapshot().0["cause"], "missing_model");
+        let (kind, sent) = tracker.take_notice(3600.0).unwrap();
+        let text = stall_notice_text(kind, &sent);
+        assert!(text.contains("no model name"), "{text}");
+        tracker.mark_noticed(kind, &sent);
+        tracker.settings_changed(&saved);
+        if !over {
+            assert_eq!(tracker.snapshot().0["cause"], "missing_url");
+            assert_eq!(tracker.snapshot().0["since"], since);
+            continue;
+        }
+        assert!(tracker.snapshot().0.is_null());
+        assert_eq!(tracker.snapshot().1["since"], since);
+        let (kind, sent) = tracker.take_notice(3600.0).unwrap();
+        assert_eq!(kind, "clear");
+        let text = stall_notice_text(kind, &sent);
+        assert!(
+            text.contains("ended the stall over a missing one"),
+            "{text}"
+        );
+    }
+
+    let failed = json!({"extractor_failed": true, "extractor_error": {"cause": "timeout"}});
+    let mut tracker = StallTracker::default();
+    for _ in 0..2 {
+        tracker.record(failed.as_object().unwrap(), false, None, None);
+    }
+    for saved in [&half, &set(Some("http://a/v1"), Some("m"), None)] {
+        tracker.settings_changed(saved);
+        assert_eq!(tracker.snapshot().0["cause"], "timeout");
+    }
+
+    let mut tracker = StallTracker::default();
+    assert!(!record_missing(&mut tracker, &set(None, None, None)));
+    assert!(tracker.snapshot().0.is_null());
+}
+
 #[test]
 fn the_automatic_pause_grows_to_an_hour_and_resets() {
     let state = RunState::default();

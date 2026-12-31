@@ -327,6 +327,11 @@ impl Service {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .wait_anew(next.dream.sweep_interval_seconds);
         }
+        self.dream_run
+            .stall
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .settings_changed(&next.dream);
         self.runtime_config.send_replace(Arc::new(next));
     }
 

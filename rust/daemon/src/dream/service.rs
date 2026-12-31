@@ -995,14 +995,21 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
         (
             backlog as i64,
             cfg.min_batch,
-            would_fire,
+            // Settings without a model are no failure of unknown cause.
+            would_fire && endpoints.missing().is_none(),
             cfg.sweep_interval_seconds,
         ),
     );
     if let Some(record) = stall.as_object_mut() {
         ready.dream_run.add_retry(cfg, record);
     }
-    let notice = super::run::stall_line(stall.as_object(), None);
+    let mut notice = super::run::stall_line(stall.as_object(), None);
+    if notice.is_empty()
+        && cfg.enabled
+        && let Some(missing) = super::extractor::missing_line(cfg)
+    {
+        notice = super::stall_text::waiting_line(&missing);
+    }
     out.insert("stall".into(), stall);
     out.insert("last_stall".into(), last_stall);
     out.insert(
