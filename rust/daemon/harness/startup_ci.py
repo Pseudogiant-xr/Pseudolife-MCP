@@ -34,9 +34,9 @@ PLATFORM = sys.platform
 # (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
 # inputs are missing panics, and the run must report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_",
+                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
                      "service::shadow_refresh_tests::repeat::db_")
-SHADOW_DB_TESTS = 47
+SHADOW_DB_TESTS = 55
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -49,6 +49,14 @@ HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_s
 RANDOM_BANK_TEST = "dream::run::preimage_tests::rollback_recorded::random_bank::bank_operations"
 BANK_IDENTITY_CHECKS = (
     RANDOM_BANK_TEST,
+    # Document replacement through the tools, each on its own bank.
+    "documents::ingest_tests::names_and_headers_do_not_identify_a_document",
+    "documents::ingest_tests::a_scratch_file_keeps_each_label",
+    "documents::ingest_tests::a_shorter_revision_replaces_only_its_own_chunks",
+    "documents::ingest_tests::a_failed_replacement_keeps_the_whole_old_document",
+    "documents::ingest_tests::pathless_chunks_survive_and_the_caller_is_warned",
+    "documents::ingest_tests::an_empty_read_warns_and_keeps_the_text",
+    "documents::ingest_tests::a_link_follows_the_target_and_a_move_keeps_the_old_copy",
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
@@ -76,7 +84,7 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::behaviour_tests::a_zero_confirmation_limit_forgets_every_match_only",
     "store::gate_tests::behaviour_tests::candidate_groups_respect_the_anchor_and_filters",
     "store::gate_tests::behaviour_tests::a_search_alone_does_not_checkpoint_counters",
-    "store::gate_tests::behaviour_tests::reingest_updates_the_first_chunk_and_preserves_the_old_tail",
+    "store::gate_tests::behaviour_tests::reingest_updates_the_first_chunk_and_removes_the_old_tail",
     "store::gate_tests::behaviour_tests::a_lesson_joins_history_even_when_search_does_not_log",
     "store::gate_tests::behaviour_tests::the_last_hop_survives_a_wide_first_hop",
     "store::gate_tests::behaviour_tests::small_expansion_and_entity_budgets_bound_the_walk",
@@ -314,6 +322,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::names::the_junk_judge_leaves_an_entity_with_an_alias",
     # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
     # it refuses, and which votes it clears and asks for again.
+    "dream::judge::merge_queue_tests::votes::a_public_model_list_cannot_disqualify_a_keyed_vote",
+    "dream::judge::merge_queue_tests::votes::a_public_model_list_cannot_reopen_a_keyed_reject",
     "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
     "dream::judge::merge_queue_tests::votes::a_reject_applies_on_one_confident_vote_or_two_agreeing_ones",
     "dream::judge::merge_queue_tests::votes::two_votes_of_one_configured_model_authorise_nothing",

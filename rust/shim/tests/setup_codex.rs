@@ -2081,6 +2081,9 @@ fn rpc_fixture() {
     let Ok(mode) = std::env::var("PSEUDOLIFE_TEST_CODEX_RPC") else {
         return;
     };
+    // With one test thread libtest prints the test name without a newline.
+    // Give the first notification a JSON line of its own as well.
+    println!();
     for line in std::io::stdin().lock().lines() {
         let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let Some(id) = value.get("id") else {

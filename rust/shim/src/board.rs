@@ -533,7 +533,7 @@ fn unavailable_line(failure: &adapter::Failure, state: Option<&std::path::Path>)
                 late.clause(action, file)
             ),
             _ => format!(
-                "Board registration stopped: the daemon did not answer the {} request within the {after} registration budget; check it is reachable (pseudolife-mcp status), then restart the session.",
+                "Board registration stopped: the daemon did not answer the {} request within the {after} registration budget; check it is reachable (pseudolife-mcp doctor), then restart the session.",
                 overrun.request.unwrap_or("board")
             ),
         };

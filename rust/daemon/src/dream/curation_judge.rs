@@ -166,12 +166,9 @@ async fn observed_model(ex: &JudgeEx) -> Option<String> {
     if let Some(s) = ex.served.as_deref().filter(|s| !s.is_empty()) {
         return Some(s.to_string());
     }
-    if !ex.compat.base_url.is_empty()
-        && matches!(ex.compat.model.as_str(), "extractor" | "bench" | "judge")
-    {
-        return ex.compat.served_model().await.filter(|s| !s.is_empty());
-    }
-    None
+    rj::observed_model(&ex.compat, None)
+        .await
+        .filter(|s| !s.is_empty())
 }
 
 /// `curation_judgment_state(judgment, bindings, evidence, policy, now=,

@@ -10,6 +10,8 @@
 use super::*;
 use crate::shadow::tests::{CLEAR, DB, test_dsn, vector};
 
+#[path = "old_names_tests.rs"]
+mod old_names;
 #[path = "storable_tests.rs"]
 mod storable;
 
