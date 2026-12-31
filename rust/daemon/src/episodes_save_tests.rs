@@ -264,6 +264,8 @@ enum Answer {
     Lost,
     /// The answer waits for [`Wire::release`]; the connection lives.
     Held,
+    /// The answer never comes, and at [`Wire::release`] the connection dies.
+    Cut,
 }
 
 #[derive(Default)]
@@ -381,7 +383,7 @@ async fn pass_requests(
     from_client.read_exact(&mut startup[4..]).await?;
     to_server.write_all(&startup).await?;
     let mut sent = 0;
-    // The statement last prepared upserts an episode; the open transaction
+    // The statement last prepared writes an episode; the open transaction
     // executed one.
     let (mut prepared, mut wrote) = (false, false);
     loop {
@@ -396,7 +398,10 @@ async fn pass_requests(
         }
         let mut strike = None;
         match tag {
-            b'P' => prepared = text.contains("INSERT INTO episodes"),
+            b'P' => {
+                let writes = ["INSERT INTO episodes", "DELETE FROM episodes"];
+                prepared = writes.iter().any(|w| text.contains(w));
+            }
             // Answered with the `Sync` that follows.
             b'E' if prepared => {
                 wrote = true;
@@ -438,6 +443,7 @@ async fn pass_answers(
             match fault {
                 Answer::Lost => return Ok(()),
                 Answer::Held => state.release.notified().await,
+                Answer::Cut => return Ok(state.release.notified().await),
             }
         }
         to_client.write_all(&answer).await?;

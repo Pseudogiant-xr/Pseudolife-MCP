@@ -77,9 +77,9 @@ pub struct Episode {
 /// episode it describes, so an episode removed from the log takes its
 /// record along and one created again under the same id is written.
 ///
-/// Only [`EpisodeLog::save`], [`EpisodeLog::put`] and [`from_startup`] record one. A clone starts
-/// without (it is a different claim about the bank), and episodes compare by
-/// their columns alone.
+/// Only [`EpisodeLog::save`], [`EpisodeLog::put`] and [`from_startup`] record
+/// one. A clone starts without (it is a different claim about the bank), and
+/// episodes compare by their columns alone.
 #[derive(Debug, Default)]
 pub struct Saved(Option<Box<Episode>>);
 
@@ -134,22 +134,8 @@ pub(crate) enum SaveIn {
     BorrowedClient,
 }
 
-/// Refuses a change that is saved before memory takes it, while the outcome
-/// of an earlier COMMIT is unknown: memory may be behind the bank until the
-/// next call has read it again (`Service::init`). The caller holds the write
-/// lock.
-pub(crate) fn refuse_in_doubt() -> Result<(), String> {
-    if txn::commit_outcome_unknown() {
-        return Err(
-            "an earlier write may or may not have been saved; nothing was changed, and the \
-             next call reads the bank again first"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-/// Why such a change failed, and what became of it.
+/// Why a change that is saved before memory takes it failed, and what became
+/// of it.
 pub(crate) fn not_saved(what: &str, e: tokio_postgres::Error) -> String {
     let e = crate::storage::error_text(&e);
     if txn::commit_outcome_unknown() {

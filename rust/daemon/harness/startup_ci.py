@@ -357,10 +357,10 @@ BANK_IDENTITY_CHECKS = (
     # A merge, rename or prune that PostgreSQL refuses fails and changes
     # nothing, and the same call again does its work.
     "episodes::save_tests::refused::a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work",
-    "episodes::save_tests::refused::a_waiting_episode_call_changes_nothing_after_an_unanswered_commit",
+    "episodes::save_tests::refused::an_episode_call_during_a_lost_commit_answer_never_works_from_old_memory",
     "episodes::save_tests::refused::a_merge_into_an_episode_below_a_source_takes_the_place_of_the_source",
     "episodes::save_tests::refused::renaming_again_repairs_the_titles_left_on_notes",
-    "episodes::save_tests::refused::a_close_does_not_take_back_a_title_whose_answer_was_lost",
+    "episodes::save_tests::refused::a_close_whose_title_was_not_confirmed_leaves_one_title",
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",

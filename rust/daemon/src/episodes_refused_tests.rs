@@ -164,6 +164,9 @@ enum Op {
     Rename,
     Title,
     Prune,
+    /// The empty episode gets a new title, or the one it has.
+    RenameEmpty,
+    KeepEmpty,
 }
 
 const OPS: [Op; 5] = [
@@ -177,6 +180,8 @@ const OPS: [Op; 5] = [
 struct Scenario {
     op: Op,
     n: String,
+    /// The two closed sessions and the open one.
+    ids: [String; 3],
     path: &'static str,
     body: Value,
 }
@@ -201,7 +206,27 @@ impl Scenario {
              VALUES ('{n} outcome', 'success', '{a_id}', 5)"
         ))
         .await;
+        if matches!(op, Op::Prune | Op::RenameEmpty | Op::KeepEmpty) {
+            side.exec(&format!(
+                "INSERT INTO episodes (id, title, started_at, ended_at) \
+                 VALUES ('{n}empty', '{n} empty', 1, 2)"
+            ))
+            .await;
+            let ws = &mut f.ready.write.lock().await;
+            let mut empty = ws.log.episodes[0].clone();
+            (empty.id, empty.title) = (format!("{n}empty"), format!("{n} empty"));
+            (empty.started_at, empty.ended_at) = (1.0, Some(2.0));
+            (empty.hint, empty.session_key, empty.parent_id) = (None, None, None);
+            ws.log.put(empty);
+        }
+        Scenario::call(op, n, [a_id, b_id, t_id])
+    }
+
+    /// Another call on the same episodes.
+    fn call(op: Op, n: String, ids: [String; 3]) -> Scenario {
+        let [a_id, b_id, t_id] = &ids;
         let sources = json!([a_id, b_id]);
+        let empty = format!("{n}empty");
         let (path, body) = match op {
             Op::Merge => (
                 "/api/episodes/merge",
@@ -216,22 +241,23 @@ impl Scenario {
                 json!({"id": a_id, "title": format!("{n} renamed")}),
             ),
             Op::Title => ("", json!({"title": format!("{n} renamed")})),
-            Op::Prune => {
-                side.exec(&format!(
-                    "INSERT INTO episodes (id, title, started_at, ended_at) \
-                     VALUES ('{n}empty', '{n} empty', 1, 2)"
-                ))
-                .await;
-                let ws = &mut f.ready.write.lock().await;
-                let mut empty = ws.log.episodes[0].clone();
-                (empty.id, empty.title) = (format!("{n}empty"), format!("{n} empty"));
-                (empty.started_at, empty.ended_at) = (1.0, Some(2.0));
-                (empty.hint, empty.session_key, empty.parent_id) = (None, None, None);
-                ws.log.episodes.push(empty);
-                ("/api/episodes/prune", json!({}))
-            }
+            Op::Prune => ("/api/episodes/prune", json!({})),
+            Op::RenameEmpty => (
+                "/api/episodes/rename",
+                json!({"id": empty, "title": format!("{n} filled")}),
+            ),
+            Op::KeepEmpty => (
+                "/api/episodes/rename",
+                json!({"id": empty, "title": format!("{n} empty")}),
+            ),
         };
-        Scenario { op, n, path, body }
+        Scenario {
+            op,
+            n,
+            ids,
+            path,
+            body,
+        }
     }
 
     /// The answer of a success, or the refusal.
@@ -305,6 +331,7 @@ impl Scenario {
                 check("more is gone", after.bank.len() + 1 == before.bank.len());
                 check("the count", out["deleted"] == 1);
             }
+            Op::RenameEmpty | Op::KeepEmpty => unreachable!("only in pairs"),
         }
         faults
     }
@@ -338,6 +365,7 @@ async fn a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work() {
                 ("entries", "UPDATE", true),
             ],
             Op::Prune => &[("episodes", "DELETE", false), ("episodes", "DELETE", true)],
+            Op::RenameEmpty | Op::KeepEmpty => unreachable!("only in pairs"),
         };
         for &refusal in refusals {
             n += 1;
@@ -401,40 +429,135 @@ async fn waits_for_the_lock<T>(f: &Fixture, ask: &mut (impl Future<Output = T> +
         .expect("the call reaches the write lock");
 }
 
-/// A call that was already waiting when another one's COMMIT went
-/// unanswered changes nothing: memory may be behind the bank until the next
-/// call has read it again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// Until both ends of the session `pid` know that it is gone.
+async fn gone(ready: &Ready, side: &Side, pid: i32) {
+    let ended = async {
+        loop {
+            let left = "SELECT count(*) FROM pg_stat_activity WHERE pid = $1";
+            let row = side.client.query_one(left, &[&pid]).await.unwrap();
+            if row.get::<_, i64>(0) == 0 && ready.storage.client().is_closed() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), ended).await;
+    ended.expect("the lost session ends");
+}
+
+/// Two scenarios print the same when they are in the same state: without
+/// their number, the ids and the times.
+fn plain(n: &str, what: String) -> String {
+    let varies = regex::Regex::new(r"[0-9a-f]{32}|\b\d{10}\.\d+").unwrap();
+    let what = varies.replace_all(&what, "…").into_owned();
+    what.replace(&format!("{n} "), "NN ")
+        .replace(&format!("{n}empty"), "NNempty")
+}
+
+/// The connection is cut after the database took the COMMIT of one call and
+/// before its answer arrived, while another call is made. A call that already
+/// waited holds the lost connection: it answers a failure, and made again it
+/// does its work. A call that gets the new connection before the first one
+/// has even heard of the loss reads the bank again and does its work at once.
+/// Either way the end is that of the two calls made one after the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_waiting_episode_call_changes_nothing_after_an_unanswered_commit() {
+async fn an_episode_call_during_a_lost_commit_answer_never_works_from_old_memory() {
     let side = Side::open().await;
-    let f = super::open("episode-in-doubt", YAML).await;
+    let wire = Wire::open().await;
+    let f = super::open_at("episode-lost-answer", YAML, wire.dsn.clone()).await;
+    let mut pairs: Vec<(Op, Op)> = OPS.iter().map(|&op| (op, op)).collect();
+    pairs.extend([
+        (Op::Rename, Op::Merge),
+        (Op::Merge, Op::Rename),
+        (Op::Title, Op::Merge),
+        (Op::RenameEmpty, Op::Prune),
+        (Op::Prune, Op::RenameEmpty),
+        (Op::RenameEmpty, Op::KeepEmpty),
+    ]);
     let mut faults: Vec<String> = Vec::new();
-    for (n, op) in OPS.into_iter().enumerate() {
-        let s = Scenario::new(&f, &side, op, n).await;
-        let before = state(&f, &side, &s.n).await;
-        let held = f.ready.write.lock().await;
-        let mut ask = Box::pin(s.ask(&f));
-        waits_for_the_lock(&f, &mut ask).await;
-        crate::txn::set_commit_outcome_unknown_for_test(true);
-        drop(held);
-        if let Ok(out) = ask.await {
-            faults.push(format!("{op:?} answered {out}"));
-        }
-        if state(&f, &side, &s.n).await != before {
-            faults.push(format!("{op:?} changed something"));
-        }
-        // The next call reads the bank again and does the work.
-        match s.ask(&f).await {
-            Err(out) => faults.push(format!("{op:?}: the next call answered {out}")),
-            Ok(out) => {
-                let after = state(&f, &side, &s.n).await;
-                let wrong = s.faults(&out, &before, &after);
-                faults.extend(wrong.into_iter().map(|w| format!("{op:?}: {w}")));
+    let mut n = 0;
+    for (first, second) in pairs {
+        let mut both = async || {
+            n += 1;
+            // Any of the two may need the empty episode.
+            let needs = [first, second];
+            let needs = needs.iter().find(|op| !OPS[..4].contains(op));
+            let made = Scenario::new(&f, &side, *needs.unwrap_or(&first), n).await;
+            let call = |op| Scenario::call(op, made.n.clone(), made.ids.clone());
+            (call(first), call(second), made.n.clone())
+        };
+        let seen = async |n: &str| plain(n, format!("{:#?}", state(&f, &side, n).await));
+        let said = |n: &str, out: &Result<Value, Value>| plain(n, format!("{out:?}"));
+
+        // One after the other, undisturbed.
+        let (one, two, n) = both().await;
+        let before = seen(&n).await;
+        one.ask(&f).await.unwrap();
+        let between = seen(&n).await;
+        assert_ne!(before, between, "{first:?}: the control changed nothing");
+        let answer = said(&n, &two.ask(&f).await);
+        let after = seen(&n).await;
+
+        for reconnects in [false, true] {
+            let at = format!("{second:?} after {first:?}, on the new connection: {reconnects}");
+            let (one, two, n) = both().await;
+            let ready = f.svc.ensure_init_inner().await.unwrap();
+            let pid = "SELECT pg_backend_pid()";
+            let pid = ready.storage.client().query_one(pid, &[]).await.unwrap();
+            let heard = crate::txn::unheard::arm();
+            wire.arm(super::At::Commit, super::Answer::Cut);
+            let mut one = Box::pin(one.ask(&f));
+            waits_for_the_lock(&f, &mut one).await;
+            let minute = std::time::Duration::from_secs(60);
+            let reached = tokio::time::timeout(minute, wire.state.reached.notified());
+            reached.await.expect("the COMMIT reaches the database");
+            assert!(f.ready.write.try_lock().is_err(), "{at}");
+            let mut asked = Box::pin(two.ask(&f));
+            if !reconnects {
+                waits_for_the_lock(&f, &mut asked).await;
+            }
+            wire.state.release.notify_one();
+            gone(&ready, &side, pid.get(0)).await;
+            if reconnects {
+                // Until it waits for the first call, be it to read the bank
+                // or, wrongly, to write.
+                while f.ready.writes.running() < 2 && !crate::txn::commit_outcome_unknown() {
+                    tokio::select! {
+                        out = &mut asked => panic!("{at}: it did not wait: {out:?}"),
+                        () = tokio::time::sleep(std::time::Duration::from_millis(5)) => (),
+                    }
+                }
+            }
+            drop(heard);
+            let (lost, mut out) = tokio::join!(one, asked);
+            if let Ok(out) = lost {
+                faults.push(format!("{at}: the call that lost its answer gave {out}"));
+            }
+            if !reconnects {
+                if let Ok(out) = &out {
+                    faults.push(format!("{at}: the waiting call answered {out}"));
+                }
+                // What the bank holds is what counts until it is read again.
+                let bank = |s: &str| s.split("    memory: ").next().unwrap().to_string();
+                let held = seen(&n).await;
+                if bank(&held) != bank(&between) {
+                    faults.push(format!("{at}: holds {held}, not {between}"));
+                }
+                out = two.ask(&f).await;
+            }
+            if said(&n, &out) != answer {
+                faults.push(format!("{at}: answered {}, not {answer}", said(&n, &out)));
+            }
+            let held = seen(&n).await;
+            if held != after {
+                faults.push(format!("{at}: in the end {held}, not {after}"));
             }
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+    super::start(&f, "last").await;
+    assert_bank_is_resident(&side, &f.ready, "after the last change").await;
 }
 
 /// A merge into an episode that lies below one of its sources puts it where
@@ -503,19 +626,15 @@ async fn renaming_again_repairs_the_titles_left_on_notes() {
 }
 
 /// Closing a session derives its title. When the answer to that save is
-/// lost, the close saved right after does not take the title back: the
-/// episode and its notes agree once the bank is read again. When the save is
-/// refused, the session still closes, under the title it had.
+/// lost, the episode and its notes agree on the title once the bank is read
+/// again, and closing it again closes it. When the save is refused, the
+/// session still closes, under the title it had.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_close_does_not_take_back_a_title_whose_answer_was_lost() {
+async fn a_close_whose_title_was_not_confirmed_leaves_one_title() {
     let side = Side::open().await;
-    let f = super::open("episode-close-title", YAML).await;
-    let title_of = |rows: Vec<tokio_postgres::Row>| {
-        let r = &rows[0];
-        let (title, stamp, closed): (String, String, bool) = (r.get(0), r.get(1), r.get(2));
-        (title, stamp, closed)
-    };
+    let wire = Wire::open().await;
+    let f = super::open_at("episode-close-title", YAML, wire.dsn.clone()).await;
     for lost in [true, false] {
         let key = format!("lost-{lost}");
         super::start(&f, &key).await;
@@ -523,21 +642,21 @@ async fn a_close_does_not_take_back_a_title_whose_answer_was_lost() {
         tool(&f, "memory_store", note, &key).await;
         let refusal = ("entries", "UPDATE", false);
         if lost {
-            // The registration's end commits first, then the title.
-            crate::txn::lost_answer::arm(2);
+            wire.arm(super::At::Commit, super::Answer::Lost);
         } else {
             refuse(&side, refusal).await;
         }
         close(&f, &key).await;
-        assert_eq!(crate::txn::commit_outcome_unknown(), lost);
-        if !lost {
+        if lost {
+            assert!(wire.fired(), "the title is saved first");
+            close(&f, &key).await;
+        } else {
             accept(&side, refusal).await;
         }
-        f.svc.ensure_init().await.unwrap();
         let sql = "SELECT e.title, n.episode_title, e.ended_at IS NOT NULL FROM episodes e \
                    JOIN entries n ON n.episode_id = e.id WHERE e.session_key = $1";
-        let rows = side.client.query(sql, &[&key]).await.unwrap();
-        let (title, stamp, closed) = title_of(rows);
+        let row = side.client.query_one(sql, &[&key]).await.unwrap();
+        let (title, stamp, closed): (String, String, bool) = (row.get(0), row.get(1), row.get(2));
         assert_eq!(title, stamp, "{key}");
         assert!(closed, "{key}");
         assert_eq!(crate::episodes::is_generic_title(&title), !lost, "{title}");

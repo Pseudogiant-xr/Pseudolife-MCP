@@ -4,7 +4,7 @@
 //! A supplied title must be text before a rename or new rollup starts.
 
 use super::console::Request;
-use crate::episodes::{Episode, WriteState, not_saved, refuse_in_doubt, upsert};
+use crate::episodes::{Episode, WriteState, not_saved, upsert};
 use crate::http::{json_response, py_strip};
 use crate::service::Ready;
 use axum::response::Response;
@@ -193,7 +193,6 @@ async fn rename(ready: &Arc<Ready>, id: Value, title: String) -> Result<Value, F
         return Ok(json!({"ok": false, "reason": refused.advice}));
     }
     let mut ws = ready.write.lock().await;
-    refuse_in_doubt().map_err(Failure::Raised)?;
     hashable(&id)?;
     let Some(i) = id.as_str().and_then(|id| ws.log.index(id)) else {
         return Ok(json!({
@@ -228,7 +227,6 @@ pub(crate) fn entry_counts(ready: &Ready) -> std::collections::HashMap<String, u
 /// memory. The episode log is not re-persisted.
 async fn prune(ready: &Arc<Ready>, include_open: bool) -> Result<Value, Failure> {
     let mut ws = ready.write.lock().await;
-    refuse_in_doubt().map_err(Failure::Raised)?;
     let counts = entry_counts(ready);
     let victims: Vec<String> = ws
         .log
@@ -329,7 +327,6 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
     let title = title_text(&body);
     let hint = body.get("hint").unwrap_or(&null);
     let mut ws = ready.write.lock().await;
-    refuse_in_doubt().map_err(Failure::Raised)?;
     let (mut sources, mut skipped_open, mut missing) = (Vec::new(), Vec::new(), Vec::new());
     for sid in source_ids(body.get("sources"))? {
         if !into.is_null() && py_eq(&sid, into) {

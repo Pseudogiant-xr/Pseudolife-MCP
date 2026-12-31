@@ -304,7 +304,8 @@ pub(crate) async fn retitle(
     i: usize,
     title: &str,
 ) -> Result<(), String> {
-    episodes::refuse_in_doubt()?;
+    // With nothing to save it would answer from memory alone.
+    ready.still_connected()?;
     let mut row = ws.log.episodes[i].clone();
     row.title = title.to_string();
     let entries: Vec<i64> = if crate::mutants::active("mcp-session-title-no-entry-stamp") {
