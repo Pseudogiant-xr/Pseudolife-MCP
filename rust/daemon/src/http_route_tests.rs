@@ -208,6 +208,19 @@ async fn the_board_check_in_says_why_the_board_is_off() {
     }
 }
 
+/// A session is closed for nobody without a bearer: the hook that ends it
+/// checks its caller itself.
+#[tokio::test]
+async fn ending_a_session_takes_a_bearer() {
+    let app = daemon_app(&[("PSEUDOLIFE_MCP_TOKEN", TOKEN)]);
+    let path = "/api/hook/session-end";
+    let body = Some(r#"{"session_id": "someone-elses"}"#);
+    let (status, kind, board, got) = answer(&app, "POST", path, None, body).await;
+    assert_eq!((status, kind.as_str(), board), (401, JSON, None));
+    assert_eq!(got["error"], "unauthorized");
+    assert!(got["hint"].is_string(), "{got}");
+}
+
 /// A pairing request that is not exactly a code and a token's hash is
 /// refused before the bank is asked, with the same answer for each fault. A
 /// good one reaches the bank, which is down here, unless there is no token.

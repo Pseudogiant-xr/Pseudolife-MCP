@@ -106,6 +106,7 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::behaviour_tests::each_search_logs_one_event_on_either_side_of_the_confidence_floor",
     "routes::console::bank_tests::behaviour_tests::an_expired_pointer_yields_to_request_session_headers",
     "routes::console::bank_tests::behaviour_tests::a_search_keeps_to_the_settings_and_the_board_wants_an_address",
+    "routes::console::bank_tests::behaviour_tests::stored_numbers_leave_a_search_as_python_wrote_them",
     "routes::signin::tests::a_browser_session_cannot_report_an_agent_wake",
     # A full band drops a note only with the commit that saves the next one.
     "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
@@ -119,6 +120,7 @@ BANK_IDENTITY_CHECKS = (
     "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_world_restore_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_restored_duplicate_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_restored_duplicate_whose_session_ends_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.

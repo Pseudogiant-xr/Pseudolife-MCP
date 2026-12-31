@@ -51,8 +51,8 @@ login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts the
 daemon on a disposable home per scenario, compares every response with the
 recording in `harness/goldens/` and exits non-zero on any difference. `--only`
 names the scenarios; the docstring of `run.py` says what is compared and which
-modes there are. Every scenario runs in a CI job (`rust/ci/inventory.py`
-refuses one that does not).
+modes there are. A CI job names every scenario (`rust/ci/inventory.py`
+refuses one that none names).
 `harness/test_recorded_scenarios_ci.py` runs eleven scenarios in CI, all but one
 also with a deliberate break it must notice; five of them (`db-lost`,
 `lease-held` and three `session-*`) have no recording, hold their expected

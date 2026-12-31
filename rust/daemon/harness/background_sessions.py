@@ -200,7 +200,8 @@ def session_rows(snapshot, table):
 # this scenario's: a daemon that starts records other things there too, and
 # which ones changes with the releases.
 SESSION_TABLES = ("client_sessions", "episodes", "entries", "meta")
-SESSION_META = ("cortex_dream_cursor", "deferred_empty_roots", "episode_tombstones", "writer_lease_epoch")
+SESSION_META = ("cortex_dream_cursor", "deferred_empty_roots", "episode_tombstones", "session_digest_cursor",
+                "writer_lease_epoch")
 
 
 def session_part(rows):

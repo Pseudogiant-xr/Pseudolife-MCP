@@ -17,6 +17,7 @@ EXCEPTIONS = {
     },
     'daemon_mutants': {
         'no-backoff': 'Not run by an H5 suite: test_recorded_scenarios_ci.py runs lease-held with it in the cli-store parity shard.',
+        'skip-lease-epoch': 'Not run by an H5 suite: test_recorded_scenarios_ci.py runs session-restart with it in the cli-store parity shard.',
     },
     'w1a_golden': {name: 'Holds its expected values itself; run.py live runs it against the Rust daemon alone.'
                    for name in ('db-lost', 'lease-held')},
@@ -42,7 +43,6 @@ DAEMON_CONTROLS = {
     'mcp-dream-rollback-audit-kept': ['mcp-dream-rollback'],
     'trace-no-trace': ['mcp-search-explain'],
     'auth-candidate-order': ['security-encoding-priority'],
-    'skip-lease-epoch': ['session-restart'],
     'pair-ignores-origin': ['security-open'],
     'health-omits-db': ['db-lost'],
     'body-limit-off': ['body-limits'],

@@ -1,18 +1,20 @@
-//! PostgreSQL commits a change and its answer is lost. Whatever the change
-//! writes, the bank then holds all of it, in memory as in PostgreSQL, and
-//! the same call made again adds nothing. These are the calls that write in
-//! most places: `random_bank_tests.rs` loses the answers of others, makes no
+//! The session ends around a change's COMMIT, so nobody hears its answer.
+//! When PostgreSQL never got the COMMIT, nothing of the change is left; when
+//! it did, the bank holds all of the change, in memory as in PostgreSQL. The
+//! same call made again then adds nothing, and the daemon's last save and
+//! next start keep it. These are the calls that write in most places: `random_bank_tests.rs` loses the answers of others, makes no
 //! consolidation or reinstatement, forgets no note a lesson rests on and
 //! brings back no world fact that was retired as a duplicate.
 //!
 //! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`), one fresh bank each.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::gate_tests::{Fixture, Who, call, count, execute, open, try_call_as};
+use super::gate_tests::{Fixture, Who, call, count, execute, fixture_dsn, open, try_call_as};
 use crate::graph_review_tools::slots::{Staged, Store, fingerprint};
 use crate::service::Ready;
 
@@ -62,14 +64,46 @@ async fn notes(ready: &Ready) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// The call, its COMMIT answered by nothing, and what the next call reads.
-async fn unanswered(f: &Fixture, tool: &str, args: &Value) -> Arc<Ready> {
-    crate::txn::lost_answer::arm(1);
+/// The call, whose session ends at its COMMIT, and what the next call reads.
+async fn unanswered(f: &Fixture, tool: &str, args: &Value, arrives: bool) -> Arc<Ready> {
+    let before = f.svc.ensure_init().await.unwrap();
+    let session = before.storage.client();
+    let sql = "SELECT pg_backend_pid()";
+    let pid: i32 = session.query_one(sql, &[]).await.unwrap().get(0);
+    crate::txn::lost_answer::cut(arrives);
     let told = again(f, tool, args).await.expect_err("the answer was lost");
     assert!(crate::txn::commit_outcome_unknown(), "{told}");
+    // PostgreSQL lets go of the bank a moment after the session ends.
+    let dsn = crate::storage::parse_dsn(&fixture_dsn()).unwrap();
+    let wait = Duration::from_secs(10);
+    let (side, _task) = crate::storage::connect(&dsn, wait).await.unwrap();
+    let deadline = Instant::now() + wait;
+    loop {
+        let sql = "SELECT count(*) FROM pg_stat_activity WHERE pid = $1";
+        let left: i64 = side.query_one(sql, &[&pid]).await.unwrap().get(0);
+        if left == 0 && session.is_closed() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the session never ended");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let ready = f.svc.ensure_init().await.unwrap();
     assert!(!crate::txn::commit_outcome_unknown());
     ready
+}
+
+/// What a landed change is checked after: its lost answer, the same call
+/// again, and the daemon's last save and next start.
+const LANDED: [&str; 3] = ["lost", "repeated", "restarted"];
+
+async fn restarted(f: Fixture, ready: Arc<Ready>) -> (Fixture, Arc<Ready>) {
+    drop(ready);
+    crate::background::Duties::autosave(f.svc.as_ref())
+        .await
+        .unwrap();
+    let f = Box::pin(f.reopen()).await;
+    let ready = f.ready.clone();
+    (f, ready)
 }
 
 /// The call as a reviewer, whom `memory_reinstate` asks for.
@@ -95,7 +129,7 @@ fn replaced(text: &str) -> (String, Option<String>) {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_consolidation_whose_answer_is_lost_is_whole() {
-    let f = holding("lost-consolidate", &[OLD, TWIN]).await;
+    let mut f = holding("lost-consolidate", &[OLD, TWIN]).await;
     // What the replaced notes said happened, and the fact one supplied.
     execute(
         &f.ready,
@@ -105,39 +139,49 @@ async fn a_consolidation_whose_answer_is_lost_is_whole() {
     )
     .await;
     let args = json!({"replaces": [OLD, TWIN], "new_text": NEW});
-    let ready = unanswered(&f, "memory_consolidate", &args).await;
-    for repeated in [false, true] {
-        if repeated {
-            let _ = again(&f, "memory_consolidate", &args).await;
+    let events = "SELECT count(*) FROM chronicle_events WHERE invalidated_at IS NOT NULL";
+    let traces = "SELECT count(*) FROM memory_trace_invalidations";
+    let mut ready = unanswered(&f, "memory_consolidate", &args, false).await;
+    assert_eq!(notes(&ready).await, [live(TWIN), live(OLD)]);
+    assert_eq!(count(&ready, events).await, 0);
+    assert_eq!(count(&ready, traces).await, 0);
+    ready = unanswered(&f, "memory_consolidate", &args, true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => drop(again(&f, "memory_consolidate", &args).await),
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
         }
         let want = [replaced(TWIN), replaced(OLD), live(NEW)];
-        assert_eq!(notes(&ready).await, want, "repeated: {repeated}");
-        let events = "SELECT count(*) FROM chronicle_events WHERE invalidated_at IS NOT NULL";
-        assert_eq!(count(&ready, events).await, 2);
-        let traces = "SELECT count(*) FROM memory_trace_invalidations";
-        assert_eq!(count(&ready, traces).await, 2);
+        assert_eq!(notes(&ready).await, want, "{after}");
+        assert_eq!(count(&ready, events).await, 2, "{after}");
+        assert_eq!(count(&ready, traces).await, 2, "{after}");
     }
 }
 
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_correction_whose_answer_is_lost_is_whole() {
-    let f = holding("lost-supersede", &[OLD]).await;
+    let mut f = holding("lost-supersede", &[OLD]).await;
     let args = json!({"old_text": OLD, "new_text": NEW});
-    let ready = unanswered(&f, "memory_supersede", &args).await;
-    for repeated in [false, true] {
-        if repeated {
-            let _ = again(&f, "memory_supersede", &args).await;
+    let mut ready = unanswered(&f, "memory_supersede", &args, false).await;
+    assert_eq!(notes(&ready).await, [live(OLD)]);
+    ready = unanswered(&f, "memory_supersede", &args, true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => drop(again(&f, "memory_supersede", &args).await),
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
         }
         let want = [replaced(OLD), live(NEW)];
-        assert_eq!(notes(&ready).await, want, "repeated: {repeated}");
+        assert_eq!(notes(&ready).await, want, "{after}");
     }
 }
 
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_reinstatement_whose_answer_is_lost_is_whole() {
-    let f = holding("lost-reinstate", &[OLD]).await;
+    let mut f = holding("lost-reinstate", &[OLD]).await;
     let args = json!({"old_text": OLD, "new_text": NEW});
     call(&f.app, "memory_supersede", args).await;
     assert_eq!(notes(&f.ready).await, [replaced(OLD), live(NEW)]);
@@ -155,15 +199,22 @@ async fn a_reinstatement_whose_answer_is_lost_is_whole() {
         "evidence_packet_sha256": sha("evidence"), "reviewer_ids": ["reviewer"],
         "reason": "the replacement was wrong",
     });
-    let ready = unanswered(&f, "memory_reinstate", &args).await;
-    for repeated in [false, true] {
-        if repeated {
-            let out = again(&f, "memory_reinstate", &args).await.unwrap();
-            assert_eq!(out["action"], "already_reinstated", "{out}");
+    let decisions = "SELECT count(*) FROM entry_reinstatement_decisions";
+    let mut ready = unanswered(&f, "memory_reinstate", &args, false).await;
+    assert_eq!(notes(&ready).await, [replaced(OLD), live(NEW)]);
+    assert_eq!(count(&ready, decisions).await, 0);
+    ready = unanswered(&f, "memory_reinstate", &args, true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => {
+                let out = again(&f, "memory_reinstate", &args).await.unwrap();
+                assert_eq!(out["action"], "already_reinstated", "{out}");
+            }
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
         }
-        assert_eq!(notes(&ready).await, [live(OLD), live(NEW)]);
-        let decisions = "SELECT count(*) FROM entry_reinstatement_decisions";
-        assert_eq!(count(&ready, decisions).await, 1);
+        assert_eq!(notes(&ready).await, [live(OLD), live(NEW)], "{after}");
+        assert_eq!(count(&ready, decisions).await, 1, "{after}");
     }
 }
 
@@ -171,7 +222,7 @@ async fn a_reinstatement_whose_answer_is_lost_is_whole() {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_forget_whose_answer_is_lost_is_whole() {
-    let f = holding("lost-forget", &[OLD, OTHER]).await;
+    let mut f = holding("lost-forget", &[OLD, OTHER]).await;
     // The lesson as a dream leaves it, and an event the note told of.
     execute(
         &f.ready,
@@ -194,16 +245,25 @@ async fn a_forget_whose_answer_is_lost_is_whole() {
     f.ready.lessons.write(|s| *s = lessons.unwrap());
     assert_eq!(f.ready.lessons.snapshot().current_records().count(), 1);
     let args = json!({"scope": "memory", "text": OLD});
-    let ready = unanswered(&f, "memory_forget", &args).await;
-    for repeated in [false, true] {
-        if repeated {
-            let out = again(&f, "memory_forget", &args).await.unwrap();
-            assert_eq!(out["deleted_count"], 0, "{out}");
+    let mut ready = unanswered(&f, "memory_forget", &args, false).await;
+    assert_eq!(notes(&ready).await, [live(OTHER), live(OLD)]);
+    assert_eq!(ready.lessons.snapshot().current_records().count(), 1);
+    let events = "SELECT count(*) FROM chronicle_events";
+    assert_eq!(count(&ready, events).await, 1);
+    ready = unanswered(&f, "memory_forget", &args, true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => {
+                let out = again(&f, "memory_forget", &args).await.unwrap();
+                assert_eq!(out["deleted_count"], 0, "{out}");
+            }
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
         }
-        assert_eq!(notes(&ready).await, [live(OTHER)]);
+        assert_eq!(notes(&ready).await, [live(OTHER)], "{after}");
         assert_eq!(ready.lessons.snapshot().current_records().count(), 0);
         for (rows, sql) in [
-            (0, "SELECT count(*) FROM chronicle_events"),
+            (0, events),
             (0, "SELECT count(*) FROM lessons WHERE status = 'current'"),
             (1, "SELECT count(*) FROM lessons WHERE status = 'retired'"),
             (
@@ -211,7 +271,7 @@ async fn a_forget_whose_answer_is_lost_is_whole() {
                 "SELECT count(*) FROM store_decisions WHERE decided_by = 'source_cascade'",
             ),
         ] {
-            assert_eq!(count(&ready, sql).await, rows, "{sql}");
+            assert_eq!(count(&ready, sql).await, rows, "{after}: {sql}");
         }
     }
 }
@@ -266,20 +326,26 @@ fn restore() -> Value {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_world_restore_whose_answer_is_lost_is_whole() {
-    let (f, _) = one_forgotten("lost-restore").await;
-    let ready = unanswered(&f, RESTORE, &restore()).await;
-    assert_eq!(world(&ready).await, (both(), 1));
-    let out = again(&f, RESTORE, &restore()).await.unwrap();
-    assert_eq!(out["reason"], "slot_live", "{out}");
-    assert_eq!(world(&ready).await, (both(), 1));
+    let (mut f, _) = one_forgotten("lost-restore").await;
+    let mut ready = unanswered(&f, RESTORE, &restore(), false).await;
+    assert_eq!(world(&ready).await, (vec!["os".to_string()], 0));
+    ready = unanswered(&f, RESTORE, &restore(), true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => {
+                let out = again(&f, RESTORE, &restore()).await.unwrap();
+                assert_eq!(out["reason"], "slot_live", "{out}");
+            }
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
+        }
+        assert_eq!(world(&ready).await, (both(), 1), "{after}");
+    }
 }
 
-/// A fact the dream retired as a duplicate comes back in one transaction,
-/// which reads the bank itself when its answer is lost.
-#[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_restored_duplicate_whose_answer_is_lost_is_whole() {
-    let (f, [kept, dropped, retired]) = one_forgotten("lost-curated-restore").await;
+/// A host with one world fact that the dream retired as a duplicate.
+async fn one_duplicate(label: &str) -> Fixture {
+    let (f, [kept, dropped, retired]) = one_forgotten(label).await;
     // The evidence that the dream writes beside the retired record.
     let evidence = json!({
         "_curation_retired_fingerprint": fingerprint(&retired),
@@ -292,6 +358,15 @@ async fn a_restored_duplicate_whose_answer_is_lost_is_whole() {
     let sql = "UPDATE store_decisions SET record = record || $1 WHERE action = 'retire'";
     let client = f.ready.storage.client();
     assert_eq!(client.execute(sql, &[&evidence]).await.unwrap(), 1);
+    f
+}
+
+/// It comes back in one transaction, which reads the bank itself when its
+/// answer is lost on a session that goes on.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_restored_duplicate_whose_answer_is_lost_is_whole() {
+    let f = one_duplicate("lost-curated-restore").await;
     // PostgreSQL refuses the restore's record: nothing of it remains.
     execute(
         &f.ready,
@@ -315,4 +390,25 @@ async fn a_restored_duplicate_whose_answer_is_lost_is_whole() {
     let out = again(&f, RESTORE, &restore()).await.unwrap();
     assert_eq!(out["restored"], 0, "{out}");
     assert_eq!(world(&ready).await, (both(), 1));
+}
+
+/// And when the session ends with the answer.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_restored_duplicate_whose_session_ends_is_whole() {
+    let mut f = one_duplicate("cut-curated-restore").await;
+    let mut ready = unanswered(&f, RESTORE, &restore(), false).await;
+    assert_eq!(world(&ready).await, (vec!["os".to_string()], 0));
+    ready = unanswered(&f, RESTORE, &restore(), true).await;
+    for after in LANDED {
+        match after {
+            "repeated" => {
+                let out = again(&f, RESTORE, &restore()).await.unwrap();
+                assert_eq!(out["restored"], 0, "{out}");
+            }
+            "restarted" => (f, ready) = restarted(f, ready).await,
+            _ => {}
+        }
+        assert_eq!(world(&ready).await, (both(), 1), "{after}");
+    }
 }

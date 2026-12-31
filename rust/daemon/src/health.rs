@@ -655,13 +655,14 @@ mod tests {
     /// A retired setting and an unknown section do not stop the daemon.
     #[tokio::test]
     async fn payload_reports_the_settings_and_the_build() {
+        let data = dir("settings");
         let shown = |yaml: &str, set: &[(&'static str, &'static str)], auth: bool| {
             let set = set.to_vec();
             let look = move |k: &str| set.iter().find(|v| v.0 == k).map(|v| v.1.to_string());
             Service::new(
                 crate::config::load_str(yaml).unwrap(),
                 crate::config::DaemonEnv::from_env(&look).unwrap(),
-                std::path::PathBuf::from("__settings_test_without_storage__"),
+                data.clone(),
                 String::new(),
                 auth,
             )
@@ -693,8 +694,13 @@ mod tests {
             json!({"check_releases": false, "latest_release": null, "checked_at": 0.0,
                 "unattended_clients": true, "unattended_daemon": true})
         );
-        assert!(p.get("build").is_none());
+        assert!(p.get("build").is_none() && p.get("last_backup").is_none());
+        // What each holds has tests of its own.
+        assert_eq!(p["hooks_digest"], json!(hooks_digest(None).unwrap()));
+        assert!(p["memory"]["source"].is_string());
 
+        let backup = r#"{"created_at": "2026-10-09T00:00:00Z", "rotation": "held"}"#;
+        std::fs::write(data.join("last-backup.json"), backup).unwrap();
         let service = shown(
             "memory:\n  dream:\n    enabled: true\n    extractor_source: config\n    \
              extractor_base_url: http://127.0.0.1:9/v1\n    extractor_model: m\n",
@@ -715,6 +721,8 @@ mod tests {
             json!({"git_sha": "abc123", "dirty": null, "built_at": "unknown",
                 "source": "unknown"})
         );
+        assert_eq!(p["last_backup"]["rotation"], "held");
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

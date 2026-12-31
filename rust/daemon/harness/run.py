@@ -670,7 +670,9 @@ def take_leases(dsns):
 
 def release(holders):
     for h in holders:
-        h.close()
+        # PostgreSQL lets go of a closed session's lock a moment later.
+        with h:
+            h.execute("SELECT pg_advisory_unlock_all()")
     holders.clear()
 
 

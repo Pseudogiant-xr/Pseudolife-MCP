@@ -2,7 +2,7 @@
 
 Since the Python freeze (14 November 2026) the contract is: every accepted CLI row
 replays its committed goldens in a parity shard or is named in
-parity_scope.UNREPLAYED_ROWS, and every daemon scenario runs in one; no job a
+parity_scope.UNREPLAYED_ROWS, and a step of one names every daemon scenario; no job a
 pull request, batch, master push, schedule or manual CI starts compares against
 a live Python oracle. Only the explicitly selected manual stress dispatch is exempt.
 """
@@ -215,8 +215,9 @@ def check(workflow):
     assert set(rows) == golden_rows | set(UNREPLAYED_ROWS), 'accepted row neither replayed nor named unreplayed'
     assert set(ROW_SUITES) == golden_rows, 'parity scope routes a row no shard replays'
 
-    # Every daemon scenario (rust/daemon/harness/run.py SCENARIOS) runs in a
-    # parity step, against its committed golden or the values it holds itself.
+    # A parity step names every daemon scenario (rust/daemon/harness/run.py
+    # SCENARIOS). run.py golden skips one that holds its expected values
+    # itself, so such a scenario belongs in SCENARIO_FILES.
     golden_scenarios = set()
     for step in parity['steps']:
         for words in commands(step.get('run', '')):

@@ -395,6 +395,7 @@ def test_a_bank_is_judged_once_the_reaper_wrote_all_and_dreamed_once(tmp_path, m
     ("extra-client", "public.client_sessions"),
     ("extra-episode", "public.episodes"),
     ("extra-entry", "public.entries"),
+    ("meta-write", "session_digest_cursor"),
     ("title", "public.episodes"),
     ("swap", "empty root must close before the work root"),
     ("later-tick", "different reaper ticks"),
@@ -467,6 +468,8 @@ def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
         after["episodes"].append(dict(episodes["work fixture"], id="extra"))
     elif effect == "extra-entry":
         after["entries"].append(dict(entry, id=50))
+    elif effect == "meta-write":
+        next(row for row in after["meta"] if row["key"] == "session_digest_cursor")["value"] = {"ts": 1}
     elif effect == "title":
         episodes["work fixture"]["title"] += " changed"
         entry["episode_title"] = episodes["work fixture"]["title"]

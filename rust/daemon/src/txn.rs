@@ -85,30 +85,53 @@ async fn finish(client: &Client, command: &str) -> Result<(), tokio_postgres::Er
     Ok(())
 }
 
-/// A test's lost answer: a COMMIT that took effect is reported as failed.
+/// A test's lost answer: a COMMIT that took effect is reported as failed, or
+/// the session ends around it.
 #[cfg(test)]
 pub(crate) mod lost_answer {
     use super::{Client, Ordering};
+    use std::sync::atomic::{AtomicU8, AtomicU32};
 
-    static LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static CUT: AtomicU8 = AtomicU8::new(NOWHERE);
+    const NOWHERE: u8 = 0;
+    pub(super) const BEFORE: u8 = 1;
+    const AFTER: u8 = 2;
 
     /// The answer of the `nth` COMMIT from now is lost.
     pub(crate) fn arm(nth: u32) {
         LEFT.store(nth, Ordering::SeqCst);
     }
 
+    /// The session ends at the next COMMIT: after it took effect when it
+    /// `arrives`, else before it is sent. No answer comes either way.
+    pub(crate) fn cut(arrives: bool) {
+        CUT.store(if arrives { AFTER } else { BEFORE }, Ordering::SeqCst);
+    }
+
+    pub(super) async fn end_session(client: &Client, at: u8) -> Result<(), tokio_postgres::Error> {
+        let armed = CUT.compare_exchange(at, NOWHERE, Ordering::SeqCst, Ordering::SeqCst);
+        if armed.is_err() {
+            return Ok(());
+        }
+        let sql = "SELECT pg_terminate_backend(pg_backend_pid())";
+        client.batch_execute(sql).await
+    }
+
     pub(super) async fn apply(
         client: &Client,
         committed: Result<(), tokio_postgres::Error>,
     ) -> Result<(), tokio_postgres::Error> {
+        committed?;
+        end_session(client, AFTER).await?;
         let left = LEFT.load(Ordering::SeqCst);
-        if committed.is_err() || left == 0 {
-            return committed;
+        if left == 0 {
+            return Ok(());
         }
         LEFT.store(left - 1, Ordering::SeqCst);
         match left {
             1 => client.batch_execute("SELECT 1/0").await,
-            _ => committed,
+            _ => Ok(()),
         }
     }
 }
@@ -150,6 +173,8 @@ where
                     // the flag as it drops, so no read is served from the
                     // resident copy before the next transaction notices.
                     let abandoned = CommitInFlight;
+                    #[cfg(test)]
+                    let _ = lost_answer::end_session(client, lost_answer::BEFORE).await;
                     let committed = finish(client, "COMMIT").await;
                     #[cfg(test)]
                     let committed = lost_answer::apply(client, committed).await;
