@@ -464,6 +464,21 @@ fn toml_remove(data: &mut toml::Value, way: &[String]) {
     }
 }
 
+/// The numbers of the lines in which `text` sets anything at `way`, without
+/// comments and empty lines of their own. None where they cannot be told.
+pub(super) fn toml_lines(text: &str, way: &[String]) -> Vec<usize> {
+    let ours = |names: &[String]| names.starts_with(way);
+    statements(text)
+        .into_iter()
+        .flatten()
+        .filter(|statement| statement.names.as_deref().is_some_and(ours))
+        .flat_map(|statement| {
+            let first = text[..statement.range.start].matches('\n').count() + 1;
+            first..first + text[statement.range].lines().count()
+        })
+        .collect()
+}
+
 /// `text` without the tables and settings at `ways`; one that is not there is
 /// passed over. `None` when there was nothing to take out.
 pub(super) fn toml_without(text: &str, ways: &[Vec<String>]) -> Result<Option<String>, String> {

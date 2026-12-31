@@ -99,6 +99,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     if base.join("bin") == bin {
         let others = entries(base, |name| {
             !matches!(name, "bin" | "runtimes" | "extractor-settings")
+                && !super::files::LOCKS.contains(&name)
         });
         for path in others {
             plan.stays(

@@ -217,6 +217,16 @@ impl Home {
 
     /// `uninstall` in a process of its own, which ends at step `stop`.
     fn run_until(&self, stop: Option<u32>, arguments: &[&str]) -> (i32, String) {
+        self.run_with(None, stop, arguments)
+    }
+
+    /// The same with `PSEUDOLIFE_MCP_DATA_DIR` set to `data`.
+    fn run_with(
+        &self,
+        data: Option<&Path>,
+        stop: Option<u32>,
+        arguments: &[&str],
+    ) -> (i32, String) {
         let tools = self.path("stand-in");
         std::fs::create_dir_all(tools.join("systemd/private")).unwrap();
         #[cfg(unix)]
@@ -264,6 +274,9 @@ impl Home {
             crate::fault::STOP_AT,
         ] {
             child.env_remove(name);
+        }
+        if let Some(data) = data {
+            child.env("PSEUDOLIFE_MCP_DATA_DIR", data);
         }
         if let Some(stop) = stop {
             child.env(crate::fault::STOP_AT, stop.to_string());
@@ -399,11 +412,244 @@ fn a_hooks_file_with_nothing_but_our_hooks_goes() {
     assert_eq!(home.files(), before, "{text}");
 }
 
-/// One row of the kill table; false when the run has no step `stop`.
-fn stopped_at(stop: u32, before: &Files) -> bool {
+/// A folder of the user's in which every name is also one of ours.
+fn theirs(home: &Home, name: &str) {
+    for file in [
+        "downloads/a",
+        "locks/a",
+        "watch/a",
+        "digests/a",
+        "tunnel/a",
+        "banks/a",
+        "agent-state/a",
+        "github.token",
+        "claude-shim.log",
+        "notes",
+    ] {
+        home.write(&format!("{name}/{file}"), "mine");
+    }
+}
+
+/// Only our own folder is ours by its names. The one that the user named for
+/// Pseudolife's data stays as it is.
+#[test]
+fn a_data_folder_of_the_users_own_keeps_everything_in_it() {
+    let home = Home::new();
+    theirs(&home, "mine");
+    let before = home.files();
+    home.install();
+    let mine = home.path("mine");
+    let (code, text) = home.run_with(Some(&mine), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.files(), before, "{text}");
+    assert!(!home.path(".pseudolife-mcp").exists(), "{text}");
+    let own = Path::new("~").join(".pseudolife-mcp");
+    for named in [
+        format!("this computer's logins in {}", own.display()),
+        format!(
+            "the folder {}, which PSEUDOLIFE_MCP_DATA_DIR names",
+            Path::new("~").join("mine").display()
+        ),
+    ] {
+        assert!(text.contains(&named), "{named}: {text}");
+    }
+    let (code, text) = home.run_with(Some(&mine), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("is not installed here"), "{text}");
+    assert_eq!(home.files(), before, "{text}");
+    // One that is not there is not made.
+    home.install();
+    let (code, text) = home.run_with(Some(&home.path("none")), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!home.path("none").exists(), "{text}");
+}
+
+/// The variable can also name our own folder, or one inside it.
+#[test]
+fn a_variable_that_names_our_own_folder_keeps_nothing_of_ours() {
+    let home = Home::new();
+    let before = home.files();
+    home.install();
+    let own = home.path(".pseudolife-mcp");
+    let (code, text) = home.run_with(Some(&own.join("")), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.files(), before, "{text}");
+    assert!(!own.exists() && !text.contains("DATA_DIR"), "{text}");
+    home.install();
+    theirs(&home, ".pseudolife-mcp/downloads/x");
+    let inside = home.path(".pseudolife-mcp/downloads/x");
+    let (code, text) = home.run_with(Some(&inside), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        home.read(".pseudolife-mcp/downloads/x/github.token"),
+        "mine"
+    );
+    assert!(!own.join("claude-code.token").exists(), "{text}");
+}
+
+/// The folder of the program is also that of the retired lite tier's bank,
+/// which the guide has the variable name.
+#[test]
+fn a_variable_that_names_the_programs_folder_leaves_the_bank_in_it() {
     let home = Home::new();
     home.install();
-    let (code, text) = home.run_until(Some(stop), &["--yes"]);
+    let layout = home.layout();
+    let base = layout.root.parent().unwrap();
+    for name in ["embedded_pg", "downloads"] {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+        std::fs::write(base.join(name).join("a"), "mine").unwrap();
+    }
+    let (code, text) = home.run_with(Some(base), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!layout.root.exists() && !layout.launcher.exists(), "{text}");
+    let mut left: Vec<_> = std::fs::read_dir(base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["downloads", "embedded_pg"], "{text}");
+    assert!(!home.path(".pseudolife-mcp").exists(), "{text}");
+}
+
+/// An update holds the lock in the folder that it works in, and the record
+/// of a bank is in the same one. Each can be in either folder.
+#[test]
+fn an_update_or_a_bank_in_either_folder_stops_it() {
+    let home = Home::new();
+    theirs(&home, "mine");
+    home.install();
+    let mine = home.path("mine");
+    let files = || {
+        let mut files = home.files();
+        files.retain(|name, _| !name.contains("/update.lock"));
+        files
+    };
+    let before = files();
+    for folder in [mine.clone(), home.path(".pseudolife-mcp")] {
+        let lock = crate::cli::update::UpdateLock::acquire_in(&folder, None).unwrap();
+        let (code, text) = home.run_with(Some(&mine), None, &["--yes"]);
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("update is running"), "{text}");
+        drop(lock);
+        assert_eq!(files(), before);
+        let record = folder.join("update-engine/docker-compose.release-accepted.json");
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, "{}").unwrap();
+        let (code, text) = home.run_with(Some(&mine), None, &["--yes"]);
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("a memory bank of its own"), "{text}");
+        std::fs::remove_dir_all(record.parent().unwrap()).unwrap();
+        assert_eq!(files(), before);
+    }
+}
+
+/// A marketplace that follows a branch or a source of the user's choice is a
+/// setting of theirs. One as setup or the updater writes it goes.
+#[test]
+fn a_marketplace_that_the_user_chose_stays_and_is_named() {
+    const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+    let codex_clone = ".codex/.tmp/marketplaces/pseudolife-mcp/x";
+    let claude_clone = ".claude/plugins/marketplaces/pseudolife-mcp/x";
+    let known = ".claude/plugins/known_marketplaces.json";
+    let with = |url: &str, reference: Option<&str>| {
+        let home = Home::new();
+        home.write(known, "{\"mine\": {}}");
+        home.change(
+            ".claude/settings.json",
+            "\"enabledPlugins\"",
+            "\"extraKnownMarketplaces\": {\"mine\": {}},\n  \"enabledPlugins\"",
+        );
+        let mut before = home.files();
+        home.install();
+        let codex = reference.map_or(String::new(), |name| format!("ref = \"{name}\"\n"));
+        let codex = format!(
+            "\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{url}\"\n{codex}"
+        );
+        let config = home.read(".codex/config.toml");
+        home.write(
+            ".codex/config.toml",
+            &format!(
+                "{config}{codex}\n[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n"
+            ),
+        );
+        let claude = reference.map_or(String::new(), |name| format!(", \"ref\": \"{name}\""));
+        let claude = format!(
+            "\"pseudolife-mcp\": {{\"source\": {{\"source\": \"git\", \"url\": \"{url}\"{claude}}}}}"
+        );
+        home.write(known, &format!("{{\"mine\": {{}}, {claude}}}"));
+        home.change(
+            ".claude/settings.json",
+            "{\"mine\": {}}",
+            &format!("{{\"mine\": {{}}, {claude}}}"),
+        );
+        for clone in [codex_clone, claude_clone] {
+            home.write(clone, "x");
+        }
+        home.write(
+            ".codex/plugins/cache/pseudolife-mcp/pseudolife-memory/x",
+            "x",
+        );
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        if home.path(codex_clone).exists() {
+            // Theirs: only the plugin and our settings beside it went.
+            before.insert(codex_clone.into(), "x".into());
+            before.insert(claude_clone.into(), "x".into());
+            before.insert(known.into(), home.read(known));
+            for file in [".codex/config.toml", ".claude/settings.json"] {
+                before.insert(file.into(), home.read(file));
+            }
+            assert!(home.read(".codex/config.toml").contains(codex.trim()));
+            for file in [known, ".claude/settings.json"] {
+                assert!(home.read(file).contains(&claude), "{file}: {text}");
+            }
+            assert!(!home.read(".codex/config.toml").contains("plugins"));
+            let (code, again) = home.run(&["--yes"]);
+            assert_eq!(code, 0, "{again}");
+            assert!(again.contains("is not installed here"), "{again}");
+        }
+        assert_eq!(home.files(), before, "{text}");
+        text
+    };
+    for (url, reference, why) in [
+        (
+            URL,
+            Some("my-branch"),
+            "it follows my-branch, which you chose",
+        ),
+        (
+            "https://example.com/fork.git",
+            None,
+            "it names another source",
+        ),
+    ] {
+        let text = with(url, reference);
+        for file in ["config.toml", "settings.json", "known_marketplaces.json"] {
+            let line = text.lines().find(|line| {
+                line.contains("the marketplace pseudolife-mcp in") && line.contains(file)
+            });
+            assert!(
+                line.is_some_and(|line| line.contains(why)),
+                "{file}: {text}"
+            );
+        }
+    }
+    for reference in [None, Some("v0.34.0")] {
+        let text = with(URL, reference);
+        assert!(!text.contains("the marketplace"), "{text}");
+    }
+}
+
+/// One row of the kill table; false when the run has no step `stop`.
+fn stopped_at(stop: u32, before: &Files, data: Option<&str>) -> bool {
+    let home = Home::new();
+    let data = data.map(|name| {
+        theirs(&home, name);
+        home.path(name)
+    });
+    let data = data.as_deref();
+    home.install();
+    let (code, text) = home.run_with(data, Some(stop), &["--yes"]);
     if code == 0 {
         return false;
     }
@@ -436,12 +682,13 @@ fn stopped_at(stop: u32, before: &Files) -> bool {
             assert!(
                 name.starts_with(&base)
                     || name == ".local/bin/pseudolife-mcp"
-                    || name.starts_with(".pseudolife-mcp/update.lock"),
+                    || name.starts_with(".pseudolife-mcp/update.lock")
+                    || (data.is_some() && name.starts_with("mine/update.lock")),
                 "stop {stop}: {name}"
             );
         }
     }
-    let (code, text) = home.run(&["--yes"]);
+    let (code, text) = home.run_with(data, None, &["--yes"]);
     assert_eq!(code, 0, "stop {stop}: {text}");
     let mut left = home.files();
     // Between the exchange of a file and the removal of its earlier copy,
@@ -460,14 +707,24 @@ fn stopped_at(stop: u32, before: &Files) -> bool {
 
 #[test]
 fn a_run_that_stops_after_any_step_works_and_is_finished_by_the_next() {
+    for data in [None, Some("mine")] {
+        every_stop(data);
+    }
+}
+
+fn every_stop(data: Option<&str>) {
     use std::sync::atomic::{AtomicU32, Ordering};
-    let before = Home::new().files();
+    let home = Home::new();
+    if let Some(name) = data {
+        theirs(&home, name);
+    }
+    let before = home.files();
     let next = AtomicU32::new(1);
     let steps = AtomicU32::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                while stopped_at(next.fetch_add(1, Ordering::SeqCst), &before) {
+                while stopped_at(next.fetch_add(1, Ordering::SeqCst), &before, data) {
                     steps.fetch_add(1, Ordering::SeqCst);
                 }
             });
@@ -858,7 +1115,7 @@ fn a_project_that_codex_could_not_open_any_more_stops_it_first() {
     for project in ["one", "two"] {
         home.write(
             &format!("{project}/.codex/config.toml"),
-            "model = \"y\"\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_AGENT_LABEL = \"p\"\n",
+            "model = \"y\"\ndeveloper_instructions = \"Ask pseudolife-memory first.\"\n\n[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_AGENT_LABEL = \"p\"\n",
         );
         let folder = serde_json::json!(home.path(project));
         trusted.push_str(&format!(
@@ -874,8 +1131,19 @@ fn a_project_that_codex_could_not_open_any_more_stops_it_first() {
         let file = home.path(project).join(".codex").join("config.toml");
         assert!(text.contains(&file.display().to_string()), "{text}");
     }
-    assert!(text.contains("line(s) 3-4"), "{text}");
+    assert!(text.contains("Delete line(s) 4-5 of that file"), "{text}");
     assert_eq!(home.files(), before);
+    // Lines that cannot be told apart from the user's are not named.
+    home.write(
+        "one/.codex/config.toml",
+        "mcp_servers = { other = { command = \"o\" }, pseudolife-memory = { required = true } }\n",
+    );
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains("Delete the setting mcp_servers.pseudolife-memory of that file"),
+        "{text}"
+    );
 }
 
 #[test]

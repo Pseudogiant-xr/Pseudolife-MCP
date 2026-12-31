@@ -93,14 +93,22 @@ fn item(name: &str) -> Item {
     }
 }
 
-/// What is in `folder`, by name.
-fn found(folder: &Path) -> Vec<(PathBuf, Item)> {
-    let mut found: Vec<_> = std::fs::read_dir(folder)
+/// What is in our own folder, by name.
+fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
+    let theirs = machine
+        .elsewhere()
+        .and_then(|folder| std::fs::canonicalize(folder).ok());
+    let mut found: Vec<_> = std::fs::read_dir(machine.own())
         .into_iter()
         .flatten()
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            Some((entry.path(), item(&entry.file_name().to_string_lossy())))
+            let item = item(&entry.file_name().to_string_lossy());
+            // The user's folder can be below ours.
+            let holds = theirs.as_ref().is_some_and(|theirs| {
+                std::fs::canonicalize(entry.path()).is_ok_and(|path| theirs.starts_with(path))
+            });
+            Some((entry.path(), if holds { Item::Unknown } else { item }))
         })
         .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -121,9 +129,12 @@ fn settings_notes() -> Option<PathBuf> {
 
 pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     const GROUP: &str = "Files";
-    let all = found(&machine.data);
-    let shown = machine.shown(&machine.data);
-    if machine.data.join("tunnel").is_dir() {
+    let all = found(machine);
+    let shown = machine.shown(&machine.own());
+    if all
+        .iter()
+        .any(|(path, item)| *item == Item::Working && path.ends_with("tunnel"))
+    {
         plan.notes.push(format!(
             "The folder of the earlier ChatGPT tunnel goes, too. It can hold an OpenAI key that still works. If no other computer uses that tunnel, take its access back first: {}",
             crate::cli::tunnel::GUIDE_URL
@@ -132,7 +143,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let mut remove = |what: String, wanted: Item| {
         if all.iter().any(|(_, item)| *item == wanted) {
             plan.step(GROUP, what, move || {
-                for (path, item) in found(&machine.data) {
+                for (path, item) in found(machine) {
                     if item == wanted {
                         remove_folder(&path)?;
                         crate::fault::point();
@@ -182,23 +193,50 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             ),
         );
     }
+    if let Some(folder) = machine.elsewhere() {
+        let login = if folder.join(UPDATE_LOGIN).is_file() {
+            format!("; the file {UPDATE_LOGIN} in it is a login of Pseudolife's scheduled update")
+        } else {
+            String::new()
+        };
+        plan.stays(
+            GROUP,
+            format!(
+                "the folder {}, which PSEUDOLIFE_MCP_DATA_DIR names (this command does not look for Pseudolife's files there{login})",
+                machine.shown(folder)
+            ),
+        );
+    }
+}
+
+/// The login that an earlier release wrote for the scheduled update.
+const UPDATE_LOGIN: &str = "unattended-update.token";
+
+/// The files of an update's lock.
+pub(super) const LOCKS: [&str; 2] = ["update.lock", "update.lock.pid"];
+
+/// Those in our own folder and in the one that the user named.
+fn locks(machine: &Machine) -> Vec<PathBuf> {
+    let folders = [Some(machine.own()), machine.elsewhere().map(Path::to_owned)];
+    folders
+        .into_iter()
+        .flatten()
+        .flat_map(|folder| LOCKS.map(|name| folder.join(name)))
+        .filter(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+        .collect()
 }
 
 pub(super) fn locks_left(machine: &Machine) -> bool {
-    found(&machine.data)
-        .iter()
-        .any(|(_, item)| *item == Item::Lock)
+    !locks(machine).is_empty()
 }
 
-/// Removes the lock files after their lock is released, and the folder when
-/// nothing is left in it.
+/// Removes the lock files after their lock is released, and our own folder
+/// when nothing is left in it.
 pub(super) fn finish(machine: &Machine) {
-    for (path, item) in found(&machine.data) {
-        if item == Item::Lock {
-            let _ = std::fs::remove_file(path);
-        }
+    for path in locks(machine) {
+        let _ = std::fs::remove_file(path);
     }
-    let _ = std::fs::remove_dir(&machine.data);
+    let _ = std::fs::remove_dir(machine.own());
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use crate::cli::connect::pyjson::{self, Dict, J};
 use crate::cli::entries::json::{self, Part, Place};
 use crate::cli::entries::{DESKTOP_SERVER, FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use crate::runtime::registrations;
+use crate::setup::codex::marketplace;
 use std::path::{Path, PathBuf};
 
 const PLUGIN: &str = "pseudolife-memory@pseudolife-mcp";
@@ -25,8 +26,7 @@ const VARIABLES: [&str; 5] = [
 /// Whether setup wrote the variable `name` with this value into an entry. The
 /// installers keep a state folder that the user chose, so only theirs counts.
 pub(super) fn written_by_setup(machine: &Machine, name: &str, value: Option<&str>) -> bool {
-    let folders = [machine.home.join(".pseudolife-mcp"), machine.data.clone()]
-        .map(|data| data.join("claude-code-agents"));
+    let folders = [machine.own(), machine.data.clone()].map(|data| data.join("claude-code-agents"));
     let codex = registrations::codex_home()
         .join("pseudolife")
         .join("agents");
@@ -690,6 +690,9 @@ fn claude_code<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             if changed > 0 {
                 plan.stays(GROUP, changed_hooks(changed, &shown));
             }
+            if let Some(why) = chosen(&data, &way(&["extraKnownMarketplaces", MARKETPLACE])) {
+                plan.stays(GROUP, chosen_market(&why, &shown));
+            }
             if !settings_ways(machine, &data).is_empty() {
                 plan.step(GROUP, format!("its settings in {shown}"), move || {
                     rewrite(App::ClaudeCode, &settings, |text| {
@@ -750,6 +753,45 @@ fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
     }
 }
 
+/// What the user chose for our marketplace, which Claude Code records at `way`
+/// of `data`: anything but this repository, from its default branch or from a
+/// release. The installers write no more than the address.
+fn chosen(data: &J, way: &[At]) -> Option<String> {
+    let entry = cut::value(data, way)?;
+    let Some(source) = entry
+        .as_dict()
+        .and_then(|entry| pyjson::get(entry, "source"))
+        .and_then(J::as_dict)
+    else {
+        return Some("it names no source".into());
+    };
+    let text = |key| pyjson::get(source, key).and_then(J::as_str);
+    let address = match text("source") {
+        Some("github") => "repo",
+        Some("git") => "url",
+        _ => return Some("it has a source that you chose".into()),
+    };
+    if !text(address).is_some_and(marketplace::is_ours) {
+        return Some("it names another source than this repository".into());
+    }
+    if let Some((name, _)) = source
+        .iter()
+        .find(|(name, _)| !["source", address, "ref"].contains(&name.as_str()))
+    {
+        return Some(format!("its source has a \"{name}\" setting"));
+    }
+    match pyjson::get(source, "ref")?.as_str() {
+        Some(reference) if marketplace::is_release_ref(reference) => None,
+        Some(reference) => Some(format!("it follows {reference}, which you chose")),
+        None => Some("its \"ref\" is not text".into()),
+    }
+}
+
+/// How a marketplace of the user's choice is named.
+fn chosen_market(why: &str, shown: &str) -> String {
+    format!("the marketplace {MARKETPLACE} in {shown} ({why})")
+}
+
 /// What is ours in Claude Code's `settings.json`: the connection its hooks
 /// use, the hooks of earlier installers, and the plugin's two entries.
 fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
@@ -758,7 +800,10 @@ fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
         .map(|key| way(&["env", key]))
         .collect();
     ways.push(way(&["enabledPlugins", PLUGIN]));
-    ways.push(way(&["extraKnownMarketplaces", MARKETPLACE]));
+    let market = way(&["extraKnownMarketplaces", MARKETPLACE]);
+    if chosen(data, &market).is_none() {
+        ways.push(market);
+    }
     ways.retain(|way| cut::value(data, way).is_some());
     ways.extend(hooks(data, &Shipped::new(machine, false)).ways);
     ways
@@ -767,18 +812,26 @@ fn settings_ways(machine: &Machine, data: &J) -> Vec<Vec<At>> {
 /// The plugin as Claude Code installed it: two records, and its folders.
 fn plugin<'a>(machine: &'a Machine, plan: &mut Plan<'a>, group: &'static str) {
     let root = registrations::claude_config_dir().join("plugins");
-    let records = [
-        (
-            root.join("installed_plugins.json"),
-            way(&["plugins", PLUGIN]),
-        ),
-        (root.join("known_marketplaces.json"), way(&[MARKETPLACE])),
-    ];
-    let folders = [
-        root.join("cache").join(MARKETPLACE),
-        root.join("marketplaces").join(MARKETPLACE),
-        root.join("data").join("pseudolife-memory-pseudolife-mcp"),
-    ];
+    let mut records = vec![(
+        root.join("installed_plugins.json"),
+        way(&["plugins", PLUGIN]),
+    )];
+    let mut folders = vec![root.join("data").join("pseudolife-memory-pseudolife-mcp")];
+    let known = root.join("known_marketplaces.json");
+    let market = way(&[MARKETPLACE]);
+    let cache = root.join("cache").join(MARKETPLACE);
+    let why = read(&known)
+        .ok()
+        .flatten()
+        .and_then(|data| chosen(&data, &market));
+    if let Some(why) = why {
+        // It keeps its copy, and what else came from it.
+        plan.stays(group, chosen_market(&why, &machine.shown(&known)));
+        folders.push(cache.join("pseudolife-memory"));
+    } else {
+        records.push((known, market));
+        folders.extend([cache, root.join("marketplaces").join(MARKETPLACE)]);
+    }
     let recorded = records.iter().any(|(path, way)| {
         read(path)
             .ok()

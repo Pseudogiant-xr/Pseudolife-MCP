@@ -19,8 +19,9 @@ use crate::cli::connect::starts::Starts;
 use crate::cli::entries::codex_projects::folders;
 use crate::cli::installer::codex_hooks::{definitions, manual};
 use crate::runtime::{self, registrations};
+use crate::setup::codex::marketplace;
 use crate::setup::files::LOCK_NAME;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const GROUP: &str = "Codex";
 const PLUGIN: &str = "pseudolife-memory@pseudolife-mcp";
@@ -32,6 +33,16 @@ fn way(names: &[&str]) -> Vec<String> {
 
 fn server() -> Vec<String> {
     way(&["mcp_servers", NAMES[0]])
+}
+
+fn market() -> Vec<String> {
+    way(&["marketplaces", MARKETPLACE])
+}
+
+/// What the user chose for our marketplace, when the updater would leave it
+/// alone for that.
+fn chosen(data: &toml::Value) -> Option<String> {
+    toml_value(data, &market()).and_then(marketplace::chosen)
 }
 
 /// Whose the entry in `config.toml` is.
@@ -119,13 +130,12 @@ fn settings(machine: &Machine, data: &toml::Value) -> Vec<Vec<String>> {
             Entry::Other => {}
         }
     }
-    for way in [
-        way(&["plugins", PLUGIN]),
-        way(&["marketplaces", MARKETPLACE]),
-    ] {
-        if toml_value(data, &way).is_some() {
-            ways.push(way);
-        }
+    let plugin = way(&["plugins", PLUGIN]);
+    if toml_value(data, &plugin).is_some() {
+        ways.push(plugin);
+    }
+    if toml_value(data, &market()).is_some() && chosen(data).is_none() {
+        ways.push(market());
     }
     let state = toml_value(data, &way(&["hooks", "state"])).and_then(toml::Value::as_table);
     for key in state.into_iter().flat_map(toml::Table::keys) {
@@ -195,26 +205,6 @@ fn text(path: &Path) -> Result<Option<String>, String> {
         .transpose()
 }
 
-/// The lines of `text`, a project's settings, that name our server.
-fn lines(text: &str) -> Vec<usize> {
-    let mut inside = false;
-    let mut found = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let plain = line.trim();
-        if plain.starts_with('[') {
-            let name: String = plain.chars().filter(|c| !"\"' \t".contains(*c)).collect();
-            let table = format!("[mcp_servers.{}", NAMES[0]);
-            inside = name
-                .strip_prefix(&table)
-                .is_some_and(|rest| rest.starts_with([']', '.']));
-        }
-        if (inside && !plain.is_empty()) || (!inside && plain.contains(NAMES[0])) {
-            found.push(index + 1);
-        }
-    }
-    found
-}
-
 /// `1-3, 7`.
 fn ranges(numbers: &[usize]) -> String {
     let mut out: Vec<(usize, usize)> = Vec::new();
@@ -234,6 +224,17 @@ fn ranges(numbers: &[usize]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// What the user deletes from `text`, a project's settings: the lines that
+/// set our server, and never one that only speaks of it.
+fn theirs(text: &str) -> String {
+    let lines = cut::toml_lines(text, &server());
+    if lines.is_empty() {
+        format!("the setting {}", server().join("."))
+    } else {
+        format!("line(s) {}", ranges(&lines))
+    }
 }
 
 /// What becomes of the user's own entry, over which a project's lies.
@@ -285,9 +286,9 @@ fn projects(machine: &Machine, config: &Path, data: &toml::Value) -> Vec<Result<
                 }
                 if !required {
                     return Some(Ok(format!(
-                        "the project's own entry in {}, line(s) {} (Codex says in that folder that it cannot start; delete them to stop that)",
+                        "the project's own entry in {}, {} (Codex says in that folder that it cannot start; delete that to stop it)",
                         machine.shown(&path),
-                        ranges(&lines(&text))
+                        theirs(&text)
                     )));
                 }
                 "requires Pseudolife's program"
@@ -301,10 +302,10 @@ fn projects(machine: &Machine, config: &Path, data: &toml::Value) -> Vec<Result<
                 "has settings for Pseudolife that only work together with its entry in your own settings"
             };
             Some(Err(format!(
-                "Codex would no longer start in {}: {} {why}. Delete line(s) {} of that file, then run this again",
+                "Codex would no longer start in {}: {} {why}. Delete {} of that file, then run this again",
                 folder.display(),
                 path.display(),
-                ranges(&lines(&text))
+                theirs(&text)
             )))
         })
         .collect()
@@ -479,6 +480,12 @@ fn config_plan<'a>(
             }
             Some(Entry::Ours) | None => {}
         }
+        if let Some(why) = chosen(data) {
+            plan.stays(
+                GROUP,
+                format!("the marketplace {MARKETPLACE} in {shown} ({why})"),
+            );
+        }
         for found in projects(machine, &config, data) {
             match found {
                 Ok(what) => plan.stays(GROUP, what),
@@ -583,16 +590,25 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
             format!("{} other file(s) in {}", others.len(), machine.shown(&own)),
         );
     }
-    let mut paths: Vec<PathBuf> = [
-        home.join("plugins").join("cache").join(MARKETPLACE),
+    let cache = home.join("plugins").join("cache").join(MARKETPLACE);
+    let clone = home.join(".tmp").join("marketplaces").join(MARKETPLACE);
+    // A marketplace that stays keeps its copy, and what else came from it.
+    let stays = text(&home.join("config.toml"))
+        .ok()
+        .flatten()
+        .and_then(|text| cut::toml(&text).ok())
+        .is_some_and(|data| chosen(&data).is_some());
+    let mut paths = if stays {
+        vec![cache.join("pseudolife-memory")]
+    } else {
+        vec![cache, clone]
+    };
+    paths.push(
         home.join("plugins")
             .join("data")
             .join("pseudolife-memory-pseudolife-mcp"),
-        home.join(".tmp").join("marketplaces").join(MARKETPLACE),
-    ]
-    .into_iter()
-    .filter(|path| path.symlink_metadata().is_ok())
-    .collect();
+    );
+    paths.retain(|path| path.symlink_metadata().is_ok());
     let mut shown: Vec<String> = paths.iter().map(|path| machine.shown(path)).collect();
     let empty = std::fs::read_dir(&own).is_ok_and(|mut names| names.next().is_none());
     if !mine.is_empty() || empty || own.join(LOCK_NAME).exists() {

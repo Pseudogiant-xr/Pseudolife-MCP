@@ -59,7 +59,8 @@ pub(super) struct Machine {
     home: PathBuf,
     /// Where the program is.
     layout: Layout,
-    /// `~/.pseudolife-mcp`, or the folder set in its place.
+    /// The folder in which an update works: our own one, or the one that
+    /// `PSEUDOLIFE_MCP_DATA_DIR` names.
     data: PathBuf,
 }
 
@@ -68,8 +69,22 @@ impl Machine {
         Ok(Self {
             home: runtime::home(),
             layout: runtime::default_layout()?,
-            data: crate::cli::update::data_dir(),
+            data: std::path::absolute(crate::cli::update::data_dir())
+                .map_err(|why| format!("the folder of PSEUDOLIFE_MCP_DATA_DIR: {why}"))?,
         })
+    }
+
+    /// `~/.pseudolife-mcp`, the one folder in which our names are ours.
+    fn own(&self) -> PathBuf {
+        self.home.join(".pseudolife-mcp")
+    }
+
+    /// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, where it is another
+    /// one and is there. Whatever is in it is the user's; an update has only
+    /// its lock there.
+    fn elsewhere(&self) -> Option<&Path> {
+        (self.data.is_dir() && !runtime::same_path(&self.data, &self.own()))
+            .then_some(self.data.as_path())
     }
 
     /// Whether `command`, as a settings file names it, is this program.
@@ -305,17 +320,19 @@ impl Bank {
 
 /// The bank of this computer, when it is not only a client of one elsewhere.
 fn bank(machine: &Machine) -> Option<Bank> {
-    let record = machine
-        .data
-        .join("update-engine")
-        .join("docker-compose.release-accepted.json");
+    let recorded = [&machine.own(), &machine.data].into_iter().any(|folder| {
+        folder
+            .join("update-engine")
+            .join("docker-compose.release-accepted.json")
+            .is_file()
+    });
     let found = files::containers();
     match found {
-        Ok(names) if record.is_file() || !names.is_empty() => Some(Bank::Here(names)),
+        Ok(names) if recorded || !names.is_empty() => Some(Bank::Here(names)),
         Ok(_) => None,
         // Without an answer from Docker its record says that there is one, or
         // an app that uses a bank at this computer's own address.
-        Err(why) if record.is_file() => Some(Bank::Silent(why)),
+        Err(why) if recorded => Some(Bank::Silent(why)),
         Err(why) => apps::local_bank().then_some(Bank::Perhaps(why)),
     }
 }
@@ -476,12 +493,19 @@ fn is_yes(answer: &str) -> bool {
 }
 
 struct Locks {
-    _update: crate::cli::update::UpdateLock,
+    _updates: Vec<crate::cli::update::UpdateLock>,
     _runtimes: Option<runtime::UpdateLock>,
 }
 
 fn locks(machine: &Machine) -> Result<Locks, String> {
-    let update = crate::cli::update::UpdateLock::acquire().map_err(|why| why.to_string())?;
+    // An update that was started with another environment holds the other one.
+    let own = machine.own();
+    let updates = [Some(own.as_path()), machine.elsewhere()]
+        .into_iter()
+        .flatten()
+        .map(|folder| crate::cli::update::UpdateLock::acquire_in(folder, None))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| why.to_string())?;
     let runtimes = if machine.layout.root.is_dir() {
         Some(
             runtime::UpdateLock::acquire(&machine.layout)
@@ -491,7 +515,7 @@ fn locks(machine: &Machine) -> Result<Locks, String> {
         None
     };
     Ok(Locks {
-        _update: update,
+        _updates: updates,
         _runtimes: runtimes,
     })
 }
