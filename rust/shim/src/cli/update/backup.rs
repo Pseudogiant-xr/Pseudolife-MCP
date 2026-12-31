@@ -786,7 +786,11 @@ impl Update {
             args.extend([flag.into(), value]);
         }
         self.step("backing up the bank and /data before deploying...");
-        if run_cli(&args, None, 3600, !self.o.as_json).0 != 0 {
+        let earlier = (self.backup_job.script)();
+        let code = run_cli(&args, None, 3600, !self.o.as_json).0;
+        // Also when it failed: it may have got as far as its record.
+        (self.backup_job.script_ran)(earlier);
+        if code != 0 {
             return Err(UpdateError::new(format!(
                 "the backup failed; fix the backup error{}; nothing was deployed",
                 self.no_backup_offer()

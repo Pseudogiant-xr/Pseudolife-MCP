@@ -84,11 +84,13 @@ CONTAINER_SH = {
     "present": 'printf "/pseudolife-mcp-daemon\\n"',
     "absent": 'echo "Error: No such container: pseudolife-mcp-daemon" >&2; return 1',
     "error": 'echo "Cannot connect to the Docker daemon" >&2; return 1',
+    "no socket": 'echo "dial unix /var/run/docker.sock: connect: no such file or directory" >&2; return 1',
 }
 CONTAINER_PS = {
     "present": "return '/pseudolife-mcp-daemon'",
     "absent": "$global:LASTEXITCODE = 1; return 'Error response from daemon: No such container: pseudolife-mcp-daemon'",
     "error": "$global:LASTEXITCODE = 1; return 'error during connect: the docker daemon is not running'",
+    "no socket": "$global:LASTEXITCODE = 1; return 'dial unix /var/run/docker.sock: connect: no such file or directory'",
 }
 
 
@@ -486,8 +488,9 @@ def test_a_stopped_python_container_that_exists_still_gets_the_stopped_text(tmp_
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-def test_a_container_docker_cannot_inspect_is_refused_not_taken_for_absent(tmp_path, shell):
-    result = _retired(shell, tmp_path, detect="python", container="error", volumes=BANK)
+@pytest.mark.parametrize("container", ["error", "no socket"])
+def test_a_container_docker_cannot_inspect_is_refused_not_taken_for_absent(tmp_path, shell, container):
+    result = _retired(shell, tmp_path, detect="python", container=container, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stderr.strip().splitlines() == [
         "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started."]

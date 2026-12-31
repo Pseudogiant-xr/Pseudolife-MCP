@@ -54,7 +54,7 @@ def holds(conn, query) -> bool:
 
 
 @pytest.mark.parametrize("name,expected", [
-    ("w2e_queue_seed_rows.json", "ab08f5b5e968a2ecfc23171a1c7900e30afd1634c5c4fbc42510936655d3f719"),
+    ("w2e_queue_seed_rows.json", "aac03299dbe4215a06e3fa24fc305777f6f7839afb9ffb5dec7a429850ad2b6d"),
     # The shutdown and commit-loss templates (w2e_shutdown_seed.replay).
     ("commit_loss_seed_rows.json", "c47cdfb9c0866526e20ef68347a3bb7729a6012208cdedfd61353d47182ddecc"),
 ])

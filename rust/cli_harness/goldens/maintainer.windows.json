@@ -223,19 +223,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFQzRVdCUjNGVVUNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFNEV0ZBV1FERzINClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
    "stderr": "",
    "window": [
-    1796961446.1205733,
-    1796961446.2526145
+    1798682916.1713228,
+    1798682916.303924
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"63d0b803ba23a4f0bdcc2e6f9569c1e4c8cc13e3ef90421f836414ffc46f770b\", \"expires_at\": 1796962046.2453032, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"101fcea56953d6bce205591125fcd94d9bd455981b35735c56979d0e97b4998a\", \"expires_at\": 1798683516.2965527, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -248,19 +248,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFVUWk81SUdIUVANClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IEtUS0RWTDZOQjcNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
    "stderr": "",
    "window": [
-    1796961448.2739382,
-    1796961448.3883152
+    1798682918.217479,
+    1798682918.3456752
    ],
    "arm": "rust",
    "seed_secret": null,
    "db": {
-    "seed": "88cfe9011e959700a258576d394140ece12022a52dde54b75b7da985efb2a9a2",
+    "seed": "fffa21a436de40e64be26259d2ef3e895e68670c86435dcc1a38face486a511d",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"0f236e391d29de263023ba84b0a3413b13f81ea71c75ef18e74d785d130a1eab\", \"expires_at\": 1796962048.3822722, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"b89a78d294f883d4987c161e47e4f83884492838c8dc2f37f747b6628c2fdef3\", \"expires_at\": 1798683518.3383217, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -273,19 +273,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IENaVFpMWllQR0UNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFBSWU5ZTUdTV0oNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
    "stderr": "",
    "window": [
-    1796961452.916678,
-    1796961453.070995
+    1798682922.0735252,
+    1798682922.229777
    ],
    "arm": "rust",
    "seed_secret": "0191e9aca9c8b455107a16cbc0656383d68520410b4811873c256a37624ed80d",
    "db": {
-    "seed": "4e4dd8c94f65d22b5d268f23833ce1c826c34c11523e45487a17b9a352342d47",
+    "seed": "cb68d51361481c05a67ab2ba2c7d4e43928f828b7d3c9908e19986556b4b5fd6",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"d50dad398a6d44b535b0b022982c6a2b2cadfb0c55067db62d8160070f137a58\", \"expires_at\": 1796962053.0622375, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"48e39e8d2a6fbfa7a1167ff320a8ddce8c54ba98168fc108f6e936cd4134f78c\", \"expires_at\": 1798683522.2222962, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -390,22 +390,22 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFBCRVNLRVVKNFINClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQpFbnJvbGxlZCAocGVuZGluZyk6IGRlc2tLZXlIb29rQSAgbGFiZWw6IGRlc2sga2V5DQpDaGVjayB0aGF0IHRoZSBDb25zb2xlIHNob3dzIHRoZSBzYW1lIHByZWZpeCBhbmQgbGFiZWwsIHRoZW4gcnVuOg0KICBwc2V1ZG9saWZlLW1jcCBtYWludGFpbmVyIGNvbmZpcm0gZGVza0tleUhvb2tBDQpJZiBpdCBkb2VzIG5vdCBtYXRjaCwgc29tZW9uZSBlbHNlIHJlZGVlbWVkIHRoZSBjb2RlOiBydW4NCiAgcHNldWRvbGlmZS1tY3AgbWFpbnRhaW5lciByZXZva2UgZGVza0tleUhvb2tBDQo=",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IExVTlMzR1ZPVFcNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQpFbnJvbGxlZCAocGVuZGluZyk6IGRlc2tLZXlIb29rQSAgbGFiZWw6IGRlc2sga2V5DQpDaGVjayB0aGF0IHRoZSBDb25zb2xlIHNob3dzIHRoZSBzYW1lIHByZWZpeCBhbmQgbGFiZWwsIHRoZW4gcnVuOg0KICBwc2V1ZG9saWZlLW1jcCBtYWludGFpbmVyIGNvbmZpcm0gZGVza0tleUhvb2tBDQpJZiBpdCBkb2VzIG5vdCBtYXRjaCwgc29tZW9uZSBlbHNlIHJlZGVlbWVkIHRoZSBjb2RlOiBydW4NCiAgcHNldWRvbGlmZS1tY3AgbWFpbnRhaW5lciByZXZva2UgZGVza0tleUhvb2tBDQo=",
    "stderr": "",
    "window": [
-    1796961460.606702,
-    1796961462.8415701
+    1798682927.7216623,
+    1798682929.871594
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"30265ddfbf4c3a666e6ec6a9cefb8602b6ed44e841c4d3ec9f06e250304ddd4a\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"deskKeyHookAAAAAAAAAAA\\\",\\\"label\\\":\\\"desk key\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782867600, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_bootstrap": [
-      "{\"used_at\": 1782867600, \"code_hash\": \"762863b683dab240bcd0643b0fe33cab620f086e6b7608bc38a142dd7dc41d69\", \"expires_at\": 1796962060.8174071, \"credential_id\": \"deskKeyHookAAAAAAAAAAA\", \"failed_attempts\": 0}"
+      "{\"used_at\": 1782867600, \"code_hash\": \"50bb32c0d83cbf774a621f399fbd8664839a37845fe5ddff6a2ab9dc0e9a9c7f\", \"expires_at\": 1798683527.847826, \"credential_id\": \"deskKeyHookAAAAAAAAAAA\", \"failed_attempts\": 0}"
      ],
      "maintainer_nonces": [
       "{\"nonce\": \"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\", \"expires_at\": 1782867720}"
@@ -424,19 +424,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 1,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IEhISVZKNlFLNUQNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQpUaGUgY29kZSB3YXMgYnVybmVkIGFmdGVyIHRvbyBtYW55IHdyb25nIGd1ZXNzZXMgaW4gdGhlIENvbnNvbGUuIElmIHRoZXkgd2VyZSBub3QgeW91cnMsIHNvbWVvbmUgZWxzZSBpcyB0cnlpbmcgdG8gZW5yb2w6IGNoZWNrIGBwc2V1ZG9saWZlLW1jcCBtYWludGFpbmVyIGxpc3RgLCB0aGVuIHJ1biBlbnJvbC1jb2RlIGFnYWluLg0K",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IDNDRlpPNEFUNU4NClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQpUaGUgY29kZSB3YXMgYnVybmVkIGFmdGVyIHRvbyBtYW55IHdyb25nIGd1ZXNzZXMgaW4gdGhlIENvbnNvbGUuIElmIHRoZXkgd2VyZSBub3QgeW91cnMsIHNvbWVvbmUgZWxzZSBpcyB0cnlpbmcgdG8gZW5yb2w6IGNoZWNrIGBwc2V1ZG9saWZlLW1jcCBtYWludGFpbmVyIGxpc3RgLCB0aGVuIHJ1biBlbnJvbC1jb2RlIGFnYWluLg0K",
    "stderr": "",
    "window": [
-    1796961464.789541,
-    1796961466.9527402
+    1798682931.5091798,
+    1798682933.6685994
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"ffa52432fbc163959f528fcc8c70f06ff5f525ffd05bc016bbef5606f7068551\", \"expires_at\": 1796962064.9257054, \"credential_id\": null, \"failed_attempts\": 5}"
+      "{\"used_at\": null, \"code_hash\": \"7b2595617d60e0560b21f2c57aa252bfad312b371b02f56417489c93f9732785\", \"expires_at\": 1798683531.6459947, \"credential_id\": null, \"failed_attempts\": 5}"
      ]
     }
    },
@@ -452,20 +452,20 @@
    "stdout": "QWN0aXZlOiAtcGVuZGluZ0tleUEgIGxhYmVsOiBsYXB0b3ANCg==",
    "stderr": "",
    "window": [
-    1796961469.0047538,
-    1796961469.1535406
+    1798682935.4052527,
+    1798682935.5534155
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"c3358d3ec6951a1212f20b4c335d4b2350c430a9392f9088e010ba2fb285de09\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961469.1332536, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"ea0e3e618ff57d2f22cc0a696ca24ecb2ccf047ccb2cf50974dc3d0730419493\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682935.5351918, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1796961469.1320782, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1798682935.5337756, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -481,20 +481,20 @@
    "stdout": "QWN0aXZlOiAtcGVuZGluZ0tleUEgIGxhYmVsOiBsYXB0b3ANCg==",
    "stderr": "",
    "window": [
-    1796961471.1847768,
-    1796961471.3425546
+    1798682937.240108,
+    1798682937.388616
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"00bc63c90091c24fb03df961dccbf748dccd5509c205f0e70909265367481f51\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961471.3196888, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"368ea804bd375aae7a126c73b0c6342916998fa221de97995c6f975b53067b0e\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682937.3683138, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1796961471.3183322, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1798682937.366952, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -510,20 +510,20 @@
    "stdout": "QWN0aXZlOiAtcGVuZGluZ0tleUEgIGxhYmVsOiBsYXB0b3ANCg==",
    "stderr": "",
    "window": [
-    1796961473.627049,
-    1796961473.7940607
+    1798682939.11793,
+    1798682939.2739105
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"49e7c229b762833eedaa29d79e2dae8c9bc715b7ef8dd353e8205e4b0bcc1275\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961473.770187, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"40e46f7b9b61f2d329bed236b780e9847a5d5dac676a6938d6068535a4317167\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682939.2498949, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1796961473.768554, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1798682939.2481756, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -661,13 +661,13 @@
    "stdout": "UmV2b2tlZDogLWRhc2hLZXlBQUFBICBsYWJlbDogbGFwdG9wDQo=",
    "stderr": "",
    "window": [
-    1796961484.7768834,
-    1796961484.9650621
+    1798682947.4022114,
+    1798682947.5781546
    ],
    "arm": "rust",
    "seed_secret": "2036c53907c0e684275295ec28f183d2fc6ec2db0c903858a52fc56e9f87b0e7",
    "db": {
-    "seed": "6f18b0af531cbfaaeae0ea9409c91ed544314b29fbf7821c6b25d6eeb0b4e2c2",
+    "seed": "4e39ea5c02f6c8d20807c9d8d89cfc99877319c083e611a0546b0572d4abbaf7",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"b5e314abccfe995f19df91784268e50fcc3d144231b40f63ab112e462d9c89a5\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
@@ -677,12 +677,12 @@
       "{\"hlc\": \"\", \"seq\": 5, \"body\": null, \"hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"bcce920b8de8f976fc92adf45deecaf10ab42a39b48ada4a08f3d7371519f8cf\", \"principal\": \"\", \"created_at\": 1782864240, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 6, \"body\": null, \"hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"principal\": \"\", \"created_at\": 1782864300, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 7, \"body\": null, \"hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"cancel\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"principal\": \"\", \"created_at\": 1782864360, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"a36374fba736bf766e0dbd3ea73698372cb23aaa87fce4c18d593a05ffbfeb90\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1796961484.9268992, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"42e2ef05c79080310411a0f0539bbf6d60b6475a4379a54eac16b8afb28e6820\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1798682947.560871, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
       "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"active\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
       "{\"alg\": -7, \"label\": \"it's \\\"twin\\\"\", \"state\": \"active\", \"created_at\": 1782864180, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582042bb1757da17c1503312e5f1fe7eb8b422e8258c06a84b641a962e008c439e7422582007fdb64d9ebe089bf51e4a9bd33bb8055267f575ddebe5a58444d9efec39bdf6\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950580, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB1keyDAAAAAAAAAAA\"}",
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": 1796961484.9188113, \"revoked_by\": \"host\", \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": 1798682947.555177, \"revoked_by\": \"host\", \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"spare\", \"state\": \"revoked\", \"created_at\": 1782864300, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582061eed90603ebfd8e7ed2b719f7ca1b650afd4a0c2f84a4576b925ec61c0e7f55225820ca930a404f50e9db1481b16e297ea7d91bdd068f6d48aee3f04b676380b8b8df\", \"revoked_at\": 1782864360, \"revoked_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"sign_count\": 1, \"active_from\": 1782950700, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"cancelXdRevokedAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"twin two\", \"state\": \"active\", \"created_at\": 1782864240, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054dc93b26969ba8238a684e98185549713cf520f219da5dca7671c5c7570d33122582051edcc7517466b90dc646cdf94272ba00a7192d77746ea73d6647b713cf5ddc0\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950640, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB2keyEAAAAAAAAAAA\"}"
      ]
@@ -700,13 +700,13 @@
    "stdout": "UmV2b2tlZDogcGhvbmVLZXlfcXVhICBsYWJlbDogVG9tJ3MgcGhvbmUg4piODQo=",
    "stderr": "",
    "window": [
-    1796961487.4806902,
-    1796961487.6786635
+    1798682949.3313925,
+    1798682949.4883497
    ],
    "arm": "rust",
    "seed_secret": "2036c53907c0e684275295ec28f183d2fc6ec2db0c903858a52fc56e9f87b0e7",
    "db": {
-    "seed": "6f18b0af531cbfaaeae0ea9409c91ed544314b29fbf7821c6b25d6eeb0b4e2c2",
+    "seed": "4e39ea5c02f6c8d20807c9d8d89cfc99877319c083e611a0546b0572d4abbaf7",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"b5e314abccfe995f19df91784268e50fcc3d144231b40f63ab112e462d9c89a5\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
@@ -716,10 +716,10 @@
       "{\"hlc\": \"\", \"seq\": 5, \"body\": null, \"hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"bcce920b8de8f976fc92adf45deecaf10ab42a39b48ada4a08f3d7371519f8cf\", \"principal\": \"\", \"created_at\": 1782864240, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 6, \"body\": null, \"hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"principal\": \"\", \"created_at\": 1782864300, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 7, \"body\": null, \"hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"cancel\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"principal\": \"\", \"created_at\": 1782864360, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"b24feccc793c1cb7a81ddc4d66a12131a95434d7b6728dbf6e39bef7ff974212\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"phoneKey_quarantineAAA\\\",\\\"label\\\":\\\"Tom's phone \u260e\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1796961487.6479895, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"1800ea0d7f21a4ac215a744104a7c5cae9ecee2a6f8ff51f09f02405211e6ac9\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"phoneKey_quarantineAAA\\\",\\\"label\\\":\\\"Tom's phone \u260e\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1798682949.4697614, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"revoked\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": 1796961487.636115, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
+      "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"revoked\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": 1798682949.4643967, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
       "{\"alg\": -7, \"label\": \"it's \\\"twin\\\"\", \"state\": \"active\", \"created_at\": 1782864180, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582042bb1757da17c1503312e5f1fe7eb8b422e8258c06a84b641a962e008c439e7422582007fdb64d9ebe089bf51e4a9bd33bb8055267f575ddebe5a58444d9efec39bdf6\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950580, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB1keyDAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"spare\", \"state\": \"revoked\", \"created_at\": 1782864300, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582061eed90603ebfd8e7ed2b719f7ca1b650afd4a0c2f84a4576b925ec61c0e7f55225820ca930a404f50e9db1481b16e297ea7d91bdd068f6d48aee3f04b676380b8b8df\", \"revoked_at\": 1782864360, \"revoked_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"sign_count\": 1, \"active_from\": 1782950700, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"cancelXdRevokedAAAAAAA\"}",
@@ -739,20 +739,20 @@
    "stdout": "UmV2b2tlZDogLXBlbmRpbmdLZXlBICBsYWJlbDogbGFwdG9wDQo=",
    "stderr": "",
    "window": [
-    1796961490.166052,
-    1796961490.360224
+    1798682951.2854614,
+    1798682951.438406
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"1e416fcb756c34ba5acb031745e387f42d1c67d48e77b1b3fad2e389ee769cc4\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961490.3373225, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"faba4f1acb2be446f24af3ed0b3ba8521b93e9b85fdca3a08721ef14e6e328e2\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682951.4188128, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": 1796961490.3283885, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": null, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": 1798682951.4132793, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": null, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -892,13 +892,13 @@
    "stdout": "UmV2b2tlZDogdHdpbkFCMmtleUVBICBsYWJlbDogdHdpbiB0d28NCg==",
    "stderr": "",
    "window": [
-    1796961500.353607,
-    1796961500.5787363
+    1798682957.1654983,
+    1798682957.3125987
    ],
    "arm": "rust",
    "seed_secret": "2036c53907c0e684275295ec28f183d2fc6ec2db0c903858a52fc56e9f87b0e7",
    "db": {
-    "seed": "6f18b0af531cbfaaeae0ea9409c91ed544314b29fbf7821c6b25d6eeb0b4e2c2",
+    "seed": "4e39ea5c02f6c8d20807c9d8d89cfc99877319c083e611a0546b0572d4abbaf7",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"b5e314abccfe995f19df91784268e50fcc3d144231b40f63ab112e462d9c89a5\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
@@ -908,14 +908,14 @@
       "{\"hlc\": \"\", \"seq\": 5, \"body\": null, \"hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"bcce920b8de8f976fc92adf45deecaf10ab42a39b48ada4a08f3d7371519f8cf\", \"principal\": \"\", \"created_at\": 1782864240, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 6, \"body\": null, \"hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"principal\": \"\", \"created_at\": 1782864300, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 7, \"body\": null, \"hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"cancel\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"principal\": \"\", \"created_at\": 1782864360, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"707d8d33708887e938d8a908ec46d51b1b47926852437dae4ab1d169f37cb846\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1796961500.5513844, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"af69962c605dff9f05efb78ee9e8162b41188dc4f980135e9ca485eb1311c3be\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"revoke\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1798682957.296807, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
       "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"active\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
       "{\"alg\": -7, \"label\": \"it's \\\"twin\\\"\", \"state\": \"active\", \"created_at\": 1782864180, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582042bb1757da17c1503312e5f1fe7eb8b422e8258c06a84b641a962e008c439e7422582007fdb64d9ebe089bf51e4a9bd33bb8055267f575ddebe5a58444d9efec39bdf6\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1782950580, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB1keyDAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"spare\", \"state\": \"revoked\", \"created_at\": 1782864300, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582061eed90603ebfd8e7ed2b719f7ca1b650afd4a0c2f84a4576b925ec61c0e7f55225820ca930a404f50e9db1481b16e297ea7d91bdd068f6d48aee3f04b676380b8b8df\", \"revoked_at\": 1782864360, \"revoked_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"sign_count\": 1, \"active_from\": 1782950700, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"cancelXdRevokedAAAAAAA\"}",
-      "{\"alg\": -7, \"label\": \"twin two\", \"state\": \"revoked\", \"created_at\": 1782864240, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054dc93b26969ba8238a684e98185549713cf520f219da5dca7671c5c7570d33122582051edcc7517466b90dc646cdf94272ba00a7192d77746ea73d6647b713cf5ddc0\", \"revoked_at\": 1796961500.5452216, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950640, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB2keyEAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"twin two\", \"state\": \"revoked\", \"created_at\": 1782864240, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054dc93b26969ba8238a684e98185549713cf520f219da5dca7671c5c7570d33122582051edcc7517466b90dc646cdf94272ba00a7192d77746ea73d6647b713cf5ddc0\", \"revoked_at\": 1798682957.2909446, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950640, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB2keyEAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -1303,13 +1303,13 @@
    "stdout": "UmV2b2tlZCA0IHBhc3NrZXkocyk7IHNlY3JldCByb3RhdGVkOyBydW4gYHBzZXVkb2xpZmUtbWNwIG1haW50YWluZXIgZW5yb2wtY29kZWAgdG8gZW5yb2wgYWdhaW4uDQo=",
    "stderr": "",
    "window": [
-    1796961516.418358,
-    1796961516.5772674
+    1798682970.871373,
+    1798682971.0592577
    ],
    "arm": "rust",
    "seed_secret": "2036c53907c0e684275295ec28f183d2fc6ec2db0c903858a52fc56e9f87b0e7",
    "db": {
-    "seed": "6f18b0af531cbfaaeae0ea9409c91ed544314b29fbf7821c6b25d6eeb0b4e2c2",
+    "seed": "4e39ea5c02f6c8d20807c9d8d89cfc99877319c083e611a0546b0572d4abbaf7",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"b5e314abccfe995f19df91784268e50fcc3d144231b40f63ab112e462d9c89a5\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
@@ -1319,19 +1319,19 @@
       "{\"hlc\": \"\", \"seq\": 5, \"body\": null, \"hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"twinAB2keyEAAAAAAAAAAA\\\",\\\"label\\\":\\\"twin two\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"bcce920b8de8f976fc92adf45deecaf10ab42a39b48ada4a08f3d7371519f8cf\", \"principal\": \"\", \"created_at\": 1782864240, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 6, \"body\": null, \"hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"add\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"beaf49758d42aff7c1cdc6a1e4fc745083bff5ca7e8e5699221062f890e2ddc7\", \"principal\": \"\", \"created_at\": 1782864300, \"message_id\": null, \"recipient_agent_id\": null}",
       "{\"hlc\": \"\", \"seq\": 7, \"body\": null, \"hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"task\": \"\", \"actor\": \"maintainer\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"-dashKeyAAAAAAAAAAAAAA\\\",\\\"change\\\":\\\"cancel\\\",\\\"credential_id\\\":\\\"cancelXdRevokedAAAAAAA\\\",\\\"label\\\":\\\"spare\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"435ab82e11581629afa88aa8d28e629e48936feea508b392595f7d95086dd3ed\", \"principal\": \"\", \"created_at\": 1782864360, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"2cdf97fbdd328178a63521c91c0fe38537240dfb6f2526ac19fed9f4f80f3496\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":4}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1796961516.5586486, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 8, \"body\": null, \"hash\": \"744ec9acc8a64242df27234600513109d55755420d5db2cb872b7743bac9b1ee\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":4}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"f8e32a00668c891437e1f1546efe2737c137a5361748c05d7f8cdbe824026676\", \"principal\": \"\", \"created_at\": 1798682971.0383193, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_bootstrap": [],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"revoked\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": 1796961516.5416577, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
-      "{\"alg\": -7, \"label\": \"it's \\\"twin\\\"\", \"state\": \"revoked\", \"created_at\": 1782864180, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582042bb1757da17c1503312e5f1fe7eb8b422e8258c06a84b641a962e008c439e7422582007fdb64d9ebe089bf51e4a9bd33bb8055267f575ddebe5a58444d9efec39bdf6\", \"revoked_at\": 1796961516.5416577, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950580, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB1keyDAAAAAAAAAAA\"}",
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": 1796961516.5416577, \"revoked_by\": \"host\", \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
+      "{\"alg\": -7, \"label\": \"Tom's phone \u260e\", \"state\": \"revoked\", \"created_at\": 1782864120, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054c464585f27bce122c70e43b797201bf79d037335dec25ca27360b2cb63dfad22582025a085c8cb5034a8d11583fda6e8aa8c4537f4d263b8b2729b16b5785dc2e5ef\", \"revoked_at\": 1798682971.021138, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950520, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"phoneKey_quarantineAAA\"}",
+      "{\"alg\": -7, \"label\": \"it's \\\"twin\\\"\", \"state\": \"revoked\", \"created_at\": 1782864180, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582042bb1757da17c1503312e5f1fe7eb8b422e8258c06a84b641a962e008c439e7422582007fdb64d9ebe089bf51e4a9bd33bb8055267f575ddebe5a58444d9efec39bdf6\", \"revoked_at\": 1798682971.021138, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950580, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB1keyDAAAAAAAAAAA\"}",
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": 1782864420, \"public_key\": \"\\\\xa5010203262001215820c8fd98d6b7e39e88f8d4915938b735e12017dd12de5bcdc29ab3de6791829080225820f853731dd26e04fd224ceda02ef88dc81fba44694fefbf7d816d4250075c70db\", \"revoked_at\": 1798682971.021138, \"revoked_by\": \"host\", \"sign_count\": 6, \"active_from\": 1782864060, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": 1782864360, \"credential_id\": \"-dashKeyAAAAAAAAAAAAAA\"}",
       "{\"alg\": -7, \"label\": \"spare\", \"state\": \"revoked\", \"created_at\": 1782864300, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582061eed90603ebfd8e7ed2b719f7ca1b650afd4a0c2f84a4576b925ec61c0e7f55225820ca930a404f50e9db1481b16e297ea7d91bdd068f6d48aee3f04b676380b8b8df\", \"revoked_at\": 1782864360, \"revoked_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"sign_count\": 1, \"active_from\": 1782950700, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"cancelXdRevokedAAAAAAA\"}",
-      "{\"alg\": -7, \"label\": \"twin two\", \"state\": \"revoked\", \"created_at\": 1782864240, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054dc93b26969ba8238a684e98185549713cf520f219da5dca7671c5c7570d33122582051edcc7517466b90dc646cdf94272ba00a7192d77746ea73d6647b713cf5ddc0\", \"revoked_at\": 1796961516.5416577, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950640, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB2keyEAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"twin two\", \"state\": \"revoked\", \"created_at\": 1782864240, \"flagged_at\": null, \"public_key\": \"\\\\xa501020326200121582054dc93b26969ba8238a684e98185549713cf520f219da5dca7671c5c7570d33122582051edcc7517466b90dc646cdf94272ba00a7192d77746ea73d6647b713cf5ddc0\", \"revoked_at\": 1798682971.021138, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": 1782950640, \"enrolled_by\": \"-dashKeyAAAAAAAAAAAAAA\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"twinAB2keyEAAAAAAAAAAA\"}"
      ],
      "meta": [
-      "{\"key\": \"maintainer_secret_v1\", \"value\": \"ec7fcfbdc937109325a551d0628742a3f9c864d436967e4ca12f0ce64fd63cc6\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"maintainer_secret_v1\", \"value\": \"02aed3d180a738cb2b709066bcfb46d1f2432aed46a29c39379aaa0901eae624\"}",
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ]
     }
    },
@@ -1347,25 +1347,25 @@
    "stdout": "UmV2b2tlZCAxIHBhc3NrZXkocyk7IHNlY3JldCByb3RhdGVkOyBydW4gYHBzZXVkb2xpZmUtbWNwIG1haW50YWluZXIgZW5yb2wtY29kZWAgdG8gZW5yb2wgYWdhaW4uDQo=",
    "stderr": "",
    "window": [
-    1796961518.4906247,
-    1796961518.6554358
+    1798682972.8691905,
+    1798682973.023266
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"cca30326339b6ee03ae3aac3bd7a44e6f68e49da2b20ff18b24aeeb610a50c4f\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":1}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961518.6363251, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"b8298d34abca7aa00e52f4b81db31bc0328fde896f3a3a4bc7415af18d3e7dd3\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":1}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682973.0064356, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_bootstrap": [],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": 1796961518.620364, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": null, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"revoked\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": 1798682972.9907281, \"revoked_by\": \"host\", \"sign_count\": 1, \"active_from\": null, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ],
      "meta": [
-      "{\"key\": \"maintainer_secret_v1\", \"value\": \"e87f1aaaef4c986019caa6d94d21d7e493af21e2f446eb6e233d8ce288dfb1b0\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"maintainer_secret_v1\", \"value\": \"67dba35f42a0d648dbcc1346a5fc293a80e0de8714387f7cd45583fa3493789c\"}",
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ]
     }
    },
@@ -1381,20 +1381,20 @@
    "stdout": "UmV2b2tlZCAwIHBhc3NrZXkocyk7IHNlY3JldCByb3RhdGVkOyBydW4gYHBzZXVkb2xpZmUtbWNwIG1haW50YWluZXIgZW5yb2wtY29kZWAgdG8gZW5yb2wgYWdhaW4uDQo=",
    "stderr": "",
    "window": [
-    1796961520.5970712,
-    1796961520.777419
+    1798682974.7755675,
+    1798682974.920334
    ],
    "arm": "rust",
    "seed_secret": null,
    "db": {
-    "seed": "88cfe9011e959700a258576d394140ece12022a52dde54b75b7da985efb2a9a2",
+    "seed": "fffa21a436de40e64be26259d2ef3e895e68670c86435dcc1a38face486a511d",
     "tables": {
      "coordination_events": [
-      "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"76d2d1235633f3d2c955757fee26f6f9b3485de50159839cc4bb3b2bca0accca\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":0}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1796961520.7564576, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"876bf5b5c4d3aa42a55b6271252625f09119f9c5d3d738fd3ea65eff775156c3\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"reset\\\",\\\"credential_id\\\":null,\\\"label\\\":null,\\\"path\\\":\\\"host\\\",\\\"revoked\\\":0}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1798682974.9012535, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "meta": [
-      "{\"key\": \"maintainer_secret_v1\", \"value\": \"7e7548d208a5386f574e6fab0016f86975199e4844a24086f8a99ab375dd9f12\"}",
-      "{\"key\": \"schema_version\", \"value\": 62}"
+      "{\"key\": \"maintainer_secret_v1\", \"value\": \"66f879cc45d24530b0a7bc03dfeb8ede22e92a437ca690a43ce1caad68dda317\"}",
+      "{\"key\": \"schema_version\", \"value\": 63}"
      ]
     }
    },
@@ -1519,19 +1519,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 2,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IE8yNE1QMk9HVTINClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQo=",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IDROV1o2WElWT1ANClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQo=",
    "stderr": "ZXJyb3I6IEFkbWluU2h1dGRvd247IGNoZWNrIFBTRVVET0xJRkVfTUNQX0RBVEFCQVNFX1VSTA0K",
    "window": [
-    1796961531.0153954,
-    1796961533.1596768
+    1798682983.8454309,
+    1798682986.093605
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"d9ebb493bfde83a9df741d1d45120bc4086b81d4cf85ba552f9a13dcbc69e86b\", \"expires_at\": 1796962131.1358879, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"55395c4dfd9f75d002970d2d961dca8314ef0641685ed694325cf76dbbf94b4c\", \"expires_at\": 1798683584.067797, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -1544,19 +1544,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 2,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFhTWjNIV0ZaVVENClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQo=",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IFRHTFUyV01JUVANClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0KV2FpdGluZyBmb3IgdGhlIENvbnNvbGUgdG8gcmVkZWVtIGl0Li4uDQo=",
    "stderr": "ZXJyb3I6IExvY2tOb3RBdmFpbGFibGU7IGNoZWNrIFBTRVVET0xJRkVfTUNQX0RBVEFCQVNFX1VSTA0K",
    "window": [
-    1796961535.176344,
-    1796961542.3330605
+    1798682988.4824648,
+    1798682995.695823
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"f385e1c22977a903335db54b4399cb090371e44ef2f01e1eed91a28e7441028b\", \"expires_at\": 1796962135.3104513, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"213b10b6f92c49fea2fc6edd5a47e74b20447faca5e2e843d0822c2e30b418ce\", \"expires_at\": 1798683588.6611104, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -1572,20 +1572,20 @@
    "stdout": "",
    "stderr": "",
    "window": [
-    1796961544.2003782,
-    1796961544.3286927
+    1798682997.5701468,
+    1798682997.714817
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"c8a975765c9372ab5afcbba9f7e292f1354efdd43099ed67eb15b2c515320ab5\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961544.312199, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"b4dfae64ba66800ad3f0857447047831aee23f4c648ceca12d3b830a799306b4\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798682997.694132, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1796961544.3108203, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1798682997.6924825, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -1601,16 +1601,16 @@
    "stdout": "",
    "stderr": "",
    "window": [
-    1796961545.9860814,
-    1796961546.1124067
+    1798682999.4675035,
+    1798682999.6099002
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"47f2826365c1e466c47588648d0b9f49dec26df98111822218e55c9f0f5c680b\", \"expires_at\": 1796962146.1049688, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"45b35a204455d087385b18b98f6a5cfb33a720e8c9cab56b21ce811c34ae4d50\", \"expires_at\": 1798683599.601022, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -1626,16 +1626,16 @@
    "stdout": "",
    "stderr": "ZXJyb3I6IE9TRXJyb3I7IGNoZWNrIFBTRVVET0xJRkVfTUNQX0RBVEFCQVNFX1VSTA0K",
    "window": [
-    1796961547.864394,
-    1796961548.0074599
+    1798683001.2775674,
+    1798683001.4307897
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"181118487333f43d13a48ca832fccf6df90e0c9fb4616a3f4f65ea1b2c696e79\", \"expires_at\": 1796962147.9990401, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"7bfec1db2e74280bd12033744f86e801c843ef3a9524b8ce7679617cec3f5aec\", \"expires_at\": 1798683601.4237466, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -1808,19 +1808,19 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IEdQVEtVUVRQTEwNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
+   "stdout": "T25lLXRpbWUgZW5yb2xtZW50IGNvZGU6IEpCT0FFNTc3WEgNClZhbGlkIGZvciAxMCBtaW51dGVzLiBFbnRlciBpdCBpbiB0aGUgQ29uc29sZSB3aXRoIGEgbGFiZWwsIHRoZW4gcmVnaXN0ZXIgeW91ciBwYXNza2V5Lg0K",
    "stderr": "",
    "window": [
-    1796961556.9588099,
-    1796961557.0779216
+    1798683011.4995096,
+    1798683011.6752768
    ],
    "arm": "rust",
    "seed_secret": "214e6fff19eb5f88a447c3cfeab793c9fe43db055be3080edc6292259e791c92",
    "db": {
-    "seed": "3ac93d9b6f2f6682bde05be6c01946a837006721e4db9737b24ac2fdf2f9053d",
+    "seed": "3d1db3e5265768a043bba648c22b9f02328a452244405222d62f618d458b8f69",
     "tables": {
      "maintainer_bootstrap": [
-      "{\"used_at\": null, \"code_hash\": \"d7e93d40fe27155ad9e60b760db54972494c197a96757864b58943d2619deeee\", \"expires_at\": 1796962157.0715482, \"credential_id\": null, \"failed_attempts\": 0}"
+      "{\"used_at\": null, \"code_hash\": \"c1389de2dce433ea8a5cbb617dea840f17fdd47077595b922ec500bb9812bf37\", \"expires_at\": 1798683611.6647327, \"credential_id\": null, \"failed_attempts\": 0}"
      ]
     }
    },
@@ -1836,20 +1836,20 @@
    "stdout": "QWN0aXZlOiAtcGVuZGluZ0tleUEgIGxhYmVsOiBsYXB0b3ANCg==",
    "stderr": "",
    "window": [
-    1796961558.6960847,
-    1796961558.8150065
+    1798683013.7292147,
+    1798683013.8718295
    ],
    "arm": "rust",
    "seed_secret": "a9769d3c59dedc8caf3444ac394c4f2c442458b4fb438a6157dd33e59e3170b3",
    "db": {
-    "seed": "379fe5f86871d8bd86dffd37a12a2f3a8934609824734b058d70a46702fa8ab3",
+    "seed": "fada409f5266c029b7ff5a934186c9edb86f90ae371b374fd8ff65e2b71dcad4",
     "tables": {
      "coordination_events": [
       "{\"hlc\": \"\", \"seq\": 1, \"body\": null, \"hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"task\": \"\", \"actor\": \"daemon\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"bootstrap\\\",\\\"change\\\":\\\"enrol\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"console\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"principal\": \"\", \"created_at\": 1782864000, \"message_id\": null, \"recipient_agent_id\": null}",
-      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"9a0ae986c6e9703a0bbe2ee8e4b9d44ad44a17a8996b9a5d7371e2cc57a25af9\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1796961558.8000877, \"message_id\": null, \"recipient_agent_id\": null}"
+      "{\"hlc\": \"\", \"seq\": 2, \"body\": null, \"hash\": \"8a8b350a4d56eb38a98e18eaa617b1ce7340f9ca1dd7e1e51a7a0d1e116d2a4c\", \"task\": \"\", \"actor\": \"operator\", \"event\": \"maintainer_key\", \"payload\": \"{\\\"by\\\":\\\"host\\\",\\\"change\\\":\\\"confirm\\\",\\\"credential_id\\\":\\\"-pendingKeyAAAAAAAAAAA\\\",\\\"label\\\":\\\"laptop\\\",\\\"path\\\":\\\"host\\\",\\\"revoked\\\":null}\", \"project\": \"\", \"agent_id\": \"\", \"body_salt\": null, \"prev_hash\": \"d965ef9e3cdfac885a7db8120eaf2f9bcb32a46890da02f8d29097384d050b26\", \"principal\": \"\", \"created_at\": 1798683013.851325, \"message_id\": null, \"recipient_agent_id\": null}"
      ],
      "maintainer_passkeys": [
-      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1796961558.7988906, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
+      "{\"alg\": -7, \"label\": \"laptop\", \"state\": \"active\", \"created_at\": 1782864000, \"flagged_at\": null, \"public_key\": \"\\\\xa50102032620012158202287b66f6ed67cf7682a3b4bf566fe9a4c58e6e4545a28e86d6553b79842cb7e225820b90d597f338dd5b8f99c6c2730c1f66a0091bfb329989e2f24aa94dd0740ff3a\", \"revoked_at\": null, \"revoked_by\": null, \"sign_count\": 1, \"active_from\": 1798683013.8498735, \"enrolled_by\": \"bootstrap\", \"signs_in_as\": null, \"last_used_at\": null, \"credential_id\": \"-pendingKeyAAAAAAAAAAA\"}"
      ]
     }
    },
@@ -1959,34 +1959,34 @@
  },
  "recorded_from_candidate": {
   "confirm-dash-prefix": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "confirm-full-id": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "confirm-six": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "confirm-stdout-closed": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-confirm-double-dash": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-dsn-option": {
    "commit": "2ec2decda9d141b2cc9df4420919a66bfa87a8bb",
@@ -1995,10 +1995,10 @@
    "candidate_sha256": "790e636a9d3a9da7394dbb0550c69b7db533a22a1b4dab5cd1aced3ed15bd15e"
   },
   "defer-enrol-poll": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "defer-list-stdout-closed": {
    "commit": "d59750ec1ee3ee8dcaa5b4c4d616fee27234d750",
@@ -2025,58 +2025,58 @@
    "candidate_sha256": "2588553c035300de75f2d8455b455054022fb2d4e0e1479789c87d9638fc6e3c"
   },
   "enrol-code-no-secret": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-no-wait": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-no-wait-stdout-closed": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-replaces-unused": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-wait-burned": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-wait-lock-timeout": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-wait-redeemed": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-wait-stdout-closed": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "enrol-code-wait-terminated": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "list-column-type-error": {
    "commit": "d59750ec1ee3ee8dcaa5b4c4d616fee27234d750",
@@ -2097,46 +2097,46 @@
    "candidate_sha256": "2588553c035300de75f2d8455b455054022fb2d4e0e1479789c87d9638fc6e3c"
   },
   "reset-empty": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "reset-pending": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "reset-rich": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "revoke-active": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "revoke-pending": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "revoke-quarantined-underscore": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   },
   "revoke-twin-unique": {
-   "commit": "8ea11ac543e888f05c8139d148454d582718e2f1",
+   "commit": "afdde94712f6ea8eb0733a7c516737ee7ed03f9f",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "9b885050d5f34bbacd080024ec8bf1cb9a4de744c82fab7c7be6381e3fd27a76"
+   "candidate_sha256": "3daaddb1858a0653db05db29a22ed612be525afd39444b4c400ac4435a4cfeae"
   }
  }
 }

@@ -8,7 +8,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v62). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v63). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
@@ -5532,7 +5532,8 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   say which. They cannot look into another user's crontab. So on an existing
   bank they also add nothing when a checkout's script backed it up within the
   last 26 hours, and name the command for the case that this was not a daily
-  job. An entry of yours that has the job's own name is never replaced or
+  job. A backup that `update` made with that script does not count, also when
+  that update was cut short after it. An entry of yours that has the job's own name is never replaced or
   removed either; give it another name if you want the job beside it.
 - **While you are logged out (Linux).** A user's timers stop at logout unless
   `loginctl enable-linger` is on for that user. The installer switches it on
@@ -6365,6 +6366,12 @@ pseudolife-mcp update --daemon-url https://bank.example.com
 - A local daemon container, even a stopped one, keeps the Docker update path.
   Docker with only other containers does not. If Docker is installed but
   unavailable, only a remote connection can take the client path.
+- A server that answers at a loopback address such as `127.0.0.1` while the
+  Docker in use has no container of it is in another Docker, or on another
+  computer behind a tunnel. The update then updates the apps and says in one
+  line that it did not update that server, and how to do so. If your apps reach
+  your own server by this computer's network address instead, the update does
+  not say it.
 
 **An older client may need one of these once**, after the bank has the new
 release:
@@ -6483,6 +6490,36 @@ its own repository (`pseudolife-daemon-rust` on a Rust host,
 `docker compose … up -d --no-deps pseudolife-daemon` command that
 redeploys it. A daemon that comes back healthy at a version other than the
 one pulled fails the update with that rollback and moves no client.
+
+**An interrupted update.** If a release update is cut short (Ctrl+C, a
+closed window, a power cut), or its new server fails the health check, run
+`pseudolife-mcp update` again. Before it replaces a container, the update
+writes a note to `~/.pseudolife-mcp/update-engine/`, and the next run reads
+that note first:
+
+- the previous server was not replaced yet: it runs again, and the update
+  starts over with a fresh backup;
+- the new server is in place: the run starts it if it is down, checks it as
+  the interrupted run would have, and finishes the update;
+- only this computer's apps were left, or their step failed: it updates them;
+- the new server stays unhealthy: the run stops and prints the commands that
+  bring the previous one back. The note stays, so a later run checks again.
+
+Once the update is finished, that run also sets up [the daily
+backup](#the-daily-backup).
+
+This never touches the bank's volumes or the backup, and it leaves a server
+alone that you rolled back by hand or that the installer replaced meanwhile.
+It asks the server inside its own container, so it works with a server behind
+a proxy and with a Docker on another computer. A scheduled run does this repair
+only as far as no running server has to be stopped for it: it starts one that
+is down and goes on from there, and otherwise it leaves the repair to
+`pseudolife-mcp update` and says so on the board and in its log.
+`pseudolife-mcp update --check` and
+`pseudolife-mcp doctor` say when an unfinished update waits. If you switched
+Docker to another context since, switch it back first: the note belongs to the
+Docker engine the update ran on. A Docker that does not say which engine it is
+(a proxy that refuses `docker info`) gets no note, and the update says so.
 
 **Other details:**
 
@@ -7360,8 +7397,8 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v62**; migrations are additive
-`ADD COLUMN IF NOT EXISTS` on daemon start.
+The current Postgres meta version is **v63**. The daemon applies additive
+migrations at startup.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an
   existing column is not additive, so `ensure_schema` refuses to start
@@ -7449,6 +7486,7 @@ The milestones:
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 | v61 | T3 rings (2026-12-10). `coordination_agents` gains `ring_mode` (`TEXT NOT NULL DEFAULT 'listener'`; `t3` once a T3 Code session confirms the board may ring it through T3, back to `listener` on a withdrawal), `executor_env` and `executor_suspended` (the T3 environment a session may run `t3 thread send` in, and whether its claims are suspended after a fault), and the turn-order columns `t3_stand_down`, `t3_reported`, `t3_failed_attachment`, `t3_attachment`, `t3_attach_gen`, `t3_opened_at`, `t3_turn`, `t3_end_turn`, `t3_end_gen` and `t3_end_at`. `coordination_wakes` gains the T3 ring columns: `route` (`t3` for a ring carried by `t3 thread send`, otherwise NULL or `listener`), `host_state`, `origin_agent_id`, the claim (`claimed_by`, `claim_token`, `claimed_at`, `claim_until`, `claim_generation`), the retry clock (`host_attempts`, `retry_at`, `server_backoff`), the fence (`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`, `fence_turn`, `fence_running`), the hourly send cap (`cap_env`, `cap_thread`, `cap_reserved`, `cap_charged`) and the outcome (`sent_at`, `host_run_id`, `host_error`, `unattended_at`), with the partial index `coordination_wakes_t3_idx` on T3 rings. Existing rows read as listener rows and listener rings, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
 | v62 | The project a session belongs to (2026-12-11). `client_sessions` gains `project`: the project name the session-start hook sent, case-folded and never a path, kept from the session's first registration that sent one, with the partial index `client_sessions_project_idx` on rows that have one. The briefing shows a lesson in that project's later sessions when the lesson's `episode:` provenance reaches one of the session's episodes, whatever its score against the project name. Existing rows read as no project until their session registers again, so their lessons keep the score rule. A lesson a dream learned from a batch of outcomes counts as a project's only when every outcome in the batch named its episode and the whole batch was the project's, so batch lessons learned before v62 never do. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
+| v63 | Independent link support (2026-12-31). `edges.has_unrecorded_support` records whether a link also came from an assertion without a recorded note. Adding the column leaves older rows NULL. A repeat or merge checks the existing sources before adding new ones. A link with no recorded notes keeps its independent support. An older link with recorded notes keeps the previous forgetting rule because the bank cannot tell whether it once had other support. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:

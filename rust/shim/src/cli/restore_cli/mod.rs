@@ -307,9 +307,9 @@ fn locked(args: &args::Args, directory: &Path, state_size: u128) -> ExitCode {
                 .as_deref()
                 .filter(|d| !d.is_empty())
                 .unwrap_or(bank::DAEMON_CONTAINER);
+            // Not an engine that does not answer: it may hold the bank.
             let no_docker_bank = message
                 .starts_with(&format!("the container {daemon} does not exist"))
-                || message.starts_with("the Docker engine is not answering")
                 || message.starts_with("the docker program could not be started");
             if no_docker_bank && let Some(lite) = lite_bank() {
                 return lite_refusal(&lite);
