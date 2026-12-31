@@ -29,6 +29,7 @@ mod dump;
 mod execute;
 mod gzip;
 mod interrupt;
+pub(super) mod keeper;
 pub(super) mod move_native;
 mod ownership_steps;
 mod pathlib;

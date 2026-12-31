@@ -130,6 +130,23 @@ elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
   if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
 # Compose's temporary name for a replacement; this fixture recreates at once.
 elif a[:1]==["inspect"] and "_pseudolife-" in a[-1]:code=1;out="Error: No such container"
+# The container that keeps the bank's volumes, and the two it learns them from.
+elif a[:2]==["container","inspect"]:
+ known={PG:pg,"pseudolife-mcp-daemon":s["running"],**s.get("keepers",{})}.get(a[-1])
+ if known is None:code=1;out="Error: No such container: "+a[-1]
+ else:out=json.dumps([known])
+elif a[:1]==["create"] and "keep-volumes" in a[a.index("--name")+1]:
+ if s.get("keeper_fails"):code=1;sys.stderr.write("Error response from daemon: fixture refusal\n\nRun 'docker create --help' for more information\n")
+ else:
+  out=a[a.index("--name")+1]
+  mounts=[dict(q.split("=",1) for q in v.split(",") if "=" in q) for f,v in zip(a,a[1:]) if f=="--mount"]
+  s.setdefault("keepers",{})[out]={"Id":out,"Name":"/"+out,"Image":a[-2],"State":{"Running":False},
+   "Mounts":[{"Type":"volume","Name":m["src"],"Destination":m["dst"]} for m in mounts if "src" in m],
+   "HostConfig":{"RestartPolicy":{"Name":a[a.index("--restart")+1]}},
+   "Config":{"Labels":dict(v.split("=",1) for f,v in zip(a,a[1:]) if f=="--label")}}
+elif a[:1]==["start"] and "keep-volumes" in a[-1]:s["keepers"][a[-1]]["State"]["Running"]=True
+elif a[:2]==["rm","--force"] and "keep-volumes" in a[-1]:s.get("keepers",{}).pop(a[-1],None)
+elif a[:1]==["ps"] and "label=org.pseudolife.keeps-volumes" in a:out="\n".join(s.get("keepers",{}))
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
  if "--format" in a: out=s["running"]["Image"]
@@ -151,6 +168,9 @@ elif a[:2]==["image","inspect"] and a[-1] in s.get("orphaned",[]):code=1;out="Er
 elif a[:1] in (["run"],["create"]) and any(v in s.get("orphaned",[]) for v in a):
  # The containerd image store: an ID no name refers to any more no longer resolves.
  code=1;out="Error response from daemon: No such image"
+elif a[:2]==["image","inspect"] and a[2:] in ([(pg or {}).get("Image")],[s["running"]["Image"]]):
+ # Whole, as the container that keeps the volumes asks for the stack's images.
+ out=json.dumps([{"Id":a[2],"Config":{"Labels":None}}])
 elif a[:2]==["image","inspect"]:
  if "Created" in " ".join(a): out="2026-01-01|"+s["images"].get(a[-1],s["running"]["Image"])
  elif a[-1] in s["images"]: out=s["images"][a[-1]]
@@ -583,6 +603,8 @@ volumes:
                PSEUDOLIFE_NATIVE_ARCHIVE_URL=url + "/native",
                PSEUDOLIFE_SHIM_RUNTIMES=str(home / "runtimes"),
                PSEUDOLIFE_SHIM_LAUNCHER=str(home / ("launcher.exe" if os.name == "nt" else "launcher")),
+               # The container that keeps the volumes has its own test.
+               PSEUDOLIFE_KEEP_VOLUMES="off",
                # A real scheduler is no part of the fixture.
                PSEUDOLIFE_BACKUP_JOB="off",
                UPDATE_FIXTURE_STATE=str(state_path), UPDATE_FIXTURE_BACKUPS=str(repo / "data/backups"))

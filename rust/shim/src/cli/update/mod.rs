@@ -313,6 +313,8 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 #[cfg(test)]
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
+/// Whether this computer runs the bank, and what was done about its volumes.
+type KeepVolumes = fn(bool) -> Option<crate::cli::restore_cli::keeper::Done>;
 /// The daily backup step: `script` is asked before the update and `set_up`
 /// runs after it; `script_ran` follows the checkout's own backup script.
 #[derive(Clone, Copy)]
@@ -374,6 +376,9 @@ pub(crate) struct Update {
     pub tunnel_probe: fn(tunnel_guard::Mover, Option<&Path>) -> tunnel_guard::Decision,
     /// The probe passed once this run; later client steps do not ask again.
     pub tunnel_checked: bool,
+    /// Protects the bank's volumes from a prune; a seam so tests never reach
+    /// a real Docker.
+    pub keep_volumes: KeepVolumes,
     /// The bank's daily backup job; a seam so tests never reach a real
     /// scheduler.
     pub backup_job: BackupJob,
@@ -723,6 +728,10 @@ impl Update {
             archive_with_helper: false,
             tunnel_probe: tunnel_guard::probe,
             tunnel_checked: false,
+            #[cfg(test)]
+            keep_volumes: |_| None,
+            #[cfg(not(test))]
+            keep_volumes: |here| crate::cli::restore_cli::keeper::set_up(here, &data_dir()),
             backup_job: BackupJob::default(),
             clients_handed: false,
             tunnel_refused: None,
@@ -1213,11 +1222,13 @@ impl Update {
         if tier == "client" {
             let _lock = UpdateLock::acquire_borrowing(self.o.handoff.from.as_deref())?;
             self.update_client_machine()?;
+            self.protect_volumes(false);
             self.no_backup_job_here();
             Ok(())
         } else {
             let script = (self.backup_job.script)();
             self.run_locked()?;
+            self.protect_volumes(true);
             self.daily_backup(script);
             if !self.o.clients_only
                 && (self.report.mode != "release" || self.report.target.is_some())
@@ -1306,6 +1317,28 @@ impl Update {
             return 120;
         }
         self.report.exit_code
+    }
+    /// Keep the bank's volumes out of reach of a Docker prune, unless the user
+    /// switched that off. It never fails the update. `here`: this computer
+    /// runs the bank.
+    pub(crate) fn protect_volumes(&mut self, here: bool) {
+        // A client hand-off child stands in for its parent, whose release may
+        // know nothing of this; a plain --clients-only is no such run.
+        if here
+            && ((self.o.clients_only && self.o.handoff.from.is_none())
+                || (self.report.mode == "release" && self.report.target.is_none()))
+        {
+            return;
+        }
+        let Some(done) = (self.keep_volumes)(here) else {
+            return;
+        };
+        if done.failed {
+            self.warn(done.line);
+        } else if done.changed || !self.clients_handed {
+            // Else the release that ran the client steps has said it.
+            self.step(done.line);
+        }
     }
     /// Give the bank on this computer its daily backup, unless it has one or
     /// the user switched it off, and say which. It never fails the update.

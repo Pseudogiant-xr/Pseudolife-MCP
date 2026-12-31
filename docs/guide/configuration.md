@@ -5292,6 +5292,49 @@ volume) and one-time legacy-import staging, *not* the live bank.
 > `pseudolife-mcp backup` first.** `stop` / `start` and `up -d --build`
 > keep both volumes.
 
+#### The bank survives a clean-up of Docker
+
+`docker compose down` removes the bank's containers, and
+`docker volume prune -a` then deletes every volume that no container uses.
+So the installer and `pseudolife-mcp update` start a small container beside
+the stack, `pseudolife-mcp-keep-volumes`, that does nothing but keep the
+bank's two volumes in use. It mounts them read-only, has no network, and
+starts again with Docker. After a change of a volume or of the PostgreSQL image
+a new one takes over before the old one goes, and has a number behind the name
+if the old one had none. While it runs, `docker compose down` followed by
+`docker system prune -a --volumes` and `docker volume prune -a` leaves the
+bank in place, and the next `docker compose up -d` starts with it. The search
+models, which such a prune takes, are downloaded again.
+
+These still delete the bank:
+
+- `docker volume prune -a` while the stack is down and that container is gone.
+  A stopped one still protects the volumes, but `docker container prune` and
+  `docker system prune` remove it;
+- `docker volume rm` once no container uses the volume;
+- deleting the whole `pseudolife-mcp` group in Docker Desktop, if you then
+  prune: the group can include that container;
+- a reset of Docker itself: "Clean / Purge data" or "Factory reset" in Docker
+  Desktop, or `wsl --unregister` of its distribution.
+
+So it does not replace a backup.
+
+```bash
+pseudolife-mcp installer keep-volumes off   # remove the container; updates leave it off
+pseudolife-mcp installer keep-volumes on    # start it again, while the stack is up
+```
+
+After a plain `docker rm`, the next update starts it again. A bank that keeps
+its files in folders of the computer needs no such container and gets none.
+The container holds the volumes that the bank's two containers mount now,
+whatever `ops/.env` names. No update moves PostgreSQL to another volume, so a
+copy of the bank in a new volume has no protection until the stack runs on it.
+After such a move, see with `docker inspect` that both containers mount the
+new volumes, then run `pseudolife-mcp installer keep-volumes on`; the
+installer and the next update do the same. For an image build or a test,
+`PSEUDOLIFE_KEEP_VOLUMES=off` in the environment stops the installer and
+`update` from starting it.
+
 **File mode is retired:** the daemon needs `PSEUDOLIFE_MCP_DATABASE_URL`
 and refuses to start without it, so a `data/` directory is never the bank.
 Files a pre-v57 install left in the state volume (a ChromaDB document store,
@@ -5623,8 +5666,8 @@ again, the message names it instead of saying nothing was written.
 - Rotation never touches restore's safety pairs or a file a restore
   journal names. A safety pair an earlier native restore wrote under the
   backup names is kept by the `pseudolife_restore-<timestamp>.txt` note
-  beside it. One the Python restore wrote has no note and the same names
-  as a backup, so it rotates like one, as it did under the Python backup.
+  beside it. One the Python restore wrote has no note, but it does not say
+  which bank it is of either, so it stays until you delete it.
 - If the data directory cannot be listed or a restore journal in it cannot
   be read, rotation is skipped for that run with a warning that says why,
   and the new backup still succeeds.
@@ -6528,11 +6571,13 @@ On a Docker host, an attended `pseudolife-mcp update`:
    changed hook, and without your yes, it prints the step: approve them
    in Codex's `/hooks`
    ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes));
-9. sets up [the daily backup](#the-daily-backup) when this bank has none, in
-   one line that names the command to switch it off. Where it is in place, or
-   something else already does it, or you switched it off, the update changes
-   nothing and says so. If it cannot be set up, the update still succeeds and
-   names the command to try again.
+9. starts [the container that keeps the bank's volumes](#the-bank-survives-a-clean-up-of-docker),
+   if it is not there;
+10. sets up [the daily backup](#the-daily-backup) when this bank has none, in
+    one line that names the command to switch it off. Where it is in place, or
+    something else already does it, or you switched it off, the update changes
+    nothing and says so. If it cannot be set up, the update still succeeds and
+    names the command to try again.
 
 Update and restore each need at least 8 GiB free on the filesystems
 their preflight checks (a backup alone needs
@@ -6571,7 +6616,8 @@ deploy; [Docker disk retention](../runbooks/docker-disk-retention.md) has
 the weekly scheduled task and the manual `.vhdx` compact.
 
 > [!CAUTION]
-> Never run `docker system prune --volumes`, which deletes volumes.
+> Never run `docker system prune --volumes` or `docker volume prune -a`,
+> which delete volumes that no container uses.
 
 **A committed tree.** The image records the commit it was built from, and
 `/health` reports it as `build` (`git_sha`, `dirty`, `built_at`, and
