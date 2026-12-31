@@ -63,6 +63,8 @@ pub struct Setup {
     pub calls: Vec<Reply>,
     pub lists: Vec<Reply>,
     pub initialize: Vec<Reply>,
+    /// What a GET of one more path (query included) answers, each time.
+    pub gets: Vec<(&'static str, String)>,
 }
 #[derive(Clone, Debug)]
 pub struct Record {
@@ -107,6 +109,7 @@ impl Fixture {
         ])));
         let (trace, health, mcp) = (records.clone(), health_enabled.clone(), mcp_enabled.clone());
         let committed = writes.clone();
+        let gets = Arc::new(setup.gets);
         let (stop, seen, gone, sequence) = (
             stopped.clone(),
             calls.clone(),
@@ -123,10 +126,11 @@ impl Fixture {
                         let (trace, health, mcp, replies) =
                             (trace.clone(), health.clone(), mcp.clone(), replies.clone());
                         let committed = committed.clone();
+                        let gets = gets.clone();
                         handlers.push(thread::spawn(move || {
                             respond(
                                 stream, stop, seen, gone, sequence, trace, health, mcp, replies,
-                                committed,
+                                committed, gets,
                             )
                         }));
                     }
@@ -190,6 +194,7 @@ fn respond(
     mcp_enabled: Arc<AtomicBool>,
     replies: Arc<Mutex<HashMap<&'static str, VecDeque<Reply>>>>,
     writes: Arc<AtomicUsize>,
+    gets: Arc<Vec<(&'static str, String)>>,
 ) {
     stream.set_nonblocking(false).unwrap();
     stream
@@ -297,6 +302,10 @@ fn respond(
         }
     } else if verb == "POST" && path == "/api/episode/end" {
         Reply::Http(200, "{}".to_owned())
+    } else if verb == "GET"
+        && let Some((_, body)) = gets.iter().find(|(known, _)| *known == path)
+    {
+        Reply::Http(200, body.clone())
     } else {
         Reply::Http(405, "{}".to_owned())
     };

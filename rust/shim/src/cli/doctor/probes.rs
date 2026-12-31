@@ -226,6 +226,35 @@ fn python_str(value: Option<&Value>) -> Res<String> {
     }
 }
 
+/// Whether the extractor a dream would use answers the daemon now. `None`
+/// where the daemon does not say: an older one answers its whole dream
+/// status here, and any failure is no finding about the extractor.
+pub(super) async fn extractor(
+    url: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> Option<super::setup::Extractor> {
+    let path = "/api/dream/status?extractor=check";
+    let limits = (Some(65536), Some(0));
+    let answer = get(url, path, token, timeout, false, limits).await?;
+    if answer.body_failed || answer.status != 200 {
+        return None;
+    }
+    let mut found = loads_bytes(&answer.body)
+        .ok()??
+        .get("extractor_check")?
+        .clone();
+    super::redact_report(&mut found, token);
+    Some(super::setup::Extractor {
+        state: found.get("state")?.as_str()?.to_owned(),
+        line: found
+            .get("line")
+            .and_then(Value::as_str)
+            .filter(|line| line.chars().count() <= 4000 && !line.chars().any(char::is_control))
+            .map(str::to_owned),
+    })
+}
+
 /// `maintainer_probe(url, token)`.
 pub(super) async fn maintainer(
     url: &str,

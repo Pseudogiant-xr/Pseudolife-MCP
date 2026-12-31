@@ -638,6 +638,23 @@ fn a_recorded_answer_is_what_later_updates_read() {
 }
 
 #[test]
+fn a_skip_is_recorded_as_a_choice_and_never_replaces_an_answer() {
+    use crate::setup::codex_hook_consent::{Recorded, read};
+    let raw =
+        std::env::temp_dir().join(format!("pseudolife-skip-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&raw).unwrap();
+    // A run that asked nobody records nothing.
+    assert_eq!(record_choice(&raw, false, None), None);
+    assert_eq!(read(&raw), Recorded::Absent);
+    assert_eq!(record_choice(&raw, true, None), None);
+    assert_eq!(read(&raw), Recorded::Answer(Consent::No));
+    assert_eq!(record_answer(&raw, Consent::Yes), None);
+    assert_eq!(record_choice(&raw, true, None), None);
+    assert_eq!(read(&raw), Recorded::Answer(Consent::Yes));
+    let _ = fs::remove_dir_all(&raw);
+}
+
+#[test]
 fn options_need_a_checkout_and_known_choices() {
     let strings =
         |items: &[&str]| -> Vec<String> { items.iter().map(|s| (*s).to_owned()).collect() };

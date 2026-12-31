@@ -11,6 +11,7 @@ mod probes;
 mod proof;
 mod pyenv;
 mod pyjson;
+mod setup;
 
 use pyenv::{Env, Finding};
 use serde_json::{Map, Value, json};
@@ -34,6 +35,9 @@ struct Args {
 
 /// Bound deadlines to a duration representable on every supported platform.
 const MAX_TIMEOUT: f64 = u32::MAX as f64;
+/// The daemon's extractor check tries each of two endpoints twice, for up to
+/// 3 seconds a try.
+const EXTRACTOR_CHECK_SECONDS: f64 = 15.0;
 const HELP: &str = "Usage: pseudolife-mcp doctor [--timeout SECONDS] [--host HOST] [--agent-state FILE] [--disposable-proof]\n\nRead-only diagnostics; --disposable-proof instead uses an explicitly disposable database.\n  --timeout SECONDS  Positive finite seconds, at most 4294967295 (default 20).\n  --host HOST        codex, claude-code, claude-desktop, or generic (default).\n  --agent-state FILE Read a private saved registration; never rewrites it.\n  -h, --help         Show this help.\nOptions accept --name=value; repeated options use the last value.\n";
 
 /// Keep an OS path intact when it follows an ASCII option prefix.
@@ -972,6 +976,8 @@ async fn diagnose(
     let hooks = clients::codex_hooks(&env).unwrap_or_else(|cause| {
         clients::CodexHooks::Line(unread("the Codex home or its config.toml", &cause))
     });
+    let claude_hooks = setup::claude_hooks(&env);
+    let codex_setup = setup::codex_hooks(&env, &hooks);
     let resolution = clients::path_resolution(&env, token.as_deref()).unwrap_or_else(
         |cause| json!({"on_path": unread("PATH or the launcher location", &cause)}),
     );
@@ -1203,7 +1209,24 @@ async fn diagnose(
     {
         redact_report(kind, token.as_deref());
     }
-    put(&mut report, "dreams", dreams(displayed_health.as_ref()));
+    let mut dreams = dreams(displayed_health.as_ref());
+    let mut dreams_broken = None;
+    if let Some(health) = &displayed_health {
+        // Asked only where an extractor is set and this login can ask.
+        let check = match (
+            &url,
+            &problem,
+            health.get("extractor").and_then(Value::as_str),
+        ) {
+            (Some(url), None, Some("configured")) if !health.contains_key("stall") => {
+                let limit = Duration::from_secs_f64(args.timeout.min(EXTRACTOR_CHECK_SECONDS));
+                probes::extractor(url, token.as_deref(), limit).await
+            }
+            _ => None,
+        };
+        (dreams, dreams_broken) = setup::dreams(health, dreams, check.as_ref());
+    }
+    put(&mut report, "dreams", dreams);
     let mut tools_present = None;
     let healthy = present.filter(|_| status == Some(json!("ok")));
     if let Some(cause) = &connection_problem {
@@ -1236,7 +1259,14 @@ async fn diagnose(
                 "daemon_version",
                 json!(display_text(&daemon_version, token.as_deref())),
             );
-            put(&mut report, "codex_hooks", json!(hooks_line));
+            put(
+                &mut report,
+                "codex_hooks",
+                json!(setup::codex_line(&codex_setup, hooks_line)),
+            );
+            if let Some(line) = setup::claude_line(&claude_hooks) {
+                put(&mut report, "claude_code_hooks", line);
+            }
         }
     } else if unrecognized {
         put(&mut report, "error", json!("DaemonUnrecognized"));
@@ -1287,7 +1317,14 @@ async fn diagnose(
             "daemon_version",
             json!(display_text(&daemon_version, token.as_deref())),
         );
-        put(&mut report, "codex_hooks", json!(hooks_line));
+        put(
+            &mut report,
+            "codex_hooks",
+            json!(setup::codex_line(&codex_setup, hooks_line)),
+        );
+        if let Some(line) = setup::claude_line(&claude_hooks) {
+            put(&mut report, "claude_code_hooks", line);
+        }
         let proxy_hint = |text: &str| {
             if proxy_routes {
                 format!("{text}{PROXY_RECOVERY}")
@@ -1422,6 +1459,7 @@ async fn diagnose(
         maintainer_invalid,
         maintainer_recovery,
     );
+    setup::finalize(&mut report, dreams_broken, &claude_hooks, &codex_setup);
     put(&mut report, "path_resolution", resolution);
     // A store the retired tunnel command left: one informational pointer
     // at its cleanup, from the directory listing alone; an absent or empty

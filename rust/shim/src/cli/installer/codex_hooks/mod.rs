@@ -337,6 +337,24 @@ fn record_answer(home: &Path, answer: Consent) -> Option<String> {
         })
 }
 
+/// Records what the user answered. `--source skip` (`skip`) with no other answer is a
+/// choice to go without hooks, which `doctor` must be able to tell from hooks
+/// that failed to install; it never replaces an answer given before.
+fn record_choice(home: &Path, skip: bool, answer: Option<Consent>) -> Option<String> {
+    use crate::setup::codex_hook_consent::{Recorded, read, write_first};
+    if let Some(answer) = answer {
+        return record_answer(home, answer);
+    }
+    if !skip || read(home) != Recorded::Absent {
+        return None;
+    }
+    write_first(home, Consent::No).err().map(|error| {
+        format!(
+            "Your choice to go without Codex hooks could not be recorded ({error}), so pseudolife-mcp doctor will ask about them; rerun the installer to record it."
+        )
+    })
+}
+
 pub async fn inventory(client: &mut impl Rpc, cwd: &Path) -> Result<(Value, Vec<Hook>), Fail> {
     let config = client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
@@ -876,6 +894,8 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         Err(message) => return super::codex_config::usage(&message, USAGE),
     };
     let terminal = io::stdin().is_terminal();
+    // Read before the menu, which turns an unclear reply into a skip too.
+    let skip = options.source == "skip";
     let (approved, fallback_allowed, answer) = consent_answer(
         &mut options,
         terminal,
@@ -883,8 +903,8 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         &mut io::stderr().lock(),
     );
     let home = super::codex_config::codex_home();
-    if let (Ok(home), Some(answer)) = (&home, answer)
-        && let Some(line) = record_answer(home, answer)
+    if let Ok(home) = &home
+        && let Some(line) = record_choice(home, skip, answer)
     {
         let _ = writeln!(io::stderr().lock(), "{line}");
     }

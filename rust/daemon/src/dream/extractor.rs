@@ -3714,6 +3714,9 @@ async fn status_extractor_fields_with(
     m
 }
 
+#[path = "extractor_check.rs"]
+pub mod check;
+
 #[cfg(test)]
 #[path = "older_shim_tests.rs"]
 mod older_shim_tests;

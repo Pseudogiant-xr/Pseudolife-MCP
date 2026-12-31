@@ -41,6 +41,23 @@ def test_hosted_acceptance_is_dispatch_only():
     assert all("permissions" not in job for job in workflow["jobs"].values())
 
 
+def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
+    from ops.acceptance.hosted_linux import only_the_dreamer_is_missing
+
+    report = {"ok": False, "error": "SetupIncomplete", "codex_hooks": "current",
+              "dreams": "no extractor can be reached: the Codex CLI is signed out."}
+
+    def judged(code=1, **changes):
+        return only_the_dreamer_is_missing(hosted.Result(code, json.dumps({**report, **changes}).encode(), 0))
+
+    assert judged()
+    assert not judged(code=2)
+    assert not judged(error="DaemonUnavailable")
+    assert not judged(dreams="no stall reported")
+    assert not judged(codex_hooks="missing: allowed for Codex")
+    assert not only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
+
+
 @pytest.mark.skipif(os.name != "posix", reason="The hosted subprocess harness is POSIX-only")
 def test_command_timeout_bounds_pipe_drain_and_closes_streams(monkeypatch):
     process = Mock(pid=123, stdin=BytesIO(), stdout=BytesIO(), stderr=BytesIO(), returncode=None)

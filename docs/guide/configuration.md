@@ -642,8 +642,11 @@ configured.
 Run `pseudolife-mcp doctor --host codex` (or `--host claude-code`) from the
 registered command's environment. The `coordination` snapshot separates
 daemon reachability, bearer admission, saved-instance registration, advertised
-tools and configured wake. `ok` remains the runtime/MCP check; selecting
-`--agent-state` additionally requires successful registration verification.
+tools and configured wake. `ok` covers the runtime and MCP check, an extractor
+that dreams can reach, and hooks that you allowed or installed
+([Troubleshooting](troubleshooting.md#start-here) says when a machine without
+them stays ok); selecting `--agent-state` additionally requires successful
+registration verification.
 `generic` reports unsupported idle wake and next-turn pull; `claude-desktop`
 reports no per-conversation mailbox. A healthy endpoint or configured doorbell
 does not establish enqueue, host wake, receive or ack.

@@ -459,6 +459,12 @@ pub(crate) fn stall_line_with(
     line_with(stall, where_, Audience::Private, minute)
 }
 
+/// The cause and the fix of a failed check, for the bearer who asked for it
+/// (`extractor::check`): the stall wording with no stall behind it.
+pub(crate) fn check_line(record: &Map<String, Value>) -> String {
+    cause_and_fix(record, None, Audience::Private)
+}
+
 /// The same line for `/health`'s unauthenticated reader: the cause and the
 /// fix, without the URL, OS user, host, upstream text or error.
 pub(crate) fn public_stall_line(stall: Option<&Map<String, Value>>) -> String {
