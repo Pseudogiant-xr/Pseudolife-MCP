@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.35.0] - 2026-12-31 — What you forget stays forgotten, a bank holds 10,000 notes, and memory works beside a proxy setting
+## [0.35.0] - 2026-12-31 — Forgetting a note also removes its dated events, a bank holds 10,000 notes, and memory works beside a proxy setting
 
 ### Upgrading Codex hooks
 
@@ -21,15 +21,18 @@ instructions before checking the installed bundle.
 
 ### Names with a special character
 
-On a bank that ran 0.27.0 or earlier, something you had removed under a name
-with a special character, such as the micro sign in "latency µs", can show
-once more after the update. Remove or forget it again, and it is gone for
-good. There is nothing to prepare.
+On a bank that ran 0.27.0 or earlier, something you had removed or replaced
+under a name with a special character, such as the micro sign in "latency
+µs", can show once more after the update. Remove it again, or enter the right
+value again, and it stays that way. If a new session says that the names could
+not be corrected, restart the server first. There is nothing to prepare.
 
 ### Going back to 0.34.0
 
-A default bank with more than 5,250 notes keeps its size there, and each new
-note deletes an older one, because 0.34.0 has the lower limit.
+A bank with the default limit and more than 5,250 notes keeps its size there,
+and each new note deletes an older one. If `migrate-flat` once gave the bank a
+limit above 5,250 and you have since gone back to the default, put that limit
+back in the config first; without it, memory calls fail there.
 
 ### Fixed (2026-12-31 — Stop the watcher for the named owner) [#2619]
 - Without `--state`, `conductor-watch --stop --owner ID` now checks the recorded owner on both the session's file and the file named by the owner's lock. With `--state`, a watcher running on the specified file still takes precedence. If none is running there, the client can still stop a watcher found through the owner's lock.
