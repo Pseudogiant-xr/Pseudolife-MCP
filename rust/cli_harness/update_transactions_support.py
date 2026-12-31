@@ -297,8 +297,11 @@ raise SystemExit(code)
 
 
 BACKUP = r'''
-import gzip,io,json,os,pathlib,sys,tarfile
+import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]);s=json.loads(p.read_text());s["calls"].append(["fixture-backup",*sys.argv[1:]])
+# The script's record of the last backup, which it copies into the daemon.
+if s.get("script_records"):
+ s["last_backup"]=json.dumps({"dump":"x","created_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"rotation":"ok","tables":{}})
 p.write_text(json.dumps(s))
 if s["failure"]=="backup":raise SystemExit(1)
 a=sys.argv[1:];flag="-OutDir" if "-OutDir" in a else "--out-dir"

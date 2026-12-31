@@ -313,11 +313,12 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 #[cfg(test)]
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
-/// The two halves of the daily backup step, asked before the update and run
-/// after it.
+/// The daily backup step: `script` is asked before the update and `set_up`
+/// runs after it; `script_ran` follows the checkout's own backup script.
 #[derive(Clone, Copy)]
 pub(crate) struct BackupJob {
     pub script: fn() -> Option<u64>,
+    pub script_ran: fn(Option<u64>),
     pub set_up: fn(Option<u64>) -> crate::cli::backup::job::SetUp,
 }
 impl Default for BackupJob {
@@ -326,11 +327,13 @@ impl Default for BackupJob {
         #[cfg(test)]
         return Self {
             script: || None,
+            script_ran: |_| {},
             set_up: |_| job::SetUp::none(),
         };
         #[cfg(not(test))]
         Self {
             script: job::script_backup,
+            script_ran: job::script_ran,
             set_up: job::set_up,
         }
     }

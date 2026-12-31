@@ -12082,7 +12082,8 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   say which. They cannot look into another user's crontab. So on an existing
   bank they also add nothing when a checkout's script backed it up within the
   last 26 hours, and name the command for the case that this was not a daily
-  job. An entry of yours that has the job's own name is never replaced or
+  job. A backup that `update` made with that script does not count, also when
+  that update was cut short after it. An entry of yours that has the job's own name is never replaced or
   removed either; give it another name if you want the job beside it.
 - **While you are logged out (Linux).** A user's timers stop at logout unless
   `loginctl enable-linger` is on for that user. The installer switches it on
@@ -13047,6 +13048,9 @@ that note first:
 - only this computer's apps were left, or their step failed: it updates them;
 - the new server stays unhealthy: the run stops and prints the commands that
   bring the previous one back. The note stays, so a later run checks again.
+
+Once the update is finished, that run also sets up [the daily
+backup](#the-daily-backup).
 
 This never touches the bank's volumes or the backup, and it leaves a server
 alone that you rolled back by hand or that the installer replaced meanwhile.

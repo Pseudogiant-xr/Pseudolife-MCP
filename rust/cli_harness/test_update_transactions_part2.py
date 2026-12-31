@@ -3271,6 +3271,56 @@ def test_a_release_update_gives_the_bank_its_daily_backup_once_and_keeps_a_no(tm
         assert len(said) == 1 and said[0].startswith("WARNING: Daily backup: NOT set up"), said
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="its stand-in is systemd's command line")
+@pytest.mark.parametrize("daily", [False, True], ids=["no-job", "another-users-job"])
+@pytest.mark.parametrize("unattended", [False, True], ids=["attended", "unattended"])
+def test_the_run_that_repairs_a_killed_update_sets_up_the_daily_backup(tmp_path, unattended, daily):
+    # The killed update had backed the bank up with the checkout's script. The
+    # next run took that for another user's daily job and set none up.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        home, programs = Path(env["HOME"]), Path(env["PATH"].split(os.pathsep)[0])
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        del env["PSEUDOLIFE_BACKUP_JOB"]
+        for name in ("systemctl", "loginctl", "crontab", "id"):
+            _program(programs / name, _SCHEDULER)
+        archive = home / f"pseudolife-mcp-1.2.3-{platform.machine()}-unknown-linux-gnu.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.add(binary, "pseudolife-mcp")
+        sums = home / "SHA256SUMS"
+        sums.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+        subprocess.run([binary, "runtime", "install", "--archive", str(archive), "--sha256sums", str(sums),
+                        "--version", "1.2.3"], env=env, check=True, capture_output=True, timeout=60)
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state.update(wait_for_rust=True, replacement_id="replaced-daemon", no_board_peer=True, script_records=True)
+        if daily:
+            made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 8 * 3600))
+            state["last_backup"] = json.dumps({"dump": "x", "created_at": made, "rotation": "ok", "tables": {}})
+        state_path.write_text(json.dumps(state))
+        args = ["--tag", "0.21.1", "--daemon-only", "--json"]
+        _kill_at(binary, [*args, "--health-retries", "50"], repo, env, state_path.with_name("rust-health-requested"))
+        unit = home / ".config/systemd/user/pseudolife-backup.service"
+        assert "backup" in stages(json.loads(state_path.read_text())) and not unit.exists()
+        _edit(state_path, lambda state: state.update(calls=[], wait_for_rust=False))
+
+        # A scheduled run takes no --daemon-only; the note says that the apps stay.
+        mode = ["--tag", "0.21.1", "--json", "--unattended"] if unattended else args
+        again = run_arm(repo, env, binary, [*mode, "--health-retries", "1"])
+
+        assert again.returncode == (3 if unattended else 0), again.stdout + again.stderr
+        said = again.stdout
+        if unattended:
+            said += Path(env["PSEUDOLIFE_MCP_DATA_DIR"], "unattended-update.log").read_text(encoding="utf-8")
+        assert "finished the server step of the unfinished update to 0.21.1" in said, said
+        assert unit.exists() != daily, said
+        assert ("Daily backup: on (" in said) != daily, said
+        assert ("backed this bank up 8 hours ago" in said) == daily, said
+        _no_stray_files(env)
+
+
 @pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="ARM server updates on Linux and macOS")
 @pytest.mark.parametrize("case", ["rollback", "missing-rollback", "emulated", "move", "wrong-index"])
 def test_arm_release_records_survive_installer_and_move(tmp_path, case):
