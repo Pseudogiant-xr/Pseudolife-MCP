@@ -69,6 +69,8 @@ struct HostState {
     silent: Option<&'static str>,
     /// The same, for its first time only.
     silent_once: Option<&'static str>,
+    /// The same, from the first pull on.
+    silent_after_pull: Option<&'static str>,
     generation: u32,
 }
 
@@ -196,6 +198,7 @@ impl Host {
             others: vec![],
             silent: None,
             silent_once: None,
+            silent_after_pull: None,
             generation: 0,
         };
         Host {
@@ -298,6 +301,7 @@ impl Host {
                 s.images.retain(|(name, ..)| name != image);
                 s.images
                     .push(((*image).into(), RELEASED.into(), RELEASE_ID.into()));
+                s.silent = s.silent_after_pull.or(s.silent);
                 (0, String::new())
             }
             ["ps", "-q"] => (
@@ -3149,6 +3153,7 @@ fn a_refused_release_image_that_was_here_or_is_used_stays() {
         "here before",
         "unknown before",
         "stopped container",
+        "id unanswered",
         "unanswered",
     ] {
         let (layout, host) = standard();
@@ -3163,6 +3168,9 @@ fn a_refused_release_image_that_was_here_or_is_used_stays() {
                 "stopped container" => {
                     s.others.push(("other".into(), RELEASE_ID.into(), false));
                 }
+                "id unanswered" => {
+                    s.silent_after_pull = Some("image inspect -f {{.Id}}");
+                }
                 _ => s.silent = Some("ps -aq"),
             }
         });
@@ -3171,7 +3179,11 @@ fn a_refused_release_image_that_was_here_or_is_used_stays() {
         assert!(!u.postgres_pull(&plan).unwrap());
         assert_eq!(tags(&host), [IMAGE], "{case}");
         let warnings = warnings(&u);
-        assert_eq!(warnings.len(), usize::from(case == "unanswered"), "{case}");
+        assert_eq!(
+            warnings.len(),
+            usize::from(case.contains("unanswered")),
+            "{case}"
+        );
         assert!(warnings.iter().all(|w| w.contains(IMAGE)), "{warnings:?}");
     }
 }

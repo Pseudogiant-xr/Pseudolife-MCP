@@ -1321,7 +1321,7 @@ impl Update {
 
     fn unanswered(&mut self, image: &str) {
         self.warn(format!(
-            "Docker did not say whether the old PostgreSQL image {image} is still used, so it stays; if nothing needs it, docker image rm {image} removes it"
+            "Docker did not say whether anything still needs the PostgreSQL image {image}, so the update left it; if it is still there and nothing needs it (docker image inspect {image} shows its names), docker image rm {image} removes it"
         ));
     }
 
