@@ -229,7 +229,27 @@ else
         --daemon-container "$DAEMON_CONTAINER" --no-rotate
 
     echo "==> Stopping the daemon..."
-    docker stop "$DAEMON_CONTAINER" >/dev/null
+    if ! docker stop "$DAEMON_CONTAINER" >/dev/null; then
+        echo "Could not confirm that $DAEMON_CONTAINER stopped. The bank is unchanged. Run 'docker stop $DAEMON_CONTAINER'. Once it succeeds, retry with the same options and use --backup-file to select this dump: $BACKUP_FILE" >&2
+        exit 1
+    fi
+
+    if [ -n "$STATE_ARCHIVE" ]; then
+        # Keep this copy outside the daily rotation of pseudolife_state-*.tgz.
+        # The daily backup can skip /data. Before replacing it, save the
+        # stopped volume read-only and check the actual file on the host.
+        # A fresh file keeps a previous attempt from standing in for this one.
+        if ! part="$(mktemp "$repo/data/backups/pseudolife_safety_state-$stamp-XXXXXXXX")" ||
+            ! docker run --rm --network none --user 0 --log-driver none --entrypoint sh \
+                --volumes-from "$DAEMON_CONTAINER:ro" -v "$part:/pl_state" "$img" \
+                -c 'tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null' ||
+            [ ! -s "$part" ] || ! mv "$part" "$part.tgz"; then
+            [ -z "$part" ] || rm -f "$part" || true
+            echo "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. Retry with the same options and use --backup-file to select this dump: $BACKUP_FILE" >&2
+            exit 1
+        fi
+        echo "==> Safety state archive: $part.tgz"
+    fi
 
     echo "==> Dropping + recreating $DB..."
     # Evict leftover sessions first: DROP DATABASE fails outright while ANY
@@ -261,22 +281,40 @@ else
         exit 1
     fi
 
+    document_notice=""
     if [ -n "$STATE_ARCHIVE" ]; then
         # Replace /data (the state volume) while the daemon is stopped.
         # Runs the daemon's own image (already local, has tar) with
         # --volumes-from, so no volume-name resolution or image pull is
-        # needed. The safety backup above already tarred the current state.
+        # needed.
         echo "==> Restoring the state volume from $STATE_ARCHIVE..."
         if ! docker run --rm --entrypoint sh --volumes-from "$DAEMON_CONTAINER" \
             -v "$dir:/pl_backup:ro" "$img" \
             -c 'find /data -mindepth 1 -delete && tar xzf "$1" -C /data' _ "/pl_backup/$name"; then
-            echo "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data/backups." >&2
+            echo "STATE RESTORE FAILED; daemon left stopped. The previous state is in $part.tgz." >&2
             exit 1
+        fi
+
+        # The Python importer leaves the file behind. Only its marker confirms
+        # the import. Check before startup, but never block access to notes.
+        document_notice="WARNING: Could not check whether this backup has documents awaiting import. See docs/guide/configuration.md#recover-documents-from-an-old-backup."
+        if store=$(docker run --rm --network none --user 0 --entrypoint sh --volumes-from "$DAEMON_CONTAINER:ro" "$img" \
+            -c 'test -d /data || exit 1; if [ -f /data/chromadb/chroma.sqlite3 ]; then echo present; else echo absent; fi' 2>/dev/null); then
+            if [ "$store" = absent ]; then
+                document_notice=""
+            elif [ "$store" = present ] && imported=$(docker exec "$CONTAINER" timeout -k 2 10 psql -XAt -U "$DB_USER" -d "$DB" \
+                -c "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'reference_chroma_import' AND value::jsonb->>'status' = 'done')" 2>/dev/null); then
+                case "$imported" in
+                    t) document_notice="" ;;
+                    f) document_notice="WARNING: Your notes are back. Documents in this backup's old store are not readable yet. Nothing was lost. Keep the original dump and state archive. See docs/guide/configuration.md#recover-documents-from-an-old-backup." ;;
+                esac
+            fi
         fi
     fi
 
     if [ "$NO_START" -eq 1 ]; then
-        echo "==> Restore complete; the daemon was left stopped (--no-start). Start it with 'docker start $DAEMON_CONTAINER' (or ops/update.sh) once the restored bank has been checked."
+        echo "==> Restore complete; the daemon was left stopped (--no-start). Start it with 'docker start $DAEMON_CONTAINER' once the restored bank has been checked."
+        [ -z "$document_notice" ] || echo "$document_notice"
         exit 0
     fi
 
@@ -296,4 +334,5 @@ else
         exit 1
     fi
     echo "==> Restore complete. /health reports ok."
+    [ -z "$document_notice" ] || echo "$document_notice"
 fi

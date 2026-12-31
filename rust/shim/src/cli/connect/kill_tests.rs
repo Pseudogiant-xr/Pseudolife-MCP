@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Codex's app-server, as far as `connect` uses it: the user's file and one
 /// write of a server's variables.
@@ -321,7 +322,19 @@ pub(super) fn hash(token: &str) -> String {
         .collect()
 }
 
-fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io::Result<()> {
+// Each parallel row starts its own banks and children on the same thread.
+// Record only phases and ephemeral peer ports, never request data.
+type Events = Arc<Mutex<Vec<(Instant, u16, &'static str)>>>;
+thread_local! {
+    static EVENTS: Events = Events::default();
+}
+
+fn serve(
+    stream: std::net::TcpStream,
+    id: &str,
+    shown: &Mutex<Shown>,
+    note: impl Fn(&'static str),
+) -> std::io::Result<()> {
     let mut stream = stream;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
@@ -346,6 +359,12 @@ fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io
     let mut body = vec![0; length];
     std::io::Read::read_exact(&mut reader, &mut body)?;
     let asks_the_board = path.starts_with("/api/hook/coordination-start");
+    note(match path.as_str() {
+        "/health" => "health read",
+        "/api/pair" => "pair read",
+        _ if asks_the_board => "board read",
+        _ => "other request read",
+    });
     let (status, body, board) = {
         let mut bank = shown.lock().unwrap();
         let board = match &bank.board {
@@ -407,7 +426,9 @@ fn serve(stream: std::net::TcpStream, id: &str, shown: &Mutex<Shown>) -> std::io
         stream,
         "HTTP/1.1 {status} X\r\n{board}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
-    )
+    )?;
+    note("answered");
+    Ok(())
 }
 
 pub(super) fn bank(id: &'static str, tokens: &[&str]) -> Bank {
@@ -419,14 +440,22 @@ pub(super) fn bank(id: &'static str, tokens: &[&str]) -> Bank {
         ..Shown::default()
     }));
     let state = Arc::clone(&shown);
+    let events = EVENTS.with(Arc::clone);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             if state.lock().is_ok_and(|bank| bank.closed) {
                 break;
             }
             let state = Arc::clone(&state);
+            let events = events.clone();
+            let port = stream.peer_addr().map_or(0, |peer| peer.port());
+            let note = move |phase: &'static str| {
+                events.lock().unwrap().push((Instant::now(), port, phase))
+            };
+            note("accepted");
             std::thread::spawn(move || {
-                let _ = serve(stream, id, &state);
+                let _ = serve(stream, id, &state, &note);
+                note("closed");
             });
         }
     });
@@ -462,7 +491,7 @@ const APPS: [(&str, &str); 5] = [
     ("antigravity", "t-antigravity"),
 ];
 
-struct Home(PathBuf);
+struct Home(PathBuf, String);
 pub(super) fn desktop(home: &Path) -> PathBuf {
     home.join(if cfg!(windows) {
         "AppData/Roaming/Claude/claude_desktop_config.json"
@@ -480,10 +509,19 @@ impl Drop for Home {
 }
 
 impl Home {
+    /// A fixture label for timeout reports. Never derive it from child arguments.
+    fn row(mut self, label: String) -> Self {
+        self.1 = label;
+        self
+    }
+
     /// Every app at `url` with its own login, and what belongs to none of them.
     fn at(url: &str) -> Self {
         let temp = crate::setup::codex::resolved_path(&std::env::temp_dir()).unwrap();
-        let home = Self(temp.join(format!("connect-kill-{}", uuid::Uuid::new_v4())));
+        let home = Self(
+            temp.join(format!("connect-kill-{}", uuid::Uuid::new_v4())),
+            String::new(),
+        );
         crate::board::state::private_dir(&home.0).unwrap();
         crate::board::state::private_dir(&home.0.join(".pseudolife-mcp")).unwrap();
         let file = |app: &str, token: &str| {
@@ -654,10 +692,24 @@ fn a_connect_that_the_kill_table_stops() {
             std::fs::write(of("file"), of("text")).unwrap();
         })));
     }
-    if let Ok(later) = std::fs::read(BETWEEN) {
-        let later: Value = serde_json::from_slice(&later).unwrap();
-        let skip = std::cell::Cell::new(later["skip"].as_u64().unwrap_or(0));
-        crate::fault::watch(Some(Box::new(move || {
+    let between = std::fs::read(BETWEEN)
+        .ok()
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap());
+    let skip = Cell::new(
+        between
+            .as_ref()
+            .and_then(|later| later["skip"].as_u64())
+            .unwrap_or(0),
+    );
+    let started = Instant::now();
+    let last = Arc::new(Mutex::new((0_u32, Duration::ZERO)));
+    let writes = last.clone();
+    crate::fault::watch(Some(Box::new(move || {
+        {
+            let mut point = writes.lock().unwrap();
+            *point = (point.0 + 1, started.elapsed());
+        }
+        if let Some(later) = &between {
             let of = |key: &str| later[key].as_str().unwrap();
             let there = std::fs::read_to_string(of("seen"));
             let there = there.is_ok_and(|text| text.contains(of("text_there")));
@@ -668,10 +720,16 @@ fn a_connect_that_the_kill_table_stops() {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, of("text")).unwrap();
             }
-        })));
-    }
-    std::thread::spawn(|| {
+        }
+    })));
+    std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(60));
+        let point = last.try_lock().ok().map(|point| *point);
+        let _ = writeln!(
+            std::io::stderr(),
+            "\nconnect watchdog after {:?}, last write (number, elapsed) {point:?}",
+            started.elapsed()
+        );
         std::process::exit(TOO_LONG);
     });
     // The runtime has this one thread, so the stand-ins hold for all of it.
@@ -681,13 +739,15 @@ fn a_connect_that_the_kill_table_stops() {
     std::process::exit(code.unwrap_or_else(|why| panic!("{why}")).into());
 }
 
+#[track_caller]
 fn run_apart(home: &Home, stop: Option<u32>, arguments: &[&str]) -> i32 {
-    run(home, stop, arguments).0
+    run(home, stop, arguments, "start").0
 }
 
 /// `connect` with `--json` as well, and its report.
+#[track_caller]
 fn report(home: &Home, arguments: &[&str]) -> (i32, Value) {
-    let (code, text) = run(home, None, &[arguments, &["--json"]].concat());
+    let (code, text) = run(home, None, &[arguments, &["--json"]].concat(), "report");
     let start = text
         .find("{\n")
         .unwrap_or_else(|| panic!("no report in {text}"));
@@ -713,7 +773,8 @@ fn command_of(report: &Value) -> Vec<String> {
 }
 
 /// `connect` in a process of its own, with every home folder inside `home`.
-fn run(home: &Home, stop: Option<u32>, arguments: &[&str]) -> (i32, String) {
+#[track_caller]
+fn run(home: &Home, stop: Option<u32>, arguments: &[&str], phase: &str) -> (i32, String) {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child
         .args([
@@ -742,14 +803,72 @@ fn run(home: &Home, stop: Option<u32>, arguments: &[&str]) -> (i32, String) {
     if let Some(stop) = stop {
         child.env(crate::fault::STOP_AT, stop.to_string());
     }
+    let events = EVENTS.with(Arc::clone);
+    events.lock().unwrap().clear();
+    let label = format!(
+        "{} {phase} at line {}, stop {stop:?}",
+        home.1,
+        std::panic::Location::caller().line()
+    );
+    // Write directly to nextest before each launch in the long tables. If
+    // the whole machine pauses, even the sampler below may never run again.
+    if !home.1.is_empty() {
+        let _ = writeln!(std::io::stderr(), "connect starting {label}");
+    }
+    let start = Instant::now();
+    // A late watchdog alone cannot tell us whether the parent stalled too.
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let sampler = std::thread::spawn(move || {
+        let mut previous = start;
+        let mut reported = start;
+        let mut longest = (Duration::ZERO, Duration::ZERO);
+        loop {
+            let result = finished.recv_timeout(Duration::from_secs(1));
+            let now = Instant::now();
+            longest = longest.max((now.duration_since(previous), previous.duration_since(start)));
+            let done = result != Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            if done || now.duration_since(reported) >= Duration::from_secs(10) {
+                let recent = events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .take(12)
+                    .map(|(at, port, phase)| (at.saturating_duration_since(start), *port, *phase))
+                    .collect::<Vec<_>>();
+                let progress = format!(
+                    "{label}, parent elapsed {:?}, longest sample gap {:?} at {:?}, bank events (newest first) {recent:?}",
+                    start.elapsed(),
+                    longest.0,
+                    longest.1
+                );
+                if done {
+                    return progress;
+                }
+                let _ = writeln!(std::io::stderr(), "connect waiting {progress}");
+                reported = now;
+            }
+            previous = now;
+        }
+    });
     let output = child.output().unwrap();
+    drop(done);
+    let progress = sampler.join().unwrap();
+    if output.status.code() == Some(TOO_LONG) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let watchdog = stderr
+            .lines()
+            .find(|line| line.starts_with("connect watchdog"))
+            .unwrap_or("missing child watchdog report");
+        panic!("{watchdog}, {progress}");
+    }
     let text = [output.stdout, output.stderr].concat();
     let text = String::from_utf8_lossy(&text).replace("\r\n", "\n");
     (output.status.code().unwrap(), text)
 }
 
 /// Where the apps are when the run starts.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Start {
     /// The bank has a new address.
     Moved,
@@ -779,7 +898,8 @@ fn stopped_at(stop: u32, start: Start) -> bool {
         &new.url
     } else {
         &old.url
-    });
+    })
+    .row(format!("{start:?} write {stop}"));
     let before = home.pairs();
     let first: Vec<&str> = if with_a_code {
         vec![&new.url, "--yes", "--code", "ABCD-EFGH-JKMN"]
@@ -820,7 +940,7 @@ fn stopped_at(stop: u32, start: Start) -> bool {
     } else {
         &first
     };
-    let (code, said) = run(&home, None, next);
+    let (code, said) = run(&home, None, next, "recover");
     assert_eq!(code, 0, "stop {stop}: {said}");
     for (place, url, file) in home.pairs() {
         assert_eq!(url, new.url, "stop {stop}, {place}");
@@ -837,7 +957,7 @@ fn stopped_at(stop: u32, start: Start) -> bool {
         assert!(all.iter().all(|token| !seen.contains(*token)), "{seen:?}");
     }
     let tree = home.pairs();
-    let (code, said) = run(&home, None, &again);
+    let (code, said) = run(&home, None, &again, "repeat");
     assert_eq!(code, 0, "stop {stop}");
     assert!(said.contains("nothing to write"), "stop {stop}: {said}");
     assert_eq!(home.pairs(), tree, "stop {stop}");
@@ -1909,7 +2029,7 @@ fn a_token_file_named_by_half_a_path_is_not_looked_for_in_this_folder() {
         let bank = bank("00112233445566aa", &[&all[..], &[UPDATE]].concat());
         // The same bank in another spelling, so every entry is written.
         let spelled = bank.url.replace("127.0.0.1", "127.1");
-        let home = Home::at(&spelled);
+        let home = Home::at(&spelled).row(place.to_owned());
         crate::board::state::atomic_create(&home.0.join("half.token"), ELSEWHERE.as_bytes())
             .unwrap();
         let half = json!({URL_KEY: spelled, FILE_KEY: "half.token"});
@@ -2148,7 +2268,7 @@ fn a_schedule_gets_no_login_that_the_board_does_not_let_in() {
     }
     side_by_side(cases, |(how, says)| {
         let (old, new) = both_banks();
-        let home = Home::at(&old.url);
+        let home = Home::at(&old.url).row(format!("{how}, {says:?}"));
         let given = home.0.join("given.token");
         crate::board::state::atomic_create(&given, b"t-given").unwrap();
         let there = [&new.url, "--yes", "--leaving", &old.url];

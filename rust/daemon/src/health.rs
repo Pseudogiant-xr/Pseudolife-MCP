@@ -275,9 +275,11 @@ pub fn stall_fields(stall: &Map<String, Value>) -> Value {
 }
 
 /// `_dream_stall`: the open stall record, read without the service lock.
-fn open_stall(svc: &Service) -> Option<Map<String, Value>> {
-    let tracker = svc.dream_run().stall.lock().ok()?;
-    tracker.snapshot().0.as_object().cloned()
+fn open_stall(svc: &Service, cfg: &DreamConfig) -> Option<Map<String, Value>> {
+    let state = svc.dream_run();
+    let mut record = state.stall.lock().ok()?.snapshot().0.as_object()?.clone();
+    state.add_retry(cfg, &mut record);
+    Some(record)
 }
 
 /// `_dream_tracking_error`'s code (the text before the first colon; the
@@ -449,8 +451,10 @@ pub async fn payload(
     // `extractor` and `stall` never touch `status`: a bank whose dreams
     // stopped is still serving, and a 503 would have the healthcheck
     // restart it.
-    let stall = open_stall(svc).filter(|_| !crate::mutants::active("health-no-stall"));
-    let extractor = extractor(&svc.runtime_config().dream, stall.as_ref());
+    let config = svc.runtime_config();
+    let stall =
+        open_stall(svc, &config.dream).filter(|_| !crate::mutants::active("health-no-stall"));
+    let extractor = extractor(&config.dream, stall.as_ref());
     p.insert("extractor".into(), json!(extractor));
     if let Some(s) = stall
         .as_ref()
@@ -490,6 +494,11 @@ pub async fn payload(
         .clone()
     {
         p.insert("counters_import_required".into(), json!(step));
+    }
+    // The daemon serves the bank as the version before did.
+    // Known once the bank is open, also when the model cannot be loaded.
+    if let Some(notice) = snap.storage.as_ref().and_then(|s| s.old_names) {
+        p.insert("old_names_warning".into(), json!(notice));
     }
     let memory = memory_headroom(Path::new("/sys/fs/cgroup"), Path::new("/proc/self"));
     if memory["near_limit"] == json!(true) {

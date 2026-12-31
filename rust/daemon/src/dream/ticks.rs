@@ -402,12 +402,15 @@ pub async fn stall_notify(svc: &Service, cfg: &DreamConfig, ready: &Ready) -> Op
     }
     let _one = ready.dream_run.notify_lock.try_lock().ok()?;
     let repeat = cfg.stall_repeat_hours * 3600.0;
-    let (kind, record) = ready
+    let (kind, mut record) = ready
         .dream_run
         .stall
         .lock()
         .expect("stall tracker")
         .take_notice(repeat)?;
+    if kind != "clear" {
+        ready.dream_run.add_retry(cfg, &mut record);
+    }
     let text = super::run::stall_notice_text(kind, &record);
     let sent = match svc.board() {
         Some(board) => board.daemon_notice(&text).await,

@@ -155,3 +155,54 @@ def test_temporary_directory_cleanup_failure_cannot_publish_pass(tmp_path, monke
     finally:
         for directory in owned:
             original.cleanup(directory)
+
+
+@pytest.mark.parametrize("key", ["ordered_rows", "audit", "head", "results"])
+def test_bank_transfer_refuses_changed_or_missing_evidence(key):
+    from rust.daemon.harness.release_bank import compare
+
+    source = {"ordered_rows": "1|text-hash|vector-hash", "audit": "1|previous|hash",
+              "head": "1:hash", "results": [0, 2, 1], "scores": [0.91, 0.6, 0.51]}
+    compare(source, {**source, "scores": [0.910001, 0.6, 0.51]})
+    for changed in (None, [0, 1, 2] if key == "results" else "other"):
+        with pytest.raises(RuntimeError, match=key):
+            compare(source, {**source, key: changed})
+
+
+def test_release_dream_has_a_claim_to_journal():
+    from rust.daemon.harness import release_bank
+
+    stub = release_bank.scripted_extractor()
+    prompt = {"messages": [{"role": "system", "content": "You consolidate numbered notes into claims."},
+                           {"role": "user", "content": "1. " + release_bank.NOTES[0]}]}
+    status, reply, answered, _ = stub._route("POST", "/v1/chat/completions", json.dumps(prompt).encode())
+    assert status == 200 and answered
+    content = json.loads(reply)["choices"][0]["message"]["content"]
+    claim, = json.loads(content)["claims"]
+    note = release_bank.NOTES[claim["source"] - 1]
+    assert claim["entity"] in note and claim["value"] in note
+
+
+def test_socket_only_bank_verifies_the_ordered_audit_export(tmp_path, monkeypatch):
+    from rust.daemon.harness.release_bank import Bank
+
+    bank = Bank("daemon", "pg", tmp_path, tmp_path, False)
+    events = [{"seq": 1, "prev_hash": "", "hash": "a" * 64},
+              {"seq": 2, "prev_hash": "a" * 64, "hash": "b" * 64}]
+    lines = "\n".join(map(json.dumps, events))
+    calls = []
+
+    def query(statement):
+        if "FROM entries" in statement:
+            return "1\n2\n3\n4"
+        assert "row_to_json" in statement and "ORDER BY seq" in statement
+        return lines
+
+    monkeypatch.setattr(bank, "sql", query)
+    monkeypatch.setattr(bank, "docker", lambda *args, **kw: calls.append((args, kw)))
+    receipt = bank.snapshot("cid")
+    assert calls[0][0][:3] == ("exec", "-i", "cid")
+    assert calls[0][1]["body"].decode().splitlines() == lines.splitlines()
+    assert calls[1][0] == ("exec", "cid", "pseudolife-mcp", "board-audit", "verify",
+                           "--input", "/tmp/audit.jsonl", "--expect-head", "2:" + "b" * 64)
+    assert receipt["head"] == "2:" + "b" * 64

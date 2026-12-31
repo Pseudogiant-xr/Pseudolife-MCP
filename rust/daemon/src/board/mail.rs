@@ -438,7 +438,7 @@ impl Store {
         let mut n = 3;
         if target.0 == "project" {
             n += 1;
-            clauses.push(format!("project=${n}"));
+            clauses.push(format!("project=ANY(${n})"));
         }
         if only {
             n += 1;
@@ -462,11 +462,12 @@ impl Store {
             "SELECT * FROM coordination_agents WHERE {where_} ORDER BY agent_id LIMIT ${}",
             n + 1
         );
-        let project = target.1.clone().unwrap_or_default();
+        let spellings;
         let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
             vec![&sender, &now, &floor];
-        if target.0 == "project" {
-            params.push(&project);
+        if let Some(project) = &target.1 {
+            spellings = Self::project_spellings(c, project).await?;
+            params.push(&spellings);
         }
         if let Some(only) = only {
             params.push(only);
@@ -488,11 +489,12 @@ impl Store {
     ) -> Result<i64> {
         let (where_, _) = Self::fanout_scope(target, false);
         let floor = now - ATTACHED_IDLE_WINDOW;
-        let project = target.1.clone().unwrap_or_default();
+        let spellings;
         let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
             vec![&sender, &now, &floor];
-        if target.0 == "project" {
-            params.push(&project);
+        if let Some(project) = &target.1 {
+            spellings = Self::project_spellings(c, project).await?;
+            params.push(&spellings);
         }
         Ok(c.query_one(
             &format!("SELECT count(*) AS n FROM coordination_agents WHERE {where_}"),
@@ -1632,8 +1634,11 @@ impl Store {
                      ORDER BY agent_id DESC,principal DESC,seq DESC LIMIT 1) UNION ALL \
                      (SELECT seq FROM coordination_events WHERE event='send' \
                      AND recipient_agent_id>=$1 AND recipient_agent_id<=$1 \
-                     ORDER BY recipient_agent_id DESC,seq DESC LIMIT 1)) heads",
-                    &[&agent_id, &principal],
+                     ORDER BY recipient_agent_id DESC,seq DESC LIMIT 1) UNION ALL \
+                     (SELECT seq FROM coordination_events WHERE event=$3 \
+                     AND agent_id=$1 AND recipient_agent_id=$1 AND principal=$2 \
+                     ORDER BY seq DESC LIMIT 1)) heads",
+                    &[&agent_id, &principal, &succession::MOVE_EVENT],
                 )
                 .await?
                 .get(0);
@@ -1657,8 +1662,18 @@ impl Store {
         };
         let now = now();
         let cutoff = (audit_retention_days != 0).then(|| audit_cutoff(now, audit_retention_days));
+        // The sender and original recipient keep the send position. A new
+        // reader's cursor can already be past the send, so use the first
+        // move to that reader. Later returns must not repeat the entry.
+        let mut params: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> = vec![
+            Box::new(agent_id.to_string()),
+            Box::new(principal.to_string()),
+            Box::new(seq),
+            Box::new(peer.clone()),
+            Box::new(cutoff),
+            Box::new(succession::MOVE_EVENT),
+        ];
         // Each direction: (columns, values), then seq and the optional cutoff.
-        let mut params: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> = Vec::new();
         let mut direction =
             |columns: &[&str], values: &[String], extra_principal: bool| -> (String, String) {
                 let prefix = format!(
@@ -1728,11 +1743,22 @@ impl Store {
         params.push(Box::new(REPUDIATE_EVENT.to_string()));
         let rep_slot = params.len();
         let sql = format!(
-            "WITH page AS (SELECT seq FROM ((SELECT s.seq FROM coordination_events s WHERE \
+            "WITH page AS (SELECT * FROM ((SELECT s.seq,s.seq AS pos FROM coordination_events s WHERE \
              {outgoing} ORDER BY {out_order} LIMIT ${page_slot}) UNION \
-             (SELECT s.seq FROM coordination_events s WHERE {incoming} \
-             ORDER BY {in_order} LIMIT ${page_slot})) sends ORDER BY seq LIMIT ${page_slot}) \
-             SELECT p.*,COALESCE(m.acknowledged_at,l.acknowledged_at) AS acknowledged_at,\
+             (SELECT s.seq,s.seq AS pos FROM coordination_events s WHERE {incoming} \
+             ORDER BY {in_order} LIMIT ${page_slot}) UNION \
+             (SELECT s.seq,mv.seq AS pos FROM coordination_events mv \
+             JOIN coordination_events s USING (message_id) \
+             WHERE mv.event=$6 AND mv.agent_id=$1 AND mv.recipient_agent_id=$1 \
+             AND mv.principal=$2 AND mv.seq>$3 \
+             AND s.event='send' AND s.agent_id<>$1 AND s.recipient_agent_id<>$1 \
+             AND ($4::text IS NULL OR s.agent_id=$4) \
+             AND ($5::float8 IS NULL OR s.created_at>=$5) \
+             AND NOT EXISTS (SELECT 1 FROM coordination_events prev \
+             WHERE prev.message_id=mv.message_id AND prev.event=$6 AND prev.agent_id=$1 \
+             AND prev.recipient_agent_id=$1 AND prev.principal=$2 AND prev.seq<mv.seq) \
+             ORDER BY mv.seq LIMIT ${page_slot})) sends ORDER BY pos LIMIT ${page_slot}) \
+             SELECT p.*,ids.pos,COALESCE(m.acknowledged_at,l.acknowledged_at) AS acknowledged_at,\
              COALESCE(m.first_read_at,l.first_read_at) AS first_read_at,l.redacted_at,\
              COALESCE(m.repudiated_at,l.repudiated_at) AS repudiated_at \
              FROM page ids JOIN coordination_events p ON p.seq=ids.seq \
@@ -1744,7 +1770,7 @@ impl Store {
              min(e.created_at) FILTER (WHERE e.event=${rep_slot} AND e.actor='maintainer') \
              AS repudiated_at \
              FROM coordination_events e WHERE e.message_id=p.message_id \
-             AND e.event IN ('ack','read','redact',${rep_slot})) l ON true ORDER BY p.seq"
+             AND e.event IN ('ack','read','redact',${rep_slot})) l ON true ORDER BY ids.pos"
         );
         let refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
             params.iter().map(|b| b.as_ref() as _).collect();
@@ -1847,7 +1873,7 @@ impl Store {
             }
             messages.push(Value::Object(m));
         }
-        let last = rows.last().map_or(seq, |r| r.get::<_, i64>("seq"));
+        let last = rows.last().map_or(seq, |r| r.get::<_, i64>("pos"));
         Ok(
             json!({"messages": messages, "after": format!("{agent_id}:history:{last}"),
                   "has_more": has_more, "retention_days": audit_retention_days,

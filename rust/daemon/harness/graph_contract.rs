@@ -7,6 +7,14 @@ mod graph_read;
 
 #[path = "../src/mutants.rs"]
 mod mutants;
+/// The daemon's step needs its stores. These banks hold no old names.
+mod old_names {
+    pub async fn correct_or_warn(
+        _: &tokio_postgres::Client,
+    ) -> Result<Option<&'static str>, tokio_postgres::Error> {
+        Ok(None)
+    }
+}
 #[path = "../src/storage/mod.rs"]
 mod storage;
 #[path = "../src/txn.rs"]

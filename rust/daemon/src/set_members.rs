@@ -355,9 +355,15 @@ async fn items_fit(ready: &Ready, w: &MemberWrite<'_>) -> Result<(), ToolError> 
         if !refused || text == w.member {
             return Err(e);
         }
+        // Beside items a set is refused (`old_names.rs` can leave the two).
+        let way = if snap.members(w.entity, w.attribute).is_empty() {
+            "Shorten it first with memory_fact_set, or add member under another attribute."
+        } else {
+            "Add member under another attribute, or remove value and list together with \
+             memory_forget (scope \"fact\") and enter the list again."
+        };
         let advice = format!(
-            "this slot holds one value of {} bytes, too long to become a list item. Shorten it \
-             first with memory_fact_set, or add member under another attribute.",
+            "this slot holds one value of {} bytes, too long to become a list item. {way}",
             text.len()
         );
         let field = "member";
@@ -390,14 +396,25 @@ pub(crate) async fn set_remove(
         if let Some(look) = &a.before_write {
             look(s);
         }
-        s.remove_member(
+        let removed = s.remove_member(
             &a.entity,
             &a.attribute,
             &a.member,
             now,
             a.origin.as_deref(),
             a.dream,
-        )
+        );
+        // An undo can take the last member later. Record every direct
+        // removal, including one that leaves a dream's member in place.
+        if !a.dream
+            && removed.action == "member_removed"
+            && let Some(i) = removed.record
+        {
+            s.records[i]
+                .provenance
+                .push(crate::stores::sources::REMOVED_BY_HAND.into());
+        }
+        removed
     });
     save_cortex(svc, ready).await?;
     let count = ready

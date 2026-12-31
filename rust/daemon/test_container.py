@@ -37,11 +37,13 @@ def require_python_defaults(contents, graph):
     # This is one cutover prerequisite, not authorization to switch defaults.
     for path, text in contents.items():
         if path == ".github/workflows/release.yml" and graph == verified_graph() and text:
-            # Only the jobs that build and publish it may refer to the
-            # admitted Rust image.
+            # Admit the build, publisher and the dispatch's exact offline
+            # index check. Nothing else may select the Rust image.
             # Keep this clean-runner guard stdlib-only; parsed job conditions
             # are checked under suite dependencies in test_rust_release_image.py.
             text = re.sub(r"(?ms)^  rust-image(?:-build)?:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", "", text)
+            text = text.replace('python3 rust/ci/release_image.py assemble --image '
+                                '"ghcr.io/$owner/pseudolife-daemon-rust:$version"', "", 1)
         assert not any(symbol in text for symbol in
                        ("Dockerfile.daemon-rust", "docker-compose.rust.yml", "w3j-daemon-rust",
                         "pseudolife-daemon-rust")), path
@@ -108,9 +110,10 @@ class ContainerTests(unittest.TestCase):
         for path, replacement in (
             ("ops/docker-compose.yml", re.sub(r"(?m)^    image: pseudolife-daemon:.*$",
                 "    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.0", contents["ops/docker-compose.yml"])),
-            # The Rust Dockerfile in a job other than rust-image-build and
-            # rust-image (the images job, which builds only the pg image
-            # since 0.26.0).
+            # The build-only dispatch may check the index but cannot push it.
+            (".github/workflows/release.yml", contents[".github/workflows/release.yml"].replace(
+                "release_image.py assemble", "release_image.py push")),
+            # The Rust Dockerfile cannot replace the PostgreSQL one.
             (".github/workflows/release.yml", contents[".github/workflows/release.yml"].replace(
                 "file: ops/Dockerfile.pg\n", "file: ops/Dockerfile.daemon-rust\n")),
         ):

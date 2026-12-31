@@ -14,7 +14,7 @@ pub(crate) const CODE: &str = "unstorable_text";
 
 /// Always fits: an index entry holds 2,704 bytes, and the shortest refused of
 /// 3,380 texts had 2,674 (PostgreSQL 18, Linux dev box, 24 December 2026).
-const ALWAYS_FIT: usize = 2_500;
+pub(crate) const ALWAYS_FIT: usize = 2_500;
 
 /// The field that cannot be stored and what to do about it.
 #[derive(Debug)]

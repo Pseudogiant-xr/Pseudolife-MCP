@@ -100,6 +100,17 @@ pub fn validate_record(
     }
     Ok((record, upgrade))
 }
+/// A sibling forked during a notice update can keep the open file
+/// description alive until exec. Release the lock at the end of the update
+/// so an immediate rollback need not wait for that sibling.
+struct NoticeLock(fs::File);
+
+impl Drop for NoticeLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Clone)]
 pub struct PendingNotice {
     pub thread: String,
@@ -116,7 +127,7 @@ impl PendingNotice {
     fn marker(&self, extension: &str) -> PathBuf {
         self.path.with_extension(extension)
     }
-    fn locked(&self, retry: Duration) -> Result<std::fs::File, &'static str> {
+    fn locked(&self, retry: Duration) -> Result<NoticeLock, &'static str> {
         state::private_dir(self.path.parent().ok_or("invalid_notice")?)?;
         let path = self.marker("bell-lock");
         let mut opened = if state::exists(&path) {
@@ -133,7 +144,7 @@ impl PendingNotice {
         let start = Instant::now();
         loop {
             if opened.try_lock().is_ok() {
-                return Ok(opened);
+                return Ok(NoticeLock(opened));
             }
             if start.elapsed() >= retry {
                 return Err("notice_locked");
@@ -269,4 +280,23 @@ impl PendingNotice {
         )
         .is_ok()
     }
+}
+
+/// A sibling between fork and exec holds another descriptor for the same
+/// open file description. Duplicate it here to keep that window open.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_siblings_copy_of_the_notice_lock_does_not_block_rollback() {
+    let home = std::env::temp_dir().join(format!("notice-{}", uuid::Uuid::new_v4()));
+    let pending = PendingNotice::new(&home, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa").unwrap();
+    let record = pending.reserve(2, Some(3600.0), 1.0, false).unwrap();
+    let lock = pending.locked(Duration::ZERO).unwrap();
+    let inherited = lock.0.try_clone().unwrap();
+    assert!(!pending.rollback_unstarted(&record, 2.0));
+    drop(lock);
+    let removed = pending.rollback_unstarted(&record, 2.0);
+    drop(inherited);
+    let still_pending = pending.path.exists();
+    fs::remove_dir_all(home).unwrap();
+    assert!(removed && !still_pending);
 }

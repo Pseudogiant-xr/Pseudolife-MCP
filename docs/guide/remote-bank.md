@@ -32,10 +32,9 @@ side was slow: `Board registration stopped at <step> (<code>): …; check
 that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
-registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it
-(`pseudolife-mcp doctor` checks that). Memory keeps
-working either way; fix that side, then start a new session.
+registration budget; check it is reachable (pseudolife-mcp doctor), then
+restart the session.` means the daemon or the link to it was slow.
+Memory keeps working either way. Fix that side, then start a new session.
 
 ### When the daemon is unreachable
 
@@ -441,13 +440,19 @@ with). The key and its defaults are in
 The client runs no daemon, no Postgres and no Docker: only the shim, the
 token file and the agent's registration.
 
-Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
-the code to the installer below (`--pairing-code` / `-PairingCode`, or
-pasted where it asks for the token), or, where the shim is installed, run
-`pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered ([Adding a
-machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
-file for you. A token pasted or copied from the daemon's environment still
+For a new login, run `pseudolife-mcp invite <name>` on the daemon host.
+Choose an unused [name and access settings](#adding-a-machine-invite-and-pair)
+for each app. For an existing login, see [Troubleshooting](#troubleshooting).
+
+Give the code to the installer below (`--pairing-code` / `-PairingCode`,
+or paste it at the token prompt).
+With the shim installed, `pseudolife-mcp pair <url> --read-code` writes the
+token file. To update an existing registration too, use
+`pseudolife-mcp connect <url> --client <app> --read-code` instead.
+Choose `claude-code`, `claude-desktop`, `codex`, `gemini` or `antigravity`
+for `<app>`. Without `--client`, the apps that connect share the login.
+
+A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
 pair if another machine uses the same token. Those lines do not cover Google
 Antigravity: to give it a token of its own, run `pseudolife-mcp connect <url>
@@ -546,8 +551,9 @@ another address stays as it is too: run `pseudolife-mcp connect <url> --client
 antigravity`.
 
 The installer takes one token file per run, so run it once per client, each
-with that client's own pairing code (one `pseudolife-mcp invite <name>` per
-client on the daemon host) and so its own token file:
+with that client's own [pairing code](#setting-up-a-client-machine) and
+token file. Use a different name for each client. If the default token
+file already exists, pass a new path with `--token-file` (`-TokenFile`).
 
 ```bash
 ops/install.sh --client-only --daemon-url <url> --client claude --pairing-code <code>
@@ -580,9 +586,8 @@ nothing.
 If per-client attribution on the board does not matter, one shared principal
 and one token file for every client on the machine is fine too.
 
-Codex does not use the operator's token file directly: its credential helper
-keeps its own copy under `~/.codex/pseudolife/`, which Codex's hooks read. A
-token rotation therefore has to be written to both places.
+The client-only installer can give Codex and its hooks a private copy
+under `~/.codex/pseudolife/`.
 
 ### Keeping the client up to date
 
@@ -689,7 +694,7 @@ address and login together.
 | What you do | What happens |
 |---|---|
 | **Your bank has a new address** | It asks once: "This looks like the same bank as http://127.0.0.1:8765. Use its logins here? [y/N]". Answer `y`, and every client moves. |
-| **You connect to another bank** | Run `pseudolife-mcp invite <name>` on that bank's computer, then here `pseudolife-mcp connect <address> --read-code`. Add `--client codex` to connect one client only. |
+| **You connect to another bank** | Get a [pairing code](#setting-up-a-client-machine) for each app on that bank's computer, then run `pseudolife-mcp connect <address> --client <app> --read-code` here for each one. |
 | **You go back to a bank you used before** | Nothing to answer about logins: the one stored for that address is used. |
 | **You ran `pseudolife-mcp move`** | Nothing: it points this machine's clients at the new address itself. |
 
@@ -1360,11 +1365,32 @@ revoked: it was rotated or revoked on the daemon host, or never issued there.
 The session still starts, without memory: the SessionStart hook puts that
 line at the top of the instructions in place of the briefing, and the shim
 prints the same cause on stderr when it starts. The daemon cannot tell a
-revoked token from an unknown one, so the line says only "refused". Fix it by
-pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
-this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
-and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up; in Google Antigravity, refresh its MCP servers.
+revoked token from an unknown one, so the line says only "refused".
+
+If the same bank changed address, [move the client](#moving-a-client-to-a-new-daemon) first.
+Leave the old token file and its address record intact.
+
+For a local login managed by the installer, rerun it on the daemon host.
+Otherwise [name the affected app](#setting-up-a-client-machine) in `connect`.
+If you have a current [token file](#the-token-file) valid at the destination,
+run `pseudolife-mcp connect <url> --client <app> --token-file <path>`.
+A file stored for another address will be refused.
+
+If you need a new code, use this app's own [invite name](#adding-a-machine-invite-and-pair).
+If the login was shared, choose an unused name with the access this app
+needs. Redeeming a code invalidates the old token for **everyone** using
+that name.
+
+1. On the daemon host run `pseudolife-mcp invite <name> --replace`.
+   This also works for a revoked or unused name.
+2. On the client run `pseudolife-mcp connect <url> --client <app> --read-code`
+   and enter the code.
+
+If the code was redeemed but the settings could not be saved, fix the
+reported problem and use the retry command that `connect` prints with the
+file it kept.
+
+New sessions pick up the change. In Google Antigravity, refresh its MCP servers.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another

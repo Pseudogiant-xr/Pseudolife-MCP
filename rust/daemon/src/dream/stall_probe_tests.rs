@@ -259,8 +259,28 @@ fn a_fallback_only_stall_is_never_closed_by_the_primarys_probe() {
         "cause": "connection_refused"}}),
     );
     let mut t = StallTracker::default();
-    t.record_role_at(&failed, false, None, Some(PRIMARY), true, 10.0);
-    t.record_role_at(&failed, false, None, Some(PRIMARY), true, 20.0);
+    t.record_role_at(
+        &failed,
+        false,
+        None,
+        Some(PRIMARY),
+        super::StallSettings {
+            fallback_only: true,
+            ..Default::default()
+        },
+        10.0,
+    );
+    t.record_role_at(
+        &failed,
+        false,
+        None,
+        Some(PRIMARY),
+        super::StallSettings {
+            fallback_only: true,
+            ..Default::default()
+        },
+        20.0,
+    );
     assert!(is_open(&t));
     assert!(!t.primary_answers_at(30.0, false, PRIMARY, 31.0));
     assert!(is_open(&t));
@@ -423,6 +443,7 @@ fn a_failure_after_connecting_is_carried_to_the_stall() {
             detail: None,
             model_unserved: None,
             codex_refused: false,
+            input_too_long: false,
             read: None,
             connected,
         });

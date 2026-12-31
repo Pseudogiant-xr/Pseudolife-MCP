@@ -168,8 +168,12 @@ Read `docs/dev/review.md` before you arrange a review or act as a reviewer.
   part again, remove or simplify it; patch it again only if you can write
   down why the change cannot do without it.
 - **Round three reads the whole change**, not only the last fix.
+- **From round three on, only a fault that can lose data, weakens security or
+  reaches ordinary users blocks a change** (`docs/dev/review.md`).
 - **A behaviour blocker at round three or later** stops the work: give the
-  maintainer the failing case, the evidence and the options.
+  maintainer the failing case, the evidence and the options. The conductor may
+  allow one extra repair and review under the conditions in
+  `docs/dev/review.md`.
 - Ask before you change scope, requirements, policy, schema or accepted risk.
 
 ## Evals and models
