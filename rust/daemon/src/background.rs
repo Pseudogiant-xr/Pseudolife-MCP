@@ -468,6 +468,7 @@ mod tests {
     struct Ticks {
         start: tokio::time::Instant,
         at: Mutex<Vec<u64>>,
+        failing: AtomicBool,
     }
 
     impl Ticks {
@@ -475,6 +476,7 @@ mod tests {
             Arc::new(Ticks {
                 start: tokio::time::Instant::now(),
                 at: Mutex::default(),
+                failing: AtomicBool::new(false),
             })
         }
 
@@ -491,7 +493,10 @@ mod tests {
         fn sweep(&self, _stop: watch::Receiver<bool>) -> Duty<'_> {
             Box::pin(async {
                 self.at.lock().unwrap().push(self.start.elapsed().as_secs());
-                Ok(())
+                match self.failing.load(Ordering::SeqCst) {
+                    true => Err("injected sweep failure".into()),
+                    false => Ok(()),
+                }
             })
         }
         fn autosave(&self) -> Duty<'_> {
@@ -535,6 +540,19 @@ mod tests {
         // The retrieval log alone keeps the sweep's maintenance going.
         running.send_replace(sweeping(false, true, 60.0));
         assert_eq!(ticks.until(9130).await, [9120]);
+        bg.shutdown(ticks.as_ref()).await;
+    }
+
+    /// A sweep that fails, as when PostgreSQL refuses its prune, does not end
+    /// the loop: the next one comes when it is due.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_sweep_is_followed_by_the_next() {
+        let bg = Background::default();
+        let ticks = Ticks::new();
+        ticks.failing.store(true, Ordering::SeqCst);
+        let (_running, saves) = watch::channel(sweeping(true, false, 60.0));
+        assert!(bg.start_dream_sweep(ticks.clone(), saves));
+        assert_eq!(ticks.until(200).await, [60, 120, 180]);
         bg.shutdown(ticks.as_ref()).await;
     }
 

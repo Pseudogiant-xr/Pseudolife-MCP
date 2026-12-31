@@ -442,6 +442,7 @@ pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
     update.lock = None;
     // Not after a run that held off: the next one looks again.
     if update.report.tier == "docker" && matches!(result, Ok(0 | 3 | 5)) {
+        update.protect_volumes(true);
         update.daily_backup(script);
     }
     if let Err(error) = &result {

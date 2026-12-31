@@ -1,4 +1,4 @@
-"""Model-free pruning scenarios, added to the existing daemon harness."""
+"""The model-free pruning scenario, added to the existing daemon harness."""
 from __future__ import annotations
 
 import copy
@@ -7,7 +7,7 @@ import time
 import psycopg
 
 import dbstate
-from background_seed import seed_bank, seed_pruning_refusal
+from background_seed import seed_bank
 from rust.harness_support.bank_fixture import assert_fixture_database
 
 
@@ -43,8 +43,6 @@ def register(harness):
             self.before = self.snapshot_db(dsn)
 
         def validate_snapshot(self, state, before):
-            # SweepRecovery replaces self.before after removing its injected
-            # trigger, so both scenarios compare the final catalog as seeded.
             validate_pruning(state, self.before)
 
         def timeline(self, procs, holders):
@@ -98,71 +96,30 @@ def register(harness):
                     normalized["catalog"][key] = "<unchanged seeded catalog>"
             return normalized
 
-    class SweepRecovery(SweepPruning):
-        name = "sweep-recovery"
-        golden_replay = False
-        golden_db_state = False
-        config_yaml = SweepPruning.config_yaml + "embedding:\n  model_name: fixture/unavailable\n"
-
-        def normalize_db(self, state, before, side):
-            return super().normalize_db(state, self.before, side)
-
-        def prepare_template(self, dsn):
-            super().prepare_template(dsn)
-            seed_pruning_refusal(dsn)
-            self.before = self.snapshot_db(dsn)
-
-        def timeline(self, procs, holders):
-            rows, arms = [], {}
-            for side, daemon in procs.items():
-                deadline = time.monotonic() + 60
-                while "dream sweep error:" not in daemon.log.read_text(errors="replace"):
-                    if time.monotonic() > deadline: raise RuntimeError(f"{side} did not report the injected pruning refusal")
-                    time.sleep(0.1)
-                state = self.snapshot_db(daemon.env["PSEUDOLIFE_MCP_DATABASE_URL"])
-                state = harness.scrub_declared_rows(state, self.before)["state"]
-                validate_pruning(state, self.before, pruned=False)
-                clean = self.normalize_db(state, self.before, side)
-                arms[side] = {"status": 200, "headers": {}, "json": clean}
-            c = harness.case("bank after refused pruning transaction", "OBSERVE", "/background/sweep-state")
-            c["_answers"] = (None, arms["rust"])
-            rows.append(c)
-            for daemon in procs.values():
-                with psycopg.connect(daemon.env["PSEUDOLIFE_MCP_DATABASE_URL"]) as conn:
-                    assert_fixture_database(conn)
-                    conn.execute("DROP TRIGGER pl_w3i_prune_failure ON public.dream_runs")
-                    conn.execute("DROP FUNCTION pl_w3i_prune_failure()")
-            self.before = copy.deepcopy(self.before)
-            self.before["catalog"]["functions"] = [r for r in self.before["catalog"]["functions"] if r[1] != "pl_w3i_prune_failure"]
-            self.before["catalog"]["triggers"] = [r for r in self.before["catalog"]["triggers"] if r[2] != "pl_w3i_prune_failure"]
-            rows += super().timeline(procs, holders)
-            return rows
-
-    return {s.name: s for s in (SweepPruning, SweepRecovery)}
+    return {SweepPruning.name: SweepPruning}
 
 
-def validate_pruning(state, before, *, pruned=True):
+def validate_pruning(state, before):
     """Expect only the known writer-open and pruning effects on the seeded bank."""
     expected = copy.deepcopy(before)
     rows = expected["rows"]
     for key_value in rows["public.meta"]["rows"]:
         if key_value[0] == "writer_lease_epoch":
             key_value[1] += 1
-    if pruned:
-        cutoff = time.time() - 86400.0
-        runs = rows["public.dream_runs"]
-        rid, status, started = map(runs["columns"].index, ("id", "status", "started_at"))
-        retained = set(sorted(row[rid] for row in runs["rows"])[-2:])
-        runs["rows"] = [row for row in runs["rows"] if row[rid] in retained]
-        for row in runs["rows"]:
-            if row[status] == "running" and row[started] < cutoff:
-                row[status] = "failed"
-        slots = rows["public.dream_run_slots"]
-        parent = slots["columns"].index("run_id")
-        slots["rows"] = [row for row in slots["rows"] if row[parent] in retained]
-        for name in ("retrieval_events", "lesson_search_events"):
-            events = rows["public." + name]
-            stamp = events["columns"].index("created_at")
-            events["rows"] = [row for row in events["rows"] if row[stamp] >= cutoff]
+    cutoff = time.time() - 86400.0
+    runs = rows["public.dream_runs"]
+    rid, status, started = map(runs["columns"].index, ("id", "status", "started_at"))
+    retained = set(sorted(row[rid] for row in runs["rows"])[-2:])
+    runs["rows"] = [row for row in runs["rows"] if row[rid] in retained]
+    for row in runs["rows"]:
+        if row[status] == "running" and row[started] < cutoff:
+            row[status] = "failed"
+    slots = rows["public.dream_run_slots"]
+    parent = slots["columns"].index("run_id")
+    slots["rows"] = [row for row in slots["rows"] if row[parent] in retained]
+    for name in ("retrieval_events", "lesson_search_events"):
+        events = rows["public." + name]
+        stamp = events["columns"].index("created_at")
+        events["rows"] = [row for row in events["rows"] if row[stamp] >= cutoff]
     if differences := dbstate.diff(expected, state):
         raise RuntimeError(f"pruning bank differs from the fixture contract: {differences[:8]}")

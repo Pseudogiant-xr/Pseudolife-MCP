@@ -62,7 +62,7 @@ $liveMajor = [int]($liveMajor.Trim()) / 10000 -as [int]
 if ($liveMajor -ge 18) { Fail "live server is already PG $liveMajor — nothing to migrate." }
 docker volume inspect $NewVolume 2>$null | Out-Null
 if ($LASTEXITCODE -eq 0) {
-    Fail "volume $NewVolume already exists — inspect it (and remove it yourself if it is a dead earlier attempt); this script never deletes volumes."
+    Fail "volume $NewVolume already exists — inspect it (and remove it yourself if it is a dead earlier attempt; when Docker says that it is in use, your bank may have run on it, so leave it); this script never deletes volumes."
 }
 Write-Host "preflight ok: live PG $liveMajor -> 18, target volume $NewVolume" -ForegroundColor Cyan
 
@@ -137,4 +137,5 @@ if (-not $health -or $health.status -ne "ok") { Fail "daemon did not report heal
 Write-Host ("daemon healthy: schema {0}, storage {1}, db {2}" -f $health.schema, $health.storage, $health.db) -ForegroundColor Green
 Write-Host ""
 Write-Host "PG 18 cutover complete. Old PG 16 volume retained untouched as rollback." -ForegroundColor Green
+Write-Host "Protect the new volume from docker volume prune -a: pseudolife-mcp installer keep-volumes on"
 Write-Host "Next: exercise a real memory_search through a client, then keep the old volume for at least one comfortable soak period."

@@ -5,8 +5,7 @@
 //! 127.0.0.1.
 //!
 //! The open configuration never gets a wildcard listener: tokenless, it
-//! would answer any LAN client that names a loopback Host, so the harness
-//! too refuses to start one (`run.py` `loopback_bind_fixture`). Its
+//! would answer any LAN client that names a loopback Host. Its
 //! configured-0.0.0.0 answers are the in-process test's
 //! (`src/http_security_tests.rs`, every OS), and whether either
 //! configuration starts off loopback is `tests/security_startup.rs`'s. Not

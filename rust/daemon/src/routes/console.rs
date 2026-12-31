@@ -60,7 +60,7 @@ pub(crate) async fn route(mut req: Request<'_>, maintainer_path: bool) -> Respon
         if maintainer_path && table.has(path) {
             return json_response(400, &json!({"error": "invalid_request"}));
         }
-        return if table.has(path) && !crate::mutants::active("route-405-as-404") {
+        return if table.has(path) {
             json_response(405, &json!({"error": "method_not_allowed", "path": path}))
         } else {
             json_response(404, &json!({"error": "not_found", "path": path}))

@@ -215,6 +215,28 @@ def test_the_logins_step_prints_one_line_for_each_app(tmp_path, transport, answe
 
 
 @pytest.mark.parametrize("client_only,answer,shown", [
+    ("$false", "'One.'", ["STEP One."]),
+    ("$false", "", []),
+    # A Docker that refuses never fails the install, and the user is told.
+    ("$false", "if ($PSNativeCommandUseErrorActionPreference) { throw 'promoted' }; "
+               "'Bank volumes: NOT protected'; $global:LASTEXITCODE = 1",
+     ["STEP Bank volumes: NOT protected"]),
+    ("$true", "'never'", []),
+], ids=["line", "nothing", "failure", "client only"])
+def test_the_volumes_step_runs_where_the_bank_is(tmp_path, client_only, answer, shown):
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        f"$ClientOnly = {client_only}\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { Write-Output \"STEP $text\" }\n"
+        "function Invoke-NativeHelper { if (\"$args\" -ne 'keep-volumes ensure') { throw 'step' }; "
+        + answer + " }\n" + _block("bank volumes") + "Write-Output 'NEXT'\n")
+    assert proc.returncode == 0, _output(proc)
+    lines = [line for line in proc.stdout.splitlines() if line]
+    assert lines == [*shown, "NEXT"]
+
+
+@pytest.mark.parametrize("client_only,answer,shown", [
     ("$false", "'One.'; 'Two.'", ["SHIM", "STEP One.", "STEP Two."]),
     # A computer whose scheduler refuses still gets its install, and is told.
     ("$false", "if ($PSNativeCommandUseErrorActionPreference) { throw 'promoted' }; "
