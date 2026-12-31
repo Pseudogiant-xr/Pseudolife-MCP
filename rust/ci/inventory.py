@@ -49,14 +49,13 @@ RETIRED_SUITES = frozenset({"cli-live", "judges", "h5-audit", "h5-backup", "h5-w
 # A new scenario gets a golden replay in a parity shard or is named here.
 UNREPLAYED_SCENARIOS = frozenset({
     # h5-w1a: live with a same-run recording, then its replay.
-    "tokens", "tokenless", "pair-budget", "config", "extractor", "db-down", "lease-held", "reaper",
+    "tokens", "tokenless", "pair-budget", "config", "extractor", "db-down", "reaper",
     "dim-mismatch", "stamped", "seeded", "trust-bind", "null-embedding", "unconstrained-dims", "encodings", "map-order",
-    "map-order-reversed", "mcp-cancellation", "mcp-modern-cancellation", "mcp-dream-rollback",
-    # Can go: a Rust test that CI runs checks the same (29 December 2026).
+    "map-order-reversed",
+    # Can go: a Rust test that CI runs checks the same (29 and 31 December 2026).
     "json-float-shortest-ties",  # pyjson.rs: json_float_shortest_ties
     # h5-background: live only.
-    "session-reap", "session-restart", "session-resume-refusal", "session-sweep",
-    "session-tombstone-restart", "sweep-recovery",
+    "session-reap", "session-sweep", "sweep-recovery",
 })
 # Pytest files that run daemon scenarios, one run.py call each, and name them
 # as the keys of a literal SCENARIOS table.

@@ -59,6 +59,8 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
+    # run.py's `reaper`, without its waits.
+    "service::tests::the_reaper_brings_the_bank_up_once_its_lease_is_free",
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
@@ -108,6 +110,10 @@ BANK_IDENTITY_CHECKS = (
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
     "store::save_tests::a_drop_that_was_committed_is_counted_once",
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    # commit_loss.py's calls that write in most places: committed, its answer lost.
+    "store::lost_answer_tests::a_consolidation_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_reinstatement_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.

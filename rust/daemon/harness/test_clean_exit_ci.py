@@ -15,7 +15,6 @@ daemon built with ``--features mutants`` in ``PL_CLEAN_EXIT_DAEMON``.
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -23,7 +22,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from ci_scripts import daemon_from, run_script  # noqa: E402
+from ci_scripts import daemon_from, offline_model_environment, run_script  # noqa: E402
 
 DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"
 CHECKS = {
@@ -46,14 +45,7 @@ def daemon():
 
 @pytest.fixture(scope="module")
 def environment(tmp_path_factory):
-    from clock_retry_cases import runtime_library
-    from embedding_fixture import create
-    model = tmp_path_factory.mktemp("clean-exit") / "model"
-    create(model, dimension=1024)  # the width the banks' vector columns have
-    env = {**os.environ, "PL_HARNESS_SLICE": "w2e", "PSEUDOLIFE_DAEMON_ONNX_DIR": str(model),
-           "ORT_DYLIB_PATH": str(runtime_library())}
-    env.pop("PSEUDOLIFE_DAEMON_RERANK_DIR", None)
-    return env
+    return offline_model_environment(tmp_path_factory.mktemp("clean-exit") / "model", "w2e")
 
 
 @pytest.mark.parametrize("name", CHECKS)
