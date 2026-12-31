@@ -2719,6 +2719,12 @@ by the rules above.
 - An agent that works through a `/dream` session with the tools writes
   deliberately. What it copies out of an old note counts as a correction,
   because the tool cannot see the note.
+- A claim for which the dream names no note counts as said by the newest note of
+  its batch.
+- Once a newer note has replaced a correction, the value is the dream's own. An
+  older note whose claim the same dream writes after that can replace it.
+- Rejecting an open question (`memory_fact_resolve` with `accept=false`) is no
+  correction: a later dream can bring the same value again out of another note.
 - What was written before 0.30.0, or taken out of a list before 0.35.0, carries
   no mark that somebody did it, so an older note can still replace it or put it
   back, until somebody says it again.
