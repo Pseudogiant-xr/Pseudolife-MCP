@@ -237,15 +237,14 @@ impl Host {
         let release = args.iter().any(|v| Path::new(v).starts_with(&self.archive));
         match a.as_slice() {
             ["inspect", PG_CONTAINER] => (0, json!([s.container]).to_string()),
-            ["inspect", "-f", format, PG_CONTAINER] if format.contains("State.Status") => (
-                0,
-                format!(
-                    "{}|{}|{}",
+            ["inspect", "-f", format, PG_CONTAINER] if format.contains("State.Status") => {
+                state_answer(
+                    format,
                     s.container["Id"].as_str().unwrap(),
-                    s.status,
-                    s.health
-                ),
-            ),
+                    &s.status,
+                    &s.health,
+                )
+            }
             ["inspect", "-f", "{{json .Config.Env}}", PG_CONTAINER] => {
                 (0, json!([format!("PGDATA={}", s.pgdata)]).to_string())
             }
