@@ -208,6 +208,12 @@ impl Host {
             ("inspect-fails", ["inspect", PG_CONTAINER]) => {
                 return (1, "Cannot connect to the Docker daemon".into());
             }
+            ("inspect-finds-no-socket", ["inspect", PG_CONTAINER]) => {
+                return (
+                    1,
+                    "[]\nfailed to connect to the docker API at unix:///var/run/docker.sock: connect: no such file or directory".into(),
+                );
+            }
             ("ps-fails", ["ps", ..]) => return (1, "Error".into()),
             ("image-unreadable", ["image", "inspect", "-f", "{{.Id}}", IMAGE]) => {
                 return (1, "Error: context deadline exceeded".into());
@@ -283,7 +289,7 @@ impl Host {
                     c["Config"]["Labels"]["com.docker.compose.project"] = json!(w.project);
                     (0, json!([c]).to_string())
                 }
-                None => (1, "[]\n".into()),
+                None => (1, format!("[]\nError: No such object: {PG_CONTAINER}")),
             },
             ["inspect", "-f", format, PG_CONTAINER] if format.contains("State.Status") => {
                 if w.fault == "state-unreadable" {
@@ -1177,6 +1183,10 @@ fn a_postgres_container_under_another_name_is_refused_not_replaced() {
         (
             "docker inspect fails",
             Box::new(|w: &mut World| w.fault = "inspect-fails"),
+        ),
+        (
+            "docker has no socket",
+            Box::new(|w: &mut World| w.fault = "inspect-finds-no-socket"),
         ),
     ] {
         let run = Run::new();

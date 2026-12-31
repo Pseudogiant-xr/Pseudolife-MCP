@@ -162,10 +162,7 @@ fn labels() -> Result<Option<Map<String, Value>>> {
         60,
     )?;
     if ran.code != 0 {
-        if format!("{}{}", ran.stderr, ran.stdout)
-            .to_lowercase()
-            .contains("no such")
-        {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(None);
         }
         return Err(refusal(
@@ -755,10 +752,7 @@ struct Installer;
 fn ownership() -> Result<()> {
     let ran = docker(&["inspect", DAEMON_CONTAINER], true, 60)?;
     if ran.code != 0 {
-        if format!("{}{}", ran.stderr, ran.stdout)
-            .to_lowercase()
-            .contains("no such")
-        {
+        if crate::pg::resolution::says_no_container(&ran.stderr) {
             return Ok(());
         }
         return Err(refusal(

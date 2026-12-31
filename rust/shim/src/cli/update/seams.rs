@@ -140,14 +140,7 @@ fn no_answer(stdout: &[u8]) -> bool {
 
 /// What [`run_cli`] says of a program that is not there.
 pub(crate) const MISSING: &str = "missing executable";
-
-/// Whether Docker's own words, from [`run_cli`], say that its engine has no
-/// such container. Not any "no such": an engine that is not there says "no
-/// such file or directory" of its socket.
-pub(crate) fn says_no_container(said: &str) -> bool {
-    let said = said.to_ascii_lowercase();
-    said.contains("no such object") || said.contains("no such container")
-}
+pub(crate) use crate::pg::resolution::says_no_container;
 
 fn run_cli_output(
     argv: &[String],
