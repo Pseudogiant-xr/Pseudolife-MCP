@@ -335,7 +335,7 @@ pub fn direct_backed(rec: Option<&CortexRecord>) -> bool {
 /// `unattributed`, `sources_forgotten`) are dropped too: only a writer's typed
 /// [`Source`](super::sources::Source) sets them (#2377), so caller text can
 /// never make a record retirable or unretirable.
-pub(super) fn clean_prov(provenance: &[String]) -> Vec<String> {
+pub(crate) fn clean_prov(provenance: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for p in provenance {
         if !p.is_empty() && !p.starts_with("dream:") && !super::sources::is_reserved(p) {

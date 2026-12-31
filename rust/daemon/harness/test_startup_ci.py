@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 sys.path.insert(0, str(HERE))
 import database_tests
+import random_bank
 import startup_ci
 
 
@@ -113,6 +114,42 @@ class ShadowRefresh(unittest.TestCase):
         self.assertEqual(result, {"exit_code": None, "timed_out": True, "accepted": False})
 
 
+class BankIdentityChecks(unittest.TestCase):
+    def test_a_check_that_hangs_shows_its_output_and_the_others_still_run(self):
+        def run(command, **kw):
+            if command[3] == startup_ci.RANDOM_BANK_TEST:
+                raise subprocess.TimeoutExpired(command, kw["timeout"], stderr=b"seed=17\n")
+            return fake_run(command, **kw)
+        pg, shown = Disposable(), io.StringIO()
+        with patch.object(startup_ci.subprocess, "run", side_effect=run), \
+                patch.object(startup_ci, "shadow_fixture", return_value=FIXTURE), \
+                contextlib.redirect_stderr(shown):
+            result = startup_ci.bank_identity_checks(Path("daemon-test"), {}, pg)
+        self.assertEqual([test for test, value in result.items() if not value["accepted"]],
+                         [startup_ci.RANDOM_BANK_TEST])
+        self.assertEqual(list(result), list(startup_ci.BANK_IDENTITY_CHECKS))
+        self.assertIn("seed=17\n", shown.getvalue())
+        self.assertEqual(pg.created, pg.dropped)
+
+
+class RandomBank(unittest.TestCase):
+    def run_script(self, listed):
+        def run(command, **kw):
+            return subprocess.CompletedProcess(command, 0, listed if "--list" in command else "", "")
+        pg = Disposable()
+        with patch.object(random_bank.subprocess, "run", side_effect=run), \
+                patch.object(random_bank, "shadow_fixture", return_value=FIXTURE), \
+                patch.dict(sys.modules, {"pgdisposable": pg}), \
+                patch.dict(os.environ), contextlib.redirect_stderr(io.StringIO()):
+            return random_bank.main(["--seeds", "1..2", "--rust-test-bin", "daemon-test"])
+
+    def test_a_binary_without_the_test_is_not_a_pass(self):
+        self.assertEqual(self.run_script("0 tests, 0 benchmarks\n"), 2)
+
+    def test_a_binary_with_the_test_runs_it(self):
+        self.assertEqual(self.run_script(f"{startup_ci.RANDOM_BANK_TEST}: test\n\n1 test, 0 benchmarks\n"), 0)
+
+
 class WriterGuard(unittest.TestCase):
     def test_every_database_it_creates_is_owned_through_hydration(self):
         for platform, identity_checks in (("linux", startup_ci.BANK_IDENTITY_CHECKS), ("win32", ())):
@@ -200,10 +237,10 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.run_tests(outcome)[0]["accepted"])
 
-    def test_the_groups_hold_the_52_tests_once_each(self):
-        tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
-        self.assertEqual(len(tests), 52)
-        self.assertEqual(len(set(tests)), 52)
+    def test_the_groups_hold_the_73_tests_once_each(self):
+        tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS, *database_tests.CLIENT_COMMANDS]
+        self.assertEqual(len(tests), 73)
+        self.assertEqual(len(set(tests)), 73)
 
     def run_all(self, binaries=(Path("daemon"), Path("client")), **broken):
         seen = []
@@ -237,11 +274,16 @@ class DatabaseTests(unittest.TestCase):
 
     def test_every_group_runs_on_the_bank_it_needs(self):
         result, seen = self.run_all()
+        commands = [("client", (database_tests.BLANK_IMPORT,), "PL_W1A_EMPTY_DSN", "w1a")]
+        for test in database_tests.CLIENT_COMMANDS[1:]:
+            commands.extend([("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
+                             ("client", (test,), "PL_W1A_TEST_DSN", "w1a")])
         self.assertEqual(seen, [
             ("daemon", "none"), ("client", "none"),
             ("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
             ("daemon", database_tests.BANK_TESTS, "PL_W1A_TEST_DSN", "w1a"),
             ("client", database_tests.CLIENT_TESTS, "PL_W1A_TEST_DSN", "w1a"),
+            *commands,
             ("daemon", database_tests.ROLE_TESTS, "PL_W1A_TEST_DSN", "roles"),
             ("daemon", database_tests.EMPTY_TESTS, "PL_W1A_EMPTY_DSN", "w1a"),
             ("daemon", database_tests.TRACE_TESTS, "PL_W2D_GUARD_DSN", "w2d")])
@@ -265,7 +307,7 @@ class DatabaseTests(unittest.TestCase):
             self.run_all(writer_session=cut_off)
         self.assertEqual(set(json.loads(self.output.read_text(encoding="utf-8"))),
                          {"daemon_without_a_database", "client_without_a_database", "bank_created", "bank_tests",
-                          "client_tests", "role_tests", "empty_tests", "trace_tests"})
+                          "client_tests", "client_commands", "role_tests", "empty_tests", "trace_tests"})
 
     def test_a_runnable_executable_is_left_alone(self):
         with patch.object(Path, "chmod", side_effect=PermissionError(1, "not the owner")):
@@ -298,9 +340,10 @@ class DatabaseTests(unittest.TestCase):
         with patch.object(Path, "chmod", refuse), \
                 patch.object(database_tests.subprocess, "run", side_effect=run):
             result, _ = self.run_all(run_tests=database_tests.run_tests, binaries=(daemon, client))
-        self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["client_tests"])
+        self.assertEqual([name for name, value in result.items() if not value["accepted"]],
+                         ["client_tests", "client_commands"])
         self.assertEqual(set(result), {"daemon_without_a_database", "client_without_a_database", "bank_created",
-                                       "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests",
+                                       "bank_tests", "client_tests", "client_commands", "role_tests", "empty_tests", "trace_tests",
                                        "writer_tests"})
         missing = self.scratch / "absent"
         self.assertFalse(self.run_tests(libtest("a::one", "a::two"), binary=missing)[0]["accepted"])

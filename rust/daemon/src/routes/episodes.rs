@@ -1,9 +1,7 @@
 //! Episode curation: `POST /api/episodes/prune`, `/rename` and `/merge`
 //! (`web/routes.py:166-172`; `service.py` `episode_prune_empty`,
-//! `episode_rename`, `episode_merge`). The body arrives as Python's route
-//! lambdas read it, with no validation: a missing `id` is a `KeyError`
-//! (answered as the 405 `web/api.py` gives a known path), and a field of the
-//! wrong type raises where Python's would, as a 500 with the exception text.
+//! `episode_rename`, `episode_merge`). A missing rename id keeps its 405.
+//! A supplied title must be text before a rename or new rollup starts.
 
 use super::console::Request;
 use crate::episodes::{Episode, WriteState};
@@ -28,6 +26,14 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
         ("POST", "/api/episodes/merge") => Op::Merge,
         _ => return None,
     };
+    let uses_title = match op {
+        Op::Prune => false,
+        Op::Rename => req.body.contains_key("id"),
+        Op::Merge => req.body.get("into").is_none_or(Value::is_null),
+    };
+    if uses_title && let Some(error) = req.invalid_name(&["title"]) {
+        return Some(error);
+    }
     Some(answer(req.app, req.path, op, std::mem::take(&mut req.body)).await)
 }
 
@@ -106,17 +112,8 @@ fn py_type(v: &Value) -> &'static str {
     }
 }
 
-/// `(v or "").strip()`.
-fn strip_or_empty(v: Option<&Value>) -> Result<String, Failure> {
-    match v {
-        None => Ok(String::new()),
-        Some(v) if !crate::board::store::py_truthy(v) => Ok(String::new()),
-        Some(Value::String(s)) => Ok(py_strip(s).to_string()),
-        Some(other) => Err(Failure::Raised(format!(
-            "'{}' object has no attribute 'strip'",
-            py_type(other)
-        ))),
-    }
+fn title_text(body: &Map<String, Value>) -> &str {
+    py_strip(body.get("title").and_then(Value::as_str).unwrap_or(""))
 }
 
 /// Hashing a value (a dict key or lookup): lists and dicts raise.
@@ -195,7 +192,7 @@ async fn remove(ready: &Ready, ws: &mut WriteState, id: &str) {
 /// `episode_rename`'s strip: None for an empty title.
 fn rename_args(body: &Map<String, Value>) -> Result<Option<(Value, String)>, Failure> {
     let id = body.get("id").cloned().ok_or(Failure::KeyError)?;
-    let title = strip_or_empty(body.get("title"))?;
+    let title = title_text(body).to_string();
     Ok((!title.is_empty()).then_some((id, title)))
 }
 
@@ -297,7 +294,7 @@ fn new_target_hint(hint: &Value) -> Result<Option<String>, Failure> {
 async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Failure> {
     let null = Value::Null;
     let into = body.get("into").unwrap_or(&null);
-    let title = body.get("title");
+    let title = title_text(&body);
     let hint = body.get("hint").unwrap_or(&null);
     let mut ws = ready.write.lock().await;
     let (mut sources, mut skipped_open, mut missing) = (Vec::new(), Vec::new(), Vec::new());
@@ -321,7 +318,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
             )));
         };
         Some(t.id.clone())
-    } else if strip_or_empty(title)?.is_empty() {
+    } else if title.is_empty() {
         return Ok(refusal("a new target needs a title".into()));
     } else {
         None
@@ -333,7 +330,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
         Some(id) => id,
         None => {
             let hint = new_target_hint(hint)?;
-            let title = py_strip(title.and_then(Value::as_str).unwrap_or("")).to_string();
+            let title = title.to_string();
             let texts = [("title", &*title), ("hint", hint.as_deref().unwrap_or(""))];
             if let Err(refused) = crate::storable::text(&texts) {
                 return Ok(refusal(refused.advice));
@@ -517,11 +514,7 @@ mod tests {
         };
         assert_eq!(args(json!({"title": "x"})).unwrap_err(), "KeyError");
         assert_eq!(args(json!({"id": "a", "title": "  "})).unwrap(), None);
-        assert_eq!(args(json!({"id": "a", "title": 0})).unwrap(), None);
-        assert_eq!(
-            args(json!({"id": "a", "title": 5})).unwrap_err(),
-            "'int' object has no attribute 'strip'"
-        );
+        assert_eq!(args(json!({"id": "a"})).unwrap(), None);
         assert_eq!(
             args(json!({"id": 7, "title": " t "})).unwrap(),
             Some((json!(7), "t".into()))

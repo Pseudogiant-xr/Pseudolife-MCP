@@ -273,3 +273,89 @@ fn completed_modes_answer_help_and_argument_errors_without_deferring() {
     }
     std::fs::remove_dir_all(home).unwrap();
 }
+
+/// Check literal recommendations against the built client, including hidden
+/// modes that the top-level help omits. Never execute the suggested arguments.
+#[cfg(target_os = "linux")]
+#[test]
+fn client_messages_name_known_modes() {
+    use std::{collections::BTreeMap, fs, path::Path};
+
+    let command = regex::Regex::new(r"pseudolife-mcp\s+([a-zA-Z_-][\w-]*)").unwrap();
+    // The product name also occurs in prose, file markers and protocol replies.
+    let non_commands = [
+        "and retry",
+        "as a stdio",
+        "cannot inspect",
+        "client. The move",
+        "client (move looks",
+        "is not installed",
+        "keeps private",
+        "launcher when",
+        "launcher with",
+        "marketplace is",
+        "on PATH",
+        "on {to}",
+        "on u@box has",
+        "predates this",
+        "prints it",
+        "refuses it",
+        "speaks move",
+        "install (managed block",
+        "install <<<",
+        r"checkout-handover-v1\n",
+        r"native-update-v1\n",
+        "native-update-v1\"",
+        "installer-protocol {",
+    ];
+    let mut modes = BTreeMap::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![root.join("src")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            for hit in command.captures_iter(&text) {
+                let tail = &text[hit.get(1).unwrap().start()..];
+                if !non_commands.iter().any(|phrase| tail.starts_with(phrase)) {
+                    modes.entry(hit[1].to_owned()).or_insert_with(|| {
+                        let file = path.strip_prefix(root).unwrap().display();
+                        let start: String = tail.lines().next().unwrap().chars().take(80).collect();
+                        format!("{file}: pseudolife-mcp {start}")
+                    });
+                }
+            }
+        }
+    }
+    assert!(modes.contains_key("doctor") && modes.contains_key("move-target"));
+    let home = std::env::temp_dir().join(format!("pl-advice-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&home).unwrap();
+    let mut unknown = Vec::new();
+    for (mode, example) in modes {
+        let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
+            .args([&mode, "--help"])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
+            .current_dir(&home)
+            .output()
+            .unwrap();
+        assert!(output.status.code().is_some(), "{mode}");
+        if String::from_utf8_lossy(&output.stderr).contains("unknown mode") {
+            unknown.push(example);
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
+    assert!(
+        unknown.is_empty(),
+        "unknown modes in client messages:\n{}\n\
+         Name a mode the client has, or for prose add the phrase to non_commands.",
+        unknown.join("\n")
+    );
+}

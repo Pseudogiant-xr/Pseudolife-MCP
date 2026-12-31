@@ -45,6 +45,13 @@ An installer that stops names what it found and the fix:
   `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
   then run `wsl --shutdown`
   ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
+- **A session starts with "some facts, world facts, lists or lessons are
+  still stored under names an older version gave them".** The Python daemon
+  (0.27.0 and older) stored names with a few characters, such as the micro
+  sign, differently. Each start corrects them; this one failed and changed nothing.
+  Your memory works as it did before the update. Restart the daemon to try
+  again. If the notice stays, report it with the line of the daemon's log that
+  begins with `old names:`. That line names no fact.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
@@ -97,11 +104,9 @@ has an `extractor` field that says why:
   model in the background when it starts, so a very early first call can
   take longer.
 - **A session starts with "the memory daemon refused this machine's
-  token".** The token was rotated or revoked on the daemon's host, or was
-  never issued there. Pair again: on the daemon's host run
-  `pseudolife-mcp invite <name>`, then on this machine
-  `pseudolife-mcp connect <daemon-url> --read-code`
-  ([more](remote-bank.md#troubleshooting)).
+  token".** [Restore the affected app's login](remote-bank.md#troubleshooting).
+  A paired name needs `--replace` for a new code. Redeeming it invalidates
+  the old token for every app using that name.
 - **The tools vanish after an upgrade, or the client's log says
   "Connection closed"**, with a registration that still runs the retired
   Python client: rerun the installer, which moves the registration to the

@@ -1626,7 +1626,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn refusal_cleanup_keeps_one_deadline_for_pending_and_empty_frames() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let mut pending = RequestBody::new(Body::from_stream(futures::stream::pending::<
@@ -1648,16 +1648,20 @@ pub(crate) mod tests {
             Ok::<_, std::io::Error>(Vec::<u8>::new())
         });
         let mut empty = RequestBody::new(Body::from_stream(stream));
-        assert_eq!(
-            finish_unread_body(
+        {
+            // A stream of ready frames keeps the runtime busy, so advance
+            // its clock explicitly after the first empty frame yields.
+            let mut drain = std::pin::pin!(finish_unread_body(
                 &mut empty,
                 4,
                 tokio::time::Instant::now() + Duration::from_millis(10)
-            )
-            .await,
-            DrainOutcome::Deadline
-        );
-        assert!(seen.load(Ordering::SeqCst) > 0);
+            ));
+            assert!(futures::poll!(&mut drain).is_pending());
+            assert_eq!(seen.load(Ordering::SeqCst), 1);
+            tokio::time::advance(Duration::from_millis(10)).await;
+            assert_eq!(drain.await, DrainOutcome::Deadline);
+            assert_eq!(seen.load(Ordering::SeqCst), 1);
+        }
         assert_eq!(empty.received, 0);
     }
 

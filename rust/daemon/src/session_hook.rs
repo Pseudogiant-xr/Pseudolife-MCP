@@ -461,7 +461,7 @@ fn continued_context(
         "compacted"
     };
     let handle = if has_handle {
-        "Keep passing the episode handle above to every tool that accepts it. "
+        "Keep passing the episode handle above as directed. "
     } else {
         ""
     };
@@ -569,9 +569,10 @@ async fn episode_advertisement(
         return (String::new(), None);
     }
     let line = format!(
-        "Session episode: {short} — pass episode=\"{short}\" to every memory tool that accepts \
-         it, including memory_episode_start/end and memory_session_title (keeps attribution \
-         correct even when other sessions are open)."
+        "Session episode: {short} — pass episode=\"{short}\" to every memory tool that accepts it, \
+         except memory_forget and memory_consolidation_candidates. On those two, episode \
+         filters by full episode ID. Omit it unless you want that filter. Include the handle \
+         on memory_episode_start/end and memory_session_title for correct attribution."
     );
     (line, root)
 }
@@ -702,6 +703,9 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
     } else {
         app.service.ready_if_initialized().await
     };
+    if authorized && let Some(storage) = app.service.snapshot().storage {
+        prefix.extend(storage.old_names.map(str::to_string));
+    }
     if authorized && let Some(ready) = &ready {
         let config = app.service.runtime_config();
         let stall =
@@ -980,8 +984,8 @@ mod tests {
 
     const ROOT_A: &str = "0123456789abcdef0123456789abcdef";
     const ROOT_B: &str = "fedcba9876543210fedcba9876543210";
-    const OLD_LINE: &str = "Pseudolife-MCP: compacted session, so the startup memory briefing \
-        is not re-sent. Keep passing the episode handle above to every tool that accepts it. \
+    const REMINDER: &str = "Pseudolife-MCP: compacted session, so the startup memory briefing \
+        is not re-sent. Keep passing the episode handle above as directed. \
         Recall with `memory_search` and `memory_lesson_search`; the full briefing is \
         `pseudolife-mcp briefing` or GET /api/briefing.";
 
@@ -1091,14 +1095,14 @@ mod tests {
     }
 
     #[test]
-    fn without_a_registered_root_or_authorization_the_python_line_stays() {
+    fn without_a_registered_root_or_authorization_only_the_reminder_stays() {
         let app = crate::http::tests::mcp_refusal_app();
         assert_eq!(
             continued_context(&app, "compact", true, true, None, 9_000),
-            OLD_LINE
+            REMINDER
         );
         let st = state(ROOT_A, &[(&entity(ROOT_A), "secret state")]);
         let out = continued_context(&app, "compact", false, true, Some(&st), 9_000);
-        assert_eq!(out, OLD_LINE);
+        assert_eq!(out, REMINDER);
     }
 }
