@@ -49,6 +49,7 @@ fn write_at(store: &mut CortexStore, value: &str, now: f64, by: By, sure: f64) -
         stance: None,
         force_contend: false,
         dream: by == By::Dream,
+        said_at: None,
         deliberate: by == By::Hand,
     });
     written.unwrap()
@@ -307,6 +308,7 @@ fn add(store: &mut CortexStore, member: &str, now: f64, by: By) -> MemberOutcome
             _ => Source::Unknown,
         },
         dream: by == By::Dream,
+        said_at: None,
         deliberate: by == By::Hand,
         confirm_only: false,
     })

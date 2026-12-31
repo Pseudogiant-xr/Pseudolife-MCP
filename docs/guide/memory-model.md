@@ -609,9 +609,30 @@ The same holds on the set paths:
   is dropped (`member_remove_refused`); a retraction aimed at a scalar slot
   finds no member and changes nothing.
 
+**A dream that reads an older note never undoes a later correction.** Between
+a dream and a value somebody wrote or confirmed deliberately, the time the note
+was saved decides, not the time of the dream. When the note is the older one,
+the claim changes nothing and parks nothing: the change log gets a line
+(`older_note`) and the dream's tally counts it. The same holds for a list: such
+a claim does not put back an entry that somebody took out, take out one that
+somebody added, or make a list of a value that somebody set. A newer note goes
+by the rules above.
+
+- The time is when the note was saved, not what it tells about: a summary saved
+  today about last month is new.
+- When a dream confirms or promotes a value somebody wrote, `last_confirmed`
+  moves to the time of its note, not of the dream, so it shuts out no newer
+  note.
+- An agent that works through a `/dream` session with the tools writes
+  deliberately. What it copies out of an old note counts as a correction,
+  because the tool cannot see the note.
+- An entry taken out before 0.35.0 carries no mark of who did it, so an older
+  note can still put it back.
+
 One exception: members added by `memory_set_add`, which passes no origin,
 carry no tier (empty support, empty origin) and are not guarded against a
-dream retraction; an assistant-origin retraction of one is still refused.
+dream retraction from a newer note; an assistant-origin retraction of one is
+still refused.
 
 A quarantine promotion checks again when it promotes, so a direct write
 that lands in between is not replaced. A value the dream itself
@@ -654,12 +675,18 @@ From `memory_fact_set` or the Console a shorter value is always a correction
 (see "Deliberate write / correction" above). It supersedes. When it shares
 most of its words with the longer value, the answer's `note` says how to put
 that one back if you only meant to confirm it. Like every new value it parks
-against a stronger tier's value, and also when its confidence lies more than
-0.15 (`supersede_confidence_margin`) below the current one's: a value that was
-confirmed several times can outrank a correction at the default confidence of
-0.8. A slot holds one parked value, so a parked correction takes the place of
-the one parked before: the answer names that one in `supersedes_value`, and
-the history keeps it.
+against a stronger tier's value.
+
+**A correction wins over any number of confirmations.** Between people and
+agents only the tier decides, not how often the old value was repeated: a
+correction at the default confidence of 0.8 replaces a value of an equal or
+weaker tier. Only a writer who says that they are unsure parks: a `confidence`
+more than 0.15 (`supersede_confidence_margin`) below the current value's, or
+below 0.8 where the current value's is higher, so 0.65 is always enough. A
+dream's reading is measured against the full confidence, so it parks against a
+well-confirmed value. A slot holds one parked value, so a parked correction
+takes the place of the one parked before: the answer names that one in
+`supersedes_value`, and the history keeps it.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as

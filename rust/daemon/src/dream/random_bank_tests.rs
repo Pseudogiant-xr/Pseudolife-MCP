@@ -34,11 +34,13 @@ const OTHER: &str = "Sample alias";
 /// Steps of one random sequence.
 const LENGTH: usize = 24;
 /// The sequences of an ordinary run; `PL_BANK_SEEDS` names others. The first
-/// two fail when an undo puts the old value over a later one, the next two when
-/// a refused save is not made up for by the next. The last exercises direct
-/// removals between two dreams and their undos. After a change to
-/// `generate`, choose seeds that still do and meet no known fault.
-const SEEDS: [u64; 5] = [17, 201, 464, 796, 2_809_004];
+/// fails when a dream reads an older note over a correction, the second when an
+/// undo puts the old value over a later one, the third when it takes a value
+/// said again since, the next two when a refused save is not made up for by the
+/// next. The last exercises direct removals between two dreams and their undos.
+/// After a change to `generate` or to what the model expects, choose seeds that
+/// still do and meet no known fault.
+const SEEDS: [u64; 6] = [17, 201, 126, 464, 796, 2_809_004];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.

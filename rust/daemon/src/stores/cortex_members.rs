@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, py_isspace, slot_key};
 use super::cortex_write::{
-    FactWrite, LogAnchor, LogRow, add_unique, clean_prov, direct_backed, mark_new_record,
-    mark_tier, norm_support, norm_value, py_max, py_min, rank, union_prov,
+    FactWrite, LogAnchor, LogRow, OLDER_NOTE, add_unique, clean_prov, confirmed_at, direct_backed,
+    mark_new_record, mark_tier, norm_support, norm_value, py_max, py_min, rank, union_prov,
 };
 use crate::labels::Resolved;
 
@@ -86,6 +86,8 @@ pub struct MemberWrite<'a> {
     pub source: super::sources::Source,
     /// A dream member op.
     pub dream: bool,
+    /// As for [`FactWrite::said_at`].
+    pub said_at: Option<f64>,
     /// `memory_set_add`'s own add, as for [`FactWrite::deliberate`]: the same
     /// member in other capitals takes the new spelling.
     pub deliberate: bool,
@@ -128,6 +130,7 @@ impl MemberWrite<'_> {
             stance: None,
             force_contend: false,
             dream: self.dream,
+            said_at: self.said_at,
             deliberate: self.deliberate,
         }
     }
@@ -320,7 +323,7 @@ impl CortexStore {
     fn confirm_scalar_by_member(&mut self, idx: usize, w: &MemberWrite<'_>) -> MemberOutcome {
         let conf = self.confirmed_confidence(self.records[idx].confidence, w.confidence);
         let cur = &mut self.records[idx];
-        cur.last_confirmed = w.now;
+        cur.last_confirmed = confirmed_at(cur, w.now, w.dream, w.said_at);
         union_prov(cur, &w.provenance);
         super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = w.sup() {
@@ -337,7 +340,7 @@ impl CortexStore {
         self.dirty_slots.insert(key.clone());
         let sup = w.sup();
         let m = &mut self.records[i];
-        m.last_confirmed = w.now;
+        m.last_confirmed = confirmed_at(m, w.now, w.dream, w.said_at);
         union_prov(m, &w.provenance);
         super::sources::merge(&mut m.provenance, &w.source);
         // The confirming tier accumulates; an assistant corroboration
@@ -419,6 +422,12 @@ impl CortexStore {
                 Some(i) => self.confirm_member(&key, i, w),
                 None => outcome(CONFIRM_MISSED, None),
             };
+        }
+        if w.dream
+            && let Some(i) = self.outdated_by(&key, w.member, w.said_at, false)
+        {
+            let ignored = self.older_note(i, &w.as_fact(None));
+            return outcome(ignored.action, Some(i));
         }
         let sup = w.sup();
         if let Some(idx) = self.current.get(&key).copied() {
@@ -645,6 +654,32 @@ impl CortexStore {
         );
         outcome("member_removed", Some(i))
     }
+
+    /// The answer to a dream's removal whose note, saved at `said_at`, is
+    /// older than somebody's word on the member ([`OLDER_NOTE`]): one line in
+    /// the change log and nothing else. None where the note is the newer word.
+    pub fn older_removal(
+        &mut self,
+        entity: &str,
+        attribute: &str,
+        member: &str,
+        now: f64,
+        said_at: Option<f64>,
+    ) -> Option<MemberOutcome> {
+        let i = self.outdated_by(&slot_key(entity, attribute), member, said_at, true)?;
+        let anchor = LogAnchor::of(&self.records[i]);
+        let row = LogRow {
+            new_value: json!(member),
+            new_conf: anchor.confidence,
+            t: now,
+            decision: OLDER_NOTE,
+            reason: "said_before_the_correction",
+            writer_id: None,
+            session_id: None,
+        };
+        self.log_row(&anchor, &row);
+        Some(outcome(OLDER_NOTE, Some(i)))
+    }
 }
 
 #[cfg(test)]
@@ -667,6 +702,7 @@ mod tests {
             provenance: Vec::new(),
             source: Default::default(),
             dream: false,
+            said_at: None,
             deliberate: false,
             confirm_only: false,
         }

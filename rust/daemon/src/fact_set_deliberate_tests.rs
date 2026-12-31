@@ -66,6 +66,35 @@ async fn post(app: &Arc<App>, value: &str) -> Value {
     serde_json::from_slice(&bytes.unwrap()).unwrap()
 }
 
+/// However often a value was repeated, a correction with the defaults
+/// replaces it, through the tool and through REST (#2838). An agent still
+/// parks against what the user stated.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_replaces_a_value_said_many_times() {
+    let app = open().await;
+    for (attribute, first, then, want, left) in [
+        ("port", "user", "user", "superseded", "9191"),
+        ("host", "agent", "agent", "superseded", "9191"),
+        ("name", "user", "agent", "contested", "8080"),
+    ] {
+        for _ in 0..6 {
+            set(&app, attribute, "8080", first).await;
+        }
+        let got = set(&app, attribute, "9191", then).await;
+        assert_eq!(got["action"], want, "{got}");
+        let now = read(&app, "memory_fact_get", attribute).await;
+        assert_eq!(now["record"]["value"], left, "{now}");
+    }
+    let kept = pairs(&[("8080", "superseded"), ("9191", "current")]);
+    assert_eq!(versions(&app, "port").await, kept);
+    for _ in 0..6 {
+        post(&app, "8080").await;
+    }
+    let got = post(&app, "9191").await;
+    assert_eq!(got["action"], "superseded", "{got}");
+}
+
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_deliberate_correction_of_a_fact_counts() {

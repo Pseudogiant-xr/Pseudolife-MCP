@@ -1,0 +1,205 @@
+//! A dream reads a note after somebody corrected what the note says (#2842):
+//! the correction stays when it was said after the note was saved, and a
+//! newer note still updates it. Each case stands beside its near miss.
+//!
+//! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`) on a disposable bank with
+//! the offline embedder.
+
+use super::*;
+
+/// The live values of a slot, `(value, status)`, sorted, resident and saved.
+async fn live(ready: &Ready, attribute: &str) -> Vec<(String, String)> {
+    let short = |rows: Vec<Live>| -> Vec<(String, String)> {
+        rows.into_iter()
+            .map(|(v, status, ..)| (v, status))
+            .collect()
+    };
+    let now = short(resident(ready, "Team", attribute));
+    assert_eq!(
+        now,
+        short(stored(ready, "Team", attribute).await),
+        "{attribute}"
+    );
+    now
+}
+
+fn want(values: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut want: Vec<_> = values
+        .iter()
+        .map(|(v, s)| (v.to_string(), s.to_string()))
+        .collect();
+    want.sort();
+    want
+}
+
+async fn entry(app: &crate::http::App, how: &str, attribute: &str, member: &str) {
+    let args = json!({"entity": "Team", "attribute": attribute, "member": member});
+    let got = tool(app, how, args).await;
+    assert!(got.get("error").is_none(), "{got}");
+}
+
+/// The note for each slot, saved in this order.
+const NOTES: [&str; 6] = [
+    "The standup of the team starts at nine every morning.",
+    "The room of the team is Everest on the third floor.",
+    "The tools of the team include Jenkins for the builds.",
+    "The guests of the team no longer include Robin this year.",
+    "The color of the team is green on every poster.",
+    "The lead of the team is Alex since the spring.",
+];
+
+/// What somebody does to the slots: each time the opposite of its note.
+async fn corrections(app: &crate::http::App) {
+    fact(app, "Team", "standup", "ten", None).await;
+    fact(app, "Team", "room", "Denali", Some("user")).await;
+    entry(app, "memory_set_remove", "tools", "Jenkins").await;
+    entry(app, "memory_set_add", "guests", "Robin").await;
+    fact(app, "Team", "color", "red", None).await;
+    fact(app, "Team", "lead", "Kim", None).await;
+}
+
+fn claims() -> Vec<Cited> {
+    vec![
+        said("Team", "standup", "nine", 0.7, Some(0)),
+        said("Team", "room", "Everest", 0.7, Some(1)),
+        op("Team", "tools", "Jenkins", "add", 2),
+        op("Team", "guests", "Robin", "remove", 3),
+        op("Team", "color", "green", "add", 4),
+        said("Team", "lead", "Alex", 0.7, Some(5)),
+    ]
+}
+
+async fn after_a_dream(corrected_last: bool) -> (Arc<Ready>, i64) {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for tool in ["Jenkins", "Forge"] {
+        entry(&app, "memory_set_add", "tools", tool).await;
+    }
+    entry(&app, "memory_set_add", "guests", "Dana").await;
+    // Said before every note, and said again below.
+    fact(&app, "Team", "lead", "Kim", None).await;
+    if !corrected_last {
+        corrections(&app).await;
+    }
+    for text in NOTES {
+        note(&svc, &ready, text, "claude").await;
+    }
+    if corrected_last {
+        corrections(&app).await;
+    }
+    let run = pass_over(&svc, &ready, &NOTES, &claims(), &[]).await;
+    (ready, run)
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_made_after_the_note_stays() {
+    let (ready, _) = after_a_dream(true).await;
+    let mut got = Vec::new();
+    for (attribute, left) in [
+        ("standup", want(&[("ten", "current")])),
+        ("room", want(&[("Denali", "current")])),
+        ("tools", want(&[("Forge", "current")])),
+        ("guests", want(&[("Dana", "current"), ("Robin", "current")])),
+        ("color", want(&[("red", "current")])),
+        ("lead", want(&[("Kim", "current")])),
+    ] {
+        let now = live(&ready, attribute).await;
+        if now != left {
+            got.push(format!("{attribute}: {now:?}, not {left:?}"));
+        }
+    }
+    assert!(got.is_empty(), "{got:#?}");
+}
+
+/// The near miss: the notes are the newer word.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_note_newer_than_the_correction_still_updates_it() {
+    let (ready, _) = after_a_dream(false).await;
+    let mut got = Vec::new();
+    for (attribute, left) in [
+        ("standup", want(&[("nine", "current")])),
+        (
+            "room",
+            want(&[("Denali", "current"), ("Everest", "contested")]),
+        ),
+        (
+            "tools",
+            want(&[("Forge", "current"), ("Jenkins", "current")]),
+        ),
+        ("guests", want(&[("Dana", "current")])),
+        ("color", want(&[("green", "current"), ("red", "current")])),
+        // Said twice, so a dream's reading is not sure enough to replace it.
+        ("lead", want(&[("Alex", "contested"), ("Kim", "current")])),
+    ] {
+        let now = live(&ready, attribute).await;
+        if now != left {
+            got.push(format!("{attribute}: {now:?}, not {left:?}"));
+        }
+    }
+    assert!(got.is_empty(), "{got:#?}");
+}
+
+/// A low-trust value is parked, somebody corrects the fact, and a trusted
+/// note that says the parked value is read: it is promoted only if it was
+/// saved after the correction. Returns the slot after the dream.
+async fn a_promotion(corrected_last: bool) -> Vec<(String, String)> {
+    let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    let app = app(&svc);
+    let [(low, claude), _, (trusted, by_tool)] = GATE_NOTES;
+    fact(&app, "Team", "eviction", "FIFO", None).await;
+    note(&svc, &ready, low, claude).await;
+    let parks = [said("Team", "eviction", "LRU", 0.7, Some(0))];
+    pass_over(&svc, &ready, &[low], &parks, &[]).await;
+    if !corrected_last {
+        fact(&app, "Team", "eviction", "ARC", None).await;
+    }
+    note(&svc, &ready, trusted, by_tool).await;
+    if corrected_last {
+        fact(&app, "Team", "eviction", "ARC", None).await;
+    }
+    pass_over(&svc, &ready, &[trusted], &parks, &[]).await;
+    live(&ready, "eviction").await
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_older_note_promotes_no_parked_value_over_a_correction() {
+    let left = want(&[("ARC", "current"), ("LRU", "contested")]);
+    assert_eq!(a_promotion(true).await, left);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_newer_note_still_promotes_a_parked_value() {
+    assert_eq!(a_promotion(false).await, want(&[("LRU", "current")]));
+}
+
+/// An agent parks the value a low-trust note had parked, and a dream promotes
+/// it. That says it as of the dream's note: a note saved after that one, and
+/// read by the next dream only, still updates it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_promotion_shuts_out_no_newer_note() {
+    let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    let app = app(&svc);
+    let [(low, claude), _, (trusted, by_tool)] = GATE_NOTES;
+    let newer = "Confirmed: the cache eviction policy is ARC now.";
+    fact(&app, "Team", "eviction", "FIFO", None).await;
+    note(&svc, &ready, low, claude).await;
+    let parks = [said("Team", "eviction", "LRU", 0.7, Some(0))];
+    pass_over(&svc, &ready, &[low], &parks, &[]).await;
+    let args = json!({"entity": "Team", "attribute": "eviction", "value": "LRU",
+                      "confidence": 0.3});
+    let out = tool(&app, "memory_fact_set", args).await;
+    assert_eq!(out["action"], "contested", "{out}");
+    for text in [trusted, newer] {
+        note(&svc, &ready, text, by_tool).await;
+    }
+    pass_over(&svc, &ready, &[trusted], &parks, &[]).await;
+    assert_eq!(live(&ready, "eviction").await, want(&[("LRU", "current")]));
+    let updates = [said("Team", "eviction", "ARC", 0.9, Some(0))];
+    pass_over(&svc, &ready, &[newer], &updates, &[]).await;
+    assert_eq!(live(&ready, "eviction").await, want(&[("ARC", "current")]));
+}

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::labels::Resolved;
 use crate::stores::cortex::{CortexRecord, CortexStore, SlotKey, slot_key};
 use crate::stores::cortex_members::MemberWrite;
-use crate::stores::cortex_write::{FactWrite, norm_support, norm_value};
+use crate::stores::cortex_write::{FactWrite, by_hand, norm_support, norm_value};
 use crate::stores::sources::{self, EntryState, Settled, Source};
 
 /// `_DIRECT_TIERS` (`cortex.py:210`).
@@ -164,11 +164,6 @@ fn said(r: &CortexRecord) -> Option<f64> {
             since
         }
     })
-}
-
-/// A tool, REST or Console write is on the record.
-fn by_hand(r: &CortexRecord) -> bool {
-    r.provenance.iter().any(|t| t == sources::HAND)
 }
 
 /// The names of the notes promoted onto the record.
@@ -563,6 +558,7 @@ impl<'a> SlotUndo<'a> {
             stance,
             force_contend: false,
             dream: false,
+            said_at: None,
             deliberate: false,
         };
         let cur = self.store.write_back(&w);
@@ -862,6 +858,7 @@ impl<'a> SlotUndo<'a> {
             provenance: Vec::new(),
             source,
             dream: false,
+            said_at: None,
             deliberate: false,
             confirm_only: false,
         });

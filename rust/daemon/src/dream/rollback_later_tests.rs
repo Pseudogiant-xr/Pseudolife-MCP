@@ -951,7 +951,6 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     let text = "Cache ports and hosts: second, and third as well.";
-    note(&svc, &ready, text, "conversation").await;
     for attribute in ["port", "host"] {
         fact(&app, "Cache", attribute, "first", None).await;
         let args = json!({"entity": "Cache", "attribute": attribute, "value": "second",
@@ -959,6 +958,7 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
         let out = tool(&app, "memory_fact_set", args).await;
         assert_eq!(out["action"], "contested", "{out}");
     }
+    note(&svc, &ready, text, "conversation").await;
     pass_over(
         &svc,
         &ready,

@@ -13,6 +13,8 @@ use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
 use crate::service::{Ready, Service};
+use crate::stores::cortex::slot_key;
+use crate::stores::cortex_write::{OLDER_NOTE, confirmed_at};
 
 /// The tier `cortex_resolve` stamps on an accepted contender: its
 /// `support="user"` default, which the MCP tool never overrides.
@@ -37,6 +39,9 @@ pub(crate) struct ResolveArgs {
     /// in its place, also of the same value in other capitals, is not
     /// accepted.
     pub expect_parked_at: Option<f64>,
+    /// When the note a dream's promotion comes from was saved: one older than
+    /// somebody's word on the current value promotes nothing.
+    pub said_at: Option<f64>,
     pub before_write: Option<BeforeWrite>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -56,6 +61,7 @@ impl ResolveArgs {
             dream: false,
             expect_value: None,
             expect_parked_at: None,
+            said_at: None,
             before_write: None,
             source: Default::default(),
         }
@@ -173,7 +179,20 @@ pub(crate) async fn cortex_resolve(
         if a.accept && a.expect_parked_at.is_some_and(another) {
             return Err("contender_changed");
         }
-        Ok(s.resolve(
+        if a.accept
+            && a.dream
+            && let Some(parked) = parked.first()
+            && let key = slot_key(&a.entity, &a.attribute)
+            && s.outdated_by(&key, &parked.value, a.said_at, false)
+                .is_some()
+        {
+            return Err(OLDER_NOTE);
+        }
+        // A dream's promotion says a value somebody had parked again as of its
+        // note, like a dream's confirm.
+        let as_of = (parked.first().filter(|_| a.accept && a.dream))
+            .map(|parked| confirmed_at(parked, now, true, a.said_at));
+        let settled = s.resolve(
             &a.entity,
             &a.attribute,
             a.accept,
@@ -183,7 +202,13 @@ pub(crate) async fn cortex_resolve(
             a.dream,
             a.expect_value.as_deref(),
             &source,
-        ))
+        );
+        if let (Some(settled), Some(as_of)) = (&settled, as_of)
+            && settled.action == "superseded"
+        {
+            s.records[settled.record].last_confirmed = as_of;
+        }
+        Ok(settled)
     });
     let res = match res {
         Ok(res) => res,
