@@ -124,6 +124,63 @@ def test_docker_volume_inventory_uses_a_supported_format(monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
+def test_the_stock_stack_is_its_two_containers_with_or_without_the_one_that_keeps_its_volumes():
+    from ops.acceptance import hosted_linux as linux
+
+    def image(container):
+        return {"container": container, "architecture": "arm64", "os": "linux",
+                "has_repository_digest": False, "build_source": "checkout"}
+
+    stack = [image(linux.DAEMON), image(linux.POSTGRES)]
+    assert linux.native_images(stack)
+    assert linux.native_images([*stack, image(linux.KEEPER)])
+    assert not linux.native_images([*stack, image("<unrecognized container>")])
+    assert not linux.native_images([stack[0], image(linux.KEEPER)])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
+def test_the_published_stack_is_accepted_beside_the_container_that_keeps_its_volumes():
+    from ops.acceptance import hosted_linux as linux
+
+    release = SimpleNamespace(daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
+
+    def image(container, reference, architecture="arm64"):
+        return {"container": container, "image": reference, "architecture": architecture, "os": "linux",
+                "build_source": "release", "engine_from_image": "rust",
+                "repository_digests": [f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"]}
+
+    stack = [image(linux.DAEMON, "daemon"), image(linux.POSTGRES, "pseudolife-pg:18")]
+    keeper = image(linux.KEEPER, "pseudolife-pg:18")
+    assert linux.stock_images(stack, release, updated=False)
+    assert linux.stock_images([*stack, keeper], release, updated=False)
+    assert not linux.stock_images([*stack, {**keeper, "architecture": "amd64"}], release, updated=False)
+    assert not linux.stock_images([*stack, {**keeper, "container": "<unrecognized container>"}], release, updated=False)
+    assert not linux.stock_images([stack[0], keeper], release, updated=False)
+    assert not linux.stock_images([*stack, None], release, updated=False)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
+@pytest.mark.parametrize("name,seen", [
+    ("pseudolife-mcp-keep-volumes", "pseudolife-mcp-keep-volumes"),
+    ("pseudolife-mcp-keep-volumes-2", "pseudolife-mcp-keep-volumes"),
+    ("pseudolife-mcp-postgres-2", "<unrecognized container>"),
+])
+def test_the_container_that_took_over_the_volumes_is_known_by_its_numbered_name(monkeypatch, name, seen):
+    from ops.acceptance import hosted_linux as linux
+
+    answers = {"container": {"Name": f"/{name}", "State": {"Running": True}, "Image": "sha256:a",
+                             "Config": {"Image": "pg"}},
+               "image": {"Config": {}, "Id": "sha256:a", "RepoDigests": []}}
+
+    def docker(*arguments):
+        answer = answers["image" if arguments[0] == "image" else "container"]
+        return SimpleNamespace(code=0, json=lambda: [answer])
+
+    monkeypatch.setattr(linux, "docker", docker)
+    assert linux.image_observation("id", set())["container"] == seen
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
 def test_install_tail_redacts_fixture_details():
     from ops.acceptance.hosted_linux import installer_tail
 

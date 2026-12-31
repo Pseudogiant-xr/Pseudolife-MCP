@@ -34,6 +34,56 @@ fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
 }
 
 #[test]
+fn an_update_protects_the_volumes_and_never_fails_for_it() {
+    use crate::cli::restore_cli::keeper::Done;
+    let run = |options: Options, handed: bool, keep_volumes: fn(bool) -> Option<Done>| {
+        let mut update = Update::new(Options {
+            as_json: true,
+            ..options
+        });
+        update.report.mode = "release".into();
+        update.report.target = Some("9.9.9".into());
+        update.clients_handed = handed;
+        update.keep_volumes = keep_volumes;
+        update.protect_volumes(true);
+        assert!(update.report.ok);
+        assert_eq!(update.report.exit_code, 0);
+        update.report.steps
+    };
+    let now: fn(bool) -> Option<Done> = |_| {
+        Some(Done {
+            changed: true,
+            ..Done::unchanged("now")
+        })
+    };
+    let already: fn(bool) -> Option<Done> = |_| Some(Done::unchanged("already"));
+    let failed: fn(bool) -> Option<Done> = |_| {
+        Some(Done {
+            failed: true,
+            ..Done::unchanged("NOT protected")
+        })
+    };
+    let plain = Options::default;
+    assert_eq!(run(plain(), false, now), ["now"]);
+    assert_eq!(run(plain(), false, already), ["already"]);
+    assert_eq!(run(plain(), false, failed), ["WARNING: NOT protected"]);
+    assert!(run(plain(), false, |_| None).is_empty());
+    // The release that ran the client steps has looked too: only news.
+    assert!(run(plain(), true, already).is_empty());
+    assert_eq!(run(plain(), true, now), ["now"]);
+    assert_eq!(run(plain(), true, failed), ["WARNING: NOT protected"]);
+    let clients_only = || Options {
+        clients_only: true,
+        ..Options::default()
+    };
+    assert!(run(clients_only(), false, now).is_empty());
+    // An older release's update hands its client steps to this one.
+    let mut child = clients_only();
+    child.handoff.from = Some("4711".into());
+    assert_eq!(run(child, false, now), ["now"]);
+}
+
+#[test]
 fn an_update_reports_the_daily_backup_and_never_fails_for_it() {
     use crate::cli::backup::job::SetUp;
     let run = |options: Options, handed: bool, set_up| {

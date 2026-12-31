@@ -4642,6 +4642,15 @@ if [ -z "$CLIENT_ONLY" ]; then
     fi
 fi
 
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    native_helper keep-volumes ensure | while IFS= read -r volume_line; do step "$volume_line"; done || true
+fi
+# <<< bank volumes <<<
+
 # >>> daily backup >>>
 # This computer runs the bank, so its scheduler backs it up every day, through
 # the installed client. A bank that something already backs up gets no second
