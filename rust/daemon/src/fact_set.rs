@@ -438,6 +438,7 @@ pub(crate) async fn cortex_write(
     let slot_text = py_strip(&format!("{entity_text} {attribute_text}")).to_string();
     let slot_embedding = embed(ready, slot_text).await?;
     let mut ws = ready.write.lock().await;
+    ready.still_connected().map_err(internal)?;
     let source = match settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(id) => {

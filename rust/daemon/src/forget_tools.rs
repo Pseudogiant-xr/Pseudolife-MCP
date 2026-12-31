@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Map, Value, json};
 
 use crate::episodes::{self, WriteState};
+use crate::graph_review_tools::slots::{SlotChange, Staged, Store};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::{Ready, Service};
 use crate::store::py_strip;
@@ -1169,6 +1170,11 @@ pub(crate) async fn record_store_decision(
 /// resident store has not mirrored yet.
 static LESSON_REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
+pub(crate) fn set_lesson_refresh_pending_for_test() {
+    LESSON_REFRESH_PENDING.store(true, Ordering::SeqCst);
+}
+
 /// The refresh barrier before a lesson read or save: mirror pending
 /// retirements, keeping the flag on failure.
 pub(crate) async fn ensure_lessons_refreshed(ready: &Ready) -> Result<(), String> {
@@ -1205,9 +1211,10 @@ async fn refresh_source_retired_lessons(ready: &Ready) -> Result<(), ToolError> 
 
 // ── scopes fact, world, lesson ───────────────────────────────────────────
 
-/// `service.cortex_forget` (`service.py:6161-6183`): a hard delete, the
-/// per-slot save, then the slot-read counters (a failure there is counted,
-/// never the call's).
+/// `service.cortex_forget` (`service.py:6161-6183`): a hard delete, in the
+/// bank first and in memory once that is committed, so a call whose save was
+/// refused changed nothing and can be repeated (#2486); then the slot-read
+/// counters (a failure there is counted, never the call's).
 pub(crate) async fn cortex_forget(
     svc: &Arc<Service>,
     ready: &Arc<Ready>,
@@ -1215,13 +1222,35 @@ pub(crate) async fn cortex_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
-    let removed = ready.cortex.write(|c| c.forget(entity, attribute));
-    if removed > 0 {
-        crate::fact_set::save_cortex(svc, ready).await?;
+    let (ne, na) = (norm_key(entity), attribute.map(norm_key));
+    let slots: BTreeSet<crate::stores::cortex::SlotKey> = {
+        let resident = ready.cortex.snapshot();
+        let covered = |k: &&crate::stores::cortex::SlotKey| {
+            k.0 == ne && na.as_ref().is_none_or(|a| k.1 == *a)
+        };
+        let held = resident.records().iter().map(|r| r.key());
+        let mut slots: BTreeSet<_> = held.filter(covered).cloned().collect();
+        if !slots.is_empty() {
+            // With them go the slots compaction has purged from memory while
+            // the bank still holds them. Alone, those wait for the next save.
+            slots.extend(resident.dirty_slots.iter().filter(covered).cloned());
+        }
+        slots
+    };
+    let mut removed = 0;
+    if !slots.is_empty() {
+        crate::stores::cortex_sync::delete_slots(ready.storage.client(), &slots)
+            .await
+            .map_err(|e| crate::fact_set::not_saved(svc, e))?;
+        removed = ready.cortex.write(|c| {
+            let removed = c.forget(entity, attribute);
+            for key in &slots {
+                c.dirty_slots.remove(key);
+            }
+            removed
+        });
         if !crate::mutants::active("mcp-forget-slot-reads-kept") {
-            let ne = norm_key(entity);
             // `delete_slot_reads`: its own transaction.
-            let na = attribute.map(norm_key);
             let (ne, na) = (&ne, &na);
             let res = crate::txn::run(ready.storage.client(), |c| async move {
                 match na {
@@ -1248,40 +1277,16 @@ pub(crate) async fn cortex_forget(
     Ok(json!({"removed": removed, "entity": entity, "attribute": attribute}))
 }
 
-/// `service.world_forget` (`service.py:4876-4897`, `decided_by="agent"`):
-/// the current records retire, one audit row each (its own transaction),
-/// then the per-slot save.
+/// `service.world_forget` (`service.py:4876-4897`, `decided_by="agent"`).
 async fn world_forget(
     svc: &Arc<Service>,
     ready: &Arc<Ready>,
     entity: &str,
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
-    let _ws = ready.write.lock().await;
-    let now = episodes::now();
-    let snaps: Vec<(String, String, Value)> = ready.world.write(|w| {
-        let retired = w.retire(entity, attribute, now);
-        retired
-            .iter()
-            .map(|&i| {
-                let r = &w.records[i];
-                (r.key.0.clone(), r.key.1.clone(), r.audit_snapshot())
-            })
-            .collect()
-    });
-    if !snaps.is_empty() {
-        for (en, an, snap) in &snaps {
-            if crate::mutants::active("mcp-forget-no-world-audit") {
-                break;
-            }
-            write_store_decision(ready, "world", (en, an), snap, now).await?;
-        }
-        crate::world_tools::save_world(svc, ready).await?;
-    }
-    Ok(json!({
-        "removed": snaps.len(), "retired": snaps.len(),
-        "entity": entity, "attribute": attribute,
-    }))
+    let audited = !crate::mutants::active("mcp-forget-no-world-audit");
+    let n = retire_slots(svc, ready, Store::World, entity, attribute, audited).await?;
+    Ok(json!({"removed": n, "retired": n, "entity": entity, "attribute": attribute}))
 }
 
 /// `service.lesson_forget` (`service.py:5449-5474`, `decided_by="agent"`).
@@ -1291,47 +1296,44 @@ async fn lesson_forget(
     task: &str,
     aspect: Option<&str>,
 ) -> Result<Value, ToolError> {
-    let _ws = ready.write.lock().await;
-    let now = episodes::now();
-    let snaps: Vec<(String, String, Value)> = ready.lessons.write(|l| {
-        let retired = l.retire(task, aspect, now);
-        retired
-            .iter()
-            .map(|&i| {
-                let r = &l.records[i];
-                (r.key.0.clone(), r.key.1.clone(), r.audit_snapshot())
-            })
-            .collect()
-    });
-    if !snaps.is_empty() {
-        for (en, an, snap) in &snaps {
-            if crate::mutants::active("mcp-forget-no-lesson-audit") {
-                break;
-            }
-            write_store_decision(ready, "lesson", (en, an), snap, now).await?;
-        }
-        save_lessons(svc, ready).await?;
-    }
-    Ok(json!({
-        "removed": snaps.len(), "retired": snaps.len(),
-        "task": task, "aspect": aspect,
-    }))
+    let audited = !crate::mutants::active("mcp-forget-no-lesson-audit");
+    let n = retire_slots(svc, ready, Store::Lesson, task, aspect, audited).await?;
+    Ok(json!({"removed": n, "retired": n, "task": task, "aspect": aspect}))
 }
 
-/// `_record_store_decision` (`service.py:5539-5551`): `decided_by="agent"`,
-/// no reason, its own transaction; a failure is an internal error.
-async fn write_store_decision(
+/// The current records of the entity, or of its one slot, retire: their rows
+/// with one audit row each, then memory. Returns how many.
+async fn retire_slots(
+    svc: &Service,
     ready: &Ready,
-    store: &str,
-    key: (&str, &str),
-    snapshot: &Value,
-    now: f64,
-) -> Result<(), ToolError> {
-    crate::txn::run(ready.storage.client(), |c| async move {
-        record_store_decision(c, store, key, "retire", Some("agent"), None, snapshot, now).await
-    })
-    .await
-    .map_err(internal)
+    store: Store,
+    entity: &str,
+    attribute: Option<&str>,
+    audited: bool,
+) -> Result<usize, ToolError> {
+    let _ws = ready.write.lock().await;
+    ready.still_connected().map_err(internal)?;
+    let now = episodes::now();
+    // Nothing current here is the answer even while the lessons cannot be
+    // caught up with the bank, which only ever retires more of them.
+    let mut look = Staged::of(ready, store);
+    if look.retire(entity, attribute, now).is_empty() {
+        return Ok(0);
+    }
+    let mut change = SlotChange::begin(ready, store).await?;
+    let retired = change.copy.retire(entity, attribute, now);
+    if retired.is_empty() {
+        return Ok(0);
+    }
+    let decisions: Vec<_> = retired
+        .iter()
+        .filter(|_| audited)
+        .map(|&i| change.copy.audit(i))
+        .collect();
+    change
+        .commit(svc, ready, ("retire", None, now), &decisions, &[])
+        .await?;
+    Ok(retired.len())
 }
 
 /// `_save_lessons` (`service.py:3774-3785`): the per-slot sync; a failure is

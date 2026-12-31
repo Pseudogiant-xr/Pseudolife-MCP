@@ -302,6 +302,8 @@ class Release:
     digest: str
     daemon_digest: str | None = None
     verified_by: str = "release API and SHA256SUMS"
+    # Set only for a marker that names both native platforms and both indexes.
+    pg_digest: str | None = None
 
     @property
     def version(self):
@@ -316,6 +318,23 @@ class Release:
         require(head.code == 0 and head.output.strip() == self.commit.encode(),
                 "Checkout matched the release commit.")
         return destination
+
+
+def release_images(marker, tag, commit):
+    require(marker.get("commit") == commit, "Release readiness names the tag commit.")
+    images = marker.get("images", {})
+    daemon = images.get("pseudolife-daemon-rust")
+
+    def valid(digest):
+        return isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+
+    if "platforms" not in marker:
+        require(daemon is None or valid(daemon), "Release readiness contains a valid published Rust daemon digest.")
+        return daemon, None
+    require(marker.get("version") == tag[1:] and marker["platforms"] == ["linux/amd64", "linux/arm64"]
+            and set(images) == {"pseudolife-daemon-rust", "pseudolife-pg"} and all(map(valid, images.values())),
+            "Release readiness identifies both published server indexes and both platforms for this tag.")
+    return daemon, images["pseudolife-pg"]
 
 
 def published_release(tag, platform, folder):
@@ -365,16 +384,11 @@ def published_release(tag, platform, folder):
     commit = refs.get(f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}", ""))
     require(re.fullmatch(r"[a-f0-9]{40}", commit), "Published tag resolved to a full commit.")
     ready = folder / "RELEASE-READY.json"
-    daemon_digest = None
+    daemon_digest = pg_digest = None
     if ready.is_file():
-        marker = json.loads(ready.read_bytes())
-        require(marker["commit"] == commit, "Release readiness names the tag commit.")
-        daemon_digest = marker.get("images", {}).get("pseudolife-daemon-rust")
-        require(daemon_digest is None or isinstance(daemon_digest, str)
-                and re.fullmatch(r"sha256:[a-f0-9]{64}", daemon_digest),
-                "Release readiness contains a valid published Rust daemon digest.")
-    return Release(tag, platform, folder, commit, folder / archive, digests[archive], daemon_digest,
-                   "release API and SHA256SUMS" if assets is not None else "SHA256SUMS only (release API refused)")
+        daemon_digest, pg_digest = release_images(json.loads(ready.read_bytes()), tag, commit)
+    evidence = "release API and SHA256SUMS" if assets is not None else "SHA256SUMS only (release API refused)"
+    return Release(tag, platform, folder, commit, folder / archive, digests[archive], daemon_digest, evidence, pg_digest)
 
 
 def prepare_codex(platform, scratch):

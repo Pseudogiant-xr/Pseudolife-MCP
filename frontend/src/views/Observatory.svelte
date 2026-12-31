@@ -50,6 +50,7 @@
 
   // ---- data ----------------------------------------------------------------
   const ov = $derived(store.overview.data);
+  const overviewError = $derived(ov ? null : store.overview.error);
   const counts = $derived(ov?.counts);
   const stats = $derived(ov?.stats);
   // /api/overview swallows a dream_status failure into {}: that is unknown,
@@ -163,10 +164,6 @@
     if (dreamUnknown) s.push("The daemon could not report dream status, so the backlog is unknown.");
     if (dream?.idle_seconds && dream.idle_seconds >= 60) {
       s.push(`The bank has been idle for ${fmtDuration(dream.idle_seconds)}.`);
-    }
-    if (reasons.length) {
-      const more = reasons.length > 1 ? `, and ${plural(reasons.length - 1, "more finding")}` : "";
-      s.push(`The review queue needs attention: ${reasons[0]}${more}.`);
     }
     const pe = health?.persist_errors ?? 0;
     if (pe > 0) s.push(`The daemon reports ${plural(pe, "persist error")}.`);
@@ -428,9 +425,9 @@
 </script>
 
 <div class="page">
-  {#if store.overview.error && !ov}
+  {#if overviewError}
     <section class="panel hero-state">
-      <ErrorState explained={explainError(store.overview.error, "The overview")} />
+      <ErrorState explained={explainError(overviewError, "The overview")} />
     </section>
   {:else}
     <!-- hero -->
@@ -442,6 +439,13 @@
         <h2 id="hero-title" class="headline">{ov ? headline : "Reading the bank."}</h2>
         {#if notice}<p class="warn-line" role="status"><InlineCode text={notice} /></p>{/if}
         {#if summary}<p class="summary">{summary}</p>{/if}
+        {#if reasons.length}
+          <ul class="summary reasons" aria-label="Review queue needs attention">
+            {#each reasons as reason, i (i)}
+              <li>{reason}</li>
+            {/each}
+          </ul>
+        {/if}
         {#if chips.length}
           <div class="chips">
             {#each chips as c (c.text)}
@@ -662,8 +666,10 @@
     </section>
 
     <ObservatoryDetails {counts} {stats} {health} {sources} {sourcesFailed} />
+  {/if}
 
-    <!-- board and recent writes -->
+  <!-- The board can answer from storage even if the bank fails to initialize. -->
+  {#if !overviewError || overviewError.code === "bank_unavailable"}
     <section class="panel cols" aria-label="Activity">
       <div class="col">
         <div class="panel-head">
@@ -707,30 +713,32 @@
         {/if}
       </div>
 
-      <div class="col">
-        <div class="panel-head">
-          <h3 class="panel-title">Recent writes</h3>
-          <a class="head-link" href="#/stream">Open the stream</a>
+      {#if !overviewError}
+        <div class="col">
+          <div class="panel-head">
+            <h3 class="panel-title">Recent writes</h3>
+            <a class="head-link" href="#/stream">Open the stream</a>
+          </div>
+          {#if recentError}
+            <p class="unavailable">{explainError(recentError, "Recent writes").title}.</p>
+          {:else if recent === null}
+            <p class="unavailable">Reading recent writes.</p>
+          {:else if recent.length === 0}
+            <p class="unavailable">Nothing has been written yet.</p>
+          {:else}
+            <ul class="list">
+              <!-- An entry not yet persisted has a null id. -->
+              {#each recent as e, i (e.id ?? `t${i}`)}
+                <li class="write-row">
+                  <span class="mono src {sourceTone(e.source)}">{e.source ?? "memory"}</span>
+                  <span class="ellipsis" title={e.text}>{e.text}</span>
+                  <span class="age">{fmtAgeShort(e.timestamp, now)}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
         </div>
-        {#if recentError}
-          <p class="unavailable">{explainError(recentError, "Recent writes").title}.</p>
-        {:else if recent === null}
-          <p class="unavailable">Reading recent writes.</p>
-        {:else if recent.length === 0}
-          <p class="unavailable">Nothing has been written yet.</p>
-        {:else}
-          <ul class="list">
-            <!-- An entry not yet persisted has a null id. -->
-            {#each recent as e, i (e.id ?? `t${i}`)}
-              <li class="write-row">
-                <span class="mono src {sourceTone(e.source)}">{e.source ?? "memory"}</span>
-                <span class="ellipsis" title={e.text}>{e.text}</span>
-                <span class="age">{fmtAgeShort(e.timestamp, now)}</span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+      {/if}
     </section>
   {/if}
 </div>
@@ -806,6 +814,11 @@
     color: var(--ink-2);
     max-width: 560px;
     letter-spacing: -0.005em;
+  }
+  .reasons {
+    margin: 0;
+    padding-left: 1.25em;
+    overflow-wrap: anywhere;
   }
   .chips {
     display: flex;

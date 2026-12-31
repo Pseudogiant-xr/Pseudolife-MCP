@@ -34,8 +34,9 @@ PLATFORM = sys.platform
 # (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
 # inputs are missing panics, and the run must report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_")
-SHADOW_DB_TESTS = 43
+                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
+                     "service::shadow_refresh_tests::repeat::db_")
+SHADOW_DB_TESTS = 55
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -59,6 +60,8 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
+    # run.py's `reaper`, without its waits.
+    "service::tests::the_reaper_brings_the_bank_up_once_its_lease_is_free",
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
@@ -108,6 +111,10 @@ BANK_IDENTITY_CHECKS = (
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
     "store::save_tests::a_drop_that_was_committed_is_counted_once",
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
+    # commit_loss.py's calls that write in most places: committed, its answer lost.
+    "store::lost_answer_tests::a_consolidation_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_reinstatement_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
@@ -201,6 +208,15 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
     # Issue #2721: an undo keeps what came after the dream.
+    "dream::run::preimage_tests::rollback_recorded::later::a_skip_never_quotes_a_forgotten_value_with_an_older_copy",
+    "dream::run::preimage_tests::rollback_recorded::later::a_direct_removal_counts_even_when_undo_takes_the_last_member",
+    "dream::run::preimage_tests::rollback_recorded::later::only_a_recorded_direct_removal_here_after_the_replacement_counts",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_removing_a_member_does_not_count_as_a_hand_clear",
+    "dream::run::preimage_tests::rollback_recorded::later::a_hand_clear_survives_an_undone_insert",
+    "dream::run::preimage_tests::rollback_recorded::later::a_hand_clear_survives_compaction",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_a_list_the_user_emptied_alone",
+    "dream::run::preimage_tests::rollback_recorded::later::undo_does_not_mistake_an_undone_replacement_for_a_later_edit",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undone_list_conversion_does_not_block_an_older_undo",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_corrected_after_the_dream_filled_the_slot",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_never_overrules_a_correction_of_the_dreams_value",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_correction_of_a_value_promoted_onto_an_empty_slot",
@@ -246,6 +262,9 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
     "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
+    "routes::console::bank_tests::overview_distinguishes_an_empty_bank_from_one_it_cannot_open",
+    "routes::console::bank_tests::episodes_report_the_total_before_the_limit",
+    "routes::console::bank_tests::wiki_facts_name_their_own_history_slots",
     # Issue #2549: the Lessons page and the overview never hold the write lock
     # over a query per lesson or per session.
     "routes::console::bank_tests::a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons",
@@ -364,6 +383,16 @@ BANK_IDENTITY_CHECKS = (
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",
+    "dream::run::preimage_tests::storable_claims::retry::a_lone_note_waits_for_the_model_and_then_yields_its_fact",
+    "dream::run::preimage_tests::storable_claims::retry::an_unreadable_answer_names_the_note_and_the_next_one_is_read",
+    "dream::run::preimage_tests::storable_claims::retry::all_failed_probes_hold_the_batch_until_one_note_works",
+    "dream::run::preimage_tests::storable_claims::retry::automatic_dreams_share_a_pause_and_a_manual_run_can_recover",
+    "dream::run::preimage_tests::storable_claims::retry::only_an_explicit_input_refusal_can_set_aside_a_lone_note",
+    "dream::run::preimage_tests::storable_claims::retry::a_lost_acknowledgement_does_not_confirm_a_quarantine",
+    "dream::run::preimage_tests::storable_claims::retry::two_unexplained_refusals_cannot_hide_a_readable_third_note",
+    "dream::run::preimage_tests::storable_claims::retry::disabling_and_reenabling_dreams_clears_the_pause",
+    "dream::run::preimage_tests::storable_claims::retry::ambiguous_probes_pause_even_after_a_batch_input_error",
+    "dream::run::preimage_tests::storable_claims::retry::an_outage_mid_isolation_leaves_every_note_pending_for_recovery",
     "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
     "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
     "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
@@ -442,6 +471,12 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
                     result[test] = {"exit_code": None, "timed_out": True, "accepted": False}
                     continue
                 accepted = run.returncode == 0 and "test result: ok. 1 passed;" in run.stdout
+                if test.endswith("::a_lost_acknowledgement_does_not_confirm_a_quarantine"):
+                    note = re.search(r"fixture note ID: (\d+)", run.stdout)
+                    accepted = accepted and note is not None and (
+                        f"dream: quarantine candidate memory IDs [{note[1]}] awaiting acknowledgement"
+                        in run.stderr.splitlines()
+                    )
                 result[test] = {"exit_code": run.returncode, "accepted": accepted}
                 if not accepted:
                     print(run.stdout, end="")

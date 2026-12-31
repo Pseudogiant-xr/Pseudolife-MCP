@@ -1,5 +1,5 @@
 {
-  "why": "Every bank's cluster was created on this PostgreSQL image line. Its text indexes are sorted by these collation libraries, so a release image that changes any of them is refused (rust/ci/pg_image_identity.py, issue #2224); moving banks to another line is a migration (issue #2225), and that migration is what changes this file.",
+  "why": "Both linux/amd64 and linux/arm64 must keep the PostgreSQL image line that created the bank. The bank's text indexes are sorted by these collation libraries, so a release image that changes any of them is refused (rust/ci/pg_image_identity.py, issue #2224); moving banks to another line is a migration (issue #2225), and that migration is what changes this file.",
   "facts": {
     "os": "debian",
     "os_version": "12",

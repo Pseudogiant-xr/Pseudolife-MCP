@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "46b64f3644c555e0",
+  "fingerprint": "8eae562eaefd3f57",
+  "reason": "Run five exact board cases in the existing unit target and three integration binaries. The estimate retains the cost of compiling the three binaries and running their full suites. The preceding updater step already built the unit target."
+}

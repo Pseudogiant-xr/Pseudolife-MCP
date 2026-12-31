@@ -1,18 +1,20 @@
 //! `memory_fact_resolve` over MCP (spec "memory_fact_resolve over MCP",
 //! FR1-FR8). Python: `mcp_server.py:1785-1801`; `service.py`
 //! `cortex_resolve` (4465-4528). The engine is `stores/cortex_resolve.rs`;
-//! the persistence is `fact_set.rs`'s `save_cortex`.
+//! the persistence is [`save_copy`].
 
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use crate::episodes;
-use crate::fact_set::{BeforeWrite, internal, save_cortex};
+use crate::fact_set::{BeforeWrite, internal, not_saved};
 use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
 use crate::service::{Ready, Service};
+use crate::stores::cortex::SlotKey;
+use crate::stores::cortex_rollback::SlotCopy;
 
 /// The tier `cortex_resolve` stamps on an accepted contender: its
 /// `support="user"` default, which the MCP tool never overrides.
@@ -164,58 +166,90 @@ pub(crate) async fn cortex_resolve(
     // accept that finds no contender or is refused still advances it.
     let hlc = a.accept.then(|| ready.tick_hlc());
     let now = episodes::now();
-    let res = ready.cortex.write(|s| {
+    // The slot is settled on a copy, saved with the audit log in one
+    // transaction, and published only then: a call whose save was refused
+    // changed nothing and can be repeated (#2486).
+    let key = crate::stores::cortex::slot_key(&a.entity, &a.attribute);
+    let mut copy = {
+        let resident = ready.cortex.snapshot();
         if let Some(look) = &a.before_write {
-            look(s);
+            look(&resident);
         }
-        let parked = s.contenders_for(&a.entity, &a.attribute);
-        let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
-        if a.accept && a.expect_parked_at.is_some_and(another) {
-            return Err("contender_changed");
-        }
-        Ok(s.resolve(
-            &a.entity,
-            &a.attribute,
-            a.accept,
-            now,
-            &a.support,
-            hlc,
-            a.dream,
-            a.expect_value.as_deref(),
-            &source,
-        ))
-    });
-    let res = match res {
-        Ok(res) => res,
-        Err(reason) => return Ok(a.unresolved(reason)),
+        resident.slot_copy(&key)
     };
+    let parked = copy.store.contenders_for(&a.entity, &a.attribute);
+    let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
+    if a.accept && a.expect_parked_at.is_some_and(another) {
+        return Ok(a.unresolved("contender_changed"));
+    }
+    let res = copy.store.resolve(
+        &a.entity,
+        &a.attribute,
+        a.accept,
+        now,
+        &a.support,
+        hlc,
+        a.dream,
+        a.expect_value.as_deref(),
+        &source,
+    );
     let Some(res) = res else {
         return Ok(a.unresolved_hinted("no_contender", a.no_contender_hint()));
     };
     match res.action {
         "refused" => {
-            let value = ready.cortex.snapshot().records[res.record].value.clone();
-            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(&value)));
+            let value = &copy.store.records[res.record].value;
+            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(value)));
         }
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
     }
-    save_cortex(svc, ready).await?;
-    let snap = ready.cortex.snapshot();
+    // The audit log is saved whole, so what other calls left waiting goes
+    // first: alone, the log would name a change whose value a stop loses.
+    crate::fact_set::save_cortex(svc, ready).await?;
+    save_copy(ready, &key, &mut copy)
+        .await
+        .map_err(|e| not_saved(svc, e))?;
     let policy = &svc.config.memory.search.stale_policy;
     let now = episodes::now();
-    let current = snap
+    let current = copy
+        .store
         .lookup(&a.entity, &a.attribute)
         .map_or(Value::Null, |c| {
             Value::Object(record_to_dict(c, policy, now))
         });
-    let record = Value::Object(record_to_dict(&snap.records[res.record], policy, now));
+    let record = Value::Object(record_to_dict(&copy.store.records[res.record], policy, now));
+    ready.cortex.write(|s| s.publish_slot(&key, copy));
     drop(ws);
     Ok(
         json!({"resolved": true, "accepted": a.accept, "action": res.action,
               "current": current, "record": record}),
     )
+}
+
+/// Saves a changed copy of one slot and the audit log with its rows, one
+/// transaction, and gives the copy its new row ids.
+async fn save_copy(ready: &Ready, key: &SlotKey, copy: &mut SlotCopy) -> anyhow::Result<()> {
+    use crate::stores::cortex_sync::{linked_rows, replace_slot_rows, save_log};
+    let db = ready.storage.client();
+    let slots = std::collections::BTreeSet::from([key.clone()]);
+    let linked = linked_rows(db, &copy.store, &slots).await?;
+    let log = ready.cortex.snapshot().log_with(&copy.store);
+    let ids = crate::txn::run(db, |c| {
+        let (slots, linked, log) = (&slots, &linked, &log);
+        async move {
+            let ids = replace_slot_rows(c, slots, linked).await?;
+            save_log(c, log).await?;
+            Ok::<_, anyhow::Error>(ids)
+        }
+    })
+    .await?;
+    drop(linked);
+    for (i, id) in ids {
+        copy.store.records[i].id = id;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

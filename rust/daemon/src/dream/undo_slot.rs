@@ -89,6 +89,8 @@ const CHANGED_LATER: &str = "skipped:superseded_by_later";
 const WRITTEN_ELSEWHERE: &str = "skipped:also_written_elsewhere";
 /// Somebody has since deleted the slot.
 const DELETED_LATER: &str = "skipped:deleted_later";
+/// A later direct removal explains why the empty slot stays empty.
+pub(super) const REMOVED_BY_HAND: &str = "skipped:removed_by_hand";
 /// What the row wrote is no longer here.
 const ALREADY_GONE: &str = "skipped:already_gone";
 const REVERTED: &str = "reverted";
@@ -733,6 +735,14 @@ impl<'a> SlotUndo<'a> {
         match self.scalar(row) {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
+            None if self
+                .store
+                .records
+                .iter()
+                .any(|r| r.removed_by_hand_at().is_some_and(|at| at > row.at)) =>
+            {
+                REMOVED_BY_HAND.into()
+            }
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
             Some(i) if self.holds(i, row.written()) => {

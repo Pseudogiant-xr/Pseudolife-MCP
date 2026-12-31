@@ -5,11 +5,11 @@
 # (rust/shim/Cargo.toml) and every field the version cut writes. Then
 # the clients and the Rust daemon image are built side by side: the native
 # jobs build, verify and attach the five native CLI archives, the Compose
-# bundle and SHA256SUMS to the release, and `rust-image-build` builds the
-# image into a workflow artifact, with no registry login.
+# bundle and SHA256SUMS to the release, and the two native daemon builds each
+# produce a workflow artifact, with no registry login.
 #
 # The `approve` job is the one human approval. It waits for that attachment
-# and that image, then the protected `release` environment (Settings → Environments →
+# and both builds, then the protected `release` environment (Settings → Environments →
 # Required reviewers, deployments limited to release tags) pauses it for the
 # maintainer. The jobs that publish the images wait for `approve`, and `release-ready` attaches
 # RELEASE-READY.json, the marker native discovery reads, only after the
@@ -25,9 +25,13 @@ name: Release
 on:
   release:
     types: [published]
-  # Build-only proof of the same five native targets and the Rust daemon
-  # image; no publisher runs.
+  # No approval, registry login or publisher on a dispatch.
   workflow_dispatch:
+    inputs:
+      prove_bank:
+        description: Exercise both native banks and exchange their dumps
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,7 +74,7 @@ jobs:
     # later publisher (both images, then the readiness marker) waits for it. The environment must exist with
     # required reviewers before any run names it: GitHub creates a missing
     # environment unprotected, and the first step then fails this job.
-    needs: [rust-assets-publish, rust-image-build]
+    needs: [rust-assets-publish, rust-image-build, rust-image-build-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
@@ -100,103 +104,8 @@ jobs:
       - name: Record the approval
         run: echo "Approved ${GITHUB_REF_NAME}; the GHCR images and the readiness marker may publish."
 
-  images:
-    if: github.event_name == 'release'
-    needs: approve
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # Downstream of the human-approved `approve` gate. Pushes the prebuilt
-    # pg image so the Docker tier can pull instead of building locally. The
-    # Python daemon is retired:
-    # from 0.26.0 no release builds or pushes `pseudolife-daemon`; earlier
-    # tags stay in GHCR, and the archived 0.23.1 image that legacy bank
-    # imports run is pinned by digest in the updater.
-    #
-    # One-time setup after the FIRST release that runs this job: GHCR
-    # packages are created private — flip pseudolife-pg to public in the
-    # package settings (Packages → the package → Package settings → Change
-    # visibility), or every pull fails with "denied".
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      pg-digest: ${{ steps.pg.outputs.digest }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Resolve version and image names
-        # GHCR requires lowercase repository paths; the owner is
-        # Pseudogiant-xr, so lowercase it once here.
-        run: |
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          echo "OWNER_LC=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-        with:
-          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
-
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push the pg image by digest
-        id: pg
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ops
-          file: ops/Dockerfile.pg
-          # Pushed by digest only, under no tag: the release's tags follow
-          # the check below, so a refused image never carries a release's name.
-          tags: ghcr.io/${{ env.OWNER_LC }}/pseudolife-pg
-          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
-
-      - name: Check the pg image keeps the banks' collation libraries
-        # Every update moves hosts' PostgreSQL to this image (issue #2224), and
-        # a bank's text indexes are sorted by its cluster's C and ICU
-        # libraries: the image must keep the OS release, both libraries and
-        # the PostgreSQL major of ops/pg-image-identity.json, as must the
-        # previous release's (:18 still names it here). Moving off that line
-        # is a bank migration (issue #2225), not a release.
-        env:
-          DIGEST: ${{ steps.pg.outputs.digest }}
-        run: |
-          candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"
-          previous="ghcr.io/${OWNER_LC}/pseudolife-pg:18"
-          docker pull "$candidate"
-          docker pull "$previous"
-          python3 rust/ci/pg_image_identity.py check "$candidate" "$previous"
-
-      - name: Tag the checked pg image for this release
-        # :18 tracks the PG major; :18-<version> is the image this release's
-        # compose files name, which update moves PostgreSQL to.
-        env:
-          DIGEST: ${{ steps.pg.outputs.digest }}
-        run: |
-          docker buildx imagetools create \
-            -t "ghcr.io/${OWNER_LC}/pseudolife-pg:18" \
-            -t "ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}" \
-            "ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"
-
-      - name: Verify the pushed image is pullable by digest
-        # Both tags must name the digest the collation check passed, which
-        # release-ready records as the release's PostgreSQL image.
-        env:
-          DIGEST: ${{ steps.pg.outputs.digest }}
-        run: |
-          for tag in 18 "18-${VERSION}"; do
-            found="$(docker buildx imagetools inspect "ghcr.io/${OWNER_LC}/pseudolife-pg:${tag}" --format '{{.Manifest.Digest}}')"
-            if [ "$found" != "$DIGEST" ]; then
-              echo "::error::pseudolife-pg:${tag} names ${found}, not the checked ${DIGEST}"
-              exit 1
-            fi
-          done
-
-  # Built beside the native clients, before the approval, because it takes
-  # about eight minutes. Nothing leaves this run: the token only reads the
-  # repository, there is no registry login, and the image waits as a workflow
-  # artifact. `rust-image` publishes exactly these bytes after the approval.
+  # Separate job outputs survive a retry of just one failed architecture.
+  # The native runners use identical steps. Neither build can publish.
   rust-image-build:
     needs: guards
     # As rust-assets: the build-only dispatch, or a release past its guards.
@@ -206,15 +115,20 @@ jobs:
     permissions:
       contents: read
     outputs:
-      digest: ${{ steps.daemon.outputs.digest }}
+      digest: ${{ steps.image.outputs.digest }}
     env:
-      ARCHIVE: rust-daemon-image.tar
-    steps:
+      ARCH: amd64
+      ARTIFACT: rust-image-amd64
+      ARCHIVE: rust-amd64.tar
+    steps: &rust-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Record the image name and build time
         # The release version, which on a release must equal the tag.
         run: |
+          df -h .
+          python3 -c "import shutil; assert shutil.disk_usage('.').free >= 8 * 1024**3, 'image build needs 8 GiB free'"
+          test "$ARCH:$(uname -m)" = amd64:x86_64 || test "$ARCH:$(uname -m)" = arm64:aarch64
           VERSION="$(python3 rust/ci/release_assets.py version)"
           OWNER_LC="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}" >> "$GITHUB_ENV"
@@ -225,7 +139,7 @@ jobs:
           driver-opts: image=${{ env.BUILDKIT_IMAGE }}
 
       - name: Build the Rust daemon image into an archive
-        id: daemon
+        id: image
         # Cold, fresh BuildKit builder (no Cargo/layer cache), Linux dev box,
         # 2026-11-02 at 5c680dfa: 266s including load. Bound the hosted build
         # at 35m, leaving 10m of the job timeout for setup and the upload.
@@ -234,7 +148,7 @@ jobs:
         with:
           context: .
           file: ops/Dockerfile.daemon-rust
-          platforms: linux/amd64
+          platforms: linux/${{ env.ARCH }}
           # An OCI archive holds the index a push would send: the image and
           # its provenance attestation, under the digest reported here. The
           # name publishes nothing: the attestation's subject is made of it,
@@ -248,50 +162,54 @@ jobs:
 
       - name: Check the archive holds the image the build reported
         env:
-          DIGEST: ${{ steps.daemon.outputs.digest }}
-        run: python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE" --arch "$ARCH"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rust-daemon-image
+          name: ${{ env.ARTIFACT }}
           path: ${{ env.ARCHIVE }}
+          overwrite: true
           # The layers are already compressed.
           compression-level: 0
           if-no-files-found: error
 
-  # Every release publishes this image: since 0.23.0 install and update select
-  # it by default on Docker hosts, and release-ready attaches the marker only
-  # after it succeeds. No repository variable gates it, because an unset one
-  # would skip the job, and with it the marker, without failing the run.
+  rust-image-build-arm64:
+    needs: guards
+    # As rust-assets: the build-only dispatch, or a release past its guards.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success')) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    env:
+      ARCH: arm64
+      ARTIFACT: rust-image-arm64
+      ARCHIVE: rust-arm64.tar
+    steps: *rust-steps
+
   rust-image:
-    if: ${{ github.event_name == 'release' }}
-    needs: [approve, rust-image-build]
+    if: github.event_name == 'release'
+    needs: [approve, rust-image-build, rust-image-build-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       packages: write
     outputs:
-      digest: ${{ steps.daemon.outputs.digest }}
+      digest: ${{ steps.publish.outputs.digest }}
     env:
-      ARCHIVE: rust-daemon-image.tar
-      # What rust-image-build reported, which reaches this job apart from the
-      # archive itself.
-      DIGEST: ${{ needs.rust-image-build.outputs.digest }}
+      AMD_DIGEST: ${{ needs.rust-image-build.outputs.digest }}
+      ARM_DIGEST: ${{ needs.rust-image-build-arm64.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Resolve the image name
-        run: |
-          OWNER_LC="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: rust-daemon-image
-          # Outside the checkout, so nothing in the artifact can replace the
-          # script that checks it.
-          path: ${{ runner.temp }}/rust-daemon-image
+          pattern: rust-image-*64
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -299,11 +217,232 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the image that was built and verify its tag
-        id: daemon
-        # Refuses an archive that is not DIGEST before anything is pushed, and
-        # a tag that does not name DIGEST after it.
-        run: python3 rust/ci/release_image.py push --archive "$RUNNER_TEMP/rust-daemon-image/$ARCHIVE" --digest "$DIGEST" --image "$IMAGE"
+      - name: Publish both checked architectures and verify the tags
+        id: publish
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pseudolife-daemon-rust:${GITHUB_REF_NAME#v}
+          python3 rust/ci/release_image.py push --image "$IMAGE" \
+            --archive "$RUNNER_TEMP/images/rust-amd64.tar" --digest "$AMD_DIGEST" \
+            --arm-archive "$RUNNER_TEMP/images/rust-arm64.tar" --arm-digest "$ARM_DIGEST"
+
+  pg-image-build:
+    needs: approve
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: &pg-outputs
+      digest: ${{ steps.image.outputs.digest }}
+    env: &pg-amd64
+      ARCH: amd64
+      ARTIFACT: pg-image-amd64
+      ARCHIVE: pg-amd64.tar
+    steps: &pg-steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Record the image name and build time
+        # The release version, which on a release must equal the tag.
+        run: |
+          df -h .
+          python3 -c "import shutil; assert shutil.disk_usage('.').free >= 8 * 1024**3, 'image build needs 8 GiB free'"
+          test "$ARCH:$(uname -m)" = amd64:x86_64 || test "$ARCH:$(uname -m)" = arm64:aarch64
+          VERSION="$(python3 rust/ci/release_assets.py version)"
+          OWNER_LC="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+
+      - name: Build the PostgreSQL image into an archive
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ops
+          file: ops/Dockerfile.pg
+          platforms: linux/${{ env.ARCH }}
+          outputs: type=oci,dest=${{ env.ARCHIVE }},name=${{ env.IMAGE }}
+
+      - name: Check the archive holds the image the build reported
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: python3 rust/ci/release_image.py check --archive "$ARCHIVE" --digest "$DIGEST" --image "$IMAGE" --arch "$ARCH"
+
+      - name: Check the pg image keeps the banks' collation libraries
+        run: |
+          OWNER_LC="${GITHUB_REPOSITORY_OWNER,,}"
+          previous="ghcr.io/${OWNER_LC}/pseudolife-pg:18"
+          # The first ARM release has only an amd64 predecessor.
+          DIGEST="$(python3 rust/ci/pg_image_identity.py previous "$ARCHIVE" "$previous" "$ARCH")"
+          if [ -n "$DIGEST" ]; then
+            pinned="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"
+            docker pull "$pinned"
+            python3 rust/ci/pg_image_identity.py check "$pinned"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ env.ARCHIVE }}
+          overwrite: true
+          # The layers are already compressed.
+          compression-level: 0
+          if-no-files-found: error
+
+  pg-image-build-arm64:
+    needs: approve
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: *pg-outputs
+    env: &pg-arm64
+      ARCH: arm64
+      ARTIFACT: pg-image-arm64
+      ARCHIVE: pg-arm64.tar
+    steps: *pg-steps
+
+  images:
+    if: github.event_name == 'release'
+    needs: [approve, pg-image-build, pg-image-build-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      pg-digest: ${{ steps.publish.outputs.digest }}
+    env:
+      AMD_DIGEST: ${{ needs.pg-image-build.outputs.digest }}
+      ARM_DIGEST: ${{ needs.pg-image-build-arm64.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: pg-image-*64
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish both checked architectures and verify the tags
+        id: publish
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pseudolife-pg:18-${GITHUB_REF_NAME#v}
+          python3 rust/ci/release_image.py push --image "$IMAGE" --alias "${IMAGE%:*}:18" \
+            --archive "$RUNNER_TEMP/images/pg-amd64.tar" --digest "$AMD_DIGEST" \
+            --arm-archive "$RUNNER_TEMP/images/pg-arm64.tar" --arm-digest "$ARM_DIGEST"
+
+  # A dispatch can start the same read-only builds alongside the clients.
+  # On a release PostgreSQL still waits for the maintainer's approval.
+  pg-dispatch:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: *pg-outputs
+    env: *pg-amd64
+    steps: *pg-steps
+
+  pg-dispatch-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs: *pg-outputs
+    env: *pg-arm64
+    steps: *pg-steps
+
+  check-indexes:
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch'
+      && needs.rust-image-build.result == 'success' && needs.rust-image-build-arm64.result == 'success'
+      && needs.pg-dispatch.result == 'success' && needs.pg-dispatch-arm64.result == 'success' }}
+    needs: [rust-image-build, rust-image-build-arm64, pg-dispatch, pg-dispatch-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: '*-image-*64'
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Assemble both indexes without registry access
+        env:
+          AMD_DAEMON: ${{ needs.rust-image-build.outputs.digest }}
+          ARM_DAEMON: ${{ needs.rust-image-build-arm64.outputs.digest }}
+          AMD_PG: ${{ needs.pg-dispatch.outputs.digest }}
+          ARM_PG: ${{ needs.pg-dispatch-arm64.outputs.digest }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          version="$(python3 rust/ci/release_assets.py version)"
+          python3 rust/ci/release_image.py assemble --image "ghcr.io/$owner/pseudolife-daemon-rust:$version" \
+            --archive "$RUNNER_TEMP/images/rust-amd64.tar" --digest "$AMD_DAEMON" \
+            --arm-archive "$RUNNER_TEMP/images/rust-arm64.tar" --arm-digest "$ARM_DAEMON"
+          python3 rust/ci/release_image.py assemble --image "ghcr.io/$owner/pseudolife-pg:18-$version" \
+            --archive "$RUNNER_TEMP/images/pg-amd64.tar" --digest "$AMD_PG" \
+            --arm-archive "$RUNNER_TEMP/images/pg-arm64.tar" --arm-digest "$ARM_PG"
+
+  export-bank:
+    needs: check-indexes
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.prove_bank && needs.check-indexes.result == 'success' }}
+    strategy: &bank-runners
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, arch: amd64, peer: arm64}
+          - {os: ubuntu-24.04-arm, arch: arm64, peer: amd64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - &bank-checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &native-images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: '*-image-${{ matrix.arch }}'
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Store, search, dream, restart and dump
+        run: python3 rust/daemon/harness/release_bank.py export "${{ matrix.arch }}" "$RUNNER_TEMP/bank"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bank-${{ matrix.arch }}
+          path: ${{ runner.temp }}/bank
+          if-no-files-found: error
+          overwrite: true
+
+  restore-bank:
+    needs: export-bank
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.prove_bank && needs.export-bank.result == 'success' }}
+    strategy: *bank-runners
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - *bank-checkout
+      - *native-images
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bank-${{ matrix.peer }}
+          path: ${{ runner.temp }}/bank
+      - name: Verify the other architecture's dump, audit chain and search order
+        run: python3 rust/daemon/harness/release_bank.py restore "${{ matrix.arch }}" "$RUNNER_TEMP/bank"
 
   rust-assets:
     name: Native release / ${{ matrix.target }}
