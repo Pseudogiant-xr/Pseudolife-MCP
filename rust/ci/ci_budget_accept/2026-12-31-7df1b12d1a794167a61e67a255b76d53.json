@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "workflow": "ci.yml",
-  "job": "test-lite-macos",
-  "before": "46b64f3644c555e0",
-  "fingerprint": "899871a9d31f4144",
-  "reason": "The new installer architecture step reuses the native client and PowerShell already on the runner. Its 0.4 minute is in the estimate. The existing steps are unchanged."
-}

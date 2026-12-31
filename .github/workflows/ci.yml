@@ -1036,14 +1036,6 @@ jobs:
         working-directory: .
         run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo build --locked -p pseudolife-stdio -p pseudolife-extractor-fixtures -j 4
 
-      - name: Check daemon installer architecture on Apple silicon
-        env:
-          PSEUDOLIFE_SUITE_LOCK: "off"
-        run: |
-          uname -m
-          command -v pwsh
-          python -m pytest -v -rs tests/test_installer_daemon_arch.py
-
       - name: Exercise updater terminal resume and first-answer publication
         working-directory: rust
         run: >-
@@ -1052,6 +1044,30 @@ jobs:
           first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no
           interrupted_first_publication_needs_no_cleanup_to_be_readable
           first_upgrade_distinguishes_a_visible_choice_from_a_failed_save
+
+      - name: Exercise board doorbell delivery and pending notices
+        working-directory: rust
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          # libtest accepts filters that match nothing. Count each target separately.
+          check_cases() {
+            local target="$1" log="$RUNNER_TEMP/board-tests.log"
+            shift
+            test "$#" -gt 0
+            cargo test --locked -p pseudolife-stdio -j 4 "$target" -- --exact "$@" > "$log" || { cat "$log"; exit 1; }
+            cat "$log"
+            grep -Fq "test result: ok. $# passed;" "$log"
+          }
+          check_cases --lib \
+            board::notice::a_siblings_copy_of_the_notice_lock_does_not_block_rollback
+          check_cases --test=board_doorbell \
+            board_doorbell_definite_prelaunch_failure_rolls_back_exact_reservation
+          check_cases --test=board_doorbell_completion \
+            nonzero_native_exit_disables_queue_and_retains_unresolved_reservation \
+            restart_preserves_notice_and_exact_prompt_is_required_for_rearming
+          check_cases --test=board_state \
+            board_doorbell_rolls_back_only_definitely_unstarted_unaccepted_exact_notice
 
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,
@@ -1074,7 +1090,11 @@ jobs:
         # sender run on Linux and Windows.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_token_file_address.py::test_every_spelling_gets_one_verdict tests/test_token_file_address.py::test_a_bash_hook_says_yes_alone_only_to_the_stored_spelling tests/test_token_file_address.py::test_a_token_in_a_banks_folder_goes_nowhere_without_its_address tests/test_hook_glob_ranges.py tests/test_hook_project_name.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_codeql_depinfo.py tests/test_ops_backup_integrity.py tests/test_ops_restore_keeps_backups.py -q -rs
+        run: |
+          uname -m
+          command -v pwsh
+          python -m pytest -v -rs tests/test_installer_daemon_arch.py
+          python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_token_file_address.py::test_every_spelling_gets_one_verdict tests/test_token_file_address.py::test_a_bash_hook_says_yes_alone_only_to_the_stored_spelling tests/test_token_file_address.py::test_a_token_in_a_banks_folder_goes_nowhere_without_its_address tests/test_hook_glob_ranges.py tests/test_hook_project_name.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_codeql_depinfo.py tests/test_ops_backup_integrity.py tests/test_ops_restore_keeps_backups.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
