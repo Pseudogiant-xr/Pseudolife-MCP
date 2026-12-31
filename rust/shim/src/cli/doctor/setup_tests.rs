@@ -296,8 +296,12 @@ fn a_stall_whose_cause_is_gone_does_not_fail_the_report() {
 #[test]
 fn a_mode_that_leaves_no_extractor_is_named() {
     let (line, broken) = said(json!({"extractor": "configured"}), Some(&check("none")));
-    assert!(line.contains("extractor_mode"), "{line}");
-    assert!(broken.unwrap().contains("Set it to auto"));
+    assert!(line.contains("the extractor mode allows only"), "{line}");
+    // The Docker files always pass the variable, which wins over the setting.
+    let recovery = broken.unwrap();
+    assert!(recovery.contains("Set PSEUDOLIFE_DREAM_EXTRACTOR_MODE to auto"));
+    assert!(recovery.contains("recreate the daemon"));
+    assert!(recovery.contains("config.yaml and restart the daemon"));
 }
 
 #[test]

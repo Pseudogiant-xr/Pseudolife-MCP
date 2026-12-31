@@ -15470,9 +15470,12 @@ well. `ok` is `false`, and `recovery` says what to do, also when:
 
 - no dream can reach an extractor (`dreams`): notes are kept, but no facts
   are drawn from them;
-- Codex has none of the hooks that you allowed, or the folder of the
-  installed Codex hooks or of Claude Code's plugin is gone (`codex_hooks`,
-  `claude_code_hooks`): the agent's sessions start without a memory briefing.
+- Codex has neither the plugin nor the folder of the installed hooks
+  (`pseudolife/hooks` in the Codex home), although you allowed them or its
+  configuration still names files in that folder (`codex_hooks`);
+- the folder of Claude Code's plugin is gone (`claude_code_hooks`).
+
+Without its hooks, an agent's sessions start without a memory briefing.
 
 A machine that you set up without an extractor or without hooks stays
 `"ok": true`, and the line says so. If an agent has no hooks and `doctor`

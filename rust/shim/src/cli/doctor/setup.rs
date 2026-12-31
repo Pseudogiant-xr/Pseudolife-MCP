@@ -191,7 +191,7 @@ fn read_codex(env: &Env) -> Res<Hooks> {
 /// The state where the daemon gave no answer within doctor's time.
 pub(super) const UNANSWERED: &str = "unanswered";
 
-const UNUSABLE: &str = "the setting memory.dream.extractor_mode allows only an extractor that is not set. Set it to auto, or give the extractor that it names an address and a model (in the Console's settings or the daemon's config.yaml).";
+const UNUSABLE: &str = "the extractor mode allows only an extractor that is not set. Set PSEUDOLIFE_DREAM_EXTRACTOR_MODE to auto in the daemon's environment (ops/.env in a checkout that runs Docker Compose) and recreate the daemon; or, when the settings source in the Console's Extractor panel is config, set the mode to auto there.";
 
 /// The daemon's answer about the extractor a dream would use now
 /// (`GET /api/dream/status?extractor=check`).
@@ -228,7 +228,7 @@ pub(super) fn dreams(
     }
     let recovery = |line: &str| {
         Some(format!(
-            "Dreams cannot run, so notes are kept but no facts are drawn from them. {line} If the installer set this extractor up, rerun it on the bank's computer: it starts the extractor or says why it cannot. Then run doctor again; after a new sign-in it can take a second run, a minute later, until the extractor's program reports it. To run without dreams, set memory.dream.enabled to false in the daemon's config.yaml."
+            "Dreams cannot run, so notes are kept but no facts are drawn from them. {line} If the installer set this extractor up, rerun it on the bank's computer: it starts the extractor or says why it cannot. Then run doctor again; after a new sign-in it can take a second run, a minute later, until the extractor's program reports it. To run without dreams, set memory.dream.enabled to false in the daemon's config.yaml and restart the daemon."
         ))
     };
     let state = check.map_or("", |check| check.state.as_str());
