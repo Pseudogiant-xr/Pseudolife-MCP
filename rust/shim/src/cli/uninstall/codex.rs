@@ -42,7 +42,7 @@ enum Entry {
     Other,
 }
 
-fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
+fn entry(machine: &Machine, server: &toml::Value) -> Entry {
     let Some(table) = server.as_table() else {
         return Entry::Other;
     };
@@ -64,7 +64,9 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
         _ => false,
     });
     match table.get("command").and_then(toml::Value::as_str) {
-        Some(command) if runs_us(command) => known.extend(["command", "args", "env", "tools"]),
+        Some(command) if machine.runs_us(command) => {
+            known.extend(["command", "args", "env", "tools"])
+        }
         Some(_) => return Entry::Other,
         None if table.contains_key("url") => known.extend(["url", "tools"]),
         None => return Entry::Other,
@@ -81,10 +83,10 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
         return Entry::Changed("it has arguments".into());
     }
     let env = table.get("env").and_then(toml::Value::as_table);
-    if let Some(name) = env
+    if let Some((name, _)) = env
         .into_iter()
-        .flat_map(toml::Table::keys)
-        .find(|name| !apps::VARIABLES.contains(&name.as_str()))
+        .flat_map(toml::Table::iter)
+        .find(|(name, value)| !apps::written_by_setup(machine, name, value.as_str()))
     {
         return Entry::Changed(format!("it sets the variable {name}"));
     }
@@ -105,7 +107,7 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
 fn settings(machine: &Machine, data: &toml::Value) -> Vec<Vec<String>> {
     let mut ways = Vec::new();
     if let Some(found) = toml_value(data, &server()) {
-        match entry(found, |command| machine.runs_us(command)) {
+        match entry(machine, found) {
             Entry::Ours => ways.push(server()),
             Entry::Changed(_) => {
                 let mut required = server();
@@ -248,7 +250,7 @@ fn left(machine: &Machine, data: &toml::Value) -> Left {
     let Some(server) = toml_value(data, &server()) else {
         return Left::Apart;
     };
-    match entry(server, |command| machine.runs_us(command)) {
+    match entry(machine, server) {
         Entry::Ours => Left::Nothing,
         Entry::Changed(_) if server.get("command").is_some() => Left::WithUs,
         Entry::Changed(_) | Entry::Other => Left::Apart,
@@ -454,7 +456,7 @@ fn config_plan<'a>(
     };
     if let Some(data) = &data {
         let mut ways = settings(machine, data);
-        match toml_value(data, &server()).map(|found| entry(found, |c| machine.runs_us(c))) {
+        match toml_value(data, &server()).map(|found| entry(machine, found)) {
             Some(Entry::Changed(why)) => {
                 let required = if ways
                     .iter()
@@ -552,7 +554,7 @@ fn no_hooks(text: &str) -> bool {
 
 /// Whether setup writes a file or folder of this name into
 /// `<Codex home>/pseudolife`.
-fn written_by_setup(name: &str) -> bool {
+fn setup_file(name: &str) -> bool {
     matches!(
         name,
         "hooks"
@@ -574,7 +576,7 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
         // The copies are named with all others.
         .filter(|name| name != LOCK_NAME && !apps::is_copy(name))
         .collect();
-    let (mine, others): (Vec<_>, Vec<_>) = names.iter().partition(|name| written_by_setup(name));
+    let (mine, others): (Vec<_>, Vec<_>) = names.iter().partition(|name| setup_file(name));
     if !others.is_empty() {
         plan.stays(
             GROUP,

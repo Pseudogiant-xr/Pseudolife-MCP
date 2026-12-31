@@ -44,7 +44,7 @@ and asks once. Your settings files keep everything else in them.
 const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
 
 /// What a bank's own computer can do only as long as the program is there.
-const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off).";
+const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off).";
 
 /// Finished, or there was nothing to do.
 const DONE: u8 = 0;
@@ -416,16 +416,8 @@ fn uninstall(options: &Options) -> u8 {
         }
         crate::fault::point();
     }
-    // `codex mcp add` in another window waits for none of these locks.
-    if !program.is_empty()
-        && let Some(why) = codex::needs_program(&machine)
-    {
-        complain(&format!(
-            "stopped before the program: {why}. The rest of the list is gone, and the program still works. Once this is solved, run the same command again"
-        ));
-        return NOT_DONE;
-    }
-    // The background jobs are stopped by now, so these are open sessions.
+    // Our background jobs are stopped by now, so these are open sessions, or
+    // a job that stays.
     let running = program::others_running(&machine.layout);
     let mut failed = Vec::new();
     for step in program {
@@ -469,7 +461,7 @@ fn uninstall(options: &Options) -> u8 {
     }
     if running > 0 {
         say(&format!(
-            "{running} program(s) of Pseudolife still run in open sessions of your apps. They end when you close those sessions. Until then they can write a log or a record of their own again; that does no harm.\n"
+            "{running} program(s) of Pseudolife still run, in open sessions of your apps or in a job that is listed above. They end when you close those sessions or stop that job. Until then they can write a log or a record of their own again; that does no harm.\n"
         ));
     }
     if let Some(left) = left {

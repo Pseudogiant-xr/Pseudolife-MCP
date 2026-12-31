@@ -542,6 +542,30 @@ fn what_changed_after_the_list_was_shown_changes_nothing() {
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(home.read(".codex/config.toml"), CODEX);
+
+    // One more entry of ours in a file that is on the list.
+    let home = Home::new();
+    home.install();
+    let both = home.read(".claude.json");
+    let later = both.replace("\"/w\": {", "\"/v\": {\"mcpServers\": {}}, \"/w\": {");
+    let ours = serde_json::from_str::<serde_json::Value>(&both).unwrap();
+    let ours = ours["mcpServers"]["pseudolife-memory"].to_string();
+    let later = later.replacen(
+        "\"mcpServers\": {}",
+        &format!("\"mcpServers\": {{\"pseudolife-memory\": {ours}}}"),
+        1,
+    );
+    home.write("late.json", &later);
+    let set_up = format!(
+        "cp '{}' '{}'",
+        home.path("late.json").display(),
+        home.path(".claude.json").display()
+    );
+    stand_in(&home, "docker", 2, &set_up);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("its 2 entries in ~/.claude.json"), "{text}");
+    assert_eq!(home.read(".claude.json"), later);
 }
 
 /// Codex's own `mcp add` waits for no lock of ours.
@@ -565,7 +589,8 @@ fn a_codex_that_needs_the_program_again_keeps_it() {
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("stopped before the program: ") && text.contains(".codex-work requires"),
+        text.contains("the program could not be removed: ")
+            && text.contains(".codex-work requires"),
         "{text}"
     );
     let layout = home.layout();
@@ -606,33 +631,163 @@ fn an_open_session_is_named_without_a_folder_to_delete() {
 }
 
 /// Windows replaces a file with two renames; what a run that was stopped
-/// between them left is not called a copy to delete.
+/// between them left is not called a copy to delete, whatever file it was.
 #[test]
-fn settings_that_lost_their_name_are_given_back_first() {
+fn a_change_that_was_stopped_half_way_stops_it_first() {
     let home = Home::new();
     home.install();
-    let config = home.read(".codex/config.toml");
-    let copy = ".codex/.client-native-backup-1/previous";
-    home.write(copy, &config);
-    // A finished run's copy, with the settings in place, stops nothing.
+    let rules = home.read(".claude/CLAUDE.md");
+    home.write(".claude/.client-native-backup-1/previous", &rules);
+    // A finished run's copy stops nothing.
     let (code, text) = home.run(&["--dry-run"]);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("earlier copies"), "{text}");
-    home.write(".codex/.client-native-pending-1", CODEX);
-    std::fs::remove_file(home.path(".codex/config.toml")).unwrap();
+    std::fs::remove_file(home.path(".claude/CLAUDE.md")).unwrap();
+    let folder = home.path(".claude");
+    let copy = folder.join(".client-native-backup-1");
+    for waits in [
+        folder.join(".client-native-pending-1"),
+        copy.join("pending"),
+    ] {
+        std::fs::write(&waits, "# Mine\n").unwrap();
+        let before = home.files();
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 2, "{text}");
+        let named = format!(
+            "in {} was stopped half-way. {} is that file as it was before.",
+            folder.display(),
+            copy.join("previous").display()
+        );
+        assert!(text.contains(&named), "{named}: {text}");
+        let named = format!("Then delete {} and run", waits.display());
+        assert!(text.contains(&named), "{named}: {text}");
+        assert_eq!(home.files(), before);
+        std::fs::remove_file(waits).unwrap();
+    }
+    // As the message says.
+    std::fs::rename(copy.join("previous"), home.path(".claude/CLAUDE.md")).unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.read(".claude/CLAUDE.md"), "# Mine\n\n- a rule\n");
+}
+
+/// Setup keeps the newest three copies of a settings file. The one that this
+/// command makes for a moment takes none of them away.
+#[test]
+fn every_earlier_copy_of_the_settings_stays() {
+    let home = Home::new();
+    home.install();
+    let settings = home.path(".claude/settings.json");
+    let now = home.read(".claude/settings.json");
+    let copies: Vec<_> = ["a", "b", "c"]
+        .into_iter()
+        .map(|was| {
+            home.write(".claude/settings.json", was);
+            let copy =
+                runtime::registrations::write_config(&settings, was.as_bytes(), now.as_bytes());
+            (copy.unwrap(), was)
+        })
+        .collect();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.read(".claude/settings.json"), SETTINGS);
+    for (copy, was) in &copies {
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), *was, "{text}");
+    }
+    assert!(text.contains(".claude (3)"), "{text}");
+}
+
+/// Who keeps their settings elsewhere, behind a link, has the copies there.
+#[cfg(unix)]
+#[test]
+fn copies_beside_a_linked_file_are_named() {
+    let home = Home::new();
+    home.install();
+    home.write("dotfiles/claude.json", &home.read(".claude/settings.json"));
+    home.write("dotfiles/settings.bak-pseudolife-1", "old");
+    let settings = home.path(".claude/settings.json");
+    std::fs::remove_file(&settings).unwrap();
+    std::os::unix::fs::symlink(home.path("dotfiles/claude.json"), &settings).unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("~/dotfiles (1)"), "{text}");
+    assert_eq!(home.read("dotfiles/claude.json"), SETTINGS);
+    assert!(settings.is_symlink());
+}
+
+/// A service or timer with something of the user's on it stays as a whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_that_the_user_built_on_stays_whole_and_is_named() {
+    use std::os::unix::fs::symlink;
+    let units = ".config/systemd/user";
+    let timer = format!("{units}/pseudolife-client-update.timer");
+    let wants = format!("{units}/timers.target.wants/pseudolife-client-update.timer");
+    let own = |home: &Home, name: &str| -> Files {
+        home.files()
+            .into_iter()
+            .filter(|(file, _)| file.starts_with(units) && file.contains(name))
+            .collect()
+    };
+    for (named, name, text) in [
+        (
+            "pseudolife-client-update.timer starts another service",
+            timer.clone(),
+            "[Timer]\nOnCalendar=daily\nUnit=mine.service\n",
+        ),
+        (
+            "pseudolife-client-update.timer.d/mine.conf is an addition of yours",
+            format!("{timer}.d/mine.conf"),
+            "[Timer]\nUnit=mine.service\n",
+        ),
+    ] {
+        let home = Home::new();
+        home.install();
+        std::fs::create_dir_all(home.path(&wants).parent().unwrap()).unwrap();
+        symlink(home.path(&timer), home.path(&wants)).unwrap();
+        home.write(&name, text);
+        let before = own(&home, "pseudolife-client-update");
+        let (code, said) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains(named), "{named}: {said}");
+        assert!(
+            said.contains(
+                "disable --now pseudolife-client-update.timer pseudolife-client-update.service"
+            ),
+            "{said}"
+        );
+        assert_eq!(own(&home, "pseudolife-client-update"), before, "{said}");
+        assert!(home.path(&wants).is_symlink());
+        let log = home.read("stand-in/log");
+        assert!(!log.contains("pseudolife-client-update"), "{log}");
+        assert!(own(&home, "my-extractor").is_empty(), "{said}");
+    }
+    // A link of the user's that leads nowhere has nothing to do with us.
+    let home = Home::new();
+    for (to, link) in [
+        ("/mnt/away/notes.service", "notes.service"),
+        (
+            "/mnt/away/notes.service",
+            "default.target.wants/notes.service",
+        ),
+    ] {
+        let link = home.path(units).join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(to, link).unwrap();
+    }
+    home.write(
+        &format!("{units}/notes.timer"),
+        "[Timer]\nOnCalendar=daily\n",
+    );
     let before = home.files();
     let (code, text) = home.run(&["--yes"]);
-    assert_eq!(code, 2, "{text}");
-    let folder = home.path(".codex");
-    let held = folder.join(".client-native-backup-1").join("previous");
-    let file = folder.join("config.toml");
-    let named = format!(
-        "changed {}, and that file has no name now. What it held is safe in {}. Move",
-        file.display(),
-        held.display()
-    );
-    assert!(text.contains(&named), "{named}: {text}");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("is not installed here"), "{text}");
     assert_eq!(home.files(), before);
+    home.install();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.files(), before, "{text}");
 }
 
 #[test]
@@ -764,6 +919,8 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
         assert_eq!(code, 0, "{text}");
         assert!(text.contains(stays), "{text}");
         // The backup and the forward need the program that goes.
+        let backup = "pseudolife-mcp backup --keep-days 36500";
+        assert_eq!(text.contains(backup), runs, "{text}");
         assert_eq!(text.contains("pseudolife-mcp backup"), runs, "{text}");
         assert_eq!(text.contains("pseudolife-mcp expose off"), runs, "{text}");
         assert_eq!(home.files(), before);

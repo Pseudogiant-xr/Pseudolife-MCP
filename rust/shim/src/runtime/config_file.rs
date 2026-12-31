@@ -20,8 +20,17 @@ pub(crate) fn write_antigravity(
     path: &Path,
     before: &[u8],
     after: &[u8],
+    copies: Copies,
 ) -> std::result::Result<PathBuf, Stopped> {
-    write_raced(path, before, after, || {}, Raced::PutBackMarked)
+    write_raced_with(
+        path,
+        before,
+        after,
+        || {},
+        || {},
+        Raced::PutBackMarked,
+        copies,
+    )
 }
 
 /// [`write_config`] for a file that its app may be saving at the same moment:
@@ -31,8 +40,19 @@ pub(crate) fn write_shared(
     path: &Path,
     before: &[u8],
     after: &[u8],
+    copies: Copies,
 ) -> std::result::Result<PathBuf, Stopped> {
-    write_raced(path, before, after, || {}, Raced::Shared)
+    write_raced_with(path, before, after, || {}, || {}, Raced::Shared, copies)
+}
+
+/// Which copies of a settings file stay after a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Copies {
+    /// This write's and the two before it.
+    Newest,
+    /// All, and this write's never counts as one of the newest: `uninstall`
+    /// takes it away itself.
+    All,
 }
 
 /// A write that did not go through as asked.
@@ -260,7 +280,15 @@ fn write_raced(
     before_replace: impl FnOnce(),
     raced: Raced,
 ) -> std::result::Result<PathBuf, Stopped> {
-    write_raced_with(path, before, after, before_replace, || {}, raced)
+    write_raced_with(
+        path,
+        before,
+        after,
+        before_replace,
+        || {},
+        raced,
+        Copies::Newest,
+    )
 }
 
 /// [`write_raced`], with the moments before and after the replacement for a
@@ -272,6 +300,7 @@ fn write_raced_with(
     before_replace: impl FnOnce(),
     after_replace: impl FnOnce(),
     raced: Raced,
+    copies: Copies,
 ) -> std::result::Result<PathBuf, Stopped> {
     // The folders on the way as the path names them, before resolving it: a
     // link there is followed only when no other account can change it
@@ -510,7 +539,9 @@ fn write_raced_with(
                 let _ = fs::remove_file(redundant);
             }
         }
-        complete_backup(&target, backup);
+        if copies == Copies::Newest {
+            complete_backup(&target, backup);
+        }
     }
     let why = match result {
         Ok(backup) => return Ok(backup),
@@ -555,7 +586,9 @@ fn write_raced_with(
             if fs::remove_dir(&recovery).is_ok() {
                 return Err(Stopped { why, left });
             }
-            complete_backup(&target, &previous);
+            if copies == Copies::Newest {
+                complete_backup(&target, &previous);
+            }
         }
         Raced::Shared => {}
     }

@@ -14,14 +14,31 @@ const PLUGIN: &str = "pseudolife-memory@pseudolife-mcp";
 const MARKETPLACE: &str = "pseudolife-mcp";
 /// The variables that the installers and `connect` write into an app's entry.
 /// The program reads more of them, and those are the user's own settings.
-pub(super) const VARIABLES: [&str; 6] = [
+const VARIABLES: [&str; 5] = [
     URL_KEY,
     FILE_KEY,
     TOKEN_KEY,
     "PSEUDOLIFE_WRITER_ID",
     "PSEUDOLIFE_MCP_NO_SPAWN",
-    "PSEUDOLIFE_AGENT_STATE_DIR",
 ];
+
+/// Whether setup wrote the variable `name` with this value into an entry. The
+/// installers keep a state folder that the user chose, so only theirs counts.
+pub(super) fn written_by_setup(machine: &Machine, name: &str, value: Option<&str>) -> bool {
+    let folders = [machine.home.join(".pseudolife-mcp"), machine.data.clone()]
+        .map(|data| data.join("claude-code-agents"));
+    let codex = registrations::codex_home()
+        .join("pseudolife")
+        .join("agents");
+    VARIABLES.contains(&name)
+        || (name == "PSEUDOLIFE_AGENT_STATE_DIR"
+            && value.is_some_and(|value| {
+                folders
+                    .iter()
+                    .chain([&codex])
+                    .any(|folder| crate::runtime::same_path(folder, Path::new(value)))
+            }))
+}
 
 /// Whose an entry is.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,13 +53,13 @@ pub(super) enum Whose {
 /// Whose the entry of our server in an app's settings is: ours when it runs
 /// this program, or names a bank by its address, and holds nothing but what
 /// the installer, `connect` and the app's own `mcp add` write.
-pub(super) fn whose(entry: &J, runs_us: impl Fn(&str) -> bool) -> Whose {
+pub(super) fn whose(machine: &Machine, entry: &J) -> Whose {
     let Some(entry) = entry.as_dict() else {
         return Whose::Other("it is not a settings block".into());
     };
     let text = |key| pyjson::get(entry, key).and_then(J::as_str);
     let known: &[&str] = match text("command") {
-        Some(command) if runs_us(command) => &["type", "command", "args", "env"],
+        Some(command) if machine.runs_us(command) => &["type", "command", "args", "env"],
         Some(_) => return Whose::Other("it starts another program".into()),
         // The connection without our program; the app adds nothing to it.
         None if text("url").or(text("httpUrl")).is_some() => &["type", "url", "httpUrl"],
@@ -63,7 +80,7 @@ pub(super) fn whose(entry: &J, runs_us: impl Fn(&str) -> bool) -> Whose {
         None => Whose::Ours,
         Some(J::Dict(env)) => match env
             .iter()
-            .find(|(name, _)| !VARIABLES.contains(&name.as_str()))
+            .find(|(name, value)| !written_by_setup(machine, name, value.as_str()))
         {
             None => Whose::Ours,
             Some((name, _)) => Whose::Changed(format!("it sets the variable {name}")),
@@ -105,7 +122,8 @@ fn rewrite_bytes(
         let Some(after) = cut(&before).map_err(named)? else {
             return Ok(());
         };
-        match json::exchange(app, path, &before, &after) {
+        // The copy of this change goes at once, so no earlier one goes for it.
+        match json::exchange_keeping(app, path, &before, &after, registrations::Copies::All) {
             Ok(kept) => {
                 crate::fault::point();
                 discard(&kept, &before);
@@ -151,8 +169,7 @@ fn ours(machine: &Machine, data: &J, places: &[Place]) -> Vec<Vec<At>> {
         .iter()
         .map(names)
         .filter(|way| {
-            cut::value(data, way)
-                .is_some_and(|entry| whose(entry, |c| machine.runs_us(c)) == Whose::Ours)
+            cut::value(data, way).is_some_and(|entry| whose(machine, entry) == Whose::Ours)
         })
         .collect()
 }
@@ -248,7 +265,7 @@ fn entries<'a>(
                 }
                 _ => "its entry".to_owned(),
             };
-            let why = match whose(entry, |command| machine.runs_us(command)) {
+            let why = match whose(machine, entry) {
                 Whose::Ours if matches!(place.part, Part::Shared(_)) => {
                     "the project shares it with everybody who works on it".to_owned()
                 }
@@ -262,11 +279,13 @@ fn entries<'a>(
             .into_iter()
             .filter(|place| !matches!(place.part, Part::Shared(_)))
             .collect();
-        if ours(machine, &data, &mine).is_empty() {
-            continue;
-        }
+        let what = match ours(machine, &data, &mine).len() {
+            0 => continue,
+            1 => format!("its entry in {shown}"),
+            more => format!("its {more} entries in {shown}"),
+        };
         let app = mine[0].app;
-        plan.step(group, format!("its entry in {shown}"), move || {
+        plan.step(group, what, move || {
             let run = || {
                 rewrite(app, &path, |text| {
                     cut::json_without(text, &ours(machine, &cut::json(text)?, &mine))
@@ -316,8 +335,8 @@ pub(super) fn is_copy(name: &str) -> bool {
         || name.starts_with(".client-native-pending-")
 }
 
-/// The settings files that we change in `folder`.
-fn settings_in(machine: &Machine, folder: &Path) -> Vec<PathBuf> {
+/// Every file of the user's that this command changes.
+fn changed_files(machine: &Machine) -> Vec<PathBuf> {
     let claude = registrations::claude_config_dir();
     let mut files = vec![
         claude.join("settings.json"),
@@ -331,79 +350,86 @@ fn settings_in(machine: &Machine, folder: &Path) -> Vec<PathBuf> {
     files.extend(desktop.into_iter().flatten().map(|place| place.path));
     files.extend(json::antigravity().ok().map(|place| place.path));
     files.extend(json::claude_registration().ok().map(|place| place.path));
-    files.retain(|file| file.parent() == Some(folder));
+    files.extend(instruction_files(machine).map(|(path, _)| path));
     files
 }
 
+/// The folders in which a change of one of `files` leaves its copy: the
+/// file's own, and that of the file behind it where it is a link.
+fn copy_folders(files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for file in files {
+        let behind = std::fs::read_link(file).ok().map(|target| {
+            std::fs::canonicalize(file)
+                .map(crate::cli::connect::paths::strip_verbatim)
+                .unwrap_or_else(|_| file.with_file_name(target))
+        });
+        for folder in [Some(file), behind.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file.parent())
+        {
+            if !folders
+                .iter()
+                .any(|known| crate::runtime::same_path(known, folder))
+            {
+                folders.push(folder.to_owned());
+            }
+        }
+    }
+    folders.sort();
+    folders
+}
+
 /// Windows replaces a file with two renames. A run that was stopped between
-/// them left a settings file without its name: what it held is in the copy
-/// alone, and the new file still waits beside it.
-fn halfway(machine: &Machine, folder: &Path, copy: &str) -> Option<String> {
+/// them left the file without its name: what it held is in the copy alone,
+/// and the new file still waits. The copy does not say which file it was.
+fn halfway(folder: &Path, copy: &str) -> Option<String> {
     let run = copy.strip_prefix(".client-native-backup-")?;
     let held = folder.join(copy).join("previous");
-    let waits = folder
-        .join(format!(".client-native-pending-{run}"))
-        .exists()
-        || folder.join(copy).join("pending").exists();
-    let is_json = cut::json(&std::fs::read_to_string(&held).ok()?).is_ok();
-    let missing: Vec<String> = settings_in(machine, folder)
-        .iter()
-        .filter(|file| file.symlink_metadata().is_err())
-        .filter(|file| file.extension().is_some_and(|kind| kind == "json") == is_json)
-        .map(|file| file.display().to_string())
-        .collect();
-    (waits && !missing.is_empty()).then(|| {
-        format!(
-            "a run was stopped while it changed {}, and that file has no name now. What it held is safe in {}. Move it back to that name, then run this again",
-            missing.join(" or "),
-            held.display()
-        )
-    })
+    let waits = [
+        folder.join(format!(".client-native-pending-{run}")),
+        folder.join(copy).join("pending"),
+    ]
+    .into_iter()
+    .find(|path| path.symlink_metadata().is_ok())?;
+    held.symlink_metadata().ok()?;
+    Some(format!(
+        "a change to one of the files in {} was stopped half-way. {} is that file as it was before. If it is missing from that folder, move it back there under its name. Then delete {} and run this again",
+        folder.display(),
+        held.display(),
+        waits.display()
+    ))
 }
 
 /// The copies that earlier runs of the installer and of `connect` kept of
 /// the user's settings. They hold the user's own lines, so they stay.
 fn copies(machine: &Machine, plan: &mut Plan) {
-    let mut folders = vec![
-        machine.home.clone(),
-        registrations::claude_config_dir(),
-        registrations::claude_config_dir().join("plugins"),
-        registrations::codex_home(),
-        registrations::codex_home().join("pseudolife"),
-        machine.home.join(".gemini"),
-    ];
-    let desktop = json::claude_desktop().unwrap_or_default();
-    let places = desktop.iter().flatten().map(|place| &place.path);
-    let antigravity = json::antigravity().ok().map(|place| place.path);
-    folders.extend(
-        places
-            .chain(&antigravity)
-            .filter_map(|path| path.parent().map(Path::to_owned)),
+    let mut files = changed_files(machine);
+    // Setup keeps copies of its own files there as well.
+    files.push(
+        registrations::codex_home()
+            .join("pseudolife")
+            .join("connection.json"),
     );
-    folders.sort();
-    folders.dedup();
     let mut places = Vec::new();
-    for folder in folders {
+    for folder in copy_folders(&files) {
         let copies: Vec<String> = std::fs::read_dir(&folder)
             .into_iter()
             .flatten()
             .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
             .filter(|name| is_copy(name))
             .collect();
-        for why in copies
-            .iter()
-            .filter_map(|copy| halfway(machine, &folder, copy))
-        {
+        for why in copies.iter().filter_map(|copy| halfway(&folder, copy)) {
             plan.refuse(why);
         }
-        let copies = copies.len();
-        if copies > 0 {
+        if !copies.is_empty() {
             let shown = if folder == machine.home {
                 "your home folder".to_owned()
             } else {
                 machine.shown(&folder)
             };
-            places.push(format!("{shown} ({copies})"));
+            places.push(format!("{shown} ({})", copies.len()));
         }
     }
     if !places.is_empty() {
@@ -708,7 +734,7 @@ fn profiles(machine: &Machine, plan: &mut Plan, group: &'static str) {
         };
         let held = |path: &Path| read(path).ok().flatten().unwrap_or(J::Null);
         let entry = cut::value(&held(&registration), &way(&["mcpServers", SERVER]))
-            .is_some_and(|entry| !matches!(whose(entry, |c| machine.runs_us(c)), Whose::Other(_)));
+            .is_some_and(|entry| !matches!(whose(machine, entry), Whose::Other(_)));
         let settings = held(&folder.join("settings.json"));
         let hooks = hooks(&settings, &Shipped::new(machine, false));
         if entry || hooks.changed > 0 || !settings_ways(machine, &settings).is_empty() {
@@ -841,18 +867,22 @@ pub(super) fn remove_unchanged(path: &Path, expected: &[u8]) -> Result<(), Strin
     }
 }
 
-/// The memory block in the files that agents read at every start.
-fn instructions<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+/// The files that agents read at every start, and whether setup puts an empty
+/// line before its block there, as only Codex's step does.
+fn instruction_files(machine: &Machine) -> [(PathBuf, bool); 5] {
     let codex = registrations::codex_home();
-    // Only Codex's step puts an empty line before the block.
-    let files = [
+    [
         (registrations::claude_config_dir().join("CLAUDE.md"), false),
         (codex.join("AGENTS.md"), true),
         (codex.join("AGENTS.override.md"), true),
         (machine.home.join(".gemini").join("GEMINI.md"), false),
         (machine.home.join("AGENTS.md"), false),
-    ];
-    for (path, separated) in files {
+    ]
+}
+
+/// The memory block in the files that agents read at every start.
+fn instructions<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+    for (path, separated) in instruction_files(machine) {
         const GROUP: &str = "Instructions";
         let Ok(Some(bytes)) = registrations::read_optional(&path) else {
             continue;

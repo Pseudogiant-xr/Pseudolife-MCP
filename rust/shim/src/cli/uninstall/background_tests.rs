@@ -26,7 +26,7 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
         .display()
         .to_string()
         .replace('\\', "\\\\");
-    let whose = |text: &str| unit(&machine, &[text.to_owned()]);
+    let whose = |text: &str| unit(&machine, text);
     let service = |start: &str| format!("[Service]\nType=simple\n{start}\n");
     let extractor =
         format!("ExecStart=\"{us}\" \"extractor-shim\" \"claude\" \"--env-file\" \"/e\"");
@@ -59,10 +59,6 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
         ] {
             assert_eq!(whose(&service(&theirs)), Job::More, "{theirs}");
         }
-        // An addition of the user's counts like a line of the file.
-        let added = |text: &str| unit(&machine, &[service(&ours), format!("[Service]\n{text}\n")]);
-        assert_eq!(added("RestartSec=5"), Job::Ours);
-        assert_eq!(added("ExecStart=\nExecStart=/mine"), Job::More);
     }
     for theirs in [
         format!("ExecStart=\"{us}\" \"backup\" \"--keep-days\" \"9\""),
@@ -76,6 +72,91 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
         "ExecStart=/usr/bin/docker exec pseudolife-mcp-daemon true",
     ] {
         assert_eq!(whose(&service(other)), Job::Other, "{other}");
+    }
+}
+
+/// Everything that a user can build on a service of ours keeps all of it.
+#[cfg(unix)]
+#[test]
+fn a_service_that_the_user_built_on_is_left_alone() {
+    use std::os::unix::fs::symlink;
+    type Change<'a> = &'a dyn Fn(&Path);
+    let top = std::env::temp_dir().join(format!("pl-units-{}", uuid::Uuid::new_v4()));
+    let find = |change: Change| {
+        let write = |name: &str, text: &str| {
+            let path = top.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("a.service", "[Unit]\nAfter=network-online.target\n");
+        write("a.timer", "[Timer]\nOnCalendar=daily\n");
+        // Others of the user's, one with a similar name.
+        write(
+            "my-a.service",
+            "# after a.service\n[Unit]\nAfter=b.service\n",
+        );
+        write("b.service.d/x.conf", "[Service]\nNice=5\n");
+        std::fs::create_dir_all(top.join("a.service.d")).unwrap();
+        for (link, unit) in [("default", "a.service"), ("timers", "a.timer")] {
+            let wants = top.join(format!("{link}.target.wants"));
+            std::fs::create_dir_all(&wants).unwrap();
+            symlink(top.join(unit), wants.join(unit)).unwrap();
+        }
+        symlink(
+            top.join("b.service"),
+            top.join("default.target.wants/b.service"),
+        )
+        .unwrap();
+        change(&top);
+        let found = built_on(&top, "a");
+        std::fs::remove_dir_all(&top).unwrap();
+        found
+    };
+    assert_eq!(find(&|_| {}), None, "what setup wrote");
+    let write = |name: &'static str, text: &'static str| {
+        move |top: &Path| {
+            let path = top.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    };
+    let link = |to: &'static str, name: &'static str| {
+        move |top: &Path| {
+            let path = top.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _ = std::fs::remove_file(&path);
+            symlink(to, path).unwrap();
+        }
+    };
+    assert_eq!(find(&write("a.timer", "[Timer]\nUnit=a.service\n")), None);
+    let changes: [(&str, Change); 11] = [
+        ("a.timer", &write("a.timer", "[Timer]\nUnit = b.service\n")),
+        ("a.timer.d/x.conf", &write("a.timer.d/x.conf", "[Timer]\n")),
+        ("a.service.d/x.conf", &write("a.service.d/x.conf", "")),
+        ("a.service", &link("/mine/a.service", "a.service")),
+        ("a.timer", &link("/mine/gone", "a.timer")),
+        ("other.service", &link("a.service", "other.service")),
+        (
+            "mine.target.wants/a.service",
+            &link("../a.service", "mine.target.wants/a.service"),
+        ),
+        (
+            "default.target.wants/a.service",
+            &link("/mine/x.service", "default.target.wants/a.service"),
+        ),
+        ("c.timer", &write("c.timer", "[Timer]\nUnit=a.service\n")),
+        (
+            "c.service",
+            &write("c.service", "[Unit]\nRequires=b.service a.service\n"),
+        ),
+        (
+            "c.service.d/x.conf",
+            &write("c.service.d/x.conf", "[Unit]\nAfter=a.timer\n"),
+        ),
+    ];
+    for (named, change) in changes {
+        let found = find(change).unwrap_or_else(|| panic!("{named}: nothing found"));
+        assert!(found.starts_with(&format!("{named} ")), "{named}: {found}");
     }
 }
 

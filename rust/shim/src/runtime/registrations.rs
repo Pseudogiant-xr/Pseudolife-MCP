@@ -648,8 +648,8 @@ pub fn migrated_args(args: &[String]) -> &[String] {
 
 pub use super::config_file::write_config;
 pub(crate) use super::config_file::{
-    Left, Stopped, check_antigravity_recovery, clear_finished_antigravity, display_path, held_open,
-    write_antigravity, write_shared,
+    Copies, Left, Stopped, check_antigravity_recovery, clear_finished_antigravity, display_path,
+    held_open, write_antigravity, write_shared,
 };
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {

@@ -130,6 +130,11 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             format!("the program in {}", machine.shown(base)),
             move || {
                 if launcher_is_ours(layout) {
+                    // The last look before Codex could no longer start.
+                    // `codex mcp add` in another window waits for no lock.
+                    if let Some(why) = super::codex::needs_program(machine) {
+                        return Err(why);
+                    }
                     remove_program(layout, &layout.launcher)?;
                     crate::fault::point();
                 }

@@ -1,9 +1,42 @@
 use super::*;
 
 fn entry(text: &str) -> Whose {
-    whose(&cut::json(text).unwrap(), |command| {
-        command == "/p/pseudolife-mcp"
-    })
+    let machine = crate::cli::uninstall::background::tests::machine();
+    let program = serde_json::json!(machine.layout.launcher).to_string();
+    let text = text.replace("\"/p/pseudolife-mcp\"", &program);
+    whose(&machine, &cut::json(&text).unwrap())
+}
+
+/// The installers keep a state folder that the user chose.
+#[test]
+fn a_state_folder_of_the_users_own_keeps_the_entry() {
+    let machine = crate::cli::uninstall::background::tests::machine();
+    let with = |folder: &Path| {
+        let folder = serde_json::json!(folder);
+        entry(&format!(
+            "{{\"command\":\"/p/pseudolife-mcp\",\"env\":{{\"PSEUDOLIFE_AGENT_STATE_DIR\":{folder}}}}}"
+        ))
+    };
+    for ours in [
+        machine
+            .home
+            .join(".pseudolife-mcp")
+            .join("claude-code-agents"),
+        machine.data.join("claude-code-agents"),
+        registrations::codex_home()
+            .join("pseudolife")
+            .join("agents"),
+    ] {
+        assert_eq!(with(&ours), Whose::Ours, "{}", ours.display());
+    }
+    for theirs in ["mine", "claude-code-agents"] {
+        let why = "it sets the variable PSEUDOLIFE_AGENT_STATE_DIR";
+        assert_eq!(
+            with(&machine.home.join(theirs)),
+            Whose::Changed(why.into()),
+            "{theirs}"
+        );
+    }
 }
 
 #[test]

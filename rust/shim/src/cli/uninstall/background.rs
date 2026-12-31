@@ -5,7 +5,8 @@
 //! One rule on every system: a job goes if it starts exactly what our tools
 //! wrote, whatever its name and whenever it runs. It could only fail without
 //! the program. One that starts anything else is the user's; it stays and is
-//! named.
+//! named, and so does the whole of one that the user built something on: a
+//! link, an addition, another service or timer that needs it.
 use super::{Machine, Plan};
 use crate::extractor_shim::restart::{serve_words, systemd_words};
 use std::path::{Path, PathBuf};
@@ -83,12 +84,10 @@ fn unit_folder(machine: &Machine) -> PathBuf {
         .join("user")
 }
 
-/// What a systemd service starts, by its own file and the user's additions
-/// to it.
-fn unit(machine: &Machine, texts: &[String]) -> Job {
-    let starts: Vec<(&str, &str)> = texts
-        .iter()
-        .flat_map(|text| text.lines())
+/// What a systemd service starts, by its own file.
+fn unit(machine: &Machine, text: &str) -> Job {
+    let starts: Vec<(&str, &str)> = text
+        .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("Exec"))
         .filter_map(|line| line.split_once('='))
@@ -119,21 +118,89 @@ fn unit(machine: &Machine, texts: &[String]) -> Job {
     }
 }
 
-/// Whose the service `name` is. Its file can be gone, and only its timer
-/// left, after a run that stopped in the middle.
+/// Whose the service `name` is. Without a file it starts nothing.
 fn service(machine: &Machine, folder: &Path, name: &str) -> Job {
-    let mut texts = match std::fs::read_to_string(folder.join(format!("{name}.service"))) {
-        Ok(text) => vec![text],
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Job::Ours,
-        Err(_) => return Job::Unreadable,
+    match std::fs::read_to_string(folder.join(format!("{name}.service"))) {
+        Ok(text) => unit(machine, &text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Job::Other,
+        Err(_) => Job::Unreadable,
+    }
+}
+
+/// The two links by which our setup has systemd start a service and its timer.
+fn own_links(name: &str) -> [PathBuf; 2] {
+    [
+        Path::new("default.target.wants").join(format!("{name}.service")),
+        Path::new("timers.target.wants").join(format!("{name}.timer")),
+    ]
+}
+
+/// What the user built on the service `name` or on its timer, when they did.
+/// Our setup writes two plain files and the links above. With anything else
+/// around them nothing of the job is touched.
+fn built_on(folder: &Path, name: &str) -> Option<String> {
+    let units = [format!("{name}.service"), format!("{name}.timer")];
+    let is_unit = |file: Option<&std::ffi::OsStr>| {
+        file.is_some_and(|file| units.iter().any(|unit| file == unit.as_str()))
     };
-    texts.extend(
-        std::fs::read_dir(folder.join(format!("{name}.service.d")))
+    let list = |folder: &Path| {
+        std::fs::read_dir(folder)
             .into_iter()
             .flatten()
-            .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok()),
-    );
-    unit(machine, &texts)
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .collect::<Vec<_>>()
+    };
+    let mut files = list(folder);
+    files.sort();
+    for inner in files.clone() {
+        files.extend(list(&inner));
+    }
+    for path in files {
+        let shown = path.strip_prefix(folder).unwrap_or(&path);
+        let file = path.file_name();
+        let target = std::fs::read_link(&path).ok();
+        let leads = target
+            .as_ref()
+            .is_some_and(|target| is_unit(target.file_name()));
+        if own_links(name).iter().any(|link| link == shown) && leads {
+            continue;
+        }
+        let shown = shown.display();
+        if target.is_some() && (leads || is_unit(file)) {
+            return Some(format!("{shown} is a link of yours"));
+        }
+        let added = |unit: &String| {
+            path.parent().and_then(Path::file_name) == Some(format!("{unit}.d").as_ref())
+        };
+        if units.iter().any(added) {
+            return Some(format!("{shown} is an addition of yours"));
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let own = path.parent() == Some(folder) && is_unit(file);
+        let other = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with(['#', ';']))
+            .filter_map(|line| line.split_once('='))
+            .any(|(key, value)| {
+                if own {
+                    // The timer of our setup starts the service of its name.
+                    key.trim() == "Unit" && value.trim() != units[0]
+                } else {
+                    value
+                        .split_whitespace()
+                        .any(|word| units.iter().any(|unit| word == unit))
+                }
+            });
+        if other && own {
+            return Some(format!("{shown} starts another service"));
+        } else if other {
+            return Some(format!("{shown} needs it"));
+        }
+    }
+    None
 }
 
 fn systemctl(arguments: &[&str]) -> Result<(), String> {
@@ -181,52 +248,47 @@ fn stem(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The timer that starts the service `stem`, when it starts no other.
-fn timer(folder: &Path, stem: &str) -> Option<PathBuf> {
-    let path = folder.join(format!("{stem}.timer"));
-    let text = std::fs::read_to_string(&path).ok()?;
-    let service = format!("{stem}.service");
-    text.lines()
-        .filter_map(|line| line.trim().strip_prefix("Unit="))
-        .all(|unit| unit.trim() == service)
-        .then_some(path)
+/// How a job that stays is named.
+fn kept(what: &str, why: &str, off: &str) -> String {
+    format!("{what} ({why}). It cannot start Pseudolife any more; to switch it off: {off}")
 }
+
+const CHANGED: &str = "it starts something else than Pseudolife's setup wrote, so it is yours";
 
 fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let folder = unit_folder(machine);
-    let mut services: Vec<PathBuf> = std::fs::read_dir(&folder)
+    let mut names: Vec<(String, bool)> = std::fs::read_dir(&folder)
         .into_iter()
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|kind| kind == "service"))
+        .map(|path| (stem(&path), true))
         .collect();
-    // A run that stopped in the middle can leave only the timer.
-    let names = crate::cli::update::schedules::NAMES;
-    for name in [names.unit, names.client_unit] {
-        let service = folder.join(format!("{name}.service"));
-        if !service.exists() && timer(&folder, name).is_some() {
-            services.push(service);
+    let ours = crate::cli::update::schedules::NAMES;
+    for name in [ours.unit, ours.client_unit] {
+        if !names.iter().any(|(other, _)| other == name)
+            && folder.join(format!("{name}.timer")).is_file()
+        {
+            names.push((name.to_owned(), false));
         }
     }
-    services.sort();
-    for service in services {
-        let shown = machine.shown(&service);
-        let name = stem(&service);
-        match self::service(machine, &folder, &name) {
-            Job::Ours => {}
-            Job::More => {
-                let clock = match timer(&folder, &name) {
-                    Some(_) => format!("{name}.timer "),
-                    None => String::new(),
-                };
-                plan.stays(
-                    GROUP,
-                    format!(
-                        "the service {shown} (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to switch it off: systemctl --user disable --now {clock}{name}.service"
-                    ),
-                );
-                continue;
-            }
+    names.sort();
+    for (name, there) in names {
+        let clock = format!("{name}.timer");
+        if !there {
+            plan.stays(
+                GROUP,
+                format!(
+                    "the timer {} (the service that it starts is gone). To switch it off: systemctl --user disable --now {clock}",
+                    machine.shown(&folder.join(&clock))
+                ),
+            );
+            continue;
+        }
+        let shown = machine.shown(&folder.join(format!("{name}.service")));
+        let why = match service(machine, &folder, &name) {
+            Job::Ours => built_on(&folder, &name).map(|why| format!("{why}, so all of it stays")),
+            Job::More => Some(CHANGED.to_owned()),
             Job::Other if name.starts_with("pseudolife-") => {
                 plan.stays(
                     GROUP,
@@ -242,25 +304,16 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 continue;
             }
             Job::Other => continue,
-        }
-        let clock = folder.join(format!("{name}.timer"));
-        if clock.exists() && timer(&folder, &name).is_none() {
-            plan.stays(
-                GROUP,
-                format!(
-                    "the timer {} (it starts another service)",
-                    machine.shown(&clock)
-                ),
-            );
-        }
-        for kind in ["service", "timer"] {
-            let extra = folder.join(format!("{name}.{kind}.d"));
-            if extra.is_dir() {
-                plan.stays(
-                    GROUP,
-                    format!("your additions in {}", machine.shown(&extra)),
-                );
-            }
+        };
+        if let Some(why) = why {
+            let clock = if folder.join(&clock).exists() {
+                format!("{clock} ")
+            } else {
+                String::new()
+            };
+            let off = format!("systemctl --user disable --now {clock}{name}.service");
+            plan.stays(GROUP, kept(&format!("the service {shown}"), &why, &off));
+            continue;
         }
         let folder = folder.clone();
         plan.step(GROUP, format!("the service {name}"), move || {
@@ -272,23 +325,20 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 /// Stops the service and its timer and removes them, the service's own file
 /// last: while it is there, another run knows what else belongs to it.
 fn remove_unit(machine: &Machine, folder: &Path, name: &str) -> Result<(), String> {
-    if self::service(machine, folder, name) != Job::Ours {
-        return Err(format!("the service {name} changed meanwhile"));
-    }
-    let service = folder.join(format!("{name}.service"));
-    let timer = timer(folder, name);
-    if timer.is_none() && !service.exists() {
-        return Ok(());
-    }
     let unit = format!("{name}.service");
     let clock = format!("{name}.timer");
+    let [service, timer] = [&unit, &clock].map(|file| folder.join(file));
+    if service.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    if self::service(machine, folder, name) != Job::Ours || built_on(folder, name).is_some() {
+        return Err(format!("the service {name} changed meanwhile"));
+    }
     let mut words = vec!["disable", "--now"];
-    if timer.is_some() {
+    if timer.exists() {
         words.push(&clock);
     }
-    if service.exists() {
-        words.push(&unit);
-    }
+    words.push(&unit);
     if let Err(why) = systemctl(&words)
         && manager().is_some()
     {
@@ -299,35 +349,15 @@ fn remove_unit(machine: &Machine, folder: &Path, name: &str) -> Result<(), Strin
     }
     crate::fault::point();
     // Without a service manager nothing runs, but its links are still there.
-    for link in links(folder, &[&unit, &clock]) {
-        super::apps::remove_file(&link)?;
+    for link in own_links(name) {
+        super::apps::remove_file(&folder.join(link))?;
     }
-    if let Some(timer) = timer {
-        super::apps::remove_file(&timer)?;
-        crate::fault::point();
-    }
+    super::apps::remove_file(&timer)?;
+    crate::fault::point();
     super::apps::remove_file(&service)?;
     let _ = systemctl(&["daemon-reload"]);
     let _ = systemctl(&["reset-failed", &unit]);
     Ok(())
-}
-
-/// The links by which systemd starts `units`.
-fn links(folder: &Path, units: &[&str]) -> Vec<PathBuf> {
-    std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|kind| kind == "wants" || kind == "requires")
-        })
-        .flat_map(|wants| units.iter().map(move |unit| wants.join(unit)))
-        .filter(|path| {
-            path.symlink_metadata()
-                .is_ok_and(|meta| meta.file_type().is_symlink())
-        })
-        .collect()
 }
 
 /// The words of `ProgramArguments`, and the label, of a LaunchAgent in XML.
@@ -391,14 +421,15 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     files.sort();
     for path in files {
         let (label, job) = whose(&path).unwrap_or_else(|| (String::new(), Job::Unreadable));
-        if job == Job::More {
-            plan.stays(
-                GROUP,
-                format!(
-                    "the job {} (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to switch it off: launchctl bootout gui/{user}/{label}",
-                    machine.shown(&path)
-                ),
-            );
+        let why = match job {
+            Job::More => Some(CHANGED),
+            Job::Ours if path.is_symlink() => Some("it is a link of yours"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            let what = format!("the job {}", machine.shown(&path));
+            let off = format!("launchctl bootout gui/{user}/{label}");
+            plan.stays(GROUP, kept(&what, why, &off));
             continue;
         }
         if job != Job::Ours {
@@ -541,7 +572,7 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             Task::More => plan.stays(
                 GROUP,
                 format!(
-                    "the scheduled task '{name}' (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to {remove}"
+                    "the scheduled task '{name}' ({CHANGED}). It cannot start Pseudolife any more; to {remove}"
                 ),
             ),
             Task::Named => plan.stays(

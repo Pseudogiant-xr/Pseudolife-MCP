@@ -1,7 +1,10 @@
 use super::*;
 
 fn whose(text: &str) -> Entry {
-    entry(&cut::toml(text).unwrap(), |command| command == "/p")
+    let machine = crate::cli::uninstall::background::tests::machine();
+    let program = serde_json::json!(machine.layout.launcher).to_string();
+    let text = text.replace("\"/p\"", &program);
+    entry(&machine, &cut::toml(&text).unwrap())
 }
 
 #[test]
@@ -28,7 +31,11 @@ fn an_entry_with_one_added_setting_is_the_users() {
         let chosen = whose(&OURS.replace(from, to));
         assert!(matches!(chosen, Entry::Changed(_)), "{to}");
     }
-    for variable in ["HTTP_PROXY", "PSEUDOLIFE_MCP_SERVE_COMMAND"] {
+    for variable in [
+        "HTTP_PROXY",
+        "PSEUDOLIFE_MCP_SERVE_COMMAND",
+        "PSEUDOLIFE_AGENT_STATE_DIR",
+    ] {
         let more = OURS.replace("[env]\n", &format!("[env]\n{variable} = \"p\"\n"));
         assert!(matches!(whose(&more), Entry::Changed(_)), "{variable}");
     }

@@ -1057,12 +1057,14 @@ It shows what it found, what goes and what stays, and asks once.
 `--dry-run` only shows it, and `--yes` does not ask. The bank and its
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
-settings. For a background job, only what it starts counts: a service or a
-scheduled task that starts exactly what Pseudolife's setup wrote goes, also
-when you gave it another start time, because it could only fail without the
-program. One that starts anything else stays and is named. If the command
-stops in the middle, run it again. If the command itself is gone by then,
-only files without a use are left:
+settings. A service or a scheduled task that starts exactly what
+Pseudolife's setup wrote goes, also when you gave it another start time,
+because it could only fail without the program. One that starts anything
+else stays and is named, and so does a service that you built something on,
+such as a drop-in file, a link or another timer. If the command stops in the
+middle, run it again. Do not set Pseudolife up again while it runs: that is
+not protected against. If the command itself is gone by then, only files
+without a use are left:
 
 - **Linux and macOS:** delete the folders `bin` and `runtimes` in
   `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`

@@ -86,6 +86,24 @@ fn four_successful_writes_keep_three_backups_per_exact_target() {
 }
 
 #[test]
+fn a_write_that_keeps_all_copies_takes_none_away() {
+    let f = Fixture::new();
+    let path = f.0.join("client.json");
+    crate::board::state::atomic_create(&path, b"0").unwrap();
+    let kept: Vec<_> = (0..3)
+        .map(|index: u8| {
+            let [before, after] = [index, index + 1].map(|n| n.to_string());
+            write_config(&path, before.as_bytes(), after.as_bytes()).unwrap()
+        })
+        .collect();
+    let own = write_shared(&path, b"3", b"4", Copies::All).unwrap();
+    assert!(kept.iter().chain([&own]).all(|copy| copy.is_file()));
+    assert!(!own.with_file_name(COMPLETION).exists());
+    write_shared(&path, b"4", b"5", Copies::Newest).unwrap();
+    assert!(!kept[0].exists() && kept[1].is_file() && own.is_file());
+}
+
+#[test]
 fn a_conflicted_recovery_directory_survives_later_successful_writes() {
     let f = Fixture::new();
     let path = f.0.join("client.json");
@@ -197,7 +215,7 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
     assert!(!f.recovery().join("previous").exists());
     check_antigravity_recovery(&path).unwrap();
     drop(config_reader);
-    write_antigravity(&path, b"before", b"after").unwrap();
+    write_antigravity(&path, b"before", b"after", Copies::Newest).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"after");
     check_antigravity_recovery(&path).unwrap();
 }
@@ -308,11 +326,11 @@ fn a_save_into_an_empty_antigravity_config_is_never_replaced() {
     let error = write_checked(&path, b"", b"after", save, true).unwrap_err();
     assert!(error.contains("Antigravity saved changes"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"first server");
-    let error = write_antigravity(&path, b"", b"after").unwrap_err();
+    let error = write_antigravity(&path, b"", b"after", Copies::Newest).unwrap_err();
     assert!(error.settled() && error.why.contains("changed during the edit"));
     assert_eq!(fs::read(&path).unwrap(), b"first server");
     fs::write(&path, b"").unwrap();
-    write_antigravity(&path, b"", b"after").unwrap();
+    write_antigravity(&path, b"", b"after", Copies::Newest).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"after");
     check_antigravity_recovery(&path).unwrap();
 }
@@ -966,6 +984,7 @@ fn a_file_that_cannot_be_read_after_the_exchange_is_kept_and_named() {
         || {},
         || held = Some(unreadable(&f.recovery().join("previous"))),
         Raced::Shared,
+        Copies::Newest,
     )
     .unwrap_err();
     drop(held);
@@ -1013,6 +1032,7 @@ fn a_file_in_use_right_after_the_exchange_is_waited_for() {
         // It lets go when the first read has been refused, not before.
         || MARKER_READER.set(Some(unreadable(&f.recovery().join("previous")))),
         Raced::Shared,
+        Copies::Newest,
     )
     .unwrap();
     assert!(MARKER_READER.take().is_none(), "no read was refused");
@@ -1024,9 +1044,9 @@ fn a_file_in_use_right_after_the_exchange_is_waited_for() {
 fn a_shared_file_that_is_missing_is_created_and_never_replaced() {
     let f = Fixture::new();
     let path = f.0.join("settings.json");
-    write_shared(&path, b"", b"after").unwrap();
+    write_shared(&path, b"", b"after", Copies::Newest).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"after");
-    let error = write_shared(&path, b"", b"again").unwrap_err();
+    let error = write_shared(&path, b"", b"again", Copies::Newest).unwrap_err();
     assert_eq!(error.left, Left::Untouched, "{error:?}");
     assert_eq!(fs::read(&path).unwrap(), b"after");
 }
@@ -1068,6 +1088,7 @@ fn a_write_says_what_it_left_behind() {
                     None => fs::remove_file(&path).unwrap(),
                 },
                 Raced::Shared,
+                Copies::Newest,
             )
             .unwrap_err();
             assert_eq!(error.left, left, "{existed} {then:?} {error:?}");
