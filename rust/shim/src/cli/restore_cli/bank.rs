@@ -1138,7 +1138,7 @@ mod tests {
         let words = bank.inspect("d").unwrap_err();
         assert!(
             words.0.starts_with(
-                "the Docker engine is not answering (failed to connect to the docker API at ...); start Docker"
+                "the Docker engine is not answering (failed to connect to the docker API at ...: no such file or directory); start Docker"
             ),
             "{words:?}"
         );
