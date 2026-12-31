@@ -72,14 +72,31 @@ pub struct Episode {
     pub saved: Saved,
 }
 
+impl Episode {
+    /// A session's new root, open from now on.
+    pub(crate) fn session(title: String, key: Option<String>) -> Episode {
+        Episode {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            title,
+            started_at: now(),
+            ended_at: None,
+            hint: None,
+            closed_by_new_start: false,
+            session_key: key,
+            parent_id: None,
+            saved: Saved::default(),
+        }
+    }
+}
+
 /// The row PostgreSQL confirmed it holds for an [`Episode`], or none: never
 /// written, or its last write failed or went unanswered. It lives in the
 /// episode it describes, so an episode removed from the log takes its
 /// record along and one created again under the same id is written.
 ///
-/// Only [`EpisodeLog::save`] and [`from_startup`] record one. A clone starts
-/// without (it is a different claim about the bank), and episodes compare by
-/// their columns alone.
+/// Only [`EpisodeLog::save`], [`EpisodeLog::put`] and [`from_startup`] record
+/// one. A clone starts without (it is a different claim about the bank), and
+/// episodes compare by their columns alone.
 #[derive(Debug, Default)]
 pub struct Saved(Option<Box<Episode>>);
 
@@ -134,7 +151,20 @@ pub(crate) enum SaveIn {
     BorrowedClient,
 }
 
-async fn upsert(client: &Client, ep: &Episode) -> Result<(), tokio_postgres::Error> {
+/// Why a change that is saved before memory takes it failed.
+pub(crate) fn not_saved(what: &str, e: tokio_postgres::Error) -> String {
+    let e = crate::storage::error_text(&e);
+    if txn::commit_outcome_unknown() {
+        format!(
+            "{what} may or may not have been saved ({e}); the next call reads the bank again first"
+        )
+    } else {
+        format!("{what} was not saved: {e}")
+    }
+}
+
+/// One episode's row, on the client of a transaction the caller holds.
+pub(crate) async fn upsert(client: &Client, ep: &Episode) -> Result<(), tokio_postgres::Error> {
     client
         .execute(
             "INSERT INTO episodes (id, title, hint, started_at, ended_at, \
@@ -200,6 +230,21 @@ impl EpisodeLog {
                 return;
             }
             ep.saved = Saved::of(ep);
+        }
+    }
+
+    /// Whether PostgreSQL is known to hold exactly `row`.
+    pub(crate) fn holds(&self, row: &Episode) -> bool {
+        self.recorded_in == REPLACED_SESSIONS.load(Ordering::SeqCst)
+            && self.get(&row.id).is_some_and(|ep| ep.saved.holds(row))
+    }
+
+    /// The log takes `row`, whose commit is confirmed.
+    pub(crate) fn put(&mut self, mut row: Episode) {
+        row.saved = Saved::of(&row);
+        match self.index(&row.id) {
+            Some(i) => self.episodes[i] = row,
+            None => self.episodes.push(row),
         }
     }
 
@@ -301,19 +346,9 @@ impl EpisodeLog {
         {
             return i;
         }
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        self.episodes.push(Episode {
-            id: id.clone(),
-            title,
-            started_at: now(),
-            ended_at: None,
-            hint: None,
-            closed_by_new_start: false,
-            session_key: key,
-            parent_id: None,
-            saved: Saved::default(),
-        });
-        self.current_id = Some(id);
+        let root = Episode::session(title, key);
+        self.current_id = Some(root.id.clone());
+        self.episodes.push(root);
         self.episodes.len() - 1
     }
 

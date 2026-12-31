@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::board::text::py_strip;
-use crate::episodes::{Caller, Episode, WriteState};
+use crate::episodes::{self, Caller, Episode, WriteState};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::mcp_search::compact_entry;
 use crate::search::{annotate_supersession_in, entry_json};
@@ -241,6 +241,7 @@ async fn retitle_session(
 ) -> Result<(Value, Option<(Vec<String>, String)>), ToolError> {
     let title = title.to_string();
     let mut ws = ready.write.lock().await;
+    ready.still_connected().map_err(internal)?;
     let client = ready.storage.client();
     let resolved = ws.resolve_handle(client, handle.as_deref()).await;
     let root = if let Some((id, _)) = resolved {
@@ -248,7 +249,7 @@ async fn retitle_session(
             .log
             .index(&id)
             .ok_or_else(|| internal("resolved root vanished"))?;
-        retitle(ready, &mut ws, i, &title).await;
+        retitle(ready, &mut ws, i, &title).await.map_err(internal)?;
         i
     } else {
         if handle.is_some() {
@@ -273,10 +274,20 @@ async fn retitle_session(
                 .map_err(ToolError::Invalid)?;
         }
         match root {
-            // `start_session` keeps an open leaf for the key untitled.
-            None => ws.log.start_session(title.clone(), Some(key)),
+            // As `start_session`: an open leaf for the key stays untitled,
+            // else a new root opens, here once it is saved.
+            None => match ws.log.open_leaf_for(Some(&key)) {
+                Some(leaf) => leaf,
+                None => {
+                    let row = Episode::session(title.clone(), Some(key));
+                    let id = row.id.clone();
+                    save_title(ready, &mut ws, row).await.map_err(internal)?;
+                    ws.log.current_id = Some(id);
+                    ws.log.episodes.len() - 1
+                }
+            },
             Some(i) => {
-                retitle(ready, &mut ws, i, &title).await;
+                retitle(ready, &mut ws, i, &title).await.map_err(internal)?;
                 i
             }
         }
@@ -292,42 +303,61 @@ async fn retitle_session(
     Ok((out, Some((keys, title))))
 }
 
-/// `_retitle_locked`: the episode's title, and the `episode_title` stamp of
-/// each resident entry attributed to it that differs, in memory and in its
-/// row (one transaction each; a failure is logged and skips that row).
-pub(crate) async fn retitle(ready: &Arc<Ready>, ws: &mut WriteState, i: usize, title: &str) {
-    ws.log.episodes[i].title = title.to_string();
-    if crate::mutants::active("mcp-session-title-no-entry-stamp") {
-        return;
-    }
-    let id = ws.log.episodes[i].id.clone();
-    let rows: Vec<i64> = {
-        let mut bank = ready.bank.write().expect("bank lock");
-        bank.entries
-            .iter_mut()
-            .filter(|e| e.episode_id.as_deref() == Some(id.as_str()))
-            .filter(|e| e.episode_title.as_deref() != Some(title))
-            .map(|e| {
-                e.episode_title = Some(title.to_string());
-                e.id
-            })
+/// `_retitle_locked`: the episode's title and the `episode_title` stamp of
+/// each resident entry attributed to it, saved in one transaction; memory
+/// takes them once that is committed. A title that could not be saved
+/// therefore changed nothing, and the same call again saves it. Every
+/// resident entry's row is compared, not only the entries that differ in
+/// memory, so a repeat also repairs a stamp an earlier version left behind.
+pub(crate) async fn retitle(
+    ready: &Ready,
+    ws: &mut WriteState,
+    i: usize,
+    title: &str,
+) -> Result<(), String> {
+    let mut row = ws.log.episodes[i].clone();
+    row.title = title.to_string();
+    save_title(ready, ws, row).await
+}
+
+/// Saves `row` with the stamps of its entries; then memory takes both.
+async fn save_title(ready: &Ready, ws: &mut WriteState, row: Episode) -> Result<(), String> {
+    let entries: Vec<i64> = if crate::mutants::active("mcp-session-title-no-entry-stamp") {
+        Vec::new()
+    } else {
+        let bank = ready.bank.read().expect("bank lock");
+        let own = bank.entries.iter();
+        own.filter(|e| e.episode_id.as_deref() == Some(row.id.as_str()))
+            .map(|e| e.id)
             .collect()
     };
-    let client = ready.storage.client();
-    for row in rows {
-        let res = crate::txn::run(client, |c| async move {
+    let known = ws.log.holds(&row);
+    if !known || !entries.is_empty() {
+        let (row, entries) = (&row, &entries);
+        crate::txn::run(ready.storage.client(), |c| async move {
+            if !known {
+                episodes::upsert(c, row).await?;
+            }
             c.execute(
-                "UPDATE entries SET episode_title = $1 WHERE id = $2",
-                &[&title, &row],
+                "UPDATE entries SET episode_title = $1 \
+                 WHERE id = ANY($2) AND episode_title IS DISTINCT FROM $1",
+                &[&row.title, entries],
             )
             .await
             .map(|_| ())
         })
-        .await;
-        if let Err(e) = res {
-            eprintln!("entry retitle failed: {e}");
+        .await
+        .map_err(|e| episodes::not_saved("the title", e))?;
+    }
+    if !entries.is_empty() {
+        let mut bank = ready.bank.write().expect("bank lock");
+        let own = bank.entries.iter_mut();
+        for e in own.filter(|e| e.episode_id.as_deref() == Some(row.id.as_str())) {
+            e.episode_title = Some(row.title.clone());
         }
     }
+    ws.log.put(row);
+    Ok(())
 }
 
 fn mcp_memory_episode_summary<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
