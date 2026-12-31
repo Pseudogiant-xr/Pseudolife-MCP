@@ -623,8 +623,9 @@ fn settings_that_lost_their_name_are_given_back_first() {
     let before = home.files();
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 2, "{text}");
-    let held = home.path(".codex/.client-native-backup-1").join("previous");
-    let file = home.path(".codex").join("config.toml");
+    let folder = home.path(".codex");
+    let held = folder.join(".client-native-backup-1").join("previous");
+    let file = folder.join("config.toml");
     let named = format!(
         "changed {}, and that file has no name now. What it held is safe in {}. Move",
         file.display(),
