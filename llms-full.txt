@@ -5294,6 +5294,9 @@ leave no row.
   every version a rollback could still restore (one replaced during a run
   that is running, committed after the last failed run, or whose rollback
   is unfinished), because only that version records which notes supplied it.
+  While a note waits for a dream, it also keeps the last removal by hand of
+  each list entry since that note was saved, so the note cannot put the
+  entry back.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 older rows and their journals are pruned on the sweep tick beside

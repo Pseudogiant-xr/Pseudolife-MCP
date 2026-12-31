@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::read::history::{history, written_at};
 use crate::stores::cortex_members::MemberOutcome;
 use crate::stores::cortex_write::WriteOutcome;
 
@@ -432,6 +433,8 @@ fn an_undo_does_not_date_the_value_it_leaves() {
         (vec![REVERTED.to_string()], Some("billing"))
     );
     assert!(older(&store, 15.0) && !older(&store, 30.0));
+    let live = store.lookup("Dana", "team").expect("the value");
+    assert_eq!((live.last_confirmed, written_at(live)), (40.0, 20.0));
 
     // Another dream did, and the agent's word is from 5.
     let mut store = CortexStore::default();
@@ -457,4 +460,32 @@ fn an_undo_does_not_date_the_value_it_leaves() {
         (vec![REVERTED.to_string()], Some("payments"))
     );
     assert!(older(&store, 1.0) && !older(&store, 8.0));
+}
+
+/// The history of a list says when somebody added an entry again, not when the
+/// dream that had taken it was undone.
+#[test]
+fn an_undo_leaves_when_an_entry_was_added_again() {
+    let mut store = CortexStore::default();
+    add(&mut store, "Robin", 1.0, By::Hand);
+    let taken = store.remove_member("Dana", "team", "Robin", 10.0, Some("agent"), true);
+    assert_eq!(taken.action, "member_removed");
+    add(&mut store, "Robin", 20.0, By::Hand);
+    let rows = [Slot {
+        kind: "member".into(),
+        prev_kind: Some("set".into()),
+        ..row("member_removed", Some("Robin"), "Robin", 10.0)
+    }];
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(got, [REVERTED]);
+    let told = history(&store, "Dana", "team", None, false, 50.0);
+    let told = told["versions"].as_array().expect("versions").iter();
+    let told: Vec<_> = told
+        .map(|v| (v["event"].as_str(), v["at"].as_f64()))
+        .collect();
+    let at = |event, at| (Some(event), Some(at));
+    assert_eq!(
+        told,
+        [at("added", 1.0), at("removed", 10.0), at("added", 20.0)]
+    );
 }
