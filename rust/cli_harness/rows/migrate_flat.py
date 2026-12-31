@@ -192,7 +192,7 @@ def invalid_migrated_bank(complete, *, nonflat=False):
             if nonflat:
                 conn.execute("UPDATE entries SET band='working' WHERE id=(SELECT min(id) FROM entries)")
             else:
-                conn.execute("UPDATE meta SET value=jsonb_set(jsonb_set(value,'{capacity}','6000'::jsonb),'{target_sha256}','\"different\"'::jsonb) WHERE key=%s", (MARKER,))
+                conn.execute("UPDATE meta SET value=jsonb_set(jsonb_set(value,'{capacity}','12000'::jsonb),'{target_sha256}','\"different\"'::jsonb) WHERE key=%s", (MARKER,))
             conn.commit()
         arm.state["before"] = _bank.dump(DB)
     return prepare

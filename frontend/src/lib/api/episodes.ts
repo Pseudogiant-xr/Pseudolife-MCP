@@ -17,6 +17,8 @@ export interface Episode {
 /** GET /api/episodes. Older daemons answered with `entries`. */
 export interface EpisodeList {
   count?: number;
+  total?: number;
+  truncated?: boolean;
   episodes?: Episode[];
   entries?: Episode[];
 }
