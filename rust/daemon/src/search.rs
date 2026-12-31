@@ -258,8 +258,8 @@ pub fn rank_traced(
     }
 
     // Where a channel finds a retired copy it serves the live note, if the
-    // caller's filters admit that one. The candidate pools keep both, so no
-    // other note's score or place depends on the copy.
+    // caller's filters admit that one. The candidate pools keep both, as they
+    // always have, so no other note's score or place changes.
     let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
         .filter(|(_, name)| band_ok(name))
         .flat_map(|(members, _)| members)
@@ -447,6 +447,11 @@ pub fn rank_traced(
         }
     }
 
+    // Retired copies found by their own slots. The same words can be about
+    // something else in the live note, so its slots do not speak for that one:
+    // the copy is served, marked, only if no channel finds the live note.
+    let mut held: Vec<(usize, f64)> = Vec::new();
+
     // ── Pool 1.5: slot channel (cms.py:1133-1160, 1851-1951) ──
     let qtok = content_tokens(&p.query);
     if !p.query.is_empty() && !qtok.is_empty() {
@@ -461,7 +466,6 @@ pub fn rank_traced(
                 if !not_superseded_digest(e) || !band_ok(&e.band) || !meta_ok(e) {
                     continue;
                 }
-                // The same text says the same of the slots of either copy.
                 let stok = slot_tokens(e);
                 if stok.is_empty() {
                     continue;
@@ -470,14 +474,15 @@ pub fn rank_traced(
                 if overlap == 0 {
                     continue;
                 }
-                let idx = served_as(idx);
-                let e = &bank.entries[idx];
                 let conf = overlap as f64 / stok.len().max(1) as f64;
                 let mut score = (0.55 + 0.35 * conf).min(0.95);
                 if e.superseded_at.is_some() {
                     score *= SUPERSEDED_MULT;
                 }
-                slot_hits.push((idx, score));
+                match live.contains_key(&idx) {
+                    true => held.push((idx, score)),
+                    false => slot_hits.push((idx, score)),
+                }
                 if let Some(list) = slot_trace.as_mut() {
                     let mut tokens: Vec<&String> = qtok.intersection(&stok).collect();
                     tokens.sort();
@@ -493,8 +498,6 @@ pub fn rank_traced(
             t.insert("slot_pool".into(), Value::Array(list));
         }
         slot_hits.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut once = HashSet::new();
-        slot_hits.retain(|(idx, _)| once.insert(*idx));
         slot_hits.truncate(k);
         for (idx, score) in slot_hits {
             if explicit_floor && score < floor {
@@ -659,6 +662,24 @@ pub fn rank_traced(
                 json!({"fired": true, "injected": injected_n}),
             );
         }
+    }
+
+    held.sort_by(|a, b| b.1.total_cmp(&a.1));
+    held.truncate(k);
+    for (idx, score) in held {
+        let e = &bank.entries[idx];
+        if (explicit_floor && score < floor) || !seen.insert(&e.text) {
+            continue;
+        }
+        neural.push((idx, score));
+        slot_rank.push(&e.text);
+        if !e.band.is_empty() {
+            hit_bands.insert(&e.band);
+        }
+        comps.insert(
+            e.text.clone(),
+            obj(json!({"channel": "slot", "slot": score, "surprise": 0.0, "band": e.band})),
+        );
     }
 
     if p.fusion_rrf && !crate::mutants::active("search-rrf-off") {
@@ -1266,6 +1287,24 @@ pub fn temporal_neighbors(
         key: (e.ts, e.id),
     };
     temporal_neighbors_at(bank, &anchor, n_each, hide_superseded)
+}
+
+/// The neighbours of every hit of one answer, without a retired note whose
+/// exact text is live around another hit: the answer names a text once.
+pub fn live_neighbours(
+    bank: &Bank,
+    mut around: Vec<(Vec<usize>, Vec<usize>)>,
+) -> Vec<(Vec<usize>, Vec<usize>)> {
+    let all: Vec<usize> = (around.iter())
+        .flat_map(|(before, after)| before.iter().chain(after))
+        .copied()
+        .collect();
+    let live = live_copies(bank, &all);
+    for (before, after) in &mut around {
+        before.retain(|i| !live.contains_key(i));
+        after.retain(|i| !live.contains_key(i));
+    }
+    around
 }
 
 /// The hit `temporal_neighbors` places its neighbours around. A reference

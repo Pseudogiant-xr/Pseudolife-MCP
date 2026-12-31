@@ -105,6 +105,7 @@ BANK_IDENTITY_CHECKS = (
     # A replaced note whose text is live again is found through the live one.
     "search::live_copy_tests::a_note_corrected_there_and_back_is_found_again",
     "search::live_copy_tests::a_replaced_note_saved_again_is_found_again",
+    "search::live_copy_tests::an_answer_names_the_live_neighbour_of_its_hits",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.

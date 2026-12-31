@@ -4,7 +4,7 @@
 use super::word_count_tests::Seeded;
 use super::*;
 use crate::bank::Entry;
-use crate::store::gate_tests::{Fixture, call, open};
+use crate::store::gate_tests::{Fixture, Who, call, call_from, open, query_row};
 
 const NINE: &str = "The Alder standup starts at nine.";
 const TEN: &str = "The Alder standup starts at ten.";
@@ -97,30 +97,35 @@ fn every_channel_serves_the_live_copy() {
     }
 }
 
-/// The retired copy may be the only one that names its subject: a slot is
-/// read out of the text and what came before it.
+/// The slots of a retired copy are its own: read out of the text and what
+/// came before it, they can name another subject than the live note's.
 #[test]
-fn a_slot_of_the_retired_copy_finds_the_live_one() {
-    let text = "It starts at nine.";
+fn a_slot_of_the_retired_copy_does_not_speak_for_the_live_one() {
+    let about = |subject: &str| vec![json!([subject, "status", "sold", "+"])];
+    let text = "I sold it.";
     let mut retired = note(1, text, true);
-    retired.slots = vec![json!(["alder", "start", "nine", "+"])];
-    let mut again = note(2, text, true);
-    again.slots = retired.slots.clone();
-    let p = Params {
-        count_access: false,
-        ..fixture_params("alder", 5)
+    retired.slots = about("alder");
+    let mut bank = bank_of(vec![(retired, 0.0), (note(2, text, false), 0.0)]);
+    let ask = |bank: &Bank, question: &str| {
+        let p = Params {
+            count_access: false,
+            bm25_enabled: true,
+            ..fixture_params(question, 5)
+        };
+        served(bank, &p)
     };
-    let mut bank = bank_of(vec![
-        (retired, 0.0),
-        (again, 0.0),
-        (note(3, text, false), 0.0),
-    ]);
-    let once = served(&bank, &p);
-    assert_eq!(ids(&once), [3]);
-    // The live note is scored as one, also where it holds the slot itself.
-    assert!(f64::from_bits(once[0].1) > 0.55);
-    bank.entries[2].slots = bank.entries[0].slots.clone();
-    assert_eq!(served(&bank, &p), once);
+    for slots in [vec![], about("birch")] {
+        bank.entries[1].slots = slots;
+        // Only the retired note is about the alder. It is served as one.
+        let got = ask(&bank, "alder");
+        assert_eq!(ids(&got), [1]);
+        assert!(f64::from_bits(got[0].1) < 0.55);
+        // Another channel finds the live note, so the copy steps back.
+        assert_eq!(ids(&ask(&bank, "alder sold")), [2]);
+    }
+    assert_eq!(ids(&ask(&bank, "birch")), [2]);
+    bank.entries[1].slots = about("alder");
+    assert_eq!(ids(&ask(&bank, "alder")), [2]);
 }
 
 /// Taking the copy's place moves no other note: keyword scores count every
@@ -280,6 +285,28 @@ fn a_neighbour_stays_when_its_live_copy_is_elsewhere() {
     assert_eq!(temporal_neighbors(&bank, 1, 5, false), (vec![0], vec![]));
 }
 
+/// One answer names a text once, so a live neighbour of one hit wins over
+/// the retired copy around another.
+#[test]
+fn a_live_neighbour_wins_over_a_retired_one_of_another_hit() {
+    let bank = bank_of(
+        [
+            note(1, NINE, true),
+            note(2, NINE, false),
+            note(3, TEN, true),
+        ]
+        .map(|e| (e, 0.5))
+        .into(),
+    );
+    let (first, second) = ((vec![0], vec![2]), (vec![], vec![1]));
+    let around = |hits| live_neighbours(&bank, hits);
+    assert_eq!(
+        around(vec![first.clone(), second.clone()]),
+        [(vec![], vec![2]), second]
+    );
+    assert_eq!(around(vec![first.clone()]), [first]);
+}
+
 /// `(id, retired)` of each note a search serves.
 async fn found(f: &Fixture, args: Value) -> Vec<(i64, bool)> {
     let out = call(&f.app, "memory_search", args).await;
@@ -350,4 +377,48 @@ async fn a_replaced_note_saved_again_is_found_again() {
     let mut got = found(&f, json!({"query": NINE, "top_k": 20})).await;
     got.sort();
     assert_eq!(got, [(ten, false), (again, false)]);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_answer_names_the_live_neighbour_of_its_hits() {
+    let yaml = "memory:\n  search:\n    contiguity_neighbors: 1\n";
+    let f = open("live-copy-near", yaml).await;
+    let session = |session, text| {
+        let from = Who {
+            session: Some(session),
+            ..Who::default()
+        };
+        call_from(&f.app, "memory_store", json!({"text": text}), from)
+    };
+    // Two sessions, each with the note and then a hit; the first is replaced.
+    session("one", NINE).await;
+    let first = newest(&f, NINE);
+    session("one", "quartz alpha").await;
+    // The correction joins the first session, behind its hit.
+    let ten = correct(&f, first, TEN).await;
+    session("two", NINE).await;
+    let again = newest(&f, NINE);
+    session("two", "quartz beta").await;
+    assert_ne!(first, again);
+    let hits = [newest(&f, "quartz alpha"), newest(&f, "quartz beta")];
+    let question = "quartz";
+    let row = query_row(&f.ready, question);
+    {
+        let mut bank = f.ready.bank.write().unwrap();
+        let dim = bank.dim;
+        for i in 0..bank.entries.len() {
+            let on = hits.contains(&bank.entries[i].id);
+            let to = &mut bank.matrix[i * dim..(i + 1) * dim];
+            match on {
+                true => to.copy_from_slice(&row),
+                false => to.fill(0.0),
+            }
+        }
+    }
+    let ask = json!({"query": question, "top_k": 2});
+    assert_eq!(
+        found(&f, ask).await,
+        [hits[0], ten, again, hits[1]].map(|id| (id, false))
+    );
 }

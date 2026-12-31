@@ -359,9 +359,8 @@ pub async fn run(svc: &Service, ready: &Arc<Ready>, req: Request) -> anyhow::Res
                 .collect();
             if n_ctg > 0 && !rows.is_empty() {
                 let mut seen: HashSet<&str> = rows.iter().map(|r| text_of(r.0)).collect();
-                let mut expanded = Vec::new();
-                for row in rows {
-                    let (before, after) = match row.0 {
+                let around: Vec<(Vec<usize>, Vec<usize>)> = (rows.iter())
+                    .map(|row| match row.0 {
                         Item::Entry(i) => {
                             search::temporal_neighbors(bank, i, n_ctg, hide_superseded)
                         }
@@ -379,7 +378,11 @@ pub async fn run(svc: &Service, ready: &Arc<Ready>, req: Request) -> anyhow::Res
                                 search::temporal_neighbors_at(bank, &anchor, n_ctg, hide_superseded)
                             }
                         }
-                    };
+                    })
+                    .collect();
+                let around = search::live_neighbours(bank, around);
+                let mut expanded = Vec::new();
+                for (row, (before, after)) in rows.into_iter().zip(around) {
                     let neighbour = |i: usize| {
                         (
                             Item::Entry(i),

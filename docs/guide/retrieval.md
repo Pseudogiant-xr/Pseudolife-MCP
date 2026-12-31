@@ -222,8 +222,9 @@ When a live note has exactly the same text as a superseded one (a value
 corrected there and back, or saved again), search serves the live note
 alone. A filter comes first: if `sources`, `tags`, `episodes` or `bands`
 leaves the live note out, the superseded one is still served, and marked.
-The same holds for the notes that `memory.search.contiguity_neighbors`
-places around a hit, when the live note is not a neighbour of that hit.
+So is one found only through its own entity slots, or placed around a hit by
+`memory.search.contiguity_neighbors`, when the search does not find the live
+note.
 
 ```yaml
 memory:
