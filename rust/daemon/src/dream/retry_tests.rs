@@ -293,3 +293,49 @@ async fn ambiguous_probes_pause_even_after_a_batch_input_error() {
     assert_eq!(out["hold_phase"], "extract");
     assert!(out.contains_key("retry_at"), "{out:?}");
 }
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_outage_mid_isolation_leaves_every_note_pending_for_recovery() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = with_replies(move |_| match count.fetch_add(1, Ordering::SeqCst) {
+        0..=2 => (413, json!({"error": "request too large"})),
+        3 => (200, recovered()),
+        4 => (503, json!({"error": "service unavailable"})),
+        _ => (
+            200,
+            json!({"claims": [
+                says("Alpha Server", "north", 1),
+                says("Garden Bed", "planted", 2),
+                says("Pond", "frozen", 3),
+            ]}),
+        ),
+    })
+    .await;
+    f.note(ALPHA).await;
+    f.note(BETA).await;
+    f.note("The pond has frozen over beside the bridge.").await;
+    let before = f.ready.cortex.snapshot().dream_cursor;
+    for _ in 0..2 {
+        assert_eq!(f.dream().await["hold_phase"], "extract");
+    }
+    let held = f.dream().await;
+    assert_eq!(
+        f.rows("SELECT dream_state FROM entries ORDER BY id").await,
+        ["pending"; 3],
+        "{held:?}"
+    );
+    assert_eq!(held["hold_phase"], "extract");
+    assert_eq!(calls.load(Ordering::SeqCst), 5, "no third probe");
+    assert!(f.facts().await.is_empty());
+    assert_eq!(f.ready.cortex.snapshot().dream_cursor, before);
+
+    let out = f.dream().await;
+    assert_eq!(out["pulled"], 3);
+    assert_eq!(
+        f.facts().await,
+        ["Alpha Server|north", "Garden Bed|planted", "Pond|frozen"]
+    );
+    done(&f, &out).await;
+}

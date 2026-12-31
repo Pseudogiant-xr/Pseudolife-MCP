@@ -365,6 +365,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::storable_claims::retry::two_unexplained_refusals_cannot_hide_a_readable_third_note",
     "dream::run::preimage_tests::storable_claims::retry::disabling_and_reenabling_dreams_clears_the_pause",
     "dream::run::preimage_tests::storable_claims::retry::ambiguous_probes_pause_even_after_a_batch_input_error",
+    "dream::run::preimage_tests::storable_claims::retry::an_outage_mid_isolation_leaves_every_note_pending_for_recovery",
     "dream::run::preimage_tests::storable_claims::claims_that_cannot_be_stored_are_counted_with_their_field",
     "dream::run::preimage_tests::storable_claims::a_removal_under_names_that_cannot_be_stored_is_counted_too",
     "dream::run::preimage_tests::storable_claims::an_event_that_cannot_be_stored_is_counted_too",
