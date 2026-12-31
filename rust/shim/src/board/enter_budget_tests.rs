@@ -1840,7 +1840,7 @@ async fn a_network_timeout_names_the_step_the_daemon_did_not_answer() {
     let name = "a_network_timeout_names_the_step_the_daemon_did_not_answer";
     if let Some(stderr) = child_stderr(name) {
         assert!(
-            stderr.contains("pseudolife-mcp: coordination unavailable; memory proxy remains active. Board registration stopped: the daemon did not answer the attach request within the 3 s registration budget; check it is reachable (pseudolife-mcp status), then restart the session."),
+            stderr.contains("pseudolife-mcp: coordination unavailable; memory proxy remains active. Board registration stopped: the daemon did not answer the attach request within the 3 s registration budget; check it is reachable (pseudolife-mcp doctor), then restart the session."),
             "{stderr}"
         );
         assert!(
@@ -2301,9 +2301,10 @@ async fn a_stuck_ring_write_does_not_hide_the_armed_lease_from_the_heartbeat() {
         .await
         .unwrap();
     let expiry = super::liveness::now() + 30.0;
-    std::fs::write(
-        digest.with_extension("wait-armed"),
-        format!("token\n{expiry}\n"),
+    state::atomic_write(
+        &digest.with_extension("wait-armed"),
+        format!("token\n{expiry}\n").as_bytes(),
+        None,
     )
     .unwrap();
     let _stuck = stuck_queue(&digest).await;

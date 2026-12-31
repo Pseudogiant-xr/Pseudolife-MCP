@@ -3110,7 +3110,7 @@ codebases), kept in the Postgres bank's `reference_chunks` table since
 schema v57 (release-mode `pseudolife-mcp update` imports a pre-v57 ChromaDB
 store).
 
-- `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
+- `document_ingest(path, source?)` extracts the text of a `.txt` / `.md` / `.pdf` /
   `.html` file, chunks it, and indexes it.
 - `document_search(query)` retrieves chunks by exact cosine similarity
   (ties broken by chunk id, so the order is deterministic).
@@ -3118,6 +3118,34 @@ store).
 It is deliberately kept apart from conversational memory — nothing ingested
 here feeds the cortex, the graph, or the dream pass, and `memory_search`
 surfaces document chunks alongside memories without mixing the stores.
+
+**Reading a document again.** The resolved path on the daemon and the
+`source` label together identify a document. The label defaults to the
+filename you pass, including when you omit it or pass an empty string.
+Ingesting readable text again with the same path and label replaces all
+its old chunks in one transaction, including any tail you cut off.
+If you reuse a scratch file for different texts, give each a different
+`source` to keep them all.
+
+For example, `/documents/east/report.txt` and `/documents/west/report.txt`
+both default to `report.txt` and keep separate copies. Use distinct labels
+to tell their search hits apart. A symbolic link resolves to its target.
+Moving or renaming a file to a new path leaves the earlier copy searchable.
+In Docker the path is the one **inside the container**. If you mount a
+different folder at the same location, change the labels or subdirectories
+to keep unrelated documents separate.
+
+The answer gives the label, the new chunk counts and `chunks_replaced`,
+the number of previous chunks replaced even if the text was unchanged.
+`other_sources`, when present, lists the other labels and their chunk
+counts at this path. Changing the label keeps both copies. If extraction
+finds no readable text, the tool warns you and keeps any earlier copy.
+There is currently no tool to remove an indexed document.
+
+Older banks can contain chunks with no record of their path. These stay
+searchable. If any share your label, the answer includes `legacy_chunks`
+and a warning. You may see duplicates or earlier versions. Check the
+original files and use a fresh label to distinguish the new copy.
 
 **Division of labor: agents extract meaning; the reference bank preserves
 the verbatim source.** These are complementary, not competing paths:
@@ -11342,6 +11370,10 @@ the writable bank's fingerprint is still `null`, `bank_identity_failed` is
 cause. Memory tools can serve as soon as their own initialization finishes,
 including while the identity retries in the background.
 
+`old_names_warning` appears only when a start could not correct names that
+the retired Python daemon stored ([Troubleshooting](troubleshooting.md#the-daemon)).
+`status` stays `"ok"`: the bank is served as the version before served it.
+
 During `init`, memory requests wait on the service or fail initialization.
 During `principals`, a bearer the environment does not match is refused
 with `503 principals_unavailable`. Readiness leaves `status` and the HTTP
@@ -15308,6 +15340,13 @@ An installer that stops names what it found and the fix:
   `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
   then run `wsl --shutdown`
   ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
+- **A session starts with "some facts, world facts, lists or lessons are
+  still stored under names an older version gave them".** The Python daemon
+  (0.27.0 and older) stored names with a few characters, such as the micro
+  sign, differently. Each start corrects them; this one failed and changed nothing.
+  Your memory works as it did before the update. Restart the daemon to try
+  again. If the notice stays, report it with the line of the daemon's log that
+  begins with `old names:`. That line names no fact.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
@@ -16913,10 +16952,9 @@ side was slow: `Board registration stopped at <step> (<code>): …; check
 that disk, then restart the session.` means a file write on this machine
 overran (a local disk problem, not the link), while `Board registration
 stopped: the daemon did not answer the <request> request within the …
-registration budget; check it is reachable (pseudolife-mcp status), then
-restart the session.` means the daemon or the link to it
-(`pseudolife-mcp doctor` checks that). Memory keeps
-working either way; fix that side, then start a new session.
+registration budget; check it is reachable (pseudolife-mcp doctor), then
+restart the session.` means the daemon or the link to it was slow.
+Memory keeps working either way. Fix that side, then start a new session.
 
 ### When the daemon is unreachable
 

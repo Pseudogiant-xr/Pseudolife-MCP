@@ -442,7 +442,10 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
                 false,
                 None,
                 Some("http://10.0.0.7:8083/v1"),
-                true,
+                super::StallSettings {
+                    fallback_only: true,
+                    ..Default::default()
+                },
                 now,
             );
         }
@@ -558,7 +561,10 @@ fn a_fallback_only_stall_names_the_fallbacks_settings() {
                 false,
                 None,
                 Some(url),
-                true,
+                super::StallSettings {
+                    fallback_only: true,
+                    ..Default::default()
+                },
                 now,
             );
         }
@@ -1116,7 +1122,7 @@ fn a_forced_fallback_pass_is_recorded_as_the_fallbacks() {
         for _ in 0..2 {
             super::record_auto_pass(
                 &mut t,
-                &mode,
+                crate::dream::extractor::stall_settings(&cfg, &|_| None),
                 failed.as_object().unwrap(),
                 // `run_auto`'s endpoint: the fallback when the mode forces it.
                 if configured == "fallback" {

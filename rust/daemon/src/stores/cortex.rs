@@ -569,7 +569,7 @@ impl CortexStore {
     }
 }
 
-fn json_strings(v: Option<Value>) -> Vec<String> {
+pub(crate) fn json_strings(v: Option<Value>) -> Vec<String> {
     match v {
         Some(Value::Array(a)) => a
             .into_iter()

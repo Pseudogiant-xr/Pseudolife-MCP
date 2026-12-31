@@ -284,6 +284,7 @@ def _stage_apply(root: Path, name: str, script: Path) -> tuple[Path, Path, Path]
     sdir = scenario_dir(root, name)
     repo = sdir / "repo"
     (repo / "ops").mkdir(parents=True, exist_ok=True)
+    (repo / "data" / "backups").mkdir(parents=True, exist_ok=True)
     copy = repo / "ops" / script.name
     shutil.copy(script, copy)
     if script.suffix == ".ps1":
@@ -311,6 +312,9 @@ function global:docker {
     Add-Content -LiteralPath "$ScenarioDir\calls.log" -Value ("docker " + ($a -join " "))
     $global:LASTEXITCODE = 0
     if ($a[0] -eq "inspect") { return "pseudolife-daemon:test" }
+    foreach ($arg in $a) {
+        if ($arg.EndsWith(":/pl_state")) { Set-Content -LiteralPath ($arg -replace ':/pl_state$', '') -Value 'saved' }
+    }
     return
 }
 function global:Invoke-RestMethod {
@@ -359,6 +363,9 @@ _APPLY_SH_STUB = """
 docker() {
     echo "docker $*" >> "$SCENARIO_DIR/calls.log"
     case "$1" in inspect) echo "pseudolife-daemon:test" ;; esac
+    for arg in "$@"; do
+        case "$arg" in *:/pl_state) echo saved > "${arg%:/pl_state}" ;; esac
+    done
     return 0
 }
 curl() {
