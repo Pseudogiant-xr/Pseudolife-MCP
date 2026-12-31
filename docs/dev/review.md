@@ -70,6 +70,8 @@ unless they involve P0, P1, security or data loss.
   before handover, and reopens a decision whose factual basis changed.
 - A broken guarantee is fixed, or accepted by the person authorised to accept
   that risk.
+- From round three on, "Rounds" below says which faults block; the owner still
+  corrects wording and evidence.
 
 ## Rounds
 
@@ -109,8 +111,8 @@ will follow.
   or other security boundary, and the repair makes the change smaller or
   simpler. The pull request records it. A blocker in that extra round goes to
   the maintainer.
-- For the higher risks above, every follow-up up to round three keeps the
-  first round's reviewer mix and traces the guarantee end to end.
+- For the higher risks above, every follow-up traces the guarantee end to end,
+  and up to round three it keeps the first round's reviewer mix.
 - A CI wait, an unchanged candidate, or a merge of master without a
   hand-resolved code conflict needs no new review.
 
