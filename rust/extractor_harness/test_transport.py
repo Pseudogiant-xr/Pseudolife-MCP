@@ -33,6 +33,22 @@ class Peer:
 
 
 class Transport(unittest.TestCase):
+    def test_models_probe_waits_for_a_split_serving_line_on_the_pipe(self):
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(run.subprocess, "Popen") as spawn,
+              patch.object(run.time, "sleep"),
+              patch.object(run, "call") as call):
+            reader, writer = io.BytesIO(), io.BytesIO()
+            with patch.object(reader, "read", side_effect=[
+                None, b"codex_shim: serving fixture on http://127.0.0.1:45", b"678/v1\n",
+            ]):
+                spawn.return_value.poll.side_effect = [None] * 4
+                with run.server("native", "codex", Path(tmp) / "case", {},
+                                output_pipe=(reader, writer)) as (port, *_):
+                    self.assertIs(spawn.call_args.kwargs["stdout"], writer)
+                    self.assertEqual(port, 45678)
+                call.assert_called_once_with(45678, "GET", "/models")
+
     def test_models_probe_waits_for_the_native_listeners_port(self):
         for managed in (False, True):
             with self.subTest(managed=managed), tempfile.TemporaryDirectory() as tmp:
