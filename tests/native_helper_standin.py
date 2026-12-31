@@ -19,6 +19,8 @@ functions to run this file, which answers each step:
   a fake that each test reaching this step writes there: the real helper
   was deleted with the Python package, and the native client's ``installer
   codex-hooks`` step replaced it.
+- ``backup-job`` with nothing but a line in ``FAKE_BACKUP_JOB_LOG`` when that
+  is set: the real step would schedule a job on the machine that runs the tests.
 - the rest (JSON field reads, the connect report, the loopback and pairing
   code rules, the hook settings) inline, as the installers' old inline
   readers answered them.
@@ -214,6 +216,14 @@ def main(argv: list[str]) -> int:
         if step == "codex-hooks" and args[:1] == ["--checkout"]:
             args = args[2:]  # the Python helper reads the checkout it sits in
         return subprocess.call([sys.executable, str(repo / script), *fixed, *args])
+    if step == "backup-job":
+        log = os.environ.get("FAKE_BACKUP_JOB_LOG")
+        if log:
+            with open(log, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(" ".join(args) + "\n")
+        if args == ["ensure"]:
+            print("Daily backup: stand-in")
+        return int(os.environ.get("FAKE_BACKUP_JOB_EXIT", "0"))
     if step == "hook-settings":
         # The script's former heredocs, kept verbatim as the reference.
         reference = Path(__file__).resolve().parent / "install_hook_reference.py"

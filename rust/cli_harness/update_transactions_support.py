@@ -260,6 +260,7 @@ elif a[:1]==["compose"]:
     mounts.append({"Type":"volume","Name":"fixture-project_pseudolife_rust_models","Destination":"/models","RW":True})
    s["running"]["Config"]["Env"]=env;s["running"]["Mounts"]=mounts
    s["running"]["Id"]=s.get("replacement_id",s["running"]["Id"])
+elif a[:1]==["exec"] and a[-1]=="/data/last-backup.json":out=s.get("last_backup","")
 elif a[:1]==["exec"]:
  if "df" in a: out="Filesystem 1024-blocks Used Available Capacity Mounted on\n"+("overlay 99999999 1 1 99% /" if s.get("low_disk") else "overlay 99999999 1 99999998 1% /")
  elif "--host-state" in a or "pseudolife_memory.maintainer_setup" in a:
@@ -572,6 +573,8 @@ volumes:
                PSEUDOLIFE_NATIVE_ARCHIVE_URL=url + "/native",
                PSEUDOLIFE_SHIM_RUNTIMES=str(home / "runtimes"),
                PSEUDOLIFE_SHIM_LAUNCHER=str(home / ("launcher.exe" if os.name == "nt" else "launcher")),
+               # A real scheduler is no part of the fixture.
+               PSEUDOLIFE_BACKUP_JOB="off",
                UPDATE_FIXTURE_STATE=str(state_path), UPDATE_FIXTURE_BACKUPS=str(repo / "data/backups"))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

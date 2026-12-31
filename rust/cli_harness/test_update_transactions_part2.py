@@ -12,9 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 
@@ -3132,6 +3134,141 @@ def test_the_installers_steps_and_its_up_get_one_environment(tmp_path):
             assert "shell-value" not in output and "file-value" not in output, step
             assert output.count("is not used either") == int(step == "up"), (step, output)
         assert result.returncode == 0, output
+
+
+# systemd, its login manager and cron, as far as the backup job asks them.
+_SCHEDULER = """import pathlib,sys
+here=pathlib.Path(__file__).parent;name=pathlib.Path(__file__).stem;a=sys.argv[1:]
+on=here/"timer-on";linger=here/"linger-on";table=here/"table"
+if name=="id":print("tester" if "-un" in a else "1000")
+elif name=="crontab":
+    if not table.exists():raise SystemExit(1)
+    print(table.read_text())
+elif name=="loginctl":
+    if "enable-linger" in a:linger.touch()
+    elif "disable-linger" in a:linger.unlink()
+    elif "show-user" in a:print("Linger="+("yes" if linger.exists() else "no"))
+elif "is-enabled" in a:
+    print("enabled" if on.exists() else "disabled")
+    raise SystemExit(0 if on.exists() else 1)
+elif "enable" in a:on.touch()
+elif "disable" in a:on.unlink()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="its stand-in is systemd's command line")
+def test_a_release_update_gives_the_bank_its_daily_backup_once_and_keeps_a_no(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path, "") as (repo, env, state_path):
+        home, programs = Path(env["HOME"]), Path(env["PATH"].split(os.pathsep)[0])
+        del env["PSEUDOLIFE_BACKUP_JOB"]
+        for name in ("systemctl", "loginctl", "crontab", "id"):
+            _program(programs / name, _SCHEDULER)
+        launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+
+        def install(version, program):
+            archive = home / f"pseudolife-mcp-{version}-{platform.machine()}-unknown-linux-gnu.tar.gz"
+            with tarfile.open(archive, "w:gz") as bundle:
+                bundle.add(program, "pseudolife-mcp")
+            sums = home / "SHA256SUMS"
+            sums.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+            subprocess.run([binary, "runtime", "install", "--archive", str(archive), "--sha256sums", str(sums),
+                            "--version", version], env=env, check=True, capture_output=True, timeout=60)
+
+        install("1.2.3", binary)
+        unit = home / ".config/systemd/user/pseudolife-backup.service"
+
+        def update():
+            result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+            assert result.returncode == 0, result.stdout + result.stderr
+            said = [step for step in json.loads(result.stdout)["steps"] if "Daily backup" in step]
+            return said, unit.exists()
+
+        # A script's backup of this morning, by a job this user cannot see.
+        state = json.loads(state_path.read_text())
+        made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 8 * 3600))
+        state["last_backup"] = json.dumps({"dump": "x", "created_at": made, "rotation": "ok", "tables": {}})
+        state_path.write_text(json.dumps(state))
+        said, there = update()
+        assert (len(said), there) == (1, False) and "8 hours ago" in said[0], said
+
+        # A line in the user's own crontab.
+        state = json.loads(state_path.read_text())
+        state["last_backup"] = ""
+        state_path.write_text(json.dumps(state))
+        (programs / "table").write_text("17 3 * * * pseudolife-mcp backup\n")
+        said, there = update()
+        assert (said, there) == (["Daily backup: a line in your crontab already does it; nothing changed"], False)
+        (programs / "table").unlink()
+
+        # The user's own timer, which happens to have the job's name.
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        mine = "[Service]\nExecStart=/opt/mirror.sh\n"
+        unit.write_text(mine)
+        said, _ = update()
+        assert len(said) == 1 and f"{unit} was not made by Pseudolife, so it stays" in said[0], said
+        asked = subprocess.run([binary, "backup", "--unschedule"], env=env, capture_output=True, text=True, timeout=60)
+        assert asked.returncode == 0 and str(unit) in asked.stdout, asked
+        assert unit.read_text() == mine
+        unit.unlink()
+        (home / "data/backup-job.json").unlink()
+
+        # The daemon alone was updated, and the client cannot run the job.
+        older = home / "older"
+        older.write_bytes(Path(binary).read_bytes().replace(b"--due", b"--old"))
+        older.chmod(0o755)
+        install("1.2.2", older)
+        said, there = update()
+        assert not there and "pseudolife-mcp update --clients-only" in said[0], said
+        install("1.2.3", binary)
+        # That update backed the bank up first, with the checkout's script,
+        # which is no other job: the command it named sets this one up.
+        state = json.loads(state_path.read_text())
+        made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 600))
+        state["last_backup"] = json.dumps({"dump": "x", "created_at": made, "rotation": "ok", "tables": {}})
+        state_path.write_text(json.dumps(state))
+
+        # Nothing else backs it up: this update sets the job up, and says how
+        # to switch it off and which backups the job will never remove.
+        old = home / "data/backups"
+        old.mkdir(parents=True, exist_ok=True)
+        for name in ("pseudolife_memory-20261101-000000-0a1b2c3d.sql.gz", "pseudolife_state-20261101-000000-0a1b2c3d.tgz"):
+            (old / name).write_bytes(b"x")
+        said, there = update()
+        assert there and "--unschedule" in said[0] and "enable-linger" in said[1], said
+        assert len(said) == 3 and f"1 earlier backup in {old} does not say whose it is" in said[2], said
+        assert f"{launcher} backup --due" in unit.read_text().replace('"', "")
+        assert update() == (["Daily backup: already on; nothing changed"], True)
+
+        # Disabled with systemctl itself: that stands too.
+        (programs / "timer-on").unlink()
+        said, there = update()
+        assert there and not (programs / "timer-on").exists()
+        assert len(said) == 1 and "disabled in this computer's scheduler; nothing changed" in said[0], said
+        assert "backup --schedule" in said[0] and "backup --unschedule" in said[0]
+        (programs / "timer-on").touch()
+
+        off = subprocess.run([binary, "backup", "--unschedule"], env=env, capture_output=True, text=True, timeout=60)
+        assert off.returncode == 0, off.stderr
+        assert not unit.exists() and not (programs / "linger-on").exists()
+        said, there = update()
+        assert not there and said[0].startswith("Daily backup: switched off here; nothing changed")
+        # A job that outlived it, because the command was cut off, does nothing.
+        before = sorted(path.name for path in old.iterdir())
+        due = subprocess.run([binary, "backup", "--due"], env=env, capture_output=True, text=True, timeout=60)
+        assert (due.returncode, sorted(path.name for path in old.iterdir())) == (0, before), due
+
+        # A scheduler that refuses is said, and the update stands.
+        state = json.loads(state_path.read_text())
+        state["last_backup"] = ""
+        state_path.write_text(json.dumps(state))
+        (home / "data/backup-job.json").unlink()
+        (programs / "systemctl").unlink()
+        _program(programs / "systemctl", "raise SystemExit(1)")
+        said, there = update()
+        assert len(said) == 1 and said[0].startswith("WARNING: Daily backup: NOT set up"), said
 
 
 @pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="ARM server updates on Linux and macOS")

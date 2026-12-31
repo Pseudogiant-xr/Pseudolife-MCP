@@ -51,8 +51,14 @@ pub(super) trait Host {
     fn run_tag(&mut self) -> String;
     /// An ISO 8601 time for the journal and the note.
     fn now(&mut self) -> String;
-    /// At least 8 GiB free where the safety backup is written.
-    fn host_space(&mut self, directory: &str) -> Step<()>;
+    /// At least `floor` bytes free where the backup is written.
+    fn host_space(&mut self, directory: &str, floor: u128) -> Step<()>;
+    /// A backup's pair is written and verified.
+    fn completed(&mut self) {}
+    /// The bank lost this much since the backups of the last week.
+    fn shrunk(&mut self, _lost: String) {}
+    /// Another command holds the update lock.
+    fn lock_busy(&mut self) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -246,6 +252,7 @@ pub(super) fn read_journal(data_dir: &Path, plan: &Plan) -> Result<Option<Earlie
             pair: Pair {
                 dump,
                 state,
+                counts: std::collections::BTreeMap::new(),
                 archive_retries: Vec::new(),
             },
             started: value["started"]
@@ -623,7 +630,10 @@ impl<'a, 'd, D: Docker, H: Host> Run<'a, 'd, D, H> {
         }
 
         self.check()?;
-        step(self.host.host_space(&plan.safety_dir))?;
+        step(
+            self.host
+                .host_space(&plan.safety_dir, super::bank::MIN_FREE),
+        )?;
         self.host
             .info(&format!("==> Copying the backup into {}...", plan.pg));
         self.staged = true;
@@ -646,7 +656,10 @@ impl<'a, 'd, D: Docker, H: Host> Run<'a, 'd, D, H> {
             &format!("decompressing the backup inside {pg}"),
         )?;
         self.check()?;
-        step(self.host.host_space(&plan.safety_dir))?;
+        step(
+            self.host
+                .host_space(&plan.safety_dir, super::bank::MIN_FREE),
+        )?;
         step(self.bank.pg_space(&plan.pg_paths))?;
         if cx.state_archive.is_some() {
             step(self.bank.state_space(
