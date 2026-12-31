@@ -1045,6 +1045,30 @@ jobs:
           interrupted_first_publication_needs_no_cleanup_to_be_readable
           first_upgrade_distinguishes_a_visible_choice_from_a_failed_save
 
+      - name: Exercise board doorbell delivery and pending notices
+        working-directory: rust
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          # libtest accepts filters that match nothing. Count each target separately.
+          check_cases() {
+            local target="$1" log="$RUNNER_TEMP/board-tests.log"
+            shift
+            test "$#" -gt 0
+            cargo test --locked -p pseudolife-stdio -j 4 "$target" -- --exact "$@" > "$log" || { cat "$log"; exit 1; }
+            cat "$log"
+            grep -Fq "test result: ok. $# passed;" "$log"
+          }
+          check_cases --lib \
+            board::notice::a_siblings_copy_of_the_notice_lock_does_not_block_rollback
+          check_cases --test=board_doorbell \
+            board_doorbell_definite_prelaunch_failure_rolls_back_exact_reservation
+          check_cases --test=board_doorbell_completion \
+            nonzero_native_exit_disables_queue_and_retains_unresolved_reservation \
+            restart_preserves_notice_and_exact_prompt_is_required_for_rearming
+          check_cases --test=board_state \
+            board_doorbell_rolls_back_only_definitely_unstarted_unaccepted_exact_notice
+
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,
         # ps -o lstart=) execute only here. No Postgres is started, so the

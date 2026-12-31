@@ -106,6 +106,8 @@ async fn checked_watch_rejects_invalid_thread_before_subscribing_or_queueing() {
     adapter.close().await;
 }
 
+// The Unix preflight needs direct ENOEXEC, without a shell fallback.
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn native_spawn_error_matrix_rolls_back_only_definite_failures() {
     let fixture = Fixture::new(0);
@@ -379,7 +381,9 @@ fn fixture_process() {
     }
 }
 
+#[cfg(any(target_os = "linux", windows))]
 struct StopWorker(PathBuf);
+#[cfg(any(target_os = "linux", windows))]
 impl Drop for StopWorker {
     fn drop(&mut self) {
         let _ = std::fs::write(self.0.join("stop"), "stop");
@@ -399,6 +403,7 @@ async fn wait_for(mut condition: impl FnMut() -> bool) {
     .unwrap();
 }
 
+#[cfg(any(target_os = "linux", windows))]
 fn terminated(pid: u32) -> bool {
     #[cfg(unix)]
     {
@@ -444,16 +449,21 @@ fn view(ids: &[u64], count: u64, watermark: u64, ring_at: f64) -> View {
     }
 }
 
+// The Unix liveness check reads /proc/<pid>/stat.
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn native_timeout_kills_orphaned_grandchild_and_keeps_unresolved_notice() {
     native_cleanup(false).await;
 }
 
+// The Unix liveness check reads /proc/<pid>/stat.
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn native_close_kills_orphaned_grandchild_and_keeps_unresolved_notice() {
     native_cleanup(true).await;
 }
 
+#[cfg(any(target_os = "linux", windows))]
 async fn native_cleanup(cancel: bool) {
     let fixture = Fixture::new(0);
     let home = Home::new();
@@ -512,6 +522,8 @@ async fn native_cleanup(cancel: bool) {
     adapter.close().await;
 }
 
+// The Unix liveness check reads /proc/<pid>/stat.
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn native_successful_launcher_worker_survives_queue_and_close() {
     let fixture = Fixture::new(0);
