@@ -12,3 +12,6 @@
   ok and names both ways on. Claude Code's hooks have their own line,
   `claude_code_hooks`. The installer's `--codex-hooks skip` is now recorded as
   a choice.
+- Where the extractor's host name does not resolve, `doctor`, the stall notice
+  and `/health` now say first to start its container. A stopped extractor
+  container looked like a wrong address, and the only advice was to change it.

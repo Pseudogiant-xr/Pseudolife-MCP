@@ -200,7 +200,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
             ),
             "Pseudolife-MCP: dreams stalled since <m> (extractor_unreachable): the extractor at \
              http://host.docker.internal:8082/v1 has a host name that does not resolve from the \
-             daemon; fix the host in its URL (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
+             daemon; if the host is a container, start it (its name resolves only while it runs), \
+             otherwise fix the host in its URL (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
              Console's Extractor panel when its settings source is `config`).",
         ),
         (
