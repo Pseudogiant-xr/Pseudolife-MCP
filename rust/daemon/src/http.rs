@@ -1747,3 +1747,8 @@ pub(crate) mod tests {
 #[cfg(test)]
 #[path = "http_security_tests.rs"]
 mod security_tests;
+
+/// What each path answers to the wrong path, method or caller.
+#[cfg(test)]
+#[path = "http_route_tests.rs"]
+mod route_tests;

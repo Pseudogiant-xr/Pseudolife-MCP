@@ -2,16 +2,18 @@
 //! writes, the bank then holds all of it, in memory as in PostgreSQL, and
 //! the same call made again adds nothing. These are the calls that write in
 //! most places: `random_bank_tests.rs` loses the answers of others, makes no
-//! consolidation or reinstatement and forgets no note a lesson rests on.
+//! consolidation or reinstatement, forgets no note a lesson rests on and
+//! brings back no world fact that was retired as a duplicate.
 //!
 //! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`), one fresh bank each.
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::gate_tests::{Fixture, Who, call, count, execute, open, try_call_as};
+use crate::graph_review_tools::slots::{Staged, Store, fingerprint};
 use crate::service::Ready;
 
 const OLD: &str = "The staging cache keeps an entry for five minutes.";
@@ -119,6 +121,21 @@ async fn a_consolidation_whose_answer_is_lost_is_whole() {
 
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_whose_answer_is_lost_is_whole() {
+    let f = holding("lost-supersede", &[OLD]).await;
+    let args = json!({"old_text": OLD, "new_text": NEW});
+    let ready = unanswered(&f, "memory_supersede", &args).await;
+    for repeated in [false, true] {
+        if repeated {
+            let _ = again(&f, "memory_supersede", &args).await;
+        }
+        let want = [replaced(OLD), live(NEW)];
+        assert_eq!(notes(&ready).await, want, "repeated: {repeated}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_reinstatement_whose_answer_is_lost_is_whole() {
     let f = holding("lost-reinstate", &[OLD]).await;
     let args = json!({"old_text": OLD, "new_text": NEW});
@@ -197,4 +214,105 @@ async fn a_forget_whose_answer_is_lost_is_whole() {
             assert_eq!(count(&ready, sql).await, rows, "{sql}");
         }
     }
+}
+
+/// The current world facts by attribute, the same in both copies, and how
+/// many restores the bank records.
+async fn world(ready: &Ready) -> (Vec<String>, i64) {
+    let sql = "SELECT attribute_norm FROM world_facts WHERE status = 'current' ORDER BY 1";
+    let stored = ready.storage.client().query(sql, &[]).await.unwrap();
+    let stored: Vec<String> = stored.iter().map(|r| r.get(0)).collect();
+    let current = Staged::of(ready, Store::World).current_index();
+    let mut resident: Vec<String> = current.into_keys().map(|slot| slot.1).collect();
+    resident.sort();
+    assert_eq!(resident, stored, "memory and PostgreSQL hold the same");
+    let restores = "SELECT count(*) FROM store_decisions WHERE action = 'restore'";
+    (stored, count(ready, restores).await)
+}
+
+/// A host with one world fact under two names, the longer one forgotten: both
+/// records before that, and the forgotten one after it.
+async fn one_forgotten(label: &str) -> (Fixture, [Map<String, Value>; 3]) {
+    let f = open(label, "").await;
+    for (attribute, value) in [
+        ("OS", "Debian 12"),
+        ("Operating System", "Debian 12 (bookworm)"),
+    ] {
+        let args = json!({"entity": "Host", "attribute": attribute, "value": value});
+        call(&f.app, "memory_world_set", args).await;
+    }
+    let before = Staged::of(&f.ready, Store::World);
+    let index = before.current_index();
+    let [kept, dropped] =
+        ["os", "operating-system"].map(|a| index[&("host".to_string(), a.to_string())]);
+    let args = json!({"scope": "world", "entity": "Host", "attribute": "Operating System"});
+    call(&f.app, "memory_forget", args).await;
+    assert_eq!(world(&f.ready).await, (vec!["os".to_string()], 0));
+    let retired = Staged::of(&f.ready, Store::World).snapshot(dropped);
+    let [kept, dropped] = [kept, dropped].map(|i| before.snapshot(i).unwrap());
+    (f, [kept, dropped, retired.unwrap()])
+}
+
+fn both() -> Vec<String> {
+    vec!["operating-system".into(), "os".into()]
+}
+
+const RESTORE: &str = "memory_graph_review";
+
+fn restore() -> Value {
+    json!({"action": "restore_slot", "store": "world", "src": "host|operating system"})
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_world_restore_whose_answer_is_lost_is_whole() {
+    let (f, _) = one_forgotten("lost-restore").await;
+    let ready = unanswered(&f, RESTORE, &restore()).await;
+    assert_eq!(world(&ready).await, (both(), 1));
+    let out = again(&f, RESTORE, &restore()).await.unwrap();
+    assert_eq!(out["reason"], "slot_live", "{out}");
+    assert_eq!(world(&ready).await, (both(), 1));
+}
+
+/// A fact the dream retired as a duplicate comes back in one transaction,
+/// which reads the bank itself when its answer is lost.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_restored_duplicate_whose_answer_is_lost_is_whole() {
+    let (f, [kept, dropped, retired]) = one_forgotten("lost-curated-restore").await;
+    // The evidence that the dream writes beside the retired record.
+    let evidence = json!({
+        "_curation_retired_fingerprint": fingerprint(&retired),
+        "_curation_duplicate": {
+            "version": 1, "keep": "a", "a": kept, "b": dropped,
+            "a_fingerprint": fingerprint(&kept), "b_fingerprint": fingerprint(&dropped),
+            "loser_embedding": null,
+        },
+    });
+    let sql = "UPDATE store_decisions SET record = record || $1 WHERE action = 'retire'";
+    let client = f.ready.storage.client();
+    assert_eq!(client.execute(sql, &[&evidence]).await.unwrap(), 1);
+    // PostgreSQL refuses the restore's record: nothing of it remains.
+    execute(
+        &f.ready,
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse BEFORE INSERT ON store_decisions \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .await;
+    let told = again(&f, RESTORE, &restore()).await.unwrap_err();
+    assert!(told.to_string().contains("rolled back"), "{told}");
+    assert_eq!(world(&f.ready).await, (vec!["os".to_string()], 0));
+    execute(&f.ready, "DROP TRIGGER refuse ON store_decisions").await;
+
+    crate::txn::lost_answer::arm(1);
+    let out = again(&f, RESTORE, &restore()).await.unwrap();
+    assert_eq!(out["source"], "reconciled", "{out}");
+    assert_eq!(world(&f.ready).await, (both(), 1));
+    let ready = f.svc.ensure_init().await.unwrap();
+    assert_eq!(world(&ready).await, (both(), 1));
+    let out = again(&f, RESTORE, &restore()).await.unwrap();
+    assert_eq!(out["restored"], 0, "{out}");
+    assert_eq!(world(&ready).await, (both(), 1));
 }

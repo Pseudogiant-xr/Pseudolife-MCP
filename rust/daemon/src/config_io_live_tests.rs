@@ -236,6 +236,52 @@ async fn runs_keep_and_retrieval_retention_follow_live_patches() {
     assert_eq!(count(&f.ready, OLD).await, 0, "retention patched to 30");
 }
 
+/// A prune that PostgreSQL refuses changes nothing, not even the state of a
+/// run left behind a day ago; the next sweep does all of it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_refused_prune_changes_nothing_and_the_next_sweep_does_it() {
+    let f = open("refused-prune", &format!("{QUIET}    runs_keep: 1\n")).await;
+    execute_at(
+        &f.ready,
+        "INSERT INTO dream_runs (started_at, cursor_before, status) \
+         SELECT $1::float8 - 2 * 86400, 0, 'running' FROM generate_series(1, 3)",
+        crate::episodes::now(),
+    )
+    .await;
+    execute_at(
+        &f.ready,
+        "INSERT INTO retrieval_events (query_text, origin, served, created_at) \
+         VALUES ('old', 'search', '[]', $1::float8 - 400 * 86400)",
+        crate::episodes::now(),
+    )
+    .await;
+    execute(
+        &f.ready,
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse BEFORE DELETE ON dream_runs \
+         FOR EACH STATEMENT EXECUTE FUNCTION refuse()",
+    )
+    .await;
+    const RUNNING: &str = "SELECT count(*) FROM dream_runs WHERE status = 'running'";
+    const FAILED: &str = "SELECT count(*) FROM dream_runs WHERE status = 'failed'";
+    const OLD: &str = "SELECT count(*) FROM retrieval_events WHERE query_text = 'old'";
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    crate::background::Duties::sweep(f.svc.as_ref(), stopped)
+        .await
+        .unwrap_err();
+    assert_eq!(count(&f.ready, RUNNING).await, 3);
+    assert_eq!(count(&f.ready, FAILED).await, 0);
+    assert_eq!(count(&f.ready, OLD).await, 1);
+
+    execute(&f.ready, "DROP TRIGGER refuse ON dream_runs").await;
+    sweep(&f).await;
+    assert_eq!(count(&f.ready, RUNNING).await, 0);
+    assert_eq!(count(&f.ready, FAILED).await, 1);
+    assert_eq!(count(&f.ready, OLD).await, 0);
+}
+
 /// `config-live-surprise`: the next store answers to the patched surprise
 /// threshold. The near restatement is placed at the similarity the
 /// recording measured (surprise 0.0445); at the boot threshold 0 the same

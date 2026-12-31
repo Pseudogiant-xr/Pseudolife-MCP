@@ -501,3 +501,44 @@ async fn an_expired_pointer_yields_to_request_session_headers() {
     f.expect_count(8, "SELECT count(*) FROM retrieval_events")
         .await;
 }
+
+/// A search takes only the bands of the settings and their number of hits
+/// when it asks for none; the board takes no call without a board address.
+#[tokio::test]
+#[ignore = "startup_ci.py with an isolated bank"]
+async fn a_search_keeps_to_the_settings_and_the_board_wants_an_address() {
+    let f = open(
+        "custom-bands",
+        "memory:\n  top_k: 2\n  search_confidence_floor: 0.0\n  search:\n    min_score: 0.0\n  \
+         miras:\n    preset: custom\n    bands:\n      - name: hot\n",
+    )
+    .await;
+    let none =
+        |query: &str| json!({"entries": [], "query": query, "count": 0, "low_confidence": true});
+    assert_eq!(read(&f, "/api/search?q=runs").await, none("runs"));
+    for text in ["The server runs.", "The backup runs.", "The mail runs."] {
+        note(&f, text).await;
+    }
+    let runs = "/api/search?q=runs";
+    assert_eq!(read(&f, runs).await["count"], 3);
+    assert_eq!(read(&f, &format!("{runs}&band=hot")).await["count"], 3);
+    assert_eq!(read(&f, &format!("{runs}&top_k=1")).await["count"], 1);
+    assert_eq!(read(&f, &format!("{runs}&top_k=0")).await["count"], 2);
+    assert_eq!(read(&f, "/api/search?q=").await, none(""));
+    for path in [&format!("{runs}&band=flat"), "/api/search?band=flat"] {
+        let (status, body) = get(&f.app, path).await;
+        let error = "unknown band name(s) ['flat'] \u{2014} this preset has ['hot']";
+        assert_eq!((status, body), (400, json!({"error": error})), "{path}");
+    }
+
+    let app = app(&f.svc, Some(TOKEN));
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [
+        ("authorization", bearer.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let receive = "/api/coordination/receive";
+    let answer = Box::pin(send(&app, "POST", receive, &headers, "{}")).await;
+    let error = json!({"error": "instance_authentication_required"});
+    assert_eq!(answer, (401, error));
+}

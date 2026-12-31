@@ -651,6 +651,72 @@ mod tests {
         assert_eq!(p["console_signin"], json!({"link": true, "passkey": false}));
     }
 
+    /// The settings and the build a monitor reads, none at its default.
+    /// A retired setting and an unknown section do not stop the daemon.
+    #[tokio::test]
+    async fn payload_reports_the_settings_and_the_build() {
+        let shown = |yaml: &str, set: &[(&'static str, &'static str)], auth: bool| {
+            let set = set.to_vec();
+            let look = move |k: &str| set.iter().find(|v| v.0 == k).map(|v| v.1.to_string());
+            Service::new(
+                crate::config::load_str(yaml).unwrap(),
+                crate::config::DaemonEnv::from_env(&look).unwrap(),
+                std::path::PathBuf::from("__settings_test_without_storage__"),
+                String::new(),
+                auth,
+            )
+        };
+        let principals = crate::auth::PrincipalStore::new();
+        let service = shown(
+            "memory:\n  dream:\n    enabled: false\n\
+             coordination:\n  enabled: false\n  wake:\n    per_recipient_per_hour: 7\n    \
+             urgent_per_sender_per_hour: 2\n    nightly_total: 50\n    \
+             fan_out_stagger_seconds: 5\n    active_seconds: 9\n    \
+             authority_per_sender_per_hour: 3\n    nudge_interval_seconds: 99\n\
+             unknown_section:\n  anything: 1\n\
+             updates:\n  check_releases: false\n  unattended_clients: true\n  \
+             unattended_daemon: true\n",
+            &[],
+            false,
+        );
+        let p = payload(&service, &principals, false).await;
+        let wake = json!({"per_recipient_per_hour": 7, "urgent_per_sender_per_hour": 2,
+            "nightly_total": 50, "fan_out_stagger_seconds": 5, "active_seconds": 9,
+            "authority_per_sender_per_hour": 3});
+        assert_eq!(p["coordination"], json!({"enabled": false, "wake": wake}));
+        assert_eq!(
+            (&p["auth"], &p["extractor"]),
+            (&json!(false), &json!("disabled"))
+        );
+        assert_eq!(
+            p["updates"],
+            json!({"check_releases": false, "latest_release": null, "checked_at": 0.0,
+                "unattended_clients": true, "unattended_daemon": true})
+        );
+        assert!(p.get("build").is_none());
+
+        let service = shown(
+            "memory:\n  dream:\n    enabled: true\n    extractor_source: config\n    \
+             extractor_base_url: http://127.0.0.1:9/v1\n    extractor_model: m\n",
+            &[
+                ("PSEUDOLIFE_BUILD_GIT_SHA", "abc123"),
+                ("PSEUDOLIFE_BUILD_DIRTY", "maybe"),
+                ("PSEUDOLIFE_BUILD_SOURCE", ""),
+            ],
+            true,
+        );
+        let p = payload(&service, &principals, false).await;
+        assert_eq!(
+            (&p["auth"], &p["extractor"]),
+            (&json!(true), &json!("configured"))
+        );
+        assert_eq!(
+            p["build"],
+            json!({"git_sha": "abc123", "dirty": null, "built_at": "unknown",
+                "source": "unknown"})
+        );
+    }
+
     #[test]
     fn capacity_flag_is_the_last_band_at_eighty_percent() {
         assert!(!capacity_flag(3, 5));
@@ -950,3 +1016,8 @@ mod tests {
         assert_eq!(round4(2.0 / 3.0), 0.6667);
     }
 }
+
+/// `/health` of a daemon that refuses its bank.
+#[cfg(test)]
+#[path = "health_refusal_tests.rs"]
+mod refusal_tests;
