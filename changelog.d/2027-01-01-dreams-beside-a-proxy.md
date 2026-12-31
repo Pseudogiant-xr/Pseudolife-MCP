@@ -10,4 +10,5 @@
 - A model server at any other address is asked by the proxy settings as before.
 - The installer's check of a model server on this computer uses no proxy either.
 - A dream fallback whose name does not exist is now reported also beside a proxy
-  setting, when `NO_PROXY` excludes that name.
+  setting, when the daemon asks that name directly: `host.docker.internal`,
+  `pseudolife-extractor` or a name that `NO_PROXY` excludes.
