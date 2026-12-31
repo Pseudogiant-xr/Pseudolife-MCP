@@ -267,13 +267,22 @@ def test_the_shim_modes_still_write_the_shim_triple(bash, tmp_path, mode, port, 
     assert f"PSEUDOLIFE_DREAM_EXTRACTOR_MODE={dream_mode}" in lines
 
 
+def _host_rules() -> str:
+    """The installer's reading of a URL's host, and its loopback rule without
+    the native client's own answer, which has its own tests."""
+    text = INSTALL.read_text(encoding="utf-8")
+    start = text.index("daemon_url_host() {")
+    return (text[start:text.index("\n}\n", start) + 3]
+            + 'is_loopback_url() { case "$(daemon_url_host "$1")" in localhost|::1|127.*) return 0 ;; esac; return 1; }\n')
+
+
 def _preflight(shell: _Shell, *, code: str = "200", curl_exit: int = 0,
                url: str = "http://pl.example.invalid:1234/v1"):
     _stub(shell.bin / "curl",
           "printf 'curl|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
           "printf '%s' \"$FAKE_CODE\"\nexit \"$FAKE_CURL_EXIT\"\n")
     return shell.run(f"EXTRACTOR=endpoint\nMODEL=m\nEXTRACTOR_URL='{_q(url)}'\n"
-                     + _block("endpoint preflight") + "\nendpoint_preflight\n",
+                     + _host_rules() + _block("endpoint preflight") + "\nendpoint_preflight\n",
                      extra_env={"FAKE_CODE": code, "FAKE_CURL_EXIT": str(curl_exit)})
 
 
@@ -285,6 +294,21 @@ def test_endpoint_preflight_asks_the_models_route(bash, tmp_path):
     [call] = [line for line in shell.logged() if line.startswith("curl|")]
     assert "http://pl.example.invalid:1234/v1/models" in call
     assert "--max-time" in call
+
+
+@pytest.mark.parametrize("url,direct", [
+    ("http://127.0.0.1:1234/v1", True), ("http://localhost:11434/v1", True),
+    ("http://host.docker.internal:1234/v1", True),
+    ("http://10.0.0.6:8082/v1", False), ("http://host.docker.internal.example.com:1234/v1", False)])
+@BASH
+def test_endpoint_preflight_asks_a_server_on_this_computer_without_a_proxy(bash, tmp_path, url, direct):
+    """As the daemon does (rust/daemon/src/http_client.rs)."""
+    shell = _Shell(bash, tmp_path)
+    proc = _preflight(shell, url=url)
+    assert proc.returncode == 0, proc.stderr
+    [call] = [line for line in shell.logged() if line.startswith("curl|")]
+    assert f"{url}/models" in call
+    assert ("--noproxy * " in call) is direct
 
 
 @pytest.mark.parametrize("code,says", [("401", "PSEUDOLIFE_DREAM_API_KEY"),
@@ -688,6 +712,9 @@ def test_a_shim_answering_unhealthy_still_counts_as_answering(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "not answering" not in proc.stderr
     assert UFW_RULE in proc.stderr
+    # The shim is on this computer, so no proxy answers for it.
+    [call] = [line for line in shell.logged() if line.startswith("curl|")]
+    assert "--noproxy * " in call and "http://172.17.0.1:8082/health" in call
 
 
 @BASH
