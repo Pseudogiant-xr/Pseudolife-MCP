@@ -1243,18 +1243,19 @@ impl Update {
     /// otherwise keep it on the disk. Failures warn; none fails the update.
     pub(crate) fn postgres_retire(&mut self, plan: &Plan) {
         let repository = repository_and_tag(&plan.image).0.to_owned();
-        let removed = self.retire_rollbacks(&repository);
+        let removed = self.retire_rollbacks(&repository, true);
         for id in removed.iter().map(|(_, id)| id).collect::<BTreeSet<_>>() {
             let (code, out) =
                 self.docker_call(&["image", "inspect", "--format", "{{json .RepoTags}}", id]);
-            // Gone with its last tag, or its names cannot be read.
-            let left: Vec<String> = match code {
-                0 => match serde_json::from_str(out.trim()) {
-                    Ok(left) => left,
-                    Err(_) => continue,
-                },
-                _ if no_such_image(&out) => vec![],
-                _ => continue,
+            let left: Option<Vec<String>> = if code == 0 {
+                serde_json::from_str(out.trim()).ok()
+            } else {
+                // Gone with its last tag, or its names cannot be read.
+                no_such_image(&out).then(Vec::new)
+            };
+            let Some(left) = left else {
+                self.unanswered(id);
+                continue;
             };
             // Another name (another project's rollback tag, an operator's, a
             // build's) keeps the image, so removing ours would free nothing.
@@ -1267,7 +1268,7 @@ impl Update {
                 .map(|(tag, _)| tag.as_str())
                 .collect();
             self.remove_overlays(&tags);
-            if !left.is_empty() && self.image_unused(id) {
+            if !left.is_empty() && self.image_unused(id, &left.join(" ")) {
                 for tag in &left {
                     self.remove_image(tag);
                 }
@@ -1307,11 +1308,21 @@ impl Update {
         }
     }
 
-    /// No container, running or stopped, uses the image `id` or one built on
-    /// it. A Docker that does not answer counts as used.
-    fn image_unused(&self, id: &str) -> bool {
+    /// No container, running or stopped, uses the image `id` (called `name`)
+    /// or one built on it. A Docker that does not answer counts as used, and
+    /// the image is named: no later update looks for it again.
+    fn image_unused(&mut self, id: &str, name: &str) -> bool {
         let (code, out) = self.docker_call(&["ps", "-aq", "--filter", &format!("ancestor={id}")]);
+        if code != 0 {
+            self.unanswered(name);
+        }
         code == 0 && out.trim().is_empty()
+    }
+
+    fn unanswered(&mut self, image: &str) {
+        self.warn(format!(
+            "Docker did not say whether the old PostgreSQL image {image} is still used, so it stays; if nothing needs it, docker image rm {image} removes it"
+        ));
     }
 
     fn remove_image(&mut self, tag: &str) {
@@ -1327,8 +1338,9 @@ impl Update {
     /// The release image a refused move pulled and nothing uses.
     fn discard_refused_image(&mut self, image: &str) {
         let (code, id) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", image]);
-        let id = id.trim().to_owned();
-        if code == 0 && !id.is_empty() && self.image_unused(&id) {
+        if code != 0 {
+            self.unanswered(image);
+        } else if self.image_unused(id.trim(), image) {
             self.remove_image(image);
         }
     }

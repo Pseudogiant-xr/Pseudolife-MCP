@@ -813,11 +813,17 @@ impl Update {
         }
     }
     pub fn prune_rollbacks(&mut self, repository: &str) {
-        self.retire_rollbacks(repository);
+        self.retire_rollbacks(repository, false);
     }
     /// Removes this project's rollback tags of `repository` past the newest
     /// `--keep-rollbacks` and returns each removed tag with its image's id.
-    pub(super) fn retire_rollbacks(&mut self, repository: &str) -> Vec<(String, String)> {
+    /// The newest are those of the newest images or, `by_stamp`, those taken
+    /// last: after a downgrade the two differ.
+    pub(super) fn retire_rollbacks(
+        &mut self,
+        repository: &str,
+        by_stamp: bool,
+    ) -> Vec<(String, String)> {
         let mut removed = vec![];
         let Some(scope) = &self.rollback_scope else {
             self.warn("rollback-tag retention skipped: no verified project scope");
@@ -879,6 +885,12 @@ impl Update {
             if code == 0
                 && let Some((time, id)) = out.trim().split_once('|')
             {
+                // The filter above made the last 15 bytes a timestamp.
+                let time = if by_stamp {
+                    &reference[reference.len() - 15..]
+                } else {
+                    time
+                };
                 candidates.push((time.to_owned(), reference.to_owned(), id.to_owned()));
             }
         }

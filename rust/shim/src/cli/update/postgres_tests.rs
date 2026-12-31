@@ -2988,6 +2988,35 @@ fn the_way_back_from_this_update_survives_when_none_are_to_be_kept() {
 }
 
 #[test]
+fn the_ways_back_taken_last_are_kept_whatever_the_age_of_their_images() {
+    // A downgrade and a second try: the older release's image was left after
+    // the newer one's, so its rollback tag is the newer way back.
+    let (layout, host) = standard();
+    let mut u = scoped(&host, &layout, 2);
+    let first = own_tag(&u, "0.27.0", "20260601-000000");
+    let after_downgrade = own_tag(&u, "0.27.0", "20260602-000000");
+    host.set(|s| {
+        s.images.push((
+            first.clone(),
+            "2026-12-01T00:00:00Z".into(),
+            "sha256:newer-release".into(),
+        ));
+        s.images.push((
+            after_downgrade.clone(),
+            "2026-01-01T00:00:00Z".into(),
+            "sha256:older-release".into(),
+        ));
+    });
+    let taken = move_and_retire(&mut u, &layout);
+    let tags = tags(&host);
+    assert!(
+        tags.contains(&taken) && tags.contains(&after_downgrade),
+        "{tags:?}"
+    );
+    assert!(!tags.contains(&first), "{tags:?}");
+}
+
+#[test]
 fn an_image_pinned_by_a_long_tag_still_moves_and_can_go_back() {
     // An override's own image, tagged with a commit: with the project's
     // scope the rollback tag would be longer than Docker accepts.
@@ -3058,7 +3087,24 @@ fn an_older_image_something_still_names_or_uses_stays() {
             case.contains("unanswered"),
             "{case}"
         );
-        assert_eq!(warnings(&u), Vec::<&String>::new(), "{case}");
+        // What Docker did not answer for is named: no later update finds it.
+        let warnings = warnings(&u);
+        if case.contains("unanswered") {
+            assert_eq!(warnings.len(), 2, "{case}: {warnings:?}");
+            let image = if case == "unanswered" {
+                &oldest.0
+            } else {
+                "sha256:older-0"
+            };
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("docker image rm {image} "))),
+                "{case}: {warnings:?}"
+            );
+        } else {
+            assert_eq!(warnings, Vec::<&String>::new(), "{case}");
+        }
     }
 }
 
@@ -3124,7 +3170,9 @@ fn a_refused_release_image_that_was_here_or_is_used_stays() {
         let plan = plan(&mut u, &layout).unwrap().expect("a plan");
         assert!(!u.postgres_pull(&plan).unwrap());
         assert_eq!(tags(&host), [IMAGE], "{case}");
-        assert_eq!(warnings(&u), Vec::<&String>::new(), "{case}");
+        let warnings = warnings(&u);
+        assert_eq!(warnings.len(), usize::from(case == "unanswered"), "{case}");
+        assert!(warnings.iter().all(|w| w.contains(IMAGE)), "{warnings:?}");
     }
 }
 
