@@ -108,14 +108,16 @@ that finds no canonical facts writes no facts and acknowledges the input
 batch. If the extractor is unavailable, refuses a login or model, times
 out or returns an unrecognisable response envelope, the memories stay
 **pending**. The next automatic attempt waits one sweep interval (normally
-10 minutes). The delay doubles on each further service failure up to one
-hour. The sweep and SessionEnd share that pause even when new notes arrive.
+10 minutes). The delay doubles on consecutive service failures up to one
+hour. If the model gives an unreadable answer between two service failures,
+the second failure restarts the delay at one interval (normally 10 minutes).
+The sweep and SessionEnd share that pause even when new notes arrive.
 A successful extraction, changed dream settings, a restart or a manual run
 clears it. A manual run can try straight away. The stall notice gives the
 earliest retry time. A sweep still needs a due backlog.
 
-An unreadable model answer inside a valid response, or a refusal that
-explicitly says the input is too long, counts against the input. After
+An unreadable model answer inside a valid response, or a refusal the
+daemon recognises as an input length error, counts against the input. After
 three such failures on a lone memory the dream sets it aside and moves on.
 It reports the count in `quarantined` and the memory IDs in
 `quarantined_ids`. The notes remain searchable.
@@ -123,8 +125,12 @@ It reports the count in `quarantined` and the memory IDs in
 With several memories, the third input failure on the same batch triggers
 a separate try for each note. An unexplained HTTP 400 or 500 also counts
 towards this check. On its own, a note that gets this response stays
-pending. In a batch the dream keeps going past these refusals to reach
-later notes. A definite service failure stops the check immediately.
+pending. With vLLM 0.19's HTTP 400 message about the prompt's token count,
+a lone overlong note can wait for another note to arrive and then for up
+to three more refusals on the same batch before the dream tries each note
+separately. During these individual tries the dream keeps going past
+unexplained refusals to reach later notes. A definite service failure
+stops the check immediately.
 
 If no note works, the whole batch stays pending. The automatic delay
 also applies when these individual calls get unexplained refusals.
