@@ -5489,7 +5489,8 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   say which. They cannot look into another user's crontab. So on an existing
   bank they also add nothing when a checkout's script backed it up within the
   last 26 hours, and name the command for the case that this was not a daily
-  job. An entry of yours that has the job's own name is never replaced or
+  job. A backup that `update` made with that script does not count, also when
+  that update was cut short after it. An entry of yours that has the job's own name is never replaced or
   removed either; give it another name if you want the job beside it.
 - **While you are logged out (Linux).** A user's timers stop at logout unless
   `loginctl enable-linger` is on for that user. The installer switches it on
@@ -6446,6 +6447,36 @@ its own repository (`pseudolife-daemon-rust` on a Rust host,
 `docker compose … up -d --no-deps pseudolife-daemon` command that
 redeploys it. A daemon that comes back healthy at a version other than the
 one pulled fails the update with that rollback and moves no client.
+
+**An interrupted update.** If a release update is cut short (Ctrl+C, a
+closed window, a power cut), or its new server fails the health check, run
+`pseudolife-mcp update` again. Before it replaces a container, the update
+writes a note to `~/.pseudolife-mcp/update-engine/`, and the next run reads
+that note first:
+
+- the previous server was not replaced yet: it runs again, and the update
+  starts over with a fresh backup;
+- the new server is in place: the run starts it if it is down, checks it as
+  the interrupted run would have, and finishes the update;
+- only this computer's apps were left, or their step failed: it updates them;
+- the new server stays unhealthy: the run stops and prints the commands that
+  bring the previous one back. The note stays, so a later run checks again.
+
+Once the update is finished, that run also sets up [the daily
+backup](#the-daily-backup).
+
+This never touches the bank's volumes or the backup, and it leaves a server
+alone that you rolled back by hand or that the installer replaced meanwhile.
+It asks the server inside its own container, so it works with a server behind
+a proxy and with a Docker on another computer. A scheduled run does this repair
+only as far as no running server has to be stopped for it: it starts one that
+is down and goes on from there, and otherwise it leaves the repair to
+`pseudolife-mcp update` and says so on the board and in its log.
+`pseudolife-mcp update --check` and
+`pseudolife-mcp doctor` say when an unfinished update waits. If you switched
+Docker to another context since, switch it back first: the note belongs to the
+Docker engine the update ran on. A Docker that does not say which engine it is
+(a proxy that refuses `docker info`) gets no note, and the update says so.
 
 **Other details:**
 

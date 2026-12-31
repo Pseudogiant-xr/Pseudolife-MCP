@@ -79,7 +79,12 @@ pub(crate) fn run_cli(
     timeout: u64,
     stream: bool,
 ) -> (i32, String) {
-    run_cli_output(argv, env, timeout, stream, false, None)
+    run_cli_output(argv, env, timeout, stream, false, None, None)
+}
+
+/// [`run_cli`] with `input` on the command's stdin.
+pub(crate) fn run_cli_input(argv: &[String], input: &str, timeout: u64) -> (i32, String) {
+    run_cli_output(argv, None, timeout, false, false, None, Some(input))
 }
 
 /// `run_cli`'s capture, which also hands each chunk of the child's stderr
@@ -109,6 +114,7 @@ pub(crate) fn run_cli_tee_stderr(
             Some(&mut |chunk: &[u8]| {
                 let _ = send.send(chunk.to_vec());
             }),
+            None,
         );
         drop(send);
         let _ = writer.join();
@@ -123,12 +129,12 @@ pub(crate) fn run_cli_stderr_tail(
     env: Option<&Environment>,
     timeout: u64,
 ) -> (i32, String) {
-    run_cli_output(argv, env, timeout, false, true, None)
+    run_cli_output(argv, env, timeout, false, true, None, None)
 }
 
 /// Preserve interactive stdout while keeping only a bounded stderr diagnostic.
 pub(super) fn run_cli_stderr(argv: &[String], timeout: u64, stream_stdout: bool) -> (i32, String) {
-    run_cli_output(argv, None, timeout, stream_stdout, true, None)
+    run_cli_output(argv, None, timeout, stream_stdout, true, None, None)
 }
 
 /// Whether a failed command's stdout holds no answer. `docker inspect` prints
@@ -149,6 +155,7 @@ fn run_cli_output(
     stream: bool,
     stderr_tail: bool,
     mut sink: Option<&mut StderrSink<'_>>,
+    input: Option<&str>,
 ) -> (i32, String) {
     #[cfg(unix)]
     let _signals = match super::signals::Guard::new() {
@@ -180,14 +187,18 @@ fn run_cli_output(
             std::collections::BTreeMap::new()
         };
         use process_wrap::tokio::{CommandWrap, KillOnDrop};
-        use tokio::io::AsyncReadExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         #[cfg(windows)]
         let job = match super::windows_job::Job::new() {
             Ok(job) => job,
             Err(_) => return (1, "cannot contain the requested command".into()),
         };
         let mut command = CommandWrap::with_new(program, |command| {
-            command.args(&argv[1..]).stdin(Stdio::null());
+            command.args(&argv[1..]).stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
             #[cfg(windows)]
             command.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
             if let Some(env) = env {
@@ -237,13 +248,21 @@ fn run_cli_output(
             let _ = child.wait().await;
             return (1, "cannot contain the requested command".into());
         }
+        let stdin = child.stdin().take();
         let mut stdout = child.stdout().take();
         let mut stderr = child.stderr().take();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         #[cfg(unix)]
         let group = child.id();
         let wait = async {
-            let (status, _, _) = tokio::try_join!(
+            let (_, status, _, _) = tokio::try_join!(
+                async {
+                    // A command that ended without reading it says why itself.
+                    if let Some((mut pipe, input)) = stdin.zip(input) {
+                        let _ = pipe.write_all(input.as_bytes()).await;
+                    }
+                    Ok::<_, std::io::Error>(())
+                },
                 child.wait(),
                 async {
                     if let Some(pipe) = &mut stdout {
@@ -393,7 +412,11 @@ pub(crate) fn authenticated_read(pair: &crate::bank_store::TokenFor) -> bool {
     (200..300).contains(&reply.status)
         && serde_json::from_slice::<Value>(&reply.body)
             .ok()
-            .is_some_and(|v| v["entries"].is_array() && !super::truthy(&v["error"]))
+            .is_some_and(|v| is_facts(&v))
+}
+/// Whether a read of the facts answered with facts.
+pub(crate) fn is_facts(answer: &Value) -> bool {
+    answer["entries"].is_array() && !super::truthy(&answer["error"])
 }
 pub(crate) fn download(url: &str) -> Result<Option<Vec<u8>>> {
     block_on(async {
