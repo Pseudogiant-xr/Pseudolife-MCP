@@ -2,7 +2,7 @@
 //! (issue #2363): PostgreSQL's container moves only after update's checks,
 //! the facts probe, a backup and a rollback tag.
 use super::*;
-use crate::cli::update::postgres::IMAGE_FACTS;
+use crate::cli::update::postgres::{IMAGE_FACTS, state_answer};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -240,6 +240,11 @@ impl Host {
             }
             ["exec", PG_CONTAINER, "pg_isready", "-q"] => {
                 w.events.push("pg_isready".into());
+                if w.fault == "recovering" {
+                    // Accepts connections from the third question on.
+                    w.generation += 1;
+                    return (i32::from(w.generation < 3), String::new());
+                }
                 (
                     if w.fault == "accepts" || w.fault == "healthy-later" {
                         0
@@ -295,6 +300,9 @@ impl Host {
                 if w.fault == "state-unreadable" {
                     return (1, String::new());
                 }
+                if w.fault == "state-cut-short" {
+                    return (0, "0123abcd|running|{\"Status\":\"runn".into());
+                }
                 if w.fault == "state-unreadable-briefly" && w.generation < 4 {
                     // Docker answers again after four failed reads.
                     w.generation += 1;
@@ -308,10 +316,9 @@ impl Host {
                     }
                 }
                 match &w.container {
-                    Some(c) => (
-                        0,
-                        format!("{}|{}|{}", c["Id"].as_str().unwrap(), w.status, w.health),
-                    ),
+                    Some(c) => {
+                        state_answer(format, c["Id"].as_str().unwrap(), &w.status, &w.health)
+                    }
                     None => (1, String::new()),
                 }
             }
@@ -1488,6 +1495,43 @@ fn a_stopped_container_whose_image_is_gone_is_refused_and_a_failed_build_leaves_
 }
 
 #[test]
+fn a_container_that_was_created_and_never_started_is_started() {
+    // Issue #2867: an install that stopped between the two. Docker reports
+    // no health for it, which is not a Docker that does not answer.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.status = "created".into();
+        w.health = String::new();
+        w.container.as_mut().unwrap()["State"] = json!({"Status": "created", "Running": false});
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(run.host.events(), ["start", "others"]);
+}
+
+#[test]
+fn a_container_without_a_health_check_is_kept_once_the_server_accepts_connections() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.health = String::new();
+        w.fault = "recovering";
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(
+        run.host.events(),
+        ["pg_isready", "pg_isready", "pg_isready", "others"]
+    );
+    // One that never does is not healthy, and nothing else starts.
+    let run = Run::new();
+    run.host.set(|w| w.health = String::new());
+    let (_, result) = run.stage(false, false);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("is not healthy"), "{message}");
+    assert!(run.host.events().iter().all(|event| event == "pg_isready"));
+}
+
+#[test]
 fn docker_health_is_waited_for_before_the_connections_fallback() {
     // pg_isready can answer before Docker's next probe: a probe that then
     // says healthy keeps PostgreSQL, the fallback is never the answer.
@@ -1617,12 +1661,17 @@ fn a_started_postgres_is_stopped_again_until_a_service_starts_or_the_recreate_ru
 
 #[test]
 fn an_unreadable_state_is_named_not_waited_on() {
-    let run = Run::new();
-    run.host.set(|w| w.fault = "state-unreadable");
-    let (_, result) = run.stage(false, false);
-    let message = result.unwrap_err().message;
-    assert!(message.contains("could not report the state"), "{message}");
-    assert!(run.host.events().is_empty());
+    for fault in ["state-unreadable", "state-cut-short"] {
+        let run = Run::new();
+        run.host.set(|w| w.fault = fault);
+        let (_, result) = run.stage(false, false);
+        let message = result.unwrap_err().message;
+        assert!(
+            message.contains("could not report the state"),
+            "{fault}: {message}"
+        );
+        assert!(run.host.events().is_empty());
+    }
 }
 
 #[test]
