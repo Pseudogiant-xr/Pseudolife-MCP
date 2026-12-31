@@ -560,6 +560,49 @@ async fn an_episode_call_during_a_lost_commit_answer_never_works_from_old_memory
     assert_bank_is_resident(&side, &f.ready, "after the last change").await;
 }
 
+/// A call that waited on a lost connection fails also when memory holds
+/// nothing for it to do, because memory may be behind the bank.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_episode_call_with_nothing_to_do_fails_on_a_lost_connection() {
+    let side = Side::open().await;
+    let f = super::open("episode-nothing-to-do", YAML).await;
+    session(&f, "01 a", true).await;
+    let calls = [
+        ("rename", json!({"id": "gone", "title": "01 b"})),
+        ("prune", json!({})),
+        ("merge", json!({"sources": ["gone"], "title": "01 b"})),
+        ("", json!({"title": "01 b", "episode": "gone"})),
+    ];
+    let mut faults: Vec<String> = Vec::new();
+    for (call, body) in calls {
+        let ask = async || match call {
+            "" => tool(&f, "memory_session_title", body.clone(), &key_of("01 a")).await,
+            _ => post(&f, &format!("/api/episodes/{call}"), body.clone()).await,
+        };
+        let connected = ask().await;
+        assert!(connected.get("error").is_none(), "{call}: {connected}");
+        let ready = f.svc.ensure_init_inner().await.unwrap();
+        let pid = "SELECT pg_backend_pid()";
+        let pid = ready.storage.client().query_one(pid, &[]).await.unwrap();
+        let held = ready.write.lock().await;
+        let mut waiting = Box::pin(ask());
+        waits_for_the_lock(&f, &mut waiting).await;
+        let pid: i32 = pid.get(0);
+        side.exec(&format!("SELECT pg_terminate_backend({pid})"))
+            .await;
+        gone(&ready, &side, pid).await;
+        drop(held);
+        let out = waiting.await;
+        if out.get("ok").is_some() || out.get("deleted").is_some() {
+            faults.push(format!("{call} answered {out}"));
+        }
+        let again = ask().await;
+        assert_eq!(again, connected, "{call}, made again");
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 /// A merge into an episode that lies below one of its sources puts it where
 /// the topmost of these stood, not below itself, where it would not count as
 /// a session.

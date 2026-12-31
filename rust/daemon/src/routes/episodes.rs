@@ -169,6 +169,13 @@ fn lookup<'a>(ws: &'a WriteState, key: &Value) -> Option<&'a Episode> {
     key.as_str().and_then(|id| ws.log.get(id))
 }
 
+/// First thing under the write lock: a call that waited on a lost connection
+/// fails, also when it would find nothing to save.
+fn connected(ready: &Ready) -> Result<(), Failure> {
+    let ended = |e: &str| Failure::Raised(e.to_string());
+    ready.still_connected().map_err(ended)
+}
+
 /// `EpisodeManager.remove`, once the bank holds the episode no more.
 fn remove(ws: &mut WriteState, id: &str) {
     if let Some(i) = ws.log.index(id) {
@@ -193,6 +200,7 @@ async fn rename(ready: &Arc<Ready>, id: Value, title: String) -> Result<Value, F
         return Ok(json!({"ok": false, "reason": refused.advice}));
     }
     let mut ws = ready.write.lock().await;
+    connected(ready)?;
     hashable(&id)?;
     let Some(i) = id.as_str().and_then(|id| ws.log.index(id)) else {
         return Ok(json!({
@@ -227,6 +235,7 @@ pub(crate) fn entry_counts(ready: &Ready) -> std::collections::HashMap<String, u
 /// memory. The episode log is not re-persisted.
 async fn prune(ready: &Arc<Ready>, include_open: bool) -> Result<Value, Failure> {
     let mut ws = ready.write.lock().await;
+    connected(ready)?;
     let counts = entry_counts(ready);
     let victims: Vec<String> = ws
         .log
@@ -327,6 +336,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
     let title = title_text(&body);
     let hint = body.get("hint").unwrap_or(&null);
     let mut ws = ready.write.lock().await;
+    connected(ready)?;
     let (mut sources, mut skipped_open, mut missing) = (Vec::new(), Vec::new(), Vec::new());
     for sid in source_ids(body.get("sources"))? {
         if !into.is_null() && py_eq(&sid, into) {

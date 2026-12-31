@@ -241,6 +241,7 @@ async fn retitle_session(
 ) -> Result<(Value, Option<(Vec<String>, String)>), ToolError> {
     let title = title.to_string();
     let mut ws = ready.write.lock().await;
+    ready.still_connected().map_err(internal)?;
     let client = ready.storage.client();
     let resolved = ws.resolve_handle(client, handle.as_deref()).await;
     let root = if let Some((id, _)) = resolved {
@@ -304,8 +305,6 @@ pub(crate) async fn retitle(
     i: usize,
     title: &str,
 ) -> Result<(), String> {
-    // With nothing to save it would answer from memory alone.
-    ready.still_connected()?;
     let mut row = ws.log.episodes[i].clone();
     row.title = title.to_string();
     let entries: Vec<i64> = if crate::mutants::active("mcp-session-title-no-entry-stamp") {

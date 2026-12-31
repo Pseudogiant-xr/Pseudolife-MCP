@@ -443,7 +443,10 @@ async fn pass_answers(
             match fault {
                 Answer::Lost => return Ok(()),
                 Answer::Held => state.release.notified().await,
-                Answer::Cut => return Ok(state.release.notified().await),
+                Answer::Cut => {
+                    state.release.notified().await;
+                    return Ok(());
+                }
             }
         }
         to_client.write_all(&answer).await?;
