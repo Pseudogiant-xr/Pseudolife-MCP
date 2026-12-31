@@ -190,6 +190,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
     # Issue #2721: an undo keeps what came after the dream.
+    "dream::run::preimage_tests::rollback_recorded::later::a_skip_never_quotes_a_forgotten_value_with_an_older_copy",
     "dream::run::preimage_tests::rollback_recorded::later::a_direct_removal_counts_even_when_undo_takes_the_last_member",
     "dream::run::preimage_tests::rollback_recorded::later::only_a_recorded_direct_removal_here_after_the_replacement_counts",
     "dream::run::preimage_tests::rollback_recorded::later::a_dream_removing_a_member_does_not_count_as_a_hand_clear",

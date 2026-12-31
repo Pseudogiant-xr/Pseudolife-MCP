@@ -598,10 +598,10 @@ never adds that mark. The token cannot name a note and is never carried
 as a source. Compaction keeps the latest such record while a scalar
 displaced earlier in a replayable dream could still return. If the slot
 is empty and a direct removal followed the replacement, undo leaves it
-empty with `skipped:already_gone`. The detail explains why and names the
-`previous_value` if undo can verify it in superseded history without a
-`sources_forgotten` mark. Earlier versions did not record direct removals,
-so one of those removals alone cannot stop the old value returning.
+empty with `skipped:already_gone`. The detail explains why and points to
+`memory_history` for the entity and attribute without quoting any value.
+Earlier versions did not record direct removals, so one of those removals
+alone cannot stop the old value returning.
 
 Not reachable over MCP, but ported for the dream (P1), which calls
 `set_members::set_add` / `set_remove` with them: the assistant-origin guards,

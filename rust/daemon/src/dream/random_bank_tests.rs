@@ -478,7 +478,17 @@ fn start<'a>(f: &'a Fixture, (op, args): &(Op, Value)) -> Call<'a> {
                 .map_err(|e| json!(format!("{e:?}")))?;
             Ok(Value::Null)
         }),
-        Undo => Box::pin(call(f, "memory_dream", args)),
+        Undo => Box::pin(async move {
+            let answer = call(f, "memory_dream", args).await?;
+            if let Some(details) = answer["details"].as_array() {
+                for detail in details {
+                    if detail["outcome"] == "skipped:already_gone" {
+                        assert!(detail.get("previous_value").is_none(), "{detail}");
+                    }
+                }
+            }
+            Ok(answer)
+        }),
         Merge => Box::pin(call(f, "memory_graph_review", args)),
         op => Box::pin(call(f, request(op).0, args)),
     }

@@ -437,7 +437,7 @@ fn why(outcome: &str) -> Option<&'static str> {
         }
         "skipped:deleted_later" => "This slot was deleted after the dream; it stays deleted.",
         REMOVED_BY_HAND => {
-            "A list item was removed by hand after this change, so undo left the slot empty."
+            "A list item was removed by hand after this change, so undo left the slot empty. Use memory_history with this entity and attribute to see older values."
         }
         "skipped:already_gone" => "What the dream wrote is not here any more.",
         _ => return None,
@@ -604,26 +604,12 @@ pub(crate) async fn rollback(
         if let Some(why) = why(&outcome) {
             detail.insert("why".into(), json!(why));
         }
-        if outcome == REMOVED_BY_HAND {
-            // A forget could have taken the slot or the displaced value's
-            // sources between reversals. Name only what is still in history.
-            let key = row.key();
-            if !in_doubt()
-                && let Some(prev) = &row.prev_value
-                && ready.cortex.snapshot().records.iter().any(|r| {
-                    r.key() == &key
-                        && r.kind == "scalar"
-                        && r.status == "superseded"
-                        && r.value == *prev
-                        && !crate::stores::sources::sources_forgotten(&r.provenance)
-                })
-            {
-                detail.insert("previous_value".into(), json!(prev));
-            }
-            detail.insert("outcome".into(), json!("skipped:already_gone"));
+        let outcome = if outcome == REMOVED_BY_HAND {
+            "skipped:already_gone"
         } else {
-            detail.insert("outcome".into(), json!(outcome));
-        }
+            &outcome
+        };
+        detail.insert("outcome".into(), json!(outcome));
         match contender {
             Contender::Restored(r) => {
                 detail.insert("contender_restored".into(), json!(r));

@@ -2020,7 +2020,7 @@ async fn clear_then_undo(compact: bool) {
     let rolled = rollback(&f.app, Some(json!(older))).await;
     left(&f.ready, "Dana", "team", &[], &rolled).await;
     assert_eq!(outcome(&rolled, "team"), "skipped:already_gone");
-    assert_eq!(rolled["details"][0]["previous_value"], "billing");
+    assert!(rolled["details"][0].get("previous_value").is_none());
 }
 
 #[tokio::test]
@@ -2068,7 +2068,7 @@ async fn a_direct_removal_counts_even_when_undo_takes_the_last_member() {
     let detail = &rolled["details"][0];
     assert_eq!(detail["entity"], "Dana");
     assert_eq!(detail["attribute"], "team");
-    assert_eq!(detail["previous_value"], "billing");
+    assert!(detail.get("previous_value").is_none());
     assert_eq!(detail["outcome"], "skipped:already_gone");
     assert!(
         detail["why"].as_str().unwrap().contains("removed"),
@@ -2139,4 +2139,63 @@ async fn only_a_recorded_direct_removal_here_after_the_replacement_counts() {
     for attr in attrs {
         left(&ready, "Dana", attr, &[("billing", "current")], &rolled).await;
     }
+}
+
+/// An older copy of the same text survives when the note behind the
+/// displaced copy is forgotten. No value belongs in the skip message.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_skip_never_quotes_a_forgotten_value_with_an_older_copy() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    fact(&app, "Dana", "team", "shipping", None).await;
+    left(
+        &ready,
+        "Dana",
+        "team",
+        &[("shipping", "current")],
+        &json!("second"),
+    )
+    .await;
+    let text = "Dana returned to billing.";
+    note(&svc, &ready, text, "agent").await;
+    let first = [said("Dana", "team", "billing", 0.9, Some(0))];
+    let first_id = pass_over(&svc, &ready, &[text], &first, &[]).await;
+    left(
+        &ready,
+        "Dana",
+        "team",
+        &[("billing", "current")],
+        &json!(first_id),
+    )
+    .await;
+    let second = [said("Dana", "team", "payments", 0.95, None)];
+    let id = pass_over(&svc, &ready, &[], &second, &[]).await;
+    member(&app, "Dana", "team", "support").await;
+    for item in ["payments", "support"] {
+        let args = json!({"entity":"Dana", "attribute":"team", "member":item});
+        let out = tool(&app, "memory_set_remove", args).await;
+        assert_eq!(out["action"], "member_removed", "{out}");
+    }
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope":"memory", "text":text}),
+    )
+    .await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    let rolled = rollback(&app, Some(json!(id))).await;
+    left(&ready, "Dana", "team", &[], &rolled).await;
+    assert_eq!(outcome(&rolled, "team"), "skipped:already_gone");
+    for value in ["billing", "payments"] {
+        assert!(!rolled.to_string().contains(value), "{rolled}");
+    }
+    assert!(
+        rolled["details"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("memory_history"),
+        "{rolled}"
+    );
 }
