@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "8dda13d563c8d15f",
+  "fingerprint": "53620d016628fb1a",
+  "reason": "Linux cli-store alone costs more: the queue judge scenarios and more recorded daemon scenarios, entered as an estimate of 10.0 minutes. Linux cli gains the unattended update cases, 6 seconds on a Linux dev box. No other shard changes."
+}

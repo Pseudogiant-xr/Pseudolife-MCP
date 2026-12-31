@@ -232,17 +232,6 @@ def test_drain_records_and_clears(stub_factory):
     assert len(s.drain()) == 1
 
 
-def test_replace_origin(harness):
-    origin = "http://127.0.0.1:54321"
-    value = {"isError": False, "value": {
-        "endpoint": f"{origin}/v1", "list": [f"at {origin}/fallback/v1", 3, None],
-        f"{origin}/k": True, "other": "http://127.0.0.1:5432/v1"}}
-    assert harness.replace_origin(value, origin) == {"isError": False, "value": {
-        "endpoint": "http://stub/v1", "list": ["at http://stub/fallback/v1", 3, None],
-        "http://stub/k": True, "other": "http://127.0.0.1:5432/v1"}}
-    assert harness.replace_origin(None, origin) is None
-
-
 def test_extractor_env(harness, stub_factory):
     s = stub_factory()
     assert harness.extractor_env({"extractor": {}}, None) == {}

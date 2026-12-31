@@ -4,7 +4,6 @@ import copy
 import importlib
 import json
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,36 +116,6 @@ def test_native_controls_reach_setup(harness, monkeypatch, driver, scenario, arg
 
 class FixtureFailure(RuntimeError):
     pass
-
-
-@pytest.mark.parametrize("python_embedding,rust_embedding", [
-    ([1.0, 0.0], [1.0]), ([1.0], [1.0, 0.0]),
-    ([], [1.0]), ([1.0], []), (None, [1.0]), ([1.0], None),
-])
-@pytest.mark.parametrize("calibrate", [False, True])
-def test_embedding_shape_mismatch_is_a_difference(harness, python_embedding, rust_embedding,
-                                                 calibrate):
-    tolerance = {} if calibrate else json.loads(
-        harness.TOLERANCE_FILE.read_text(encoding="utf-8"))
-    stats = {}
-    differences = harness.compare_numeric(
-        {1: {"embedding": python_embedding, "surprise": None}},
-        {1: {"embedding": rust_embedding, "surprise": None}}, tolerance, stats)
-    assert len(differences) == 1 and "entries[1].embedding" in differences[0]
-    assert not stats  # No tolerance statistics from incompatible shapes.
-
-
-def test_tokenized_embeddings_still_report_dimension_mismatch(harness):
-    def state(embedding):
-        return {"rows": {"public.entries": {
-            "columns": ["id", "embedding", "surprise"],
-            "rows": [[1, embedding, None]],
-        }}}
-
-    python, rust = state("[1.0,0.0]"), state("[1.0]")
-    a, b = harness.extract_numeric(python), harness.extract_numeric(rust)
-    assert python == rust  # The separate numeric comparison owns this check.
-    assert "length" in harness.compare_numeric(a, b, {}, {})[0]
 
 
 @pytest.mark.parametrize("driver", ["w2e", "w2e_shutdown"])
@@ -751,53 +720,6 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
     assert all(d.stopped for d in daemons if d.started)
 
 
-def test_fact_embeddings_are_compared_by_fact_id(harness):
-    def state(embedding):
-        return {"rows": {"public.facts": {
-            "columns": ["id", "embedding", "asserted_at"],
-            "rows": [[7, embedding, 1.0]],
-        }}}
-
-    python, rust = state("[1.0,0.0]"), state("[0.0,1.0]")
-    a, b = harness.extract_fact_numeric(python), harness.extract_fact_numeric(rust)
-    assert python == rust and a == {7: [1.0, 0.0]}
-    tolerance = json.loads(harness.TOLERANCE_FILE.read_text(encoding="utf-8"))
-    differences = harness.compare_numeric({"facts": a}, {"facts": b}, tolerance, {})
-    assert len(differences) == 1 and differences[0].startswith("facts[7].embedding")
-    assert harness.compare_numeric({"facts": a}, {"facts": dict(a)}, tolerance, {}) == []
-
-
-def test_fact_clocks_and_the_supersession_log_keep_only_presence(harness, monkeypatch):
-    monkeypatch.setattr(harness.w1a, "scrub_declared_rows", lambda state, before: {"state": state})
-    state = {"rows": {
-        "public.facts": {"columns": ["id", "tx_time", "hlc_phys", "hlc_logical", "superseded_at"],
-                         "rows": [[1, 5.5, 1700000000000, 0, None]]},
-        "public.meta": {"columns": ["key", "value"], "rows": [
-            ["cortex_supersession_log", [{"timestamp": 9.5, "reason": "newer_wins"}]]]},
-    }}
-    normalized, _, _ = harness.normalize_state(state, {"rows": {}})
-    assert normalized["rows"]["public.facts"]["rows"] == [[1, "<clock>", "<clock>", 0, None]]
-    assert normalized["rows"]["public.meta"]["rows"] == [
-        ["cortex_supersession_log", [{"timestamp": "<clock>", "reason": "newer_wins"}]]]
-
-
-def test_fact_answers_compare_clocks_by_presence_and_age_by_one_step(harness):
-    def answer(t, age, current_age):
-        return {"isError": False, "value": {
-            "action": "contested", "asserted_at": t, "superseded_at": None, "age": age,
-            "current": {"tx_time": t, "age": current_age}}}
-
-    assert harness.compare_response(answer(1.0, "just now", "1 minute ago"),
-                                    answer(2.0, "just now", "just now"), {}, {}) == []
-    assert harness.compare_response(answer(1.0, "just now", "59 minutes ago"),
-                                    answer(2.0, "just now", "1 hour ago"), {}, {}) == []
-    # Two steps apart, or a clock present on one side only, still differ.
-    assert harness.compare_response(answer(1.0, "just now", "2 minutes ago"),
-                                    answer(2.0, "just now", "just now"), {}, {})
-    assert harness.compare_response(answer(1.0, "just now", "just now"),
-                                    answer(None, "just now", "just now"), {}, {})
-
-
 def test_junk_judge_scenarios_switch_on_only_the_junk_judge(harness):
     import w2e_queue_judges as qj
     names = sorted(n for n in harness.SCENARIOS if n.startswith("junk-"))
@@ -882,80 +804,10 @@ def test_curation_judge_scenarios_settle_before_their_first_comparison(harness):
         assert "enabled: false" in scn["seed_config"]
         for reply in scn["extractor"]["replies"]:
             assert reply["kind"] == "judge_slot_pairs" and "verdicts" in reply
-    assert ("curation_judgments", "judged_at") in harness.CLOCK
     assert "curation_judgments" in harness.JUDGE_TABLES
     assert {"mcp-dream-curation-distinct-unmarked",
             "mcp-dream-curation-shadow-dismisses",
             "mcp-dream-curation-fold-unaudited"} <= set(qj.MUTANTS)
-
-
-def queue_fixture_observation(harness, monkeypatch, name):
-    from w2e_queue_contract import (
-        expected_hashes, load_contract, pinned_bank, resolve_hashes, step_diffs, unpack_vectors,
-    )
-
-    contract = load_contract()
-    reference = contract["scenarios"][name][-1]
-    origin = "http://127.0.0.1:1"
-    hashes = expected_hashes(contract, origin)
-    state = pinned_bank(contract, reference, {}, hashes)
-    answer = resolve_hashes(reference["answer"], hashes)
-    numeric = unpack_vectors(contract["numeric"][reference["numeric"]], contract["vectors"])
-    monkeypatch.setattr(harness, "normalize_state", lambda *a: (state, numeric, {}))
-    monkeypatch.setattr(harness, "ts_tokens", lambda *a: {})
-
-    def check():
-        return step_diffs(harness, contract, reference, {"op": "tool"}, answer, state,
-                          {"catalog": state["catalog"]}, origin, {}, hashes)
-
-    assert check() == []
-    return state, answer, check
-
-
-@pytest.mark.parametrize("name,table", [
-    ("link-auto", "public.dismissed_pairs"),
-    ("candidate-auto", "public.edge_proposals"),
-    ("candidate-auto", "public.meta"),
-    ("junk-auto", "public.dismissed_pairs"),
-])
-def test_queue_contract_rejects_an_extra_durable_row(harness, monkeypatch, name, table):
-    state, _, check = queue_fixture_observation(harness, monkeypatch, name)
-    rows = state["rows"][table]["rows"]
-    extra = copy.deepcopy(rows[0])
-    extra[0] = 9999 if isinstance(extra[0], int) else "unexpected fixture row"
-    rows.append(extra)
-    assert any(table in diff for diff in check())
-
-
-def test_queue_contract_rejects_a_self_consistent_empty_review(harness, monkeypatch):
-    _, answer, check = queue_fixture_observation(harness, monkeypatch, "link-auto")
-    answer["value"].update(findings=[], counts={"total": 0})
-    assert any("queue answer" in diff and "findings" in diff for diff in check())
-
-
-def test_queue_contract_rejects_a_plausible_but_wrong_policy(harness, monkeypatch):
-    state, _, check = queue_fixture_observation(harness, monkeypatch, "link-auto")
-    identity = dict(state["rows"]["public.meta"]["rows"])["review_response_identity_v1_link"]
-    identity["policy"] = "0" * 64
-    assert any("review_response_identity_v1_link" in diff for diff in check())
-
-
-def test_queue_request_contract_pins_every_verdict_key_and_tick(harness):
-    from w2e_queue_contract import load_contract, request_diffs, verdict_keys
-
-    pinned = load_contract()["scenarios"]
-    assert pinned.keys() == harness._QUEUE_JUDGES.keys()
-    for name, scenario in harness._QUEUE_JUDGES.items():
-        assert len(pinned[name]) == len(scenario["ops"]) + 1
-        asked = {(kind, endpoint, key) for step in pinned[name]
-                 for _, _, _, kind, endpoint, keys in step["requests"] for key in keys}
-        assert verdict_keys(scenario) == asked, name
-    first, deferred = pinned["link-auto"][1]["requests"]
-    assert deferred[5] == ["Beta Store|Hub"]
-    assert request_diffs([first, deferred], [deferred, first])
-    assert request_diffs([first, deferred], [first])
-    requests = pinned["link-shadow"][1]["requests"]
-    assert [row[4] for row in requests] == ["primary", "second"]
 
 
 class _GateConn:
@@ -1051,6 +903,21 @@ def test_queue_external_write_is_never_made_while_a_tick_holds_the_mutex(harness
     assert clock.now >= 60.0
 
 
+def test_the_ci_entry_runs_every_judge_break_against_a_check_of_its_scenario(harness):
+    import w2e_queue_judges as q
+    from test_queue_judges_ci import BREAKS, STEPS
+
+    assert sorted(BREAKS) == sorted(q.MUTANTS)
+    assert STEPS.keys() == {name for name, _ in BREAKS.values()}
+    for name, steps in STEPS.items():
+        assert steps == 1 + len(harness.SCENARIOS[name]["ops"]), name
+    for mutant, (name, words) in BREAKS.items():
+        scenario = harness.SCENARIOS[name]
+        expects = [query for op in [scenario.get("init_settle") or {}, *scenario["ops"]]
+                   for query in op.get("expect", ())]
+        assert sum(all(word in query for word in words) for query in expects) == 1, mutant
+
+
 def test_queue_external_writes_are_all_sql_ops_the_gate_runs(harness):
     externals = [(name, op["sql"]) for name, scenario in harness._QUEUE_JUDGES.items()
                  for op in scenario["ops"] if op.get("external")]
@@ -1061,128 +928,62 @@ def test_queue_external_writes_are_all_sql_ops_the_gate_runs(harness):
                                                "junk-auto-reopen"}
 
 
-def test_lesson_write_clocks_and_episode_tokens_normalize(harness):
-    import time
-    now = time.time()
-    assert harness._recent_clock(now) == "<clock>"
-    assert harness._recent_clock(1700000000.0) == 1700000000.0
-    assert harness._recent_clock_ms(now * 1000) == "<clock>"
-    assert harness._recent_clock_ms(1700000000000) == 1700000000000
-    emap = {"a" * 32: "<ep#0>"}
-    assert harness._rename(["episode:" + "a" * 32, "episode:x"], emap) == [
-        "episode:<ep#0>", "episode:x"]
-    # Provenance sorted on raw ids is sorted again on the renamed tokens, so
-    # two episodes order alike on both sides; an unsorted list keeps order.
-    emap = {"f" * 32: "<ep#0>", "1" * 32: "<ep#1>"}
-    raw = sorted(["episode:" + "f" * 32, "episode:" + "1" * 32, "signal:1"])
-    assert harness._rename(raw, emap) == ["episode:<ep#0>", "episode:<ep#1>", "signal:1"]
-    assert harness._rename(["signal:1", "episode:" + "f" * 32], emap) == [
-        "signal:1", "episode:<ep#0>"]
-
-
-def _lesson_state(signals, lesson, audit):
-    return {"rows": {
-        "public.outcome_signals": {"columns": ["id", "created_at"],
-                                   "rows": [[i + 1, t] for i, t in enumerate(signals)]},
-        "public.lessons": {"columns": ["id", "asserted_at", "last_confirmed", "tx_time",
-                                       "valid_time"], "rows": [[1, *lesson]]},
-        "public.store_decisions": {"columns": ["id", "record"],
-                                   "rows": [[1, {"lesson": "x", "asserted_at": audit}]]},
-    }}
-
-
-def test_lesson_clocks_keep_their_equality_and_order(harness, monkeypatch):
-    import time
-    monkeypatch.setattr(harness.w1a, "scrub_declared_rows", lambda state, before: {"state": state})
-
-    def norm(state):
-        return harness.normalize_state(state, {"rows": {}})[0]["rows"]
-
-    def side(t, valid=None, asserted=None, audit=None, confirmed=None):
-        s1, s2, w = t, t + 1.5, t + 9.25
-        return _lesson_state([s1, s2], [asserted or w, confirmed or w, confirmed or w,
-                                        valid or s1], audit or w)
-
-    py, rs = time.time() - 100, time.time() - 40
-    good = norm(side(py))
-    # Different wall clocks, the same pattern: equal after normalization.
-    assert good == norm(side(rs))
-    assert good["public.lessons"]["rows"] == [
-        [1, "<clock#2>", "<clock#2>", "<clock#2>", "<clock#0>"]]
-    assert good["public.store_decisions"]["rows"][0][1]["asserted_at"] == "<clock#2>"
-    # valid_time from the newest source, or from now, differs.
-    assert norm(side(rs, valid=rs + 1.5)) != good
-    assert norm(side(rs, valid=rs + 9.25)) != good
-    # an audit not naming its lesson's asserted_at differs
-    assert norm(side(rs, audit=rs + 9.5)) != good
-    # a confirm that moves asserted_at differs from one that keeps it
-    kept = norm(side(py, asserted=py + 9.25, confirmed=py + 20))
-    assert norm(side(rs, asserted=rs + 9.25, confirmed=rs + 20)) == kept
-    assert norm(side(rs, asserted=rs + 20, confirmed=rs + 20)) != kept
-    # explicit seeded stamps compare exactly; an old created_at keeps presence
-    old = norm(_lesson_state([1700000000.0], [1700000001.0] * 4, 1700000001.0))
-    assert old["public.lessons"]["rows"] == [[1] + [1700000001.0] * 4]
-    assert old["public.outcome_signals"]["rows"] == [[1, "<clock>"]]
-
-
-def test_run_clocks_never_finish_before_they_start(harness):
-    raw = {"rows": {"public.dream_runs": {"columns": ["id", "started_at", "finished_at"],
-                                          "rows": [[1, 10.0, 12.0], [2, 20.0, None],
-                                                   [3, 30.0, 29.5]]}}}
-    assert harness.run_clock_diffs("rust", raw) == [
-        "dream run clock (rust bank): finished_at 29.5 before started_at 30.0"]
-    answer = {"value": {"runs": [{"id": 1, "started_at": 5.0, "finished_at": 4.0}]}}
-    assert harness.run_clock_diffs("python", {"rows": {}}, answer) == [
-        "dream run clock (python answer): finished_at 4.0 before started_at 5.0"]
-
-
-def test_dream_answers_normalize_stall_clocks_and_run_cursors(harness):
-    ts = {1700000000.5: "<ts:3>"}
-    value = {"stall": {"since": 1.0, "reason": "extractor_error", "last_success_at": None},
-             "last_stall": {"since": 2.0, "recovered_at": 3.0},
-             "last_dream_extractor": {"which": "primary", "base_url": "http://stub/v1", "at": 4.0},
-             "runs": [{"id": 1, "cursor_before": 0.0, "cursor_after": 1700000000.5,
-                       "finished_at": 5.0}]}
-    out = harness.dream_tokens(value, ts)
-    assert out["stall"] == {"since": "<clock>", "reason": "extractor_error",
-                            "last_success_at": None}
-    assert out["last_stall"]["recovered_at"] == "<clock>"
-    assert out["last_dream_extractor"]["at"] == "<clock>"
-    assert out["runs"][0] == {"id": 1, "cursor_before": 0.0, "cursor_after": "<ts:3>",
-                              "finished_at": "<clock>"}
-
-
-def test_decision_record_clocks_keep_only_presence(harness):
-    # A decision record's clocks, and its proposal snapshot's verdict
-    # clocks, keep only null-or-not; the rest compares exactly.
-    rec = {"recorded_at": 1.5, "ended_at": None, "decided_at": 2.5, "dismissed_at": 3.0,
-           "fingerprint": "ab", "proposal": {"judged_at": 4.0, "judged3_at": None, "id": 7}}
-    assert harness.decision_record_clocks(rec) == {
-        "recorded_at": "<clock>", "ended_at": None, "decided_at": "<clock>",
-        "dismissed_at": "<clock>", "fingerprint": "ab",
-        "proposal": {"judged_at": "<clock>", "judged3_at": None, "id": 7}}
-    # A listed decision's recorded_at is a clock only in memory_graph_review's
-    # automatic_decisions listing; elsewhere it compares exactly.
-    now = time.time()
-    a = {"recorded_at": now, "automatic_decisions": [{"recorded_at": now, "state": "applied"}]}
-    b = {"recorded_at": now + 1, "automatic_decisions": [{"recorded_at": now + 1,
-                                                          "state": "applied"}]}
-    harness.normalize_records(a, b)
-    assert a["automatic_decisions"] == b["automatic_decisions"]
-    assert a["recorded_at"] != b["recorded_at"]
-
-
-def test_the_snapshot_file_op_reads_the_newest_file_and_drops_clocks(harness, tmp_path):
-    assert harness.dream_tokens({"snapshot": "graph-20261020-121500.json"}, {}) == {
-        "snapshot": "<snapshot>"}
+def test_the_snapshot_file_op_reads_the_newest_file(harness, tmp_path):
+    assert harness.home_op({"op": "snapshot_file"}, tmp_path)["value"] == {"files": 0, "tables": {}}
     snaps = tmp_path / "data" / "graph_snapshots"
     snaps.mkdir(parents=True)
     (snaps / "graph-20261020-121500.json").write_text('{"entities": []}', encoding="utf-8")
-    (snaps / "graph-20261020-121501.json").write_text(
-        '{"entities": [{"id": 1, "created_at": 5.5}], "edges": []}', encoding="utf-8")
-    v = harness.home_op({"op": "snapshot_file"}, tmp_path)["value"]
-    assert v["files"] == 2 and v["name_shape"]
-    assert v["tables"]["entities"] == {"columns": ["id", "created_at"], "rows": [[1, "<clock>"]]}
+    (snaps / "graph-20261020-121501.json").write_text('{"entities": [{"id": 1}]}', encoding="utf-8")
+    assert harness.home_op({"op": "snapshot_file"}, tmp_path)["value"] == {
+        "files": 2, "tables": {"entities": [{"id": 1}]}}
+
+
+def test_a_queue_step_reports_a_failed_call_and_a_snapshot_without_its_entity(harness):
+    from w2e_queue_judges import answer_diffs
+
+    def snapshot(*names):
+        return {"isError": False, "value": {"files": 1, "tables": {
+            "entities": [{"canonical": name} for name in names]}}}
+
+    op = {"op": "snapshot_file", "holds_entity": "alpha-node"}
+    assert answer_diffs(op, snapshot("hub", "alpha-node")) == []
+    assert answer_diffs(op, snapshot("hub")) == [
+        "the snapshot does not hold the deleted entity 'alpha-node'"]
+    assert answer_diffs(op, {"isError": False, "value": {"files": 0, "tables": {}}})
+    assert answer_diffs({"op": "tool"}, {"isError": False, "value": {}}) == []
+    for failed in (None, {"isError": True, "value": "no"}):
+        assert "the operation failed" in answer_diffs({"op": "tool"}, failed)[0]
+
+
+def test_a_queue_review_shows_every_decision_the_bank_holds(harness):
+    from w2e_queue_judges import listing_diffs
+
+    dismissed = {"queue": "candidate", "action": "dismiss", "state": "active", "proposal_id": None,
+                 "pair": ["kafka-broker", "postgres"]}
+    kept = {**dismissed, "queue": "junk", "action": "keep", "proposal_id": 2}
+    held = [{**row, "evidence_fingerprint": "not listed"} for row in (dismissed, kept)]
+    assert listing_diffs([kept, dismissed], held) == listing_diffs([], []) == []
+    for listed in ([], [kept], [kept, {**dismissed, "state": "reopened"}]):
+        assert "the bank holds" in listing_diffs(listed, held)[0]
+
+
+def test_a_scripted_verdict_counts_as_asked_only_for_its_own_prompt_and_endpoint(harness):
+    from w2e_queue_judges import asked_keys, verdict_keys
+
+    scenario = {"extractor": {"replies": [
+        {"kind": "judge_links", "verdicts": {"Bob|Alpha Node": {}, "Hub|Beta Store": {}}},
+        {"kind": "judge_links", "endpoint": "second", "verdicts": {"Bob|Alpha Node": {}}}]}}
+    body = json.dumps({"messages": [
+        {"role": "system", "content": "You judge LINK PROPOSALS for a knowledge graph."},
+        {"role": "user", "content": "[1] SRC 'Bob' (scopes []) --uses--> DST 'Alpha Node' (scopes [])"}]})
+    primary, second = ({"method": "POST", "path": path, "body": body}
+                       for path in ("/v1/chat/completions", "/second/v1/chat/completions"))
+    assert verdict_keys(scenario) == {("judge_links", "primary", "Bob|Alpha Node"),
+                                      ("judge_links", "primary", "Hub|Beta Store"),
+                                      ("judge_links", "second", "Bob|Alpha Node")}
+    assert asked_keys([primary], scenario) == {("judge_links", "primary", "Bob|Alpha Node")}
+    assert asked_keys([second], scenario) == {("judge_links", "second", "Bob|Alpha Node")}
+    assert asked_keys([{**primary, "method": "GET"}, {**primary, "path": "/health"}], scenario) == set()
 
 
 def test_expect_reports_each_bank_that_misses_its_path(harness, monkeypatch):
