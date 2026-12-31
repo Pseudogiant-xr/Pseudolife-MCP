@@ -1,4 +1,4 @@
-### Fixed (2026-12-31 — A Docker that does not answer is told as that) [#2764] [#2766]
+### Fixed (2026-12-31 — A Docker that does not answer is told as that) [#2764]
 
 - When Docker was installed but could not be reached (not started, no
   permission, a context that is gone), several commands read its words as "this
@@ -16,4 +16,4 @@
   `127.0.0.1` updated the apps and said nothing about the server when the
   Docker in use has no container of it. It now adds one line: the server was
   not updated, and how to update it, in another Docker on this computer or on
-  another computer behind a tunnel. The apps are updated as before.
+  another computer behind a tunnel. The apps are updated as before. (#2766)
