@@ -255,15 +255,14 @@ What each part keeps on disk once it is installed:
 | The daemon's image | about 0.3 GB (measured 2026-11-10) |
 | The daemon's pinned models, downloaded once into their own volume | about 2.5 GB |
 | The PostgreSQL image, built at install | about 0.6 GB (measured 2026-08-20) |
-| The extractor sidecar's image, built once, with its model inside | ~11.8 GB (measured 2026-08-20) |
+| The extractor sidecar's image | 1.2 GB (measured 2027-01-01) |
+| The extractor sidecar's model, downloaded once into its own volume | 5.3 GB |
 | The `pseudolife-mcp` client | about 18 MB as a download (release 0.33.0, Linux) |
 
-`claude-only`, `openai-only` and `endpoint` run no sidecar, so its image is
-never built or pulled: such an install is ~11.8 GB lighter. Your memory
-itself is in the two data volumes and grows with what the agents store.
+`claude-only`, `openai-only` and `endpoint` run no sidecar: such an
+install is ~6.5 GB lighter. Your memory itself is in the two data volumes and grows with what the agents store.
 
-Building the sidecar needs far more free disk than its finished image,
-and the installer needs free disk before it starts: the measured figures
+The installer needs free disk before it starts: the measured figures
 for a whole install are in the README, under
 [What it costs](../../README.md#what-it-costs). What the installer asks
 for, part by part, is in the disk table under
@@ -326,36 +325,23 @@ fit is refused, with both numbers and the modes that need less.
 | What is still to be installed | Free disk asked for | Peak use |
 |---|---|---|
 | The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
-| The local extractor (`sidecar` and the `-fallback` modes), in addition | 18 GB | 17 GB |
-| The same on Docker's older image store | 7 GB | 6.2 GB |
-| A switch to the local extractor on an installed host | 27 GB (older store: 9 GB) | 17 GB (6.2 GB) |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.8 GB |
 
-- Measured on 28 December 2026 on Ubuntu 24.04 with Docker 29.1.3. The 17 GB
-  are calculated from a build with a smaller model (2.6 GB instead of 5.3 GB);
-  the same calculation for the older store gave what a build with the real
-  model used there.
-- Docker 29 keeps new images in containerd's store, which holds the model
-  three times: packed, unpacked and in the build cache. A host upgraded from
-  Docker 28 keeps the older store, which holds it once.
-- A switch asks for 9 GB more on the newer store: the installer then also
-  replaces PostgreSQL's container, and backs the bank up first.
-- Of the 17 GB, 5.3 GB are build cache. The installer leaves it, because
-  without it the next build downloads the model again.
+- The daemon's figures were measured on 28 December 2026 on Ubuntu 24.04 with
+  Docker 29.1.3, the local extractor's on 1 January 2027 with Docker 29.
 - Whatever the mode, have 9 GB free: later steps refuse below 8 GiB on the disk
   of your home folder, and a backup before an update needs the same.
 - What the host already has is not asked for again, so a rerun on an installed
   host is not refused for space it does not use.
-- An extractor image from an older release stays as it is, and the installer
-  says so. That holds with a `build:` of your own in
-  `docker-compose.override.yml` too. To have it built again, from this
-  release's recipe or your own, check the free space first: once the image is
-  gone, the installer asks for 27 GB (older store: 9 GB). Then remove it
-  (`docker rm -f pseudolife-mcp-extractor`, then `docker image rm
-  pseudolife-extractor:gemma4-e4b`) and run the installer again.
+- With an extractor image from an older release, which has the model inside, the
+  installer copies the model into its volume and then removes that image. It
+  needs 7.3 GB free for the second copy; with less, the extractor stays on the
+  old image and the installer says so
+  ([the sidecar's model](dreaming.md#the-sidecars-model)).
 - The installer says what it can need, and goes on, where it cannot tell
   exactly: after an install that broke off, with a
   `docker-compose.override.yml` of your own that changes the extractor (it may
-  build a smaller model), with Docker Desktop (its data is on a virtual disk of
+  use a smaller model), with Docker Desktop (its data is on a virtual disk of
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
 
@@ -927,15 +913,14 @@ Choose one path, then redeploy with the same env file:
   `PSEUDOLIFE_DREAM_MODEL` to the shim's model. The CLI must be signed in
   on that host. [Shim setup](dreaming.md) has the platform details, and
   [Linux and Docker Engine notes](#linux-and-docker-engine-notes) the host firewall.
-- **CPU sidecar (explicit local build):** the extractor image is not
-  published on GHCR. In a checkout, opt into
+- **CPU sidecar:** in a checkout, opt into
   [`ops/docker-compose.stack-extractor.yml`](../../ops/docker-compose.stack-extractor.yml)
   as a second file; set `PSEUDOLIFE_DREAM_BASE_URL` to
   `http://pseudolife-extractor:8081/v1` and `PSEUDOLIFE_DREAM_MODEL=extractor`.
   Run `docker compose --env-file "$HOME/pseudolife-stack/.env" -f
-  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up -d
-  --build`. This path needs the checkout/build context and a manager that
-  supports local builds; keep the default two-image file for GHCR-only hosts.
+  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up
+  -d`. Nothing is built: its first start downloads the model (5.3 GB) into a
+  Docker volume.
 
 Run directly, `pseudolife-mcp extractor-shim install-autostart claude|codex`
 registers the stable `pseudolife-mcp` launcher (a checkout build registers

@@ -1576,6 +1576,7 @@ impl Update {
                 .into_iter()
                 .collect(),
         );
+        self.current_context = Some((context.args.clone(), env.clone()));
         let project = context.running["Config"]["Labels"]["com.docker.compose.project"]
             .as_str()
             .unwrap_or("pseudolife-mcp")

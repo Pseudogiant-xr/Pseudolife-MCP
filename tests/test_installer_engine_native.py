@@ -526,19 +526,24 @@ def test_engine_stage_keeps_the_installed_engine_and_refuses_python(tmp_path, sc
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("keep", [False, True], ids=["builds-the-extractor", "keeps-the-extractor"])
-def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
-    """The disk check's decision to keep a working extractor image (issue
-    #2732) is one overlay more, after the engine's."""
+@pytest.mark.parametrize("answer", [0, 10, 1, None],
+                         ids=["model-in-its-volume", "extractor-stays-on-the-old-image", "refused", "no-local-extractor"])
+def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, answer):
+    """The local extractor's model is settled first (`installer
+    extractor-model`): one that stays on an older release's image is one
+    overlay more, after the engine's."""
+    keep = answer == 10
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 7. bring the stack up", "# -- 8b. Claude Code plugin")
         ps = _PowerShell(tmp_path)
         state = (f"function Invoke-InstallerState {{ Add-Content -LiteralPath '{ps.calls}' -Value ('state|' + (@($args) -join ' ')); "
                  "'{\"action\":\"start\"}' }\n")
         proc = ps.run("$ClientOnly=$false\n$composeEngine='rust'\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n"
-                      f"$repo='/repo'\n$diskKeepExtractor=${str(keep).lower()}\n"
+                      f"$repo='/repo'\nfunction Test-ExtractorDisablesSidecar {{ ${str(answer is None).lower()} }}\n"
                       "$overrideFile='missing.yml'\n$engineFiles=@('C:\\fixture\\engine.yml')\n"
-                      + state + ps.stub_function("docker") + ps.stub_function("Invoke-NativeHelper") + stage)
+                      + state + ps.stub_function("docker")
+                      + f"function Invoke-NativeHelper {{ Add-Content -LiteralPath '{ps.calls}' -Value ('Invoke-NativeHelper|' + ($args -join ' ')); "
+                      f"$global:LASTEXITCODE = if ($args[0] -eq 'extractor-model') {{ {answer or 0} }} else {{ 0 }} }}\n" + stage)
         calls, output, overlay = ps.logged(), _output(proc), "C:\\fixture\\engine.yml"
     else:
         variants = _bash_variants()
@@ -548,12 +553,21 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
         stage = _stage(script, "# ── 7. bring the stack up", "# ── 8b. Claude Code plugin")
         proc = shell.run("CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\nenv_file=fixture.env\ncompose_file=fixture.yml\n"
                          "override_file=missing.yml\nengine_files=(/fixture/engine.yml)\n"
-                         + ("repo=/repo\nDISK_KEEP_EXTRACTOR=1\n" if keep else "") +
+                         "repo=/repo\nset -euo pipefail\n"
+                         f"extractor_disables_sidecar() {{ {'true' if answer is None else 'false'}; }}\n"
                          'installer_state() { printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
                          'native_helper() { if [ "$1" = json-field ]; then cat >/dev/null; echo start;'
-                         ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi; }\n'
+                         ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi;'
+                         f' if [ "$1" = extractor-model ]; then return {answer or 0}; fi; }}\n'
                          + stage)
         calls, output, overlay = shell.logged(), proc.stdout + proc.stderr, "/fixture/engine.yml"
+    settled = [call for call in calls if call.startswith("Invoke-NativeHelper|extractor-model ")]
+    assert len(settled) == (answer is not None), calls
+    if settled:
+        assert calls[0] == settled[0] and f"--overlay {overlay}" in settled[0], calls
+    if answer == 1:
+        assert proc.returncode == 1 and len(calls) == 1, (output, calls)
+        return
     assert proc.returncode == 0, output
     # The native step brings the stack up (issue #2363) with the same files.
     [up_call] = [call for call in calls if call.startswith("Invoke-NativeHelper|postgres ")]

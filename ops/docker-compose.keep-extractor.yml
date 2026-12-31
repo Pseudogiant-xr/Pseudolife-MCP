@@ -1,7 +1,9 @@
-# The installers add this file where the host has a working extractor image of
-# an older release (issue #2732): Compose then builds nothing for the service
-# and starts the image that is there. Building it again would take about 17 GB
-# of disk and download the 5.3 GB model once more.
+# The installers add this file while the local extractor stays on the image
+# that an older release built with the model inside (`pseudolife-mcp installer
+# extractor-model` says when: the model in it is your own, the disk has no room
+# for a second copy, or the new image did not answer). Compose then builds and
+# downloads nothing for the service.
 services:
   pseudolife-extractor:
     build: !reset null
+    image: pseudolife-extractor:gemma4-e4b
