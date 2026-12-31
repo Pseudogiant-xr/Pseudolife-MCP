@@ -24,8 +24,8 @@ from . import hosted, matrix
 from .hosted import (
     CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
     Receipt, Result, Unavailable, client_engine, codex_probe, command, engine_env, explain, get, installer,
-    native_path, prepare_codex, published_release, read_tail, registered_session, require, session, sha256,
-    write_json,
+    native_path, only_the_dreamer_is_missing, prepare_codex, published_release, read_tail, registered_session,
+    require, session, sha256, write_json,
 )
 
 
@@ -842,17 +842,6 @@ def stock_upgrade(receipt, release, repo, profile, peer, scratch):
         docker_rollback(receipt, peer, previous, report)
     require(upgraded, "The unmodified v0.24.0 release updater reached a healthy selected release.")
     raise Unavailable("The stock v0.24.0 transition ran. The ledger also requires the separate v0.23.x client start.")
-
-
-def only_the_dreamer_is_missing(result):
-    """Whether doctor found nothing wrong but the Codex sign-in: the hosted
-    machine has none, so its openai-only dreamer cannot run."""
-    report = result.json()
-    return bool(result.code == 1 and isinstance(report, dict) and report.get("error") == "SetupIncomplete"
-            and re.match(r"(no extractor can be reached|Pseudolife-MCP: dreams stalled since [^()]+ \([^()]+\))"
-                         r": the Codex CLI is signed out on ", str(report.get("dreams")))
-            and not any(str(report.get(key, "")).startswith("missing: ")
-                        for key in ("codex_hooks", "claude_code_hooks")))
 
 
 def ordinary(receipt, release, repo, profile, peer, scratch):

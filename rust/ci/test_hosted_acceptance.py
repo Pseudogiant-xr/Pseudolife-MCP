@@ -42,14 +42,12 @@ def test_hosted_acceptance_is_dispatch_only():
 
 
 def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
-    from ops.acceptance.hosted_linux import only_the_dreamer_is_missing
-
     report = {"ok": False, "error": "SetupIncomplete", "codex_hooks": "current",
               "dreams": "no extractor can be reached: the Codex CLI is signed out on the machine running the "
                         "Pseudolife daemon; sign it in there: run `codex login`."}
 
     def judged(code=1, **changes):
-        return only_the_dreamer_is_missing(hosted.Result(code, json.dumps({**report, **changes}).encode(), 0))
+        return hosted.only_the_dreamer_is_missing(hosted.Result(code, json.dumps({**report, **changes}).encode(), 0))
 
     assert judged()
     # The same cause once a dream failed on it.
@@ -64,7 +62,7 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
                   "the Claude Code CLI is signed out on this machine."):
         assert not judged(dreams=f"no extractor can be reached: {cause}")
     assert not judged(codex_hooks="missing: allowed for Codex")
-    assert not only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
+    assert not hosted.only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The hosted subprocess harness is POSIX-only")
