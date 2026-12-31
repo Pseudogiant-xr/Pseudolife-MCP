@@ -94,13 +94,11 @@ impl Ready {
     /// it may have saved what memory does not show yet: the answer is then the
     /// error this call's own save would give (#2486). A `COMMIT` refused on a
     /// session that lives changed nothing, so it stops no call here.
-    pub(crate) fn still_connected(&self) -> Result<(), crate::mcp::dispatch::ToolError> {
-        if self.storage.client().is_closed() {
-            return Err(crate::fact_set::internal(
-                "the PostgreSQL connection was lost while the call waited",
-            ));
+    pub(crate) fn still_connected(&self) -> Result<(), &'static str> {
+        match self.storage.client().is_closed() {
+            true => Err("the PostgreSQL connection was lost while the call waited"),
+            false => Ok(()),
         }
-        Ok(())
     }
 
     /// `self._hlc.tick()`, with the clock re-seeded first from the stored

@@ -1312,7 +1312,7 @@ async fn retire_slots(
     audited: bool,
 ) -> Result<usize, ToolError> {
     let _ws = ready.write.lock().await;
-    ready.still_connected()?;
+    ready.still_connected().map_err(internal)?;
     let now = episodes::now();
     // Nothing current here is the answer even while the lessons cannot be
     // caught up with the bank, which only ever retires more of them.
