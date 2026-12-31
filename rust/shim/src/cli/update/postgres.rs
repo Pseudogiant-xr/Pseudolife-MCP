@@ -45,8 +45,6 @@ pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
 /// on a large or busy bank, which costs a crash recovery in the health wait
 /// that follows; two minutes is a generous bound, not a measured one.
 const PG_STOP_TIMEOUT: &str = "120";
-/// The longest tag Docker accepts.
-const MAX_TAG: usize = 128;
 /// The label Compose stamps on a container with its service's hash.
 pub(crate) const CONFIG_HASH: &str = "com.docker.compose.config-hash";
 /// Succeeds only while a running server uses the data directory `$1`: its
@@ -604,6 +602,9 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
     let (repository, tag) = repository_and_tag(image);
     format!("{repository}:{tag}-{suffix}")
 }
+
+/// The longest tag Docker accepts.
+const MAX_TAG: usize = 128;
 
 fn repository_and_tag(image: &str) -> (&str, &str) {
     let name = image.split('@').next().unwrap_or(image);
