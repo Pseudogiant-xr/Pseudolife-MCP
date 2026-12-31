@@ -2907,3 +2907,84 @@ def test_the_installers_steps_and_its_up_get_one_environment(tmp_path):
             assert "shell-value" not in output and "file-value" not in output, step
             assert output.count("is not used either") == int(step == "up"), (step, output)
         assert result.returncode == 0, output
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="ARM server updates on Linux and macOS")
+@pytest.mark.parametrize("case", ["rollback", "missing-rollback", "emulated", "move", "wrong-index"])
+def test_arm_release_records_survive_installer_and_move(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    if case == "move" and (not shutil.which("docker") or subprocess.run(
+            ["docker", "compose", "version"], capture_output=True).returncode):
+        pytest.skip("requires Docker Compose to render both real service hashes")
+    with host(tmp_path, arm=True) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        _postgres_differs(state)
+        state["arm"] = {"pseudolife-daemon-rust": "sha256:" + "1" * 64, "pseudolife-pg": "sha256:" + "2" * 64}
+        pg = "ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.21.1"
+        state["config"]["services"]["pseudolife-pg"]["image"] = pg
+        if case == "wrong-index":
+            state["wrong_index"] = pg
+        state_path.write_text(json.dumps(state))
+        result = run_arm(repo, env, binary, [*RELEASE, "--rollback-tag", "before-arm"])
+        state = json.loads(state_path.read_text())
+        if case == "wrong-index":
+            assert result.returncode == 1 and "could not confirm linux/arm64" in result.stdout, result.stdout
+            assert pg_stages(state) == ["pull", "pg-pull"]
+            return
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert json.loads(result.stdout)["postgres"]["state"] == "recreated", result.stdout
+        assert "amd64 emulation" in result.stdout
+        accepted = _accepted(env)
+        if case == "move":
+            # As in move --target-compose-file, replace only the removed
+            # candidate by its committed copy. Compose itself computes the hashes.
+            hashes = {}
+
+            def config(args, *options):
+                return subprocess.check_output(["docker", *args, "config", *options],
+                                               env={**os.environ, "PSEUDOLIFE_IMAGE_TAG": "0.21.1"}, text=True)
+
+            for call in state["calls"]:
+                if call[:1] != ["compose"] or "up" not in call:
+                    continue
+                args = [str(accepted) if Path(item).name.startswith("docker-compose.engine-candidate-") else item
+                        for item in call[:call.index("up")]]
+                hashes[call[-1]] = dict(line.split() for line in config(args, "--hash", "*").splitlines())
+                service = json.loads(config(args, "--format", "json"))["services"][call[-1]]
+                if call[-1] == "pseudolife-pg":
+                    # Rollback can reuse the previous amd64 image on an ARM Mac.
+                    assert "platform" not in service
+                else:
+                    assert service["platform"] == "linux/arm64"
+                assert service["image"] == (pg if call[-1] == "pseudolife-pg" else
+                                            "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.1")
+            assert hashes[SERVICE]["pseudolife-pg"] == hashes["pseudolife-pg"]["pseudolife-pg"]
+            return
+        if case.endswith("rollback"):
+            rollback = Path(json.loads(result.stdout)["rollback"]["overlay"])
+            shutil.copyfile(rollback, accepted)
+            service = json.loads(accepted.read_text())["services"][SERVICE]
+            state["running"]["Config"]["Labels"].update(service["labels"])
+            if case == "missing-rollback":
+                state["orphaned"] = [service["image"]]
+        else:
+            state["emulated"] = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.1"
+        state["calls"] = []
+        state_path.write_text(json.dumps(state))
+        original = accepted.read_bytes()
+        image = json.loads(original)["services"][SERVICE]["image"]
+        result = subprocess.run([binary, "installer", "engine", "prepare", "--engine", "rust", "--repo", str(repo)],
+                                env=env, text=True, capture_output=True, timeout=60)
+        assert accepted.read_bytes() == original
+        assert not any(a[0] == "pull" for a in json.loads(state_path.read_text())["calls"])
+        if case in ("emulated", "missing-rollback"):
+            assert result.returncode == 1 and "docker pull --platform linux/arm64" in result.stderr, result.stderr
+            if case == "missing-rollback":
+                assert "docker tag" in result.stderr and image in result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+            assert image.endswith("-before-arm")
+            assert image in (accepted.parent / "docker-compose.engine-installer.yml").read_text()

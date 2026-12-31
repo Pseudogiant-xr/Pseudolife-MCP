@@ -1408,6 +1408,19 @@ jobs:
           $env:PSEUDOLIFE_RUST_BINARY = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path
           python -m pytest -q -p no:cacheprovider rust/cli_harness/test_telemetry_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-telemetry-harness.xml')
           exit $LASTEXITCODE
+      # `update --unattended` refuses, or goes on, as the daemon and the board
+      # answer: the 10 cases ran only by hand until December 2026. Loopback
+      # HTTP and stand-ins for the platform commands; no Docker, no bank. Linux
+      # only: a Windows leg first needs 10 clean hosted runs (CLAUDE.md). 6 s
+      # on a Linux dev box (31 December 2026).
+      - name: Unattended update harness
+        if: matrix.suite == 'cli' && runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:PSEUDOLIFE_RUST_BINARY = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_native_unattended.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-unattended-harness.xml')
+          exit $LASTEXITCODE
       # Windows local 2026-10-10: 89-action golden 49s + eight live controls 209s
       # + recovery/control tests 38s; allow about twice the measured 296s gate.
       # The eight controls (dream_cursors.py mutants) compared each mutant
@@ -1648,13 +1661,14 @@ jobs:
           python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py rust/daemon/harness/test_scenario_fixtures.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
           exit $LASTEXITCODE
       # Daemon scenarios that ran only by hand until December 2026: a database
-      # that refuses connections, the MCP protocol without a session and its
-      # subscriptions, a search's explanation. Each runs as it is and once
-      # with a deliberate break it must notice. A step of its own, so that a
-      # red one is named by its step. Linux only: they rest on sockets and
-      # process stops, and a Windows leg first needs 10 clean hosted runs
-      # (CLAUDE.md). Ten minutes let one daemon that never starts reach its
-      # limit (180 s) and clean up (60 s) beside the others.
+      # that refuses connections, a writer lease somebody else holds, the MCP
+      # protocol without a session and its subscriptions, a cancelled request,
+      # a search's explanation, idle sessions across a restart. Each runs as
+      # it is and, but for one, with a deliberate break it must notice. A step
+      # of its own, so that a red one is named by its step. Linux only: they
+      # rest on sockets and process stops, and a Windows leg first needs 10
+      # clean hosted runs (CLAUDE.md). Ten minutes let one daemon that never
+      # starts reach its limit (150 s) and clean up (60 s) beside the others.
       - name: Recorded daemon scenarios
         if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
         timeout-minutes: 10
@@ -1665,6 +1679,21 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-onnx-fixture.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_recorded_scenarios_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/recorded-daemon-scenarios.xml')
+          exit $LASTEXITCODE
+      # The review queues' automatic judges, end to end: the dream sweep on a
+      # real daemon with a scripted model, seven scenarios and nine deliberate
+      # breaks they must notice, four runs at a time. By hand until December
+      # 2026. Linux only and ten minutes for the reasons above.
+      - name: Queue judge scenarios
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_QUEUE_JUDGES_DAEMON: rust/target/release/pseudolife-daemon
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-onnx-fixture.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_queue_judges_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/queue-judge-scenarios.xml')
           exit $LASTEXITCODE
       # The updater transaction tests, split by test function into two files
       # of about equal hosted Windows time (the shared fixture is

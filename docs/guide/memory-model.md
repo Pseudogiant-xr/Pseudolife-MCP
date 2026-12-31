@@ -1253,6 +1253,15 @@ coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
 On a write tool, `internal_error` and `coordination_unavailable` add
 `mutation: "unknown"`: the write may or may not have happened.
 
+**A repeated `memory_store` stores a second copy.** If the answer to a
+`memory_store` was lost, the note may already be in the bank. Making the call
+again stores it once more: with the default settings the daemon keeps every
+note it is given, also one it already holds. That is meant, because it cannot
+tell a repeat from a note you want to store twice. To avoid the copy, search
+for the text before you make the call again. If the search finds it, the note
+is stored. If it finds nothing, that is no proof: the first call may still be
+at work.
+
 **Arguments are checked before the tool runs.** Every tool's input schema
 says `additionalProperties: false`. An argument name the tool does not have
 is refused as `unknown_parameter`, with a did-you-mean suggestion and the

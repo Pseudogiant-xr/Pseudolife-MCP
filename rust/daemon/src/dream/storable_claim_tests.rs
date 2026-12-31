@@ -20,6 +20,16 @@ fn caller() -> Caller {
 /// A model on a loopback port that answers the claims prompt with `claims`,
 /// the lessons prompt with `lessons` and every other one with nothing.
 fn model(claims: Value, lessons: Value) -> Extractor {
+    model_with(move |_| (200, claims.clone()), lessons)
+}
+
+#[path = "retry_tests.rs"]
+mod retry;
+
+fn model_with(
+    mut claims: impl FnMut(&str) -> (u16, Value) + Send + 'static,
+    lessons: Value,
+) -> Extractor {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -45,19 +55,27 @@ fn model(claims: Value, lessons: Value) -> Extractor {
                     break body.to_string();
                 }
             };
-            let content = if body.contains("You consolidate numbered notes") {
-                claims.clone()
+            let (status, content) = if body.contains("You consolidate numbered notes") {
+                claims(&body)
             } else if body.contains("work-outcome signals") {
-                lessons.clone()
+                (200, lessons.clone())
             } else {
-                json!({"events": [], "relations": [], "lessons": [], "outcomes": []})
+                (
+                    200,
+                    json!({"events": [], "relations": [], "lessons": [], "outcomes": []}),
+                )
             };
-            let answer =
-                json!({"model": "m", "choices": [{"message": {"content": content.to_string()}}]})
-                    .to_string();
+            let answer = if status == 200 {
+                let text = content
+                    .as_str()
+                    .map_or_else(|| content.to_string(), str::to_string);
+                json!({"model": "m", "choices": [{"message": {"content": text}}]}).to_string()
+            } else {
+                content.to_string()
+            };
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
                  Connection: close\r\n\r\n{answer}",
                 answer.len()
             );

@@ -2377,18 +2377,32 @@ def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
     assert build
 
 
-def test_the_recorded_scenarios_step_runs_in_the_linux_cli_store_shard():
+@pytest.mark.parametrize("name, variable, path", [
+    ("Recorded daemon scenarios", "PL_RECORDED_SCENARIOS_DAEMON", "rust/daemon/harness/test_recorded_scenarios_ci.py"),
+    ("Queue judge scenarios", "PL_QUEUE_JUDGES_DAEMON", "rust/daemon/harness/test_queue_judges_ci.py"),
+])
+def test_the_scenario_steps_run_in_the_linux_cli_store_shard(name, variable, path):
     steps = workflow()["jobs"]["parity-checks"]["steps"]
     index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
-    step = steps[index["Recorded daemon scenarios"]]
+    step = steps[index[name]]
     # The same shard, daemon and PostgreSQL as the clean-exit step, and a
     # failure there does not skip it.
     clean_exit = steps[index["Daemon clean-exit checks"]]
-    assert step["if"] == clean_exit["if"] and index["cli_postgres"] < index["Recorded daemon scenarios"]
-    assert step["env"] == {"PL_RECORDED_SCENARIOS_DAEMON": clean_exit["env"]["PL_CLEAN_EXIT_DAEMON"]}
-    source = (ROOT / "rust/daemon/harness/test_recorded_scenarios_ci.py").read_text(encoding="utf-8")
-    assert 'DAEMON_ENV = "PL_RECORDED_SCENARIOS_DAEMON"' in source
-    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_recorded_scenarios_ci.py " in step["run"]
+    assert step["if"] == clean_exit["if"] and index["cli_postgres"] < index[name]
+    assert step["env"] == {variable: clean_exit["env"]["PL_CLEAN_EXIT_DAEMON"]}
+    assert f'DAEMON_ENV = "{variable}"' in (ROOT / path).read_text(encoding="utf-8")
+    assert f"python -m pytest -q -p no:cacheprovider {path} " in step["run"]
+    assert step["run"].rstrip().endswith("exit $LASTEXITCODE")
+
+
+def test_the_unattended_update_cases_run_in_the_linux_cli_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Unattended update harness")
+    telemetry = next(s for s in steps if s.get("name") == "Telemetry report harness")
+    assert step["if"] == telemetry["if"] == "matrix.suite == 'cli' && runner.os == 'Linux'"
+    assert "$env:PSEUDOLIFE_RUST_BINARY = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path" in step["run"]
+    assert "python -m pytest -q -p no:cacheprovider rust/cli_harness/test_native_unattended.py " in step["run"]
+    assert step["run"].rstrip().endswith("exit $LASTEXITCODE")
 
 
 @pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])
