@@ -2788,6 +2788,12 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
     quiet(local, "", |_| {});
     // The program that PSEUDOLIFE_DOCKER names is not there.
     quiet(local, seams::MISSING, |_| {});
+    // Docker does not answer; the run goes on where the server does.
+    quiet(
+        "http://[::1]:8765",
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+        |_| {},
+    );
     // The user asked for the apps alone, or a run that said it handed over.
     quiet(local, NOT_IN_THIS_DOCKER, |u| u.o.clients_only = true);
     quiet(local, NOT_IN_THIS_DOCKER, |u| {
