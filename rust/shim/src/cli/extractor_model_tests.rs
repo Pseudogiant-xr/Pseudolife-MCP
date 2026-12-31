@@ -107,8 +107,10 @@ struct Ran {
 }
 
 fn run_in(docker: Docker, installer: bool, marked: bool) -> Ran {
-    let data = crate::cli::update::seams::temp_root()
-        .join(format!("pseudolife-extractor-{}", uuid::Uuid::new_v4().simple()));
+    let data = crate::cli::update::seams::temp_root().join(format!(
+        "pseudolife-extractor-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::create_dir(&data).unwrap();
     let marker = data.join("extractor-move");
     if marked {
@@ -128,8 +130,20 @@ fn run_in(docker: Docker, installer: bool, marked: bool) -> Ran {
         installer,
     }
     .run(&mut update);
-    let looks = ["config --format json", " inspect ", "ps -a", "inspect ", "logs ", "version ", "system df"];
-    let changes = docker.lock().unwrap().calls.iter()
+    let looks = [
+        "config --format json",
+        " inspect ",
+        "ps -a",
+        "inspect ",
+        "logs ",
+        "version ",
+        "system df",
+    ];
+    let changes = docker
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
         .filter(|call| !looks.iter().any(|look| call.contains(look)))
         .map(|call| {
             // The base files and the overlay by one word each.
@@ -185,6 +199,12 @@ fn the_model_is_copied_and_the_old_image_goes_after_the_new_one_answered() {
     assert_eq!(ran.changes, expected);
     assert!(!ran.marked);
     assert!(!ran.said.contains("WARNING"), "{}", ran.said);
+    // The wait for the answer can be long, so it is announced.
+    assert!(
+        ran.said.contains("asking it one test question"),
+        "{}",
+        ran.said
+    );
 }
 
 #[test]
@@ -203,20 +223,32 @@ fn an_extractor_that_does_not_answer_goes_back_and_loses_nothing() {
         let ran = updated(|d| d.answer = answer);
         assert_eq!(ran.outcome, Ok(Outcome::Kept), "{answer}");
         assert_eq!(ran.changes, [COPY, PULL, UP, ASKED, ASKED, BACK]);
-        assert!(ran.said.contains("so the old one runs again"), "{}", ran.said);
+        assert!(
+            ran.said.contains("so the old one runs again"),
+            "{}",
+            ran.said
+        );
         assert!(!ran.marked);
     }
     let ran = updated(|d| d.ready = false);
     assert_eq!(ran.outcome, Ok(Outcome::Kept));
     assert_eq!(ran.changes.last().unwrap(), BACK);
-    assert!(ran.said.contains("it is broken, so the old one"), "{}", ran.said);
+    assert!(
+        ran.said.contains("it is broken, so the old one"),
+        "{}",
+        ran.said
+    );
 }
 
 #[test]
 fn an_old_extractor_that_does_not_come_back_is_said_and_tried_again() {
     let ran = updated(|d| (d.ready, d.back) = (false, 1));
     assert_eq!(ran.outcome, Ok(Outcome::Kept));
-    assert!(ran.said.contains("the old one did not start again either"), "{}", ran.said);
+    assert!(
+        ran.said.contains("the old one did not start again either"),
+        "{}",
+        ran.said
+    );
     // Its container may be stopped now, and the next run goes on all the same.
     assert!(ran.marked);
 }
@@ -251,7 +283,11 @@ fn a_copy_that_fails_changes_nothing_and_says_why() {
     let ran = updated(|d| d.copy = (11, small));
     assert_eq!(ran.outcome, Ok(Outcome::Kept));
     assert_eq!(ran.changes, [COPY]);
-    assert!(ran.said.contains("7.3 GB of free disk are needed"), "{}", ran.said);
+    assert!(
+        ran.said.contains("7.3 GB of free disk are needed"),
+        "{}",
+        ran.said
+    );
     let ran = updated(|d| d.copy = (125, "permission denied"));
     assert_eq!(ran.changes, [COPY]);
     let ran = updated(|d| d.pulls = false);
@@ -268,12 +304,19 @@ fn what_is_not_an_older_releases_extractor_is_left_alone() {
             d.config["services"][SERVICE]["volumes"] = json!([]);
         }),
         ("the user's file", |d| {
-            let own = json!({"type": "bind", "source": "/m.gguf", "target": "/models/extractor.gguf"});
-            d.config["services"][SERVICE]["volumes"].as_array_mut().unwrap().push(own);
+            let own =
+                json!({"type": "bind", "source": "/m.gguf", "target": "/models/extractor.gguf"});
+            d.config["services"][SERVICE]["volumes"]
+                .as_array_mut()
+                .unwrap()
+                .push(own);
         }),
         ("the user's folder", |d| {
             let own = json!({"type": "bind", "source": "/m", "target": "/models"});
-            d.config["services"][SERVICE]["volumes"].as_array_mut().unwrap().push(own);
+            d.config["services"][SERVICE]["volumes"]
+                .as_array_mut()
+                .unwrap()
+                .push(own);
         }),
         ("no old image", |d| d.old = None),
         ("no container", |d| d.running = None),
@@ -303,8 +346,7 @@ fn a_move_that_was_cut_short_is_finished() {
 #[test]
 fn a_users_build_stays_on_the_image_they_built() {
     let build = |d: &mut Docker| {
-        d.config["services"][SERVICE]["build"] =
-            json!({"context": "ops", "args": {"MODEL_URL": "https://example.com/m.gguf", "MODEL_SHA256": "ab"}});
+        d.config["services"][SERVICE]["build"] = json!({"context": "ops", "args": {"MODEL_URL": "https://example.com/m.gguf", "MODEL_SHA256": "ab"}});
     };
     let ran = updated(build);
     assert_eq!((ran.outcome, ran.changes.len()), (Ok(Outcome::Kept), 0));
@@ -316,8 +358,14 @@ fn a_users_build_stays_on_the_image_they_built() {
         d.old = None;
     });
     let refusal = ran.outcome.unwrap_err();
-    assert!(refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://example.com/m.gguf"), "{refusal}");
-    assert!(refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=ab"), "{refusal}");
+    assert!(
+        refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://example.com/m.gguf"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=ab"),
+        "{refusal}"
+    );
     assert_eq!(ran.changes.len(), 0);
 }
 
@@ -326,7 +374,10 @@ fn a_first_install_downloads_the_model_and_goes_on_without_it() {
     for (fetch, pulls) in [(0, true), (1, true), (0, false)] {
         let ran = installed(|d| (d.old, d.running, d.fetch, d.pulls) = (None, None, fetch, pulls));
         assert_eq!(ran.outcome, Ok(Outcome::Current));
-        assert_eq!(ran.changes, if pulls { vec![PULL, FETCH] } else { vec![PULL] });
+        assert_eq!(
+            ran.changes,
+            if pulls { vec![PULL, FETCH] } else { vec![PULL] }
+        );
     }
     // The installers start the stack next, so a container is not needed.
     let ran = installed(|d| d.running = Some(false));
@@ -335,7 +386,9 @@ fn a_first_install_downloads_the_model_and_goes_on_without_it() {
 
 #[test]
 fn only_our_own_copies_leave_the_build_cache() {
-    let folded = BUILD_STEPS[0].replace(" && ", "     && ").replace(" || ", "          || ");
+    let folded = BUILD_STEPS[0]
+        .replace(" && ", "     && ")
+        .replace(" || ", "          || ");
     let other = "mount / from exec /bin/sh -c curl -fSL https://example.com/extractor.gguf -o /models/extractor.gguf";
     let ran = updated(|d| {
         d.cache = Some(json!([
@@ -348,9 +401,16 @@ fn only_our_own_copies_leave_the_build_cache() {
             record("", BUILD_STEPS[0], "5.34GB"),
         ]));
     });
-    let pruned: Vec<_> = ran.changes.iter().filter(|c| c.starts_with("builder")).collect();
+    let pruned: Vec<_> = ran
+        .changes
+        .iter()
+        .filter(|c| c.starts_with("builder"))
+        .collect();
     let by_id = |id: &str| format!("builder prune -af --filter id={id}");
-    assert_eq!(pruned, [&by_id("one"), &by_id("packed-too"), &by_id("copied")]);
+    assert_eq!(
+        pruned,
+        [&by_id("one"), &by_id("packed-too"), &by_id("copied")]
+    );
     assert!(ran.said.contains("keeps 2.44GB"), "{}", ran.said);
     assert!(ran.said.contains("--filter id=lighter"), "{}", ran.said);
     assert!(!ran.said.contains("theirs"), "{}", ran.said);
@@ -371,7 +431,11 @@ fn a_cache_that_docker_does_not_name_clearly_is_left() {
             change(d);
         });
         assert_eq!(ran.outcome, Ok(Outcome::Moved));
-        assert!(!ran.changes.iter().any(|c| c.starts_with("builder")), "{:?}", ran.changes);
+        assert!(
+            !ran.changes.iter().any(|c| c.starts_with("builder")),
+            "{:?}",
+            ran.changes
+        );
         assert!(ran.said.contains("docker builder prune"), "{}", ran.said);
     }
 }
@@ -381,15 +445,30 @@ fn a_cache_that_docker_does_not_name_clearly_is_left() {
 #[test]
 fn the_texts_match_the_files_in_ops() {
     let ops = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
-    let read = |name: &str| std::fs::read_to_string(ops.join(name)).unwrap().replace("\r\n", "\n");
+    let read = |name: &str| {
+        std::fs::read_to_string(ops.join(name))
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
     let recipe = read("Dockerfile.extractor").replace("\\\n", " ");
-    let run = recipe.lines().find_map(|line| line.strip_prefix("RUN ")).unwrap();
+    let run = recipe
+        .lines()
+        .find_map(|line| line.strip_prefix("RUN "))
+        .unwrap();
     let run = run.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert_eq!(format!("mount / from exec /bin/sh -c {run}"), BUILD_STEPS[0]);
+    assert_eq!(
+        format!("mount / from exec /bin/sh -c {run}"),
+        BUILD_STEPS[0]
+    );
     assert!(recipe.contains(&format!("ARG MODEL_SHA256={}\n", RELEASED[0])));
     let overlay = read("docker-compose.keep-extractor.yml");
-    let overlay: String = overlay.split_inclusive('\n').filter(|l| !l.starts_with('#')).collect();
+    let overlay: String = overlay
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with('#'))
+        .collect();
     assert_eq!(overlay, KEEP);
     let base = read("docker-compose.yml");
-    assert!(base.contains(&format!(":-{}}}", RELEASED[0])) && base.contains(&format!(":{STORE}\n")));
+    assert!(
+        base.contains(&format!(":-{}}}", RELEASED[0])) && base.contains(&format!(":{STORE}\n"))
+    );
 }

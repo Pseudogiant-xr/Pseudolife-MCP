@@ -1110,6 +1110,47 @@ def test_native_unattended_rechecks_board_after_backup_before_tagging(tmp_path):
         assert stages(json.loads(state_path.read_text())) == ["pull", "backup"]
 
 
+@pytest.mark.parametrize("run", ["attended", "already current", "unattended", "unattended after a cut",
+                                 "unattended, already current", "clients only"])
+def test_every_update_moves_an_old_extractors_model(tmp_path, run):
+    """The step itself has its own tests (cli/extractor_model_tests.rs): here
+    it stops at the copy, says why, and the update stands."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state["no_board_peer"] = True
+        state["old_extractor"] = "running"
+        state["config"]["services"]["pseudolife-extractor"] = {
+            "image": "ghcr.io/ggml-org/llama.cpp:fixture",
+            "volumes": [{"type": "volume", "source": "model", "target": "/extractor-model"}]}
+        if "current" in run or "cut" in run:
+            state["running_version"] = "0.21.1"
+        state_path.write_text(json.dumps(state))
+        if "cut" in run:
+            (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "extractor-move").touch()
+        args = ["--unattended"] if "unattended" in run else ["--clients-only"] if "clients" in run else ["--daemon-only"]
+        result = run_arm(repo, env, binary, [*args, "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        report = json.loads(result.stdout)
+        calls = json.loads(state_path.read_text())["calls"]
+        copies = [i for i, call in enumerate(calls) if call[-1] == "copy"]
+        if run in ("unattended, already current", "clients only"):
+            # Nothing new to install, and no move under way.
+            assert not copies, report
+            return
+        assert result.returncode == (3 if "cut" in run else 0), (report, result.stderr)
+        assert len(copies) == 1, (report, calls)
+        assert not [call for call in calls if call[0] == "compose" and "up" in call and call[-1] == "pseudolife-extractor"]
+        if run in ("attended", "unattended"):
+            deployed = [i for i, call in enumerate(calls) if call[0] == "compose" and "up" in call and call[-1] == SERVICE]
+            assert deployed and deployed[0] < copies[0], calls
+        [said] = [step for step in report["steps"] if "stays in the old image" in step]
+        assert "fixture disk is small" in said and said.startswith("WARNING: "), said
+
+
 def test_release_retains_original_project_directory_for_relative_mounts(tmp_path):
     binary = _native_binary()
     if not binary:

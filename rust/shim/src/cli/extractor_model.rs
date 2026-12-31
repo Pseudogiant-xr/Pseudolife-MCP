@@ -37,6 +37,10 @@ const BUILD_STEPS: [&str; 3] = [
     r#"mount / from exec /bin/sh -c curl -fSL --retry 3 --retry-delay 5 "$MODEL_URL" -o /tmp/extractor.gguf && { echo "${MODEL_SHA256} /tmp/extractor.gguf" | sha256sum -c - || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }"#,
     "[stage-1 2/2] COPY --from=fetch /tmp/extractor.gguf /models/extractor.gguf",
 ];
+/// In the data folder while the container is replaced: a run that ends there
+/// may leave none running, which the next one must not take for the user's
+/// wish.
+const UNDER_WAY: &str = "extractor-move";
 const HEALTH_TRIES: u32 = 150;
 /// A slow processor reads the model from disk and answers within minutes.
 const ANSWER_SECONDS: u64 = 900;
@@ -48,6 +52,16 @@ pub(crate) enum Outcome {
     Moved,
     /// The extractor stays on the old image.
     Kept,
+}
+
+/// Whether an image of an older release is here.
+pub(crate) fn old_image(u: &Update) -> bool {
+    image_id(u, OLD_IMAGE).is_some()
+}
+
+/// Whether a move was cut short while no extractor may have been running.
+pub(crate) fn cut_short(data: &Path) -> bool {
+    data.join(UNDER_WAY).exists()
 }
 
 pub(crate) struct Move<'a> {
@@ -92,7 +106,7 @@ impl Move<'_> {
             }
             return Ok(Outcome::Current);
         };
-        let under_way = self.data.join("extractor-move");
+        let under_way = self.data.join(UNDER_WAY);
         if !self.installer && !under_way.exists() {
             match self.running(u) {
                 Some(true) => {}
@@ -103,7 +117,10 @@ impl Move<'_> {
                 None => return Ok(Outcome::Current),
             }
         }
-        let overlay = self.data.join("compose").join("docker-compose.keep-extractor.yml");
+        let overlay = self
+            .data
+            .join("compose")
+            .join("docker-compose.keep-extractor.yml");
         if write_atomic(&overlay, KEEP.as_bytes()).is_err() {
             return Ok(self.kept(u, &format!("cannot write {}", overlay.display())));
         }
@@ -130,6 +147,7 @@ impl Move<'_> {
         if !self.pull(u, &image) {
             return Ok(self.kept(u, "the new image could not be downloaded"));
         }
+        self.say(u, "Local extractor: starting it with the model in the volume and asking it one test question; a slow or busy processor needs some minutes");
         let _ = write_atomic(&under_way, b"");
         let answered = self.start(u);
         if let Err(why) = &answered {
@@ -144,7 +162,10 @@ impl Move<'_> {
                 let _ = std::fs::remove_file(&under_way);
                 return Ok(self.kept(u, &format!("{why}, so the old one runs again")));
             }
-            return Ok(self.kept(u, &format!("{why}, and the old one did not start again either")));
+            return Ok(self.kept(
+                u,
+                &format!("{why}, and the old one did not start again either"),
+            ));
         }
         let _ = std::fs::remove_file(&under_way);
         self.clear_old(u, &config, &old);
@@ -157,7 +178,12 @@ impl Move<'_> {
             self.say(u, "Local extractor: your override file has a build: for it, so it stays on the image that you built");
             return Ok(Outcome::Kept);
         }
-        let argument = |name: &str| service["build"]["args"][name].as_str().unwrap_or("...").to_owned();
+        let argument = |name: &str| {
+            service["build"]["args"][name]
+                .as_str()
+                .unwrap_or("...")
+                .to_owned()
+        };
         Err(format!(
             "ops/docker-compose.override.yml has a build: for pseudolife-extractor, and the extractor is no longer built here: it downloads its model. Remove that build: and put these two lines into ops/.env, then rerun the installer. Nothing was started.\n  PSEUDOLIFE_EXTRACTOR_MODEL_URL={}\n  PSEUDOLIFE_EXTRACTOR_MODEL_SHA256={}",
             argument("MODEL_URL"),
@@ -186,7 +212,8 @@ impl Move<'_> {
             .container(u)
             .ok_or("the new extractor's container was not found")?;
         for tried in 0..HEALTH_TRIES {
-            let (code, _) = u.docker_call(&["exec", &id, "curl", "-fs", "http://localhost:8081/health"]);
+            let (code, _) =
+                u.docker_call(&["exec", &id, "curl", "-fs", "http://localhost:8081/health"]);
             if code == 0 {
                 break;
             }
@@ -199,8 +226,16 @@ impl Move<'_> {
         let seconds = ANSWER_SECONDS.to_string();
         let request = extraction().to_string();
         let ask: Vec<String> = [
-            "exec", &id, "curl", "-fsS", "--max-time", &seconds, "-H",
-            "Content-Type: application/json", "-d", &request,
+            "exec",
+            &id,
+            "curl",
+            "-fsS",
+            "--max-time",
+            &seconds,
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            &request,
             "http://localhost:8081/v1/chat/completions",
         ]
         .map(str::to_owned)
@@ -219,10 +254,14 @@ impl Move<'_> {
         // What a cut-short copy left would hold the image.
         let project = config["name"].as_str().unwrap_or("pseudolife-mcp");
         let (code, left) = u.docker_call(&[
-            "ps", "-aq",
-            "--filter", &format!("label=com.docker.compose.project={project}"),
-            "--filter", &format!("label=com.docker.compose.service={SERVICE}"),
-            "--filter", "label=com.docker.compose.oneoff=True",
+            "ps",
+            "-aq",
+            "--filter",
+            &format!("label=com.docker.compose.project={project}"),
+            "--filter",
+            &format!("label=com.docker.compose.service={SERVICE}"),
+            "--filter",
+            "label=com.docker.compose.oneoff=True",
         ]);
         for id in left.split_whitespace().filter(|_| code == 0) {
             u.docker_call(&["rm", id]);
@@ -255,7 +294,13 @@ impl Move<'_> {
     }
 
     /// Runs the service's own script once, in the old image with `overlay`.
-    fn model_step(&self, u: &Update, overlay: Option<&Path>, step: &str, show: bool) -> (i32, String) {
+    fn model_step(
+        &self,
+        u: &Update,
+        overlay: Option<&Path>,
+        step: &str,
+        show: bool,
+    ) -> (i32, String) {
         let mut args = self.with(overlay);
         args.extend(words("run --rm --no-deps -T pseudolife-extractor"));
         args.push(step.into());
@@ -284,7 +329,10 @@ impl Move<'_> {
         let mut args = self.with(None);
         args.extend(words("ps -a -q pseudolife-extractor"));
         let (code, ids) = u.command(&args, Some(self.env), 60, false);
-        ids.split_whitespace().next().filter(|_| code == 0).map(str::to_owned)
+        ids.split_whitespace()
+            .next()
+            .filter(|_| code == 0)
+            .map(str::to_owned)
     }
 
     /// Whether the extractor's container runs; `None` without one.
@@ -294,7 +342,11 @@ impl Move<'_> {
     }
 
     fn kept(&self, u: &mut Update, why: &str) -> Outcome {
-        let again = if self.installer { "the installer" } else { "pseudolife-mcp update" };
+        let again = if self.installer {
+            "the installer"
+        } else {
+            "pseudolife-mcp update"
+        };
         self.warn(u, &format!("the local extractor's model stays in the old image: {why}. Running {again} again tries once more"));
         Outcome::Kept
     }
@@ -360,7 +412,9 @@ fn extraction() -> Value {
 
 fn has_claims(answer: &str) -> bool {
     let answer: Option<Value> = serde_json::from_str(answer).ok();
-    let content = answer.as_ref().and_then(|a| a["choices"][0]["message"]["content"].as_str());
+    let content = answer
+        .as_ref()
+        .and_then(|a| a["choices"][0]["message"]["content"].as_str());
     let said: Option<Value> = content.and_then(|c| serde_json::from_str(c.trim()).ok());
     said.is_some_and(|s| s["claims"].as_array().is_some_and(|c| !c.is_empty()))
 }
@@ -378,7 +432,9 @@ fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, Stri
     }
     let list = ["system", "df", "-v", "--format", "{{json .BuildCache}}"].map(str::to_owned);
     let (code, records) = u.command(&list, None, 300, false);
-    let records: Vec<Value> = serde_json::from_str(records.trim()).ok().filter(|_| code == 0)?;
+    let records: Vec<Value> = serde_json::from_str(records.trim())
+        .ok()
+        .filter(|_| code == 0)?;
     let (mut ours, mut unclear) = (vec![], vec![]);
     for record in &records {
         let text = record["Description"].as_str().unwrap_or("");
@@ -389,9 +445,15 @@ fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, Stri
         if !BUILD_STEPS.contains(&text.as_str()) || id.is_empty() {
             continue;
         }
-        let gb = size.strip_suffix("GB").and_then(|n| n.trim().parse::<f64>().ok());
+        let gb = size
+            .strip_suffix("GB")
+            .and_then(|n| n.trim().parse::<f64>().ok());
         // The containerd image store keeps it packed too.
-        let fits = gb.is_some_and(|gb| [1.0, 2.0].iter().any(|n| (gb / (n * MODEL_GB) - 1.0).abs() < 0.02));
+        let fits = gb.is_some_and(|gb| {
+            [1.0, 2.0]
+                .iter()
+                .any(|n| (gb / (n * MODEL_GB) - 1.0).abs() < 0.02)
+        });
         if fits { &mut ours } else { &mut unclear }.push((id.to_owned(), size.to_owned()));
     }
     Some((ours, unclear))

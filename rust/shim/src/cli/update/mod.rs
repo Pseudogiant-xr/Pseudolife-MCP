@@ -361,8 +361,6 @@ pub(crate) struct Update {
     /// G2-K: the Python leg that imports weights.pt already ran this update.
     pub legacy_attempt: bool,
     pub maintainer_context: Option<(Vec<String>, Environment)>,
-    /// The same for a run that found the daemon current.
-    current_context: Option<(Vec<String>, Environment)>,
     pub rollback_scope: Option<String>,
     pub stopped_handover: bool,
     pub handover_port: u16,
@@ -727,7 +725,6 @@ impl Update {
             default_volumes: vec![],
             legacy_attempt: false,
             maintainer_context: None,
-            current_context: None,
             rollback_scope: None,
             stopped_handover: false,
             handover_port: 5432,
@@ -1166,12 +1163,13 @@ impl Update {
     }
     /// The model of an extractor image that an older install built moves to
     /// its Docker volume (`extractor_model`). It never fails the update.
-    fn extractor_model(&mut self) {
-        let Some((compose, env)) = self
-            .maintainer_context
-            .clone()
-            .or_else(|| self.current_context.take())
-        else {
+    pub(super) fn extractor_model(&mut self) {
+        if self.o.clients_only || !super::extractor_model::old_image(self) {
+            return;
+        }
+        // A run that found the daemon current has not looked at its project.
+        let project = self.maintainer_context.clone();
+        let Some((compose, env)) = project.or_else(|| self.current_compose()) else {
             return;
         };
         let step = super::extractor_model::Move {

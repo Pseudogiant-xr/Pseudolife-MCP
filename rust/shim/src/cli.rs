@@ -15,9 +15,9 @@ mod doorbell_seen;
 mod entries;
 mod episode;
 mod expose;
+mod extractor_model;
 mod hook_http;
 mod hook_json;
-mod extractor_model;
 mod host_connection;
 mod installer;
 /// The installer's fake `codex app-server`, for other modules' tests.
