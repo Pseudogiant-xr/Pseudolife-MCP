@@ -479,7 +479,9 @@ fn a_child_without_a_report_or_without_its_client_steps_fails() {
     );
     let mut stopped = child_report();
     stopped["clients"] = Value::Null;
-    stopped["steps"] = json!(["WARNING: another pseudolife-mcp update is running (pid 7)"]);
+    stopped["steps"] = json!([
+        "WARNING: another pseudolife-mcp update, restore, backup or move is running (pid 7)"
+    ]);
     let early = Spawn::new(writes(stopped, 2));
     let (result, _) = run(
         &shim(&format!("installed:{TARGET}"), &runtime),
@@ -491,7 +493,7 @@ fn a_child_without_a_report_or_without_its_client_steps_fails() {
     assert_eq!(ladder["ok"], false);
     let detail = ladder["handoff"]["detail"].as_str().unwrap();
     assert!(
-        detail.contains("started but stopped before the client steps (exit 2): another pseudolife-mcp update is running (pid 7)"),
+        detail.contains("started but stopped before the client steps (exit 2): another pseudolife-mcp update, restore, backup or move is running (pid 7)"),
         "{detail}"
     );
     assert_eq!(outcome.unwrap().exit_code, 2);
@@ -582,19 +584,45 @@ fn a_handed_off_run_borrows_the_update_lock_from_its_parent_only() {
             .message
     };
     assert!(refused(None).contains(&format!(
-        "another pseudolife-mcp update is running (pid {pid})"
+        "another pseudolife-mcp update, restore, backup or move is running (pid {pid})"
     )));
-    assert!(refused(Some("1")).contains("another pseudolife-mcp update is running"));
+    assert!(
+        refused(Some("1"))
+            .contains("another pseudolife-mcp update, restore, backup or move is running")
+    );
     let borrowed = UpdateLock::acquire_in(&dir, Some(&pid)).unwrap();
     assert!(borrowed.borrowed());
     drop(borrowed);
     // The borrower neither rewrote nor removed the holder's pid.
     assert_eq!(fs::read_to_string(&pid_file).unwrap().trim(), pid);
-    assert!(refused(None).contains("another pseudolife-mcp update is running"));
+    assert!(
+        refused(None).contains("another pseudolife-mcp update, restore, backup or move is running")
+    );
     drop(holder);
     assert!(!pid_file.exists());
     let taken = UpdateLock::acquire_in(&dir, Some(&pid)).unwrap();
     assert!(!taken.borrowed(), "a free lock is taken, not borrowed");
+}
+
+/// The daily backup, a restore and a move hold the same lock.
+#[test]
+fn an_update_that_a_backup_holds_up_is_not_told_of_another_update() {
+    use crate::cli::{restore_cli::with_update_lock, update::UpdateLock};
+    let f = Fixture::new();
+    let dir = f.path.join("data");
+    fs::create_dir_all(&dir).unwrap();
+    let message = with_update_lock(&dir, || {
+        UpdateLock::acquire_in(&dir, None).err().expect("refused")
+    })
+    .unwrap_or_else(|_| panic!("the lock is free"))
+    .message;
+    assert_eq!(
+        message,
+        format!(
+            "another pseudolife-mcp update, restore, backup or move is running (pid {}); nothing was changed. Run this again when it has finished",
+            std::process::id()
+        )
+    );
 }
 
 /// What the frozen Python updater (`pseudolife_memory/update_cli.py`, which

@@ -150,7 +150,8 @@ pub(in crate::cli) struct Report {
     pub complete: bool,
     /// The last failure this run named.
     pub reason: Option<String>,
-    /// Another command held the lock, so the next try can be soon.
+    /// Another command held the lock or a container of the bank was not
+    /// there, so the next try can be soon.
     pub soon: bool,
     /// What the bank lost against the pairs of the last week.
     pub shrunk: Option<String>,
@@ -385,7 +386,7 @@ impl<H: Host> Host for Reporting<H> {
     fn shrunk(&mut self, lost: String) {
         self.report.shrunk = Some(lost);
     }
-    fn lock_busy(&mut self) {
+    fn soon(&mut self) {
         self.report.soon = true;
     }
     fn health(&mut self, url: &str) -> Option<serde_json::Value> {
@@ -438,7 +439,7 @@ fn run_with(request: &Request, host: &mut impl Host) -> u8 {
     match result {
         Ok(code) => code,
         Err(super::LockRefusal::Busy(pid)) => {
-            host.lock_busy();
+            host.soon();
             failed(
                 host,
                 &format!(
@@ -483,7 +484,17 @@ pub(super) fn backup<D: Docker, H: Host>(
     let mut bank = Bank { docker, pg, daemon };
     let chosen = match bank::select(&mut bank, &selectors) {
         Ok(chosen) => chosen,
-        Err(stop) => return refusal(host, stop),
+        Err(stop) => {
+            // Somebody may be putting a new one in its place.
+            let gone = |name| {
+                stop.0
+                    .starts_with(&format!("the container {name} does not exist"))
+            };
+            if gone(&bank.pg) || gone(&bank.daemon) {
+                host.soon();
+            }
+            return refusal(host, stop);
+        }
     };
     match bank::database_exists(&mut bank, &chosen) {
         Ok(true) => {}
@@ -1575,6 +1586,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Gone while somebody puts a new one in its place, or for good: the job
+    /// looks again at the next hour, and the reason says what to do.
+    #[test]
+    fn a_missing_container_does_not_make_the_job_pause() {
+        struct Without(Fake, &'static str);
+        impl Docker for Without {
+            fn run_io(
+                &mut self,
+                args: &[String],
+                time: Duration,
+                input: docker::Input<'_>,
+                output: docker::Output<'_>,
+            ) -> docker::Ran {
+                if args == ["inspect", self.1] {
+                    return docker::Ran {
+                        code: 1,
+                        stderr: format!("Error: No such object: {}", self.1).into_bytes(),
+                        ..docker::Ran::default()
+                    };
+                }
+                self.0.run_io(args, time, input, output)
+            }
+        }
+        let dir = Dir::new();
+        let out = dir.0.join("backups");
+        let run = |docker: &mut Without| {
+            let mut host = Reporting {
+                inner: ready_host(),
+                on_stderr: false,
+                report: Report::default(),
+            };
+            assert_eq!(backup(docker, &mut host, &request(&out), &dir.0), 2);
+            host.report
+        };
+        for gone in ["p", "d"] {
+            let report = run(&mut Without(fake(""), gone));
+            let reason = report.reason.unwrap();
+            assert!(report.soon && !report.complete, "{reason}");
+            assert!(
+                reason.starts_with(&format!("the container {gone} does not exist; recreate it")),
+                "{reason}"
+            );
+        }
+        let no_database = Fake {
+            absent_db: true,
+            ..fake("")
+        };
+        assert!(!run(&mut Without(no_database, "")).soon);
+        assert!(!out.exists());
     }
 
     #[test]

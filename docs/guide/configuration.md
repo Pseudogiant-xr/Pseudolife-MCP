@@ -7056,7 +7056,8 @@ unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
 (under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
 drops it if the process dies, and the holder's pid sits beside it in
 `update.lock.pid`. An attended run that finds it held exits 2 with
-"another pseudolife-mcp update is running (pid N)" and changes nothing; the
+"another pseudolife-mcp update, restore, backup or move is running (pid N)"
+and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a
 failure. The unattended run reads the daemon's version again after taking
 the lock and before the backup and the rollback tag, so a release an

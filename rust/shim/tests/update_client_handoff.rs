@@ -153,7 +153,7 @@ fn a_child_started_as_python_starts_it_borrows_the_lock_and_writes_its_report() 
     let output = home.handed_off(&pid, &report);
     let shown = text(&output);
     assert!(
-        !shown.contains("another pseudolife-mcp update is running"),
+        !shown.contains("another pseudolife-mcp update, restore, backup or move is running"),
         "{shown}"
     );
     assert!(
@@ -197,7 +197,7 @@ fn without_the_marker_or_with_another_holder_the_lock_is_refused() {
     assert_eq!(output.status.code(), Some(2), "{shown}");
     assert!(
         shown.contains(&format!(
-            "another pseudolife-mcp update is running (pid {pid})"
+            "another pseudolife-mcp update, restore, backup or move is running (pid {pid})"
         )),
         "{shown}"
     );
@@ -221,7 +221,7 @@ fn without_the_marker_or_with_another_holder_the_lock_is_refused() {
     let shown = text(&output);
     assert_eq!(output.status.code(), Some(2), "{shown}");
     assert!(
-        shown.contains("another pseudolife-mcp update is running"),
+        shown.contains("another pseudolife-mcp update, restore, backup or move is running"),
         "{shown}"
     );
     assert!(!report.exists(), "{shown}");

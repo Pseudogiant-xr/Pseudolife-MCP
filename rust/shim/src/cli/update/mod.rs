@@ -565,6 +565,10 @@ pub(crate) fn version_key(v: &str) -> Option<Vec<u64>> {
     s.split('.').map(|p| p.parse().ok()).collect()
 }
 
+/// How a run says that the lock is held. A restore, a backup (the daily job's
+/// too) and a move hold the same one.
+const LOCK_HELD: &str = "another pseudolife-mcp update, restore, backup or move is running (pid ";
+
 /// The exclusive OS lock on `<data dir>/update.lock`, shared with the Python
 /// updater, held from before a run reads what to change until it exits; the
 /// pid beside it names the holder. A handed-off client run borrows it: when
@@ -632,7 +636,7 @@ impl UpdateLock {
                 return Ok(Self { held: None });
             }
             return Err(UpdateError::usage(format!(
-                "another pseudolife-mcp update is running (pid {holder}); nothing was changed. Run this again when it has finished"
+                "{LOCK_HELD}{holder}); nothing was changed. Run this again when it has finished"
             )));
         }
         let _ = fs::write(&pid, format!("{}\n", std::process::id()));
@@ -1324,7 +1328,7 @@ impl Update {
     }
     fn no_backup_job_here(&mut self) {
         if !self.clients_handed && !crate::cli::backup::job::left_alone() {
-            self.step("Daily backup: this computer does not run the bank, so it gets none; the computer that runs it does");
+            self.step("Daily backup: no bank was found here, so none is set up; the bank gets it where it runs");
         }
     }
     fn maintainer_passkeys(&mut self) {
