@@ -30,8 +30,8 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 /// The unattended-update schedules as `connect` reads and re-creates them.
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
-        Blocker, Installed, NAMES, Stop, TARGET, Task, installed, installed_kind, load_units,
-        preflight, reschedule, retoken, task, task_again,
+        Blocker, Installed, NAMES, Stop, TARGET, Task, backup_job, installed, installed_kind,
+        load_units, preflight, reschedule, retoken, task, task_again,
     };
 
     /// A command this process ran for them was cancelled by a signal.
@@ -312,6 +312,29 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 #[cfg(test)]
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
+/// The two halves of the daily backup step, asked before the update and run
+/// after it.
+#[derive(Clone, Copy)]
+pub(crate) struct BackupJob {
+    pub script: fn() -> Option<u64>,
+    pub set_up: fn(Option<u64>) -> crate::cli::backup::job::SetUp,
+}
+impl Default for BackupJob {
+    fn default() -> Self {
+        use crate::cli::backup::job;
+        #[cfg(test)]
+        return Self {
+            script: || None,
+            set_up: |_| job::SetUp::none(),
+        };
+        #[cfg(not(test))]
+        Self {
+            script: job::script_backup,
+            set_up: job::set_up,
+        }
+    }
+}
+
 pub(crate) struct Update {
     pub o: Options,
     pub report: Report,
@@ -345,6 +368,12 @@ pub(crate) struct Update {
     pub tunnel_probe: fn(tunnel_guard::Mover, Option<&Path>) -> tunnel_guard::Decision,
     /// The probe passed once this run; later client steps do not ask again.
     pub tunnel_checked: bool,
+    /// The bank's daily backup job; a seam so tests never reach a real
+    /// scheduler.
+    pub backup_job: BackupJob,
+    /// Another release's updater ran the client steps, and with them the
+    /// backup job's.
+    pub clients_handed: bool,
     /// An unattended run the guard turned daemon-only: its refusal, which
     /// keeps the client steps out even if a later step reached them.
     pub tunnel_refused: Option<String>,
@@ -616,6 +645,8 @@ impl Update {
             archive_with_helper: false,
             tunnel_probe: tunnel_guard::probe,
             tunnel_checked: false,
+            backup_job: BackupJob::default(),
+            clients_handed: false,
             tunnel_refused: None,
             handed: None,
             handed_steps: 0,
@@ -1045,9 +1076,13 @@ impl Update {
         }
         if tier == "client" {
             let _lock = UpdateLock::acquire_borrowing(self.o.handoff.from.as_deref())?;
-            self.update_client_machine()
+            self.update_client_machine()?;
+            self.no_backup_job_here();
+            Ok(())
         } else {
+            let script = (self.backup_job.script)();
             self.run_locked()?;
+            self.daily_backup(script);
             if !self.o.clients_only
                 && (self.report.mode != "release" || self.report.target.is_some())
             {
@@ -1135,6 +1170,26 @@ impl Update {
             return 120;
         }
         self.report.exit_code
+    }
+    /// Give the bank on this computer its daily backup, unless it has one or
+    /// the user switched it off, and say which. It never fails the update.
+    pub(crate) fn daily_backup(&mut self, script: Option<u64>) {
+        if self.clients_handed || (self.report.mode == "release" && self.report.target.is_none()) {
+            return;
+        }
+        let done = (self.backup_job.set_up)(script);
+        for line in done.text.lines() {
+            if done.failed {
+                self.warn(line);
+            } else {
+                self.step(line);
+            }
+        }
+    }
+    fn no_backup_job_here(&mut self) {
+        if !self.clients_handed && !crate::cli::backup::job::left_alone() {
+            self.step("Daily backup: this computer does not run the bank, so it gets none; the computer that runs it does");
+        }
     }
     fn maintainer_passkeys(&mut self) {
         if self.daemon_health().is_none_or(|h| h["auth"] != true) {
@@ -1346,6 +1401,7 @@ impl Update {
     /// The child ran the steps after the shim: its ladder, steps, Codex
     /// steps and result are this run's.
     pub(crate) fn fold_handoff(&mut self, report: Value, outcome: clients::handoff::Outcome) {
+        self.clients_handed = true;
         // The child printed its own ladder and Codex steps, and its result
         // is this run's.
         for step in &outcome.steps {

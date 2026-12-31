@@ -534,6 +534,12 @@ fn a_healthy_daemon_is_checked_through_this_runtimes_own_shim() {
     let map = report(&output);
     assert_eq!(map["daemon_status"], json!("ok"));
     assert_eq!(map["dreams"], json!("no stall reported"));
+    assert_eq!(
+        map["backup"],
+        json!(
+            "the daemon knows of no backup of this bank; to back it up every day, run on the bank's computer: pseudolife-mcp backup --schedule"
+        )
+    );
     assert_eq!(map["daemon_version"], json!(env!("CARGO_PKG_VERSION")));
     assert_eq!(map["codex_hooks"], json!("not-configured"));
     assert_eq!(map["instructions_present"], json!(true));

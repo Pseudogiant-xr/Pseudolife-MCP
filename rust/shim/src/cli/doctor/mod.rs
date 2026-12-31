@@ -1223,6 +1223,10 @@ async fn diagnose(
         (dreams, dreams_broken) = setup::dreams(health, dreams, check.as_ref());
     }
     put(&mut report, "dreams", dreams);
+    if let Some(health) = &displayed_health {
+        let line = super::backup::job::doctor_line(health.get("last_backup"));
+        put(&mut report, "backup", json!(line));
+    }
     let mut tools_present = None;
     let healthy = present.filter(|_| status == Some(json!("ok")));
     if let Some(cause) = &connection_problem {

@@ -84,6 +84,7 @@ def _environment(home, url, docker):
                PSEUDOLIFE_MCP_DATA_DIR=str(home / "data"), PSEUDOLIFE_DOCKER=str(docker),
                PSEUDOLIFE_MCP_DAEMON_URL=url, PSEUDOLIFE_MCP_TOKEN="fixture-bearer",
                PSEUDOLIFE_MCP_NO_SPAWN="1", PSEUDOLIFE_RELEASE_CHECK="0",
+               PSEUDOLIFE_BACKUP_JOB="off",
                PSEUDOLIFE_MCP_PYTHON="absent-fixture-python", PYTHONPATH=str(ROOT),
                PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", CUDA_VISIBLE_DEVICES="-1")
     return env
