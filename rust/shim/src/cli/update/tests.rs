@@ -2754,7 +2754,7 @@ fn a_server_at_loopback_that_docker_does_not_have_is_told_in_one_line() {
         "http://127.0.0.1:8765",
         "http://localhost:9000",
         "http://[::1]:8765",
-        // A proxy that takes its key in the address.
+        // An address that holds a key.
         "http://127.0.0.1:8765/secret?key=secret",
     ] {
         let steps = told_of_a_server_elsewhere(url, NOT_IN_THIS_DOCKER, |_| {});
