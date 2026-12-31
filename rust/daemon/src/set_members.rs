@@ -396,14 +396,25 @@ pub(crate) async fn set_remove(
         if let Some(look) = &a.before_write {
             look(s);
         }
-        s.remove_member(
+        let removed = s.remove_member(
             &a.entity,
             &a.attribute,
             &a.member,
             now,
             a.origin.as_deref(),
             a.dream,
-        )
+        );
+        // An undo can take the last member later. Record every direct
+        // removal, including one that leaves a dream's member in place.
+        if !a.dream
+            && removed.action == "member_removed"
+            && let Some(i) = removed.record
+        {
+            s.records[i]
+                .provenance
+                .push(crate::stores::sources::REMOVED_BY_HAND.into());
+        }
+        removed
     });
     save_cortex(svc, ready).await?;
     let count = ready

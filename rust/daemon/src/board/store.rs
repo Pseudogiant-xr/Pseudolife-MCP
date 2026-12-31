@@ -2022,21 +2022,21 @@ impl Store {
         }
         self.record_listener(&tx, &row, &armed_until).await?;
         let admission = host::admit(&tx, &row, &offered, now).await?;
-        if admission.changes(&row) {
+        let mut after = row.clone();
+        if admission.changes(&row) && !admission.keeps_predecessor(&row, &offered) {
             host::store(&tx, agent_id, &admission).await?;
+            after.host_kind = admission.kind.map(str::to_string);
+            after.host_thread_id = admission.thread_id.clone();
+            after.host_env = admission.env.clone();
+            after.host_generation = admission.generation;
+            after.host_refused = admission.refused.map(str::to_string);
         }
         let displaced = host::displace(&tx, &row, &admission, now).await?;
         // Phase 2a (§4.1, §4.5): the liveness change and the admission
         // first, then this attach's own reports, then the agreement.
-        let mut after = row.clone();
         after.attachment_id = Some(attachment_id.clone());
         after.generation = generation;
         after.lease_until = Some(lease_until);
-        after.host_kind = admission.kind.map(str::to_string);
-        after.host_thread_id = admission.thread_id.clone();
-        after.host_env = admission.env.clone();
-        after.host_generation = admission.generation;
-        after.host_refused = admission.refused.map(str::to_string);
         let mut t3_events = Vec::new();
         // A takeover withdraws the old holder's mode and moves its rings
         // that have not reached the fence to its listener (spec 2026-12-09

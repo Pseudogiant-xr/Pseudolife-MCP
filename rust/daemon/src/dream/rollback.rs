@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
-use super::undo_slot::{Contender, Slot, SlotUndo, Stamp, Window};
+use super::undo_slot::{Contender, REMOVED_BY_HAND, Slot, SlotUndo, Stamp, Window};
 use crate::episodes::{self, Caller};
 use crate::fact_set::{PersistenceError, save_cortex};
 use crate::graph_review_tools::actions::{in_txn, reads};
@@ -436,6 +436,9 @@ fn why(outcome: &str) -> Option<&'static str> {
             "The user or an agent wrote this same value as well, or may have; it stays."
         }
         "skipped:deleted_later" => "This slot was deleted after the dream; it stays deleted.",
+        REMOVED_BY_HAND => {
+            "A list item was removed by hand after this change, so undo left the slot empty. Use memory_history with this entity and attribute to see older values."
+        }
         "skipped:already_gone" => "What the dream wrote is not here any more.",
         _ => return None,
     })
@@ -601,6 +604,11 @@ pub(crate) async fn rollback(
         if let Some(why) = why(&outcome) {
             detail.insert("why".into(), json!(why));
         }
+        let outcome = if outcome == REMOVED_BY_HAND {
+            "skipped:already_gone"
+        } else {
+            &outcome
+        };
         detail.insert("outcome".into(), json!(outcome));
         match contender {
             Contender::Restored(r) => {
