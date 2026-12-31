@@ -962,6 +962,10 @@ impl Default for Bm25Config {
     }
 }
 
+/// How many notes the default `flat` preset holds. Releases up to 0.34 held
+/// 5,250; `migrate_flat_config` keeps that number for its record.
+pub(crate) const FLAT_MAX_ENTRIES: usize = 10_000;
+
 impl Default for MemoryConfig {
     fn default() -> Self {
         MemoryConfig {
@@ -974,7 +978,7 @@ impl Default for MemoryConfig {
             bands: vec!["flat".to_string()],
             band_specs: vec![StartupBandSpec {
                 name: "flat".into(),
-                max_entries: 5250,
+                max_entries: FLAT_MAX_ENTRIES,
                 retention_policy: "balanced".into(),
                 update_interval: Value::from(1_000_000_000),
             }],
@@ -2838,12 +2842,11 @@ fn read_startup_bands(
     preset: &str,
     names: &[String],
 ) -> Result<Vec<StartupBandSpec>, ConfigError> {
-    // presets.py: the flat capacity is the 2026-08-15 ablation's retained
-    // 5,250-entry total; continuum keeps the same published tier capacities.
+    // continuum keeps the tier capacities presets.py published.
     if preset == "flat" {
         return Ok(vec![StartupBandSpec {
             name: "flat".into(),
-            max_entries: 5250,
+            max_entries: FLAT_MAX_ENTRIES,
             retention_policy: "balanced".into(),
             update_interval: Value::from(1_000_000_000),
         }]);
@@ -3620,6 +3623,22 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn the_default_limit_is_ten_thousand_and_a_set_limit_stays() {
+        let limit = |text: &str| cfg(text).memory.band_specs[0].max_entries;
+        assert_eq!(Config::default().memory.band_specs[0].max_entries, 10_000);
+        for text in ["", "memory: {}\n", "memory: {miras: {preset: flat}}\n"] {
+            assert_eq!(limit(text), 10_000, "{text:?}");
+        }
+        // Lower, exactly the previous default, and higher.
+        for set in [3000, 5250, 20_000] {
+            let text = format!(
+                "memory: {{miras: {{preset: custom, bands: [{{name: flat, max_entries: {set}}}]}}}}\n"
+            );
+            assert_eq!(limit(&text), set);
+        }
     }
 
     #[test]

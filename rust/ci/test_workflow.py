@@ -29,6 +29,28 @@ def requirement_pins(name):
     return {requirement.key: requirement.version for requirement in parse_requirements(text).requirements}
 
 
+def test_only_the_four_real_windows_autostart_scenarios_get_a_third_minute():
+    import tomllib
+
+    profiles = tomllib.loads((ROOT / "rust/.config/nextest.toml").read_text(encoding="utf-8"))["profile"]
+    default = profiles["default"]
+    assert default["slow-timeout"] == {"period": "60s", "terminate-after": 2}
+    override, = [entry for entry in default.get("overrides", [])
+                 if "extractor_shim_autostart" in entry["filter"]]
+    assert override["platform"] == "cfg(windows)"
+    assert override["slow-timeout"] == {"period": "60s", "terminate-after": 3}
+    prefix = "binary_id(=pseudolife-stdio::extractor_shim) & test(/"
+    expression = override["filter"]
+    assert expression.startswith(prefix) and expression.endswith("/)")
+    pattern = re.compile(expression[len(prefix):-2])
+    source = (ROOT / "rust/shim/tests/extractor_shim.rs").read_text(encoding="utf-8")
+    names = re.findall(r"^fn (\w+)\(", source, re.MULTILINE)
+    assert {name for name in names if pattern.search(name)} == {
+        "extractor_shim_autostart_claude", "extractor_shim_autostart_codex",
+        "extractor_shim_autostart_claude_preflight", "extractor_shim_autostart_codex_preflight",
+    }
+
+
 def test_config_knob_golden_write_opt_in_is_manual():
     result = subprocess.run(
         ["git", "grep", "-I", "-i", "-l", "-F", "PL_CONFIG_KNOBS_WRITE", "--", ".",

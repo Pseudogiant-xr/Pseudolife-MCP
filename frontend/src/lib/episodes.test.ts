@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entryCount, episodeName, episodeSpan, isOpen, openCount, sortEpisodes } from "./episodes";
+import { entryCount, episodeNote, episodeName, episodeSpan, isOpen, openCount, sortEpisodes } from "./episodes";
 
 describe("episode timeline", () => {
   it("sorts newest start first, from either answer shape", () => {
@@ -12,6 +12,12 @@ describe("episode timeline", () => {
     expect(sortEpisodes({ episodes: eps }).map((e) => e.id)).toEqual(["b", "d", "a", "c"]);
     expect(sortEpisodes({ entries: eps }).map((e) => e.id)).toEqual(["b", "d", "a", "c"]);
     expect(sortEpisodes(null)).toEqual([]);
+  });
+
+  it("only reports a partial list when older sessions were left out", () => {
+    expect(episodeNote(2, { total: 3, truncated: true })).toContain("first 2 of 3 loaded");
+    expect(episodeNote(3, { total: 3, truncated: false })).toBe("3 episodes");
+    expect(episodeNote(2, { count: 2 })).toBe("2 episodes");
   });
 
   it("an episode without an end is open", () => {

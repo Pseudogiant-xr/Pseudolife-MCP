@@ -780,9 +780,9 @@ mod tests {
     #[test]
     fn capacity_notice_tracks_the_configured_limit() {
         let mut memory = crate::config::Config::default().memory;
-        assert_eq!(capacity_notice(4199, &memory), None);
-        let warning = capacity_notice(4200, &memory).unwrap();
-        assert!(warning.contains("4200/5250"));
+        assert_eq!(capacity_notice(7999, &memory), None);
+        let warning = capacity_notice(8000, &memory).unwrap();
+        assert!(warning.contains("8000/10000"));
         assert!(warning.contains("memory.miras.preset to custom"));
         assert!(warning.contains("named flat"));
         assert!(warning.contains("PSEUDOLIFE_MCP_CONFIG"));

@@ -45,6 +45,10 @@ use std::collections::BTreeSet;
 
 use super::cortex_write::add_unique;
 
+/// A direct removal. Use the prefix already reserved on older banks,
+/// with a nonnumeric suffix so this never names a note. A removal is
+/// not a source of the member and an undo never carries it forward.
+pub const REMOVED_BY_HAND: &str = "entry:removed_by_hand";
 pub const HAND: &str = "hand";
 pub const UNATTRIBUTED: &str = "unattributed";
 pub const ENTRY_PREFIX: &str = "entry:";
@@ -133,7 +137,7 @@ fn is_marker(token: &str) -> bool {
 pub fn source_tokens(provenance: &[String]) -> Vec<String> {
     provenance
         .iter()
-        .filter(|t| is_reserved(t))
+        .filter(|t| is_reserved(t) && *t != REMOVED_BY_HAND)
         .cloned()
         .collect()
 }
