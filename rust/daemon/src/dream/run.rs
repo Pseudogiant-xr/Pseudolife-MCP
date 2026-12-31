@@ -25,7 +25,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
+use super::extractor::{
+    Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe, StallSettings,
+};
 use super::flight::{Flight, Trigger};
 use super::gates;
 use super::members_hint::{HintSlot, holds_member, members_ranked};
@@ -186,10 +188,8 @@ pub struct StallTracker {
     endpoint: Option<String>,
     detail: Option<String>,
     model: Option<String>,
-    /// The extract call's failure is the fallback's: `extractor_mode` is
-    /// `fallback`, so only the fallback was dialled, and its settings are
-    /// the ones to fix.
-    fallback_endpoint: bool,
+    /// The settings behind this failure, for advice on how to fix it.
+    settings: StallSettings,
     /// Whether `cause` came from a probe of the primary's `/health` (or
     /// `/models`) rather than from the extract call, so a later healthy
     /// probe of the same endpoint disproves it.
@@ -313,7 +313,10 @@ impl StallTracker {
             m.insert("shim_user".into(), json!(self.shim_user));
             m.insert("shim_host".into(), json!(self.shim_host));
         }
-        if self.fallback_endpoint {
+        if self.settings.keyed_model {
+            m.insert("keyed_model".into(), json!(true));
+        }
+        if self.settings.fallback_only {
             m.insert(super::stall_text::ENDPOINT_ROLE.into(), json!("fallback"));
         }
         for (key, value) in [
@@ -332,6 +335,7 @@ impl StallTracker {
     /// `record(result, served_by_fallback=..., primary_probe=...)`.
     /// `endpoint` is the URL the pass's extractor dialled, which a failure
     /// of the extract call names.
+    #[cfg(test)]
     pub fn record(
         &mut self,
         result: &Map<String, Value>,
@@ -342,12 +346,7 @@ impl StallTracker {
         self.record_at(result, served_by_fallback, primary_probe, endpoint, now());
     }
 
-    /// [`Self::record`] for a pass whose extractor is the fallback alone
-    /// (`extractor_mode` `fallback`): an extract failure is the fallback's.
-    pub fn record_fallback_only(&mut self, result: &Map<String, Value>, endpoint: Option<&str>) {
-        self.record_role_at(result, false, None, endpoint, true, now());
-    }
-
+    #[cfg(test)]
     fn record_at(
         &mut self,
         result: &Map<String, Value>,
@@ -361,7 +360,7 @@ impl StallTracker {
             served_by_fallback,
             primary_probe,
             endpoint,
-            false,
+            StallSettings::default(),
             now,
         );
     }
@@ -372,7 +371,7 @@ impl StallTracker {
         served_by_fallback: bool,
         primary_probe: Option<&PrimaryProbe>,
         endpoint: Option<&str>,
-        fallback_only: bool,
+        settings: StallSettings,
         now: f64,
     ) {
         if truthy(result.get("skipped")) || truthy(result.get("error")) {
@@ -425,6 +424,7 @@ impl StallTracker {
                 error = format!("primary {error}; fallback does not resolve");
             }
         }
+        self.settings = settings;
         self.failures += 1;
         self.last_failure_at = Some(now);
         if self.first_failure_at.is_none() {
@@ -445,7 +445,6 @@ impl StallTracker {
                 self.endpoint = p.url.clone();
                 self.detail = p.detail.clone();
                 self.model = None;
-                self.fallback_endpoint = false;
                 self.cause_from_probe = true;
                 self.connected = false;
             }
@@ -455,7 +454,6 @@ impl StallTracker {
                 self.endpoint = None;
                 self.detail = None;
                 self.model = None;
-                self.fallback_endpoint = false;
                 self.cause_from_probe = false;
                 self.connected = false;
             }
@@ -464,7 +462,6 @@ impl StallTracker {
                 self.endpoint = endpoint.and_then(super::stall_text::safe_url);
                 self.detail = owned(field("detail"));
                 self.model = owned(field("model"));
-                self.fallback_endpoint = fallback_only;
                 self.cause_from_probe = false;
                 self.connected = truthy(field("connected"));
             }
@@ -511,11 +508,11 @@ impl StallTracker {
         self.provider = None;
         self.shim_user = None;
         self.shim_host = None;
+        self.settings = StallSettings::default();
         self.cause = None;
         self.endpoint = None;
         self.detail = None;
         self.model = None;
-        self.fallback_endpoint = false;
         self.cause_from_probe = false;
         self.last_failure_at = None;
         self.connected = false;
@@ -550,7 +547,7 @@ impl StallTracker {
         }
         // A record about the fallback alone (`extractor_mode` `fallback`)
         // says nothing the primary's answer could disprove.
-        if pass_due || self.fallback_endpoint {
+        if pass_due || self.settings.fallback_only {
             return false;
         }
         let same_endpoint =
@@ -2455,11 +2452,11 @@ pub async fn run_auto(
         None if which == "primary" => super::extractor::signed_out_probe(cfg, &result).await,
         other => other,
     };
-    let mode = super::extractor::resolve_endpoints(cfg).mode;
+    let settings = super::extractor::stall_settings(cfg, &super::extractor::process_env);
     in_flight.record(|tracker| {
         record_auto_pass(
             tracker,
-            &mode,
+            settings,
             &result,
             which,
             probe.as_ref(),
@@ -2473,19 +2470,22 @@ pub async fn run_auto(
 /// Records one `run_auto` pass in the tracker: with `extractor_mode`
 /// `fallback` only the fallback is dialled, so the record is about it
 /// alone and names its settings.
-fn record_auto_pass(
+pub(super) fn record_auto_pass(
     tracker: &mut StallTracker,
-    mode: &str,
+    settings: StallSettings,
     result: &Map<String, Value>,
     which: &str,
     probe: Option<&PrimaryProbe>,
     base_url: Option<&str>,
 ) {
-    if mode == "fallback" {
-        tracker.record_fallback_only(result, base_url);
-    } else {
-        tracker.record(result, which == "fallback", probe, base_url);
-    }
+    tracker.record_role_at(
+        result,
+        !settings.fallback_only && which == "fallback",
+        probe,
+        base_url,
+        settings,
+        now(),
+    );
 }
 
 /// `dream_run` (`service_dream.py:1491-1508`): the pass under the single

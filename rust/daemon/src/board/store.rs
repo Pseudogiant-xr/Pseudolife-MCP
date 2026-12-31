@@ -1746,6 +1746,26 @@ impl Store {
         Ok(out)
     }
 
+    /// Compare project names the same way for the roster and project mail.
+    /// Which letters PostgreSQL's lower() folds depends on the bank's locale.
+    pub(super) async fn project_spellings(
+        client: &impl GenericClient,
+        project: &str,
+    ) -> Result<Vec<String>> {
+        let name = text::casefold(project);
+        Ok(client
+            .query(
+                "SELECT DISTINCT project FROM coordination_agents \
+                 WHERE credential_hash IS NOT NULL",
+                &[],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get::<_, String>(0))
+            .filter(|p| text::casefold(p) == name)
+            .collect())
+    }
+
     /// The read half of `_roster`: agents, idle count, status ages and the
     /// lease page, all through one client (a snapshot's transaction).
     pub async fn roster_read(
@@ -1764,23 +1784,8 @@ impl Store {
         let mut values: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> =
             vec![Box::new(agent_id.to_string())];
         if let Some(v) = project {
-            // Sessions of one project spell its name in more than one letter
-            // case, and each must see what the others hold (#1724). Compared
-            // here, because which letters the server's lower() folds depends
-            // on the locale the bank was created with.
-            let name = super::text::casefold(check_value(v, MAX_SCOPE, "project", true)?);
-            let spellings: Vec<String> = client
-                .query(
-                    "SELECT DISTINCT project FROM coordination_agents \
-                     WHERE credential_hash IS NOT NULL",
-                    &[],
-                )
-                .await?
-                .iter()
-                .map(|r| r.get::<_, String>(0))
-                .filter(|p| super::text::casefold(p) == name)
-                .collect();
-            values.push(Box::new(spellings));
+            let name = check_value(v, MAX_SCOPE, "project", true)?;
+            values.push(Box::new(Self::project_spellings(client, name).await?));
             clauses.push(format!("project=ANY(${})", values.len()));
         }
         if let Some(v) = task {

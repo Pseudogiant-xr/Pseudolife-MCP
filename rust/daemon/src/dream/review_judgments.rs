@@ -545,10 +545,12 @@ pub(crate) fn evidence(v: &Value) -> Value {
     }
 }
 
-/// `observed_model(extractor)`: a launch-default alias asks the endpoint
-/// (`Compat::served_model`); any other name reports its last served model.
+/// An alias may use the public model list only on an unkeyed route.
+/// A gateway can send a keyed request elsewhere, so only the reply
+/// identifies the model on that route.
 pub(crate) async fn observed_model(ex: &Compat, served: Option<&str>) -> Option<String> {
-    if !ex.base_url.is_empty()
+    if ex.api_key.is_none()
+        && !ex.base_url.is_empty()
         && matches!(ex.model.as_str(), "extractor" | "bench" | "judge")
         && !crate::mutants::active("mcp-dream-judge-alias-unprobed")
     {
