@@ -165,17 +165,23 @@ impl CortexStore {
             let Some(at) = r.superseded_at else {
                 continue;
             };
+            let others = at_slot.iter().filter(|&&o| o != i);
+            let beside: Vec<_> = others
+                .map(|&o| &self.records[o])
+                .filter(|o| o.asserted_at == at)
+                .collect();
+            // A single value that took the place of this very value, in
+            // another spelling, shows that it was in force and not parked.
+            let was_current = beside.iter().any(|by| {
+                by.kind != "member"
+                    && norm_value(by.supersedes_value.as_deref().unwrap_or("")) == want
+            });
             let settled = r.status == "superseded"
                 && norm_value(r.superseded_by_value.as_deref().unwrap_or("")) == want
                 && at >= since
                 && until.is_none_or(|u| at <= u)
-                && at_slot.iter().any(|&o| {
-                    // A value replaced by its own new spelling was never
-                    // parked: the new one names it as what it replaced.
-                    o != i
-                        && self.records[o].asserted_at == at
-                        && self.records[o].supersedes_value.as_ref() != Some(&r.value)
-                });
+                && !beside.is_empty()
+                && !was_current;
             // `max(..., key=superseded_at)`: the first of equal maxima.
             if settled && best.is_none_or(|b| at > self.records[b].superseded_at.unwrap_or(0.0)) {
                 best = Some(i);

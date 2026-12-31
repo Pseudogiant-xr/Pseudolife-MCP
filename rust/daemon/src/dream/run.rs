@@ -2191,6 +2191,14 @@ impl Pass<'_> {
                 };
                 let written = match route {
                     Some("promote") => {
+                        #[cfg(test)]
+                        {
+                            let gate = self.svc.promote_gate.lock().unwrap().take();
+                            if let Some((reached, release)) = gate {
+                                let _ = reached.send(());
+                                let _ = release.await;
+                            }
+                        }
                         let mut r = crate::fact_resolve::ResolveArgs::new(&ent, &attr, true);
                         r.support = origin.clone();
                         r.dream = true;

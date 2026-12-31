@@ -1067,6 +1067,66 @@ async fn a_rollback_restores_the_value_a_quarantine_promotion_replaced() {
     a_rollback_reverses_a_quarantine_promotion(Some("FIFO")).await;
 }
 
+/// A dream decides to promote a parked value; before it does, somebody may
+/// write that value in other capitals. Returns the current value and what
+/// is parked after the dream.
+async fn a_promotion_after(written_between: bool) -> (Option<String>, Vec<String>) {
+    let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    let app = app(&svc);
+    let set = |value: &'static str, confidence: f64| {
+        let args = json!({
+            "entity": "Cache", "attribute": "eviction",
+            "value": value, "confidence": confidence,
+        });
+        tool(&app, "memory_fact_set", args)
+    };
+    set("FIFO", 0.99).await;
+    for (text, source) in GATE_NOTES {
+        note(&svc, &ready, text, source).await;
+    }
+    let texts: Vec<&str> = GATE_NOTES.iter().map(|(t, _)| *t).collect();
+    let (reached, promoting) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    *svc.promote_gate.lock().unwrap() = Some((reached, released));
+    let claims = [
+        said("Cache", "eviction", "LRU", 0.7, Some(0)),
+        said("Cache", "eviction", "LRU", 0.7, Some(2)),
+    ];
+    let between = async {
+        promoting.await.expect("the dream promotes");
+        if written_between {
+            let got = set("lru", 0.5).await;
+            assert_eq!(got["action"], "contested", "{got}");
+        }
+        release.send(()).unwrap();
+    };
+    tokio::join!(pass_over(&svc, &ready, &texts, &claims, &[]), between);
+    let store = ready.cortex.snapshot();
+    let current = store.lookup("Cache", "eviction").map(|r| r.value.clone());
+    let parked: Vec<String> = store
+        .contenders_for("Cache", "eviction")
+        .iter()
+        .map(|r| r.value.clone())
+        .collect();
+    (current, parked)
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_does_not_promote_a_spelling_written_after_it_looked() {
+    let (current, parked) = a_promotion_after(true).await;
+    assert_eq!(current.as_deref(), Some("FIFO"));
+    assert_eq!(parked, ["lru"]);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_promotes_the_parked_value_nobody_changed_meanwhile() {
+    let (current, parked) = a_promotion_after(false).await;
+    assert_eq!(current.as_deref(), Some("LRU"));
+    assert!(parked.is_empty(), "{parked:?}");
+}
+
 /// `dream-rollback-refused`: a newer failed or running run refuses the
 /// rollback of the latest committed one, naming them; a `run_id` that is
 /// not the latest committed run is stale, naming the latest; nothing is

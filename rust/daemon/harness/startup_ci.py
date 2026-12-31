@@ -195,6 +195,9 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",
+    # A dream promotes only the parked value it looked at.
+    "dream::run::preimage_tests::rollback_recorded::a_dream_does_not_promote_a_spelling_written_after_it_looked",
+    "dream::run::preimage_tests::rollback_recorded::a_dream_promotes_the_parked_value_nobody_changed_meanwhile",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
     # Issue #2721: an undo keeps what came after the dream.

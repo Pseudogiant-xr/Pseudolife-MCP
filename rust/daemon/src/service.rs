@@ -199,6 +199,15 @@ pub struct Service {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     >,
+    /// Test seam: a dream that is about to promote a parked value signals
+    /// the first channel, then waits for the second before it does (taken).
+    #[cfg(test)]
+    pub(crate) promote_gate: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     /// Test seam: the next commit-unknown re-read fails after its read.
     #[cfg(test)]
     pub(crate) reread_fails: std::sync::atomic::AtomicBool,
@@ -273,6 +282,8 @@ impl Service {
             preread_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            promote_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_fails: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]

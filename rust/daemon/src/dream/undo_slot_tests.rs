@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::stores::cortex_members::MemberOutcome;
 use crate::stores::cortex_write::WriteOutcome;
 
 /// Who writes: a dream (its claim tied to no note), an agent's tool call,
@@ -288,33 +289,34 @@ fn a_slot_the_run_wrote_twice_is_undone_whole() {
     assert_eq!(current(&store), Some("billing"));
 }
 
+fn add(store: &mut CortexStore, member: &str, now: f64, by: By) -> MemberOutcome {
+    store.add_member(&MemberWrite {
+        entity: "Dana",
+        attribute: "team",
+        member,
+        embedding: vec![0.0, now as f32].into(),
+        confidence: 0.8,
+        now,
+        hlc: ((now * 1000.0) as i64, 0),
+        writer_id: Some("w".into()),
+        session_id: None,
+        support: Some("agent".into()),
+        provenance: Vec::new(),
+        source: match by {
+            By::Hand => Source::Hand,
+            _ => Source::Unknown,
+        },
+        dream: by == By::Dream,
+        deliberate: by == By::Hand,
+        confirm_only: false,
+    })
+}
+
 /// The dream made a list of a single value, somebody respelled that value in
 /// it, and the undo makes it a single value again: in their spelling. So it
 /// does when a later dream took the entry and its undo wrote it again.
 #[test]
 fn a_list_undone_keeps_the_spelling_somebody_gave_its_entry() {
-    let add = |store: &mut CortexStore, member: &str, now: f64, by: By| {
-        store.add_member(&MemberWrite {
-            entity: "Dana",
-            attribute: "team",
-            member,
-            embedding: vec![0.0, now as f32].into(),
-            confidence: 0.8,
-            now,
-            hlc: ((now * 1000.0) as i64, 0),
-            writer_id: Some("w".into()),
-            session_id: None,
-            support: Some("agent".into()),
-            provenance: Vec::new(),
-            source: match by {
-                By::Hand => Source::Hand,
-                _ => Source::Unknown,
-            },
-            dream: by == By::Dream,
-            deliberate: by == By::Hand,
-            confirm_only: false,
-        })
-    };
     for taken_later in [false, true] {
         let mut store = CortexStore::default();
         write(&mut store, "billing", 1.0, By::Hand);
@@ -359,5 +361,32 @@ fn a_replaced_spelling_is_not_taken_for_a_settled_contender() {
     let (got, store) = undo(store, &rows, window(9.0), 20.0);
     assert_eq!(got, [REVERTED]);
     assert_eq!(current(&store), Some("ledger"));
+    assert_eq!(parked(&store), Vec::<&str>::new());
+}
+
+/// Neither is one that a list entry replaced, however often it was spelled
+/// anew: no row of the entry shows that something was parked.
+#[test]
+fn a_replaced_entry_is_not_taken_for_a_settled_contender() {
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    write(&mut store, "BILLING", 9.5, By::Hand);
+    for (member, at) in [("billing", 9.6), ("Billing", 9.7)] {
+        assert_eq!(
+            add(&mut store, member, at, By::Hand).action,
+            "member_respelled"
+        );
+    }
+    let taken = store.remove_member("Dana", "team", "Billing", 9.8, Some("agent"), false);
+    assert_eq!(taken.action, "member_removed");
+    let added = add(&mut store, "billing", 10.0, By::Dream);
+    assert_eq!(added.action, "member_added");
+    let rows = [Slot {
+        kind: "member".into(),
+        prev_kind: Some("set".into()),
+        ..row("member_added", None, "billing", 10.0)
+    }];
+    let (got, store) = undo(store, &rows, window(9.0), 20.0);
+    assert_eq!(got, [REVERTED]);
     assert_eq!(parked(&store), Vec::<&str>::new());
 }

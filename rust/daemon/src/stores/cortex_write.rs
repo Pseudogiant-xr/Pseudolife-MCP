@@ -1311,6 +1311,38 @@ mod tests {
         assert!(fresh.lookup(H, "handoff").is_none());
     }
 
+    /// Signs, units, decimals and versions that differ only in what a word
+    /// comparison drops, and texts that say it shorter (#2637).
+    #[test]
+    fn a_deliberate_write_keeps_its_exact_text() {
+        for (cur, new) in [
+            ("-5 degrees", "5 degrees"),
+            ("2-5 percent", "2.5 percent"),
+            ("1 to 5 hours", "1.5 hours"),
+            ("versions 1.2 and 3.4", "1.2.3.4"),
+            ("5 °F", "5 °C"),
+            ("€5", "$5"),
+            ("10 gbps", "10 mbps"),
+            ("Miter angle is 45° for this cut", "Miter angle is 45°"),
+            (
+                "Battery charge is 5%. Reading verified.",
+                "Battery charge is 5%",
+            ),
+            ("Lunch costs 5€ for this meal", "Lunch costs 5€."),
+            ("Lunch costs €5 for this meal", "Lunch costs € 5"),
+        ] {
+            let mut s = store(vec![]);
+            for (value, now) in [(cur, 1.0), (new, 2.0)] {
+                let w = FactWrite {
+                    deliberate: true,
+                    ..write("d", "a", value, "agent", 0.8, now)
+                };
+                s.write_fact(&w).unwrap();
+            }
+            assert_eq!(s.lookup("d", "a").unwrap().value, new);
+        }
+    }
+
     /// Only the named caller's write counts by its exact text. The dream and
     /// a promoted note say the same thing in other words and change nothing,
     /// also after somebody respelled or shortened the value.
