@@ -31,6 +31,17 @@ fn an_entry_with_one_added_key_is_the_users() {
             ),
             "HTTP_PROXY",
         ),
+        // The program reads it, and no installer writes it.
+        (
+            format!(
+                "{{{}}}",
+                OURS.replace(
+                    "{\"PSEUDO",
+                    "{\"PSEUDOLIFE_MCP_SERVE_COMMAND\":\"[]\",\"PSEUDO"
+                )
+            ),
+            "PSEUDOLIFE_MCP_SERVE_COMMAND",
+        ),
     ] {
         match entry(&changed) {
             Whose::Changed(why) => assert!(why.contains(named), "{why}"),

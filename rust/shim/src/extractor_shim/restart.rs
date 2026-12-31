@@ -69,7 +69,7 @@ pub(crate) fn native_registration(text: &str, kind: &str) -> Option<NativeRegist
 
 /// `extractor-shim <kind> --env-file <file> [--repo <dir>] [--receipt-dir
 /// <dir>]`, the serve arguments `install-autostart` registers, in its order.
-fn serve_words(words: &[String], kind: &str) -> Option<Vec<String>> {
+pub(crate) fn serve_words(words: &[String], kind: &str) -> Option<Vec<String>> {
     let [shim, provider, env_flag, env_file, rest @ ..] = words else {
         return None;
     };

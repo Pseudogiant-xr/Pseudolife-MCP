@@ -26,8 +26,9 @@ pub(crate) const NAMES: Names<'static> = Names {
 #[path = "reschedule.rs"]
 mod reschedule;
 pub(crate) use reschedule::{
-    Blocker, Installed, Stop, TARGET, Task, installed, installed_kind, load_units, one_action,
-    own_launcher, preflight, reschedule, retoken, task, task_again, task_text, windows_tasks,
+    Blocker, Definition, Installed, Stop, TARGET, Task, installed, installed_kind, load_units,
+    one_action, own_launcher, preflight, reschedule, retoken, task, task_again, task_text,
+    windows_tasks,
 };
 
 const LAYOUT: &[&str] = &[

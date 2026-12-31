@@ -6,6 +6,9 @@
 //! the values of the two texts: what is left must be exactly the old values
 //! without the entry. Where that does not hold (a name that is there twice, a
 //! form this module does not know), it changes nothing and says so.
+//!
+//! That comparison cannot see a comment, and no installer writes one. So a
+//! comment is never cut: one that stood inside an entry stays in its place.
 use crate::cli::connect::pyjson::{self, J};
 use crate::runtime::registrations::without_comments;
 use std::ops::Range;
@@ -190,10 +193,31 @@ fn json_cut(text: &str, way: &[At]) -> Result<String, String> {
     let mut kept = 0;
     for cut in cuts {
         out.push_str(text.get(kept..cut.start).ok_or_else(unknown)?);
+        for comment in json_comments(text, &plain, cut.clone()) {
+            out.push_str(comment);
+            out.push_str(if comment.starts_with("//") { "\n" } else { " " });
+        }
         kept = cut.end;
     }
     out.push_str(text.get(kept..).ok_or_else(unknown)?);
     Ok(out)
+}
+
+/// The comments in `range` of `text`, whose form without any is `plain`.
+fn json_comments<'a>(text: &'a str, plain: &str, range: Range<usize>) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    let mut at = range.start;
+    while let Some(start) = (at..range.end).find(|i| text.as_bytes()[*i] != plain.as_bytes()[*i]) {
+        let rest = &text[start..range.end];
+        let length = if rest.starts_with("//") {
+            rest.find(['\r', '\n'])
+        } else {
+            rest.find("*/").map(|end| end + 2)
+        };
+        at = start + length.unwrap_or(rest.len());
+        found.push(&text[start..at]);
+    }
+    found
 }
 
 fn position(bytes: &[u8], wanted: u8) -> Option<usize> {
@@ -391,6 +415,28 @@ fn statements(text: &str) -> Option<Vec<Statement>> {
     Some(found)
 }
 
+/// The comments in one statement: every part from a `#` to the end of its
+/// line without which the statement says the same.
+fn toml_comments(statement: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let Ok(whole) = toml::from_str::<toml::Value>(statement) else {
+        return found;
+    };
+    let mut at = 0;
+    while let Some(start) = statement[at..].find('#').map(|start| at + start) {
+        let length = statement[start..].find(['\r', '\n']);
+        let end = start + length.unwrap_or(statement.len() - start);
+        let without = format!("{}{}", &statement[..start], &statement[end..]);
+        if toml::from_str::<toml::Value>(&without).is_ok_and(|same| same == whole) {
+            found.push(&statement[start..end]);
+            at = end;
+        } else {
+            at = start + 1;
+        }
+    }
+    found
+}
+
 /// Tables that hold nothing are left out: a table that is only there because
 /// of what it holds goes with it.
 fn pruned(value: &toml::Value) -> toml::Value {
@@ -439,25 +485,28 @@ pub(super) fn toml_without(text: &str, ways: &[Vec<String>]) -> Result<Option<St
     };
     let empty = |statement: &Statement| text[statement.range.clone()].trim().is_empty();
     let mut keep: Vec<bool> = Vec::with_capacity(found.len());
-    for (index, statement) in found.iter().enumerate() {
-        if statement.names.is_some() {
-            keep.push(!ours(statement));
-            continue;
-        }
-        // What stands between two statements of ours goes with them. After
-        // the last one only its empty lines do: a comment there is about
-        // what follows.
-        let after = found[index..].iter().find(|next| next.names.is_some());
-        let cut = keep.last() == Some(&false);
-        keep.push(!(cut && (empty(statement) || after.is_some_and(&ours))));
+    for statement in &found {
+        // The empty lines after a statement of ours go with it.
+        let after_ours = keep.last() == Some(&false);
+        keep.push(!(ours(statement) || (after_ours && empty(statement))));
     }
     let mut out = String::with_capacity(text.len());
     if text.starts_with('\u{feff}') {
         out.push('\u{feff}');
     }
     for (statement, keep) in found.iter().zip(&keep) {
+        let written = &text[statement.range.clone()];
         if *keep {
-            out.push_str(&text[statement.range.clone()]);
+            out.push_str(written);
+            continue;
+        }
+        for comment in toml_comments(written) {
+            out.push_str(comment);
+            out.push_str(if written.ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            });
         }
     }
     // At the end of the file the empty line before it separates nothing.

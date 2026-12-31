@@ -1390,15 +1390,33 @@ fn windows_definition(host: &Host, task: &str) -> Option<String> {
         .filter(|xml| code == 0 && !xml.is_empty())
 }
 
+/// What Task Scheduler says a task is.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Definition {
+    Xml(String),
+    /// It is there, and its definition could not be read.
+    Unreadable,
+    /// It is there, and Windows does not let this account see it.
+    Hidden,
+}
+
 /// The name and definition of every task in the root folder of Task Scheduler
-/// that this user can see, as [`windows_definition`] reads one. A task that
-/// is there and cannot be read has no definition; an empty folder is not an
-/// error, though PowerShell reports it as one.
-pub(crate) type WindowsTasks = Vec<(String, Option<String>)>;
-pub(crate) fn windows_tasks() -> std::result::Result<WindowsTasks, String> {
-    const SCRIPT: &str = "$ErrorActionPreference='Stop';$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};try{$all=@(Get-ScheduledTask -TaskPath '\\')}catch{if($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*'){$all=@()}else{throw}};foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{$x=''};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))}";
+/// that this user can see, as [`windows_definition`] reads one. The list
+/// leaves a hidden task out, so each of `names` that is not in it is asked
+/// for by itself. An empty folder is not an error, though PowerShell reports
+/// it as one.
+pub(crate) type WindowsTasks = Vec<(String, Definition)>;
+pub(crate) fn windows_tasks(names: &[&str]) -> std::result::Result<WindowsTasks, String> {
+    // 0x80070002 and 0x80070003 say that there is no such task, 0x80070005
+    // that this account may not see it.
+    const SCRIPT: &str = "$ErrorActionPreference='Stop';$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};try{$all=@(Get-ScheduledTask -TaskPath '\\')}catch{if($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*'){$all=@()}else{throw}};foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{$x=''};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))};$seen=@($all|ForEach-Object{$_.TaskName});$s=New-Object -ComObject Schedule.Service;$s.Connect();$f=$s.GetFolder('\\');foreach($n in @(NAMES)){if($seen -contains $n){continue};try{$null=$f.GetTask($n);$k='?'}catch{$c=$_.Exception.HResult;for($i=$_.Exception;$i;$i=$i.InnerException){if($i -is [Runtime.InteropServices.COMException]){$c=$i.HResult;break}};if($c -eq -2147024894 -or $c -eq -2147024893){continue};$k=if($c -eq -2147024891){'!'}else{'?'}};[Console]::Out.WriteLine((& $e $n)+' '+$k)}";
+    let names = names
+        .iter()
+        .map(|name| powershell_literal(name))
+        .collect::<Result<Vec<_>>>()
+        .map_err(|why| why.to_string())?;
     let (code, said) = seams::run_cli(
-        &crate::windows_powershell::encoded(SCRIPT)?,
+        &crate::windows_powershell::encoded(&SCRIPT.replace("NAMES", &names.join(",")))?,
         None,
         60,
         false,
@@ -1417,28 +1435,31 @@ fn listed_tasks(said: &str) -> Option<WindowsTasks> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| match line.split_once(' ') {
-            Some((name, xml)) => Some((text(name)?, Some(text(xml)?))),
-            None => Some((text(line)?, None)),
+            Some((name, "!")) => Some((text(name)?, Definition::Hidden)),
+            Some((name, "?")) => Some((text(name)?, Definition::Unreadable)),
+            Some((name, xml)) => Some((text(name)?, Definition::Xml(text(xml)?))),
+            None => Some((text(line)?, Definition::Unreadable)),
         })
         .collect()
 }
 
-/// What a task runs, in clear text: its program, its arguments, and the
-/// script in them when they hold an encoded one.
+/// What a task runs, in clear text: all of its actions, with every script
+/// that they hold in an encoded form.
 pub(crate) fn task_text(xml: &str) -> String {
-    let part = |open, close| {
-        between(xml, open, close)
-            .map(xml_unescape)
-            .unwrap_or_default()
-    };
-    let arguments = part("<Arguments>", "</Arguments>");
-    // Also when the user added something behind it.
-    let script = arguments
-        .split_once("-EncodedCommand ")
-        .and_then(|(_, rest)| rest.split_whitespace().next())
-        .and_then(|encoded| windows_script(&format!("-EncodedCommand {encoded}")))
-        .unwrap_or_default();
-    format!("{}\n{arguments}\n{script}", part("<Command>", "</Command>"))
+    let actions = between(xml, "<Actions", "</Actions>").unwrap_or(xml);
+    let mut text = xml_unescape(actions);
+    let scripts: Vec<String> = text
+        .split("-EncodedCommand ")
+        .skip(1)
+        // Also when the user added something behind it.
+        .filter_map(|rest| rest.split(|c: char| c.is_whitespace() || c == '<').next())
+        .filter_map(|encoded| windows_script(&format!("-EncodedCommand {encoded}")))
+        .collect();
+    for script in scripts {
+        text.push('\n');
+        text.push_str(&script);
+    }
+    text
 }
 
 /// Whether a daily task that starts at `start` misses a run that one of
@@ -2024,8 +2045,22 @@ mod tests {
     #[test]
     fn a_task_that_cannot_be_read_is_listed_without_its_definition() {
         let listed = listed_tasks("YQ== PHgvPg==\r\nYg== \r\n").unwrap();
-        let task = |name: &str, xml: Option<&str>| (name.to_owned(), xml.map(str::to_owned));
-        assert_eq!(listed, [task("a", Some("<x/>")), task("b", None)]);
+        let task = |name: &str, definition| (name.to_owned(), definition);
+        assert_eq!(
+            listed,
+            [
+                task("a", Definition::Xml("<x/>".into())),
+                task("b", Definition::Unreadable)
+            ]
+        );
+        // One that only an answer to its own name shows.
+        assert_eq!(
+            listed_tasks("YQ== !\nYg== ?\n").unwrap(),
+            [
+                task("a", Definition::Hidden),
+                task("b", Definition::Unreadable)
+            ]
+        );
         assert_eq!(listed_tasks(""), Some(Vec::new()));
         assert_eq!(listed_tasks("not base64"), None);
     }

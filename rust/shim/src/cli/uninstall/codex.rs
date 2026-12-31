@@ -84,7 +84,7 @@ fn entry(server: &toml::Value, runs_us: impl Fn(&str) -> bool) -> Entry {
     if let Some(name) = env
         .into_iter()
         .flat_map(toml::Table::keys)
-        .find(|name| !name.starts_with("PSEUDOLIFE_"))
+        .find(|name| !apps::VARIABLES.contains(&name.as_str()))
     {
         return Entry::Changed(format!("it sets the variable {name}"));
     }
@@ -323,6 +323,38 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     let found_hooks = hooks_plan(machine, plan, &home, &hooks);
     config_plan(machine, plan, &home, &hooks, found_hooks);
     folder_plan(machine, plan, &home);
+}
+
+/// Why Codex needs the program now, when it does: another window can have set
+/// it up since its settings were cleaned.
+pub(super) fn needs_program(machine: &Machine) -> Option<String> {
+    let home = crate::setup::codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref())
+        .and_then(|home| crate::setup::codex::resolved_path(&home))
+        .ok()?;
+    let mut others = Plan::default();
+    homes(machine, &mut others, &home);
+    if let Some(why) = others.refused.pop() {
+        return Some(why);
+    }
+    let config = home.join("config.toml");
+    let data = match text(&config).and_then(|text| text.map(|text| cut::toml(&text)).transpose()) {
+        Ok(data) => data?,
+        Err(why) => return Some(format!("{} could not be read ({why})", config.display())),
+    };
+    let required = toml_value(&data, &server()).is_some_and(|entry| {
+        let command = entry.get("command").and_then(toml::Value::as_str);
+        command.is_some_and(|command| machine.runs_us(command))
+            && entry.get("required").and_then(toml::Value::as_bool) == Some(true)
+    });
+    if required {
+        return Some(format!(
+            "{} requires Pseudolife's program again, and Codex would open no session without it",
+            config.display()
+        ));
+    }
+    projects(machine, &config, &data)
+        .into_iter()
+        .find_map(Result::err)
 }
 
 /// The other Codex homes that use us, by name only: this run changes the one

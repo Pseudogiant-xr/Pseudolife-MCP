@@ -2,85 +2,56 @@
 //! any other, the scheduled update, and any other job that starts this
 //! program for the user.
 //!
-//! A job is known by what it starts, not by its name. One that does more
-//! than start this program is the user's own; it stays and is named.
+//! One rule on every system: a job goes if it starts exactly what our tools
+//! wrote, whatever its name and whenever it runs. It could only fail without
+//! the program. One that starts anything else is the user's; it stays and is
+//! named.
 use super::{Machine, Plan};
+use crate::extractor_shim::restart::{serve_words, systemd_words};
 use std::path::{Path, PathBuf};
 
 const GROUP: &str = "Background";
 
-/// The commands of this program that a job of ours runs. A job of the user's
-/// can run others.
-const VERBS: [&str; 3] = ["extractor-shim", "update", "tunnel"];
-
-/// The lines that our releases wrote into a service or its timer, beside the
-/// program, the time and the variables.
-const WRITTEN: [&str; 18] = [
-    "[Unit]",
-    "[Service]",
-    "[Timer]",
-    "[Install]",
-    "After=network-online.target",
-    "Type=oneshot",
-    "Type=simple",
-    "Restart=on-failure",
-    "RestartSec=5",
-    "RestartSec=60",
-    "StandardOutput=null",
-    "StandardError=journal",
-    "SuccessExitStatus=3 4",
-    "UMask=0077",
-    "Persistent=true",
-    "RandomizedDelaySec=300",
-    "WantedBy=default.target",
-    "WantedBy=timers.target",
-];
-
-/// How the lines begin that name a job of ours.
-const TITLES: [&str; 5] = [
-    "Description=Native claude extractor CLI shim",
-    "Description=Native codex extractor CLI shim",
-    "Description=Pseudolife-MCP unattended ",
-    "Description=Optional Pseudolife MCP tunnel (",
-    "# PseudolifeTunnelOwner:",
-];
-
-/// Whether a release of ours wrote each line of the service or timer `text`.
-/// With any other line in it the user changed it.
-fn as_written(text: &str) -> bool {
-    let variables = |value: &str| {
-        crate::extractor_shim::restart::systemd_words(value).is_some_and(|words| {
-            words
-                .iter()
-                .all(|word| word.starts_with("PSEUDOLIFE_") || word.starts_with("XDG_DATA_HOME="))
-        })
+/// Whether a job runs what `extractor-shim install-autostart` or
+/// `update --schedule` writes, word for word.
+fn our_job(machine: &Machine, words: &[String]) -> bool {
+    let Some((program, rest)) = words.split_first() else {
+        return false;
     };
-    let daily = |time: &str| {
-        let digits: Vec<_> = time.split(':').collect();
-        digits.len() == 3
-            && digits[2] == "00"
-            && digits
-                .iter()
-                .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()))
-    };
-    text.lines().map(str::trim_end).all(|line| {
-        line.is_empty()
-            || WRITTEN.contains(&line)
-            || line.starts_with("ExecStart=")
-            || TITLES.iter().any(|title| line.starts_with(title))
-            || line.strip_prefix("Environment=").is_some_and(variables)
-            || line.strip_prefix("OnCalendar=*-*-* ").is_some_and(daily)
-    })
+    let plain: Vec<&str> = rest.iter().map(String::as_str).collect();
+    machine.runs_us(program)
+        && (["claude", "codex"]
+            .iter()
+            .any(|kind| serve_words(rest, kind).is_some())
+            // The Python client left the default address out.
+            || matches!(plain[..], ["update", "--unattended"]
+                | ["update", "--unattended", "--daemon-url", _]))
 }
 
-fn runs_a_job(machine: &Machine, words: &[String]) -> bool {
-    matches!(words, [program, verb, ..]
-        if machine.runs_us(program) && VERBS.contains(&verb.as_str()))
+/// The same for the tunnel, which is retired.
+fn our_tunnel(machine: &Machine, words: &[String]) -> bool {
+    let plain: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
+    words
+        .first()
+        .is_some_and(|program| machine.runs_us(program))
+        && matches!(
+            plain[..],
+            ["tunnel", "run", "--profile", _]
+                | ["tunnel", "run", "--profile", _, "--profile-dir", _]
+        )
 }
 
-/// Whether a job names this program anywhere.
-fn uses_us(machine: &Machine, words: &[String]) -> bool {
-    words.iter().any(|word| machine.runs_us(word))
+/// Whether a command names this program anywhere, also inside a script.
+fn uses_us(machine: &Machine, command: &str) -> bool {
+    let any_case = command.to_lowercase();
+    let launcher = machine.layout.launcher.to_string_lossy().to_lowercase();
+    any_case.contains(&launcher)
+        // As PowerShell writes a path with an apostrophe.
+        || any_case.contains(&launcher.replace('\'', "''"))
+        || command
+            .split(|c: char| c.is_whitespace() || "\"'`;&|()<>=".contains(c))
+            .filter(|word| word.to_lowercase().contains("pseudolife-mcp"))
+            .any(|word| machine.runs_us(word))
 }
 
 pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
@@ -96,11 +67,12 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 /// Whose a job is.
 #[derive(Debug, PartialEq, Eq)]
 enum Job {
-    /// It is as an installer of ours wrote it.
+    /// It starts exactly what our tools wrote.
     Ours,
-    /// It uses this program, and the user wrote or changed it.
+    /// It uses this program in another way.
     More,
     Other,
+    Unreadable,
 }
 
 fn unit_folder(machine: &Machine) -> PathBuf {
@@ -111,44 +83,57 @@ fn unit_folder(machine: &Machine) -> PathBuf {
         .join("user")
 }
 
-/// What the systemd service `text` starts.
-fn unit(machine: &Machine, text: &str) -> Job {
-    let starts: Vec<(&str, Vec<String>)> = text
-        .lines()
+/// What a systemd service starts, by its own file and the user's additions
+/// to it.
+fn unit(machine: &Machine, texts: &[String]) -> Job {
+    let starts: Vec<(&str, &str)> = texts
+        .iter()
+        .flat_map(|text| text.lines())
         .map(str::trim)
         .filter(|line| line.starts_with("Exec"))
         .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| {
-            let words = crate::extractor_shim::restart::systemd_words(value)
-                .unwrap_or_default()
-                .into_iter()
-                // The installers double what systemd would expand.
-                .map(|word| word.replace("%%", "%").replace("$$", "$"))
-                .collect();
-            (key.trim(), words)
-        })
+        .map(|(key, value)| (key.trim(), value))
         .collect();
+    let words = |value: &str| -> Vec<String> {
+        systemd_words(value)
+            // Unreadable to us, it can still name this program.
+            .unwrap_or_else(|| vec![value.to_owned()])
+            .into_iter()
+            // The installers double what systemd would expand.
+            .map(|word| word.replace("%%", "%").replace("$$", "$"))
+            .collect()
+    };
     match starts.as_slice() {
-        [("ExecStart", words)] if runs_a_job(machine, words) && as_written(text) => Job::Ours,
-        all if all.iter().any(|(_, words)| uses_us(machine, words)) => Job::More,
+        [("ExecStart", value)]
+            if our_job(machine, &words(value)) || our_tunnel(machine, &words(value)) =>
+        {
+            Job::Ours
+        }
+        all if all
+            .iter()
+            .any(|(_, value)| uses_us(machine, &words(value).join(" "))) =>
+        {
+            Job::More
+        }
         _ => Job::Other,
     }
 }
 
-/// Whose the service `name` is, with the timer that starts it. One of the
-/// two can be gone after a run that stopped in the middle.
-fn unit_and_timer(machine: &Machine, folder: &Path, name: &str) -> Job {
-    let service = folder.join(format!("{name}.service"));
-    let whose = match std::fs::read_to_string(&service) {
-        Ok(text) => unit(machine, &text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Job::Ours,
-        Err(_) => Job::Other,
+/// Whose the service `name` is. Its file can be gone, and only its timer
+/// left, after a run that stopped in the middle.
+fn service(machine: &Machine, folder: &Path, name: &str) -> Job {
+    let mut texts = match std::fs::read_to_string(folder.join(format!("{name}.service"))) {
+        Ok(text) => vec![text],
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Job::Ours,
+        Err(_) => return Job::Unreadable,
     };
-    let clock = timer(folder, name).and_then(|path| std::fs::read_to_string(path).ok());
-    match whose {
-        Job::Ours if clock.is_some_and(|text| !as_written(&text)) => Job::More,
-        whose => whose,
-    }
+    texts.extend(
+        std::fs::read_dir(folder.join(format!("{name}.service.d")))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok()),
+    );
+    unit(machine, &texts)
 }
 
 fn systemctl(arguments: &[&str]) -> Result<(), String> {
@@ -227,7 +212,7 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     for service in services {
         let shown = machine.shown(&service);
         let name = stem(&service);
-        match unit_and_timer(machine, &folder, &name) {
+        match self::service(machine, &folder, &name) {
             Job::Ours => {}
             Job::More => {
                 let clock = match timer(&folder, &name) {
@@ -237,7 +222,7 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 plan.stays(
                     GROUP,
                     format!(
-                        "the service {shown} (you wrote or changed it). It cannot start Pseudolife any more; to switch it off: systemctl --user disable --now {clock}{name}.service"
+                        "the service {shown} (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to switch it off: systemctl --user disable --now {clock}{name}.service"
                     ),
                 );
                 continue;
@@ -249,14 +234,33 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 );
                 continue;
             }
+            Job::Unreadable => {
+                plan.stays(
+                    GROUP,
+                    format!("the service {shown}, which could not be read"),
+                );
+                continue;
+            }
             Job::Other => continue,
         }
-        let extra = folder.join(format!("{name}.service.d"));
-        if extra.is_dir() {
+        let clock = folder.join(format!("{name}.timer"));
+        if clock.exists() && timer(&folder, &name).is_none() {
             plan.stays(
                 GROUP,
-                format!("your additions in {}", machine.shown(&extra)),
+                format!(
+                    "the timer {} (it starts another service)",
+                    machine.shown(&clock)
+                ),
             );
+        }
+        for kind in ["service", "timer"] {
+            let extra = folder.join(format!("{name}.{kind}.d"));
+            if extra.is_dir() {
+                plan.stays(
+                    GROUP,
+                    format!("your additions in {}", machine.shown(&extra)),
+                );
+            }
         }
         let folder = folder.clone();
         plan.step(GROUP, format!("the service {name}"), move || {
@@ -268,10 +272,10 @@ fn units<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 /// Stops the service and its timer and removes them, the service's own file
 /// last: while it is there, another run knows what else belongs to it.
 fn remove_unit(machine: &Machine, folder: &Path, name: &str) -> Result<(), String> {
-    let service = folder.join(format!("{name}.service"));
-    if unit_and_timer(machine, folder, name) != Job::Ours {
-        return Err(format!("{} changed meanwhile", service.display()));
+    if self::service(machine, folder, name) != Job::Ours {
+        return Err(format!("the service {name} changed meanwhile"));
     }
+    let service = folder.join(format!("{name}.service"));
     let timer = timer(folder, name);
     if timer.is_none() && !service.exists() {
         return Ok(());
@@ -350,28 +354,20 @@ fn agent(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Whose a LaunchAgent is, with its label. The only ones that a release of
-/// ours wrote started the tunnel, which is retired.
+/// ours wrote started the tunnel. `Program` would start something else than
+/// the words say.
 fn mac_job(machine: &Machine, text: &str) -> Option<(String, Job)> {
-    const KEYS: [&str; 7] = [
-        "Label",
-        "PseudolifeTunnelOwner",
-        "ProgramArguments",
-        "RunAtLoad",
-        "KeepAlive",
-        "SuccessfulExit",
-        "ProcessType",
-    ];
     let (label, words) = agent(text)?;
-    let mut keys = text
-        .split("<key>")
-        .skip(1)
-        .filter_map(|rest| rest.split("</key>").next());
-    let job = if runs_a_job(machine, &words)
-        && text.contains("<key>PseudolifeTunnelOwner</key>")
-        && keys.all(|key| KEYS.contains(&key))
-    {
+    let program = text
+        .split_once("<key>Program</key>")
+        .and_then(|(_, rest)| rest.split_once("</string>"))
+        .map(|(program, _)| program);
+    let job = if our_tunnel(machine, &words) && program.is_none() {
         Job::Ours
-    } else if uses_us(machine, &words) {
+    } else if uses_us(
+        machine,
+        &format!("{} {}", program.unwrap_or_default(), words.join(" ")),
+    ) {
         Job::More
     } else {
         Job::Other
@@ -394,26 +390,25 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         .collect();
     files.sort();
     for path in files {
-        let (label, job) = whose(&path).unwrap_or_else(|| (String::new(), Job::Other));
+        let (label, job) = whose(&path).unwrap_or_else(|| (String::new(), Job::Unreadable));
         if job == Job::More {
             plan.stays(
                 GROUP,
                 format!(
-                    "the job {} (you wrote or changed it). It cannot start Pseudolife any more; to switch it off: launchctl bootout gui/{user}/{label}",
+                    "the job {} (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to switch it off: launchctl bootout gui/{user}/{label}",
                     machine.shown(&path)
                 ),
             );
             continue;
         }
-        if job == Job::Other {
+        if job != Job::Ours {
             if stem(&path).contains("pseudolife") {
-                plan.stays(
-                    GROUP,
-                    format!(
-                        "the job {} (it does not start this program)",
-                        machine.shown(&path)
-                    ),
-                );
+                let why = if job == Job::Other {
+                    "it does not start this program"
+                } else {
+                    "it could not be read"
+                };
+                plan.stays(GROUP, format!("the job {} ({why})", machine.shown(&path)));
             }
             continue;
         }
@@ -445,8 +440,10 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 enum Task {
     Extractor(&'static str),
     Update,
-    /// It names this program in a way that no installer writes.
+    /// It uses this program in another way.
     More,
+    /// It has our name and does not start this program.
+    Named,
     Other,
 }
 
@@ -464,13 +461,10 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
     if own_launcher(xml).is_some_and(|program| ours(&program)) {
         return Task::Update;
     }
-    let runs = task_text(xml).to_lowercase();
-    let launcher = machine.layout.launcher.to_string_lossy().to_lowercase();
-    if runs.contains(&launcher)
-        || runs.contains(&launcher.replace('\'', "''"))
-        || named_like_us(name)
-    {
+    if uses_us(machine, &task_text(xml)) {
         Task::More
+    } else if named_like_us(name) {
+        Task::Named
     } else {
         Task::Other
     }
@@ -488,9 +482,21 @@ fn look_at(name: &str) -> String {
     )
 }
 
+/// The names under which our tools register their tasks.
+fn task_names() -> [&'static str; 5] {
+    let names = crate::cli::update::schedules::NAMES;
+    [
+        "Pseudolife Claude Shim",
+        "Pseudolife Codex Shim",
+        "Pseudolife Sonnet Shim",
+        names.task,
+        names.client_task,
+    ]
+}
+
 fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
-    use crate::cli::update::schedules::{windows_removal_refused, windows_tasks};
-    let all = match windows_tasks() {
+    use crate::cli::update::schedules::{Definition, windows_removal_refused, windows_tasks};
+    let all = match windows_tasks(&task_names()) {
         Ok(all) => all,
         Err(why) => {
             return plan.refuse(format!(
@@ -498,28 +504,51 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             ));
         }
     };
-    for (name, xml) in all {
-        let Some(xml) = xml else {
-            if named_like_us(&name) {
+    for (name, definition) in all {
+        let remove = format!("remove it: schtasks /Delete /TN \"{name}\"");
+        let xml = match definition {
+            Definition::Xml(xml) => xml,
+            // Windows gives every account its own right to look, and names a
+            // task once for the whole computer.
+            Definition::Hidden => {
+                plan.stays(
+                    GROUP,
+                    format!(
+                        "the scheduled task '{name}', which Windows does not show to this account. It belongs to another account of this computer, or was set up as administrator. If it is yours, open PowerShell with Run as administrator and {remove}"
+                    ),
+                );
+                continue;
+            }
+            Definition::Unreadable if named_like_us(&name) => {
                 plan.refuse(format!(
                     "the scheduled task '{name}' could not be read, so nobody can tell what it starts. {}, then run this again",
                     look_at(&name)
                 ));
-            } else {
+                continue;
+            }
+            Definition::Unreadable => {
                 plan.stays(
                     GROUP,
                     format!(
-                        "the scheduled task '{name}', which could not be read. If it starts Pseudolife, remove it: schtasks /Delete /TN \"{name}\""
+                        "the scheduled task '{name}', which could not be read. If it starts Pseudolife, {remove}"
                     ),
                 );
+                continue;
             }
-            continue;
         };
         match task(machine, &name, &xml) {
             Task::Other => {}
             Task::More => plan.stays(
                 GROUP,
-                format!("the scheduled task '{name}' (it does not only start this program). To remove it: schtasks /Delete /TN \"{name}\""),
+                format!(
+                    "the scheduled task '{name}' (it starts something else than Pseudolife's setup wrote, so it is yours). It cannot start Pseudolife any more; to {remove}"
+                ),
+            ),
+            Task::Named => plan.stays(
+                GROUP,
+                format!(
+                    "the scheduled task '{name}' (it does not start this program). If you do not need it, {remove}"
+                ),
             ),
             found => {
                 // Before anything goes: a task set up from an elevated shell
@@ -536,19 +565,23 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 }
 
 fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), String> {
-    let now = crate::cli::update::schedules::windows_tasks()?
+    use crate::cli::update::schedules::{Definition, windows_tasks};
+    let now = windows_tasks(&[name])?
         .into_iter()
         .find(|(other, _)| other == name);
-    match now.map(|(_, xml)| xml.map(|xml| task(machine, name, &xml))) {
+    match now {
         None => return Ok(()),
-        Some(None) => {
+        Some((_, Definition::Xml(xml))) => {
+            if task(machine, name, &xml) != *planned {
+                return Err(format!("the scheduled task '{name}' changed meanwhile"));
+            }
+        }
+        Some(_) => {
             return Err(format!(
                 "the scheduled task '{name}' could not be read. {}",
                 look_at(name)
             ));
         }
-        Some(Some(now)) if now == *planned => {}
-        Some(_) => return Err(format!("the scheduled task '{name}' changed meanwhile")),
     }
     if let Task::Extractor(kind) = planned {
         // It also stops the program that the task started.

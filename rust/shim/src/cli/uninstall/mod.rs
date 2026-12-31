@@ -43,6 +43,9 @@ and asks once. Your settings files keep everything else in them.
 
 const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
 
+/// What a bank's own computer can do only as long as the program is there.
+const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off).";
+
 /// Finished, or there was nothing to do.
 const DONE: u8 = 0;
 /// Something is left to do, or the question was answered with no.
@@ -240,6 +243,9 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
     if options.clients_only {
         if let Some(bank) = &bank {
             plan.stays("Docker", bank.stays());
+            if matches!(bank, Bank::Here(names) if !names.is_empty()) {
+                plan.notes.push(ONLY_WITH_US.into());
+            }
         }
     } else if let Some(bank) = &bank {
         plan.refuse(bank.refusal());
@@ -267,7 +273,7 @@ impl Bank {
     fn refusal(&self) -> String {
         match self {
             Self::Here(_) => format!(
-                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. To remove the bank's program as well, follow {GUIDE}"
+                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. {ONLY_WITH_US} To remove the bank's program as well, follow {GUIDE}"
             ),
             Self::Silent(why) => format!(
                 "this computer runs a memory bank of its own, and Docker does not answer ({why}). Start Docker and run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
@@ -386,6 +392,16 @@ fn uninstall(options: &Options) -> u8 {
             return REFUSED;
         }
     };
+    // The question can have waited for long, and so can the locks. What is
+    // done is what was shown, or nothing.
+    let now = plan(&machine, options);
+    if now.text() != found.text() || now.refused != found.refused {
+        complain(
+            "what is installed changed since that list was made, so nothing was changed. Run the same command again to see the new list",
+        );
+        return REFUSED;
+    }
+    let found = now;
     let (program, before): (Vec<_>, Vec<_>) = found
         .steps
         .iter()
@@ -399,6 +415,15 @@ fn uninstall(options: &Options) -> u8 {
             return NOT_DONE;
         }
         crate::fault::point();
+    }
+    // `codex mcp add` in another window waits for none of these locks.
+    if !program.is_empty()
+        && let Some(why) = codex::needs_program(&machine)
+    {
+        complain(&format!(
+            "stopped before the program: {why}. The rest of the list is gone, and the program still works. Once this is solved, run the same command again"
+        ));
+        return NOT_DONE;
     }
     // The background jobs are stopped by now, so these are open sessions.
     let running = program::others_running(&machine.layout);
@@ -444,8 +469,7 @@ fn uninstall(options: &Options) -> u8 {
     }
     if running > 0 {
         say(&format!(
-            "{running} program(s) of Pseudolife still run in open sessions of your apps. They end when you close those sessions; until then they can write files to {} again, which you can delete.\n",
-            machine.shown(&machine.data)
+            "{running} program(s) of Pseudolife still run in open sessions of your apps. They end when you close those sessions. Until then they can write a log or a record of their own again; that does no harm.\n"
         ));
     }
     if let Some(left) = left {

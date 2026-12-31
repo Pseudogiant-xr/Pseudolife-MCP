@@ -171,7 +171,8 @@ pub(super) fn others_running(layout: &Layout) -> usize {
     };
     let me = std::process::id();
     let parent = evidence.processes.iter().find(|p| p.0 == me).map(|p| p.1);
-    evidence
+    // On Linux a process can be in the list twice.
+    let others: std::collections::BTreeSet<u32> = evidence
         .processes
         .iter()
         .filter(|(pid, _, image)| {
@@ -179,7 +180,9 @@ pub(super) fn others_running(layout: &Layout) -> usize {
                 && Some(*pid) != parent
                 && (image.starts_with(&layout.root) || runtime::same_path(image, &layout.launcher))
         })
-        .count()
+        .map(|process| process.0)
+        .collect();
+    others.len()
 }
 
 /// The link in the user's folder for commands, when it leads to our launcher.

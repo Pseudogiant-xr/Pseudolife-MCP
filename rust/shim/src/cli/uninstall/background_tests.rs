@@ -16,8 +16,9 @@ pub(in crate::cli::uninstall) fn machine() -> Machine {
     }
 }
 
+/// One rule for every job: what it starts decides, and nothing else in it.
 #[test]
-fn a_service_is_known_by_what_it_starts() {
+fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
     let machine = machine();
     let us = machine
         .layout
@@ -25,48 +26,56 @@ fn a_service_is_known_by_what_it_starts() {
         .display()
         .to_string()
         .replace('\\', "\\\\");
-    let service = |lines: &str| unit(&machine, &format!("[Service]\nType=simple\n{lines}\n"));
-    let own = format!("ExecStart=\"{us}\" \"extractor-shim\" \"claude\" \"--env-file\" \"/e\"");
-    assert_eq!(service(&own), Job::Ours);
-    assert_eq!(
-        service(&format!("ExecStart=\"{us}\" \"update\" \"--unattended\"")),
-        Job::Ours
-    );
-    assert_eq!(
-        service(&format!("ExecStartPre=/bin/mount /m\n{own}")),
-        Job::More
-    );
-    assert_eq!(
-        service("ExecStart=/other/pseudolife-mcp extractor-shim claude"),
-        Job::Other
-    );
-    // A person's own service that uses the program in another way.
+    let whose = |text: &str| unit(&machine, &[text.to_owned()]);
+    let service = |start: &str| format!("[Service]\nType=simple\n{start}\n");
+    let extractor =
+        format!("ExecStart=\"{us}\" \"extractor-shim\" \"claude\" \"--env-file\" \"/e\"");
+    let update = format!("ExecStart=\"{us}\" \"update\" \"--unattended\"");
+    for ours in [
+        extractor.clone(),
+        extractor.replace("claude", "codex") + " \"--repo\" \"/r\" \"--receipt-dir\" \"/d\"",
+        update.clone(),
+        format!("{update} \"--daemon-url\" \"http://127.0.0.1:8765\""),
+        format!(
+            "ExecStart=\"{us}\" \"tunnel\" \"run\" \"--profile\" \"a\" \"--profile-dir\" \"/t\""
+        ),
+    ] {
+        assert_eq!(whose(&service(&ours)), Job::Ours, "{ours}");
+        // The user's own time, limits, variables and notes go with it.
+        for line in [
+            "RestartSec=5",
+            "Nice=5",
+            "# mine",
+            "Environment=\"HTTPS_PROXY=http://proxy.example.com\"",
+        ] {
+            assert_eq!(whose(&service(&format!("{line}\n{ours}"))), Job::Ours);
+        }
+        for theirs in [
+            format!("ExecStartPre=/bin/mount /m\n{ours}"),
+            format!("{ours}\nExecStopPost=/bin/umount /m"),
+            format!("{ours} \"--mine\""),
+            ours.replace("ExecStart=", "ExecStart=/usr/bin/nice "),
+            ours.replace("ExecStart=", "ExecStart=-"),
+        ] {
+            assert_eq!(whose(&service(&theirs)), Job::More, "{theirs}");
+        }
+        // An addition of the user's counts like a line of the file.
+        let added = |text: &str| unit(&machine, &[service(&ours), format!("[Service]\n{text}\n")]);
+        assert_eq!(added("RestartSec=5"), Job::Ours);
+        assert_eq!(added("ExecStart=\nExecStart=/mine"), Job::More);
+    }
     for theirs in [
         format!("ExecStart=\"{us}\" \"backup\" \"--keep-days\" \"9\""),
-        format!("ExecStart=/usr/bin/nice \"{us}\" \"update\""),
+        format!("ExecStart=/bin/bash -c \"{us} update --unattended\""),
+        format!("ExecStart=\"{us}\" \"extractor-shim\" \"claude\""),
     ] {
-        assert_eq!(service(&theirs), Job::More, "{theirs}");
+        assert_eq!(whose(&service(&theirs)), Job::More, "{theirs}");
     }
-}
-
-/// One line of the user's own in a service or timer of ours keeps it.
-#[test]
-fn a_service_with_one_added_or_changed_line_is_the_users() {
-    let service = "[Unit]\nDescription=Pseudolife-MCP unattended client update\n\n[Service]\nType=oneshot\nEnvironment=\"XDG_DATA_HOME=/d\"\nEnvironment=\"PSEUDOLIFE_MCP_TOKEN_FILE=/t\"\nExecStart=\"/p/bin/x\" \"update\"\nSuccessExitStatus=3 4\n";
-    let timer = "[Unit]\nDescription=Pseudolife-MCP unattended client update (daily)\n\n[Timer]\nOnCalendar=*-*-* 04:30:00\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\n";
-    let extractor = "[Unit]\nDescription=Native codex extractor CLI shim\nAfter=network-online.target\n\n[Service]\nExecStart=\"/p/bin/x\"\nRestart=on-failure\nRestartSec=60\nStandardOutput=null\nStandardError=journal\n\n[Install]\nWantedBy=default.target\n";
-    for text in [service, timer, extractor] {
-        assert!(as_written(text), "{text}");
-    }
-    for line in [
-        "Nice=5",
-        "# mine",
-        "Environment=\"HTTPS_PROXY=http://proxy.example.com\"",
-        "RestartSec=1",
-        "OnCalendar=Mon *-*-* 04:30:00",
-        "After=docker.service",
+    for other in [
+        "ExecStart=/other/pseudolife-mcp extractor-shim claude --env-file /e",
+        "ExecStart=/usr/bin/docker exec pseudolife-mcp-daemon true",
     ] {
-        assert!(!as_written(&format!("{service}{line}\n")), "{line}");
+        assert_eq!(whose(&service(other)), Job::Other, "{other}");
     }
 }
 
@@ -82,17 +91,19 @@ fn a_mac_job_is_known_by_what_it_starts() {
     }
     let whose = |text: &str| mac_job(&machine(), text).unwrap().1;
     assert_eq!(whose(text), Job::More, "the user's own backup");
-    // What the retired tunnel's setup wrote.
-    let tunnel = text.replace("<string>backup<", "<string>tunnel<").replace(
-        "<key>Label</key>",
-        "<key>RunAtLoad</key><true/><key>PseudolifeTunnelOwner</key><string>x</string><key>Label</key>",
+    // What the retired tunnel's setup wrote, also with a setting changed.
+    let tunnel = text.replace(
+        "<string>backup</string>",
+        "<string>tunnel</string><string>run</string><string>--profile</string><string>a</string>",
     );
     assert_eq!(whose(&tunnel), Job::Ours);
-    let changed = tunnel.replace(
-        "<key>RunAtLoad",
-        "<key>Nice</key><integer>5</integer><key>RunAtLoad",
-    );
-    assert_eq!(whose(&changed), Job::More);
+    let add = |keys: &str| tunnel.replace("<key>Label", &format!("{keys}<key>Label"));
+    let nice = add("<key>Nice</key><integer>5</integer>");
+    assert_eq!(whose(&nice), Job::Ours);
+    let program = add("<key>Program</key><string>/mine</string>");
+    assert_eq!(whose(&program), Job::More);
+    let longer = tunnel.replace("<string>a<", "<string>a</string><string>--mine<");
+    assert_eq!(whose(&longer), Job::More);
     let other = text.replace("/p/bin/pseudolife-mcp", "/other");
     assert_eq!(whose(&other), Job::Other);
 }
@@ -116,7 +127,7 @@ fn a_task_that_no_installer_wrote_is_only_named() {
     );
     assert_eq!(
         task(&machine, "Pseudolife Claude Shim", &xml("x", "")),
-        Task::More
+        Task::Named
     );
     assert_eq!(
         task(
@@ -124,7 +135,7 @@ fn a_task_that_no_installer_wrote_is_only_named() {
             "Pseudolife-MCP daily backup",
             &xml("pwsh.exe", "")
         ),
-        Task::More
+        Task::Named
     );
     assert_eq!(
         task(&machine, "Defrag", &xml("defrag.exe", "")),
@@ -163,6 +174,11 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
             "a second program",
             "</Actions>",
             "<Exec><Command>calc.exe</Command></Exec></Actions>",
+        ),
+        (
+            "a program of the user's before ours",
+            "<Exec>",
+            "<Exec><Command>calc.exe</Command></Exec><Exec>",
         ),
         (
             "a second action",

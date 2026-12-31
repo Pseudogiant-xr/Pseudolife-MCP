@@ -83,6 +83,43 @@ fn a_toml_table_goes_with_its_subtables() {
     assert_eq!(toml_without(&similar, &[ours]).unwrap(), None);
 }
 
+/// The comparison of values cannot see a comment, and it can be a server
+/// that the user switched off.
+#[test]
+fn a_comment_is_never_cut() {
+    let off = "# [mcp_servers.off]\n# command = \"o\"\n";
+    let ours = "[mcp_servers.p]\ncommand = \"p#1\"\n";
+    let env = "[mcp_servers.p.env]\nA = \"#\"\n";
+    let after = "[tui]\ntheme = 'dark'\n";
+    let left = |text: &str| {
+        toml_without(text, &[names(&["mcp_servers", "p"])])
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        left(&format!("{ours}\n{off}\n{env}\n{after}")),
+        format!("{off}\n{after}")
+    );
+    // Behind a setting, behind a header, and inside a list.
+    let inside = "[mcp_servers.p] # one\r\ncommand = \"p#1\" # two\r\nargs = [ # three\r\n  '#', # four\r\n]\r\n";
+    assert_eq!(left(inside), "# one\r\n# two\r\n# three\r\n# four\r\n");
+
+    let ours = way(&["s", "ours"]);
+    for (text, kept) in [
+        (
+            "{\"s\": {\n  \"ours\": { // one\n    \"a\": \"//no\", /* two */ \"b\": 1 // three\n  },\n  \"z\": 1\n}}",
+            "{\"s\": {\n  // one\n/* two */ // three\n\"z\": 1\n}}",
+        ),
+        (
+            "{\"s\": {\n  \"z\": 1,\n  \"ours\": {} // one\n}}",
+            "{\"s\": {\n  \"z\": 1 // one\n}}",
+        ),
+        ("{\"s\": {\"ours\": [ // one\n 1]}}", "{\"s\": {// one\n}}"),
+    ] {
+        assert_eq!(cut(text, std::slice::from_ref(&ours)), kept);
+    }
+}
+
 #[test]
 fn one_setting_of_a_table_goes_alone() {
     let text = "[mcp_servers.p]\ncommand = \"p\" # mine\nrequired = true\ncwd = \"/w\"\n";

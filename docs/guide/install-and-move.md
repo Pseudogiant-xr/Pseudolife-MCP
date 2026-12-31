@@ -1051,10 +1051,12 @@ It shows what it found, what goes and what stays, and asks once.
 `--dry-run` only shows it, and `--yes` does not ask. The bank and its
 machine are not touched. An entry that you changed yourself stays and is
 named with its file, and so do the copies that earlier runs kept of your
-settings. A Windows scheduled task stays only when you changed what it runs:
-one with another start time goes, because it could only fail without the
-program. If it stops in the middle, run it again. If the command itself is
-gone by then, only files without a use are left:
+settings. For a background job, only what it starts counts: a service or a
+scheduled task that starts exactly what Pseudolife's setup wrote goes, also
+when you gave it another start time, because it could only fail without the
+program. One that starts anything else stays and is named. If the command
+stops in the middle, run it again. If the command itself is gone by then,
+only files without a use are left:
 
 - **Linux and macOS:** delete the folders `bin` and `runtimes` in
   `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
@@ -1073,11 +1075,12 @@ names other profiles that it finds beside them in your home folder
 On the machine that runs the bank, that command does not remove the bank's
 containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
 the extractors' autostarts and the scheduled update of step 2, the programs
-and the command of step 7, and the logins of step 8. By hand remain:
+and the command of step 7, and the logins of step 8. Two things need the
+client, so do them before you run it: the backup of step 1, and
+`pseudolife-mcp expose off` of step 2. By hand remain after it:
 
-- step 1, first, because the backup needs the client;
-- in step 2, the Tailscale forward and the Console's tailnet address, and
-  the jobs that you registered with the scripts in `ops`;
+- in step 2, the Console's tailnet address, and the jobs that you registered
+  with the scripts in `ops`;
 - steps 4 to 6;
 - in step 7, the folder `compose`, and the rest of step 8.
 

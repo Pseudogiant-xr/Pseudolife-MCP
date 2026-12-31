@@ -166,7 +166,7 @@ impl Home {
             );
             self.write(
                 &format!("{units}/pseudolife-client-update.service"),
-                &format!("[Service]\nExecStart=\"{us}\" \"update\" \"--unattended\"\n"),
+                &format!("[Service]\nExecStart=\"{us}\" \"update\" \"--unattended\" \"--daemon-url\" \"http://bank.example.com:8787\"\n"),
             );
             self.write(
                 &format!("{units}/pseudolife-client-update.timer"),
@@ -225,7 +225,10 @@ impl Home {
             let program = tools.join("systemctl");
             let log = tools.join("log");
             let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display());
-            std::fs::write(&program, script).unwrap();
+            // A test can have written one that does more.
+            if !program.exists() {
+                std::fs::write(&program, script).unwrap();
+            }
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -497,6 +500,140 @@ fn looking_and_asking_nobody_change_nothing() {
     assert_eq!(home.files(), before);
 }
 
+/// `lines` run in the stand-in for the program `name`, as its `call`th call.
+#[cfg(unix)]
+fn stand_in(home: &Home, name: &str, call: u32, lines: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let calls = home.path("stand-in").join(format!("{name}-calls"));
+    home.write(
+        &format!("stand-in/{name}"),
+        &format!(
+            "#!/bin/sh\necho x >> '{0}'\nif [ $(wc -l < '{0}') -eq {call} ]; then\n{lines}\nfi\n",
+            calls.display()
+        ),
+    );
+    let program = home.path("stand-in").join(name);
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A question can wait for an hour, and another window finishes a setup
+/// meanwhile: what was not on the list is not removed, and neither is what a
+/// new entry needs.
+#[cfg(unix)]
+#[test]
+fn what_changed_after_the_list_was_shown_changes_nothing() {
+    let home = Home::new();
+    home.install();
+    home.write("late.toml", &home.read(".codex/config.toml"));
+    home.write(".codex/config.toml", CODEX);
+    // Docker is asked once for each look, before the apps are read.
+    let set_up = format!(
+        "cp '{}' '{}'",
+        home.path("late.toml").display(),
+        home.path(".codex/config.toml").display()
+    );
+    stand_in(&home, "docker", 2, &set_up);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("changed since that list was made"), "{text}");
+    assert!(home.read(".codex/config.toml").contains("required = true"));
+    assert!(home.layout().launcher.exists());
+    assert!(home.path(".pseudolife-mcp/claude-code.token").exists());
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.read(".codex/config.toml"), CODEX);
+}
+
+/// Codex's own `mcp add` waits for no lock of ours.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_codex_that_needs_the_program_again_keeps_it() {
+    let home = Home::new();
+    home.install();
+    let program = serde_json::json!(home.layout().launcher);
+    home.write(
+        "late.toml",
+        &format!("[mcp_servers.pseudolife-memory]\ncommand = {program}\nrequired = true\n"),
+    );
+    let other = home.path(".codex-work");
+    let set_up = format!(
+        "mkdir -p '{0}' && cp '{1}' '{0}/config.toml'",
+        other.display(),
+        home.path("late.toml").display()
+    );
+    stand_in(&home, "systemctl", 1, &set_up);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("stopped before the program: ") && text.contains(".codex-work requires"),
+        "{text}"
+    );
+    let layout = home.layout();
+    assert!(layout.launcher.exists() && runtime::current_runtime(&layout).is_some());
+    std::fs::remove_dir_all(other).unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!layout.launcher.exists());
+}
+
+/// Backups and copies of a bank can be in the folder that an open session
+/// still writes to, so nobody is told to delete it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_session_is_named_without_a_folder_to_delete() {
+    let home = Home::new();
+    home.install();
+    home.write(".pseudolife-mcp/backups/b.sql", "a bank");
+    let session = home.layout().root.join("session");
+    std::fs::copy("/bin/sleep", &session).unwrap();
+    let mut open = std::process::Command::new(&session)
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert_eq!(code, 0, "{text}");
+    let (_, after) = text.split_once("Pseudolife is removed").unwrap();
+    assert!(
+        after.contains("1 program(s) of Pseudolife still run"),
+        "{text}"
+    );
+    assert!(
+        !after.contains("delete") && !after.contains(".pseudolife-mcp"),
+        "{text}"
+    );
+}
+
+/// Windows replaces a file with two renames; what a run that was stopped
+/// between them left is not called a copy to delete.
+#[test]
+fn settings_that_lost_their_name_are_given_back_first() {
+    let home = Home::new();
+    home.install();
+    let config = home.read(".codex/config.toml");
+    let copy = ".codex/.client-native-backup-1/previous";
+    home.write(copy, &config);
+    // A finished run's copy, with the settings in place, stops nothing.
+    let (code, text) = home.run(&["--dry-run"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("earlier copies"), "{text}");
+    home.write(".codex/.client-native-pending-1", CODEX);
+    std::fs::remove_file(home.path(".codex/config.toml")).unwrap();
+    let before = home.files();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    let held = home.path(".codex/.client-native-backup-1").join("previous");
+    let file = home.path(".codex").join("config.toml");
+    let named = format!(
+        "changed {}, and that file has no name now. What it held is safe in {}. Move",
+        file.display(),
+        held.display()
+    );
+    assert!(text.contains(&named), "{named}: {text}");
+    assert_eq!(home.files(), before);
+}
+
 #[test]
 fn what_the_user_changed_stays_and_is_named() {
     let home = Home::new();
@@ -620,9 +757,14 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 2, "{text}");
         assert!(text.contains(refused), "{text}");
+        let runs = docker.starts_with("printf");
+        assert_eq!(text.contains("pseudolife-mcp expose off"), runs, "{text}");
         let (code, text) = home.run(&["--dry-run", "--clients-only"]);
         assert_eq!(code, 0, "{text}");
         assert!(text.contains(stays), "{text}");
+        // The backup and the forward need the program that goes.
+        assert_eq!(text.contains("pseudolife-mcp backup"), runs, "{text}");
+        assert_eq!(text.contains("pseudolife-mcp expose off"), runs, "{text}");
         assert_eq!(home.files(), before);
     }
     // An app's address alone proves nothing: it can be an SSH tunnel's.

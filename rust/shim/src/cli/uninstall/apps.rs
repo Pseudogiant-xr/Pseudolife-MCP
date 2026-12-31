@@ -12,8 +12,16 @@ use std::path::{Path, PathBuf};
 
 const PLUGIN: &str = "pseudolife-memory@pseudolife-mcp";
 const MARKETPLACE: &str = "pseudolife-mcp";
-/// The start of every variable that this program reads.
-const VARIABLE: &str = "PSEUDOLIFE_";
+/// The variables that the installers and `connect` write into an app's entry.
+/// The program reads more of them, and those are the user's own settings.
+pub(super) const VARIABLES: [&str; 6] = [
+    URL_KEY,
+    FILE_KEY,
+    TOKEN_KEY,
+    "PSEUDOLIFE_WRITER_ID",
+    "PSEUDOLIFE_MCP_NO_SPAWN",
+    "PSEUDOLIFE_AGENT_STATE_DIR",
+];
 
 /// Whose an entry is.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,7 +61,10 @@ pub(super) fn whose(entry: &J, runs_us: impl Fn(&str) -> bool) -> Whose {
     }
     match pyjson::get(entry, "env") {
         None => Whose::Ours,
-        Some(J::Dict(env)) => match env.iter().find(|(name, _)| !name.starts_with(VARIABLE)) {
+        Some(J::Dict(env)) => match env
+            .iter()
+            .find(|(name, _)| !VARIABLES.contains(&name.as_str()))
+        {
             None => Whose::Ours,
             Some((name, _)) => Whose::Changed(format!("it sets the variable {name}")),
         },
@@ -305,6 +316,51 @@ pub(super) fn is_copy(name: &str) -> bool {
         || name.starts_with(".client-native-pending-")
 }
 
+/// The settings files that we change in `folder`.
+fn settings_in(machine: &Machine, folder: &Path) -> Vec<PathBuf> {
+    let claude = registrations::claude_config_dir();
+    let mut files = vec![
+        claude.join("settings.json"),
+        claude.join("plugins").join("installed_plugins.json"),
+        claude.join("plugins").join("known_marketplaces.json"),
+        registrations::codex_home().join("config.toml"),
+        registrations::codex_home().join("hooks.json"),
+        machine.home.join(".gemini").join("settings.json"),
+    ];
+    let desktop = json::claude_desktop().unwrap_or_default();
+    files.extend(desktop.into_iter().flatten().map(|place| place.path));
+    files.extend(json::antigravity().ok().map(|place| place.path));
+    files.extend(json::claude_registration().ok().map(|place| place.path));
+    files.retain(|file| file.parent() == Some(folder));
+    files
+}
+
+/// Windows replaces a file with two renames. A run that was stopped between
+/// them left a settings file without its name: what it held is in the copy
+/// alone, and the new file still waits beside it.
+fn halfway(machine: &Machine, folder: &Path, copy: &str) -> Option<String> {
+    let run = copy.strip_prefix(".client-native-backup-")?;
+    let held = folder.join(copy).join("previous");
+    let waits = folder
+        .join(format!(".client-native-pending-{run}"))
+        .exists()
+        || folder.join(copy).join("pending").exists();
+    let is_json = cut::json(&std::fs::read_to_string(&held).ok()?).is_ok();
+    let missing: Vec<String> = settings_in(machine, folder)
+        .iter()
+        .filter(|file| file.symlink_metadata().is_err())
+        .filter(|file| file.extension().is_some_and(|kind| kind == "json") == is_json)
+        .map(|file| file.display().to_string())
+        .collect();
+    (waits && !missing.is_empty()).then(|| {
+        format!(
+            "a run was stopped while it changed {}, and that file has no name now. What it held is safe in {}. Move it back to that name, then run this again",
+            missing.join(" or "),
+            held.display()
+        )
+    })
+}
+
 /// The copies that earlier runs of the installer and of `connect` kept of
 /// the user's settings. They hold the user's own lines, so they stay.
 fn copies(machine: &Machine, plan: &mut Plan) {
@@ -328,12 +384,19 @@ fn copies(machine: &Machine, plan: &mut Plan) {
     folders.dedup();
     let mut places = Vec::new();
     for folder in folders {
-        let copies = std::fs::read_dir(&folder)
+        let copies: Vec<String> = std::fs::read_dir(&folder)
             .into_iter()
             .flatten()
             .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
             .filter(|name| is_copy(name))
-            .count();
+            .collect();
+        for why in copies
+            .iter()
+            .filter_map(|copy| halfway(machine, &folder, copy))
+        {
+            plan.refuse(why);
+        }
+        let copies = copies.len();
         if copies > 0 {
             let shown = if folder == machine.home {
                 "your home folder".to_owned()
