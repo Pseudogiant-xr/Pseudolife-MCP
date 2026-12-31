@@ -50,6 +50,20 @@ ORACLE_REPORTS = {
     "moved-before-lock": {"exit_code": 3, "current": "0.15.1", "target": "0.15.1"},
     "missing-version": {"exit_code": 2, "current": None, "target": "0.15.1"},
 }
+# Why each run stopped, in the words of its log: a later check can stop a run
+# that an earlier one should have held, with the same exit code and report.
+REASONS = {
+    "current": "0.15.1 is the newest release; nothing to do",
+    "knob-off": "updates.unattended_daemon is off in the daemon's config.yaml",
+    "active": "1 session(s) are active on the board",
+    "malformed-board": "the board could not be read",
+    "board-off": "the board could not be read",
+    "no-bearer": "no bearer token in this environment",
+    "notice-refused": "1 session(s) are active on the board",
+    "lock-held": "another pseudolife-mcp update is running",
+    "moved-before-lock": "the daemon already runs 0.15.1 (another update moved it)",
+    "missing-version": "the daemon's /health carries no version",
+}
 
 
 def _native():
@@ -179,7 +193,7 @@ def _proof(tmp_path, scenario, command):
             assert report["exit_code"] == SCENARIOS[scenario]
             assert result.read_text(encoding="utf-8").strip() == str(SCENARIOS[scenario])
             assert b"fixture-bearer" not in output.stdout + output.stderr
-            assert (home / "data" / "unattended-update.log").is_file()
+            assert REASONS[scenario] in (home / "data" / "unattended-update.log").read_text(encoding="utf-8")
             # No transaction, backup or runtime artifact may be left by a hold.
             assert not (home / "data" / "compose").exists()
             assert not (home / "xdg-data" / "pseudolife-mcp" / "runtimes").exists()
