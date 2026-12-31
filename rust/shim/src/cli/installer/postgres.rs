@@ -504,7 +504,14 @@ impl Stage {
             }
             state = u.postgres_state();
             let (now, status, health) = &state;
-            if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
+            // A container without a healthcheck: the server itself says
+            // when it accepts connections.
+            if now == id
+                && status == "running"
+                && (health == "healthy"
+                    || health.is_empty()
+                        && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0)
+            {
                 return Ok(true);
             }
             if poll + 1 < polls {

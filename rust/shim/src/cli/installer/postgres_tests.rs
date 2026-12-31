@@ -234,6 +234,11 @@ impl Host {
             }
             ["exec", PG_CONTAINER, "pg_isready", "-q"] => {
                 w.events.push("pg_isready".into());
+                if w.fault == "recovering" {
+                    // Accepts connections from the third question on.
+                    w.generation += 1;
+                    return (i32::from(w.generation < 3), String::new());
+                }
                 (
                     if w.fault == "accepts" || w.fault == "healthy-later" {
                         0
@@ -1495,12 +1500,25 @@ fn a_container_that_was_created_and_never_started_is_started() {
 }
 
 #[test]
-fn a_running_container_without_a_health_check_is_read() {
+fn a_container_without_a_health_check_is_kept_once_the_server_accepts_connections() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.health = String::new();
+        w.fault = "recovering";
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(
+        run.host.events(),
+        ["pg_isready", "pg_isready", "pg_isready", "others"]
+    );
+    // One that never does is not healthy, and nothing else starts.
     let run = Run::new();
     run.host.set(|w| w.health = String::new());
     let (_, result) = run.stage(false, false);
-    result.unwrap();
-    assert_eq!(run.host.events(), ["others"]);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("is not healthy"), "{message}");
+    assert!(run.host.events().iter().all(|event| event == "pg_isready"));
 }
 
 #[test]
