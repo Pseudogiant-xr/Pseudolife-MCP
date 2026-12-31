@@ -2,12 +2,17 @@
 // leaves out is unavailable, never zero.
 
 import type { Episode, EpisodeList } from "./api/episodes";
+import { countNote } from "./cortex";
 import { fmtDuration, plural } from "./format";
 
 /** The list from either answer shape, newest start first; an episode with no start sorts last. */
 export function sortEpisodes(r: EpisodeList | null | undefined): Episode[] {
   const eps = [...(r?.episodes ?? r?.entries ?? [])];
   return eps.sort((a, b) => (b.started_at ?? -Infinity) - (a.started_at ?? -Infinity));
+}
+
+export function episodeNote(loaded: number, page: EpisodeList): string {
+  return countNote(loaded, loaded, page.total, !!page.truncated, ["episode", "episodes"]);
 }
 
 export function isOpen(e: Pick<Episode, "ended_at">): boolean {

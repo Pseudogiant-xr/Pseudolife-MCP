@@ -707,7 +707,9 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         prefix.extend(storage.old_names.map(str::to_string));
     }
     if authorized && let Some(ready) = &ready {
-        let stall = crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready));
+        let config = app.service.runtime_config();
+        let stall =
+            crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready, &config));
         if !stall.is_empty() {
             prefix.push(stall);
         }
@@ -718,7 +720,7 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
             }
             let health = crate::dream::service::review_queue_health(
                 ready,
-                &app.service.runtime_config(),
+                &config,
                 crate::episodes::now(),
                 false,
             )
@@ -780,9 +782,9 @@ mod tests {
     #[test]
     fn capacity_notice_tracks_the_configured_limit() {
         let mut memory = crate::config::Config::default().memory;
-        assert_eq!(capacity_notice(4199, &memory), None);
-        let warning = capacity_notice(4200, &memory).unwrap();
-        assert!(warning.contains("4200/5250"));
+        assert_eq!(capacity_notice(7999, &memory), None);
+        let warning = capacity_notice(8000, &memory).unwrap();
+        assert!(warning.contains("8000/10000"));
         assert!(warning.contains("memory.miras.preset to custom"));
         assert!(warning.contains("named flat"));
         assert!(warning.contains("PSEUDOLIFE_MCP_CONFIG"));

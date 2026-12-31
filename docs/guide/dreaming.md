@@ -105,11 +105,41 @@ The daemon runs a background sweep every
 backlog+quiescence trigger and, if it fires, runs a dream with the
 configured extractor. Under the single-writer cortex a *successful* pass
 that finds no canonical facts writes no facts and acknowledges the input
-batch. A **failed** call (timeout, network, malformed output) instead leaves
-those entries **pending**, so the next sweep retries them — up to three
-times. A batch that keeps failing is re-run entry by entry; individual
-offenders are quarantined and acknowledged under the existing retry policy,
-so one unparseable memory cannot stall consolidation indefinitely.
+batch. If the extractor is unavailable, refuses a login or model, times
+out or returns an unrecognisable response envelope, the memories stay
+**pending**. The next automatic attempt waits one sweep interval (normally
+10 minutes). The delay doubles on consecutive service failures up to one
+hour. If the model gives an unreadable answer between two service failures,
+the second failure restarts the delay at one interval (normally 10 minutes).
+The sweep and SessionEnd share that pause even when new notes arrive.
+A successful extraction, changed dream settings, a restart or a manual run
+clears it. A manual run can try straight away. The stall notice gives the
+earliest retry time. A sweep still needs a due backlog.
+
+An unreadable model answer inside a valid response, or a refusal the
+daemon recognises as an input length error, counts against the input. After
+three such failures on a lone memory the dream sets it aside and moves on.
+It reports the count in `quarantined` and the memory IDs in
+`quarantined_ids`. The notes remain searchable.
+
+With several memories, the third input failure on the same batch triggers
+a separate try for each note. An unexplained HTTP 400 or 500 also counts
+towards this check. On its own, a note that gets this response stays
+pending. With vLLM 0.19's HTTP 400 message about the prompt's token count,
+a lone overlong note can wait for another note to arrive and then for up
+to three more refusals on the same batch before the dream tries each note
+separately. During these individual tries the dream keeps going past
+unexplained refusals to reach later notes. A definite service failure
+stops the check immediately.
+
+If no note works, the whole batch stays pending. The automatic delay
+also applies when these individual calls get unexplained refusals.
+With the default batch of 40 notes this can mean 41 extraction calls
+in one attempt, then a pause before the next attempt. If at least one
+note works and the check finishes, the dream sets aside the notes that
+failed their individual tries. This lets a readable note through even
+when several earlier notes fail.
+
 There is no regex fallback either way. The extractor timeout defaults to
 **240s** in code; the Docker stack ships **480s**
 (`PSEUDOLIFE_DREAM_TIMEOUT_SECONDS` in the compose file) because the
@@ -553,7 +583,9 @@ that server's and is left alone.
 
 *With an API key set.* The daemon asks an endpoint with a key for exactly the
 model that is set and does not look for an older shim there. This matters only
-for a shim from an earlier release that keeps running.
+for a shim from an earlier release that keeps running. When dreams stall and
+such a shim may be the cause, the [dream-stall line](#when-dreaming-stalls)
+and `pseudolife-mcp doctor` name the key setting and the successor models.
 
 - A Codex CLI shim needs no key. Take one left from an earlier endpoint out
   wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
@@ -969,7 +1001,7 @@ daemon restart forgets them):
   quarantined, member_added_with_contained, literal_exempt_confirmed,
   hold_phase, error, detail}`, where
   `outcome` is `finished`, `held` (the cursor was held: nothing
-  consolidated, the next sweep retries), `failed`, or `abandoned` (the pass stopped without a result,
+  consolidated, a later sweep retries), `failed`, or `abandoned` (the pass stopped without a result,
   which only a daemon error does; the daemon log has the cause). A
   `finished` run with `quarantined` equal to `pulled` set every memory
   aside for retry. `detail` is the cause in words when there is one (the
@@ -1036,8 +1068,8 @@ Tier 2 with a *cloud* endpoint sends memory text off-box — a local model
 
 ## When dreaming stalls
 
-A dream whose extraction fails holds its cursor and retries next sweep, so
-nothing is lost, but nothing is consolidated either. The daemon keeps a
+A dream that cannot reach its extractor holds its cursor and retries
+after the pause described above. The notes stay pending. The daemon keeps a
 stall record and reports it:
 
 - **When it opens.** On the second consecutive failed extraction (one is
@@ -1701,6 +1733,10 @@ were asked for: a CLI shim answers a name outside its own family (a
 2026-09-03 turned a configured `claude-fable-5` second opinion into the
 first opinion's model.
 
+- A judge set to an alias (`extractor`, `bench` or `judge`) is identified by
+  the endpoint's `/models` list only where no API key is set. With a key, the
+  model that its reply names counts, because a gateway can list one model and
+  answer with another.
 - Each merge-judge result counts a served-vs-requested mismatch
   (`served_model_mismatch`, with the names in `served_model_mismatches`) and
   logs a warning, and counts same-model reject pairs it refused
@@ -2106,6 +2142,11 @@ accept or a reject. A moved proposal shows no votes and is judged afresh,
 because votes on the old pair say nothing about the new one. Accepting or
 rejecting an old id answers `not_pending`, so list again
 (`memory_graph_review(action="list")`) and decide on the new ids.
+
+Where both entities held the same link and one copy had been removed, a link
+that was stated by a user or accepted in the review (origin `user` or
+`action`) stays, and one marked `agent` goes. The result is the same
+whichever name the merge keeps.
 
 See [the deep-dream runbook](../runbooks/deep-dream.md) for the operator
 procedure.

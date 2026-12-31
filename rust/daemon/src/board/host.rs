@@ -142,6 +142,17 @@ impl Admission {
             || row.host_refused.as_deref() != self.refused
     }
 
+    /// A refused return to the very route this row lost changes no
+    /// ownership. Reply with the refusal, but keep the earlier address
+    /// for when this attachment lapses. An offer alone proves no link.
+    pub fn keeps_predecessor(&self, row: &AgentRow, offered: &Offered) -> bool {
+        self.refused == Some(DUPLICATE_ROUTE)
+            && super::succession::superseded(row)
+            && matches!(offered, Offered::Route { thread_id, env }
+                if row.host_thread_id.as_ref() == Some(thread_id)
+                    && row.host_env.as_ref() == Some(env))
+    }
+
     /// The attach reply's `host`, for the row's own principal; `None` when
     /// the row has no host. The shim writes its local binding from it.
     pub fn reply(&self) -> Option<Value> {

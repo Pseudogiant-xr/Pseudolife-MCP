@@ -20,7 +20,8 @@ A selection is one of:
                          the rest of its lane, and only the selected
                          packages are built (the Rust job builds the whole
                          workspace, and runs the shim again without default
-                         features).
+                         features). Use cargo-no-default: instead of cargo:
+                         on every item to build without default features.
                          lib is reserved: an integration test target named lib
                          uses test/lib; a binary target named lib is unsupported
                          (bin/lib is refused). Exact tests that need a
@@ -134,7 +135,8 @@ CARGO_DATABASE_PROFILES = {
     "shadow-refresh": {
         "target": "pseudolife-daemon/bin/pseudolife-daemon",
         "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_"),
+                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
+                     "service::shadow_refresh_tests::repeat::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         # startup_ci.py's daemon test environment: no GPU, no model hub.
@@ -193,6 +195,8 @@ REPLAY_KINDS = ("golden-row", "golden-scenario")
 def token_kind(token: str) -> str:
     """The kind one space-separated selection item names."""
     prefix, colon, _ = token.partition(":")
+    if colon and prefix == "cargo-no-default":
+        return "cargo"
     return prefix if colon and prefix in ("row", "scenario", "cargo", *REPLAY_KINDS) else "pytest"
 
 
@@ -393,13 +397,20 @@ def parse(selection: str) -> tuple[str, list[str]]:
         raise ValueError(f"selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; a selection "
                          f"holds one kind, so dispatch the {token_kind(stray)} item separately")
     nodes = tokens
+    prefix = "cargo:"
+    if any(node.startswith("cargo-no-default:") for node in nodes):
+        prefix = "cargo-no-default:"
+        if not all(node.startswith(prefix) for node in nodes):
+            raise ValueError("select cargo-no-default: items separately from default features and other kinds")
+        nodes = ["cargo:" + node.removeprefix(prefix) for node in nodes]
     if any(node.startswith("cargo:") for node in nodes):
         if not all(CARGO.fullmatch(node) for node in nodes):
-            raise ValueError(f"cargo selection {selection!r}: expected {CARGO_FORM} items, "
-                             "or cargo:<package>/lib[::<test>] (test/lib for an integration target named lib), "
+            form = CARGO_FORM.replace("cargo:", prefix)
+            raise ValueError(f"cargo selection {selection!r}: expected {form} items, "
+                             f"or {prefix}<package>/lib[::<test>] (test/lib for an integration target named lib), "
                              "separated by spaces and not mixed with other kinds")
         if any(cargo_item(node[6:])[1] == "bin/lib" for node in nodes):
-            raise ValueError("lib is reserved for library unit tests: use cargo:<package>/lib[::<test>]; "
+            raise ValueError(f"lib is reserved for library unit tests: use {prefix}<package>/lib[::<test>]; "
                              "a binary target named lib cannot be selected with bin/lib")
         database_profile([node[6:] for node in nodes])
         return "cargo", [node[6:] for node in nodes]
@@ -471,13 +482,15 @@ def filterset(names: list[str], binaries_only: bool = False) -> str:
                       for package, binary, test in items)
 
 
-def archive_command(names: list[str], archive: Path) -> list[str]:
+def archive_command(names: list[str], archive: Path, *, no_default: bool = False) -> list[str]:
     """The build of a cargo selection's archive, run from the Rust workspace
-    with the Rust job's pinned toolchain, --locked, test profile and default
+    with the Rust job's pinned toolchain, --locked, test profile and selected
     features, limited to the selected packages and binaries (so dependency
     features unify over those packages, not the whole workspace)."""
     items = [cargo_item(name) for name in names]
     argv = ["cargo", "nextest", "archive", "--locked"]
+    if no_default:
+        argv.append("--no-default-features")
     for package in dict.fromkeys(package for package, _, _ in items):
         argv += ["-p", package]
     for binary in dict.fromkeys(binary for _, binary, _ in items):
@@ -786,7 +799,7 @@ def archive(options) -> int:
         print(f"stress: archive builds only cargo: selections, not {kind}; nothing was built", file=sys.stderr)
         return 2
     archive_file = Path(options.archive_file).resolve()
-    argv = archive_command(names, archive_file)
+    argv = archive_command(names, archive_file, no_default=options.selection.lstrip().startswith("cargo-no-default:"))
     print(f"stress: (in {WORKSPACE}) " + " ".join(argv), flush=True)
     code = subprocess.run(argv, cwd=str(WORKSPACE)).returncode
     if code == 0:

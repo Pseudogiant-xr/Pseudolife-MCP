@@ -30,7 +30,7 @@ async fn disabled_delivery_keeps_pull_and_doorbell_without_connecting_to_bridge(
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let runtime = runtime(&fixture, true);
-    let mut options = options(&runtime, &home, "1");
+    let mut options = registration_options(&runtime, &home, "1");
     options.wake = true;
     options.delivery_url = Some(format!("ws://{}", bridge.local_addr().unwrap()));
     options.delivery_token = Some("fixture-host-bridge".into());

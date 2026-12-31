@@ -19,6 +19,7 @@ import {
   tableRows,
   timeSpan,
   truncationNotice,
+  wikiFactSlot,
 } from "./graph";
 
 const edges = [
@@ -255,5 +256,15 @@ describe("address bar", () => {
   it("writes only non-default values", () => {
     expect(graphQuery({ entity: "", scope: "all", view: "galaxy" })).toEqual({});
     expect(graphQuery({ entity: "a b", scope: "nas", view: "table" })).toEqual({ entity: "a b", scope: "nas", view: "table" });
+  });
+});
+
+describe("wiki fact history", () => {
+  it("keeps equal rows under different names separate and uses the stored spelling", () => {
+    const row = { attribute: "region", value: "north" };
+    const slot = (entity?: string) => wikiFactSlot({ ...row, entity }, "atlas");
+    expect(slot("atlas:west").entity).toBe("atlas:west");
+    expect(slot("west").key).not.toBe(slot("atlas").key);
+    expect(slot().entity).toBe("atlas"); // Older wiki responses omit the stored name.
   });
 });

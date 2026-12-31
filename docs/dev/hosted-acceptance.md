@@ -61,16 +61,24 @@ installer's Codex setup fails. The client rows therefore do not cover a
 never-started Codex, and each of their receipts says so. [Issue
 #1897](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1897)
 
-The daemon is not supported on Linux arm64 for now (the maintainer's
-decision of 23 November 2026): no arm64 daemon image is published. A client
-on arm64 against a daemon on a supported host is not ruled out. The arm64 job
-runs only the two stock rows, as witnesses, in about seven minutes. Their homes have no Codex folder, so the
-clean install row witnesses issue #1897. The clean install runs the tagged
-installer's default Docker install (before 0.26.0 it could fall back to a
-checkout-built Python daemon; from 0.26.0 the installers never install it). The upgrade runs the real release updater from a stock
-v0.24.0 install and records the missing arm64 image manifest. The three
-client rows count as "cannot run", with that decision as their reason. [Issue
-#1872](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1872)
+The Linux arm64 job starts with the tagged stock Docker installer and
+checks that the runner has no amd64 emulator. For a release whose verified
+`RELEASE-READY.json` lists both platforms, both running images must be
+Linux arm64. The Rust daemon must match the marker's index digest.
+The installer builds PostgreSQL locally. The job checks its OS release,
+libc, ICU and PostgreSQL major against the release baseline.
+
+After the first session the job runs `update --daemon-only --reinstall`
+at the same version. It checks the backup dump and requires a new
+PostgreSQL container. Both running images must now match the repository
+digests in the marker and serve an authenticated read through the daemon.
+The job uses that stack for ordinary use, failure and retry, and bank
+recovery. A missing or mismatched image fails the stock check.
+
+Without a verified two-platform marker, only the original clean install
+and upgrade witnesses run. The upgrade starts with the stock v0.24.0
+Python install. Neither a checkout build nor the Mac test peer establishes
+that Docker Desktop selected a native release image on Apple silicon.
 
 The Mac receipts record GUI launchd availability. The published native
 update scheduler supports Linux and Windows. [GitHub runner
@@ -100,9 +108,9 @@ and stay pending, each with one sentence naming what is missing:
   the harness does not yet record.
 - Failure and retry needs the launch and interruption fault probes, which
   the harness does not yet inject.
-- Bank recovery needs a restore, and restore replaces only a Docker bank.
-  The test peer is not one, and no published daemon image runs as one on
-  these runners.
+- Bank recovery on the stock ARM stack exercises backup and restore.
+  Move and legacy import-state observations are still missing. The Mac
+  test peer can exercise backup only because restore needs a Docker bank.
 
 For releases affected by the fresh-bank pairing bug, the harness makes an
 MCP board update through the installed shim and waits for the bank fingerprint
@@ -150,7 +158,6 @@ partial observations when a ledger row needs more evidence.
 
 The workflow records the daemon kind and engine on observed rows. It does not
 count a pass with a source-built or checkout-built peer as a pass against the
-published daemon. Once arm64 daemon and PostgreSQL images ship, the
-published-image path needs its own digest and architecture checks.
+published daemon.
 The Linux x64 and Windows x64 columns come from their separate disposable-host
 runs.

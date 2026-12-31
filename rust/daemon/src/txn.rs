@@ -66,6 +66,16 @@ fn note_commit_outcome_unknown() {
     COMMIT_OUTCOME_UNKNOWN.store(true, Ordering::SeqCst);
 }
 
+/// The writer session was replaced. A `COMMIT` still without its answer on
+/// the lost one may have landed, and its caller may not have heard yet that
+/// the session is gone: whoever got the new session first must read the bank
+/// again, not serve or save what the resident copy held before.
+pub(crate) fn writer_session_replaced() {
+    if COMMIT_SENT.load(Ordering::SeqCst) {
+        note_commit_outcome_unknown();
+    }
+}
+
 /// Held across a `COMMIT` and forgotten once its answer arrives: dropped
 /// only when the transaction's future is (a cancelled or panicking
 /// caller), when the outcome is unknown.
@@ -136,6 +146,28 @@ pub(crate) mod lost_answer {
     }
 }
 
+/// A test's caller that has not heard yet that its COMMIT failed.
+#[cfg(test)]
+pub(crate) mod unheard {
+    use tokio::sync::oneshot;
+
+    static GATE: std::sync::Mutex<Option<oneshot::Receiver<()>>> = std::sync::Mutex::new(None);
+
+    /// The next failed COMMIT is heard of when the sender is used or dropped.
+    pub(crate) fn arm() -> oneshot::Sender<()> {
+        let (heard, gate) = oneshot::channel();
+        *GATE.lock().unwrap() = Some(gate);
+        heard
+    }
+
+    pub(super) async fn wait() {
+        let gate = GATE.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+    }
+}
+
 /// `BEGIN`, the body, then `COMMIT`; `ROLLBACK` when the body or commit probe fails.
 ///
 /// # Panics
@@ -178,12 +210,20 @@ where
                     let committed = finish(client, "COMMIT").await;
                     #[cfg(test)]
                     let committed = lost_answer::apply(client, committed).await;
+                    #[cfg(test)]
+                    if committed.is_err() {
+                        unheard::wait().await;
+                    }
                     std::mem::forget(abandoned);
+                    // Noted before `COMMIT_SENT` clears, so a session
+                    // replaced meanwhile sees one of the two.
+                    if committed.is_err() {
+                        note_commit_outcome_unknown();
+                    }
                     COMMIT_SENT.store(false, Ordering::SeqCst);
                     match committed {
                         Ok(()) => Ok(v),
                         Err(error) => {
-                            note_commit_outcome_unknown();
                             let _ = finish(client, "ROLLBACK").await;
                             Err(E::from(error))
                         }
