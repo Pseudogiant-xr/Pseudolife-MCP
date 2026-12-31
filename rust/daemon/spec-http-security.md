@@ -55,10 +55,8 @@ and Windows) hold them instead:
   the open one on 127.0.0.1.
 
 The two remote scenarios compared the daemon with the Python one and left the
-harness in December 2026. `trust-bind` still uses the loopback bind fixture: it
-gives the daemon a remote policy host while forcing the listener to 127.0.0.1,
-needs a debug mutants build, and refuses any other artifact before it creates a
-database or starts a daemon.
+harness in December 2026, and so did `trust-bind`; the Rust tests above hold its
+answers.
 
 HTTP scenarios retain the existing disposable-template allocation and
 unreachable loopback DSN. Equality of the untouched template databases is

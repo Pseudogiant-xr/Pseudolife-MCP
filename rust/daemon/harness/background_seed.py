@@ -7,7 +7,7 @@ import psycopg
 from psycopg import sql
 
 from background_seed_rows import ROWS, SEQUENCE_CALLS
-from rust.harness_support.bank_fixture import assert_fixture_database, initialize_bank, require_fixture_database
+from rust.harness_support.bank_fixture import initialize_bank, require_fixture_database
 from rust.harness_support.database_guard import dsn_database_name
 from rust.harness_support.fixture_rows import checked_fixture_insert
 
@@ -39,17 +39,3 @@ def seed_bank(dsn, kind, *, auto_title=False):
                 # The initialized bank's own keys stay; only missing ones are new.
                 statement += sql.SQL(" ON CONFLICT (key) DO NOTHING")
             conn.execute(statement, params)
-
-
-def seed_pruning_refusal(dsn):
-    require_fixture_database(dsn_database_name(dsn) or "")
-    with psycopg.connect(dsn) as conn:
-        assert_fixture_database(conn)
-        conn.execute(
-            "CREATE FUNCTION pl_w3i_prune_failure() RETURNS trigger LANGUAGE plpgsql AS $$ "
-            "BEGIN RAISE EXCEPTION 'fixture pruning refusal'; END $$"
-        )
-        conn.execute(
-            "CREATE TRIGGER pl_w3i_prune_failure BEFORE DELETE ON public.dream_runs "
-            "FOR EACH STATEMENT EXECUTE FUNCTION pl_w3i_prune_failure()"
-        )
