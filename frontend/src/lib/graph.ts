@@ -10,6 +10,7 @@ import type {
   JunkRow,
   Project,
   ReviewFinding,
+  WikiFact,
   WikiFlag,
 } from "./api/graph";
 import type { ReviewAction } from "./reviewActions";
@@ -434,4 +435,10 @@ export function edgeKind(e: Pick<GraphEdge, "derived" | "tag">): { label: string
   if (t === "ambiguous") return { label: "ambiguous", tone: "warn" };
   if (t === "inferred") return { label: "inferred", tone: "" };
   return { label: t || "explicit", tone: t ? "" : "ok" };
+}
+
+/** Aliases can hold identical rows. Set members share a history but expand separately. */
+export function wikiFactSlot(fact: WikiFact, owner: string): { entity: string; key: string } {
+  const entity = fact.entity ?? owner;
+  return { entity, key: JSON.stringify([entity, fact.attribute, fact.value]) };
 }

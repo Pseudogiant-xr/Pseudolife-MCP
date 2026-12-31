@@ -3,7 +3,7 @@
 //! `edge_proposals` and `entity_proposals` reference `entities(id) ON DELETE
 //! CASCADE`, so a fold that deletes the folded entity would drop every
 //! proposal naming it with no verdict and no audit row. Before that delete,
-//! [`rehome`] moves each proposal row naming the folded entity onto the
+//! [`Fold::rehome`] moves each proposal row naming the folded entity onto the
 //! survivor, or closes it, and writes a `merge_decisions` row either way
 //! (status `moved` or `closed`) that says which fold did it and why:
 //!
@@ -173,10 +173,9 @@ pub(super) struct Fold<'c> {
     guards: Guards,
 }
 
-/// Move or close every proposal row naming `from` before `from` is folded
-/// into `into` (see the module comment). Returns the fold, for the records
-/// its edges need.
-pub(super) async fn rehome<'c>(
+/// Retire the accepted proposal and prepare the audit details shared by
+/// duplicate edges and the remaining proposals.
+pub(super) async fn begin_fold<'c>(
     c: &'c Client,
     from: i64,
     into: i64,
@@ -205,12 +204,17 @@ pub(super) async fn rehome<'c>(
         )
         .await?;
     }
-    rehome_link_proposals(&fold).await?;
-    rehome_entity_proposals(&fold).await?;
     Ok(fold)
 }
 
 impl Fold<'_> {
+    /// Move or close the folded entity's proposals after resolving duplicate
+    /// edges, while the survivor's own edges are still distinguishable.
+    pub(super) async fn rehome(self) -> anyhow::Result<()> {
+        rehome_link_proposals(&self).await?;
+        rehome_entity_proposals(&self).await
+    }
+
     /// The record of an edge the fold joined to its duplicate and left with
     /// no evidence row (`graph::join_duplicate_edges`): a `moved` row, which
     /// counts nowhere, naming the `entries` its evidence named and `without`,

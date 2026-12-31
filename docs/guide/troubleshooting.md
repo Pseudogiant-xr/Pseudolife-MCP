@@ -24,12 +24,15 @@ An installer that stops names what it found and the fix:
 
 ## The daemon
 
-- **A port is already in use.** The stack needs `127.0.0.1:8765` (the
-  daemon) and `127.0.0.1:5433` (PostgreSQL), and neither number can be
-  changed. If the installer says that a port belongs to another service,
-  stop or reconfigure that service and rerun. If it says that no service
-  answers on the port, a service that stopped a moment ago most likely
-  held it: rerun in about a minute.
+- **A port is already in use.** The stack uses `127.0.0.1:8765` (the
+  daemon) and `127.0.0.1:5433` (PostgreSQL). The installer has no
+  setting for either number and checks both before it changes anything.
+  Where a Compose override publishes the daemon on another port, the
+  installer waits for it at the address that Docker reports. If the
+  installer says that a port belongs to another service, stop or
+  reconfigure that service and rerun. If it says that no service answers
+  on the port, a service that stopped a moment ago most likely held it:
+  rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
@@ -45,6 +48,24 @@ An installer that stops names what it found and the fix:
   `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
   then run `wsl --shutdown`
   ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
+- **A session starts with "some facts, world facts, lists or lessons are
+  still stored under names an older version gave them".** The Python daemon
+  (0.27.0 and older) stored names with a few characters, such as the micro
+  sign, differently. Each start corrects them; this one failed and changed nothing.
+  Your memory works as it did before the update. Restart the daemon to try
+  again. If the notice stays, report it with the line of the daemon's log that
+  begins with `old names:`. That line names no fact.
+- **Something you had removed shows once more after an update from an older
+  release.** This can happen once under a name with such a character, when the
+  correction succeeds. Forgetting it again removes it for good.
+- **Your computer uses a proxy.** A daemon at `127.0.0.1` or `localhost`
+  needs no `NO_PROXY`: the client, the installers, the session hooks and the
+  checkout restore scripts ask it directly. Up to 0.34.0 they asked through
+  the proxy, which cannot reach it. An app connected over HTTP instead of
+  through the client makes its own requests, by its own proxy rules, and so
+  does a `curl` that you run yourself. A daemon at any other address is asked
+  by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
+  says whether the proxy is used.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
@@ -97,11 +118,9 @@ has an `extractor` field that says why:
   model in the background when it starts, so a very early first call can
   take longer.
 - **A session starts with "the memory daemon refused this machine's
-  token".** The token was rotated or revoked on the daemon's host, or was
-  never issued there. Pair again: on the daemon's host run
-  `pseudolife-mcp invite <name>`, then on this machine
-  `pseudolife-mcp connect <daemon-url> --read-code`
-  ([more](remote-bank.md#troubleshooting)).
+  token".** [Restore the affected app's login](remote-bank.md#troubleshooting).
+  A paired name needs `--replace` for a new code. Redeeming it invalidates
+  the old token for every app using that name.
 - **The tools vanish after an upgrade, or the client's log says
   "Connection closed"**, with a registration that still runs the retired
   Python client: rerun the installer, which moves the registration to the

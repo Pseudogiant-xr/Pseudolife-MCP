@@ -920,6 +920,13 @@ impl Update {
     /// either cannot be read: the bank's text indexes are sorted by those
     /// collations, so that move is a migration, not an update (#2224).
     pub(crate) fn postgres_pull(&mut self, plan: &Plan) -> Result<bool> {
+        if let Some(images) = &self.arm_images
+            && plan.image != images.postgres
+        {
+            return Err(UpdateError::new(
+                "the PostgreSQL override replaces the verified ARM image. Remove the image override and retry. Nothing was deployed",
+            ));
+        }
         self.step(format!(
             "pulling {} (this release's PostgreSQL image)...",
             plan.image
@@ -934,6 +941,7 @@ impl Update {
                 plan.image
             )));
         }
+        self.verify_arm_image(&plan.image)?;
         if let Some(why) = self.postgres_probe(plan)? {
             self.postgres_leave(why.update_text(&plan.image));
             return Ok(false);

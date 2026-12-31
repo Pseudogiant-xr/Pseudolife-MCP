@@ -44,7 +44,14 @@ async fn a_refused_pass_builds_nothing_and_keeps_the_extractor_record() {
     *state.last_dream_extractor.lock().unwrap() = Some(running_record.clone());
     let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
     let calls = AtomicUsize::new(0);
-    let Start::Refused(reply) = pre_flight(&state, Trigger::Rest, None, counted(&calls)).await
+    let Start::Refused(reply) = pre_flight(
+        &state,
+        &DreamConfig::default(),
+        Trigger::Rest,
+        None,
+        counted(&calls),
+    )
+    .await
     else {
         panic!("a second flight was granted");
     };
@@ -96,7 +103,7 @@ async fn a_lone_pass_builds_records_and_holds_the_flight() {
         std::future::ready(Ok((Extractor::Compat(Box::new(compat)), "primary", None)))
     };
     let (flight, (_, which, _), base_url) =
-        flying(pre_flight(&state, Trigger::Mcp, None, build).await);
+        flying(pre_flight(&state, &DreamConfig::default(), Trigger::Mcp, None, build).await);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(which, "primary");
     assert_eq!(base_url.as_deref(), Some(url));
@@ -119,7 +126,16 @@ async fn two_sequential_passes_both_run() {
     let state = RunState::default();
     let calls = AtomicUsize::new(0);
     for _ in 0..2 {
-        let (flight, ..) = flying(pre_flight(&state, Trigger::Sweep, None, counted(&calls)).await);
+        let (flight, ..) = flying(
+            pre_flight(
+                &state,
+                &DreamConfig::default(),
+                Trigger::Sweep,
+                None,
+                counted(&calls),
+            )
+            .await,
+        );
         flight.finish(&Ok(Map::new()));
     }
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -131,8 +147,16 @@ async fn two_sequential_passes_both_run() {
 #[tokio::test]
 async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let state = RunState::default();
-    let (flight, ..) =
-        flying(pre_flight(&state, Trigger::Sweep, None, counted(&AtomicUsize::new(0))).await);
+    let (flight, ..) = flying(
+        pre_flight(
+            &state,
+            &DreamConfig::default(),
+            Trigger::Sweep,
+            None,
+            counted(&AtomicUsize::new(0)),
+        )
+        .await,
+    );
     flight.finish(&Ok(json!({"pulled": 2, "claims": 3})
         .as_object()
         .unwrap()
@@ -140,7 +164,15 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let (_, last_before) = state.flight.view();
     let record_before = record(&state);
     let failing = || std::future::ready(Err::<Built, _>("no fallback endpoint".to_string()));
-    let Start::NoExtractor(e) = pre_flight(&state, Trigger::Rest, None, failing).await else {
+    let Start::NoExtractor(e) = pre_flight(
+        &state,
+        &DreamConfig::default(),
+        Trigger::Rest,
+        None,
+        failing,
+    )
+    .await
+    else {
         panic!("the build failure was not reported");
     };
     assert_eq!(e, "no fallback endpoint");
@@ -157,8 +189,16 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
 #[tokio::test]
 async fn a_handed_over_flight_finished_with_an_error_frees() {
     let state = RunState::default();
-    let (flight, ..) =
-        flying(pre_flight(&state, Trigger::Sweep, None, counted(&AtomicUsize::new(0))).await);
+    let (flight, ..) = flying(
+        pre_flight(
+            &state,
+            &DreamConfig::default(),
+            Trigger::Sweep,
+            None,
+            counted(&AtomicUsize::new(0)),
+        )
+        .await,
+    );
     flight.finish(&Err(ToolError::Internal(anyhow::anyhow!("boom"))));
     let (running, last) = state.flight.view();
     assert!(running.is_null());
@@ -180,7 +220,7 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
             let _ = entered_tx.send(());
             std::future::pending::<Result<Built, String>>().await
         };
-        let _ = pre_flight(&s2, Trigger::Sweep, None, build).await;
+        let _ = pre_flight(&s2, &DreamConfig::default(), Trigger::Sweep, None, build).await;
     });
     entered_rx.await.unwrap();
     let (running, _) = state.flight.view();
@@ -188,7 +228,14 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
     assert_eq!(running["phase"], json!("pull"));
     let calls = AtomicUsize::new(0);
     assert!(matches!(
-        pre_flight(&state, Trigger::Rest, None, counted(&calls)).await,
+        pre_flight(
+            &state,
+            &DreamConfig::default(),
+            Trigger::Rest,
+            None,
+            counted(&calls)
+        )
+        .await,
         Start::Refused(_)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -213,8 +260,14 @@ async fn an_unbuildable_extractor_answers_its_error_before_the_flight() {
     let state = RunState::default();
     let calls = AtomicUsize::new(0);
     let unbuildable = || Some("no fallback endpoint".to_string());
-    let Start::NoExtractor(e) =
-        pre_flight(&state, Trigger::Rest, unbuildable(), counted(&calls)).await
+    let Start::NoExtractor(e) = pre_flight(
+        &state,
+        &DreamConfig::default(),
+        Trigger::Rest,
+        unbuildable(),
+        counted(&calls),
+    )
+    .await
     else {
         panic!("the configuration error was not answered");
     };
@@ -227,7 +280,14 @@ async fn an_unbuildable_extractor_answers_its_error_before_the_flight() {
     );
     let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
     assert!(matches!(
-        pre_flight(&state, Trigger::Mcp, unbuildable(), counted(&calls)).await,
+        pre_flight(
+            &state,
+            &DreamConfig::default(),
+            Trigger::Mcp,
+            unbuildable(),
+            counted(&calls)
+        )
+        .await,
         Start::NoExtractor(_)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -268,4 +328,36 @@ async fn unbuildable_is_the_builders_configuration_error() {
             ),
         }
     }
+}
+
+#[test]
+fn the_automatic_pause_grows_to_an_hour_and_resets() {
+    let state = RunState::default();
+    let mut cfg = DreamConfig::default();
+    let mut at = Instant::now();
+    for delay in [600.0, 1200.0, 2400.0, 3600.0, 3600.0] {
+        assert_eq!(state.pause(&cfg, at), delay);
+        let next = at + Duration::from_secs_f64(delay);
+        for trigger in [Trigger::SessionEnd, Trigger::Sweep] {
+            assert_eq!(
+                state.paused_for(&cfg, trigger, next - Duration::from_secs(1)),
+                Some(1.0)
+            );
+            assert_eq!(state.paused_for(&cfg, trigger, next), None);
+        }
+        at = next;
+    }
+    cfg.revision = Arc::new(());
+    assert_eq!(
+        state.paused_for(&cfg, Trigger::Sweep, at - Duration::from_secs(1)),
+        None
+    );
+    for trigger in [Trigger::Mcp, Trigger::Rest] {
+        assert_eq!(state.pause(&cfg, at), 600.0);
+        assert_eq!(state.paused_for(&cfg, trigger, at), None);
+        assert_eq!(state.paused_for(&cfg, Trigger::SessionEnd, at), None);
+    }
+    cfg.sweep_interval_seconds = f64::NAN;
+    assert_eq!(state.pause(&cfg, at), 600.0);
+    assert_eq!(state.paused_for(&cfg, Trigger::SessionEnd, at), Some(600.0));
 }

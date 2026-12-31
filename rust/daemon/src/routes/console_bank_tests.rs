@@ -25,6 +25,9 @@ use crate::http::{App, handle};
 use crate::read::fact_get::alias_tests::call;
 use crate::service::{Ready, Service};
 
+#[path = "console_behaviour_tests.rs"]
+mod behaviour_tests;
+
 const DREAM: &str = "/api/dream/run";
 const TOKEN: &str = "fixture-token";
 
@@ -864,4 +867,88 @@ async fn a_lessons_page_marks_the_lessons_whose_facts_changed() {
     let mut briefed = told(&json!({"entries": briefing["lessons"]}));
     briefed.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(briefed, want, "the session-start briefing");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn overview_distinguishes_an_empty_bank_from_one_it_cannot_open() {
+    let (svc, _) = bank(|_| {}).await;
+    let (status, body) = get(&app(&svc, None), "/api/overview").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["counts"]["entries"], 0);
+    assert_eq!(body["counts"]["facts"], 0);
+
+    let refused = crate::http::tests::mcp_refusal_app();
+    let (status, body) = send(
+        &refused,
+        "GET",
+        "/api/overview",
+        &[("authorization", "Bearer fixture-token")],
+        "",
+    )
+    .await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body, json!({"error": "bank_unavailable"}));
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn episodes_report_the_total_before_the_limit() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    add_ended_sessions(&ready, "session", 3).await;
+    for (limit, count) in [(2, 2), (3, 3), (-1, 3)] {
+        let (status, body) = get(&app, &format!("/api/episodes?limit={limit}")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["total"], 3, "{body}");
+        assert_eq!(body["count"], count);
+        assert_eq!(body["episodes"].as_array().unwrap().len(), count);
+        assert_eq!(body["truncated"], count < 3);
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn wiki_facts_name_their_own_history_slots() {
+    let (svc, _) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    for (name, old) in [("Orion", "red"), ("gateway", "blue"), ("port:east", "gold")] {
+        if name == "gateway" {
+            crate::read::fact_get::alias_tests::alias(&app, "Orion", name).await;
+        }
+        for value in [old, "green"] {
+            let result = call(
+                &app,
+                "memory_fact_set",
+                json!({"entity": name, "attribute": "colour", "value": value}),
+            )
+            .await;
+            assert!(result.get("error").is_none(), "{result}");
+        }
+    }
+    for (name, count) in [("Orion", 2), ("gateway", 2), ("port-east", 1)] {
+        let (status, page) = get(&app, &format!("/api/wiki?entity={name}")).await;
+        assert_eq!(status, 200, "{page}");
+        let facts = page["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), count, "{page}");
+        for fact in facts {
+            assert_eq!(fact["history_available"], true);
+            let entity = fact["entity"].as_str().expect("stored fact name");
+            let query = form_urlencoded::Serializer::new(String::new())
+                .append_pair("entity", entity)
+                .append_pair("attribute", fact["attribute"].as_str().unwrap())
+                .finish();
+            let (status, history) = get(&app, &format!("/api/facts/history?{query}")).await;
+            assert_eq!(status, 200, "{history}");
+            assert_eq!(history["count"], 2, "{history}");
+            let old = match entity {
+                "Orion" => "red",
+                "gateway" => "blue",
+                "port:east" => "gold",
+                _ => panic!("unexpected fact name {entity}"),
+            };
+            assert_eq!(history["versions"][0]["value"], old);
+            assert_eq!(history["versions"][1]["value"], "green");
+        }
+    }
 }

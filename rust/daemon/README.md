@@ -53,9 +53,12 @@ recording in `harness/goldens/` and exits non-zero on any difference. `--only`
 names the scenarios; the docstring of `run.py` says what is compared and which
 modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
 scenarios no CI job runs. Their recordings may be out of date.
-`harness/test_recorded_scenarios_ci.py` runs four scenarios in CI, each also
-with a deliberate break it must notice; `db-lost` has no recording, holds its
-expected values itself and runs with `run.py live --only db-lost`.
+`harness/test_recorded_scenarios_ci.py` runs eleven scenarios in CI, all but one
+also with a deliberate break it must notice; five of them (`db-lost`,
+`lease-held` and three `session-*`) have no recording, hold their expected
+values themselves and run with `run.py live --only <name>`.
+`harness/test_queue_judges_ci.py` does the same for seven of the review-queue
+judges' scenarios (`w2e.py live --only <name>`).
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py
@@ -253,3 +256,26 @@ The fixture requires the pinned ONNX packages used by the embedding CI row.
 CI reuses the schema step's selected executable with `--no-build`.
 `StartupState.clock_state()` exposes the high-water input and pending flag
 atomically; W2-E must not tick until the pending flag is false.
+
+### Random bank operations
+
+`src/dream/random_bank_tests.rs` runs random sequences of stores, corrections,
+forgets, merges, dreams and undos against a real bank, with failed statements,
+lost COMMIT answers, cancelled and overlapping calls and restarts between them.
+After each step it compares the resident copy and a fresh start with a small
+model of what the guide promises (`random_bank_model_tests.rs`). CI runs a few fixed
+seeds. After a change to a write path or to the undo of a dream, run more:
+
+```bash
+python rust/daemon/harness/random_bank.py --seeds 1000..100000 --seconds 1800
+```
+
+A seed always gives the same sequence, so `--seeds 1234..1235` runs one again.
+Only where a cancelled call stops, and which of two overlapping calls comes
+first, can differ with the speed of the machine; run such a seed a few times.
+A difference is shortened to the fewest steps that still show it. `known #<n>`
+is a fault with an open issue, matched by its exact steps and rows in
+`known()`; `NEW` fails the run. Replay a new one through ordinary tool calls
+before you file it: the model can be wrong too. A fix of a listed issue takes
+its entry out of `witnesses()` and `known()`; until then the run says that the
+entry does not show any more.

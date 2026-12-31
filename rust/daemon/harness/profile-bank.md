@@ -665,8 +665,9 @@ choices, not measurements:
   fact over its floor. The `cortex` timer below includes that sort, so the
   results show the most it can cost.
 
-The default bank capacity is 5,250 entries, so at 7,000 entries each
-store also evicts one. That is what a default install does at this size.
+The default bank capacity was 5,250 entries when these runs were made, so
+at 7,000 entries each store also evicted one. Since the default went to
+10,000, a default install no longer does that at this size.
 
 Times are offsets from the moment of loading, inside every retention
 window, so the daemon's own pruning has nothing to remove. All sessions

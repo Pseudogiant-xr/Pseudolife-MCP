@@ -23,13 +23,13 @@
 //!
 //! The audit-snapshot fallback (`_restore_from_snapshot`, `5553-5604`), for
 //! retired slots whose row compaction purged, rewrites each snapshot
-//! through the store's own writer: `world_write` for world facts and
-//! `lesson_write` (`crate::lesson_write`) for lessons.
+//! through the store's own writer (`world_tools::write_on`,
+//! `lesson_write::write_on`), all of them as one [`SlotChange`].
 
 // The bodies raise `ToolError` as the action modules do (`internal`).
 #![allow(clippy::result_large_err)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
@@ -460,31 +460,94 @@ fn restore_result(
     Value::Object(out)
 }
 
-/// A restore audit row (`_record_store_decision` with `action="restore"`),
-/// its own transaction.
-async fn write_restore_decision(
-    ready: &Ready,
-    store: Store,
-    key: &SlotKey,
-    reason: Option<&str>,
-    record: &Value,
-    now: f64,
-) -> Result<(), ToolError> {
-    crate::txn::run(ready.storage.client(), |c| async move {
-        crate::forget_tools::record_store_decision(
-            c,
-            store.name(),
-            (&key.0, &key.1),
-            "restore",
-            Some(DECIDED_BY),
-            reason,
-            record,
-            now,
-        )
-        .await
-    })
-    .await
-    .map_err(internal)
+/// A world fact or lesson change made on a copy of the store: the rows of
+/// the slots it changes and its audit rows are saved in one transaction, and
+/// the copy is published only once that is committed. A change whose save
+/// was refused therefore changed nothing, and the same call again does its
+/// work (#2486). The caller holds the write lock from `begin` to `commit`.
+pub(crate) struct SlotChange {
+    /// The copy to change.
+    pub copy: Staged,
+    /// The slots that already waited for a save: not this change's, so
+    /// neither saved nor forgotten with it.
+    waiting: BTreeSet<SlotKey>,
+}
+
+/// A lesson's graph link: its task, `about` and polarity.
+pub(crate) type LessonLink = (String, Option<String>, String);
+
+impl SlotChange {
+    pub(crate) async fn begin(ready: &Ready, store: Store) -> Result<SlotChange, ToolError> {
+        // Readers mirror a forget's lesson retirements without the write
+        // lock; done first, none is pending while the copy is out.
+        if matches!(store, Store::Lesson) {
+            crate::forget_tools::ensure_lessons_refreshed(ready)
+                .await
+                .map_err(internal)?;
+        }
+        let mut copy = Staged::of(ready, store);
+        let waiting = std::mem::take(copy.dirty_slots());
+        Ok(SlotChange { copy, waiting })
+    }
+
+    /// Saves and publishes. `what` is the audit rows' action, reason and
+    /// time. A failure of the slot save or the COMMIT counts as a
+    /// persistence failure, one of an audit row or a link does not.
+    pub(crate) async fn commit(
+        self,
+        svc: &Service,
+        ready: &Ready,
+        what: (&str, Option<&str>, f64),
+        decisions: &[(SlotKey, Value)],
+        links: &[LessonLink],
+    ) -> Result<(), ToolError> {
+        let SlotChange { mut copy, waiting } = self;
+        let (name, label) = match copy.store() {
+            Store::Lesson => (Store::Lesson.name(), "lesson store"),
+            Store::World => (Store::World.name(), "world cortex"),
+        };
+        let saving = AtomicBool::new(false);
+        {
+            let (copy, saving, (action, reason, now)) = (&copy, &saving, what);
+            in_txn(ready.storage.client(), |c| async move {
+                for (key, record) in decisions {
+                    crate::forget_tools::record_store_decision(
+                        c,
+                        name,
+                        (&key.0, &key.1),
+                        action,
+                        Some(DECIDED_BY),
+                        reason,
+                        record,
+                        now,
+                    )
+                    .await
+                    .map_err(internal)?;
+                }
+                // Before the rows, which name the linked entities.
+                for (task, about, polarity) in links {
+                    crate::lesson_write::link_lesson_graph_in(c, task, about.as_deref(), polarity)
+                        .await?;
+                }
+                saving.store(true, Ordering::SeqCst);
+                copy.sync_in(c)
+                    .await
+                    .map_err(|e| internal(format!("{label} save failed: {e:#}")))
+            })
+            .await
+        }
+        .inspect_err(|e| {
+            if saving.load(Ordering::SeqCst) {
+                svc.persist_errors.fetch_add(1, Ordering::Relaxed);
+                eprintln!("{label} save failed (nothing changed): {}", error_text(e));
+            }
+        })?;
+        // Nothing is awaited from the commit to here, so only the end of the
+        // process can come between them.
+        let saved = std::mem::take(copy.dirty_slots());
+        copy.publish_with(ready, waiting.difference(&saved).cloned().collect());
+        Ok(())
+    }
 }
 
 /// `service.lesson_restore` / `world_restore` with `decided_by="agent"`.
@@ -913,9 +976,19 @@ fn str_list(rec: &Map<String, Value>, k: &str) -> Result<Vec<String>, ToolError>
     }
 }
 
+/// The restore audit rows of `snaps`: each slot and its verbatim record.
+fn snapshot_rows<'d>(snaps: impl Iterator<Item = &'d Decision>) -> Vec<(SlotKey, Value)> {
+    snaps
+        .map(|d| {
+            let key = (d.entity_norm.clone(), d.attribute_norm.clone());
+            (key, d.record.clone().unwrap_or(Value::Null))
+        })
+        .collect()
+}
+
 /// `_restore_from_snapshot` for lessons: each snapshot re-written through
-/// `lesson_write` (one embedding, HLC tick, graph link and slot save each;
-/// `lesson_write` never rejects), then one restore audit row per slot
+/// `lesson_write` (one embedding and HLC tick each), then saved together
+/// with their graph links and one restore audit row per slot
 /// (`reason="from audit snapshot"`, the verbatim record). Returns the
 /// snapshots' records.
 async fn lessons_from_snapshots(
@@ -924,6 +997,8 @@ async fn lessons_from_snapshots(
     w: &Writer<'_>,
     snaps: &[Decision],
 ) -> Result<Vec<Value>, ToolError> {
+    let mut change = SlotChange::begin(ready, Store::Lesson).await?;
+    let mut links: Vec<LessonLink> = Vec::new();
     for d in snaps {
         let rec = snapshot_dict(d)?;
         let task = str_key(rec, "task")?;
@@ -957,24 +1032,19 @@ async fn lessons_from_snapshots(
             provenance: &provenance,
             support: &support,
         };
-        if !crate::mutants::active("mcp-dream-stage-snapshot-restore-skipped") {
-            crate::lesson_write::lesson_write(svc, ready, w.ws, w.caller, w.writer, &args).await?;
+        if let Staged::Lesson(store) = &mut change.copy
+            && !crate::mutants::active("mcp-dream-stage-snapshot-restore-skipped")
+        {
+            let i = crate::lesson_write::write_on(ready, w.ws, w.caller, w.writer, &args, store)
+                .await?;
+            let r = &store.records[i];
+            links.push((task, r.about.clone(), r.polarity.clone()));
         }
     }
     let now = crate::episodes::now();
-    for d in snaps {
-        let key = (d.entity_norm.clone(), d.attribute_norm.clone());
-        let record = d.record.clone().unwrap_or(Value::Null);
-        write_restore_decision(
-            ready,
-            Store::Lesson,
-            &key,
-            Some("from audit snapshot"),
-            &record,
-            now,
-        )
-        .await?;
-    }
+    let what = ("restore", Some("from audit snapshot"), now);
+    let decisions = snapshot_rows(snaps.iter());
+    change.commit(svc, ready, what, &decisions, &links).await?;
     Ok(snaps
         .iter()
         .map(|d| d.record.clone().unwrap_or(Value::Null))
@@ -982,16 +1052,17 @@ async fn lessons_from_snapshots(
 }
 
 /// `_restore_from_snapshot` for world facts: each snapshot re-written
-/// through `world_write` (one embedding, HLC tick and slot save each; an
-/// unsafe `source_url` is rejected and skipped), then one restore audit row
-/// per written slot (`reason="from audit snapshot"`, the verbatim record).
-/// Returns the written snapshots' records.
+/// through `world_write` (one embedding and HLC tick each; an unsafe
+/// `source_url` is rejected and skipped), then saved together with one
+/// restore audit row per written slot (`reason="from audit snapshot"`, the
+/// verbatim record). Returns the written snapshots' records.
 async fn world_from_snapshots(
     svc: &Service,
     ready: &Ready,
     w: &Writer<'_>,
     snaps: &[Decision],
 ) -> Result<Vec<Value>, ToolError> {
+    let mut change = SlotChange::begin(ready, Store::World).await?;
     let mut restored: Vec<&Decision> = Vec::new();
     for d in snaps {
         let rec = match &d.record {
@@ -1055,24 +1126,20 @@ async fn world_from_snapshots(
         // The snapshot is read under the restore's lock, so its embedding is
         // computed there too.
         let embedding = crate::world_tools::embed_write(ready, &args, true).await?;
-        crate::world_tools::write_locked(svc, ready, w.ws, w.caller, w.writer, &args, embedding)
-            .await?;
+        if let Staged::World(store) = &mut change.copy {
+            crate::world_tools::write_on(ready, w.ws, w.caller, w.writer, &args, |stamps| {
+                store.write_fact(&entity, &attribute, &value, Some(embedding), stamps)
+            })?;
+        }
         restored.push(d);
     }
-    let now = crate::episodes::now();
-    for d in &restored {
-        let key = (d.entity_norm.clone(), d.attribute_norm.clone());
-        let record = d.record.clone().unwrap_or(Value::Null);
-        write_restore_decision(
-            ready,
-            Store::World,
-            &key,
-            Some("from audit snapshot"),
-            &record,
-            now,
-        )
-        .await?;
+    if restored.is_empty() {
+        return Ok(Vec::new());
     }
+    let now = crate::episodes::now();
+    let what = ("restore", Some("from audit snapshot"), now);
+    let decisions = snapshot_rows(restored.iter().copied());
+    change.commit(svc, ready, what, &decisions, &[]).await?;
     Ok(restored
         .iter()
         .map(|d| d.record.clone().unwrap_or(Value::Null))
@@ -1415,6 +1482,21 @@ impl Staged {
         }
     }
 
+    fn dirty_slots(&mut self) -> &mut BTreeSet<SlotKey> {
+        match self {
+            Staged::Lesson(s) => &mut s.dirty_slots,
+            Staged::World(s) => &mut s.dirty_slots,
+        }
+    }
+
+    /// Record `i`'s slot and its `audit_snapshot`.
+    pub(crate) fn audit(&self, i: usize) -> (SlotKey, Value) {
+        match self {
+            Staged::Lesson(s) => (s.records[i].key.clone(), s.records[i].audit_snapshot()),
+            Staged::World(s) => (s.records[i].key.clone(), s.records[i].audit_snapshot()),
+        }
+    }
+
     /// `_resident_records`: slot to current record index, the last wins.
     pub(crate) fn current_index(&self) -> HashMap<SlotKey, usize> {
         let mut out = HashMap::new();
@@ -1463,10 +1545,10 @@ impl Staged {
     }
 
     /// `retire(entity, attribute, now=now)`: the retired record indexes.
-    pub(crate) fn retire(&mut self, entity: &str, attribute: &str, now: f64) -> Vec<usize> {
+    pub(crate) fn retire(&mut self, entity: &str, attribute: Option<&str>, now: f64) -> Vec<usize> {
         match self {
-            Staged::Lesson(s) => s.retire(entity, Some(attribute), now),
-            Staged::World(s) => s.retire(entity, Some(attribute), now),
+            Staged::Lesson(s) => s.retire(entity, attribute, now),
+            Staged::World(s) => s.retire(entity, attribute, now),
         }
     }
 
@@ -1665,15 +1747,15 @@ impl Staged {
 
     /// `staged.dirty_slots.clear()`, then `_publish_store`.
     pub(crate) fn publish(self, ready: &Ready) {
+        self.publish_with(ready, BTreeSet::new());
+    }
+
+    /// `_publish_store` with `dirty` as the slots that wait for a save.
+    fn publish_with(mut self, ready: &Ready, dirty: BTreeSet<SlotKey>) {
+        *self.dirty_slots() = dirty;
         match self {
-            Staged::Lesson(mut s) => {
-                s.dirty_slots.clear();
-                ready.lessons.write(|l| *l = s);
-            }
-            Staged::World(mut s) => {
-                s.dirty_slots.clear();
-                ready.world.write(|w| *w = s);
-            }
+            Staged::Lesson(s) => ready.lessons.write(|l| *l = s),
+            Staged::World(s) => ready.world.write(|w| *w = s),
         }
     }
 }

@@ -1746,6 +1746,26 @@ impl Store {
         Ok(out)
     }
 
+    /// Compare project names the same way for the roster and project mail.
+    /// Which letters PostgreSQL's lower() folds depends on the bank's locale.
+    pub(super) async fn project_spellings(
+        client: &impl GenericClient,
+        project: &str,
+    ) -> Result<Vec<String>> {
+        let name = text::casefold(project);
+        Ok(client
+            .query(
+                "SELECT DISTINCT project FROM coordination_agents \
+                 WHERE credential_hash IS NOT NULL",
+                &[],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get::<_, String>(0))
+            .filter(|p| text::casefold(p) == name)
+            .collect())
+    }
+
     /// The read half of `_roster`: agents, idle count, status ages and the
     /// lease page, all through one client (a snapshot's transaction).
     pub async fn roster_read(
@@ -1764,23 +1784,8 @@ impl Store {
         let mut values: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> =
             vec![Box::new(agent_id.to_string())];
         if let Some(v) = project {
-            // Sessions of one project spell its name in more than one letter
-            // case, and each must see what the others hold (#1724). Compared
-            // here, because which letters the server's lower() folds depends
-            // on the locale the bank was created with.
-            let name = super::text::casefold(check_value(v, MAX_SCOPE, "project", true)?);
-            let spellings: Vec<String> = client
-                .query(
-                    "SELECT DISTINCT project FROM coordination_agents \
-                     WHERE credential_hash IS NOT NULL",
-                    &[],
-                )
-                .await?
-                .iter()
-                .map(|r| r.get::<_, String>(0))
-                .filter(|p| super::text::casefold(p) == name)
-                .collect();
-            values.push(Box::new(spellings));
+            let name = check_value(v, MAX_SCOPE, "project", true)?;
+            values.push(Box::new(Self::project_spellings(client, name).await?));
             clauses.push(format!("project=ANY(${})", values.len()));
         }
         if let Some(v) = task {
@@ -2017,21 +2022,21 @@ impl Store {
         }
         self.record_listener(&tx, &row, &armed_until).await?;
         let admission = host::admit(&tx, &row, &offered, now).await?;
-        if admission.changes(&row) {
+        let mut after = row.clone();
+        if admission.changes(&row) && !admission.keeps_predecessor(&row, &offered) {
             host::store(&tx, agent_id, &admission).await?;
+            after.host_kind = admission.kind.map(str::to_string);
+            after.host_thread_id = admission.thread_id.clone();
+            after.host_env = admission.env.clone();
+            after.host_generation = admission.generation;
+            after.host_refused = admission.refused.map(str::to_string);
         }
         let displaced = host::displace(&tx, &row, &admission, now).await?;
         // Phase 2a (§4.1, §4.5): the liveness change and the admission
         // first, then this attach's own reports, then the agreement.
-        let mut after = row.clone();
         after.attachment_id = Some(attachment_id.clone());
         after.generation = generation;
         after.lease_until = Some(lease_until);
-        after.host_kind = admission.kind.map(str::to_string);
-        after.host_thread_id = admission.thread_id.clone();
-        after.host_env = admission.env.clone();
-        after.host_generation = admission.generation;
-        after.host_refused = admission.refused.map(str::to_string);
         let mut t3_events = Vec::new();
         // A takeover withdraws the old holder's mode and moves its rings
         // that have not reached the fence to its listener (spec 2026-12-09

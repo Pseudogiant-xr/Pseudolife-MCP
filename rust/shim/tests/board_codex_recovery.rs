@@ -37,7 +37,7 @@ fn codex_runtime(
     })
 }
 fn codex_options(runtime: &pseudolife_stdio::lifecycle::Runtime, home: &Home) -> Options {
-    let mut options = options(runtime, home, "1");
+    let mut options = registration_options(runtime, home, "1");
     // Wide enough for a loopback answer on a loaded Windows runner; the
     // deadline cases hold their answer well past it.
     options.timing.validation = Duration::from_secs(1);

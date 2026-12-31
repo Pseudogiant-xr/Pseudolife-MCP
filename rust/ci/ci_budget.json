@@ -70,8 +70,8 @@
         "minutes": 8.8
       },
       "Parity checks / ubuntu-latest / cli-store": {
-        "minutes": 7.8,
-        "estimate": "29 December 2026: the measured 7.5 plus 0.3 for the Recorded daemon scenarios step. Its 8 tests took 10 s on the Linux dev box, where the clean-exit step takes 35 s and on a hosted runner 27 s."
+        "minutes": 10.0,
+        "estimate": "7.8 minutes before, plus 1.5 for the sixteen queue judge runs and 0.7 for thirteen more recorded scenario runs, both timed on a loaded Linux dev box (31 December 2026), until a batch run measures the shard"
       },
       "Parity checks / ubuntu-latest / cli-startup": {
         "minutes": 5.5
@@ -208,8 +208,8 @@
         "minutes": 0.1
       },
       "test-lite-macos": {
-        "minutes": 22.1,
-        "estimate": "14 December 2026. Retain 21.3 minutes for existing steps and add 0.8 minute for the updater terminal and publication tests. On the Linux dev box at 300d53c4a the test build with cached dependencies took 34.43 seconds and the four tests took 0.03 seconds. Allow 40% more for runner variation and remeasure on hosted macOS."
+        "minutes": 23.3,
+        "estimate": "31 December 2026. Keep 22.1 minutes for the existing tests and 0.8 for the board tests (44 seconds on hosted macOS in run 52884539585). Add 0.4 minute for the 33 installer architecture cases, twice the 11.6 seconds they took on Linux at eb5f65235 with the native client built, pending measurement on macOS."
       },
       "frontend": {
         "minutes": 0.7

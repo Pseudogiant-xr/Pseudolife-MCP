@@ -1,5 +1,7 @@
 """Fixture HTTP requests preserve wire bytes without a late body or retry."""
 import io
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +33,40 @@ class Peer:
 
 
 class Transport(unittest.TestCase):
+    def test_models_probe_waits_for_a_split_serving_line_on_the_pipe(self):
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(run.subprocess, "Popen") as spawn,
+              patch.object(run.time, "sleep"),
+              patch.object(run, "call") as call):
+            reader, writer = io.BytesIO(), io.BytesIO()
+            with patch.object(reader, "read", side_effect=[
+                None, b"codex_shim: serving fixture on http://127.0.0.1:45", b"678/v1\n",
+            ]):
+                spawn.return_value.poll.side_effect = [None] * 4
+                with run.server("native", "codex", Path(tmp) / "case", {},
+                                output_pipe=(reader, writer)) as (port, *_):
+                    self.assertIs(spawn.call_args.kwargs["stdout"], writer)
+                    self.assertEqual(port, 45678)
+                call.assert_called_once_with(45678, "GET", "/models")
+
+    def test_models_probe_waits_for_the_native_listeners_port(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "case"
+                with (patch.object(run, "unused_port", side_effect=AssertionError("port reservation raced")),
+                      patch.object(run.subprocess, "Popen") as spawn,
+                      patch.object(run, "call") as call):
+                    def serving(_):
+                        # This file is shared with the child while it starts.
+                        with (root / "server.log").open("ab") as log:
+                            log.write(b"codex_shim: serving fixture on http://127.0.0.1:45678/v1\r\n")
+
+                    spawn.return_value.poll.side_effect = [None, None, None]
+                    with patch.object(run.time, "sleep", side_effect=serving):
+                        with run.server("native", "codex", root, {}, managed=managed) as (port, *_):
+                            self.assertEqual(port, 45678)
+                    call.assert_called_once_with(45678, "GET", "/models")
+
     def test_early_refusal_receives_one_complete_request(self):
         peer = Peer(b"{}")
         with patch("socket.create_connection", return_value=peer) as connect:

@@ -523,7 +523,10 @@ class Scenario:
     read_only_bank = False
     files: dict[str, str] = {}  # extra files in each data dir
     golden_replay = False
-    golden_db_state = False
+    # Whether a golden holds the bank as well: None for every scenario whose
+    # bank starts empty. False suits one that checks its own rows, because a
+    # whole bank changes with every schema version.
+    golden_db_state: bool | None = None
     native_validation = False  # the timeline validates Rust against an independent contract
     ci_fixture = False
     settle_with_search = False
@@ -897,35 +900,66 @@ class DbDown(Scenario):
 
 
 class LeaseHeld(Scenario):
-    """Another session holds the writer lease from before start: not_ready,
-    503, the backoff refusal on a call, then recovery once released."""
+    """Another session holds the writer lease from before the start: /health
+    is 503 and names the holder, a call is refused with the time of the next
+    try, and the daemon is ready once the lease is free, without a restart.
+
+    Rust alone, against the values below, like ``DbLost``."""
     name = "lease-held"
+    native_validation = True
     settle = False
     start_stages = ("principals",)  # the held lease keeps init not_ready until the timeline releases it
     hold_lease = True
+    HOLDER = "another process holds the writer lease on bank"
+    HELD = {"status": "degraded", "ready": False, "pending": ["init"], "not_ready": HOLDER}
+    REFUSED = {"error": f"memory bank not ready: {HOLDER} (next retry in <n>s)"}
+    SERVING = {"status": "ok", "ready": True, "pending": []}
+    WAIT_S = 90
 
     def __init__(self):
         self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
 
+    def prepare_home(self, home):
+        self.ci_fixture = True  # needs an embedder to become ready, not a real model
+        return super().prepare_home(home)
+
     def timeline(self, procs, holders):
-        auth = [bearer(T_DEFAULT)]
+        port = procs["rust"].port
+        search = "/api/search?q=x"
 
-        def both(m, p, h=()):
-            return (call(procs["python"].port, m, p, list(h)), call(procs["rust"].port, m, p, list(h)))
+        def until(done):
+            """The last /health answer, once ``done`` or after ``WAIT_S``."""
+            deadline = time.monotonic() + self.WAIT_S
+            while True:
+                got = call(port, "GET", "/health")
+                if done(got.get("json") or {}) or time.monotonic() > deadline:
+                    return got
+                time.sleep(0.2)
 
-        out = self.partial = []
-        time.sleep(8)  # both warmups were refused once and are backing off
-        for label, (m, p, h) in [("health while held", ("GET", "/health", ())),
-                                 ("search while backing off", ("GET", "/api/search?q=x", auth)),
-                                 ("health while held again", ("GET", "/health", ()))]:
-            c = case(label, m, p, h)
-            c["_answers"] = both(m, p, h)
-            out.append(c)
+        def said(text):
+            """A message without the bank, the backend and the seconds it names."""
+            before, held, after = text.partition(self.HOLDER)
+            retry = re.search(r" \(next retry in \d+s\)$", after)
+            return before + held + (" (next retry in <n>s)" if retry else "") if held else text
+
+        def checked(label, path, got, status, want):
+            body = got.get("json") or {}
+            seen = {k: said(body[k]) if isinstance(body[k], str) else body[k] for k in want if k in body}
+            c = case(label, "GET", path)
+            c["_answers"] = ({"status": status, "json": want}, {"status": got["status"], "json": seen})
+            return c
+
+        out = self.partial = [
+            checked("health while the lease is held", "/health", until(lambda b: b.get("not_ready")), 503, self.HELD)]
+        out.append(checked("search before the next try", search,
+                           call(port, "GET", search, [bearer(T_DEFAULT)]), 500, self.REFUSED))
         release(holders)
-        wait_settled([d.port for d in procs.values()], timeout=240, token=self.env.get("PSEUDOLIFE_MCP_TOKEN"))
-        c = case("health after release and backoff", "GET", "/health")
-        c["_answers"] = both("GET", "/health")
-        out.append(c)
+        if self.settle_with_search:
+            # A deliberate break runs: without its backoff the daemon does not
+            # try again by itself, and a call makes it.
+            call(port, "GET", search, [bearer(T_DEFAULT)])
+        out.append(checked("health after the lease is free", "/health",
+                           until(lambda b: b.get("ready")), 200, self.SERVING))
         return out
 
 
@@ -1992,7 +2026,7 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
     # hashes, seeding timestamps) a replay cannot reproduce: golden mode
     # checks bank state only for scenarios whose bank starts empty.
     seeded_template = type(scn).prepare_template is not Scenario.prepare_template
-    checks_db = not seeded_template or scn.golden_db_state
+    checks_db = not seeded_template if scn.golden_db_state is None else scn.golden_db_state
     if mode == "golden" and golden and golden.get("db_state") and checks_db:
         db_diffs += dbstate.diff(golden["db_state"], golden_scrub(states["rust"]))
     result = {"scenario": scn.name, "cases": rows, "db_diffs": db_diffs, "declared_db_writes": scrubbed}

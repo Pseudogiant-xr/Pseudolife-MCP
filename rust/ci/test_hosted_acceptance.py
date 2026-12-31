@@ -379,7 +379,7 @@ def test_failed_stock_install_does_not_hide_the_upgrade_row(tmp_path, monkeypatc
     def not_run(*_):
         raise hosted.Unavailable("fixture")
 
-    candidate = SimpleNamespace(tag="v0.25.0", commit="0" * 40, digest="0" * 64,
+    candidate = SimpleNamespace(tag="v0.25.0", pg_digest=None, commit="0" * 40, digest="0" * 64,
                                 archive=Path("pseudolife-mcp-0.25.0-aarch64-unknown-linux-gnu.tar.gz"))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(machine="aarch64"))
@@ -1646,3 +1646,98 @@ def test_the_summary_refuses_an_installed_client_outside_its_vocabulary(tmp_path
     (target / "clean-install.json").write_text(json.dumps(payload), encoding="utf-8")
     hosted.summary("macos-arm64", tmp_path)
     assert "| clean-install | not selected | not selected | invalid result |" in capsys.readouterr().out
+
+
+def test_arm_stack_requires_both_release_indexes_for_the_same_tag():
+    images = {"pseudolife-daemon-rust": "sha256:" + "1" * 64, "pseudolife-pg": "sha256:" + "2" * 64}
+    commit = "3" * 40
+    old = {"version": "1.2.3", "commit": commit, "images": images}
+    current = {**old, "platforms": ["linux/amd64", "linux/arm64"]}
+    assert hosted.release_images(old, "v1.2.3", commit) == (images["pseudolife-daemon-rust"], None)
+    assert hosted.release_images(current, "v1.2.3", commit) == tuple(images.values())
+    for change in ({"version": "1.2.4"}, {"commit": "4" * 40}, {"platforms": ["linux/arm64"]},
+                   {"images": {"pseudolife-daemon-rust": images["pseudolife-daemon-rust"]}},
+                   {"images": {**images, "pseudolife-pg": "bad"}}):
+        with pytest.raises(hosted.Failed):
+            hosted.release_images(current | change, "v1.2.3", commit)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
+@pytest.mark.parametrize("fault", [
+    "", "emulated", "wrong-daemon", "collation", "left", "missing-backup", "same-container",
+    "wrong-postgres", "missing-postgres", "emulated-after",
+])
+def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypatch, fault):
+    from ops.acceptance import hosted_linux as linux
+    from rust.ci import pg_image_identity as identity
+
+    release = SimpleNamespace(version="1.2.3", daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
+    daemon = {"container": linux.DAEMON, "architecture": "arm64", "os": "linux", "build_source": "release",
+              "engine_from_image": "rust", "repository_digests": [
+                  f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"]}
+    local_pg = {"container": linux.POSTGRES, "architecture": "arm64", "os": "linux", "image": "pseudolife-pg:18",
+                "repository_digests": []}
+    pg = local_pg | {"repository_digests": [f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}"]}
+    if fault == "wrong-daemon":
+        daemon["repository_digests"] = []
+    if fault == "emulated":
+        local_pg["architecture"] = "amd64"
+    if fault == "wrong-postgres":
+        pg["repository_digests"] = daemon["repository_digests"]
+    if fault == "emulated-after":
+        pg["architecture"] = "amd64"
+
+    facts = identity.baseline()
+    if fault == "collation":
+        facts["icu"] = "libicuuc.so.1"
+    updated = []
+
+    def docker(*args):
+        if args == ("exec", linux.POSTGRES, "sh", "-c", identity.IMAGE_FACTS):
+            assert not updated
+            return hosted.Result(0, "\n".join(f"{k}={v}" for k, v in facts.items()).encode(), 0)
+        assert args == ("inspect", "--format", "{{.Id}}", linux.POSTGRES)
+        return hosted.Result(0, b"new" if updated and fault != "same-container" else b"old", 0)
+
+    def command(argv, **kwargs):
+        assert argv == ["launcher", "update", "--daemon-only", "--tag", "1.2.3", "--reinstall", "--json"]
+        assert kwargs["stdout_only"]
+        updated.append(True)
+        dump = tmp_path / "backup.sql.gz"
+        if fault != "missing-backup":
+            dump.write_bytes(b"dump")
+        report = {"postgres": {"state": "left" if fault == "left" else "recreated"},
+                  "rollback": {"backup": {"dump": str(dump)}}}
+        return hosted.Result(0, json.dumps(report).encode(), 0)
+
+    def observed(name, existing):
+        assert updated
+        return daemon if name == linux.DAEMON else None if fault == "missing-postgres" else pg
+
+    monkeypatch.setattr(linux, "docker", docker)
+    monkeypatch.setattr(linux, "command", command)
+    monkeypatch.setattr(linux, "image_observation", observed)
+    by_name = {scenario: hosted.Receipt(scenario, "linux-arm64") for scenario in matrix.SCENARIOS}
+    called = []
+
+    def record(row, *args):
+        if row.scenario != "clean-install":
+            assert updated
+        called.append((row.scenario, row.daemon, row.daemon_engine))
+
+    for probe in ("ordinary", "failure", "bank_recovery", "clean_install"):
+        monkeypatch.setattr(linux, probe, record)
+    monkeypatch.setattr(linux, "client_engine", lambda *_: {})
+    peer = SimpleNamespace(kind=hosted.DAEMONS[2], engine="rust", owner_executable="launcher", owner_env={},
+                           checkout=tmp_path, sample=lambda: {"status": 200})
+    monkeypatch.setattr(linux, "stock_connection", lambda *_: peer)
+    monkeypatch.setattr(hosted.Receipt, "checkpoint", lambda *_: None)
+    linux.probe_stock(release, {"running_containers": [daemon, local_pg], "daemon_healthy": True},
+                      hosted.Result(0, b"", 0), tmp_path, None, tmp_path, by_name, tmp_path)
+    assert bool(updated) == (fault not in ("emulated", "wrong-daemon", "collation"))
+    if fault:
+        assert by_name["clean-install"].status == "fail"
+        assert not any(row[0] in linux.CLIENT_ROWS for row in called)
+    else:
+        assert by_name["clean-install"].status == "pass"
+        assert called == [(name, hosted.DAEMONS[2], "rust") for name in ("clean-install", *linux.CLIENT_ROWS)]

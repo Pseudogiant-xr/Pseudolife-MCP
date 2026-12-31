@@ -866,6 +866,19 @@ the owner-only file holding the daemon's bearer (the installer writes one in
 the [folder of its bank](configuration.md#token-files-stored-for-an-address);
 a paired machine uses the file pairing created); the token itself never goes on the command line.
 
+**If an earlier installer replaced your Gemini CLI entry**, first select
+the profile to repair. For `~/.gemini/settings.json`, unset `GEMINI_CLI_HOME`
+in this shell. For another profile, set it to the folder containing that
+profile's `.gemini` directory. `connect` checks only the active profile.
+
+Run `pseudolife-mcp connect <address> --client gemini` with the original
+bank's address. If you have a separate token file valid at that address,
+add `--token-file <path>`. If you have no usable login, get a new
+[pairing code](remote-bank.md#troubleshooting) and add `--read-code` instead.
+Accept the plan only if it names the exact settings file you meant to
+repair. Restore custom settings such as `timeout` or `trust` in that file's
+`pseudolife-memory` entry.
+
 > **Auth caveat:** since 2026-06-18 Google no longer serves individual-tier
 > accounts (free, Google AI Pro, AI Ultra) through Gemini CLI — OAuth
 > sign-in fails with `IneligibleTierError`, pointing at Antigravity as the
@@ -900,8 +913,9 @@ login in [the folder of its bank](configuration.md#token-files-stored-for-an-add
 To use a bank at another address, run `pseudolife-mcp connect <address>`, as
 for every other client ([Moving a client to a new
 daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
-itself. If Antigravity lost its login, run `pseudolife-mcp invite <name>` on the
-bank's computer, then here:
+itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooting)
+with `--client antigravity`. With a new pairing code, run this command
+and enter the code when prompted.
 
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity

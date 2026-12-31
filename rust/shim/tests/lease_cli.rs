@@ -106,6 +106,9 @@ fn check_observes_a_real_external_handle_and_then_its_release() {
             .code(),
         Some(1)
     );
+    // A sibling fork can retain a duplicate until exec. Release the lock
+    // itself before checking it from another process.
+    file.unlock().unwrap();
     drop(file);
     let output = home.call(&["lease", "check", "resource", "--json"]);
     assert_eq!(output.status.code(), Some(0));

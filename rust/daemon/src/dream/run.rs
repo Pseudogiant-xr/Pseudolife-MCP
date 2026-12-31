@@ -22,10 +22,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
+use super::extractor::{
+    Built, Claim, Event, ExtractFailure, Extracted, Extractor, Fault, PrimaryProbe, StallSettings,
+};
 use super::flight::{Flight, Trigger};
 use super::gates;
 use super::members_hint::{HintSlot, holds_member, members_ranked};
@@ -85,6 +88,9 @@ pub struct RunState {
     pub flight: super::flight::Flights,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
+    /// Shared by all batches and both automatic triggers. Updated while
+    /// the flight is held, before another pass can reach the provider.
+    retry: Mutex<Option<Retry>>,
     /// `_alias_name_memo`: entity display name -> normalized embedding.
     pub(super) alias_memo: Mutex<HashMap<String, Arc<[f32]>>>,
     /// `DreamStallTracker`.
@@ -102,7 +108,73 @@ pub struct RunState {
     pub(super) lesson_selected: Mutex<Option<(f64, i64)>>,
 }
 
+/// One hour bounds the wait after a provider recovers over a long
+/// outage. A longer cap would save calls but delay catching up (#2698).
+const MAX_RETRY_SECONDS: f64 = 3600.0;
+
+struct Retry {
+    revision: Arc<()>,
+    delay: f64,
+    until: Instant,
+}
+
+impl Retry {
+    fn remaining(&self, at: Instant) -> Option<f64> {
+        (at < self.until).then(|| (self.until - at).as_secs_f64())
+    }
+}
+
 impl RunState {
+    fn paused_for(&self, cfg: &DreamConfig, trigger: Trigger, at: Instant) -> Option<f64> {
+        let mut retry = self.retry.lock().expect("extractor retry");
+        let last = retry.as_ref()?;
+        if matches!(trigger, Trigger::Rest | Trigger::Mcp)
+            || !Arc::ptr_eq(&last.revision, &cfg.revision)
+        {
+            *retry = None;
+            return None;
+        }
+        last.remaining(at)
+    }
+
+    // The incident survives a settings change, but its old retry time
+    // does not. Translate the active monotonic pause only for display.
+    pub(crate) fn add_retry(&self, cfg: &DreamConfig, stall: &mut Map<String, Value>) {
+        let retry = self.retry.lock().expect("extractor retry");
+        if let Some(last) = retry.as_ref()
+            && Arc::ptr_eq(&last.revision, &cfg.revision)
+            && let Some(left) = last.remaining(Instant::now())
+        {
+            stall.insert("retry_at".into(), json!(now() + left));
+        }
+    }
+
+    fn pause(&self, cfg: &DreamConfig, at: Instant) -> f64 {
+        let mut retry = self.retry.lock().expect("extractor retry");
+        // SessionEnd can still run with a malformed sweep interval.
+        let interval = if cfg.sweep_interval_seconds.is_nan() {
+            DreamConfig::default().sweep_interval_seconds
+        } else {
+            cfg.sweep_interval_seconds
+        };
+        let delay = retry
+            .as_ref()
+            .filter(|r| Arc::ptr_eq(&r.revision, &cfg.revision))
+            .map_or(interval, |r| r.delay * 2.0)
+            .clamp(1.0, MAX_RETRY_SECONDS);
+        let until = at + Duration::from_secs_f64(delay);
+        *retry = Some(Retry {
+            revision: cfg.revision.clone(),
+            delay,
+            until,
+        });
+        delay
+    }
+
+    fn clear_pause(&self) {
+        *self.retry.lock().expect("extractor retry") = None;
+    }
+
     /// `_rehydrate_if_bank_changed_hands` resets `_dream_batch_failures`
     /// (service.py:1435) and keeps the rest of the dream's process state.
     pub fn forget_batch_failures(&self) {
@@ -186,10 +258,8 @@ pub struct StallTracker {
     endpoint: Option<String>,
     detail: Option<String>,
     model: Option<String>,
-    /// The extract call's failure is the fallback's: `extractor_mode` is
-    /// `fallback`, so only the fallback was dialled, and its settings are
-    /// the ones to fix.
-    fallback_endpoint: bool,
+    /// The settings behind this failure, for advice on how to fix it.
+    settings: StallSettings,
     /// Whether `cause` came from a probe of the primary's `/health` (or
     /// `/models`) rather than from the extract call, so a later healthy
     /// probe of the same endpoint disproves it.
@@ -313,7 +383,10 @@ impl StallTracker {
             m.insert("shim_user".into(), json!(self.shim_user));
             m.insert("shim_host".into(), json!(self.shim_host));
         }
-        if self.fallback_endpoint {
+        if self.settings.keyed_model {
+            m.insert("keyed_model".into(), json!(true));
+        }
+        if self.settings.fallback_only {
             m.insert(super::stall_text::ENDPOINT_ROLE.into(), json!("fallback"));
         }
         for (key, value) in [
@@ -332,6 +405,7 @@ impl StallTracker {
     /// `record(result, served_by_fallback=..., primary_probe=...)`.
     /// `endpoint` is the URL the pass's extractor dialled, which a failure
     /// of the extract call names.
+    #[cfg(test)]
     pub fn record(
         &mut self,
         result: &Map<String, Value>,
@@ -342,12 +416,7 @@ impl StallTracker {
         self.record_at(result, served_by_fallback, primary_probe, endpoint, now());
     }
 
-    /// [`Self::record`] for a pass whose extractor is the fallback alone
-    /// (`extractor_mode` `fallback`): an extract failure is the fallback's.
-    pub fn record_fallback_only(&mut self, result: &Map<String, Value>, endpoint: Option<&str>) {
-        self.record_role_at(result, false, None, endpoint, true, now());
-    }
-
+    #[cfg(test)]
     fn record_at(
         &mut self,
         result: &Map<String, Value>,
@@ -361,7 +430,7 @@ impl StallTracker {
             served_by_fallback,
             primary_probe,
             endpoint,
-            false,
+            StallSettings::default(),
             now,
         );
     }
@@ -372,7 +441,7 @@ impl StallTracker {
         served_by_fallback: bool,
         primary_probe: Option<&PrimaryProbe>,
         endpoint: Option<&str>,
-        fallback_only: bool,
+        settings: StallSettings,
         now: f64,
     ) {
         if truthy(result.get("skipped")) || truthy(result.get("error")) {
@@ -425,6 +494,7 @@ impl StallTracker {
                 error = format!("primary {error}; fallback does not resolve");
             }
         }
+        self.settings = settings;
         self.failures += 1;
         self.last_failure_at = Some(now);
         if self.first_failure_at.is_none() {
@@ -445,7 +515,6 @@ impl StallTracker {
                 self.endpoint = p.url.clone();
                 self.detail = p.detail.clone();
                 self.model = None;
-                self.fallback_endpoint = false;
                 self.cause_from_probe = true;
                 self.connected = false;
             }
@@ -455,7 +524,6 @@ impl StallTracker {
                 self.endpoint = None;
                 self.detail = None;
                 self.model = None;
-                self.fallback_endpoint = false;
                 self.cause_from_probe = false;
                 self.connected = false;
             }
@@ -464,7 +532,6 @@ impl StallTracker {
                 self.endpoint = endpoint.and_then(super::stall_text::safe_url);
                 self.detail = owned(field("detail"));
                 self.model = owned(field("model"));
-                self.fallback_endpoint = fallback_only;
                 self.cause_from_probe = false;
                 self.connected = truthy(field("connected"));
             }
@@ -511,11 +578,11 @@ impl StallTracker {
         self.provider = None;
         self.shim_user = None;
         self.shim_host = None;
+        self.settings = StallSettings::default();
         self.cause = None;
         self.endpoint = None;
         self.detail = None;
         self.model = None;
-        self.fallback_endpoint = false;
         self.cause_from_probe = false;
         self.last_failure_at = None;
         self.connected = false;
@@ -550,7 +617,7 @@ impl StallTracker {
         }
         // A record about the fallback alone (`extractor_mode` `fallback`)
         // says nothing the primary's answer could disprove.
-        if pass_due || self.fallback_endpoint {
+        if pass_due || self.settings.fallback_only {
             return false;
         }
         let same_endpoint =
@@ -1186,6 +1253,19 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
         row.prev.as_ref().map_or("", |p| p.0.as_str()),
     ])?;
     let _ws = ready.write.lock().await;
+    if let Some(id) = row.chronicle_event_id {
+        // A forget can land between event insertion and journaling.
+        let gone = crate::txn::with_client(ready.storage.client(), |db| async move {
+            db.query_opt("SELECT 1 FROM chronicle_events WHERE id=$1", &[&id])
+                .await
+        })
+        .await
+        .map_err(internal)?
+        .is_none();
+        if gone {
+            return Ok(());
+        }
+    }
     let entity_norm = norm_key(&row.entity);
     let attribute_norm = row
         .attribute_norm
@@ -1234,7 +1314,9 @@ async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), To
     .map_err(internal)
 }
 
-/// `add_chronicle_event` (`storage/postgres.py:3315-3344`): `(id, inserted)`.
+/// Return the event id and whether it was inserted. A dream can finish
+/// extracting after a correction or deletion. Recheck the source under
+/// the write lock and skip stale results before looking for duplicates.
 async fn add_chronicle_event(
     ready: &Ready,
     occurred_at: Option<&str>,
@@ -1243,14 +1325,23 @@ async fn add_chronicle_event(
     description: &str,
     episode: Option<&str>,
     src_entry_id: Option<i64>,
-) -> Result<(i64, bool), ToolError> {
+) -> Result<Option<(i64, bool)>, ToolError> {
     encodable(&[
         actor,
         description,
         phrase.unwrap_or(""),
         occurred_at.unwrap_or(""),
     ])?;
-    let _ws = ready.write.lock().await;
+    let ws = ready.write.lock().await;
+    if let Some(id) = src_entry_id {
+        let states = crate::fact_set::entry_states(ready, &ws, vec![id]).await?;
+        if !matches!(
+            crate::fact_set::state_of(&states, &ws, id),
+            crate::stores::sources::EntryState::Live
+        ) {
+            return Ok(None);
+        }
+    }
     let actor_norm = norm_key(actor);
     let description_norm = norm_value(description);
     let recorded = now();
@@ -1289,6 +1380,7 @@ async fn add_chronicle_event(
         Ok::<_, tokio_postgres::Error>((r.get::<_, i64>(0), true))
     })
     .await
+    .map(Some)
     .map_err(internal)
 }
 
@@ -1556,6 +1648,17 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    fn hold_extraction(&self, failure: &ExtractFailure) -> Map<String, Value> {
+        let mut out = self.held("extract", Some(classify(failure)));
+        if failure.fault() == Fault::Input {
+            self.ready.dream_run.clear_pause();
+        } else {
+            let retry = now() + self.ready.dream_run.pause(self.cfg, Instant::now());
+            out.insert("retry_at".into(), json!(retry));
+        }
+        out
+    }
+
     /// `_held(reason, exc, phase=...)`.
     fn held(&self, phase: &str, error: Option<Failure>) -> Map<String, Value> {
         let c = &self.c;
@@ -1711,7 +1814,7 @@ impl Pass<'_> {
             .date
             .clone()
             .filter(|d| self.batch_has_date && d.is_ascii());
-        let (ev_id, inserted) = add_chronicle_event(
+        let Some((ev_id, inserted)) = add_chronicle_event(
             self.ready,
             occurred.as_deref(),
             ev.date_phrase.as_deref(),
@@ -1720,12 +1823,17 @@ impl Pass<'_> {
             episode.as_deref(),
             src_id,
         )
-        .await?;
+        .await?
+        else {
+            return Ok(());
+        };
         if !inserted {
             self.c.events_duplicate += 1;
             return Ok(());
         }
         self.c.events_inserted += 1;
+        #[cfg(test)]
+        super::rollback::gap::pause("event-journal").await;
         if let Some(run_id) = self.run_id {
             let row = SlotRow {
                 seq: self.c.run_seq,
@@ -2348,6 +2456,7 @@ enum Start<'a> {
 /// overwrites the running dream's extractor record.
 async fn pre_flight<'a, F>(
     state: &'a RunState,
+    cfg: &DreamConfig,
     trigger: Trigger,
     unbuildable: Option<String>,
     build: impl FnOnce() -> F,
@@ -2365,6 +2474,15 @@ where
         Ok(flight) => flight,
         Err(busy) => return Start::Refused(super::flight::skipped_reply(&busy)),
     };
+    if let Some(left) = state.paused_for(cfg, trigger, Instant::now()) {
+        flight.withdraw();
+        return Start::Refused(Map::from_iter([
+            ("skipped".into(), json!("extractor_backoff")),
+            ("retry_at".into(), json!(now() + left)),
+            ("pulled".into(), json!(0)),
+            ("claims".into(), json!(0)),
+        ]));
+    }
     let built = match build().await {
         Ok(built) => built,
         Err(e) => {
@@ -2397,6 +2515,7 @@ pub async fn run_auto(
     let build = || super::extractor::build_extractor_with_fallback(cfg);
     let (flight, (extractor, which, probe), base_url) = match pre_flight(
         &ready.dream_run,
+        cfg,
         trigger,
         super::extractor::unbuildable(cfg),
         build,
@@ -2425,11 +2544,11 @@ pub async fn run_auto(
         None if which == "primary" => super::extractor::signed_out_probe(cfg, &result).await,
         other => other,
     };
-    let mode = super::extractor::resolve_endpoints(cfg).mode;
+    let settings = super::extractor::stall_settings(cfg, &super::extractor::process_env);
     in_flight.record(|tracker| {
         record_auto_pass(
             tracker,
-            &mode,
+            settings,
             &result,
             which,
             probe.as_ref(),
@@ -2443,19 +2562,22 @@ pub async fn run_auto(
 /// Records one `run_auto` pass in the tracker: with `extractor_mode`
 /// `fallback` only the fallback is dialled, so the record is about it
 /// alone and names its settings.
-fn record_auto_pass(
+pub(super) fn record_auto_pass(
     tracker: &mut StallTracker,
-    mode: &str,
+    settings: StallSettings,
     result: &Map<String, Value>,
     which: &str,
     probe: Option<&PrimaryProbe>,
     base_url: Option<&str>,
 ) {
-    if mode == "fallback" {
-        tracker.record_fallback_only(result, base_url);
-    } else {
-        tracker.record(result, which == "fallback", probe, base_url);
-    }
+    tracker.record_role_at(
+        result,
+        !settings.fallback_only && which == "fallback",
+        probe,
+        base_url,
+        settings,
+        now(),
+    );
 }
 
 /// `dream_run` (`service_dream.py:1491-1508`): the pass under the single
@@ -2592,6 +2714,7 @@ async fn run_locked(
     };
     let (vocab, known_facts, members) = hints(ready, &texts, kf_n, km_n).await;
     let mut isolation_error: Option<Failure> = None;
+    let mut quarantined_ids = Vec::new();
     let mut pairs: Vec<Pair> = Vec::new();
     let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
     match extractor
@@ -2630,57 +2753,71 @@ async fn run_locked(
                 .remove(&batch_key);
         }
         Err(failure) => {
+            let fault = failure.fault();
+            let single = pass.entries.len() == 1;
             let fails = {
                 let mut map = ready
                     .dream_run
                     .batch_failures
                     .lock()
                     .expect("batch failures");
-                let n = map.entry(batch_key.clone()).or_insert(0);
-                *n += 1;
-                *n
+                if fault == Fault::Service || (single && fault != Fault::Input) {
+                    // Never spend a service failure as a strike against a note.
+                    map.remove(&batch_key);
+                    0
+                } else {
+                    let n = map.entry(batch_key.clone()).or_default();
+                    *n = n.saturating_add(1);
+                    *n
+                }
             };
             if fails < MAX_BATCH_FAILURES {
-                eprintln!(
-                    "dream extractor failed ({fails}/{MAX_BATCH_FAILURES} for this batch); cursor NOT advanced"
-                );
-                return Ok(pass.held("extract", Some(classify(&failure))));
+                return Ok(pass.hold_extraction(&failure));
             }
-            let mut succeeded = 0;
-            let mut failed = 0;
-            let mut last = failure.clone();
-            flight.advance(|p| p.phase = "extract_each");
-            for (i, key) in batch_key.iter().enumerate() {
-                let one = vec![pass.entries[i].text.clone()];
-                let (e_vocab, e_kf, e_members) = hints(ready, &one, kf_n, km_n).await;
-                match extractor
-                    .extract(&one, &e_vocab, kf(&e_kf).as_deref(), &e_members)
-                    .await
-                {
-                    Ok(claims) => {
-                        succeeded += 1;
-                        let src_id = pass.entries[i].db_id;
-                        pairs.extend(claims.into_iter().map(|item| Pair {
-                            item,
-                            src_id,
-                            src: Some(i),
-                        }));
-                    }
-                    Err(e2) => {
-                        eprintln!("dream: entry {key} failed isolated extraction");
-                        failed += 1;
-                        last = e2;
+            if single {
+                // This was already the third isolated failure on this input.
+                quarantined_ids.push(pass.entries[0].db_id);
+                isolation_error = Some(classify(&failure));
+                flight.advance(|p| p.extracted = 1);
+            } else {
+                flight.advance(|p| p.phase = "extract_each");
+                let mut succeeded = false;
+                let mut hold_reason = failure;
+                for (i, entry) in pass.entries.iter().enumerate() {
+                    let one = std::slice::from_ref(&entry.text);
+                    let (v, facts, slots) = hints(ready, one, kf_n, km_n).await;
+                    let answer = extractor
+                        .extract(one, &v, kf(&facts).as_deref(), &slots)
+                        .await;
+                    flight.advance(|p| p.extracted += 1);
+                    match answer {
+                        Ok(claims) => {
+                            succeeded = true;
+                            pairs.extend(claims.into_iter().map(|item| Pair {
+                                item,
+                                src_id: entry.db_id,
+                                src: Some(i),
+                            }));
+                        }
+                        Err(e) => {
+                            // Any number of notes can trigger an unexplained
+                            // 400 or 500 before the first readable one.
+                            match e.fault() {
+                                Fault::Service => return Ok(pass.hold_extraction(&e)),
+                                // If no note works, keep the service pause even
+                                // if the original batch was simply too long.
+                                Fault::Ambiguous => hold_reason = e,
+                                Fault::Input => {}
+                            }
+                            quarantined_ids.push(entry.db_id);
+                        }
                     }
                 }
-                flight.advance(|p| p.extracted += 1);
+                if !succeeded {
+                    return Ok(pass.hold_extraction(&hold_reason));
+                }
             }
-            if succeeded == 0 && pass.entries.len() > 1 {
-                return Ok(pass.held("extract", Some(classify(&failure))));
-            }
-            if succeeded == 0 {
-                isolation_error = Some(classify(&last));
-            }
-            pass.c.quarantined = failed;
+            pass.c.quarantined = quarantined_ids.len();
             ready
                 .dream_run
                 .batch_failures
@@ -2689,6 +2826,7 @@ async fn run_locked(
                 .remove(&batch_key);
         }
     }
+    ready.dream_run.clear_pause();
 
     pass.constraint_idx = (0..pass.entries.len())
         .filter(|&i| pass.entries[i].distortion.as_deref() == Some("constraint"))
@@ -2798,11 +2936,19 @@ async fn run_locked(
         let before = ready.cortex.snapshot().dream_cursor;
         pass.finish_run("committed", Some(before)).await;
     }
+    // SessionEnd discards the reply and even a committed acknowledgement
+    // can lose its answer. Name candidates before sending it, without
+    // claiming that the cursor passed them.
+    if !quarantined_ids.is_empty() {
+        eprintln!(
+            "dream: quarantine candidate memory IDs {} awaiting acknowledgement",
+            json!(quarantined_ids)
+        );
+    }
     let ack = {
         let _ws = ready.write.lock().await;
         super::service::commit(ready, cfg, &svc.persist_errors, &token).await?
     };
-    let c = &pass.c;
     if let Some(error) = ack.get("error") {
         pass.finish_run("failed", None).await;
         let c = &pass.c;
@@ -2828,7 +2974,6 @@ async fn run_locked(
         counters_tail(&mut m, c, false);
         return Ok(m);
     }
-    let _ = c;
     let newest = ack.get("dream_cursor").cloned().unwrap_or(Value::Null);
     flight.advance(|p| p.phase = "follow_up");
     if !crate::mutants::active("mcp-dream-run-stamp-before-commit") {
@@ -2899,6 +3044,9 @@ async fn run_locked(
     m.insert("traces".into(), json!(c.traces));
     m.insert("sources_attributed".into(), json!(sources_attributed));
     m.insert("quarantined".into(), json!(c.quarantined));
+    if !quarantined_ids.is_empty() {
+        m.insert("quarantined_ids".into(), json!(quarantined_ids));
+    }
     m.insert("retyped".into(), retyped);
     if let Some(failure) = isolation_error {
         m.insert("extractor_error".into(), failure.json());
