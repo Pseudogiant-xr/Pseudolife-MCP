@@ -63,11 +63,17 @@ never-started Codex, and each of their receipts says so. [Issue
 
 The Linux arm64 job starts with the tagged stock Docker installer and
 checks that the runner has no amd64 emulator. For a release whose verified
-`RELEASE-READY.json` lists both platforms, the two running images must
-be Linux arm64, with Docker repository digests matching the daemon and
-PostgreSQL indexes in the marker. The daemon must be the released Rust
-build. The job uses that stack for ordinary use, failure and retry, and
-bank recovery. A missing or mismatched image fails the stock check.
+`RELEASE-READY.json` lists both platforms, both running images must be
+Linux arm64. The Rust daemon must match the marker's index digest.
+The installer builds PostgreSQL locally. The job checks its OS release,
+libc, ICU and PostgreSQL major against the release baseline.
+
+After the first session the job runs `update --daemon-only --reinstall`
+at the same version. It checks the backup dump and requires a new
+PostgreSQL container. Both running images must now match the repository
+digests in the marker and serve an authenticated read through the daemon.
+The job uses that stack for ordinary use, failure and retry, and bank
+recovery. A missing or mismatched image fails the stock check.
 
 Without a verified two-platform marker, only the original clean install
 and upgrade witnesses run. The upgrade starts with the stock v0.24.0
@@ -152,7 +158,6 @@ partial observations when a ledger row needs more evidence.
 
 The workflow records the daemon kind and engine on observed rows. It does not
 count a pass with a source-built or checkout-built peer as a pass against the
-published daemon. Once arm64 daemon and PostgreSQL images ship, the
-published-image path needs its own digest and architecture checks.
+published daemon.
 The Linux x64 and Windows x64 columns come from their separate disposable-host
 runs.

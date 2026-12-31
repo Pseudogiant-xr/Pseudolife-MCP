@@ -81,16 +81,6 @@ impl ArmImages {
         }))
     }
 
-    /// Use the same PostgreSQL platform in both file lists. A move
-    /// reproduces both service hashes from the daemon's Compose files.
-    pub(super) fn postgres_overlay(&self) -> Result<std::path::PathBuf> {
-        let path = super::data_dir().join("update-engine/docker-compose.engine-arm64.json");
-        let overlay =
-            json!({"services":{(super::postgres::PG_SERVICE):{"platform":"linux/arm64"}}});
-        seams::write_atomic(&path, overlay.to_string().as_bytes())?;
-        Ok(path)
-    }
-
     /// A rollback saves the previous image under its release tag with
     /// a local suffix. It still has to match that release's index.
     pub(crate) fn rollback(&self, image: &str) -> bool {

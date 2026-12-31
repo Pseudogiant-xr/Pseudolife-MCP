@@ -750,11 +750,12 @@ impl Update {
         let current_hash = label(CONFIG_HASH);
         let working = label("com.docker.compose.project.working_dir");
         let working = (!working.is_empty()).then_some(working.as_str());
-        let mut files = release_files(&labelled, inputs.archive);
-        if let Some(images) = &self.arm_images {
-            files.push(images.postgres_overlay()?);
-        }
-        let release_args = args(inputs.project, working, inputs.env_files, &files);
+        let release_args = args(
+            inputs.project,
+            working,
+            inputs.env_files,
+            &release_files(&labelled, inputs.archive),
+        );
         let previous_args = args(inputs.project, working, inputs.env_files, &labelled);
         let release_hash = self.postgres_hash(&release_args, inputs.env);
         let (Some(release_hash), false) = (release_hash, current_hash.is_empty()) else {

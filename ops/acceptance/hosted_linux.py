@@ -18,6 +18,8 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from traceback import extract_tb
 
+from rust.ci import pg_image_identity
+
 from . import hosted, matrix
 from .hosted import (
     CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
@@ -397,15 +399,60 @@ def native_images(images):
     )
 
 
-def published_images(images, release):
-    """Both running containers must come from the indexes named by this release."""
-    expected = {DAEMON: f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}",
-                POSTGRES: f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}"}
-    return (len(images) == 2 and {image["container"] for image in images} == expected.keys()
-            and all(image["architecture"] == "arm64" and image["os"] == "linux"
-                    and expected[image["container"]] in image["repository_digests"] for image in images)
-            and any(image["container"] == DAEMON and image["build_source"] == "release"
-                    and image["engine_from_image"] == "rust" for image in images))
+def stock_images(images, release, *, updated):
+    """The installer builds PostgreSQL locally. Only update pulls its release image."""
+    if len(images) != 2 or not all(
+        image and image["architecture"] == "arm64" and image["os"] == "linux" for image in images
+    ):
+        return False
+    services = {image["container"]: image for image in images}
+    if services.keys() != {DAEMON, POSTGRES}:
+        return False
+    daemon, pg = services[DAEMON], services[POSTGRES]
+    daemon_ref = f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"
+    if (daemon["build_source"] != "release" or daemon["engine_from_image"] != "rust"
+            or daemon_ref not in daemon["repository_digests"]):
+        return False
+    if not updated:
+        return pg["image"] == "pseudolife-pg:18"
+    return f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}" in pg["repository_digests"]
+
+
+def check_stock_postgres(receipt):
+    facts = docker("exec", POSTGRES, "sh", "-c", pg_image_identity.IMAGE_FACTS)
+    try:
+        pg_image_identity.compare(POSTGRES, pg_image_identity.parse(facts.output.decode()), pg_image_identity.baseline())
+        matches = True
+    except pg_image_identity.Refused:
+        matches = False
+    receipt.observe("docker exec <postgres> <image facts>", facts, facts.code == 0 and matches,
+                    "The installed PostgreSQL matched the release baseline for OS, libc, ICU and PostgreSQL major.")
+
+
+def update_stock_images(receipt, peer, release):
+    def postgres_id():
+        result = docker("inspect", "--format", "{{.Id}}", POSTGRES)
+        require(result.code == 0 and result.output.strip(), "The runner identified the PostgreSQL container.")
+        return result.output.strip()
+
+    previous = postgres_id()
+    # Reinstall at the same version so the update records its backup in the
+    # daemon rollback report, even when only PostgreSQL differs.
+    result = command([peer.owner_executable, "update", "--daemon-only", "--tag", release.version,
+                      "--reinstall", "--json"], env=peer.owner_env, cwd=peer.checkout, timeout=600, stdout_only=True)
+    report = result.json()
+    try:
+        dump = Path(report["rollback"]["backup"]["dump"])
+        recreated = report["postgres"]["state"] == "recreated" and dump.is_file() and dump.stat().st_size > 0
+    except (TypeError, KeyError, ValueError):
+        recreated = False
+    receipt.observe(f"{CLIENT} update --daemon-only --tag <release> --reinstall --json", result,
+                    result.code == 0 and recreated and postgres_id() != previous,
+                    "The update saved a database dump and replaced the PostgreSQL container.")
+    images = [image_observation(name, set()) for name in (DAEMON, POSTGRES)]
+    require(stock_images(images, release, updated=True) and peer.sample()["status"] == 200,
+            "After update both running arm64 images matched the published indexes and the daemon accepted a read.")
+    receipt.steps[-1]["running_containers"] = images
 
 
 def stock_connection(release, profile, repo, scratch, engine, *, legacy=False):
@@ -1059,7 +1106,7 @@ def diagnostic_note(error):
 
 
 def probe_stock(release, provenance, result, repo, profile, scratch, by_name, output):
-    """Use the stock stack for client probes once both release images are identified."""
+    """Check the stock install, then use the updated stack for the remaining client probes."""
     clean = by_name["clean-install"]
     clean.fixture_notes.append(STOCK_CODEX_NOTE)
     clean.client_engine = client_engine(result, profile, release)
@@ -1073,8 +1120,8 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
                       else "The stock installer did not leave a healthy daemon.")
         return
     if release.pg_digest:
-        if not published_images(provenance["running_containers"], release):
-            clean.status, clean.note = "fail", "The native containers did not match both published arm64 images."
+        if not stock_images(provenance["running_containers"], release, updated=False):
+            clean.status, clean.note = "fail", "Expected the published arm64 Rust daemon and a native local PostgreSQL image."
             return
     elif not native_images(provenance["running_containers"]):
         clean.note = "The stock installer did not produce the identified native arm64 checkout stack."
@@ -1093,9 +1140,17 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
     clean.daemon, clean.daemon_engine = peer.kind, peer.engine
     scope = scratch / clean.scenario
     scope.mkdir()
-    run_case(clean, lambda: clean_install(clean, release, repo, profile, peer, scope))
+
+    def install_and_check():
+        if release.pg_digest:
+            check_stock_postgres(clean)
+        clean_install(clean, release, repo, profile, peer, scope)
+        if release.pg_digest:
+            update_stock_images(clean, peer, release)
+
+    run_case(clean, install_and_check)
     clean.checkpoint(output, release)
-    if release.pg_digest:
+    if release.pg_digest and clean.status == "pass":
         for scenario, probe in zip(CLIENT_ROWS, (ordinary, failure, bank_recovery), strict=True):
             row = by_name[scenario]
             row.daemon, row.daemon_engine = peer.kind, peer.engine

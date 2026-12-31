@@ -271,14 +271,17 @@ for, part by part, is in the disk table under
 
 The daemon and PostgreSQL run in Linux containers on x86_64 (amd64)
 and arm64. Use Docker Engine on Linux or Docker Desktop on x64 Windows,
-an Intel Mac or an Apple silicon Mac. Docker selects the native image
-from the same version tag on either architecture.
+an Intel Mac or an Apple silicon Mac. Docker selects the native release
+image from the same version tag on either architecture.
 
 On ARM, the installer and updater check the selected release's
 `RELEASE-READY.json` for both `linux/amd64` and `linux/arm64`.
-For each server image they pull, they check that Docker selected
-Linux arm64 and that the repository digest matches the release's
-image index. Leave `DOCKER_DEFAULT_PLATFORM` unset so Docker can
+The installer pulls the daemon and builds PostgreSQL locally, as on
+x86_64. A release update that recreates PostgreSQL pulls its published
+image after checking the Compose definition. For each release image
+they pull, the installer and updater check that Docker selected Linux
+arm64 and that the repository digest matches the release's image index.
+Leave `DOCKER_DEFAULT_PLATFORM` unset so Docker can
 select the native image. Older releases with only amd64 images
 cannot host a native ARM bank. Choose a release with both images or
 [connect to a bank on another computer](remote-bank.md#with-the-installer-client-only-path).
@@ -499,10 +502,11 @@ current client, then run `pseudolife-mcp update` to move to a release
 with both ARM images. Each service that update recreates uses the native
 arm64 image. A service left unchanged keeps its current image.
 
-On a rerun the installer checks both cached images against the accepted
-release's marker. It can reuse them while the image registry is offline
-if the release assets are reachable. If a tag still points to an amd64
-image or the wrong index, the installer keeps the accepted record.
+On a rerun the installer checks the cached daemon image against the
+accepted release's marker. It can reuse that image while the registry
+is offline if the release assets are reachable. If the daemon tag still
+points to an amd64 image or the wrong index, the installer keeps the
+accepted record.
 Follow the printed pull command to restore the native image and rerun.
 A rollback tag is local, so restore it with the printed pull and tag
 commands if it is missing.

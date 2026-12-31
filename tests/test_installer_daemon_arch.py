@@ -237,10 +237,10 @@ def test_ps_arm_needs_the_selected_releases_images(tmp_path, ps_script, platform
 
 
 @pytest.mark.parametrize("fault", [
-    "", "amd64", "wrong-postgres", "old-release",
-    "cached", "pruned", "pg-pruned", "pull-failed", "wrong-cache", "inspect-failed", "old-accepted",
+    "", "amd64", "wrong-daemon", "old-release",
+    "cached", "pruned", "pull-failed", "wrong-cache", "inspect-failed", "old-accepted",
 ])
-def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault):
+def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
@@ -265,8 +265,8 @@ def test_native_arm_prepare_checks_both_indexes_before_provision(tmp_path, fault
     (assets / "v1.2.3" / "RELEASE-READY.json").write_text(json.dumps(marker), encoding="utf-8")
     overlay_path = tmp_path / "data/update-engine/docker-compose.engine-installer.yml"
     labels = None
-    rerun = fault not in ("", "amd64", "wrong-postgres", "old-release")
-    missing = {"pruned": daemon, "pg-pruned": pg, "pull-failed": pg}.get(fault)
+    rerun = fault not in ("", "amd64", "wrong-daemon", "old-release")
+    missing = daemon if fault in ("pruned", "pull-failed") else None
     if rerun:
         version = "1.2.2" if fault == "old-accepted" else "1.2.3"
         if fault == "old-accepted":
@@ -302,7 +302,7 @@ elif sys.argv[1:3] == ["image", "inspect"]:
     if repo == {missing!r} and "docker|pull " + repo not in open({str(calls)!r}).read():
         sys.exit("No such image")
     digest = {digests!r}[repo.split("/")[-1]]
-    if repo == {pg!r} and {fault!r} in ("wrong-postgres", "wrong-cache"):
+    if repo == {daemon!r} and {fault!r} in ("wrong-daemon", "wrong-cache"):
         digest = "sha256:" + "4" * 64
     print("linux/{'amd64' if fault == 'amd64' else 'arm64'}", json.dumps([repo + "@" + digest]))
 elif sys.argv[1] not in ("volume", "pull", "run"):
@@ -324,15 +324,16 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
     assert probe.returncode == 0, probe.stderr
     assert probe.stdout.strip() == ("unsupported" if fault == "old-release" else "ready")
     log = calls.read_text(encoding="utf-8")
+    assert pg not in log
     if rerun:
         assert accepted.read_text(encoding="utf-8") == record
         pulls = [line for line in log.splitlines() if line.startswith("docker|pull ")]
         if fault == "old-accepted":
             assert "1.2.2" in proc.stderr and "pseudolife-mcp update" in proc.stderr, proc.stderr
             assert "stopped" in proc.stderr and "original deployment" in proc.stderr
-        expected = [f"docker|pull {missing}:{'18-' if missing == pg else ''}1.2.3"] if missing else []
+        expected = [f"docker|pull {missing}:1.2.3"] if missing else []
         assert pulls == expected
-    if fault not in ("", "cached", "pruned", "pg-pruned"):
+    if fault not in ("", "cached", "pruned"):
         assert proc.returncode == 1 and "docker|run" not in log, (proc, log)
         assert "docker|volume" not in log
         if rerun:
@@ -342,17 +343,19 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
         return
     assert proc.returncode == 0, (proc.stderr, log)
     overlay = overlay_path.read_text(encoding="utf-8")
-    for repository in (daemon, pg):
-        tag = f"{repository}:{'18-' if repository == pg else ''}1.2.3"
-        assert f'image: "{tag}"' in overlay
-        if rerun:
-            assert '"org.pseudolife.activation": "accepted"' in overlay
-            checks = [line for line in log.splitlines() if line.startswith("docker|image inspect ")
-                      and line.endswith(f" {tag}")]
-            assert checks
-            if repository == missing:
-                assert log.index(checks[0]) < log.index(pulls[0]) < log.rindex(checks[-1])
-        else:
-            assert log.index(f"docker|pull {repository}") < log.index("docker|run")
-    assert overlay.count("platform: linux/arm64") == 2
-    assert overlay.count("build: !reset null") == 2
+    # PostgreSQL may still depend on this file for a rollback after a
+    # daemon-only update. Even a prepare interrupted here must leave it alone.
+    assert "pseudolife-pg" not in overlay
+    assert overlay.count("platform: linux/arm64") == 1
+    assert overlay.count("build: !reset null") == 1
+    tag = f"{daemon}:1.2.3"
+    assert f'image: "{tag}"' in overlay
+    if rerun:
+        assert '"org.pseudolife.activation": "accepted"' in overlay
+        checks = [line for line in log.splitlines() if line.startswith("docker|image inspect ")
+                  and line.endswith(f" {tag}")]
+        assert checks
+        if missing:
+            assert log.index(checks[0]) < log.index(pulls[0]) < log.rindex(checks[-1])
+    else:
+        assert log.index(f"docker|pull {daemon}") < log.index("docker|run")

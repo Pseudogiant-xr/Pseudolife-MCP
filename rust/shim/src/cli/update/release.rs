@@ -939,9 +939,6 @@ impl Update {
         if engine == "rust" {
             files.push(directory.join("docker-compose.rust-ghcr.yml"));
         }
-        if let Some(images) = &self.arm_images {
-            files.push(images.postgres_overlay()?);
-        }
         let mut args = vec![
             "-p".into(),
             labels["com.docker.compose.project"]

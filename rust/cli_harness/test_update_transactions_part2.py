@@ -2954,7 +2954,11 @@ def test_arm_release_records_survive_installer_and_move(tmp_path, case):
                         for item in call[:call.index("up")]]
                 hashes[call[-1]] = dict(line.split() for line in config(args, "--hash", "*").splitlines())
                 service = json.loads(config(args, "--format", "json"))["services"][call[-1]]
-                assert service["platform"] == "linux/arm64"
+                if call[-1] == "pseudolife-pg":
+                    # Rollback can reuse the previous amd64 image on an ARM Mac.
+                    assert "platform" not in service
+                else:
+                    assert service["platform"] == "linux/arm64"
                 assert service["image"] == (pg if call[-1] == "pseudolife-pg" else
                                             "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.1")
             assert hashes[SERVICE]["pseudolife-pg"] == hashes["pseudolife-pg"]["pseudolife-pg"]

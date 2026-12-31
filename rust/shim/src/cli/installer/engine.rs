@@ -304,11 +304,7 @@ fn quoted(text: &str) -> String {
 /// build. The models volume and the documents folder match
 /// `docker-compose.rust-ghcr.yml`, which later release updates apply, so
 /// both keep the models outside /data.
-fn write_overlay(
-    image: &str,
-    labels: &Map<String, Value>,
-    arm: Option<&ArmImages>,
-) -> io::Result<PathBuf> {
+fn write_overlay(image: &str, labels: &Map<String, Value>, arm: bool) -> io::Result<PathBuf> {
     let body = overlay_body(image, labels, arm);
     let path = overlay_path();
     fs::create_dir_all(path.parent().expect("overlay directory"))?;
@@ -331,24 +327,14 @@ fn write_overlay(
 }
 
 /// The installer overlay's text (`write_overlay`).
-fn overlay_body(image: &str, labels: &Map<String, Value>, arm: Option<&ArmImages>) -> String {
+fn overlay_body(image: &str, labels: &Map<String, Value>, arm: bool) -> String {
     let mut lines = vec![
         "# Written by the installer from the accepted engine selection; rerunning rewrites it."
             .to_owned(),
         "services:".to_owned(),
     ];
-    if let Some(images) = arm {
-        // read_overlay records the last image as the accepted daemon.
-        lines.extend([
-            "  pseudolife-pg:".to_owned(),
-            format!("    image: {}", quoted(&images.postgres)),
-            "    build: !reset null".to_owned(),
-            "    pull_policy: never".to_owned(),
-            "    platform: linux/arm64".to_owned(),
-        ]);
-    }
     lines.push(format!("  {DAEMON_SERVICE}:"));
-    if arm.is_some() {
+    if arm {
         lines.push("    pull_policy: never".to_owned());
         lines.push("    platform: linux/arm64".to_owned());
     }
@@ -485,16 +471,6 @@ fn ensure_accepted_image(images: &ArmImages, image: &str) -> Result<()> {
     verify(images, image)
 }
 
-fn pull_postgres(images: &ArmImages) -> Result<()> {
-    if docker(&["pull", &images.postgres], false, 7200)?.code != 0 {
-        return Err(refusal(format!(
-            "Cannot pull {}. Check the network and registry access and rerun. Nothing was started.",
-            images.postgres
-        )));
-    }
-    verify(images, &images.postgres)
-}
-
 fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     preflight_disk()?;
     let _ = writeln!(
@@ -510,7 +486,6 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     }
     if let Some(images) = arm {
         verify(images, image)?;
-        pull_postgres(images)?;
     }
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
@@ -659,10 +634,9 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
                 return Err(refusal(BAD_OVERLAY));
             }
             ensure_accepted_image(images, &image)?;
-            ensure_accepted_image(images, &images.postgres)?;
         }
         documents_folder(&image)?;
-        return written(write_overlay(&image, &labels, arm.as_ref()));
+        return written(write_overlay(&image, &labels, arm.is_some()));
     }
     let attempt = (|| -> Result<(String, String, Option<ArmImages>)> {
         let version = checkout_version(repo)?;
@@ -691,7 +665,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     labels.insert(ACTIVATION_LABEL.into(), json!(activation()));
     labels.insert(RELEASE_LABEL.into(), json!(version));
     documents_folder(&image)?;
-    written(write_overlay(&image, &labels, arm.as_ref()))
+    written(write_overlay(&image, &labels, arm.is_some()))
 }
 
 /// The documents folder the overlay mounts, created once
@@ -1478,7 +1452,7 @@ mod tests {
     #[test]
     fn the_overlay_mounts_the_documents_folder_the_release_overlay_names() {
         // The release overlay names the same two (tests/test_update_engine.py).
-        let body = overlay_body("img", &Map::new(), None);
+        let body = overlay_body("img", &Map::new(), false);
         let lines: Vec<&str> = body.lines().collect();
         assert!(
             lines.contains(&r#"      PSEUDOLIFE_DAEMON_DOCUMENT_ROOTS: "/documents""#),
