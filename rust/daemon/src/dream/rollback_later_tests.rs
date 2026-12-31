@@ -1823,13 +1823,18 @@ async fn an_undo_leaves_a_list_the_user_emptied_alone() {
     for attr in ["role", "team", "desk"] {
         fact(&app, "Dana", attr, "harbor", None).await;
     }
-    let changes = ["role", "team", "desk"].map(|attr| said("Dana", attr, "violin", 0.9, None));
+    let text = "Dana lives in Sydney.";
+    note(&svc, &ready, text, "agent").await;
+    let first = [said("Dana", "city", "Sydney", 0.8, Some(0))];
+    pass_over(&svc, &ready, &[text], &first, &[]).await;
+    let changes =
+        ["role", "team", "desk", "city"].map(|attr| said("Dana", attr, "violin", 0.9, None));
     let id = pass_over(&svc, &ready, &[], &changes, &[]).await;
     // The user can replace the dream's value before converting the
     // replacement to a list. The empty list is theirs in either case.
     fact(&app, "Dana", "desk", "ledger", Some("user")).await;
     left(&ready, "Dana", "desk", &[("ledger", "current")], &json!(id)).await;
-    for attr in ["role", "team", "desk"] {
+    for attr in ["role", "team", "desk", "city"] {
         member(&app, "Dana", attr, "scroll").await;
         let first = if attr == "desk" { "ledger" } else { "violin" };
         for item in [first, "scroll"] {
@@ -1841,7 +1846,13 @@ async fn an_undo_leaves_a_list_the_user_emptied_alone() {
             assert_eq!(out["action"], "member_removed", "{out}");
         }
     }
+    // Keep the reason for the skip without naming a forgotten value.
+    let out = tool(&app, "memory_forget", json!({"scope":"memory","text":text})).await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
     let rolled = rollback(&app, Some(json!(id))).await;
+    left(&ready, "Dana", "city", &[], &rolled).await;
+    assert_eq!(outcome(&rolled, "city"), "skipped:already_gone");
+    assert!(!rolled.to_string().contains("Sydney"), "{rolled}");
     left(&ready, "Dana", "role", &[], &rolled).await;
     left(&ready, "Dana", "desk", &[], &rolled).await;
     left(&ready, "Dana", "team", &[("scroll", "current")], &rolled).await;
@@ -1895,22 +1906,35 @@ async fn undo_does_not_mistake_an_undone_replacement_for_a_later_edit() {
 }
 
 /// A newer dream converted the scalar to a list. Undoing it removes
-/// both members and restores the scalar. Neither removal was a clear.
+/// its addition and restores the scalar. A direct removal in a second
+/// slot also leaves the replacement present when the older undo starts.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_undone_list_conversion_does_not_block_an_older_undo() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
-    fact(&app, "Dana", "team", "billing", None).await;
-    let first = [said("Dana", "team", "payments", 0.9, None)];
+    let attrs = ["team", "role"];
+    for attr in attrs {
+        fact(&app, "Dana", attr, "billing", None).await;
+    }
+    let first = attrs.map(|a| said("Dana", a, "payments", 0.9, None));
     let older = pass_over(&svc, &ready, &[], &first, &[]).await;
-    let second = [(claim("Dana", "team", "shipping", Some("add")), None)];
+    let second = attrs.map(|a| (claim("Dana", a, "shipping", Some("add")), None));
     let id = pass_over(&svc, &ready, &[], &second, &[]).await;
-    assert_eq!(ready.cortex.snapshot().members("Dana", "team").len(), 2);
+    for attr in attrs {
+        assert_eq!(ready.cortex.snapshot().members("Dana", attr).len(), 2);
+    }
+    let args = json!({"entity":"Dana", "attribute":"role", "member":"shipping"});
+    let out = tool(&app, "memory_set_remove", args).await;
+    assert_eq!(out["action"], "member_removed", "{out}");
     let newest = rollback(&app, Some(json!(id))).await;
-    left(&ready, "Dana", "team", &[("payments", "current")], &newest).await;
+    for attr in attrs {
+        left(&ready, "Dana", attr, &[("payments", "current")], &newest).await;
+    }
     let rolled = rollback(&app, Some(json!(older))).await;
-    left(&ready, "Dana", "team", &[("billing", "current")], &rolled).await;
+    for attr in attrs {
+        left(&ready, "Dana", attr, &[("billing", "current")], &rolled).await;
+    }
 }
 
 /// A later dream can remove a member whose note disappears before undo.
@@ -1996,6 +2020,7 @@ async fn clear_then_undo(compact: bool) {
     let rolled = rollback(&f.app, Some(json!(older))).await;
     left(&f.ready, "Dana", "team", &[], &rolled).await;
     assert_eq!(outcome(&rolled, "team"), "skipped:already_gone");
+    assert_eq!(rolled["details"][0]["previous_value"], "billing");
 }
 
 #[tokio::test]
@@ -2008,4 +2033,110 @@ async fn a_hand_clear_survives_an_undone_insert() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_hand_clear_survives_compaction() {
     Box::pin(clear_then_undo(true)).await;
+}
+
+/// Removing two items by hand can leave the list nonempty until the
+/// newer dream that supplied its remaining item is undone.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_direct_removal_counts_even_when_undo_takes_the_last_member() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    fact(&app, "Dana", "team", "billing", None).await;
+    let first = [said("Dana", "team", "payments", 0.9, None)];
+    let older = pass_over(&svc, &ready, &[], &first, &[]).await;
+    member(&app, "Dana", "team", "shipping").await;
+    let add = [(claim("Dana", "team", "support", Some("add")), None)];
+    let newer = pass_over(&svc, &ready, &[], &add, &[]).await;
+    for item in ["payments", "shipping"] {
+        let args = json!({"entity":"Dana", "attribute":"team", "member":item});
+        let out = tool(&app, "memory_set_remove", args).await;
+        assert_eq!(out["action"], "member_removed", "{out}");
+    }
+    left(
+        &ready,
+        "Dana",
+        "team",
+        &[("support", "current")],
+        &json!(newer),
+    )
+    .await;
+    let undone = rollback(&app, Some(json!(newer))).await;
+    left(&ready, "Dana", "team", &[], &undone).await;
+    let rolled = rollback(&app, Some(json!(older))).await;
+    left(&ready, "Dana", "team", &[], &rolled).await;
+    let detail = &rolled["details"][0];
+    assert_eq!(detail["entity"], "Dana");
+    assert_eq!(detail["attribute"], "team");
+    assert_eq!(detail["previous_value"], "billing");
+    assert_eq!(detail["outcome"], "skipped:already_gone");
+    assert!(
+        detail["why"].as_str().unwrap().contains("removed"),
+        "{rolled}"
+    );
+}
+
+/// A direct removal before the replacement or in another slot cannot
+/// stop undo after a forget. An older bank with no mark on its removed
+/// members keeps the old behaviour too.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn only_a_recorded_direct_removal_here_after_the_replacement_counts() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    let remove = |attr: &'static str, value: &'static str| {
+        tool(
+            &app,
+            "memory_set_remove",
+            json!({"entity":"Dana", "attribute":attr, "member":value}),
+        )
+    };
+    member(&app, "Dana", "team", "shipping").await;
+    assert_eq!(remove("team", "shipping").await["action"], "member_removed");
+    let attrs = ["team", "office", "desk"];
+    for attr in attrs {
+        fact(&app, "Dana", attr, "billing", None).await;
+    }
+    let text = "Dana moved to payments.";
+    note(&svc, &ready, text, "agent").await;
+    let first = attrs.map(|a| said("Dana", a, "payments", 0.9, Some(0)));
+    let id = pass_over(&svc, &ready, &[text], &first, &[]).await;
+    member(&app, "Dana", "role", "shipping").await;
+    assert_eq!(remove("role", "shipping").await["action"], "member_removed");
+    member(&app, "Dana", "desk", "shipping").await;
+    for item in ["shipping", "payments"] {
+        assert_eq!(remove("desk", item).await["action"], "member_removed");
+    }
+    {
+        let _ws = ready.write.lock().await;
+        ready.cortex.write(|s| {
+            // Reproduce the history an older daemon wrote.
+            let mut changed = 0;
+            for r in &mut s.records {
+                if r.attribute == "desk" && r.status == "removed" {
+                    let len = r.provenance.len();
+                    r.provenance
+                        .retain(|t| t != crate::stores::sources::REMOVED_BY_HAND);
+                    changed += len - r.provenance.len();
+                    s.dirty_slots.insert(r.key().clone());
+                }
+            }
+            assert_eq!(changed, 2);
+        });
+        crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    }
+    let out = tool(
+        &app,
+        "memory_forget",
+        json!({"scope":"memory", "text":text}),
+    )
+    .await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    for attr in attrs {
+        left(&ready, "Dana", attr, &[], &out).await;
+    }
+    let rolled = rollback(&app, Some(json!(id))).await;
+    for attr in attrs {
+        left(&ready, "Dana", attr, &[("billing", "current")], &rolled).await;
+    }
 }

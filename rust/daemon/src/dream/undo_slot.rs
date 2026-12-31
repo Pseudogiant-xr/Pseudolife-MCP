@@ -89,6 +89,8 @@ const CHANGED_LATER: &str = "skipped:superseded_by_later";
 const WRITTEN_ELSEWHERE: &str = "skipped:also_written_elsewhere";
 /// Somebody has since deleted the slot.
 const DELETED_LATER: &str = "skipped:deleted_later";
+/// A later direct removal explains why the empty slot stays empty.
+pub(super) const REMOVED_BY_HAND: &str = "skipped:removed_by_hand";
 /// What the row wrote is no longer here.
 const ALREADY_GONE: &str = "skipped:already_gone";
 const REVERTED: &str = "reverted";
@@ -720,9 +722,9 @@ impl<'a> SlotUndo<'a> {
                 .store
                 .records
                 .iter()
-                .any(|r| r.cleared_list_at().is_some_and(|at| at > row.at)) =>
+                .any(|r| r.removed_by_hand_at().is_some_and(|at| at > row.at)) =>
             {
-                ALREADY_GONE.into()
+                REMOVED_BY_HAND.into()
             }
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
@@ -865,12 +867,7 @@ impl<'a> SlotUndo<'a> {
             "contested" => (self.unpark(row), false),
             "confirmed" | "member_confirmed" => (self.restore_confirmed_tiers(row), false),
             "inserted" if scalar && row.prev_status.is_none() => (self.retire(row), true),
-            "superseded" if scalar => {
-                let result = self.put_back(row);
-                // A later clear leaves the whole slot alone, contenders too.
-                let settles = result != ALREADY_GONE;
-                (result, settles)
-            }
+            "superseded" if scalar => (self.put_back(row), true),
             // The reversal of a two-man promotion restores the previous
             // current; one onto an empty slot reverses like an insert.
             "quarantine_promoted" if scalar && row.prev_status.is_none() => {

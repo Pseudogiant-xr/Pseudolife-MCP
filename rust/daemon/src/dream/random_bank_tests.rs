@@ -34,10 +34,11 @@ const OTHER: &str = "Sample alias";
 /// Steps of one random sequence.
 const LENGTH: usize = 24;
 /// The sequences of an ordinary run; `PL_BANK_SEEDS` names others. The first
-/// two fail when an undo puts the old value over a later one, the others when
-/// a refused save is not made up for by the next. After a change to
+/// two fail when an undo puts the old value over a later one, the next two when
+/// a refused save is not made up for by the next. The last exercises direct
+/// removals between two dreams and their undos. After a change to
 /// `generate`, choose seeds that still do and meet no known fault.
-const SEEDS: [u64; 4] = [17, 201, 464, 796];
+const SEEDS: [u64; 5] = [17, 201, 464, 796, 2_809_004];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.
@@ -1403,4 +1404,19 @@ fn an_undo_leaves_an_entry_that_was_put_back() {
     ops.insert(4, Add(ROLE, "violin"));
     let both = ["granite", "violin"].map(|v| row(ROLE, "member", v));
     assert_eq!(after(&ops), [both.to_vec()]);
+}
+
+#[test]
+fn undo_after_a_direct_removal_keeps_an_empty_slot_empty() {
+    for seed in (2_809_000..2_809_400).step_by(4) {
+        let steps = generate(seed, LENGTH);
+        assert!(in_order(&steps), "{steps:?}");
+        let models = steps.iter().fold(vec![Model::default()], |ms, step| {
+            each(&ms, |m| m.after(step.op))
+        });
+        assert!(!models.is_empty());
+        for m in models {
+            assert!(m.rows().iter().all(|r| r.0 != ROLE), "{steps:?}");
+        }
+    }
 }

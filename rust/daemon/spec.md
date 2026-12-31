@@ -592,13 +592,16 @@ settle and audit log; registered in `mcp::dispatch::registry`. Python:
 | SA10 | After `add_member`, whatever its action: `_ensure_subject_entity(entity)` (FS10; a blank, invalid or capped add can still mint the subject; a Rust `confirm_only` add (SA3) never mints, hit or miss), then `_save_cortex` (FS11: member rows carry `value_norm` = `_norm_value(value)`, so the rewrite satisfies the one-current-member-per-value unique index). | `service.py:4087-4091`; `sync.py:170-209`; `schema.py:1565-1578` |
 | SA11 | `set_remove` under the service lock: no encode, no HLC tick, no writer resolution, no entity mint. `remove_member` takes the first current member (insertion order) whose `_norm_value` matches; none answers `member_not_found` and changes nothing. A match: slot dirty, `status` = `removed`, `superseded_at` = now, out of the member index (the row is kept), log `member_removed/user_removed` anchored on it with the raw `member` as `new_value`, `confidence_delta` 0.0, writer and session null; answers `member_removed`. Then `_save_cortex` and the SA2 answer. The removal refusal needs a support tier or `dream`, which the tool never passes. | `service.py:4100-4133`; `cortex.py:1083-1135` |
 
-When a direct removal empties a list, the last removed member carries
-`list_cleared` in its provenance (#2809). Only the service can set it.
-The mark records a removal and never travels as a source. Compaction
-keeps the latest such record while an older scalar displaced in a
-replayable dream could still return. With the slot empty, undo of that
-replacement reports `skipped:already_gone`. Earlier versions did not
-distinguish direct removals from dream or rollback removals.
+A successful direct removal marks the removed member with
+`entry:removed_by_hand` in its provenance (#2809). A dream or rollback
+never adds that mark. The token cannot name a note and is never carried
+as a source. Compaction keeps the latest such record while a scalar
+displaced earlier in a replayable dream could still return. If the slot
+is empty and a direct removal followed the replacement, undo leaves it
+empty with `skipped:already_gone`. The detail explains why and names the
+`previous_value` if undo can verify it in superseded history without a
+`sources_forgotten` mark. Earlier versions did not record direct removals,
+so one of those removals alone cannot stop the old value returning.
 
 Not reachable over MCP, but ported for the dream (P1), which calls
 `set_members::set_add` / `set_remove` with them: the assistant-origin guards,

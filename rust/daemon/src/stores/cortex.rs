@@ -144,13 +144,13 @@ pub struct CortexRecord {
 }
 
 impl CortexRecord {
-    pub(crate) fn cleared_list_at(&self) -> Option<f64> {
+    pub(crate) fn removed_by_hand_at(&self) -> Option<f64> {
         if self.status == "removed"
             && self.kind == "member"
             && self
                 .provenance
                 .iter()
-                .any(|t| t == super::sources::LIST_CLEARED)
+                .any(|t| t == super::sources::REMOVED_BY_HAND)
         {
             self.superseded_at
         } else {
@@ -315,12 +315,12 @@ impl CortexStore {
     ) -> usize {
         let before = self.records.len();
         let replayed = |at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi);
-        // A clear can be later than every dream. Keep the most recent
-        // one in a slot if an undo can still put back an earlier scalar.
-        let mut clears = HashMap::<SlotKey, f64>::new();
+        // A direct removal can be later than every dream. Keep the most
+        // recent one if an undo could put back an earlier scalar.
+        let mut removals = HashMap::<SlotKey, f64>::new();
         for r in &self.records {
-            if let Some(at) = r.cleared_list_at() {
-                let last = clears.entry(r.key.clone()).or_insert(at);
+            if let Some(at) = r.removed_by_hand_at() {
+                let last = removals.entry(r.key.clone()).or_insert(at);
                 *last = last.max(at);
             }
         }
@@ -331,7 +331,7 @@ impl CortexStore {
                 let at = r.superseded_at?;
                 (r.kind == "scalar"
                     && r.status == "superseded"
-                    && at < *clears.get(r.key())?
+                    && at < *removals.get(r.key())?
                     && replayed(at))
                 .then(|| r.key.clone())
             })
@@ -355,8 +355,8 @@ impl CortexStore {
             now,
             |r| {
                 r.superseded_at.is_some_and(replayed)
-                    || r.cleared_list_at().is_some_and(|at| {
-                        needed.contains(r.key()) && clears.get(r.key()) == Some(&at)
+                    || r.removed_by_hand_at().is_some_and(|at| {
+                        needed.contains(r.key()) && removals.get(r.key()) == Some(&at)
                     })
             },
         );

@@ -1,2 +1,2 @@
 ### Fixed (2026-12-31 — Undo leaves an emptied list alone) [#2809]
-- If a dream replaced a fact and you turn its replacement into a list, undo now leaves the list empty when you remove the last item. This applies to lists emptied after the update.
+- If you remove a list item after a dream replaced a fact and the list is empty when you undo the dream, undo leaves it empty and explains why. This applies to removals made after the update.

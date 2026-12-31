@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
-use super::undo_slot::{Contender, Slot, SlotUndo, Stamp, Window};
+use super::undo_slot::{Contender, REMOVED_BY_HAND, Slot, SlotUndo, Stamp, Window};
 use crate::episodes::{self, Caller};
 use crate::fact_set::{PersistenceError, save_cortex};
 use crate::graph_review_tools::actions::{in_txn, reads};
@@ -436,6 +436,9 @@ fn why(outcome: &str) -> Option<&'static str> {
             "The user or an agent wrote this same value as well, or may have; it stays."
         }
         "skipped:deleted_later" => "This slot was deleted after the dream; it stays deleted.",
+        REMOVED_BY_HAND => {
+            "A list item was removed by hand after this change, so undo left the slot empty."
+        }
         "skipped:already_gone" => "What the dream wrote is not here any more.",
         _ => return None,
     })
@@ -601,7 +604,26 @@ pub(crate) async fn rollback(
         if let Some(why) = why(&outcome) {
             detail.insert("why".into(), json!(why));
         }
-        detail.insert("outcome".into(), json!(outcome));
+        if outcome == REMOVED_BY_HAND {
+            // A forget could have taken the slot or the displaced value's
+            // sources between reversals. Name only what is still in history.
+            let key = row.key();
+            if !in_doubt()
+                && let Some(prev) = &row.prev_value
+                && ready.cortex.snapshot().records.iter().any(|r| {
+                    r.key() == &key
+                        && r.kind == "scalar"
+                        && r.status == "superseded"
+                        && r.value == *prev
+                        && !crate::stores::sources::sources_forgotten(&r.provenance)
+                })
+            {
+                detail.insert("previous_value".into(), json!(prev));
+            }
+            detail.insert("outcome".into(), json!("skipped:already_gone"));
+        } else {
+            detail.insert("outcome".into(), json!(outcome));
+        }
         match contender {
             Contender::Restored(r) => {
                 detail.insert("contender_restored".into(), json!(r));

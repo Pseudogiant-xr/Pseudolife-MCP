@@ -398,16 +398,15 @@ pub(crate) async fn set_remove(
             a.origin.as_deref(),
             a.dream,
         );
-        // Only the direct call knows that the user emptied this list.
-        // A dream can remove a member too, as can reversing a conversion.
+        // An undo can take the last member later. Record every direct
+        // removal, including one that leaves a dream's member in place.
         if !a.dream
             && removed.action == "member_removed"
             && let Some(i) = removed.record
-            && s.members(&a.entity, &a.attribute).is_empty()
         {
             s.records[i]
                 .provenance
-                .push(crate::stores::sources::LIST_CLEARED.into());
+                .push(crate::stores::sources::REMOVED_BY_HAND.into());
         }
         removed
     });
