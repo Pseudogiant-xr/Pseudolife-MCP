@@ -487,9 +487,12 @@ pub(crate) fn standing() -> Standing {
         let (code, said) = run(&["systemctl", "--user", "is-enabled", &timer]);
         let disabled = ["disabled", "masked"].contains(&said.trim());
         // After `su` or `sudo`, or in a cron job, the login has no way to the
-        // user's systemd, where the timer can run all the same.
+        // user's systemd, where the timer can run all the same. The link that
+        // switching it on makes tells it from a job that was never finished.
+        let linked = systemd_dir().join("timers.target.wants").join(&timer);
         let unseen = code != 0
             && !disabled
+            && linked.symlink_metadata().is_ok()
             && run(&["systemctl", "--user", "show", "--property=Version"]).0 != 0;
         (
             systemd_dir().join(format!("{UNIT}.service")),

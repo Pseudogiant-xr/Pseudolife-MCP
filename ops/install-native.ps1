@@ -731,11 +731,16 @@ function Add-NativeLauncherToUserPath([string]$Launcher) {
     # The launcher's directory goes first on the user PATH (HKCU\Environment
     # only, %VAR% entries kept as written; ops/add-user-path.ps1), so
     # `pseudolife-mcp` in a new terminal reaches it; an older copy further
-    # down is left in place. This run's PATH gets it too. Returns the one
-    # line to show, or $null.
+    # down is left in place. This run's PATH gets it too; the window that it
+    # was started from may not, so the end of the run names the whole path.
+    # Returns the one line to show, or $null.
     if (-not ($IsWindows -or ($null -eq $IsWindows))) { return $null }
     if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { return $null }
     $dir = Split-Path -Parent $Launcher
+    $found = Get-Command pseudolife-mcp -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not ($found -and [string]::Equals($found.Source, $Launcher, [StringComparison]::OrdinalIgnoreCase))) {
+        $script:nativePathNote = " (in this window, run it as & `"$Launcher`")"
+    }
     $env:PATH = $dir + [IO.Path]::PathSeparator + $env:PATH
     try {
         $state = (& (Join-Path $repo "ops/add-user-path.ps1") -Dir $dir | Select-Object -Last 1)
@@ -5076,7 +5081,8 @@ function Get-ClientSetupWarnings {
         "The model that reads the notes (${Extractor}): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer."
     }
     if ($script:backupJobFailure) {
-        "$($script:backupJobFailure)$((Get-UpdateCommand $script:shimInstallPath)[1])"
+        $pathNote = (Get-UpdateCommand $script:shimInstallPath)[1]
+        "$($script:backupJobFailure)$(if ($pathNote) { $pathNote } else { $script:nativePathNote })"
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the line about them above." }
     $script:optionalStepsOpen | Where-Object { $_ }

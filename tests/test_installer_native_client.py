@@ -522,10 +522,13 @@ uname() {{ echo MINGW64_NT-10.0-26100; }}
 unset PSEUDOLIFE_SHIM_LAUNCHER
 SHIM_PATH='{_p(shim)}'
 native_user_path
+printf 'NOTE=%s\\n' "$NATIVE_PATH_NOTE"
 '''
     result = _run(tmp_path, body, release=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "is now first on your user PATH" in result.stdout, result.stdout + result.stderr
+    # The window that the installer was started from keeps its old PATH.
+    assert f'NOTE= (in this window, run it as "{_p(shim)}")' in result.stdout, result.stdout
     calls = _powershell_calls(tmp_path)
     assert len(calls) == 1 and "add-user-path.ps1" in calls[0], calls
 

@@ -1022,7 +1022,12 @@ native_user_path() {  # Git Bash on Windows: the launcher's directory first on t
         changed) echo "  shim: $native_path_dir is now first on your user PATH; new terminals run pseudolife-mcp from there" ;;
         *) echo "  shim: the user PATH could not be updated; run $SHIM_PATH by its full path" ;;
     esac
-    # This run's later steps find the launcher by name too.
+    # This run's later steps find the launcher by name too. The window that it
+    # was started from does not, so the end of the run names the whole path.
+    native_path_found="$(command -v pseudolife-mcp 2>/dev/null || true)"
+    if [ -z "$native_path_found" ] || ! [ "$native_path_found" -ef "$SHIM_PATH" ]; then
+        NATIVE_PATH_NOTE=" (in this window, run it as \"$SHIM_PATH\")"
+    fi
     PATH="$(dirname "$SHIM_PATH"):$PATH"
     export PATH
 }
@@ -5299,7 +5304,7 @@ client_setup_warnings() {
     if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
     if [ -n "${BACKUP_JOB_FAILURE:-}" ]; then
         update_command
-        printf '%s%s\n' "$BACKUP_JOB_FAILURE" "$upd_path"
+        printf '%s%s\n' "$BACKUP_JOB_FAILURE" "${upd_path:-${NATIVE_PATH_NOTE:-}}"
     fi
     if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
     if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi
