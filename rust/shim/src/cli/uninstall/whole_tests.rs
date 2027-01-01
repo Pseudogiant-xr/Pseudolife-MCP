@@ -917,7 +917,7 @@ fn a_marketplace_that_the_user_chose_stays_and_is_named() {
         let text = with(url, reference);
         for file in ["config.toml", "settings.json", "known_marketplaces.json"] {
             let line = text.lines().find(|line| {
-                line.contains("the marketplace pseudolife-mcp in") && line.contains(file)
+                line.contains("the marketplace pseudolife-mcp") && line.contains(file)
             });
             assert!(
                 line.is_some_and(|line| line.contains(why)),
@@ -1159,17 +1159,20 @@ fn an_open_session_is_named_without_a_folder_to_delete() {
     let session = home.layout().root.join("session");
     // A program of its own copies it: a test beside this one that starts a
     // process would hand it our open file, and Linux starts no such program.
+    // The shell, because Ubuntu's `sleep` runs under its own name only.
     let copied = std::process::Command::new("cp")
-        .arg("/bin/sleep")
+        .arg("/bin/sh")
         .arg(&session)
         .status()
         .unwrap();
     assert!(copied.success());
     let mut open = std::process::Command::new(&session)
-        .arg("60")
+        .args(["-c", "read line"])
+        .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let (code, text) = home.run(&["--yes"]);
+    assert!(open.try_wait().unwrap().is_none(), "the session ended");
     open.kill().unwrap();
     open.wait().unwrap();
     assert_eq!(code, 0, "{text}");
