@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use super::extractor::{
-    Built, Claim, Event, ExtractFailure, Extracted, Extractor, Fault, PrimaryProbe, StallSettings,
+    Built, Claim, Compat, Event, ExtractFailure, Extracted, Extractor, Fault, PrimaryProbe,
+    StallSettings,
 };
 use super::flight::{Flight, Trigger};
 use super::gates;
@@ -94,6 +95,8 @@ pub struct RunState {
     /// Shared by all batches and both automatic triggers. Updated while
     /// the flight is held, before another pass can reach the provider.
     retry: Mutex<Option<Retry>>,
+    /// Which services can read a memory, as far as this daemon has seen.
+    readers: Mutex<Readers>,
     /// `_alias_name_memo`: entity display name -> normalized embedding.
     pub(super) alias_memo: Mutex<HashMap<String, Arc<[f32]>>>,
     /// `DreamStallTracker`.
@@ -127,7 +130,102 @@ impl Retry {
     }
 }
 
+/// What each service (address and model) did with single memories since the
+/// daemon started or the dream settings last changed.
+#[derive(Default)]
+struct Readers {
+    revision: Arc<()>,
+    seen: HashMap<(String, String), Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
+    /// Memories it read. Two are enough: one of them is always another
+    /// memory than the one asked about.
+    read: BTreeSet<i64>,
+    /// Set once an answer could not be read and nothing was read before: the
+    /// memories it failed on alone since then. One reading ends it.
+    failed: Option<BTreeSet<i64>>,
+}
+
 impl RunState {
+    fn seen<T>(&self, cfg: &DreamConfig, service: &Compat, with: impl FnOnce(&mut Seen) -> T) -> T {
+        let mut readers = self.readers.lock().expect("extractor readers");
+        if !Arc::ptr_eq(&readers.revision, &cfg.revision) {
+            *readers = Readers {
+                revision: cfg.revision.clone(),
+                seen: HashMap::new(),
+            };
+        }
+        let service = (service.base_url.clone(), service.model.clone());
+        with(readers.seen.entry(service).or_default())
+    }
+
+    /// The service read these memories, an honest "no facts" included.
+    fn read(&self, cfg: &DreamConfig, extractor: &Extractor, ids: &[i64]) {
+        if let Some(service) = extractor.as_compat() {
+            self.seen(cfg, service, |seen| {
+                for id in ids {
+                    if seen.read.len() < 2 {
+                        seen.read.insert(*id);
+                    }
+                }
+                seen.failed = None;
+            });
+        }
+    }
+
+    /// Whom a failure on these memories counts against. An unreadable answer
+    /// is the memories' fault only when the same service read another one, or
+    /// one of several. Before that it may be a model that never answers in
+    /// the asked form.
+    fn blame(
+        &self,
+        cfg: &DreamConfig,
+        extractor: &Extractor,
+        failure: &ExtractFailure,
+        ids: &[i64],
+    ) -> Fault {
+        let fault = failure.fault();
+        let Some(service) = extractor.as_compat() else {
+            return fault;
+        };
+        self.seen(cfg, service, |seen| {
+            let works = |id: &i64| ids.len() > 1 || !ids.contains(id);
+            let fault = match fault {
+                Fault::Unreadable if seen.read.iter().any(works) => Fault::Input,
+                Fault::Unreadable => {
+                    seen.failed.get_or_insert_default();
+                    Fault::Ambiguous
+                }
+                fault => fault,
+            };
+            if let ([id], Some(failed)) = (ids, &mut seen.failed)
+                && fault != Fault::Service
+            {
+                failed.insert(*id);
+            }
+            fault
+        })
+    }
+
+    /// The memory to ask about alone before the whole batch goes out again,
+    /// as an index into `ids`: the newest that did not fail alone yet. Only
+    /// for a service that gave an unreadable answer and read nothing, so that
+    /// a model that never answers in the asked form costs one call an
+    /// attempt, however many memories wait.
+    fn ask_alone(&self, cfg: &DreamConfig, extractor: &Extractor, ids: &[i64]) -> Option<usize> {
+        let service = extractor.as_compat()?;
+        self.seen(cfg, service, |seen| {
+            let failed = seen.failed.as_mut().filter(|_| ids.len() > 1)?;
+            failed.retain(|id| ids.contains(id));
+            if failed.len() == ids.len() {
+                failed.clear();
+            }
+            ids.iter().rposition(|id| !failed.contains(id))
+        })
+    }
+
     fn paused_for(&self, cfg: &DreamConfig, trigger: Trigger, at: Instant) -> Option<f64> {
         let mut retry = self.retry.lock().expect("extractor retry");
         let last = retry.as_ref()?;
@@ -176,6 +274,14 @@ impl RunState {
 
     fn clear_pause(&self) {
         *self.retry.lock().expect("extractor retry") = None;
+    }
+
+    /// As if `seconds` had gone by.
+    #[cfg(test)]
+    fn wait(&self, seconds: u64) {
+        if let Some(retry) = self.retry.lock().unwrap().as_mut() {
+            retry.until -= Duration::from_secs(seconds);
+        }
     }
 
     /// `_rehydrate_if_bank_changed_hands` resets `_dream_batch_failures`
@@ -304,6 +410,8 @@ const TRANSPORT_CAUSES: [&str; 4] = [
 /// Who closed a stall: a dream that extracted, or a healthy probe.
 pub(crate) const RECOVERED_BY_DREAM: &str = "dream";
 pub(crate) const RECOVERED_BY_PROBE: &str = "probe";
+/// Changed settings ended the stall.
+pub(crate) const RECOVERED_BY_SETTINGS: &str = "settings";
 
 pub(crate) use super::stall_text::{stall_line, stall_notice_text};
 #[cfg(test)]
@@ -553,7 +661,8 @@ impl StallTracker {
             self.cause_from_probe = true;
             self.connected = false;
         }
-        if self.stall.is_some() || self.failures >= 2 {
+        // One failed call may be noise. A missing setting is not.
+        if self.stall.is_some() || self.failures >= 2 || self.lacks_a_setting() {
             let since = self
                 .stall
                 .as_ref()
@@ -562,6 +671,30 @@ impl StallTracker {
                 .or(self.first_failure_at)
                 .unwrap_or(now);
             self.open(since);
+        }
+    }
+
+    fn lacks_a_setting(&self) -> bool {
+        use super::stall_text::cause::{MISSING_MODEL, MISSING_URL};
+        matches!(self.cause.as_deref(), Some(MISSING_URL | MISSING_MODEL))
+    }
+
+    /// Settings without any extractor end every stall, because no dream will
+    /// (#2503). Complete ones end a stall over a missing setting, and others
+    /// name what they lack.
+    pub(crate) fn settings_changed(&mut self, cfg: &DreamConfig) {
+        if self.stall.is_none() {
+            return;
+        }
+        let endpoints = super::extractor::resolve_endpoints(cfg);
+        let missing = endpoints.missing();
+        if endpoints.unset() || (missing.is_none() && self.lacks_a_setting()) {
+            self.close(now(), RECOVERED_BY_SETTINGS);
+        } else if self.lacks_a_setting()
+            && (missing != self.cause.as_deref()
+                || self.settings.fallback_only != (endpoints.mode == "fallback"))
+        {
+            record_missing(self, cfg);
         }
     }
 
@@ -1544,9 +1677,9 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    fn hold_extraction(&self, failure: &ExtractFailure) -> Map<String, Value> {
+    fn hold_extraction(&self, failure: &ExtractFailure, fault: Fault) -> Map<String, Value> {
         let mut out = self.held("extract", Some(classify(failure)));
-        if failure.fault() == Fault::Input {
+        if fault == Fault::Input {
             self.ready.dream_run.clear_pause();
         } else {
             let retry = now() + self.ready.dream_run.pause(self.cfg, Instant::now());
@@ -2405,7 +2538,11 @@ pub async fn run_auto(
     .await
     {
         Start::Flying(flight, built, base_url) => (flight, built, base_url),
-        Start::NoExtractor(e) => return Ok(json!({"error": e, "pulled": 0, "claims": 0})),
+        Start::NoExtractor(e) => {
+            in_flight.record(|tracker| record_missing_now(tracker, svc, cfg));
+            super::ticks::stall_notify(svc, cfg, &ready).await;
+            return Ok(json!({"error": e, "pulled": 0, "claims": 0}));
+        }
         Start::Refused(reply) => {
             // Not a pass: the tracker records nothing for a skip
             // (`record_role_at`), so only the count ends, as before.
@@ -2420,6 +2557,11 @@ pub async fn run_auto(
     )
     .await?;
     result.insert("extractor".into(), json!(which));
+    if extractor.as_compat().is_none() {
+        in_flight.record(|tracker| record_missing_now(tracker, svc, cfg));
+        super::ticks::stall_notify(svc, cfg, &ready).await;
+        return Ok(Value::Object(result));
+    }
     // No auto-mode probe ran (primary mode, or no fallback): a sign-in
     // failure asks the shim's /health once for who to sign in.
     let probe = match probe {
@@ -2460,6 +2602,34 @@ pub(super) fn record_auto_pass(
         settings,
         now(),
     );
+}
+
+/// [`record_missing`], unless the settings changed while the dream ran. The
+/// save publishes them before it takes the tracker's lock, so one of the two
+/// sees the other.
+fn record_missing_now(tracker: &mut StallTracker, svc: &Service, cfg: &DreamConfig) {
+    if svc.dreams_by(cfg) {
+        record_missing(tracker, cfg);
+    }
+}
+
+/// Records settings that leave dreams no model. Every later dream would meet
+/// the same, so the first one opens the stall. Where nobody set an extractor
+/// up nothing failed, and nothing is recorded.
+fn record_missing(tracker: &mut StallTracker, cfg: &DreamConfig) {
+    let endpoints = super::extractor::resolve_endpoints(cfg);
+    let Some(cause) = endpoints.missing().filter(|_| !endpoints.unset()) else {
+        return;
+    };
+    let failed = Map::from_iter([
+        ("extractor_failed".into(), json!(true)),
+        (
+            "extractor_error".into(),
+            json!({"cause": cause, "error": "a setting is missing"}),
+        ),
+    ]);
+    let settings = super::extractor::stall_settings(cfg, &super::extractor::process_env);
+    record_auto_pass(tracker, settings, &failed, "primary", None, None);
 }
 
 /// `dream_run` (`service_dream.py:1491-1508`): the pass under the single
@@ -2512,7 +2682,12 @@ async fn run_locked(
     flight: &Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
     let cfg = &config.dream;
-    let cap = limit.unwrap_or(cfg.max_batch);
+    // Without a model to read them no memory is taken. The empty pull still
+    // runs the follow-up work that needs none.
+    let cap = match extractor {
+        Extractor::Compat(_) => limit.unwrap_or(cfg.max_batch),
+        Extractor::NoOp => 0,
+    };
     let pulled = {
         let _ws = ready.write.lock().await;
         // Memory may be behind the bank until the next call reads it again,
@@ -2604,6 +2779,13 @@ async fn run_locked(
         m.insert("digests".into(), digests);
         m.insert("graph_insight".into(), graph_insight);
         m.insert("retyped".into(), retyped);
+        if let (Extractor::NoOp, Some(line)) = (extractor, super::extractor::missing_line(cfg)) {
+            let error = format!("no dream can run, and no memory was taken: {line}");
+            m.insert("error".into(), json!(error));
+            // Elsewhere this follows each commit, and here none will come.
+            let sources = super::relations::graph_backfill_sources(svc, ready).await?;
+            m.insert("sources_attributed".into(), json!(sources));
+        }
         return Ok(m);
     }
     let kf_n = usize::try_from(cfg.known_facts_window.max(0)).unwrap_or(0);
@@ -2625,11 +2807,26 @@ async fn run_locked(
         c: Counts::new(),
         constraint_idx: Vec::new(),
     };
+    let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
+    if let Some(i) = ready.dream_run.ask_alone(cfg, extractor, &batch_key) {
+        let (ids, one) = (&batch_key[i..=i], &texts[i..=i]);
+        let (v, facts, slots) = hints(ready, one, kf_n, km_n).await;
+        let answer = extractor
+            .extract(one, &v, kf(&facts).as_deref(), &slots)
+            .await;
+        match answer {
+            // Its facts come with the whole batch's.
+            Ok(_) => ready.dream_run.read(cfg, extractor, ids),
+            Err(e) => {
+                let fault = ready.dream_run.blame(cfg, extractor, &e, ids);
+                return Ok(pass.hold_extraction(&e, fault));
+            }
+        }
+    }
     let (vocab, known_facts, members) = hints(ready, &texts, kf_n, km_n).await;
     let mut isolation_error: Option<Failure> = None;
     let mut quarantined_ids = Vec::new();
     let mut pairs: Vec<Pair> = Vec::new();
-    let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
     match extractor
         .extract(&texts, &vocab, kf(&known_facts).as_deref(), &members)
         .await
@@ -2658,6 +2855,7 @@ async fn run_locked(
                 pairs.push(Pair { item, src_id, src });
             }
             flight.advance(|p| p.extracted = n as u64);
+            ready.dream_run.read(cfg, extractor, &batch_key);
             ready
                 .dream_run
                 .batch_failures
@@ -2666,7 +2864,7 @@ async fn run_locked(
                 .remove(&batch_key);
         }
         Err(failure) => {
-            let fault = failure.fault();
+            let fault = ready.dream_run.blame(cfg, extractor, &failure, &batch_key);
             let single = pass.entries.len() == 1;
             let fails = {
                 let mut map = ready
@@ -2685,7 +2883,7 @@ async fn run_locked(
                 }
             };
             if fails < MAX_BATCH_FAILURES {
-                return Ok(pass.hold_extraction(&failure));
+                return Ok(pass.hold_extraction(&failure, fault));
             }
             if single {
                 // This was already the third isolated failure on this input.
@@ -2695,7 +2893,7 @@ async fn run_locked(
             } else {
                 flight.advance(|p| p.phase = "extract_each");
                 let mut succeeded = false;
-                let mut hold_reason = failure;
+                let mut hold = (failure, fault);
                 for (i, entry) in pass.entries.iter().enumerate() {
                     let one = std::slice::from_ref(&entry.text);
                     let (v, facts, slots) = hints(ready, one, kf_n, km_n).await;
@@ -2706,6 +2904,7 @@ async fn run_locked(
                     match answer {
                         Ok(claims) => {
                             succeeded = true;
+                            ready.dream_run.read(cfg, extractor, &batch_key[i..=i]);
                             pairs.extend(claims.into_iter().map(|item| Pair {
                                 item,
                                 src_id: entry.db_id,
@@ -2716,10 +2915,14 @@ async fn run_locked(
                             // Any number of notes can trigger an unexplained
                             // 400 or 500 before the first readable one.
                             match e.fault() {
-                                Fault::Service => return Ok(pass.hold_extraction(&e)),
+                                Fault::Service => {
+                                    return Ok(pass.hold_extraction(&e, Fault::Service));
+                                }
                                 // If no note works, keep the service pause even
                                 // if the original batch was simply too long.
-                                Fault::Ambiguous => hold_reason = e,
+                                Fault::Ambiguous | Fault::Unreadable => {
+                                    hold = (e, Fault::Ambiguous);
+                                }
                                 Fault::Input => {}
                             }
                             quarantined_ids.push(entry.db_id);
@@ -2727,7 +2930,7 @@ async fn run_locked(
                     }
                 }
                 if !succeeded {
-                    return Ok(pass.hold_extraction(&hold_reason));
+                    return Ok(pass.hold_extraction(&hold.0, hold.1));
                 }
             }
             pass.c.quarantined = quarantined_ids.len();

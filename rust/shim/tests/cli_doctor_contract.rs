@@ -1021,7 +1021,7 @@ fn a_machine_without_a_dreamer_and_an_older_daemon_stay_ok() {
             json!({"extractor": "none"}),
             None,
             0,
-            "off - no extractor is set up",
+            "off - no extractor is set up. To have facts drawn from new notes, set PSEUDOLIFE_DREAM_BASE_URL and PSEUDOLIFE_DREAM_MODEL in the daemon's environment and recreate the daemon, or fill in the Console's Extractor panel with the settings source config",
         ),
         (
             json!({"extractor": "disabled"}),

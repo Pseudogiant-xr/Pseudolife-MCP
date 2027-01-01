@@ -97,14 +97,14 @@ An installer that stops names what it found and the fix:
 Agents store notes, but no current facts appear on their own. `/health`
 has an `extractor` field that says why:
 
-- `"none"`: no extractor is configured, so the dream writes no facts and
-  `memory_fact_set` is the only way to write one. Rerun the installer
+- `"none"`: no extractor is configured, so new memories wait and
+  `memory_fact_set` is the only way to write a fact. Rerun the installer
   with `--extractor sidecar` (Windows: `-Extractor sidecar`) or another
   mode ([Dreaming](dreaming.md#extractor-modes-and-dreamer-models)).
 - `"disabled"`: dreaming is switched off in the configuration.
-- `"stalled"`: an extractor is configured, but live dreams have stopped
-  reaching it. The `stall` object gives the reason, the times, the
-  `cause`, and a `line` that says what failed and the one fix.
+- `"stalled"`: an extractor is configured, but live dreams get no usable
+  answer from it, or a setting it needs is missing. The `stall` object gives
+  the reason, the times, the `cause`, and a `line` that says what failed and the one fix.
   `memory_dream(action="status")` adds the URL and the user names in its
   `stall_line`. For the reason `login_expired`, the extractor's CLI is
   signed out, or a hosted endpoint rejected its key: sign in again on the

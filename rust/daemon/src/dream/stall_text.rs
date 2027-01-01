@@ -50,6 +50,10 @@ pub(crate) mod cause {
     /// The reply arrived, and the model's content was not the JSON the
     /// dream asked for.
     pub const BAD_OUTPUT: &str = "bad_output";
+    /// The endpoint the extractor mode uses has no address in the settings.
+    pub const MISSING_URL: &str = "missing_url";
+    /// It has an address and no model name.
+    pub const MISSING_MODEL: &str = "missing_model";
     /// The primary probe got 401/403 for a GET that carried no key: none is
     /// set, or the check was redirected (and made again without the key).
     pub const PROBE_REFUSED: &str = "probe_refused";
@@ -61,7 +65,7 @@ pub(crate) mod cause {
 
     /// Every cause above, for the tests that must cover each one.
     #[cfg(test)]
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 18] = [
         SIGNED_OUT,
         AUTH_REFUSED,
         CONNECTION_REFUSED,
@@ -75,6 +79,8 @@ pub(crate) mod cause {
         HTTP_ERROR,
         BAD_REPLY,
         BAD_OUTPUT,
+        MISSING_URL,
+        MISSING_MODEL,
         PROBE_REFUSED,
         OVERDUE,
         UNKNOWN,
@@ -385,6 +391,10 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         cause::BAD_OUTPUT => format!(
             "the model behind {s} answered, but not with the JSON a dream asks for{err}{serving}; use a model that follows JSON instructions ({model_setting}), and the daemon's log has the error"
         ),
+        cause::MISSING_URL => format!("{s} has no address{serving}; set it ({url_setting})"),
+        cause::MISSING_MODEL => {
+            format!("{s} has an address but no model name{serving}; set one ({model_setting})")
+        }
         cause::OVERDUE => "no dream has succeeded for 3 sweep intervals while memories were waiting, and no pass recorded a cause, so the cause is unknown; `memory_dream(action=\"status\")` shows whether the extractor answers, and the daemon's log has each pass".to_string(),
         _ => format!(
             "{s} failed{err}, a failure the daemon does not classify{serving}; `memory_dream(action=\"status\")` shows whether it answers, and the daemon's log has the rest{}",
@@ -476,6 +486,12 @@ pub(crate) fn check_line(record: &Map<String, Value>) -> String {
     cause_and_fix(record, None, Audience::Private)
 }
 
+/// `dream_status`' `stall_line` where the settings name no usable extractor
+/// and no dream met that yet: memories wait, and nothing failed.
+pub(crate) fn waiting_line(missing: &str) -> String {
+    format!("Pseudolife-MCP: new memories wait to be read: {missing}.")
+}
+
 /// The same line for `/health`'s unauthenticated reader: the cause and the
 /// fix, without the URL, OS user, host, upstream text or error.
 pub(crate) fn public_stall_line(stall: Option<&Map<String, Value>>) -> String {
@@ -516,6 +532,13 @@ pub(crate) fn stall_notice_text_with(
             };
             return format!(
                 "{who} answers its health check again at {at} (was {reason} since {since}); no dream has run on it yet."
+            );
+        }
+        if record.get("recovered_by").and_then(Value::as_str)
+            == Some(super::run::RECOVERED_BY_SETTINGS)
+        {
+            return format!(
+                "The dream settings changed at {at}, which ended the stall (was {reason} since {since}); no dream has run with them yet."
             );
         }
         return format!("Dream extraction recovered at {at} (was {reason} since {since}).");

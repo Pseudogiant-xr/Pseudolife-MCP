@@ -427,6 +427,11 @@ BANK_IDENTITY_CHECKS = (
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",
+    "dream::run::preimage_tests::storable_claims::unread::an_incomplete_extractor_takes_no_memory_and_a_save_recovers",
+    "dream::run::preimage_tests::storable_claims::unread::without_any_extractor_memories_wait_and_nothing_is_a_failure",
+    "dream::run::preimage_tests::storable_claims::unread::an_unreadable_answer_pauses_and_only_an_honest_nothing_is_read",
+    "dream::run::preimage_tests::storable_claims::unread::a_lone_bad_memory_is_set_aside_only_by_a_service_seen_working",
+    "dream::run::preimage_tests::storable_claims::unread::a_model_that_never_answers_is_asked_less_and_less",
     "dream::run::preimage_tests::storable_claims::retry::a_lone_note_waits_for_the_model_and_then_yields_its_fact",
     "dream::run::preimage_tests::storable_claims::retry::an_unreadable_answer_names_the_note_and_the_next_one_is_read",
     "dream::run::preimage_tests::storable_claims::retry::all_failed_probes_hold_the_batch_until_one_note_works",

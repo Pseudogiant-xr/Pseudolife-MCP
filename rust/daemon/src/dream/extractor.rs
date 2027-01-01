@@ -870,7 +870,8 @@ fn transport_stall_cause(c: &Cause) -> &'static str {
 
 /// The exception types reading an answer raises: it arrived, and it was
 /// not a reply.
-const READ_FAILURES: [&str; 11] = [
+const READ_FAILURES: [&str; 12] = [
+    NO_CLAIMS_LIST,
     "JSONDecodeError",
     "StopIteration",
     "RecursionError",
@@ -936,10 +937,12 @@ pub enum ExtractFailure {
 }
 
 /// Only an error about this input can set a lone memory aside. An
-/// ambiguous refusal needs a successful extraction on a different note.
+/// ambiguous refusal needs a successful extraction on a different note. An
+/// unreadable answer is one or the other: `RunState::blame` decides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Fault {
     Input,
+    Unreadable,
     Ambiguous,
     Service,
 }
@@ -951,7 +954,7 @@ impl ExtractFailure {
             return Fault::Service;
         };
         match error.stall_cause() {
-            cause::BAD_OUTPUT => Fault::Input,
+            cause::BAD_OUTPUT => Fault::Unreadable,
             cause::HTTP_ERROR if error.input_too_long => Fault::Input,
             cause::HTTP_ERROR if matches!(error.cause, Cause::Http(400 | 500)) => Fault::Ambiguous,
             _ => Fault::Service,
@@ -2276,7 +2279,45 @@ fn claims_reply(content: &str, n: usize) -> Result<Vec<Extracted>, ExtractFailur
         .map(Extracted::Claim)
         .collect();
     out.extend(events.into_iter().map(Extracted::Event));
+    if out.is_empty() && !says_nothing(content, &parsed) {
+        return Err(Raised::other(
+            NO_CLAIMS_LIST,
+            "the answer holds neither a readable claim nor an empty claims list",
+        )
+        .reading(ReadPart::Content)
+        .label("extract", true)
+        .into());
+    }
     Ok(out)
+}
+
+/// The error class of an answer that is JSON of another form.
+const NO_CLAIMS_LIST: &str = "NoClaimsList";
+
+/// Whether an answer without a readable item says that the notes hold no
+/// facts: its claims list is empty (or, without one, its events list), or it
+/// is an empty list itself. A dream marks the notes as read on that word, so
+/// an answer of any other form is no answer, and neither is the empty example
+/// that a refusal quotes ([`mid_sentence`], #2503).
+fn says_nothing(content: &str, parsed: &Value) -> bool {
+    let list = match parsed {
+        Value::Object(_) if mid_sentence(content.split('{').next().unwrap_or_default()) => None,
+        Value::Object(m) => ["claims", "events"]
+            .into_iter()
+            .find_map(|k| m.get(k).filter(|v| !v.is_null())),
+        other => Some(other),
+    };
+    matches!(list, Some(Value::Array(items)) if items.is_empty())
+}
+
+/// Whether `before`, the text in front of a reply's object, breaks off in
+/// the middle of a sentence on the object's own line (`The format is {...}`).
+/// A sentence or a label that ended (`Output: {...}`) does not, nor does a
+/// fence with its tag.
+fn mid_sentence(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    let text = line.trim_end_matches([' ', '\t', '\r', '`', '"']);
+    !text.ends_with("```json") && text.ends_with(|c: char| c.is_alphanumeric() || c == ',')
 }
 
 /// The events pass's reading of a reply's content.
@@ -2718,8 +2759,8 @@ fn content_of(data: &Value) -> Result<String, Raised> {
     }
 }
 
-/// What `build_extractor` returns: the OpenAI-compatible client, or the
-/// `NoOpExtractor` whose `extract` returns `[]`.
+/// What `build_extractor` returns: the OpenAI-compatible client, or none
+/// where the settings name no usable model server.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Extractor {
     NoOp,
@@ -2734,7 +2775,8 @@ impl Extractor {
         }
     }
 
-    /// `extract` on either kind (`NoOpExtractor.extract` returns `[]`).
+    /// `extract` on either kind. Without a client nothing reads the notes, so
+    /// that is a failure, never an empty answer.
     pub async fn extract(
         &self,
         texts: &[String],
@@ -2743,7 +2785,9 @@ impl Extractor {
         members: &[HintSlot],
     ) -> Result<Vec<Extracted>, ExtractFailure> {
         match self {
-            Extractor::NoOp => Ok(Vec::new()),
+            Extractor::NoOp => Err(Raised::other("NoExtractor", "no extractor is configured")
+                .label("extract", true)
+                .into()),
             Extractor::Compat(c) => c.extract(texts, vocab, known_facts, members).await,
         }
     }
@@ -2777,6 +2821,44 @@ impl Endpoints {
     pub fn has_fallback(&self) -> bool {
         set(&self.fallback_url) && set(&self.fallback_model)
     }
+
+    /// No address at all: nobody set an extractor up. That is a choice, and
+    /// everything else [`Self::missing`] finds is a fault.
+    pub fn unset(&self) -> bool {
+        !set(&self.primary_url) && !set(&self.fallback_url)
+    }
+
+    /// The stall cause of the setting without which the mode leaves dreams no
+    /// model, `None` when they have one.
+    pub fn missing(&self) -> Option<&'static str> {
+        use super::stall_text::cause;
+        let (url, model) = match self.mode.as_str() {
+            "fallback" => (&self.fallback_url, &self.fallback_model),
+            "auto" if self.has_fallback() => return None,
+            _ => (&self.primary_url, &self.primary_model),
+        };
+        if !set(url) {
+            return Some(cause::MISSING_URL);
+        }
+        (!set(model)).then_some(cause::MISSING_MODEL)
+    }
+}
+
+/// The line for a setting without which no dream can run ([`Endpoints::missing`]):
+/// the cause and the one fix.
+pub(super) fn missing_line(cfg: &DreamConfig) -> Option<String> {
+    let r = resolve_endpoints(cfg);
+    let cause = r.missing()?;
+    Some(missing_setting_line(&r, cause))
+}
+
+fn missing_setting_line(r: &Endpoints, cause: &str) -> String {
+    let mut record = Map::new();
+    record.insert("cause".into(), json!(cause));
+    if r.mode == "fallback" {
+        record.insert(super::stall_text::ENDPOINT_ROLE.into(), json!("fallback"));
+    }
+    super::stall_text::check_line(&record)
 }
 
 /// The process environment, as `os.environ.get` reads it.
@@ -3020,8 +3102,7 @@ pub async fn build_extractor_with_fallback_using(
         return Ok((build_extractor_with(cfg, env), "primary", None));
     }
     let cause = match r.primary_url.as_deref().filter(|u| !u.is_empty()) {
-        // It may answer its check, but the dream would run on the no-op
-        // extractor, whose empty extraction acknowledges the backlog.
+        // It may answer its check, but no dream can use it.
         Some(_) if !r.has_primary() => Some(ProbeCause::plain(
             "extractor_error",
             super::stall_text::cause::UNKNOWN,
@@ -3077,8 +3158,7 @@ pub async fn build_extractor_with_fallback_using(
     if !probe.fallback_resolves && r.has_primary() {
         // A fallback that cannot resolve is a misconfiguration, not a
         // transient fault: never dialled; the dream runs on the primary.
-        // Only with a usable primary: the no-op extractor's empty
-        // extraction would acknowledge the backlog.
+        // Only with a usable primary: without one no dream could run.
         static WARNED: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
             std::sync::OnceLock::new();
         let first = WARNED
@@ -4659,7 +4739,7 @@ mod tests {
     fn an_unknown_failure_never_counts_against_the_note() {
         let fault = |e: Raised| ExtractFailure::Extractor(e.label("extract", true)).fault();
         let bad = || Raised::other("JSONDecodeError", "bad JSON");
-        assert_eq!(fault(bad().reading(ReadPart::Content)), Fault::Input);
+        assert_eq!(fault(bad().reading(ReadPart::Content)), Fault::Unreadable);
         for error in [
             bad().reading(ReadPart::Envelope),
             bad(),
@@ -5690,14 +5770,18 @@ mod tests {
         ] {
             assert_eq!(events_at(cut_off), Ok(json!([])), "{cut_off}");
         }
-        // An object with another key holding a list stays empty.
+        // An object with another key holding a list stays empty for the
+        // events pass. The claims pass marks notes as read, so there it is
+        // no answer (#2503).
         assert_eq!(
             events_at(r#"{"items": [{"description": "x"}]}"#),
             Ok(json!([]))
         );
         assert_eq!(
-            extract_at(r#"{"facts": [{"entity": "e", "attribute": "a", "value": "v"}]}"#),
-            Ok(json!([]))
+            extract_at(r#"{"facts": [{"entity": "e", "attribute": "a", "value": "v"}]}"#)
+                .unwrap_err()
+                .2,
+            NO_CLAIMS_LIST
         );
         // Several wrapped objects are not a list of items: the old error.
         let several = r#"[{"events": [{"description": "x"}]}, {"events": []}]"#;
@@ -5756,11 +5840,6 @@ mod tests {
             message.starts_with("events pass failed: Extra data: "),
             "{message}"
         );
-        // The goldens' near misses, unchanged.
-        assert_eq!(
-            extract_at(r#"{"claims": {"a": 1}, "events": "x"}"#),
-            Ok(json!([]))
-        );
         let (message, reason, error) = extract_at(r#"{"claims": [1 2]}"#).unwrap_err();
         assert_eq!(
             message,
@@ -5779,8 +5858,61 @@ mod tests {
             Ok(json!([{"entity": "e", "attribute": "a", "value": "v",
                        "confidence": 0.7, "origin": "agent"}]))
         );
-        // A list with no object span at all reads as before: nothing.
-        assert_eq!(extract_at("[1, 2]"), Ok(json!([])));
+    }
+
+    /// A dream marks the notes as read on an answer without facts, so only
+    /// one that says so is taken (#2503).
+    #[test]
+    fn only_an_empty_list_says_that_the_notes_hold_no_facts() {
+        for nothing in [
+            r#"{"claims": []}"#,
+            r#"{"claims": [], "events": []}"#,
+            r#"{"claims": null, "events": []}"#,
+            r#"{"events": []}"#,
+            "[]",
+            "```json\n{\"claims\": []}\n```",
+            "```json {\"claims\": []}```",
+            "No facts here.\n\n  {\"claims\": []}",
+            // The notes are numbered, and the prompt's examples say `Output:`.
+            "Note [1] holds no durable fact.\n\n```json\n{\"claims\": []}\n```",
+            "Notes [1] and [2] hold nothing. {\"claims\": []}",
+            "Output: {\"claims\": []}",
+            // The claims list decides: an event without a description is
+            // dropped, as beside a readable claim.
+            r#"{"claims": [], "events": [{"date": "2026-01-12"}]}"#,
+        ] {
+            assert_eq!(extract_at(nothing), Ok(json!([])), "{nothing}");
+        }
+        for (other, class) in [
+            ("", "StopIteration"),
+            ("I found no facts.", "StopIteration"),
+            (
+                r#"I can't process this note. The requested format is {"claims":[]}."#,
+                NO_CLAIMS_LIST,
+            ),
+            (
+                r#"I can't read note [1]; you asked for `{"claims": []}`."#,
+                NO_CLAIMS_LIST,
+            ),
+            (r#"I can't. An empty answer would be []."#, "StopIteration"),
+            ("null", NO_CLAIMS_LIST),
+            ("{}", NO_CLAIMS_LIST),
+            ("[1, 2]", NO_CLAIMS_LIST),
+            (r#"{"claims": "none"}"#, NO_CLAIMS_LIST),
+            (r#"{"claims": {"a": 1}, "events": "x"}"#, NO_CLAIMS_LIST),
+            (
+                r#"{"claims": [{"subject": "e"}], "events": []}"#,
+                NO_CLAIMS_LIST,
+            ),
+            (r#"{"error": "I cannot do that"}"#, NO_CLAIMS_LIST),
+        ] {
+            assert_eq!(extract_at(other).unwrap_err().2, class, "{other}");
+            assert_eq!(
+                claims_reply(other, 3).unwrap_err().fault(),
+                Fault::Unreadable,
+                "{other}"
+            );
+        }
     }
 
     // ---- An object reply followed by more text ----------------------------

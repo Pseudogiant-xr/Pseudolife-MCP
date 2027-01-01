@@ -202,6 +202,8 @@ pub async fn sweep(
         // Taken before the status reads whether a pass is due, so a store in
         // between still counts as one for the stall probe.
         let due_mark = DueMark::take(ready, &config.dream);
+        // A dream that outlived a save can record its failure after it.
+        svc.settle_stall();
         let status = super::service::status(ready, &config)
             .await
             .map_err(|e| error_text(&e))?;
@@ -212,6 +214,10 @@ pub async fn sweep(
             break (config, status);
         }
     };
+    // Nobody set an extractor up: every tick would only find that again.
+    if super::extractor::resolve_endpoints(&config.dream).unset() {
+        return Ok(());
+    }
     if status.get("would_fire").and_then(Value::as_bool) != Some(true)
         || crate::mutants::active("mcp-sweep-no-auto-dream")
     {
@@ -300,7 +306,8 @@ pub async fn stall_tick(
         tracker.check_overdue(
             status.get("backlog").and_then(Value::as_i64).unwrap_or(0),
             cfg.min_batch,
-            would_fire,
+            // Settings without a model are no failure of unknown cause.
+            would_fire && super::extractor::resolve_endpoints(cfg).missing().is_none(),
             cfg.sweep_interval_seconds,
         );
     }
