@@ -198,7 +198,7 @@ fn plugin_active(settings: &J, path: &Path) -> bool {
 
 /// `plugin-active`: 0 when the plugin gives every Claude Code session its
 /// rules, 3 when it is missing, switched off or there for one project only,
-/// and when Claude Code runs no hooks at all.
+/// and when the user's settings switch Claude Code's hooks off.
 fn plugin_state() -> Result<u8, String> {
     let path = PathBuf::from(env("SETTINGS_PATH")?);
     let settings = fs::read_to_string(&path)
