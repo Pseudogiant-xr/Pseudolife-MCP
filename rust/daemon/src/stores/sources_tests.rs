@@ -52,9 +52,11 @@ fn the_reserved_namespace_and_its_near_misses() {
     ] {
         assert!(is_reserved(t), "{t:?} is reserved");
     }
-    let marked = prov(&["entry:7", REMOVED_BY_HAND]);
-    assert_eq!(entry_id(REMOVED_BY_HAND), None);
-    assert!(!names_a_note(REMOVED_BY_HAND));
+    let marked = prov(&["entry:7", REMOVED_BY_HAND, LIST_ENTRY]);
+    for mark in [REMOVED_BY_HAND, LIST_ENTRY] {
+        assert_eq!(entry_id(mark), None);
+        assert!(!names_a_note(mark));
+    }
     assert_eq!(source_tokens(&marked), ["entry:7"]);
     // Caller text that only looks like a reserved token stays the caller's.
     for t in [

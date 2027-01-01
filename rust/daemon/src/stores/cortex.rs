@@ -330,8 +330,7 @@ impl CortexStore {
     /// Of the entries somebody took out of a list after `unread`, when the
     /// oldest note no dream has read yet was saved, the newest removal of each
     /// is kept too: it is what keeps such a note from putting the entry back
-    /// (#2842). So is the newest removal of an entry that waits as an open
-    /// question: an accept reads from it that the slot is a list.
+    /// (#2842).
     pub(crate) fn compact(
         &mut self,
         keep: i64,
@@ -347,15 +346,11 @@ impl CortexStore {
         // recent one if an undo could put back an earlier scalar.
         let mut removals = HashMap::<SlotKey, f64>::new();
         let mut taken_out = HashMap::<(SlotKey, String), f64>::new();
-        let entry = |r: &CortexRecord| (r.key.clone(), norm_value(&r.value));
-        let waiting: BTreeSet<_> = (self.records.iter())
-            .filter(|r| r.status == "contested")
-            .map(entry)
-            .collect();
         for r in &self.records {
             if let Some(at) = r.removed_by_hand_at() {
-                if unread.is_some_and(|note| at > note) || waiting.contains(&entry(r)) {
-                    let last = taken_out.entry(entry(r)).or_insert(at);
+                if unread.is_some_and(|note| at > note) {
+                    let last =
+                        (taken_out.entry((r.key.clone(), norm_value(&r.value)))).or_insert(at);
                     *last = last.max(at);
                 }
                 let last = removals.entry(r.key.clone()).or_insert(at);
@@ -395,7 +390,7 @@ impl CortexStore {
                 r.superseded_at.is_some_and(replayed)
                     || r.removed_by_hand_at().is_some_and(|at| {
                         needed.contains(r.key()) && removals.get(r.key()) == Some(&at)
-                            || taken_out.get(&entry(r)) == Some(&at)
+                            || taken_out.get(&(r.key.clone(), norm_value(&r.value))) == Some(&at)
                     })
             },
         );
@@ -972,27 +967,6 @@ pub(crate) mod tests {
                 .map(|r| (r.value.as_str(), r.superseded_at.unwrap()))
                 .collect();
             assert_eq!(kept, left, "{unread:?}");
-        }
-    }
-
-    /// An entry somebody took out waits as an open question: its removal stays,
-    /// because an accept reads from it that the slot is a list.
-    #[test]
-    fn compaction_keeps_the_removal_of_an_entry_that_waits() {
-        for (waiting, left) in [("jenkins", 2), ("forge", 1)] {
-            let mut taken = rec("Team", "tools", "Jenkins");
-            (taken.kind, taken.status) = ("member".into(), "removed".into());
-            taken.superseded_at = Some(30.0);
-            taken.provenance = vec![super::super::sources::REMOVED_BY_HAND.into()];
-            let mut question = rec("Team", "tools", waiting);
-            question.status = "contested".into();
-            let mut store = CortexStore {
-                records: vec![taken, question],
-                ..Default::default()
-            };
-            store.reindex();
-            store.compact(0, 30.0, 100.0 * 86400.0, &[], None);
-            assert_eq!(store.records.len(), left, "{waiting}");
         }
     }
 

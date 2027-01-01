@@ -227,7 +227,15 @@ async fn an_entry_that_waits_comes_back_to_an_empty_list_as_an_entry() {
     pass_over(&svc, &ready, &[NOTES[2], NOTES[8]], &[add], &[]).await;
     let waits = want(&[("Jenkins", "contested")]);
     assert_eq!(live(&ready, "tools").await, waits);
+    // A start reads what the question is from its row, not from the history.
     svc.compact_superseded(&ready, 0, 0.0).await;
+    let dim = ready.embedder.embedding_dim();
+    let started = crate::stores::cortex::hydrate(ready.storage.client(), dim).await;
+    ready.cortex.write(|s| {
+        *s = started.unwrap();
+        s.records.retain(|r| r.status != "removed");
+        s.reindex();
+    });
     let args = json!({"entity": "Team", "attribute": "tools", "accept": true});
     let out = tool(&app, "memory_fact_resolve", args).await;
     assert_eq!(out["reason"], "slot_holds_set", "{out}");

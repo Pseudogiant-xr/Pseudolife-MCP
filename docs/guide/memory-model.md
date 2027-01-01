@@ -631,11 +631,14 @@ by the rules above.
   nobody knows which was said last. The correction stays, and the claim waits
   beside it as an open question (`memory_fact_resolve`), also when it would put
   back an entry that somebody took out. An entry that somebody added stays, and
-  the change log gets a line. An open question that somebody raised after the
-  oldest note keeps its place, and the claim changes nothing.
+  the change log gets a line. An open question that somebody raised keeps its
+  place, and the claim changes nothing.
 - An entry that waits this way comes back with `memory_set_add`. Accepting the
   question is refused while the slot holds a list, and also when that list is
   empty by now, since the entry would become the slot's single value.
+- An entry that somebody took out of a list can still come back from an older
+  note when the list was emptied and a dream has since put a single value in the
+  slot.
 - Once a newer note has replaced a correction, the value is the dream's own. An
   older note whose claim the same dream writes after that can replace it.
 - Rejecting an open question (`memory_fact_resolve` with `accept=false`) is no

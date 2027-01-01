@@ -55,7 +55,7 @@ impl CortexStore {
         if accept
             && !dream
             && cur.is_none()
-            && (self.taken_out(&key, &self.records[c].value, f64::NEG_INFINITY)).is_some()
+            && (self.records[c].provenance.iter()).any(|t| t == super::sources::LIST_ENTRY)
         {
             // An entry somebody took out of a list that is empty now: it
             // comes back as an entry, not as the slot's single value.

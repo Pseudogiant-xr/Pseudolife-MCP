@@ -2862,8 +2862,19 @@ by the rules above.
 - An agent that works through a `/dream` session with the tools writes
   deliberately. What it copies out of an old note counts as a correction,
   because the tool cannot see the note.
-- A claim for which the dream names no note counts as said by the newest note of
-  its batch.
+- A claim for which the dream names no note can come from any note of its batch.
+  When you corrected the fact after the oldest of them and not after the newest,
+  nobody knows which was said last. The correction stays, and the claim waits
+  beside it as an open question (`memory_fact_resolve`), also when it would put
+  back an entry that somebody took out. An entry that somebody added stays, and
+  the change log gets a line. An open question that somebody raised keeps its
+  place, and the claim changes nothing.
+- An entry that waits this way comes back with `memory_set_add`. Accepting the
+  question is refused while the slot holds a list, and also when that list is
+  empty by now, since the entry would become the slot's single value.
+- An entry that somebody took out of a list can still come back from an older
+  note when the list was emptied and a dream has since put a single value in the
+  slot.
 - Once a newer note has replaced a correction, the value is the dream's own. An
   older note whose claim the same dream writes after that can replace it.
 - Rejecting an open question (`memory_fact_resolve` with `accept=false`) is no
@@ -5531,7 +5542,7 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, and `older_note` for one whose note is older than somebody's correction;
+  ran, and `older_note` for one that somebody's later correction keeps out;
   both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
@@ -5540,7 +5551,9 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="rollback")` undoes the **newest remaining run**,
   including a failed run or one interrupted by a restart. It restores replaced
   values, retires inserted facts, reverses list changes and removes events the
-  run inserted. The journal and fact history remain.
+  run inserted. The journal and fact history remain. A question that a dream
+  had left open, and that a claim of this run replaced with its own, is not
+  opened again; `memory_history` shows its value.
   Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
   check `latest` and undo that run first. A failed or interrupted run proven
   to have saved nothing is listed in `empty_runs` and skipped in the same call.

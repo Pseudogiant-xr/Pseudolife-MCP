@@ -609,20 +609,14 @@ impl CortexStore {
         if let Some(i) = self.current.get(key) {
             return (!same(i) && later(i)).then_some(*i);
         }
-        (!removes)
-            .then(|| self.taken_out(key, value, said_at))
-            .flatten()
-    }
-
-    /// The entry `value` of the list at `key` that somebody took out after
-    /// `since`.
-    pub(super) fn taken_out(&self, key: &SlotKey, value: &str, since: f64) -> Option<usize> {
-        let want = norm_value(value);
-        self.records.iter().rposition(|r| {
+        let taken_out = |r: &CortexRecord| {
             r.key == *key
-                && r.removed_by_hand_at().is_some_and(|t| t > since)
+                && r.removed_by_hand_at().is_some_and(|t| t > said_at)
                 && norm_value(&r.value) == want
-        })
+        };
+        (!removes)
+            .then(|| self.records.iter().rposition(taken_out))
+            .flatten()
     }
 
     /// The answer to a claim [`Self::outdated_by`] the record at `i`: one
@@ -638,16 +632,28 @@ impl CortexStore {
     /// The answer to a claim whose oldest possible note is older than
     /// somebody's word at `i`. Where the newest is too, the claim is an
     /// [`OLDER_NOTE`]; otherwise nobody knows which came last, and the claim
-    /// waits beside that word as the slot's open question.
+    /// waits beside that word as the slot's open question, unless somebody
+    /// asked another one there.
     pub(super) fn older_or_unsure(&mut self, i: usize, w: &FactWrite<'_>) -> WriteOutcome {
         let key = slot_key(w.entity, w.attribute);
         let newest = w.said_at.map(|t| t.newest);
         if self.outdated_by(&key, w.value, newest, false).is_some() {
             return self.older_note(i, w, SAID_BEFORE);
         }
+        if let Some(asked) = self.active_contender(&key)
+            && by_hand(&self.records[asked])
+            && !self.says(w, asked)
+        {
+            return self.older_note(asked, w, NO_NOTE_NAMED);
+        }
         let current = self.current.get(&key).copied();
         self.dirty_slots.insert(key);
-        self.contend(current, w, NO_NOTE_NAMED)
+        let got = self.contend(current, w, NO_NOTE_NAMED);
+        if current.is_none() {
+            let marks = &mut self.records[got.record].provenance;
+            add_unique(marks, super::sources::LIST_ENTRY);
+        }
+        got
     }
 
     /// The write's stamp is not older than the current record's: a later
@@ -1563,7 +1569,7 @@ mod tests {
 
     /// The dream named no note for its claim: somebody's word at 10 stays, and
     /// the claim waits beside it when one of the batch's notes can be older
-    /// and another is not. A question somebody asked meanwhile keeps its place.
+    /// and another is not. A question somebody asked keeps its place.
     #[test]
     fn a_claim_without_a_note_waits_beside_the_correction() {
         let by = |value, now, source| FactWrite {
@@ -1576,7 +1582,7 @@ mod tests {
             (5.0, 9.0, Source::Hand, None, OLDER_NOTE),
             (10.0, 15.0, Source::Hand, None, "superseded"),
             (5.0, 15.0, Source::Entry(2), None, "superseded"),
-            (5.0, 15.0, Source::Hand, Some(4.0), "contested"),
+            (5.0, 15.0, Source::Hand, Some(4.0), OLDER_NOTE),
             (5.0, 15.0, Source::Hand, Some(12.0), OLDER_NOTE),
         ] {
             let case = format!("{oldest} {newest} {source:?} {asked:?}");
