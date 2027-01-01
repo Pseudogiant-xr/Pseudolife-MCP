@@ -1096,14 +1096,22 @@ const OF_A_BANK: [&str; 2] = ["compose", "update-engine"];
 /// nothing. No variable says here where the backups are.
 fn stops_for_backups(home: &Home, folder: &Path) {
     let before = home.files();
-    // On Windows with its own separators, as the command shows it.
-    let folder = std::path::absolute(folder).unwrap().display().to_string();
+    // The paths of these tests mix both separators of Windows.
+    let plain = |text: String| {
+        if cfg!(windows) {
+            text.replace('/', "\\")
+        } else {
+            text
+        }
+    };
+    let folder = plain(folder.display().to_string());
     for arguments in [&["--dry-run"][..], &["--yes"], &["--yes", "--clients-only"]] {
         // That one leaves the files of the bank's programs where they are.
         if arguments.len() == 2 && OF_A_BANK.iter().any(|name| folder.contains(name)) {
             continue;
         }
         let (code, text) = home.run(arguments);
+        let text = plain(text);
         assert_eq!(home.files(), before, "{folder}: {text}");
         assert_eq!(code, 2, "{folder}: {text}");
         let told = format!("Move the folder {folder} with everything in it to another place");
