@@ -1,6 +1,7 @@
 //! Offline lossless migration; the daemon supplies the shared YAML plan.
 
 use crate::pg::{Client, Dsn, Session};
+use pseudolife_shared::FLAT_MAX_ENTRIES;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -149,6 +150,33 @@ fn run_planner(mut command: Command, daemon: &Path, raw: &[u8]) -> Result<Value,
         return Err("the native config planner returned an incomplete plan; install matching native binaries".into());
     }
     Ok(result)
+}
+
+/// A sibling daemon may predate the higher floor. Check its actual plan
+/// before backup, and again when it renders a pending migration.
+fn require_capacity(planned: &Value, entries: i64) -> Result<(), String> {
+    let minimum = entries.max(FLAT_MAX_ENTRIES as i64);
+    if planned["capacity"].as_i64().unwrap() < minimum {
+        return Err(format!(
+            "pseudolife-daemon planned fewer than {minimum} places; install the matching pseudolife-daemon beside this client on the bank host and retry migrate-flat --apply"
+        ));
+    }
+    Ok(())
+}
+
+/// Older planners reported the recorded minimum even on a no-op. Ask if
+/// the loaded flat layout fits today's default to distinguish a 0.35
+/// preset from an explicit smaller band.
+fn loaded_capacity(daemon: &Path, raw: &[u8], planned: &Value) -> Result<i64, String> {
+    if let Some(size) = planned["flat_capacity"].as_i64() {
+        return Ok(size);
+    }
+    let size = planned["capacity"].as_i64().unwrap();
+    let default = FLAT_MAX_ENTRIES as i64;
+    if size < default && plan(daemon, raw, default)?["flat"] == true {
+        return Ok(default);
+    }
+    Ok(size)
 }
 
 fn read_config(path: &Path) -> Result<Vec<u8>, String> {
@@ -307,38 +335,53 @@ async fn finish_locked(
     path: &Path,
     marker: &mut Value,
 ) -> Result<(), String> {
-    require_flat_entries(client).await?;
+    let entries = require_flat_entries(client).await?;
     let raw = read_config(path)?;
-    if hash(&raw) == marker["original_sha256"].as_str().unwrap_or("") {
-        let planned = plan(
-            daemon,
-            &raw,
-            marker["capacity"]
-                .as_i64()
-                .ok_or("migration marker capacity is invalid")?,
-        )?;
-        let rendered = planned["yaml"].as_str().unwrap().as_bytes();
-        if hash(rendered) != marker["target_sha256"].as_str().unwrap_or("")
-            || planned["capacity"] != marker["capacity"]
-        {
+    let current = hash(&raw);
+    let original = marker["original_sha256"] == current;
+    let replaced = marker["target_sha256"] == current;
+    let recorded = marker["capacity"]
+        .as_i64()
+        .ok_or("migration marker capacity is invalid")?;
+    let minimum = recorded.max(FLAT_MAX_ENTRIES as i64).max(entries);
+    let planned = plan(daemon, &raw, recorded)?;
+    require_capacity(&planned, entries)?;
+    let rendered = planned["yaml"].as_str().unwrap().as_bytes();
+    let target = hash(rendered);
+    if original {
+        let exact = marker["target_sha256"] == target && marker["capacity"] == planned["capacity"];
+        let legacy = planned["legacy_sha256"].is_string()
+            && planned["legacy_sha256"] == marker["target_sha256"]
+            && planned["legacy_capacity"] == marker["capacity"];
+        if !exact && !legacy {
             return Err(format!(
                 "migration config no longer matches its committed plan; restore bank and config together: {}",
                 restore(&marker["backup"])
             ));
         }
-        replace_config(path, rendered)?;
-    } else if hash(&raw) != marker["target_sha256"].as_str().unwrap_or("")
-        && plan(
-            daemon,
-            &raw,
-            marker["capacity"]
-                .as_i64()
-                .ok_or("migration marker capacity is invalid")?,
-        )?["flat"]
-            != true
-    {
-        return Err(layout_error(marker));
+    } else if planned["flat"] != true {
+        return Err(layout_error(minimum));
     }
+
+    // A retry may see the old target, the upgraded target after a lost
+    // COMMIT, or a sufficient flat layout with unrelated edits. Never
+    // replace an owner's edited custom band.
+    let limit = if original || (replaced && recorded < minimum) || planned["flat_preset"] == true {
+        if current != target {
+            replace_config(path, rendered)?;
+        }
+        marker["capacity"] = planned["capacity"].clone();
+        marker["target_sha256"] = target.into();
+        planned["capacity"].clone()
+    } else {
+        let size = loaded_capacity(daemon, &raw, &planned)?;
+        if size < minimum {
+            return Err(layout_error(minimum));
+        }
+        marker["capacity"] = minimum.into();
+        marker["target_sha256"] = current.into();
+        size.into()
+    };
     marker["complete"] = Value::Bool(true);
     client
         .execute(
@@ -347,29 +390,31 @@ async fn finish_locked(
         )
         .await
         .map_err(|_| "migration marker finalization failed")?;
+    // The report shows today's count and actual limit. The durable record
+    // keeps the migration count and the minimum required at startup.
+    marker["entries"] = entries.into();
+    marker["capacity"] = limit;
     Ok(())
 }
 
-fn layout_error(marker: &Value) -> String {
+fn layout_error(minimum: i64) -> String {
     format!(
-        "config.yaml does not provide the migrated flat layout; configure memory.miras with preset: custom and a single balanced band named flat with max_entries >= {}, then retry migrate-flat --apply",
-        marker["capacity"]
+        "config.yaml does not provide the migrated flat layout; configure memory.miras with preset: custom and a single balanced band named flat with max_entries >= {minimum}, then retry migrate-flat --apply"
     )
 }
 
-async fn require_flat_entries(client: &Client) -> Result<(), String> {
-    let nonflat: i64 = client
+async fn require_flat_entries(client: &Client) -> Result<i64, String> {
+    let row = client
         .query_one(
-            "SELECT count(*) FROM public.entries WHERE band <> 'flat'",
+            "SELECT count(*), count(*) FILTER (WHERE band <> 'flat') FROM public.entries",
             &[],
         )
         .await
-        .map_err(|_| "entry band verification failed")?
-        .get(0);
-    if nonflat != 0 {
+        .map_err(|_| "entry band verification failed")?;
+    if row.get::<_, i64>(1) != 0 {
         return Err("the migrated bank contains entries outside the flat band; stop all writers and reconcile those entries into flat before retrying migrate-flat --apply".into());
     }
-    Ok(())
+    Ok(row.get(0))
 }
 
 async fn locked(
@@ -391,17 +436,16 @@ async fn locked(
         let mut marker: Value = serde_json::from_str(&row.get::<_, String>(0))
             .map_err(|_| "migration marker is invalid; restore the backup pair before retrying")?;
         if marker["complete"] == true {
-            require_flat_entries(client).await?;
-            let planned = plan(
-                daemon,
-                raw,
-                marker["capacity"]
-                    .as_i64()
-                    .ok_or("migration marker capacity is invalid")?,
-            )?;
+            let entries = require_flat_entries(client).await?;
+            let recorded = marker["capacity"]
+                .as_i64()
+                .ok_or("migration marker capacity is invalid")?;
+            let planned = plan(daemon, raw, recorded)?;
             if planned["flat"] != true {
-                return Err(layout_error(&marker));
+                return Err(layout_error(recorded));
             }
+            marker["entries"] = entries.into();
+            marker["capacity"] = loaded_capacity(daemon, raw, &planned)?.into();
             marker["status"] = "unchanged".into();
         } else {
             if let Err(reason) = finish(client, daemon, &path, &mut marker).await {
@@ -428,9 +472,10 @@ async fn locked(
             .await
             .map_err(|_| "database connection failed")?;
         return Ok(
-            json!({"status": "unchanged", "entries": rows.len(), "capacity": planned["capacity"]}),
+            json!({"status": "unchanged", "entries": rows.len(), "capacity": loaded_capacity(daemon, raw, &planned)?}),
         );
     }
+    require_capacity(&planned, rows.len() as i64)?;
     let backup_dir = data_dir.to_owned();
     let backup_dsn = dsn.to_owned();
     let config_path = path.clone();
@@ -551,6 +596,19 @@ fn parse(arguments: &[OsString]) -> Option<Arguments> {
     Some(parsed)
 }
 
+fn report(result: &Value) -> String {
+    let mut text = format!(
+        "flat migration: {}; entries={}; capacity={}\n",
+        result["status"].as_str().unwrap(),
+        result["entries"],
+        result["capacity"]
+    );
+    if result["entries"].as_i64().unwrap() >= result["capacity"].as_i64().unwrap() {
+        text.push_str("The bank is full and each new note deletes an old one. Raise max_entries for the flat band in config.yaml before starting the server to make room.\n");
+    }
+    text
+}
+
 pub(super) fn run(arguments: Vec<OsString>) -> u8 {
     let Some(arguments) = parse(&arguments) else {
         emit(
@@ -614,15 +672,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> u8 {
     })();
     match result {
         Ok(result) => {
-            emit(
-                true,
-                &format!(
-                    "flat migration: {}; entries={}; capacity>={}\n",
-                    result["status"].as_str().unwrap(),
-                    result["entries"],
-                    result["capacity"]
-                ),
-            );
+            emit(true, &report(&result));
             if result.get("backup").is_some() {
                 emit(
                     true,
@@ -1279,7 +1329,7 @@ mod docker_tests {
     #[test]
     fn runs_the_migration_in_the_daemon_image_against_the_stopped_container() {
         let calls = RefCell::new(Vec::new());
-        let stdout = "flat migration: migrated; entries=3; capacity>=5250\n\
+        let stdout = "flat migration: migrated; entries=3; capacity=10000\n\
             bank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n\
             state archive: /data/backups/migrate-flat-abc/pseudolife_lite_state-1.tar.gz\n\
             restore bank and config together: use your rehearsed external recovery tooling\n";
@@ -1393,7 +1443,7 @@ mod docker_tests {
                 (ABSENT.0, ABSENT.1.into()),
                 (
                     0,
-                    "flat migration: unchanged; entries=3; capacity>=5250\n".into(),
+                    "flat migration: unchanged; entries=3; capacity=10000\n".into(),
                 ),
             ],
         );
@@ -1530,7 +1580,7 @@ mod docker_tests {
             &calls,
             to_the_run((
                 0,
-                "flat migration: unchanged; entries=0; capacity>=1\n".into(),
+                "flat migration: unchanged; entries=0; capacity=1\n".into(),
             )),
         );
         docker_migrate(&full(), &mut host).unwrap();
@@ -1920,7 +1970,7 @@ mod docker_tests {
         // The report is stdout, which only the final message prints; the
         // live echo carries the host's own lines and stderr, never stdout.
         let echoed = std::sync::Mutex::new(String::new());
-        let report = "flat migration: migrated; entries=3; capacity>=5250\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
+        let report = "flat migration: migrated; entries=3; capacity=10000\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
         let calls = RefCell::new(Vec::new());
         let mut host = host(&calls, to_the_run((0, report.into())));
         host.echo = Box::new(|text| echoed.lock().unwrap().push_str(text));
@@ -2051,6 +2101,48 @@ mod docker_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_full_bank_warns_of_the_next_eviction() {
+        for (entries, limit, full) in [
+            (9999, 10000, false),
+            (10000, 10000, true),
+            (10001, 10001, true),
+        ] {
+            let output =
+                report(&json!({"status": "migrated", "entries": entries, "capacity": limit}));
+            assert!(output.starts_with(&format!(
+                "flat migration: migrated; entries={entries}; capacity={limit}\n"
+            )));
+            for phrase in [
+                "bank is full",
+                "each new note deletes an old one",
+                "max_entries",
+                "flat",
+                "config.yaml",
+                "before starting",
+            ] {
+                assert_eq!(
+                    output.lines().skip(1).any(|line| line.contains(phrase)),
+                    full,
+                    "{output}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn older_plans_are_checked_by_limit_before_backup() {
+        for (entries, limit, safe) in [
+            (7000, 7000, false),
+            (1, 5250, false),
+            (10001, 10000, false),
+            (7000, 16000, true),
+        ] {
+            let planned = json!({"capacity": limit});
+            assert_eq!(require_capacity(&planned, entries).is_ok(), safe);
+        }
+    }
 
     #[test]
     fn postcommit_read_failure_reports_committed_bank() {

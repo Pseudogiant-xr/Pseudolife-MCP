@@ -108,19 +108,35 @@ def held_writer(arm):
 # The flat config the frozen ``migrate_flat_cli.flat_config(..., 9)`` wrote for
 # each original these cases seed, dumped with ``yaml.safe_dump(...,
 # sort_keys=False)``; computed once from the frozen package when the Python
-# oracle was retired, since the cases only ever seed these two.
+# oracle was retired. The custom case uses the explicit 0.34 layout below.
 _FLAT_TARGETS = {
     "": "memory:\n  miras:\n    preset: flat\n",
     "model: 1e5\nother: 0o17\n": "model: 1e5\nother: 0o17\nmemory:\n  miras:\n    preset: flat\n",
 }
 
 
-def pending(replaced, prefix=""):
+CUSTOM = "memory: {miras: {preset: custom, bands: [{name: hot, max_entries: 3000}, {name: deep, max_entries: 4000}]}}\n"
+OLD_CUSTOM_TARGET = """memory:
+  miras:
+    preset: custom
+    bands:
+    - name: flat
+      max_entries: 7000
+      retention_policy: balanced
+      update_interval: 1000000000
+      promotion_access_count: 1000000000
+      promotion_surprise: 1.1
+"""
+
+
+def pending(replaced, prefix="", *, custom=False):
     def prepare(arm):
         original = prefix + "memory: {miras: {preset: continuum}}\n"
         target = _FLAT_TARGETS[prefix]
+        if custom:
+            original, target = CUSTOM, OLD_CUSTOM_TARGET
         setup(target if replaced else original)(arm)
-        marker = {"version": 1, "complete": False, "entries": 9, "capacity": 5250,
+        marker = {"version": 1, "complete": False, "entries": 9, "capacity": 7000 if custom else 5250,
                   "original_sha256": hashlib.sha256(original.encode()).hexdigest(),
                   "target_sha256": hashlib.sha256(target.encode()).hexdigest(),
                   "backup": {"dump": "bank.sql.gz", "state": "state.tgz"}}
@@ -131,6 +147,30 @@ def pending(replaced, prefix=""):
             conn.commit()
         arm.state["before"] = _bank.dump(DB)
     return prepare
+
+
+def upgraded_pending(arm):
+    # The retry replaced the config and then lost the marker commit.
+    pending(True, custom=True)(arm)
+    (arm.home / "bank" / "config.yaml").write_bytes(
+        OLD_CUSTOM_TARGET.replace("max_entries: 7000", "max_entries: 10000").encode())
+
+
+def check_limit(arm, obs):
+    after(arm, obs)
+    target = (arm.home / "bank" / "config.yaml").read_bytes()
+    assert b"max_entries: 10000" in target
+    assert b"entries=9; capacity=10000" in base64.b64decode(obs["stdout"])
+    record = next(row["value"] for raw in obs["db"]["tables"]["meta"]
+                  if (row := json.loads(raw))["key"] == MARKER)
+    assert record["complete"] and record["capacity"] == 10000
+    assert record["target_sha256"] == hashlib.sha256(target).hexdigest()
+
+
+def check_small_flat(arm, obs):
+    after(arm, obs)
+    assert obs["db"] == arm.state["before"]
+    assert b"unchanged; entries=0; capacity=3000" in base64.b64decode(obs["stdout"])
 
 
 def override_config(arm):
@@ -285,6 +325,15 @@ def cases():
                after=after, rules=("flat-migration-files",), timeout=120,
                real_programs=("pg_dump",), expect_output=True)
           for preset in ("continuum", "titans", "moneta", "yaad", "memora", "flat")],
+        Case("custom-below-default", argv, env=env, setup=setup(CUSTOM), after=check_limit,
+             rules=("flat-migration-files",), timeout=120, real_programs=("pg_dump",)),
+        *[Case("resume-custom-" + state, argv, env=env, setup=pending(replaced, custom=True),
+               after=check_limit)
+          for state, replaced in (("before-replace", False), ("after-replace", True))],
+        Case("resume-custom-after-upgrade", argv, env=env, setup=upgraded_pending, after=check_limit),
+        Case("small-flat-noop", argv, env=env,
+             setup=setup("memory: {miras: {preset: custom, bands: [{name: flat, max_entries: 3000}]}}\n",
+                         rows=False), after=check_small_flat, timeout=60, real_programs=("pg_dump",)),
         Case("custom-capacity", argv, env=env,
              setup=setup("memory:\n  miras:\n    preset: custom\n    bands:\n    - {name: hot, max_entries: 7000, retention_policy: recency_heavy}\n    - {name: deep, max_entries: 9000, retention_policy: surprise_heavy}\n"),
              after=after, rules=("flat-migration-files",), timeout=120,

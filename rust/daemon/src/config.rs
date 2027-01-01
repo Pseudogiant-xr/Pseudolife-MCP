@@ -966,9 +966,7 @@ impl Default for Bm25Config {
     }
 }
 
-/// How many notes the default `flat` preset holds. Releases up to 0.34 held
-/// 5,250; `migrate_flat_config` keeps that number for its record.
-pub(crate) const FLAT_MAX_ENTRIES: usize = 10_000;
+pub(crate) use pseudolife_shared::FLAT_MAX_ENTRIES;
 
 impl Default for MemoryConfig {
     fn default() -> Self {
