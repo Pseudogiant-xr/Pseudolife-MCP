@@ -511,4 +511,4 @@ mod forget_sources;
 mod rollback_recorded;
 
 #[path = "storable_claim_tests.rs"]
-mod storable_claims;
+pub(crate) mod storable_claims;

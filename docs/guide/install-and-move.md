@@ -866,9 +866,9 @@ to expose the daemon with authentication; keep Postgres private.
 
 The fresh stack needs no extractor process. `/health` reports
 `extractor: "none"`: storage, search and explicit facts work, but
-automatic dream extraction writes no facts until you configure an
-extractor. Existing volumes can retain an extractor configured in the
-Console; an empty environment value does not erase that configuration.
+automatic dream extraction writes no facts and new memories wait until
+you configure an extractor. Existing volumes can retain an extractor
+configured in the Console; an empty environment value does not erase that configuration.
 
 Install the clients using a checkout of the same release, **client-only**
 so the installer does not take over the stack. On the Docker host:

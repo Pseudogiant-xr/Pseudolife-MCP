@@ -1193,36 +1193,13 @@ impl WakeConfig {
 }
 
 impl DreamConfig {
-    /// `bool((primary_url and primary_model) or (fallback_url and
-    /// fallback_model))` over `resolve_endpoints(cfg)`: with
-    /// `extractor_source == "config"` the config values alone; otherwise each
-    /// `PSEUDOLIFE_DREAM_*` variable wins when non-empty. A non-empty
-    /// `extractor_model_override` replaces the primary model in both modes.
+    /// Whether somebody set an extractor up: an endpoint has an address. What
+    /// else its mode needs and lacks is a fault that a dream reports, not the
+    /// choice to run without one. With `extractor_source == "config"` the
+    /// config values count alone; otherwise a `PSEUDOLIFE_DREAM_*` variable
+    /// wins when non-empty.
     pub fn extractor_configured(&self, env: &dyn Fn(&str) -> Option<String>) -> bool {
-        let from_config = self.extractor_source == "config";
-        let pick = |var: &str, configured: &Option<String>| -> Option<String> {
-            if !from_config && let Some(value) = env(var).filter(|v| !v.is_empty()) {
-                return Some(value);
-            }
-            configured.clone()
-        };
-        let primary_url = pick("PSEUDOLIFE_DREAM_BASE_URL", &self.extractor_base_url);
-        let mut primary_model = pick("PSEUDOLIFE_DREAM_MODEL", &self.extractor_model);
-        let fallback_url = pick(
-            "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL",
-            &self.fallback_base_url,
-        );
-        let fallback_model = pick("PSEUDOLIFE_DREAM_FALLBACK_MODEL", &self.fallback_model);
-        if let Some(override_model) = self
-            .extractor_model_override
-            .as_ref()
-            .filter(|v| !v.is_empty())
-        {
-            primary_model = Some(override_model.clone());
-        }
-        let truthy = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
-        (truthy(&primary_url) && truthy(&primary_model))
-            || (truthy(&fallback_url) && truthy(&fallback_model))
+        !crate::dream::extractor::resolve_endpoints_with(self, env).unset()
     }
 }
 
@@ -4498,9 +4475,11 @@ mod tests {
         let none = env_of(&[]);
         let dream = |text: &str| cfg(text).dream;
         assert!(
-            !dream("memory:\n  dream:\n    extractor_base_url: http://x\n")
-                .extractor_configured(&none)
+            dream("memory:\n  dream:\n    extractor_base_url: http://x\n")
+                .extractor_configured(&none),
+            "an address without a model is a fault, not the choice to run without one"
         );
+        assert!(!dream("memory:\n  dream:\n    extractor_model: m\n").extractor_configured(&none));
         assert!(
             dream("memory:\n  dream:\n    extractor_base_url: http://x\n    extractor_model: m\n")
                 .extractor_configured(&none)
@@ -4514,10 +4493,8 @@ mod tests {
                 .extractor_configured(&none)
         );
         assert!(
-            !dream(
-                "memory:\n  dream:\n    extractor_base_url: http://x\n    extractor_model: ''\n"
-            )
-            .extractor_configured(&none)
+            dream("memory:\n  dream:\n    extractor_base_url: http://x\n    extractor_model: ''\n")
+                .extractor_configured(&none)
         );
         assert!(!dream("memory:\n  dream:\n    enabled: false\n").enabled);
 
@@ -4537,7 +4514,7 @@ mod tests {
             ("PSEUDOLIFE_DREAM_BASE_URL", "http://e"),
             ("PSEUDOLIFE_DREAM_MODEL", ""),
         ]);
-        assert!(!DreamConfig::default().extractor_configured(&env_url));
+        assert!(DreamConfig::default().extractor_configured(&env_url));
         assert!(
             dream("memory:\n  dream:\n    extractor_model: m\n").extractor_configured(&env_url)
         );

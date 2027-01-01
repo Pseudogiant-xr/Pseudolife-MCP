@@ -58,9 +58,14 @@ async fn an_unreadable_answer_names_the_note_and_the_next_one_is_read() {
         }
     })
     .await;
+    f.note("Alpha Server moved to the west region in 2025.")
+        .await;
+    assert_eq!(f.dream().await["pulled"], 1);
     let bad = f.note(BETA).await;
     for _ in 0..2 {
-        assert_eq!(f.dream().await["hold_phase"], "extract");
+        let out = f.dream().await;
+        assert_eq!(out["hold_phase"], "extract");
+        assert!(!out.contains_key("retry_at"), "the service works: {out:?}");
     }
     let out = f.dream().await;
     assert_eq!(out.get("quarantined"), Some(&json!(1)), "{out:?}");
@@ -173,7 +178,10 @@ async fn only_an_explicit_input_refusal_can_set_aside_a_lone_note() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_lost_acknowledgement_does_not_confirm_a_quarantine() {
     let mut calls = 0;
-    let f = with_replies(move |_| {
+    let f = with_replies(move |body| {
+        if !body.contains("Tomatoes") {
+            return (200, recovered());
+        }
         calls += 1;
         if calls == 3 {
             // No claims to write, so the next transaction acknowledges the note.
@@ -182,6 +190,8 @@ async fn a_lost_acknowledgement_does_not_confirm_a_quarantine() {
         (200, json!("not valid JSON"))
     })
     .await;
+    f.note(ALPHA).await;
+    assert_eq!(f.dream().await["pulled"], 1);
     let id = f.note(BETA).await;
     for _ in 0..2 {
         assert_eq!(f.dream().await["hold_phase"], "extract");
