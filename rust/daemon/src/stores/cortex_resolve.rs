@@ -18,7 +18,7 @@ impl CortexStore {
     /// expect_value)`: settle the slot's active contender. None when the
     /// slot has no `contested` record. An accept is refused with nothing
     /// mutated on a slot holding current members (`"refused"`, also for an
-    /// entry somebody took out of a list that is empty now), when
+    /// entry of a list that is empty now), when
     /// `expect_value` is given and the contender holds another value
     /// (`"refused_changed"`), or for a dream accept against a direct-backed
     /// current (`"refused_direct"`); each names the contender. Accept
@@ -57,8 +57,9 @@ impl CortexStore {
             && cur.is_none()
             && (self.records[c].provenance.iter()).any(|t| t == super::sources::LIST_ENTRY)
         {
-            // An entry somebody took out of a list that is empty now: it
-            // comes back as an entry, not as the slot's single value.
+            // An entry of a list that is empty now: it comes back as an
+            // entry, not as the slot's single value. A dream accepts only
+            // what a later note said as a single value.
             return Some(WriteOutcome {
                 action: "refused",
                 record: c,

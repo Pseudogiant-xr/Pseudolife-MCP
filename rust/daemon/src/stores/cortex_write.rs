@@ -648,11 +648,18 @@ impl CortexStore {
         }
         let current = self.current.get(&key).copied();
         self.dirty_slots.insert(key);
-        let got = self.contend(current, w, NO_NOTE_NAMED);
         if current.is_none() {
-            let marks = &mut self.records[got.record].provenance;
-            add_unique(marks, super::sources::LIST_ENTRY);
+            return self.contend_entry(w, NO_NOTE_NAMED);
         }
+        self.contend(current, w, NO_NOTE_NAMED)
+    }
+
+    /// Parks an entry of the list at the slot, marked as one: an accept reads
+    /// it when the list is empty by then.
+    pub(super) fn contend_entry(&mut self, w: &FactWrite<'_>, reason: &str) -> WriteOutcome {
+        let got = self.contend(None, w, reason);
+        let marks = &mut self.records[got.record].provenance;
+        add_unique(marks, super::sources::LIST_ENTRY);
         got
     }
 

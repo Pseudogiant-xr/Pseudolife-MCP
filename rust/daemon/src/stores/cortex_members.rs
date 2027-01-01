@@ -517,7 +517,7 @@ impl CortexStore {
             // Joining a set another tier built changes it: park,
             // currentless (`cortex.py:995-1009`).
             self.dirty_slots.insert(key.clone());
-            let parked = self.contend(None, &w.as_fact(None), "member_add_blocked_assistant");
+            let parked = self.contend_entry(&w.as_fact(None), "member_add_blocked_assistant");
             return outcome(parked.action, Some(parked.record));
         }
         if members.len() >= MAX_CURRENT_MEMBERS {
@@ -1664,6 +1664,33 @@ mod tests {
             let marks = &s.members("Team", "guests").pop().unwrap().provenance;
             assert!(!marks.iter().any(|t| t == super::super::sources::LIST_ENTRY));
         }
+    }
+
+    /// An assistant's entry that waits beside a list stays an entry when the
+    /// list is emptied before somebody accepts it.
+    #[test]
+    fn an_assistant_s_entry_that_waits_makes_no_single_value() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Team", "guests", "Kim", vec![1.0], 10.0));
+        let proposed = MemberWrite {
+            support: Some("assistant".into()),
+            ..dreamed("Robin", 20.0, 15.0)
+        };
+        assert_eq!(s.add_member(&proposed).action, "contested");
+        s.remove_member("Team", "guests", "Kim", 30.0, None, false);
+        let got = s.resolve(
+            "Team",
+            "guests",
+            true,
+            40.0,
+            "user",
+            None,
+            false,
+            None,
+            &Source::Hand,
+        );
+        assert_eq!(got.unwrap().action, "refused");
+        assert!(s.lookup("Team", "guests").is_none());
     }
 
     /// The near miss: a value that waits for another reason where the same

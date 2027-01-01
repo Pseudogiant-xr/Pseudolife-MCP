@@ -49,8 +49,8 @@ use super::cortex_write::add_unique;
 /// with a nonnumeric suffix so this never names a note. A removal is
 /// not a source of the member and an undo never carries it forward.
 pub const REMOVED_BY_HAND: &str = "entry:removed_by_hand";
-/// On an open question: its value is an entry somebody took out of the list
-/// at the slot, so an accept must not make it the slot's single value. Like
+/// On an open question: its value is an entry for the list at the slot, so an
+/// accept must not make it the slot's single value. Like
 /// [`REMOVED_BY_HAND`] no source, and never carried forward.
 pub const LIST_ENTRY: &str = "entry:of_a_list";
 pub const HAND: &str = "hand";

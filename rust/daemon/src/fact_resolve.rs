@@ -121,8 +121,8 @@ impl ResolveArgs {
     fn set_slot_hint(&self, value: &str, emptied: bool) -> String {
         let slot = self.slot();
         let cause = if emptied {
-            "This value was taken out of the set at this slot, which is empty now, so accepting \
-             it would make a single value of the set."
+            "This value is meant as a member of the set at this slot, which is empty now, so \
+             accepting it would make a single value of the set."
         } else {
             "The slot holds a set, so a contender cannot replace its value."
         };
