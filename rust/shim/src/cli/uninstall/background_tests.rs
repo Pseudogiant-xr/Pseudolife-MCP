@@ -258,12 +258,13 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
     assert_eq!(whose(&update), Task::Scheduled);
     assert_eq!(whose(&update.replace("T04:30", "T21:00")), Task::Scheduled);
     // The daily backup, as it is and with settings of its own.
-    let script = |set: &str| {
+    let longer = |set: &str, more: &str| {
         use crate::cli::update::schedules::backup_job::encoded;
         encoded(&format!(
-            "{set}& '{launcher}' 'backup' '--due';exit $LASTEXITCODE"
+            "{set}& '{launcher}' 'backup' '--due'{more};exit $LASTEXITCODE"
         ))
     };
+    let script = |set: &str| longer(set, "");
     let shell = format!(r"C:\Windows\{}", crate::windows_powershell::PROGRAM);
     let shell = shell.as_str();
     let set = "$env:PSEUDOLIFE_MCP_DATA_DIR='C:\\d';$env:DOCKER_HOST='h';$env:PSEUDOLIFE_DOCKER='C:\\docker.exe';";
@@ -278,6 +279,8 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
         ),
         (shell, script("$env:MINE='1';"), Task::More),
         (shell, script(&format!("{set}mine;")), Task::More),
+        (shell, longer(set, ";mine"), Task::More),
+        (shell, longer(set, " '--mine'"), Task::More),
         (r"C:\mine\x.exe", "\"backup\" \"--due\"".into(), Task::Other),
     ] {
         let xml = backup(program, &arguments);
