@@ -4205,10 +4205,9 @@ mod tests {
             );
         }
         // A port nothing listens on, a name that does not resolve, and URLs
-        // with userinfo, which urllib never connects with.
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = dead.local_addr().unwrap().port();
-        drop(dead);
+        // with userinfo, which urllib never connects with. Port 1, because a
+        // port that was free a moment ago can be another test's by now.
+        let port = 1;
         let urls = [
             (
                 format!("http://127.0.0.1:{port}/v1"),
@@ -4827,12 +4826,8 @@ mod tests {
                 .0,
             "bad_output"
         );
-        let closed = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            drop(l);
-            format!("http://127.0.0.1:{port}/v1")
-        };
+        // Port 1: the system hands it to no other test.
+        let closed = "http://127.0.0.1:1/v1".to_string();
         assert_eq!(cause_at(closed).await.0, c::CONNECTION_REFUSED);
     }
 

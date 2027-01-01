@@ -170,11 +170,10 @@ mod tests {
         url
     }
 
-    /// An address nothing listens on.
-    fn closed() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}/v1", listener.local_addr().unwrap())
-    }
+    /// Addresses nothing listens on, with ports that the system hands to no
+    /// other test.
+    const CLOSED: &str = "http://127.0.0.1:1/v1";
+    const CLOSED_TOO: &str = "http://127.0.0.1:9/v1";
 
     async fn ask(cfg: &DreamConfig, dreaming: bool, vars: &[(&str, &str)]) -> (String, String) {
         let vars: HashMap<String, String> = vars
@@ -207,8 +206,7 @@ mod tests {
     async fn a_sole_extractor_nothing_listens_for_is_unreachable_before_any_dream() {
         let cfg = DreamConfig::default();
         for mode in ["primary", "auto"] {
-            let url = closed();
-            let (state, line) = ask(&cfg, false, &primary(&url, mode)).await;
+            let (state, line) = ask(&cfg, false, &primary(CLOSED, mode)).await;
             assert_eq!(state, UNREACHABLE, "{mode}: {line}");
             assert!(line.contains("refused the connection"), "{line}");
             assert!(line.contains("start it"), "{line}");
@@ -267,15 +265,15 @@ mod tests {
     #[tokio::test]
     async fn a_fallback_that_answers_keeps_dreams_going() {
         let cfg = DreamConfig::default();
-        let (down, up) = (closed(), endpoint("200 OK", "{}"));
-        let (state, line) = ask(&cfg, false, &with_fallback(&down, &up)).await;
+        let (down, up) = (CLOSED, endpoint("200 OK", "{}"));
+        let (state, line) = ask(&cfg, false, &with_fallback(down, &up)).await;
         assert_eq!(state, FALLBACK, "{line}");
         assert!(line.contains("the fallback is serving"), "{line}");
-        let (state, line) = ask(&cfg, false, &with_fallback(&down, &closed())).await;
+        let (state, line) = ask(&cfg, false, &with_fallback(down, CLOSED_TOO)).await;
         assert_eq!(state, UNREACHABLE, "{line}");
         assert!(line.contains("the fallback extractor"), "{line}");
         // Mode `primary` never uses the fallback.
-        let mut only = with_fallback(&down, &up);
+        let mut only = with_fallback(down, &up);
         only.retain(|(k, _)| *k != "EXTRACTOR_MODE");
         only.push(("EXTRACTOR_MODE", "primary"));
         assert_eq!(ask(&cfg, false, &only).await.0, UNREACHABLE);
@@ -301,12 +299,12 @@ mod tests {
         let (state, line) = ask(&cfg, false, &with_fallback(&refuses_the_check, nowhere)).await;
         assert_eq!(state, UNCLEAR, "{line}");
         assert!(line.contains("the fallback extractor"), "{line}");
-        let (state, line) = ask(&cfg, false, &with_fallback(&closed(), nowhere)).await;
+        let (state, line) = ask(&cfg, false, &with_fallback(CLOSED, nowhere)).await;
         assert_eq!(state, UNREACHABLE, "{line}");
         // The check leaves nothing behind that the next dream would choose by.
         assert!(!cached());
         // One that resolves and refuses is what the dream would dial.
-        let (state, line) = ask(&cfg, false, &with_fallback(&refuses_the_check, &closed())).await;
+        let (state, line) = ask(&cfg, false, &with_fallback(&refuses_the_check, CLOSED)).await;
         assert_eq!(state, UNREACHABLE, "{line}");
     }
 
@@ -318,9 +316,8 @@ mod tests {
             enabled: false,
             ..DreamConfig::default()
         };
-        let url = closed();
         assert_eq!(
-            ask(&off, false, &primary(&url, "primary")).await.0,
+            ask(&off, false, &primary(CLOSED, "primary")).await.0,
             DISABLED
         );
     }
