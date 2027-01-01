@@ -1548,6 +1548,7 @@ case "$1 $2" in
   "run --rm") echo ready ;;
   "inspect pseudolife-mcp-daemon") echo "No such object: $2" >&2; exit 1 ;;
   "inspect -f") [ -e "$s/c/$4" ] || { echo "No such container: $4" >&2; exit 1; }; echo '{"org.pseudolife.engine":"rust"}' ;;
+  "compose "*) echo '{"services":{}}' ;;
   *) echo "unexpected: $*"; exit 9 ;;
 esac
 "#;

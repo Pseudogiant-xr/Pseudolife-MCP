@@ -1633,11 +1633,9 @@ mod tests {
     async fn every_failure_is_an_empty_reply() {
         // A refused connection, a timeout, a non-2xx answer, a body that is
         // no JSON, an envelope without content, a falsy content.
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let dead_base = format!("http://{}/v1", dead.local_addr().unwrap());
-        drop(dead);
+        // Port 1 refuses, and the system hands it to no other test.
         assert_eq!(
-            simple_complete(&at(&dead_base, None), "p", 5.0).await,
+            simple_complete(&at("http://127.0.0.1:1/v1", None), "p", 5.0).await,
             json!("")
         );
         let (hold, hold_seen) = serve(Vec::new());

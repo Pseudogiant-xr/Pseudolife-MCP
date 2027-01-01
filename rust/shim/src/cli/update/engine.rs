@@ -1417,9 +1417,21 @@ pub(crate) fn compose_config(
     env: &Environment,
     failure: &str,
 ) -> Result<Value> {
+    compose_config_with(u, args, env, &[], failure)
+}
+
+/// [`compose_config`] with `flags` of `docker compose config`.
+pub(crate) fn compose_config_with(
+    u: &Update,
+    args: &[String],
+    env: &Environment,
+    flags: &[&str],
+    failure: &str,
+) -> Result<Value> {
     let mut command = vec!["compose".into()];
     command.extend(args.iter().cloned());
     command.extend(["config".into(), "--format".into(), "json".into()]);
+    command.extend(flags.iter().map(|flag| (*flag).to_owned()));
     let (code, out) = u.command(&command, Some(env), 60, false);
     serde_json::from_str(&out)
         .ok()

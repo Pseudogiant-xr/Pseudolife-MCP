@@ -2535,7 +2535,7 @@ if (-not $ClientOnly) {
         if ($composePlan -eq 'start') {
             Step "Starting Docker stack with existing images (no build)..."
         } else {
-            Step "Building and starting the Docker stack (checkout or images changed)..."
+            Step "Starting the Docker stack (checkout or images changed)..."
         }
         $script:nativeHostChanging = $true
         # The native step runs the stack's docker compose up. While a

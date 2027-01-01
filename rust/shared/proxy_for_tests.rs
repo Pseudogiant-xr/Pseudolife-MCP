@@ -79,7 +79,7 @@ impl Server {
     }
     /// A bank, or a model server that finds nothing to say, in good health.
     pub fn healthy() -> Self {
-        let body = r#"{"status":"ok","ready":true,"entries":[],"data":[{"id":"m"}],"choices":[{"message":{"content":"{}"}}]}"#;
+        let body = r#"{"status":"ok","ready":true,"entries":[],"data":[{"id":"m"}],"choices":[{"message":{"content":"{\"claims\":[]}"}}]}"#;
         Self::start(format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: one\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()

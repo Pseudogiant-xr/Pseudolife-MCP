@@ -14,7 +14,8 @@
 //!   For Rust it writes the installer's daemon overlay: the accepted
 //!   selection on a rerun, or a new activation of the checkout's release,
 //!   whose image it pulls and whose pinned models it provisions into the
-//!   project's model volume before any container starts.
+//!   project's model volume before any container starts. A second overlay
+//!   names PostgreSQL's release image (`postgres_overlay`).
 //! - `accept` records the installer's Rust activation once the daemon is
 //!   ready at its release with its counters imported; a rerun on an accepted
 //!   host changes nothing.
@@ -26,9 +27,10 @@
 //! Progress goes to stderr; stdout carries only the machine-readable answer.
 use crate::cli::update::engine::{
     ACTIVATION_LABEL, CHECKOUT_LABEL, ENGINE_LABEL, PYTHON_ACCEPTED, RELEASE_LABEL, SELECTION,
-    record_choice, release_accepted, selection,
+    compose_config_with, record_choice, release_accepted, selection,
 };
-use crate::cli::update::images::ArmImages;
+use crate::cli::update::images::{ArmImages, PG_IMAGE};
+use crate::cli::update::postgres::PG_SERVICE;
 use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, kept_bank, truthy,
 };
@@ -43,6 +45,8 @@ use std::{
 
 const OVERLAY: &str = "docker-compose.engine-installer.yml";
 const PROJECT: &str = "pseudolife-mcp";
+/// The image name the checkout's own files build PostgreSQL under.
+pub(super) const LOCAL_PG: &str = "pseudolife-pg:18";
 const MODELS_VOLUME: &str = "pseudolife_rust_models";
 const MODELS_DIR: &str = "/models";
 /// The documents folder `document_ingest` reads from, as the release
@@ -330,25 +334,31 @@ fn quoted(text: &str) -> String {
 /// `docker-compose.rust-ghcr.yml`, which later release updates apply, so
 /// both keep the models outside /data.
 fn write_overlay(image: &str, labels: &Map<String, Value>, arm: bool) -> io::Result<PathBuf> {
-    let body = overlay_body(image, labels, arm);
     let path = overlay_path();
+    write_text(&path, overlay_body(image, labels, arm))?;
+    Ok(path)
+}
+
+/// An overlay's text, written only when it changed.
+fn write_text(path: &Path, body: String) -> io::Result<()> {
     fs::create_dir_all(path.parent().expect("overlay directory"))?;
     // Python's read_text/write_text: compared as text (universal newlines),
     // written with the platform's line ending.
-    let current = fs::read_to_string(&path)
+    let current = fs::read_to_string(path)
         .ok()
         .map(|t| t.replace("\r\n", "\n"));
     if current.as_deref() != Some(body.as_str()) {
-        let temporary = path.with_file_name(format!("{OVERLAY}.tmp"));
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(".tmp");
         let bytes = if cfg!(windows) {
             body.replace('\n', "\r\n")
         } else {
             body
         };
         fs::write(&temporary, bytes)?;
-        fs::rename(&temporary, &path)?;
+        fs::rename(&temporary, path)?;
     }
-    Ok(path)
+    Ok(())
 }
 
 /// The installer overlay's text (`write_overlay`).
@@ -391,6 +401,134 @@ fn overlay_body(image: &str, labels: &Map<String, Value>, arm: bool) -> String {
     }
     lines.extend(["volumes:".to_owned(), format!("  {MODELS_VOLUME}: {{}}")]);
     lines.join("\n") + "\n"
+}
+
+/// Whether the checkout's own recipe for PostgreSQL is in force: no override
+/// names another image or recipe.
+fn shipped_recipe(config: &Value, repo: &Path) -> bool {
+    let service = &config["services"][PG_SERVICE];
+    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let build = &service["build"];
+    service["image"] == LOCAL_PG
+        && build["dockerfile"] == "Dockerfile.pg"
+        && build.as_object().is_some_and(|keys| keys.len() == 2)
+        && build["context"]
+            .as_str()
+            .is_some_and(|context| same(Path::new(context), &repo.join("ops")))
+}
+
+/// The overlay that names PostgreSQL's release image, so that no first
+/// install builds one on a base that moves with upstream; `None` where the
+/// checkout's own Compose files decide, as they did before issue #2226: an
+/// override that names another image or recipe, a container that an older
+/// installer built, or no container beside a local build. `version` is the
+/// release that this host accepted, or the checkout's on a first install.
+/// A bank without a container is not checked against the image it ran last
+/// (issue #2407), here or by those files. The overlay's file is named after the
+/// image and never rewritten for another: a PostgreSQL container needs the
+/// files it was created from for a rollback. Update drops the file from the
+/// release's definition by its name (`update::release::engine_overlay`).
+fn postgres_overlay(
+    repo: &Path,
+    version: &str,
+    arm: Option<&ArmImages>,
+) -> Result<Option<PathBuf>> {
+    let blocked = "Docker did not say what it has of PostgreSQL; check docker info, then rerun the installer. Nothing was started.";
+    let ran = docker(
+        &["inspect", "-f", "{{.Config.Image}}", PG_CONTAINER],
+        true,
+        60,
+    )?;
+    let container = match ran.code {
+        0 => Some(ran.stdout.trim().to_owned()),
+        _ if crate::pg::resolution::says_no_container(&ran.stderr) => None,
+        _ => return Err(refusal(blocked)),
+    };
+    let ops = repo.join("ops");
+    let mut files = vec!["-p".to_owned(), PROJECT.to_owned()];
+    for (flag, file) in [
+        ("--env-file", ".env"),
+        ("-f", "docker-compose.yml"),
+        ("-f", "docker-compose.override.yml"),
+    ] {
+        let path = ops.join(file);
+        if path.is_file() {
+            files.extend([flag.to_owned(), path.to_string_lossy().into_owned()]);
+        }
+    }
+    // Not interpolated, and so without the services' env files: the
+    // installer writes ops/.env after this step, and an override may name that
+    // file or require a variable from it. Neither bears on PostgreSQL's image.
+    let config = compose_config_with(
+        &Update::new(Options::default()),
+        &files,
+        &std::env::vars().collect(),
+        &["--no-interpolate"],
+        "Cannot render the stack's Compose configuration (docker compose config); check the override files, then rerun the installer. Nothing was started.",
+    )
+    .map_err(|error| refusal(error.message))?;
+    if !shipped_recipe(&config, repo) {
+        return Ok(None);
+    }
+    let image = match container {
+        // The image it runs, also an update's or a rollback's: a rerun of the
+        // installer does not change PostgreSQL's version.
+        Some(image) => {
+            let released = image
+                .strip_prefix(PG_IMAGE)
+                .is_some_and(|tag| tag == ":18" || tag.starts_with(":18-"));
+            if !released {
+                return Ok(None);
+            }
+            image
+        }
+        None if has_image(LOCAL_PG)? => return Ok(None),
+        None => {
+            let image = format!("{PG_IMAGE}:18-{version}");
+            if !has_image(&image)? {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Pulling the PostgreSQL image {image}..."
+                );
+                if !docker(&["pull", &image], false, 7200).is_ok_and(|ran| ran.code == 0) {
+                    return Err(unavailable(format!(
+                        "Cannot pull {image}: check the network and registry access, or check out a release that publishes its PostgreSQL image, then rerun. Nothing was started."
+                    )));
+                }
+            }
+            if let Some(images) = arm {
+                verify(images, &image)?;
+            }
+            image
+        }
+    };
+    let tag = image.rsplit(':').next().unwrap_or_default();
+    let path = overlay_path().with_file_name(format!("docker-compose.engine-postgres-{tag}.yml"));
+    let body = format!(
+        "# Written by the installer: PostgreSQL runs this release image. A rerun does not change it; pseudolife-mcp update does.\nservices:\n  {PG_SERVICE}:\n    image: {}\n    build: !reset null\n",
+        quoted(&image)
+    );
+    write_text(&path, body).map_err(|_| refusal(BAD_OVERLAY))?;
+    Ok(Some(path))
+}
+
+/// Whether Docker has the image; a Docker that does not say is refused.
+fn has_image(image: &str) -> Result<bool> {
+    let local = docker(
+        &["image", "inspect", "--format", "{{.Id}}", image],
+        true,
+        60,
+    )?;
+    let error = local.stderr.to_ascii_lowercase();
+    if local.code == 0 {
+        return Ok(true);
+    }
+    if error.contains("no such image") || error.contains("no such object") {
+        return Ok(false);
+    }
+    Err(refusal(format!(
+        "Cannot inspect {image}. Check docker info and rerun. Nothing was started."
+    )))
 }
 
 /// The service the installer overlay names (image and labels only).
@@ -469,18 +607,7 @@ fn verify(images: &ArmImages, image: &str) -> Result<()> {
 /// A rerun can start from the local tags while the registry is down.
 /// Only a missing image justifies a pull. Never replace a failed check.
 fn ensure_accepted_image(images: &ArmImages, image: &str) -> Result<()> {
-    let local = docker(
-        &["image", "inspect", "--format", "{{.Id}}", image],
-        true,
-        60,
-    )?;
-    if local.code != 0 {
-        let error = local.stderr.to_ascii_lowercase();
-        if !error.contains("no such image") && !error.contains("no such object") {
-            return Err(refusal(format!(
-                "Cannot inspect {image}. Check docker info and rerun. Nothing was started."
-            )));
-        }
+    if !has_image(image)? {
         if images.rollback(image) {
             return Err(refusal(format!(
                 "The local rollback image {image} is missing. {} Nothing was started.",
@@ -623,7 +750,17 @@ fn activation() -> String {
 }
 
 fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
-    let written = |r: io::Result<PathBuf>| r.map(|p| vec![p]).map_err(|_| refusal(BAD_OVERLAY));
+    // The daemon's overlay, after the steps that can still refuse.
+    let written = |image: &str,
+                   version: &str,
+                   labels: &Map<String, Value>,
+                   arm: Option<&ArmImages>|
+     -> Result<Vec<PathBuf>> {
+        let postgres = postgres_overlay(repo, version, arm)?;
+        let daemon =
+            write_overlay(image, labels, arm.is_some()).map_err(|_| refusal(BAD_OVERLAY))?;
+        Ok([Some(daemon), postgres].into_iter().flatten().collect())
+    };
     // Checkout mode manages a checkout's Rust daemon, and its update
     // (`update::engine::deploy`) applies the ownership order rule itself;
     // every other rerun applies it here first.
@@ -656,10 +793,8 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     if let Some(kept) = kept {
         let image = kept["image"].as_str().unwrap_or_default().to_owned();
         let labels = kept["labels"].as_object().cloned().unwrap_or_default();
-        let arm = arm_images(
-            kept["labels"][RELEASE_LABEL].as_str().unwrap_or_default(),
-            true,
-        )?;
+        let version = labels[RELEASE_LABEL].as_str().unwrap_or_default();
+        let arm = arm_images(version, true)?;
         if let Some(images) = &arm {
             if image != images.daemon && !images.rollback(&image) {
                 return Err(refusal(BAD_OVERLAY));
@@ -671,7 +806,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
             provision_models(&image)?;
         }
         documents_folder(&image)?;
-        return written(write_overlay(&image, &labels, arm.is_some()));
+        return written(&image, version, &labels, arm.as_ref());
     }
     let attempt = (|| -> Result<(String, String, Option<ArmImages>)> {
         let version = checkout_version(repo)?;
@@ -700,7 +835,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
     labels.insert(ACTIVATION_LABEL.into(), json!(activation()));
     labels.insert(RELEASE_LABEL.into(), json!(version));
     documents_folder(&image)?;
-    written(write_overlay(&image, &labels, arm.is_some()))
+    written(&image, &version, &labels, arm.as_ref())
 }
 
 /// The documents folder the overlay mounts, created once
