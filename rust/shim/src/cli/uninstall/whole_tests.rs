@@ -1096,7 +1096,8 @@ const OF_A_BANK: [&str; 2] = ["compose", "update-engine"];
 /// nothing. No variable says here where the backups are.
 fn stops_for_backups(home: &Home, folder: &Path) {
     let before = home.files();
-    let folder = folder.display().to_string();
+    // On Windows with its own separators, as the command shows it.
+    let folder = std::path::absolute(folder).unwrap().display().to_string();
     for arguments in [&["--dry-run"][..], &["--yes"], &["--yes", "--clients-only"]] {
         // That one leaves the files of the bank's programs where they are.
         if arguments.len() == 2 && OF_A_BANK.iter().any(|name| folder.contains(name)) {
