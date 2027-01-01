@@ -271,11 +271,24 @@ for, part by part, is in the disk table under
 
 ## Daemon engine
 
-The daemon runs on a Linux x86_64 (amd64) Docker host, or through x64
-Docker Desktop running Linux containers on Windows or an Intel Mac: its
-images are published for linux/amd64 only. The installers refuse an arm64
-Linux host as a daemon host before changing anything; such a machine
-connects to a daemon elsewhere with a client-only install.
+The daemon and PostgreSQL run in Linux containers on x86_64 (amd64)
+and arm64. Use Docker Engine on Linux or Docker Desktop on x64 Windows,
+an Intel Mac or an Apple silicon Mac. Docker selects the native release
+image from the same version tag on either architecture.
+
+On ARM, the installer and updater check the selected release's
+`RELEASE-READY.json` for both `linux/amd64` and `linux/arm64`.
+The installer pulls the daemon and builds PostgreSQL locally, as on
+x86_64. A release update that recreates PostgreSQL pulls its published
+image after checking the Compose definition. For each release image
+they pull, the installer and updater check that Docker selected Linux
+arm64 and that the repository digest matches the release's image index.
+Leave `DOCKER_DEFAULT_PLATFORM` unset so Docker can
+select the native image. Older releases with only amd64 images
+cannot host a native ARM bank. Choose a release with both images or
+[connect to a bank on another computer](remote-bank.md#with-the-installer-client-only-path).
+The hosted Mac checks exercise the client against a daemon built from
+source. They do not verify Docker Desktop's image selection on Apple silicon.
 
 **Memory.** What a host needs depends on the extractor mode, because the
 default mode, `sidecar`, runs a bundled local model beside the daemon. The
@@ -455,11 +468,9 @@ legacy bank, it first runs the archived Python 0.23.1 daemon to finish the
 import. This applies to banks below schema 57, with counters still in
 `weights.pt`, or with an unfinished Chroma import. The archived image is
 available only for Linux amd64, including x64 Docker Desktop running Linux
-containers. A Linux arm64 host cannot run the daemon at all (the published
-images are amd64 only), so the native updater refuses there before taking a
-backup. Restore a verified backup on a Linux amd64 Docker host, run the
-daemon and complete the update there, and connect the arm64 machine to it as
-a client. The Python updater uses its own import path.
+containers. Before moving one of these banks to ARM, finish the import
+and update on an amd64 host. Make and verify a fresh backup there,
+then move that backup to the ARM host. The Python updater uses its own import path.
 
 **Scheduled updates on a Python host.** A scheduled (`--unattended`) update
 on a Python host always holds and posts one notice, also when the host is
@@ -485,6 +496,23 @@ by checkout-mode `update --checkout` is left to that command: the installer
 refuses and names it. `--engine` applies only to a Docker install, so a
 client-only install refuses it.
 
+**An existing ARM host.** If your bank runs older amd64 images under
+emulation, rerunning the installer keeps the accepted release. If it
+lacks native images, the installer stops. Start a stopped bank with its
+original deployment, run `pseudolife-mcp update --clients-only` to get a
+current client, then run `pseudolife-mcp update` to move to a release
+with both ARM images. Each service that update recreates uses the native
+arm64 image. A service left unchanged keeps its current image.
+
+On a rerun the installer checks the cached daemon image against the
+accepted release's marker. It can reuse that image while the registry
+is offline if the release assets are reachable. If the daemon tag still
+points to an amd64 image or the wrong index, the installer keeps the
+accepted record.
+Follow the printed pull command to restore the native image and rerun.
+A rollback tag is local, so restore it with the printed pull and tag
+commands if it is missing.
+
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt
 image or a changed definition), or when Compose's dry run cannot say, the
@@ -492,7 +520,7 @@ installer first takes the steps release-mode `pseudolife-mcp update` takes:
 it checks that the new definition can start on the bank (the same mounts,
 data directory and owner), compares the new image's OS release, C
 library, ICU library and PostgreSQL major with the running server's, backs
-the bank up and tags the running image `pseudolife-pg:18-pre-install-<time>`.
+the bank up and tags the running image with a `-pre-install-<time>` suffix.
 The checkout's backup script writes that backup to `<checkout>/data/backups`,
 where its own retention rotates it (7 days by default); a checkout without
 the script uses update's built-in backup, in `~/.pseudolife-mcp/backups`.
@@ -678,7 +706,7 @@ message, then rerun the original installer:
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
-| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
+| An arm64 host with a release that lacks native server images | Choose a release with both arm64 images, or install the daemon on an x86_64 Linux host and run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
@@ -824,6 +852,12 @@ Compose-project setting to retain `pseudolife-mcp`. For a plain folder:
 docker compose --env-file .env -f docker-compose.stack.yml up -d --wait --wait-timeout 2400
 curl --fail http://127.0.0.1:8765/health
 ```
+
+Once the `pseudolife-mcp` client is on the Docker host,
+`pseudolife-mcp installer keep-volumes on` starts a small container outside
+the stack that
+[keeps the bank's volumes safe from a Docker prune](configuration.md#the-bank-survives-a-clean-up-of-docker).
+`pseudolife-mcp update` on that host does the same.
 
 If the daemon's log shows `could not download` for its models (the stack's
 network has no internet access, or a proxy only the host knows), install
@@ -1026,8 +1060,10 @@ disk/host. To replace a bank from that pair, run
 [Backup and restore](configuration.md#backups) explains
 the space checks, restore confirmation and safety backup. Checkout
 `ops/backup.*` / `ops/restore.*` remain available for mirrored backups and
-scratch restore rehearsals. An update's automatic backup
-is additional protection, not a backup schedule.
+scratch restore rehearsals. A stack that the installer did not set up has no
+daily backup until `pseudolife-mcp update` or
+`pseudolife-mcp backup --schedule` has run on its host
+([the daily backup](configuration.md#the-daily-backup)).
 
 The manager must preserve project `pseudolife-mcp`, service names
 `pseudolife-pg` / `pseudolife-daemon`, container names
@@ -1137,9 +1173,11 @@ docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{printl
 
 With `--keep-days 36500` the backup deletes no earlier one. Without it, a
 backup removes the backups that are older than seven days, apart from the
-newest three. Go on only when it has printed the paths of both files, the
-dump and the state archive. The backup needs 8 GiB of free disk, both where
-the backups go and in Docker's storage, and writes nothing when it refuses.
+newest eight, one for each of the four weeks before and one for each of the
+six months before those. Go on only when it has printed the paths of both
+files, the dump and the state archive. The backup needs 2 GiB of free disk plus
+one and a half times the size of the bank, both where the backups go and in
+Docker's storage, and writes nothing when it refuses.
 Without a backup, do step 9 only if you want the memory gone for good.
 
 The second command prints one line for each volume or folder: its type, its
@@ -1162,6 +1200,7 @@ Run the ones that apply to your install.
 ```bash
 pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or claude-fallback install
 pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
+pseudolife-mcp backup --unschedule                         # the daily backup; your backups stay
 pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
 tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
@@ -1170,19 +1209,22 @@ tailscale serve --https=8443 off                           # the Console's tailn
 If you gave `maintainer setup` another port with `--https-port`, use that
 port in the last line.
 
-What the first three commands remove, in case the client is already gone:
+What the first four commands remove, in case the client is already gone:
 
 | | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
 |---|---|---|
 | Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
+| Daily backup | `pseudolife-backup.timer`, with a `.service` of the same name | `Pseudolife Backup` |
 | Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
 
 By hand on Linux: `systemctl --user disable --now <name>`, delete the
 files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
 in Task Scheduler.
 
-On macOS Pseudolife registers neither: it has no autostart for the
-extractor shim and no `update --schedule`. Stop the shim if you started
+On macOS Pseudolife registers only the daily backup, as
+`~/Library/LaunchAgents/org.pseudolife.backup.plist`; by hand, run
+`launchctl bootout gui/$(id -u)/org.pseudolife.backup` and delete that file.
+It has no autostart for the extractor shim and no `update --schedule`. Stop the shim if you started
 one by hand, and remove any entry of your own scheduler that runs
 `pseudolife-mcp`.
 
@@ -1286,6 +1328,10 @@ docker compose -p pseudolife-mcp down
 ```
 
 It removes the containers and their network. It does not remove a volume.
+One small container stays, `pseudolife-mcp-keep-volumes` (after an update
+perhaps with a number behind the name): it keeps your memory safe from
+`docker volume prune -a`. Leave it while you keep the volumes; step 9 removes
+it.
 If you chose another project name, use it after `-p` (`docker compose ls -a`
 lists the names). If a stack manager deployed the bank, remove the stack
 there instead and keep its volumes.
@@ -1304,7 +1350,9 @@ In PowerShell:
 docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
 ```
 
-Then `docker image rm <name>` for each line. The list includes the copies
+Then `docker image rm <name>` for each line. Docker refuses the
+image that the container left in step 4 runs on (`pseudolife-pg`, or the
+daemon's); leave that one until step 9. The list includes the copies
 that an update or a rerun of the installer keeps for a rollback.
 
 The build also left a build cache, which Docker does not label by project.
@@ -1359,15 +1407,8 @@ update (`pseudolife-mcp update`) set up.
 
 ### 9. Only when you are sure: delete the memory
 
-```bash
-docker volume rm <bank volume from step 1> <state volume from step 1>
-docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
-```
-
-Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
-without the volumes they open nothing.
-
-Delete only volumes that step 1 named. Leave every volume in place if:
+Delete only volumes that step 1 named. Leave every volume in place, and the
+container that holds them, if:
 
 - step 1 showed an error, or no line for the bank or for the state;
 - step 1 showed a line for both bank paths;
@@ -1376,6 +1417,26 @@ Delete only volumes that step 1 named. Leave every volume in place if:
 
 If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
+
+See which containers hold volumes of the bank, and which ones:
+
+```bash
+docker ps -a --no-trunc --filter label=org.pseudolife.keeps-volumes --format '{{.Names}}: {{.Mounts}}'
+```
+
+Usually that is one line, with the bank volume and the state volume from
+step 1. Leave a container that holds any other volume: that volume may be an
+earlier bank. Then keep `ops/.env` too, and leave a volume that Docker refuses
+to remove as in use.
+
+```bash
+docker rm -f <container from that list>
+docker volume rm <bank volume from step 1> <state volume from step 1>
+docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
+```
+
+Then delete the image that step 5 left, and `ops/.env` and the folder
+`~/.pseudolife-mcp/update-engine`: without the volumes they open nothing.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
 in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any

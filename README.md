@@ -110,16 +110,19 @@ In every mode:
   turns it off.
 - **What an agent reads from memory becomes part of its conversation**, so
   it goes wherever that agent's conversations go.
-- **Updates, backups and restores each need 8 GiB of free disk.**
+- **The bank is backed up every day** to `~/.pseudolife-mcp/backups`, by a
+  job that the installer or the next update adds to your computer's scheduler
+  ([the daily backup](docs/guide/configuration.md#the-daily-backup)). Those
+  backups are on the same disk as the bank.
+- **Updates and restores each need 8 GiB of free disk.**
 
 ### What it needs
 
-- **A 64-bit Intel or AMD machine for the bank:** Linux, or Docker Desktop
-  on Windows or on an Intel Mac. An arm64 machine is not supported as the
-  bank's host: the installer refuses arm64 Linux, and on an Apple silicon
-  Mac it goes on although the bank's images are built for x86_64 only. Such
-  a machine can use a bank that runs elsewhere
-  ([sharing one bank across machines](docs/guide/remote-bank.md)).
+- **A 64-bit machine for the bank.** Use Linux on x86_64 or arm64, or
+  Docker Desktop with Linux containers on x64 Windows, an Intel Mac or an
+  Apple silicon Mac. For ARM, choose a release that publishes both
+  [server images for arm64](docs/guide/install-and-move.md#daemon-engine).
+  You can also [share one bank across machines](docs/guide/remote-bank.md).
 - **Docker** with the Compose v2 and buildx plugins (Docker Desktop has
   both), and **Git**.
 - **At least one coding agent.** The installer connects Claude Code, Claude
@@ -225,10 +228,13 @@ your memory unless you say so. What an install leaves there:
   in the checkout holds the bank's password: keep it while you keep the
   volumes.
 - **In Docker:** the containers, their images, and a volume with the search
-  models.
+  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
+  the bank's volumes safe from `docker volume prune -a`.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
   or the Codex hooks, and, where the installer added one, a block of
   standing instructions.
+- **In your computer's scheduler:** the daily backup job, and a scheduled
+  update if you set one up.
 - **In your home folder:** the `pseudolife-mcp` client, and the folder
   `~/.pseudolife-mcp` with the login tokens.
 
@@ -257,7 +263,7 @@ order, with the exact command for each:
   ([the reference bank](docs/guide/memory-model.md#background-documents--the-reference-bank)).
 - **A second computer on the same memory**
   ([Sharing one bank across machines](docs/guide/remote-bank.md)).
-- **Backups and restore**, one command each
+- **A backup every day**, and restore with one command
   ([Backups](docs/guide/configuration.md#backups)).
 - **An agent board (experimental).** Sessions that work at the same time
   see each other and send each other messages. It does not lock files

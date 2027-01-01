@@ -17,8 +17,8 @@ from background_seed import seed_bank
 
 
 def register(harness):
-    class SessionReap(harness.Scenario):
-        name = "session-reap"
+    class SessionClose(harness.Scenario):
+        """What the registered scenarios below share; not one itself."""
         config_yaml = "memory:\n  dream:\n    enabled: false\n  retrieval_log:\n    enabled: false\n"
         env = {"PSEUDOLIFE_SESSION_IDLE_SECONDS": "0", "PSEUDOLIFE_SESSION_REAP_SECONDS": "0.2",
                "PSEUDOLIFE_SESSION_RESUME_SECONDS": "3600", "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "3600"}
@@ -28,6 +28,10 @@ def register(harness):
         resume_refusal = False
         auto_title = False
         native_validation = True
+
+        def prepare_home(self, home):
+            self.ci_fixture = True  # needs an embedder to become ready, not a real model
+            return super().prepare_home(home)
 
         def prepare_template(self, dsn):
             seed_bank(dsn, "sessions", auto_title=self.auto_title)
@@ -47,13 +51,23 @@ def register(harness):
                 settle, waiting = StableFor(REFRESH_SETTLE_S), "the session milestone"
                 while True:
                     waiting = "the session milestone"  # what this pass still lacks
+                    # A reaper tick writes each part in a commit of its own
+                    # and logs after the last, so only a bank read after that
+                    # line holds them all. One tick closes the sessions, the
+                    # next sweeps the empty one. A refused resume setting
+                    # logs an error instead: the second failing tick shows
+                    # that the first one's closes survive.
+                    log = daemon.log.read_text(errors="replace")
+                    written = log.count("session reaper error:") >= 2 if self.resume_refusal \
+                        else log.count("idle sessions closed or swept") >= 1 + self.sweep
                     state = dbstate.dump(dsn)
                     table = state["rows"]["public.episodes"]
                     episodes = [dict(zip(table["columns"], row)) for row in table["rows"]]
                     empty = [ep for ep in episodes if ep["session_key"] == "empty"]
                     work = [ep for ep in episodes if ep["session_key"] == "work"]
-                    reached = bool(work and all(ep["ended_at"] is not None for ep in work))
+                    reached = written and bool(work and all(ep["ended_at"] is not None for ep in work))
                     reached &= not empty if self.sweep else bool(empty and empty[0]["ended_at"] is not None)
+                    # Read again: a second dream while the bank was read counts.
                     triggers = daemon.log.read_text(errors="replace").count("session-end dream trigger:")
                     reached &= triggers == self.expected_triggers
                     if self.expected_triggers:
@@ -70,10 +84,6 @@ def register(harness):
                                                settle, time.monotonic())
                             if why:
                                 reached, waiting = False, why
-                    if self.resume_refusal:
-                        # Observe a second failing tick: the first tick's
-                        # durable closes survive and neither tick dreams.
-                        reached &= daemon.log.read_text(errors="replace").count("session reaper error:") >= 2
                     if reached: break
                     if time.monotonic() > deadline:
                         raise RuntimeError(f"{side} did not reach {self.name} milestone (waiting for "
@@ -160,28 +170,25 @@ def register(harness):
                            for k in set(tombs) - set(old)):
                     raise RuntimeError("empty sweep did not persist a tombstone")
 
-    class SessionSweep(SessionReap):
-        name = "session-sweep"
-        env = dict(SessionReap.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="0")
-        sweep = True
-
-    class ResumeRefusal(SessionReap):
+    class ResumeRefusal(SessionClose):
         name = "session-resume-refusal"
-        env = dict(SessionReap.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="bad")
+        env = dict(SessionClose.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="bad")
         expected_triggers = 0
         resume_refusal = True
         auto_title = True
 
-    class SessionRestart(SessionReap):
+    class SessionRestart(SessionClose):
         name = "session-restart"
         restart = True
         auto_title = True
 
-    class TombstoneRestart(SessionSweep):
+    class TombstoneRestart(SessionClose):
         name = "session-tombstone-restart"
+        env = dict(SessionClose.env, PSEUDOLIFE_SESSION_RESUME_SECONDS="0")
+        sweep = True
         restart = True
 
-    return {s.name: s for s in (SessionReap, SessionSweep, SessionRestart, TombstoneRestart, ResumeRefusal)}
+    return {s.name: s for s in (SessionRestart, TombstoneRestart, ResumeRefusal)}
 
 
 def session_rows(snapshot, table):
@@ -189,13 +196,27 @@ def session_rows(snapshot, table):
     return [dict(zip(data["columns"], row)) for row in data["rows"]]
 
 
+# What a session's close, sweep and dream write. The rest of the bank is not
+# this scenario's: a daemon that starts records other things there too, and
+# which ones changes with the releases.
+SESSION_TABLES = ("client_sessions", "episodes", "entries", "meta")
+SESSION_META = ("cortex_dream_cursor", "deferred_empty_roots", "episode_tombstones", "session_digest_cursor",
+                "writer_lease_epoch")
+
+
+def session_part(rows):
+    """``SESSION_TABLES`` of a dump's rows, meta cut down to ``SESSION_META``."""
+    part = {name: copy.deepcopy(rows[name]) for name in (f"public.{table}" for table in SESSION_TABLES)}
+    meta = part["public.meta"]
+    meta["rows"] = [row for row in meta["rows"] if row[0] in SESSION_META]
+    return part
+
+
 def validate_session_writes(state, before, sweep, auto_title, expected_triggers, *,
                             boots=1, raw=None):
-    """Compare the entire expected bank after closing the captured fixture."""
-    if differences := dbstate.diff(before.get("catalog", {}), state.get("catalog", {})):
-        raise RuntimeError(f"session lifecycle changed the seeded catalog: {differences[:8]}")
-    expected = copy.deepcopy(before["rows"])
-    observed = state["rows"]
+    """Compare every session, episode and entry, and the meta keys of
+    ``SESSION_META``, with the fixture as its close must leave it."""
+    expected, observed = session_part(before["rows"]), session_part(state["rows"])
     clients = session_rows(before, "client_sessions")
     roots = {row["session_key"]: row["episode_ids"][0] for row in clients
              if row["session_key"] in {"empty", "work"}}

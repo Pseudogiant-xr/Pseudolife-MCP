@@ -69,6 +69,14 @@ pub async fn sync_slots(
     Ok(out)
 }
 
+/// Deletes every row of `slots`, one transaction.
+pub(crate) async fn delete_slots(db: &Client, slots: &BTreeSet<SlotKey>) -> Result<()> {
+    crate::txn::run(db, |db| async move {
+        replace_slot_rows(db, slots, &[]).await.map(|_| ())
+    })
+    .await
+}
+
 /// The rows [`replace_slot_rows`] writes for `slots`, linked to their
 /// entities outside its transaction (`_link_entity_ids`: point lookups).
 pub(crate) async fn linked_rows<'a>(

@@ -209,6 +209,20 @@ prior executable-directory lookup; this follow-up does not claim macOS testing.
 | `json.loads` refusals Python makes and serde would not: integer literals over 4300 digits (CPython 3.11 `int_max_str_digits`), a leading U+FEFF; the context answer's RecursionError past nesting depth 978 (measured on CPython 3.11.9 against the oracle doctor) is `unavailable` | :476-503 |
 | No incidental mutation in read-only diagnostics: the only file a run leaves is the handshake shim's own `~/.pseudolife-mcp/handshake-cache/<sha256(url)[:16]>.json` (CLI-SHIM's file, written by the Python shim too). Explicit disposable proof owns and removes a separate fixture bank and directory. | shim.py:708-725, coordination_proof.py |
 
+## What an install set up and does not have (native only)
+
+Findings the Python doctor did not have. Those in the second column make the
+report not ok; an earlier `error` or `recovery` stays.
+
+| Line | Not ok | Ok |
+|---|---|---|
+| `dreams` | `/health` says `extractor: stalled`, or it says `configured` without a stall and `GET /api/dream/status?extractor=check` answers `unreachable` or `none` (the mode allows only an extractor that is not set) | `none`, `disabled` on `/health`, a fallback that serves, a stall for a refused connection, a host that did not resolve or was not reached, or a sign-out, once the check answers `answers`, an answer the check cannot judge (`unclear`, named), an older daemon that does not answer the question |
+| `claude_code_hooks` (only where Claude Code's own registration holds the server) | the plugin is listed and none of the folders it names is there | installed; the plugin switched off, `disableAllHooks` or a `CLAUDE.md` that names Pseudolife (`none, by choice`); no plugin and no Pseudolife hook in the settings (a note with the way on) |
+| `codex_hooks` | an enabled server entry in `config.toml`, no bundle and no plugin, and either the recorded answer `yes` or hook entries that name only files in the bundle's folder, which is not there | hooks off under `[features]`, the recorded answer `no`, the note that `--codex-hooks skip` leaves (`pseudolife/hooks-skipped.json`, which `update` does not read) or an `AGENTS.md` that names Pseudolife (`none, by choice`); no hooks and no answer (a note with both ways on); hooks that await approval |
+
+A file that cannot be read is no finding here; its own line names it. With no
+other error, `error` is `SetupIncomplete` and `recovery` holds the steps.
+
 ## Free items
 
 - The interpreter identity values (declared substitution below).

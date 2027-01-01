@@ -6,8 +6,8 @@
 //! earlier row's successor is never stored: it is the row of the same
 //! principal admitted on that thread now, so a chain of takeovers resolves
 //! to the current session in one lookup and cannot cycle, and the earlier
-//! row stops being superseded at its own next attach (spec 2026-12-09 board
-//! wake, §4.2).
+//! row stops being superseded at its own next attach unless it offers
+//! that same route and is refused as a duplicate (#2499).
 //!
 //! A row whose credential was revoked and not reissued takes no part (see
 //! [`BOUND`]), except that what it acknowledged stays settled ([`adopt`]).

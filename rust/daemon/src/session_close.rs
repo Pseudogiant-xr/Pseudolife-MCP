@@ -109,8 +109,11 @@ pub(crate) async fn auto_title(
             .collect();
         crate::session_title::derive_session_title(ws.log.episodes[root].started_at, &entries)
     };
-    if let Some(title) = title {
-        crate::episode_tools::retitle(ready, ws, root, &title).await;
+    let Some(title) = title else {
+        return;
+    };
+    if let Err(e) = crate::episode_tools::retitle(ready, ws, root, &title).await {
+        eprintln!("session title not set: {e}");
     }
 }
 

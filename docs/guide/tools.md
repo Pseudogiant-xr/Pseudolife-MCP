@@ -158,7 +158,9 @@ Five rows above are summaries. The rest of what those tools do follows.
 
 ### `memory_graph_review`
 
-- `relate` links a pair *and* dismisses its duplicate proposal in one call.
+- `relate` links a pair *and* marks it as no duplicate in one call, both or
+  neither. The analyzer then stops proposing the pair. A merge proposal that
+  is already queued for it stays pending.
 - Merge/entity decisions are audit-stamped `decided_by=agent` over MCP,
   `human` via Console.
 - `list` takes `scope=<memory source>` (the project scope of the Console's
@@ -166,7 +168,8 @@ Five rows above are summaries. The rest of what those tools do follows.
   carry that source. Queued proposals (`proposed_link` / `merge_candidate`
   / `junk_candidate`) always list. Omit it or pass `"all"` for everything;
   it is not a finding-kind filter.
-- `proposal_ids` settles many id-actions in one call.
+- `proposal_ids` settles many id-actions in one call, each on its own: an
+  error is reported beside its id, and the other ids keep their results.
 - An entity merge moves the pending proposals that named the folded entity
   onto the survivor under new ids, without their votes (or closes them with
   an audit row), so an id-action answering `not_pending` means list again.
@@ -235,8 +238,8 @@ when it hides any.
   - A match over `memory.delete_confirm_threshold` entries — default 20,
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
-  - Forgetting an entry also retires the dream edges and lessons it was
-    the last surviving source of, and each current or contested fact whose
+  - Forgetting an entry also retires dream links and lessons that depended
+    on it alone, and each current or contested fact whose
     every supplying note is forgotten or no longer current and nobody wrote
     or confirmed by hand
     (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
@@ -244,6 +247,16 @@ when it hides any.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - A link can also have support without a recorded note. For example, if
+    you use `memory_graph_review(action="relate")` and a dream later finds
+    the same link in a note, forgetting the note leaves the link in place.
+    This also works in the other order and across a merge.
+  - If a dream repeats a link without recording a source note, the link
+    stays even after you forget all its recorded notes. This can happen
+    when the dream spells a name differently from the note. To remove
+    the link itself, use `memory_graph_unrelate(src, relation, dst)`.
+    On upgrade to v63, links that already have recorded notes keep the
+    old rule. The bank cannot reconstruct other support they may have had.
   - Forgetting a note deletes the dated events that name it as their
     source. Forgetting a replacement clears its preview on older notes
     once no other note holds the same text. Those older notes stay
@@ -307,4 +320,4 @@ episodes, and full-table views all live there. Going deeper:
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
 | Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
-| Schema version | v62 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |
+| Schema version | v63 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |

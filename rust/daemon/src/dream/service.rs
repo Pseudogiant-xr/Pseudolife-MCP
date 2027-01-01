@@ -986,7 +986,7 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     // after `would_fire` was read; a healthy answer is then applied as if
     // one were. The stall tracker is process-local; the overdue rule
     // applies once a sweep runs (its tick sets the interval).
-    let (stall, last_stall) = super::run::StallTracker::status_view(
+    let (mut stall, last_stall) = super::run::StallTracker::status_view(
         &ready.dream_run.stall,
         extractor.get("primary_healthy"),
         endpoints.primary_url.as_deref(),
@@ -999,6 +999,9 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
             cfg.sweep_interval_seconds,
         ),
     );
+    if let Some(record) = stall.as_object_mut() {
+        ready.dream_run.add_retry(cfg, record);
+    }
     let notice = super::run::stall_line(stall.as_object(), None);
     out.insert("stall".into(), stall);
     out.insert("last_stall".into(), last_stall);

@@ -778,20 +778,7 @@ impl Update {
         ))
     }
     fn release_compose(&self, target: &str) -> Result<PathBuf> {
-        let base = std::env::var("PSEUDOLIFE_RELEASE_BASE_URL").unwrap_or_else(|_| {
-            "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download".into()
-        });
-        let parsed = reqwest::Url::parse(&base)
-            .map_err(|_| UpdateError::usage("invalid release asset URL"))?;
-        if parsed.scheme() != "https"
-            && !(parsed.scheme() == "http"
-                && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1")))
-        {
-            return Err(UpdateError::usage(
-                "release assets require HTTPS (or a loopback fixture endpoint)",
-            ));
-        }
-        let base = format!("{}/v{target}", base.trim_end_matches('/'));
+        let base = images::asset_base(target)?;
         let sums = seams::download(&format!("{base}/SHA256SUMS"))?
             .ok_or_else(|| self.missing_release_asset(target))?;
         let archive = seams::download(&format!("{base}/pseudolife-compose-{target}.tar.gz"))?
@@ -1197,9 +1184,10 @@ impl Update {
             // documents folder run here, after that updater's daemon step.
             self.documents_owner_of_running();
             self.clients(None, &format!("pseudolife-mcp=={target}"), before.as_ref());
+            self.interrupted_clients_by_hand(&target);
             return Ok(());
         }
-        self.refuse_unsupported_daemon_host()?;
+        self.check_daemon_images(&target)?;
         let labels = engine::host_labels(self, DAEMON_CONTAINER);
         let selected = if labels[engine::ENGINE_LABEL].as_str() == Some("rust") {
             "rust"
@@ -1217,6 +1205,9 @@ impl Update {
         // accepted activation so the next update can verify it.
         let activating = self.o.engine.is_some() || choice == "rust";
         if current.as_deref() == Some(&target) && !self.o.reinstall && choice == selected {
+            if self.interrupted_clients(&target) && !self.o.daemon_only {
+                return self.interrupted_clients_step(&target, before.as_ref());
+            }
             self.step(format!("the daemon already runs {target}; nothing to do (--reinstall to recreate it anyway, --clients-only for the shim and plugin)"));
             // The PostgreSQL definition can differ with no newer release (an
             // earlier update predates the step, or refused it for a reason
@@ -1298,9 +1289,28 @@ impl Update {
         }
         result
     }
+    /// The apps' step an interrupted update to `target` did not finish.
+    pub(super) fn interrupted_clients_step(
+        &mut self,
+        target: &str,
+        health: Option<&Value>,
+    ) -> Result<()> {
+        self.interrupted_still_ours(target)?;
+        self.refuse_tunnel_move_before_daemon()?;
+        if self.o.daemon_only {
+            return Ok(());
+        }
+        self.step(format!(
+            "finishing the unfinished update to {target}: the server is done, this computer's apps are left"
+        ));
+        self.documents_owner_of_running();
+        self.clients(None, &format!("pseudolife-mcp=={target}"), health);
+        self.interrupted_clients_ended();
+        Ok(())
+    }
     /// Refuses, before anything is pulled or changed, a release update of the
     /// daemon on a host its published images cannot run (issue #1872).
-    fn refuse_unsupported_daemon_host(&self) -> Result<()> {
+    fn check_daemon_images(&mut self, target: &str) -> Result<()> {
         #[cfg(test)]
         let (os, own_arch) = self
             .platform_probe
@@ -1317,10 +1327,15 @@ impl Update {
         } else {
             own_arch
         };
-        match unsupported_daemon_host(os, arch) {
-            Some(refusal) => Err(UpdateError::new(refusal)),
-            None => Ok(()),
+        if let Some(refusal) = unsupported_daemon_host(os, arch) {
+            #[cfg(test)]
+            let ready = images::ArmImages::parse(target, self.marker_probe.as_deref())?;
+            #[cfg(not(test))]
+            let ready = images::ArmImages::download(target)?;
+            self.arm_images = Some(ready.ok_or_else(|| UpdateError::new(refusal))?);
+            self.step("This update uses native linux/arm64 images for each service it recreates, including one now running under amd64 emulation. A service left unchanged keeps its current image.");
         }
+        Ok(())
     }
     /// The way out for a Python daemon that runs without a bearer: adding
     /// one changes its bearer settings, which only the explicit handover
@@ -1442,6 +1457,11 @@ impl Update {
                 .inspect_err(|_| self.legacy_attempt = true)?;
             if bank.pending() {
                 self.legacy_attempt = true;
+                if self.arm_images.is_some() {
+                    return Err(UpdateError::usage(
+                        "the archived Python importer runs only on Linux amd64. Finish the import on an amd64 host, then restore a verified backup on this host. Nothing was deployed",
+                    ));
+                }
                 let schema = bank.schema.ok_or_else(|| UpdateError::usage(
                     "the bank's schema version is unreadable; restore a verified backup of this bank before retrying; nothing was deployed",
                 ))?;
@@ -1527,6 +1547,9 @@ impl Update {
             before_recreate,
             postgres_plan.as_ref(),
         )?;
+        if let Some(plan) = &postgres_plan {
+            self.postgres_retire(plan);
+        }
         Ok(())
     }
 
@@ -1579,6 +1602,9 @@ impl Update {
             &env,
             "cannot resolve the Compose project; check its files and env file, then retry; nothing was changed",
         )?;
+        // Without it PostgreSQL still moves, under a rollback tag that names
+        // no project and that no retention removes.
+        let _ = self.set_rollback_scope(&config, &context.running);
         let daemon = context.running["Id"]
             .as_str()
             .unwrap_or(DAEMON_CONTAINER)
@@ -1589,7 +1615,27 @@ impl Update {
             return Ok(());
         }
         self.ordinary_backup(context.checkout.as_deref(), &config, &pg, &daemon)?;
-        let restore = self.postgres_apply(&plan, &daemon)?;
+        self.interrupted_sweep(None);
+        self.interrupted = Some(interrupted::Note {
+            format: interrupted::FORMAT,
+            phase: interrupted::Phase::Postgres,
+            updater: 0,
+            target: target.to_owned(),
+            previous: Some(target.to_owned()),
+            project,
+            old_daemon: daemon.clone(),
+            service: None,
+            schema: None,
+            schema_before: self.schema_before,
+            postgres: None,
+            daemon_only: true,
+            go_back: vec![],
+        });
+        let applied = self.postgres_apply(&plan, &daemon);
+        if applied.is_err() {
+            self.interrupted_postgres_ended();
+        }
+        let restore = applied?;
         // Only PostgreSQL moved, so its restore command is this run's whole
         // rollback: shown when the daemon does not recover, and kept in the
         // report either way.
@@ -1601,6 +1647,7 @@ impl Update {
         // PostgreSQL definition is what it cannot run on: the previous
         // container goes back.
         let settled = self.postgres_settle(&plan, &daemon, false);
+        self.interrupted_postgres_ended();
         if !settled.kept || settled.signal != 0 {
             let mut message = if settled.kept {
                 format!(
@@ -1632,6 +1679,7 @@ impl Update {
             }
             let _ = std::io::stdout().flush();
         }
+        self.postgres_retire(&plan);
         Ok(())
     }
 
@@ -1673,7 +1721,7 @@ impl Update {
     fn pull_release_image(&mut self, image: &str, choice: &str, target: &str) -> Result<()> {
         let fresh = self.defaulted_engine && image != IMPORT_IMAGE && {
             let (code, out) = self.docker_call(&["image", "inspect", image]);
-            code != 0 && out.to_lowercase().contains("no such image")
+            code != 0 && postgres::no_such_image(&out)
         };
         self.step(format!("pulling {image}..."));
         if self
@@ -1712,6 +1760,7 @@ impl Update {
             }
             return Err(UpdateError::new(message));
         }
+        self.verify_arm_image(image)?;
         if fresh {
             self.default_pulled = Some(image.into());
         }
@@ -1873,6 +1922,7 @@ impl Update {
                 .ok_or_else(|| UpdateError::new(NO_PUBLISHED_RELEASE))?;
             self.report.target = Some(target.clone());
             self.refuse_downgrade(Some(IMPORT_VERSION), &target)?;
+            self.check_daemon_images(&target)?;
             let before = self.daemon_health();
             let previous = previous.or_else(|| {
                 before
@@ -2191,6 +2241,38 @@ impl Update {
             self.rollback_lines.extend(self.schema_rollback_note());
         }
         self.report.rollback = json!({"tag":rollback,"image_id":running_id,"state":"tagged","overlay":rollback_file,"backup":backups});
+        let activation = uuid::Uuid::new_v4().simple().to_string();
+        let mut service = json!({"image":image});
+        if self.arm_images.is_some() {
+            service["platform"] = json!("linux/arm64");
+        }
+        if token.is_some() {
+            service["labels"] = json!({(engine::ENGINE_LABEL):choice,(engine::ACTIVATION_LABEL):activation,(engine::RELEASE_LABEL):version});
+        }
+        // From the first replacement on, a cut run leaves its next one a note
+        // (`interrupted`). A legacy import keeps its own record.
+        self.interrupted_sweep(None);
+        self.interrupted =
+            (matches!(stage, ReleaseStage::Ordinary) && token.is_some()).then(|| {
+                interrupted::Note {
+                    format: interrupted::FORMAT,
+                    phase: interrupted::Phase::Daemon,
+                    updater: 0,
+                    target: version.to_owned(),
+                    previous: current.map(str::to_owned),
+                    project: context.running["Config"]["Labels"]["com.docker.compose.project"]
+                        .as_str()
+                        .unwrap_or("pseudolife-mcp")
+                        .to_owned(),
+                    old_daemon: daemon.to_owned(),
+                    service: Some(service.clone()),
+                    schema,
+                    schema_before: self.schema_before,
+                    postgres: None,
+                    daemon_only: self.o.daemon_only,
+                    go_back: interrupted::way_back(&self.rollback_lines, &backups),
+                }
+            });
         self.prune_rollbacks(PYTHON_IMAGE);
         self.prune_rollbacks(RUST_IMAGE);
         // After every refusal the daemon's rollback tag can raise (those say
@@ -2200,22 +2282,28 @@ impl Update {
             Some(plan) => {
                 // On an error the daemon was not moved: none of its rollback
                 // lines apply (an unattended notice would print them).
-                let restore = self.postgres_apply(plan, daemon).inspect_err(|_| {
+                let applied = self.postgres_apply(plan, daemon);
+                if applied.is_err() {
                     self.rollback_lines.clear();
-                })?;
+                    self.interrupted_postgres_ended();
+                }
+                let restore = applied?;
                 self.rollback_lines.extend([
                     "      PostgreSQL's previous container, if it is wanted back too:".into(),
                     format!("      {restore}"),
                 ]);
                 // The PostgreSQL wait can take minutes: an unattended run reads
                 // the board again before the daemon is recreated.
-                if let Some(callback) = before_recreate.as_mut()
-                    && let Err(mut error) = callback()
-                {
+                let ready = match before_recreate.as_mut() {
+                    Some(callback) => callback(),
+                    None => Ok(()),
+                };
+                if let Err(mut error) = ready.and_then(|()| self.interrupted_daemon()) {
                     // PostgreSQL restarted under the daemon this run now holds
                     // off recreating: it must answer again before the run ends,
                     // or the previous PostgreSQL container goes back.
                     let settled = self.postgres_settle(plan, daemon, false);
+                    self.interrupted_postgres_ended();
                     error.message = if settled.kept {
                         format!(
                             "{}\nPostgreSQL is on this release's definition already and {}; the daemon was not moved.{}",
@@ -2242,13 +2330,18 @@ impl Update {
                 }
                 true
             }
-            None => false,
+            None => {
+                if let Err(error) = self.interrupted_daemon() {
+                    self.rollback_lines.clear();
+                    self.interrupted = None;
+                    return Err(UpdateError::new(format!(
+                        "{}. Nothing was deployed",
+                        error.message
+                    )));
+                }
+                false
+            }
         };
-        let activation = uuid::Uuid::new_v4().simple().to_string();
-        let mut service = json!({"image":image});
-        if token.is_some() {
-            service["labels"] = json!({(engine::ENGINE_LABEL):choice,(engine::ACTIVATION_LABEL):activation,(engine::RELEASE_LABEL):version});
-        }
         if matches!(stage, ReleaseStage::Import(_)) {
             // The archived entrypoint can migrate ownership as root. The
             // updater already backed up and checked the volume above.
@@ -2257,8 +2350,11 @@ impl Update {
         }
         let candidate = data_dir()
             .join("update-engine")
-            .join(format!("docker-compose.engine-candidate-{activation}.json"));
-        engine::write_overlay(&candidate, &service).map_err(|e| self.rollback_error(e.message))?;
+            .join(format!("{}{activation}.json", interrupted::CANDIDATE));
+        if let Err(error) = engine::write_overlay(&candidate, &service) {
+            self.interrupted_clear();
+            return Err(self.rollback_error(error.message));
+        }
         let result = (|| -> Result<Value> {
             self.save_import_activation(stage, &context.running, &activation, image)?;
             let mut args = vec!["compose".into()];
@@ -2271,7 +2367,7 @@ impl Update {
                 "--no-deps".into(),
                 "--no-build".into(),
             ]);
-            if !matches!(stage, ReleaseStage::Ordinary) {
+            if self.arm_images.is_some() || !matches!(stage, ReleaseStage::Ordinary) {
                 args.extend(["--pull".into(), "never".into()]);
             }
             args.push(DAEMON_SERVICE.into());
@@ -2290,7 +2386,7 @@ impl Update {
                 }
                 ReleaseStage::Ordinary => {}
             }
-            if self.command(&args, Some(&env), 3600, true).0 != 0 {
+            if self.command_holding_lock(&args, Some(&env), 3600, true).0 != 0 {
                 return Err(UpdateError::new("daemon recreate failed"));
             }
             let health = if let Some(token) = token {
@@ -2307,6 +2403,7 @@ impl Update {
             }
             if service.get("labels").is_some() {
                 engine::write_overlay(&engine::release_accepted(), &service)?;
+                self.interrupted_accepted();
             }
             if matches!(stage, ReleaseStage::AfterImport(_))
                 && let Err(error) = fs::remove_file(ImportRecovery::pending_path())
@@ -2319,14 +2416,47 @@ impl Update {
                     self.hooks_changed_note(previous, Some(&health));
                 } else {
                     self.clients(None, &format!("pseudolife-mcp=={target}"), Some(&health));
+                    self.interrupted_clients_ended();
                 }
             }
             Ok(health)
         })();
-        if fs::remove_file(&candidate).is_err() {
+        // Gone already when the run cleared its note (`interrupted_sweep`).
+        if let Err(error) = fs::remove_file(&candidate)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
             self.warn("could not remove the temporary engine overlay; the rollback instructions remain usable");
         }
-        result.map_err(|e| self.rollback_error(e.message))
+        result.map_err(|e| {
+            let mut error = self.rollback_error(e.message);
+            if self.interrupted.is_some() {
+                error.message.push_str("\nOr run pseudolife-mcp update again: it checks the server once more and finishes this update, or says that it cannot");
+            }
+            error
+        })
+    }
+    /// Says that the new server passed, and the way back from it.
+    pub(super) fn healthy(&mut self, health: &Value) {
+        if self
+            .schema_before
+            .zip(health["schema"].as_i64())
+            .is_some_and(|(a, b)| b > a)
+        {
+            self.report.rollback["restore_required"] = json!(true);
+        }
+        self.step(format!(
+            "healthy. version={} schema={} persist_errors={}",
+            health["version"].as_str().unwrap_or("unknown"),
+            health["schema"],
+            health["persist_errors"]
+        ));
+        if !self.o.as_json && !self.rollback_lines.is_empty() {
+            let _ = output("    Rolled-back deploy if ever needed:\n", false);
+            for line in &self.rollback_lines {
+                let _ = output(&format!("{line}\n"), false);
+            }
+            let _ = std::io::stdout().flush();
+        }
     }
     pub fn wait_health(
         &mut self,
@@ -2365,26 +2495,7 @@ impl Update {
             if let Some(failed) = failed {
                 reason = failed;
             } else if let Some(health) = health {
-                if self
-                    .schema_before
-                    .zip(health["schema"].as_i64())
-                    .is_some_and(|(a, b)| b > a)
-                {
-                    self.report.rollback["restore_required"] = json!(true);
-                }
-                self.step(format!(
-                    "healthy. version={} schema={} persist_errors={}",
-                    health["version"].as_str().unwrap_or("unknown"),
-                    health["schema"],
-                    health["persist_errors"]
-                ));
-                if !self.o.as_json && !self.rollback_lines.is_empty() {
-                    let _ = output("    Rolled-back deploy if ever needed:\n", false);
-                    for line in &self.rollback_lines {
-                        let _ = output(&format!("{line}\n"), false);
-                    }
-                    let _ = std::io::stdout().flush();
-                }
+                self.healthy(&health);
                 return Ok(health);
             }
             #[cfg(unix)]
@@ -2689,7 +2800,7 @@ pub(super) fn gate_failure(
 
 /// The running daemon's environment shaped as a Compose config, so its own
 /// bearer is read the same way as the configured one.
-fn running_config(running: &Value) -> Value {
+pub(super) fn running_config(running: &Value) -> Value {
     let mut env = serde_json::Map::new();
     for item in running["Config"]["Env"].as_array().into_iter().flatten() {
         if let Some((key, value)) = item.as_str().and_then(|s| s.split_once('=')) {
@@ -2898,14 +3009,10 @@ fn config_check_args(config: &Value, volume_exists: impl Fn(&str) -> bool) -> Ve
 /// The engine a Docker host that never chose one gets (G2). A host chose when
 /// it runs Rust or recorded an accepted selection (`--engine python` leaves one).
 pub(super) const DEFAULT_ENGINE: &str = "rust";
-/// The daemon and PostgreSQL images are published for linux/amd64 only, so
-/// an arm64 Linux host cannot run the daemon (issue #1872; the maintainer
-/// left arm64 daemon hosts unsupported on 23 November 2026). The refusal for
-/// such a host, or nothing for any other: `os` is this build's (macOS and
-/// Windows are not this case) and `arch` the Docker engine's. Updating this
-/// machine's client alone (`--clients-only`) never reaches this check.
+/// Advice for a release without native ARM images. A client-only
+/// update never reaches the server image check.
 pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
-    (os == "linux" && matches!(arch, "aarch64" | "arm64")).then(|| {
+    (matches!(os, "linux" | "macos") && matches!(arch, "aarch64" | "arm64")).then(|| {
         format!("this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux {arch}. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed")
     })
 }
@@ -3562,6 +3669,31 @@ mod retired_image_tests {
             text.contains("--checkout <that checkout> --daemon-only --allow-auth-change --env-file <that checkout>/ops/.env"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn arm_pull_checks_the_native_image_against_the_marker() {
+        let mut update = Update::new(Options::default());
+        let digest = format!("sha256:{}", "1".repeat(64));
+        let marker = json!({
+            "version":"1.2.3", "commit":"a".repeat(40),
+            "platforms":["linux/amd64","linux/arm64"],
+            "images":{"pseudolife-daemon-rust":digest, "pseudolife-pg":format!("sha256:{}", "2".repeat(64))}
+        });
+        update.arm_images =
+            images::ArmImages::parse("1.2.3", Some(marker.to_string().as_bytes())).unwrap();
+        update.command_probe = Some(|args| match args[0].as_str() {
+            "pull" => (0, String::new()),
+            "image" => (
+                0,
+                format!(r#"linux/arm64 ["{RUST_IMAGE}@sha256:{}"]"#, "1".repeat(64)),
+            ),
+            _ => panic!("unexpected docker call {args:?}"),
+        });
+        let tag = format!("{RUST_IMAGE}:1.2.3");
+        update.pull_release_image(&tag, "rust", "1.2.3").unwrap();
+        update.command_probe = Some(|_| (0, "linux/amd64 []".into()));
+        assert!(update.pull_release_image(&tag, "rust", "1.2.3").is_err());
     }
 
     #[test]

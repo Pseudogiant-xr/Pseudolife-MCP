@@ -104,6 +104,7 @@ async fn briefing(req: &mut Request<'_>) -> Response {
         project: crate::briefing::project_name(req.params.get("project").map(String::as_str)),
         include_dream_stall: true,
         include_review_queue: true,
+        backup_notice: crate::backup_notice::line(&app.service.data_dir),
     };
     match crate::briefing::session_briefing(&ready, &app.service.runtime_config(), &opts).await {
         Ok(out) => json_response(200, &Value::Object(out)),

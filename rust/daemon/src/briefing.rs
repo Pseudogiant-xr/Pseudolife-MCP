@@ -30,6 +30,8 @@ pub struct BriefingOptions {
     pub project: Option<String>,
     pub include_dream_stall: bool,
     pub include_review_queue: bool,
+    /// `backup_notice::line`, for a caller whose own prefix does not say it.
+    pub backup_notice: String,
 }
 
 /// The hook's call: no unsure items, no coordination (its own hook), and
@@ -42,6 +44,7 @@ pub const HOOK_OPTIONS: BriefingOptions = BriefingOptions {
     project: None,
     include_dream_stall: false,
     include_review_queue: false,
+    backup_notice: String::new(),
 };
 
 /// Python truthiness of a JSON value.
@@ -626,14 +629,18 @@ pub(crate) fn dream_stall_line_with_for_tests(
 }
 
 /// `dream_stall_state()["stall"]`.
-pub fn current_stall(ready: &Ready) -> Value {
-    ready
+pub fn current_stall(ready: &Ready, config: &Config) -> Value {
+    let mut stall = ready
         .dream_run
         .stall
         .lock()
         .expect("stall lock")
         .snapshot()
-        .0
+        .0;
+    if let Some(record) = stall.as_object_mut() {
+        ready.dream_run.add_retry(&config.dream, record);
+    }
+    stall
 }
 
 /// The SessionStart order of briefing sections (`_STARTUP_ORDER`).
@@ -1145,9 +1152,9 @@ pub async fn session_briefing(
         recap.as_ref(),
         coordination,
     )?;
-    let mut notices: Vec<String> = Vec::new();
+    let mut notices: Vec<String> = vec![opts.backup_notice.clone()];
     if opts.include_dream_stall {
-        notices.push(dream_stall_line(&current_stall(ready)));
+        notices.push(dream_stall_line(&current_stall(ready, config)));
     }
     if opts.include_review_queue {
         let health = crate::dream::service::review_queue_health(

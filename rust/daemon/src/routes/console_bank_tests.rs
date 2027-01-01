@@ -329,6 +329,10 @@ fn console_reads_take_their_parameters_through_the_route() {
 }
 
 async fn console_reads() {
+    // An extractor address nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("http://{}/v1", closed.local_addr().unwrap());
+    drop(closed);
     let (svc, ready) = bank(|c| {
         c.memory.recall.default_hops = 2;
         c.memory.recall.default_top_k = 1;
@@ -337,9 +341,24 @@ async fn console_reads() {
         c.memory.recall.time_budget_seconds = 0.0;
         // Every note is a search hit, so the width alone sets the count.
         c.memory.search.min_score = 0.0;
+        // No pass runs here; only doctor's question below dials it.
+        c.dream.extractor_base_url = Some(nowhere);
+        c.dream.extractor_model = Some("extractor".into());
+        c.dream.extractor_mode = "primary".into();
     })
     .await;
     let open = app(&svc, None);
+    // `extractor=check` answers that alone; the plain status is as it was.
+    let (status, body) = get(&open, "/api/dream/status?extractor=check").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+    assert_eq!(body["extractor_check"]["state"], "unreachable", "{body}");
+    let line = body["extractor_check"]["line"].as_str().unwrap();
+    assert!(line.contains("refused the connection"), "{line}");
+    let (status, body) = get(&open, "/api/dream/status").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("extractor_check").is_none(), "{body}");
+    assert!(body.as_object().unwrap().len() > 1, "{body}");
     let notes = [
         "The web app runs on host-1 in the main rack.",
         "The web app keeps its sessions in Postgres.",
@@ -867,4 +886,88 @@ async fn a_lessons_page_marks_the_lessons_whose_facts_changed() {
     let mut briefed = told(&json!({"entries": briefing["lessons"]}));
     briefed.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(briefed, want, "the session-start briefing");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn overview_distinguishes_an_empty_bank_from_one_it_cannot_open() {
+    let (svc, _) = bank(|_| {}).await;
+    let (status, body) = get(&app(&svc, None), "/api/overview").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["counts"]["entries"], 0);
+    assert_eq!(body["counts"]["facts"], 0);
+
+    let refused = crate::http::tests::mcp_refusal_app();
+    let (status, body) = send(
+        &refused,
+        "GET",
+        "/api/overview",
+        &[("authorization", "Bearer fixture-token")],
+        "",
+    )
+    .await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body, json!({"error": "bank_unavailable"}));
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn episodes_report_the_total_before_the_limit() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    add_ended_sessions(&ready, "session", 3).await;
+    for (limit, count) in [(2, 2), (3, 3), (-1, 3)] {
+        let (status, body) = get(&app, &format!("/api/episodes?limit={limit}")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["total"], 3, "{body}");
+        assert_eq!(body["count"], count);
+        assert_eq!(body["episodes"].as_array().unwrap().len(), count);
+        assert_eq!(body["truncated"], count < 3);
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn wiki_facts_name_their_own_history_slots() {
+    let (svc, _) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    for (name, old) in [("Orion", "red"), ("gateway", "blue"), ("port:east", "gold")] {
+        if name == "gateway" {
+            crate::read::fact_get::alias_tests::alias(&app, "Orion", name).await;
+        }
+        for value in [old, "green"] {
+            let result = call(
+                &app,
+                "memory_fact_set",
+                json!({"entity": name, "attribute": "colour", "value": value}),
+            )
+            .await;
+            assert!(result.get("error").is_none(), "{result}");
+        }
+    }
+    for (name, count) in [("Orion", 2), ("gateway", 2), ("port-east", 1)] {
+        let (status, page) = get(&app, &format!("/api/wiki?entity={name}")).await;
+        assert_eq!(status, 200, "{page}");
+        let facts = page["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), count, "{page}");
+        for fact in facts {
+            assert_eq!(fact["history_available"], true);
+            let entity = fact["entity"].as_str().expect("stored fact name");
+            let query = form_urlencoded::Serializer::new(String::new())
+                .append_pair("entity", entity)
+                .append_pair("attribute", fact["attribute"].as_str().unwrap())
+                .finish();
+            let (status, history) = get(&app, &format!("/api/facts/history?{query}")).await;
+            assert_eq!(status, 200, "{history}");
+            assert_eq!(history["count"], 2, "{history}");
+            let old = match entity {
+                "Orion" => "red",
+                "gateway" => "blue",
+                "port:east" => "gold",
+                _ => panic!("unexpected fact name {entity}"),
+            };
+            assert_eq!(history["versions"][0]["value"], old);
+            assert_eq!(history["versions"][1]["value"], "green");
+        }
+    }
 }

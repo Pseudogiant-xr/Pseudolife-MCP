@@ -337,6 +337,25 @@ fn record_answer(home: &Path, answer: Consent) -> Option<String> {
         })
 }
 
+/// Records what the user answered, and that they set Codex up without hooks
+/// (`--source skip`), which `doctor` must be able to tell from hooks that
+/// failed to install. The skip says nothing about hooks that are approved
+/// already, so it is never recorded as an answer.
+fn record_choice(home: &Path, skip: bool, answer: Option<Consent>) -> Option<String> {
+    let answered = answer.and_then(|answer| record_answer(home, answer));
+    let noted = crate::setup::codex_hook_consent::note_skip(home, skip)
+        .err()
+        .map(|error| {
+            format!(
+                "Whether you want Codex hooks could not be recorded ({error}), so pseudolife-mcp doctor may report them wrongly; rerun the installer to record it."
+            )
+        });
+    match (answered, noted) {
+        (Some(answered), Some(noted)) => Some(format!("{answered}\n{noted}")),
+        (answered, noted) => answered.or(noted),
+    }
+}
+
 pub async fn inventory(client: &mut impl Rpc, cwd: &Path) -> Result<(Value, Vec<Hook>), Fail> {
     let config = client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
@@ -876,6 +895,8 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         Err(message) => return super::codex_config::usage(&message, USAGE),
     };
     let terminal = io::stdin().is_terminal();
+    // Read before the menu, which turns an unclear reply into a skip too.
+    let skip = options.source == "skip";
     let (approved, fallback_allowed, answer) = consent_answer(
         &mut options,
         terminal,
@@ -883,8 +904,8 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         &mut io::stderr().lock(),
     );
     let home = super::codex_config::codex_home();
-    if let (Ok(home), Some(answer)) = (&home, answer)
-        && let Some(line) = record_answer(home, answer)
+    if let Ok(home) = &home
+        && let Some(line) = record_choice(home, skip, answer)
     {
         let _ = writeln!(io::stderr().lock(), "{line}");
     }

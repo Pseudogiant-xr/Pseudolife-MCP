@@ -23,6 +23,8 @@ pub(crate) const NAMES: Names<'static> = Names {
     client_unit: CLIENT_UNIT,
 };
 
+#[path = "backup_job.rs"]
+pub(crate) mod backup_job;
 #[path = "reschedule.rs"]
 mod reschedule;
 pub(crate) use reschedule::{
@@ -416,6 +418,19 @@ fn install_systemd(
     minute: u8,
     argv: &[String],
     environment: &[String],
+    run: impl FnMut(&[String]) -> (i32, String),
+) -> Result<()> {
+    let body = service_body(name, argv, environment)?;
+    install_units(unit_dir, name, &body, &timer_body(name, hour, minute), run)
+}
+
+/// Write `<name>.service` and `<name>.timer` and enable the timer; on a
+/// failure the files that were there before are back.
+fn install_units(
+    unit_dir: &Path,
+    name: &str,
+    body: &str,
+    timer_body: &str,
     mut run: impl FnMut(&[String]) -> (i32, String),
 ) -> Result<()> {
     let service = unit_dir.join(format!("{name}.service"));
@@ -429,8 +444,6 @@ fn install_systemd(
     };
     let old_service = previous(&service)?;
     let old_timer = previous(&timer)?;
-    let body = service_body(name, argv, environment)?;
-    let timer_body = timer_body(name, hour, minute);
     let result = (|| {
         atomic_unit(&service, body.as_bytes())?;
         crate::fault::point();
@@ -448,7 +461,7 @@ fn install_systemd(
         ] {
             if run(&command).0 != 0 {
                 return Err(UpdateError::usage(
-                    "systemctl --user could not install the unattended timer; check your user systemd session and run --schedule again",
+                    "systemctl --user could not install the timer; check your user systemd session and run --schedule again",
                 ));
             }
             crate::fault::point();

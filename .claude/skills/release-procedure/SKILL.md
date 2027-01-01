@@ -153,9 +153,9 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    (`release_version.py check --tag`), and checks that both native crate
    versions match, before anything builds (issue #185). The native jobs then
    build, verify and attach the five native CLI archives, the Compose bundle
-   and `SHA256SUMS` to the release, while `rust-image-build` builds the Rust
-   daemon image into a workflow artifact. Only after that attachment and that
-   build succeed does the `approve` job ask for approval in the protected `release`
+   and `SHA256SUMS` to the release, while `rust-image-build` and
+   `rust-image-build-arm64` each build a native Rust daemon archive.
+   Only after that attachment and both builds succeed does the `approve` job ask for approval in the protected `release`
    environment: the maintainer approves a release whose archives are already
    public, and nothing after it publishes without that click. The approval
    releases the PostgreSQL and Rust daemon images (`images`, `rust-image`),
@@ -173,14 +173,14 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    package it points at; marking it deprecated with a pointer to the native
    install is separate work. No release job publishes to the registry; do
    not run `mcp-publisher` for a release.
-5. **GHCR images — automated.** The `images` job in `release.yml`
-   (downstream of the human-approved `approve` gate) builds and pushes the
-   PostgreSQL image by digest, refuses it unless its OS release, C and ICU
-   libraries and PostgreSQL major match `ops/pg-image-identity.json` and the
-   previous release's image (`rust/ci/pg_image_identity.py`; a mismatch is a
-   bank migration, #2225, not a release), and only then tags it
-   `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}`, all with the
-   repo-scoped `GITHUB_TOKEN` — no stored secret. Since 0.26.0 no release
+5. **GHCR images — automated.** After approval, the two PostgreSQL
+   builds probe the native amd64 and arm64 images against the shared
+   `ops/pg-image-identity.json` baseline. Each probes the previous image
+   where that platform exists. A different OS release, C or ICU library
+   or PostgreSQL major requires the bank migration in #2225. The `images`
+   job publishes both manifests under one index at
+   `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}`.
+   Since 0.26.0 no release
    publishes the retired Python daemon image
    `ghcr.io/pseudogiant-xr/pseudolife-daemon` (its earlier tags stay, and
    legacy bank imports run the archived 0.23.1 image by digest), so do not
@@ -192,8 +192,8 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    **Rust artifacts.** Every release publishes the separate
    `pseudolife-daemon-rust:<version>` image, downstream of the human-approved
    `approve` job (the native archives come before it); no repository
-   variable gates it. The image itself is built before the approval, and
-   `rust-image` publishes those same bytes (`rust/ci/release_image.py`). Since 0.23.0 the Rust daemon is the default Docker
+   variable gates it. Both native builds precede approval, and
+   `rust-image` publishes one index referencing both checked manifests (`rust/ci/release_image.py`). Since 0.23.0 the Rust daemon is the default Docker
    engine: with the image published, install and
    release-mode `pseudolife-mcp update` select it and move a host still on
    the retired Python daemon to it (release mode refuses `--engine python`).
@@ -213,8 +213,11 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    the five native CLI archives, Compose bundle, `SHA256SUMS` and
    `RELEASE-READY.json` each appear once with state `uploaded` and a positive
    size. Use `gh release download v<version> --pattern RELEASE-READY.json` to
-   verify the marker's version and commit match the tag and its digests match
-   the published PostgreSQL and Rust daemon images.
+   verify the marker's version and commit match the tag. Check that
+   `platforms` lists `linux/amd64` and `linux/arm64`. For each version tag,
+   compare the marker digest to the index digest from
+   `docker buildx imagetools inspect <image>` and check for both runnable
+   platforms. Verify the PostgreSQL `18` alias names the same index.
    The `images` and `rust-image` jobs must both succeed: if either fails, no
    marker is attached, and native clients and daemons never learn of the
    release. The build-only dispatch verifies the archive bundle and skips the
@@ -229,8 +232,10 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    first. The native build and bundle jobs must compile and execute the
    version command for each unpacked target binary and verify the complete
    Compose and checksum artifact. The native matrix checks the crate
-   versions. Dispatch skips `guards`, the approval, GHCR, GitHub asset
-   attachment and the readiness marker. The
+   versions. Dispatch checks both native builds and assembles each index
+   locally. Enable `prove_bank` to exchange synthetic dumps in both
+   directions. Dispatch skips `guards`, approval, GHCR publication,
+   GitHub asset attachment and the readiness marker. The
    build-only dispatch does not run `guards`, so the tag check
    (`release_version.py check --tag`) first runs on hosted CI at the real
    release. After an

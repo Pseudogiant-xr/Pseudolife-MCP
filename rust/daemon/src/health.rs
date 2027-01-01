@@ -275,9 +275,11 @@ pub fn stall_fields(stall: &Map<String, Value>) -> Value {
 }
 
 /// `_dream_stall`: the open stall record, read without the service lock.
-fn open_stall(svc: &Service) -> Option<Map<String, Value>> {
-    let tracker = svc.dream_run().stall.lock().ok()?;
-    tracker.snapshot().0.as_object().cloned()
+fn open_stall(svc: &Service, cfg: &DreamConfig) -> Option<Map<String, Value>> {
+    let state = svc.dream_run();
+    let mut record = state.stall.lock().ok()?.snapshot().0.as_object()?.clone();
+    state.add_retry(cfg, &mut record);
+    Some(record)
 }
 
 /// `_dream_tracking_error`'s code (the text before the first colon; the
@@ -449,8 +451,10 @@ pub async fn payload(
     // `extractor` and `stall` never touch `status`: a bank whose dreams
     // stopped is still serving, and a 503 would have the healthcheck
     // restart it.
-    let stall = open_stall(svc).filter(|_| !crate::mutants::active("health-no-stall"));
-    let extractor = extractor(&svc.runtime_config().dream, stall.as_ref());
+    let config = svc.runtime_config();
+    let stall =
+        open_stall(svc, &config.dream).filter(|_| !crate::mutants::active("health-no-stall"));
+    let extractor = extractor(&config.dream, stall.as_ref());
     p.insert("extractor".into(), json!(extractor));
     if let Some(s) = stall
         .as_ref()
@@ -490,6 +494,11 @@ pub async fn payload(
         .clone()
     {
         p.insert("counters_import_required".into(), json!(step));
+    }
+    // The daemon serves the bank as the version before did.
+    // Known once the bank is open, also when the model cannot be loaded.
+    if let Some(notice) = snap.storage.as_ref().and_then(|s| s.old_names) {
+        p.insert("old_names_warning".into(), json!(notice));
     }
     let memory = memory_headroom(Path::new("/sys/fs/cgroup"), Path::new("/proc/self"));
     if memory["near_limit"] == json!(true) {
@@ -644,6 +653,80 @@ mod tests {
         let at = |k: &str| keys.iter().position(|x| *x == k).unwrap();
         assert_eq!(at("console_signin"), at("persist_errors") + 1);
         assert_eq!(p["console_signin"], json!({"link": true, "passkey": false}));
+    }
+
+    /// The settings and the build a monitor reads, none at its default.
+    /// A retired setting and an unknown section do not stop the daemon.
+    #[tokio::test]
+    async fn payload_reports_the_settings_and_the_build() {
+        let data = dir("settings");
+        let shown = |yaml: &str, set: &[(&'static str, &'static str)], auth: bool| {
+            let set = set.to_vec();
+            let look = move |k: &str| set.iter().find(|v| v.0 == k).map(|v| v.1.to_string());
+            Service::new(
+                crate::config::load_str(yaml).unwrap(),
+                crate::config::DaemonEnv::from_env(&look).unwrap(),
+                data.clone(),
+                String::new(),
+                auth,
+            )
+        };
+        let principals = crate::auth::PrincipalStore::new();
+        let service = shown(
+            "memory:\n  dream:\n    enabled: false\n\
+             coordination:\n  enabled: false\n  wake:\n    per_recipient_per_hour: 7\n    \
+             urgent_per_sender_per_hour: 2\n    nightly_total: 50\n    \
+             fan_out_stagger_seconds: 5\n    active_seconds: 9\n    \
+             authority_per_sender_per_hour: 3\n    nudge_interval_seconds: 99\n\
+             unknown_section:\n  anything: 1\n\
+             updates:\n  check_releases: false\n  unattended_clients: true\n  \
+             unattended_daemon: true\n",
+            &[],
+            false,
+        );
+        let p = payload(&service, &principals, false).await;
+        let wake = json!({"per_recipient_per_hour": 7, "urgent_per_sender_per_hour": 2,
+            "nightly_total": 50, "fan_out_stagger_seconds": 5, "active_seconds": 9,
+            "authority_per_sender_per_hour": 3});
+        assert_eq!(p["coordination"], json!({"enabled": false, "wake": wake}));
+        assert_eq!(
+            (&p["auth"], &p["extractor"]),
+            (&json!(false), &json!("disabled"))
+        );
+        assert_eq!(
+            p["updates"],
+            json!({"check_releases": false, "latest_release": null, "checked_at": 0.0,
+                "unattended_clients": true, "unattended_daemon": true})
+        );
+        assert!(p.get("build").is_none() && p.get("last_backup").is_none());
+        // What each holds has tests of its own.
+        assert_eq!(p["hooks_digest"], json!(hooks_digest(None).unwrap()));
+        assert!(p["memory"]["source"].is_string());
+
+        let backup = r#"{"created_at": "2026-10-09T00:00:00Z", "rotation": "held"}"#;
+        std::fs::write(data.join("last-backup.json"), backup).unwrap();
+        let service = shown(
+            "memory:\n  dream:\n    enabled: true\n    extractor_source: config\n    \
+             extractor_base_url: http://127.0.0.1:9/v1\n    extractor_model: m\n",
+            &[
+                ("PSEUDOLIFE_BUILD_GIT_SHA", "abc123"),
+                ("PSEUDOLIFE_BUILD_DIRTY", "maybe"),
+                ("PSEUDOLIFE_BUILD_SOURCE", ""),
+            ],
+            true,
+        );
+        let p = payload(&service, &principals, false).await;
+        assert_eq!(
+            (&p["auth"], &p["extractor"]),
+            (&json!(true), &json!("configured"))
+        );
+        assert_eq!(
+            p["build"],
+            json!({"git_sha": "abc123", "dirty": null, "built_at": "unknown",
+                "source": "unknown"})
+        );
+        assert_eq!(p["last_backup"]["rotation"], "held");
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
@@ -945,3 +1028,8 @@ mod tests {
         assert_eq!(round4(2.0 / 3.0), 0.6667);
     }
 }
+
+/// `/health` of a daemon that refuses its bank.
+#[cfg(test)]
+#[path = "health_refusal_tests.rs"]
+mod refusal_tests;

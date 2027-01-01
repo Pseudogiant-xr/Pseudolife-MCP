@@ -29,6 +29,28 @@ def requirement_pins(name):
     return {requirement.key: requirement.version for requirement in parse_requirements(text).requirements}
 
 
+def test_only_the_four_real_windows_autostart_scenarios_get_a_third_minute():
+    import tomllib
+
+    profiles = tomllib.loads((ROOT / "rust/.config/nextest.toml").read_text(encoding="utf-8"))["profile"]
+    default = profiles["default"]
+    assert default["slow-timeout"] == {"period": "60s", "terminate-after": 2}
+    override, = [entry for entry in default.get("overrides", [])
+                 if "extractor_shim_autostart" in entry["filter"]]
+    assert override["platform"] == "cfg(windows)"
+    assert override["slow-timeout"] == {"period": "60s", "terminate-after": 3}
+    prefix = "binary_id(=pseudolife-stdio::extractor_shim) & test(/"
+    expression = override["filter"]
+    assert expression.startswith(prefix) and expression.endswith("/)")
+    pattern = re.compile(expression[len(prefix):-2])
+    source = (ROOT / "rust/shim/tests/extractor_shim.rs").read_text(encoding="utf-8")
+    names = re.findall(r"^fn (\w+)\(", source, re.MULTILINE)
+    assert {name for name in names if pattern.search(name)} == {
+        "extractor_shim_autostart_claude", "extractor_shim_autostart_codex",
+        "extractor_shim_autostart_claude_preflight", "extractor_shim_autostart_codex_preflight",
+    }
+
+
 def test_config_knob_golden_write_opt_in_is_manual():
     result = subprocess.run(
         ["git", "grep", "-I", "-i", "-l", "-F", "PL_CONFIG_KNOBS_WRITE", "--", ".",
@@ -2060,7 +2082,7 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("CLI W1-C golden harness", "@golden --golden", "@golden"),
     ("CLI W1-C golden harness", "$golden = $rows |", "$golden = @('move') |"),
     ("Daemon background pruning golden", "rust/daemon/harness/test_background_harness.py", ""),
-    ("Daemon background pruning golden", "sweep-pruning", "session-reap"),
+    ("Daemon background pruning golden", "sweep-pruning", "session-restart"),
     ("Daemon background pruning golden", "run.py golden", "run.py golden --record"),
 ])
 def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new):
@@ -2355,18 +2377,32 @@ def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
     assert build
 
 
-def test_the_recorded_scenarios_step_runs_in_the_linux_cli_store_shard():
+@pytest.mark.parametrize("name, variable, path", [
+    ("Recorded daemon scenarios", "PL_RECORDED_SCENARIOS_DAEMON", "rust/daemon/harness/test_recorded_scenarios_ci.py"),
+    ("Queue judge scenarios", "PL_QUEUE_JUDGES_DAEMON", "rust/daemon/harness/test_queue_judges_ci.py"),
+])
+def test_the_scenario_steps_run_in_the_linux_cli_store_shard(name, variable, path):
     steps = workflow()["jobs"]["parity-checks"]["steps"]
     index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
-    step = steps[index["Recorded daemon scenarios"]]
+    step = steps[index[name]]
     # The same shard, daemon and PostgreSQL as the clean-exit step, and a
     # failure there does not skip it.
     clean_exit = steps[index["Daemon clean-exit checks"]]
-    assert step["if"] == clean_exit["if"] and index["cli_postgres"] < index["Recorded daemon scenarios"]
-    assert step["env"] == {"PL_RECORDED_SCENARIOS_DAEMON": clean_exit["env"]["PL_CLEAN_EXIT_DAEMON"]}
-    source = (ROOT / "rust/daemon/harness/test_recorded_scenarios_ci.py").read_text(encoding="utf-8")
-    assert 'DAEMON_ENV = "PL_RECORDED_SCENARIOS_DAEMON"' in source
-    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_recorded_scenarios_ci.py " in step["run"]
+    assert step["if"] == clean_exit["if"] and index["cli_postgres"] < index[name]
+    assert step["env"] == {variable: clean_exit["env"]["PL_CLEAN_EXIT_DAEMON"]}
+    assert f'DAEMON_ENV = "{variable}"' in (ROOT / path).read_text(encoding="utf-8")
+    assert f"python -m pytest -q -p no:cacheprovider {path} " in step["run"]
+    assert step["run"].rstrip().endswith("exit $LASTEXITCODE")
+
+
+def test_the_unattended_update_cases_run_in_the_linux_cli_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Unattended update harness")
+    telemetry = next(s for s in steps if s.get("name") == "Telemetry report harness")
+    assert step["if"] == telemetry["if"] == "matrix.suite == 'cli' && runner.os == 'Linux'"
+    assert "$env:PSEUDOLIFE_RUST_BINARY = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path" in step["run"]
+    assert "python -m pytest -q -p no:cacheprovider rust/cli_harness/test_native_unattended.py " in step["run"]
+    assert step["run"].rstrip().endswith("exit $LASTEXITCODE")
 
 
 @pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])

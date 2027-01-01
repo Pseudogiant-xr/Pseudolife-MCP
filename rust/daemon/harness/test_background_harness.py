@@ -1,7 +1,9 @@
 """Rejecting controls for the background clock observation layer."""
 import copy
+import itertools
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,8 +13,7 @@ from background_sessions import normalize_closes, validate_restart_clocks, grace
 
 def test_live_only_background_cases_remain_in_the_registered_corpus():
     import run as harness
-    expected = {"session-reap", "session-sweep", "session-restart",
-                "session-tombstone-restart", "session-resume-refusal", "sweep-recovery"}
+    expected = {"session-restart", "session-tombstone-restart", "session-resume-refusal"}
     assert expected <= harness.SCENARIOS.keys()
     for name in expected:
         case = harness.SCENARIOS[name]()
@@ -78,7 +79,6 @@ def test_consistently_reversed_root_close_order_is_rejected_by_comparison():
 
 def test_signal_termination_is_not_a_controlled_clean_exit():
     import signal
-    from types import SimpleNamespace
     proc = SimpleNamespace(poll=lambda: None, send_signal=lambda _: None,
                            wait=lambda timeout: -signal.SIGTERM)
     daemon = SimpleNamespace(proc=proc, log=Path("fixture.log"), stop=lambda: None)
@@ -90,7 +90,6 @@ def test_a_daemon_gone_before_its_clean_stop_names_its_exit():
     daemon already exited before clean stop" and no record of which daemon
     or how it ended. The error now names the side and its exit code or
     signal (-9 is SIGKILL, as the OOM killer sends)."""
-    from types import SimpleNamespace
     gone = SimpleNamespace(poll=lambda: -9, returncode=-9)
     daemon = SimpleNamespace(kind="rust", proc=gone, log=Path("rs.log"), stop=lambda: None)
     with pytest.raises(RuntimeError, match=r"rust daemon already exited \(code -9, SIGKILL\) before clean stop"):
@@ -334,6 +333,58 @@ def test_reaper_title_validation_still_rejects_missing_durable_effect(scenario, 
         harness.SCENARIOS[scenario]().validate_expected(snapshot)
 
 
+CLOSED = "session reaper: idle sessions closed or swept\n"
+FIRED = "session-end dream trigger: fired\n"
+
+
+@pytest.mark.parametrize("logged, judged", [([CLOSED], True), ([CLOSED, FIRED], False)])
+def test_a_bank_is_judged_once_the_reaper_wrote_all_and_dreamed_once(tmp_path, monkeypatch, logged, judged):
+    """One reaper tick closes the sessions and fires the dream. The next
+    deletes the empty one, stores its tombstone in another commit and then
+    logs. A bank read between those two commits is read again, also when that
+    line is there by the time anyone looks. A second dream is noticed, also
+    when it fires while the finished bank is read. ``logged`` holds what the
+    daemon logs during each read."""
+    import background_sessions
+    import run as harness
+
+    class Judged(Exception):
+        pass
+
+    def bank(*tombstones):
+        return {"rows": {
+            "public.episodes": {"columns": ["session_key", "ended_at"], "rows": [["work", 100.0]]},
+            "public.entries": {"columns": ["dream_state"], "rows": [["acknowledged"]]},
+            "public.meta": {"columns": ["key", "value"], "rows": list(tombstones)}}}
+
+    log = tmp_path / "daemon.log"
+    log.write_text(FIRED + CLOSED, encoding="utf-8")
+    done, during = bank(["episode_tombstones", {}]), iter(logged)
+
+    def dump(_dsn):
+        state = done if log.read_text(encoding="utf-8").count(CLOSED) == 2 else bank()
+        with log.open("a", encoding="utf-8") as lines:
+            lines.write(next(during, ""))
+        return state
+
+    def judge(state):
+        raise Judged(state)
+
+    monkeypatch.setattr(background_sessions.dbstate, "dump", dump)
+    monkeypatch.setattr(background_sessions, "live_edges", lambda _dsn: False)
+    monkeypatch.setattr(background_sessions, "time", SimpleNamespace(
+        monotonic=itertools.count(step=10).__next__, sleep=lambda _seconds: None, time=lambda: 0.0))
+    scenario = harness.SCENARIOS["session-tombstone-restart"]()
+    scenario.validate_expected = judge
+    daemon = SimpleNamespace(env={"PSEUDOLIFE_MCP_DATABASE_URL": "unused"}, log=log, started_at_unix=0.0)
+    with pytest.raises(Judged if judged else RuntimeError) as seen:
+        scenario.timeline({"rust": daemon}, [])
+    if judged:
+        assert seen.value.args == (done,)
+    else:
+        assert "did not reach session-tombstone-restart milestone" in str(seen.value)
+
+
 @pytest.mark.parametrize("effect, message", [
     ("client", "public.client_sessions"),
     ("episode", "public.episodes"),
@@ -341,16 +392,13 @@ def test_reaper_title_validation_still_rejects_missing_durable_effect(scenario, 
     ("cursor", "wrong durable cursor"),
     ("deferred", "deferred_empty_roots"),
     ("tombstone", "episode_tombstones"),
-    ("unrelated", "public.facts"),
     ("extra-client", "public.client_sessions"),
     ("extra-episode", "public.episodes"),
     ("extra-entry", "public.entries"),
-    ("extra-meta", "unexpected_fixture_meta"),
     ("meta-write", "session_digest_cursor"),
     ("title", "public.episodes"),
     ("swap", "empty root must close before the work root"),
     ("later-tick", "different reaper ticks"),
-    ("catalog", "changed the seeded catalog"),
 ])
 def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
     import time
@@ -389,14 +437,12 @@ def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
         title = f"fixture - {stamp}: The background lifecycle fixture retains a nested session…"
         episodes["work fixture"]["title"] = entry["episode_title"] = title
     order = [[empty], [work]]
-    catalog = {}
 
-    def dump(tables, state_catalog=None):
+    def dump(tables):
         tables = {**tables, "meta": sorted(tables["meta"], key=lambda row: row["key"])}
         return {"rows": {"public." + table: {"columns": list(rows[0]),
                                             "rows": [list(row.values()) for row in rows]}
-                         for table, rows in tables.items()}, "root_close_order": order,
-                "catalog": state_catalog or {}}
+                         for table, rows in tables.items()}, "root_close_order": order}
 
     raw = dump(after)
     table = raw["rows"]["public.client_sessions"]
@@ -405,6 +451,9 @@ def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
         if row[key] in {"empty", "work"}:
             row[ended] = 100.0 if row[key] == "empty" else 100.01
     validate_session_writes(dump(after), dump(initial), sweep, auto_title, 1, raw=raw)
+    # What another part of the daemon writes is not this scenario's.
+    other = {**after, "facts": [{"id": 12}], "meta": [*after["meta"], {"key": "another_part", "value": 1}]}
+    validate_session_writes(dump(other), dump(initial), sweep, auto_title, 1, raw=raw)
     if effect == "client":
         next(row for row in after["client_sessions"] if row["session_key"] == "work")["end_reason"] = "end"
     elif effect == "episode":
@@ -413,16 +462,12 @@ def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
         entry["dream_state"] = "pending"
     elif effect == "cursor":
         cursor["value"] = 0.0
-    elif effect == "unrelated":
-        after["facts"] = [{"id": 12}]
     elif effect == "extra-client":
         after["client_sessions"].append(dict(after["client_sessions"][0], session_key="extra"))
     elif effect == "extra-episode":
         after["episodes"].append(dict(episodes["work fixture"], id="extra"))
     elif effect == "extra-entry":
         after["entries"].append(dict(entry, id=50))
-    elif effect == "extra-meta":
-        after["meta"].append({"key": "unexpected_fixture_meta", "value": 1})
     elif effect == "meta-write":
         next(row for row in after["meta"] if row["key"] == "session_digest_cursor")["value"] = {"ts": 1}
     elif effect == "title":
@@ -432,14 +477,12 @@ def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
         order.reverse()
     elif effect == "later-tick":
         next(row for row in table["rows"] if row[key] == "work")[ended] = 100.3
-    elif effect == "catalog":
-        catalog["indexes"] = ["unexpected"]
     elif sweep:
         metadata[empty]["title"] = "another title"
     else:
         del metadata[empty]
     with pytest.raises(RuntimeError, match=message):
-        validate_session_writes(dump(after, catalog), dump(initial), sweep, auto_title, 1, raw=raw)
+        validate_session_writes(dump(after), dump(initial), sweep, auto_title, 1, raw=raw)
 
 
 # A bank may already hold deferred_empty_roots and episode_tombstones entries
@@ -499,7 +542,7 @@ def test_an_inherited_close_an_arm_rewrote_is_its_own_write(inherited):
 
 def test_a_sweep_must_write_its_own_tombstone_on_a_bank_that_has_some(inherited):
     import run as harness
-    scenario = harness.SCENARIOS["session-sweep"]()
+    scenario = harness.SCENARIOS["session-tombstone-restart"]()
     scenario.before = inherited
     snapshot = titled_session_state(False)
     snapshot["rows"]["public.meta"]["rows"] = inherited_meta()
@@ -581,8 +624,7 @@ def test_an_existing_rows_rewritten_refresh_clock_still_differs():
         normalize_refresh_clocks(refreshed(104.5), prior, WINDOW)
 
 
-@pytest.mark.parametrize("name", ["session-reap", "session-sweep", "session-restart",
-                                  "session-tombstone-restart"])
+@pytest.mark.parametrize("name", ["session-restart", "session-tombstone-restart"])
 def test_the_session_scenarios_final_bank_ignores_the_refresh_clocks(name):
     import run as harness
     scenario = harness.SCENARIOS[name]()

@@ -14,7 +14,24 @@ curl http://127.0.0.1:8765/health
 
 `doctor` checks the client, the daemon it reaches and each agent's
 registration, and prints a report that contains `"ok": true` when all is
-well. `/health` needs no login. It reports the daemon's `version`, the
+well. `ok` is `false`, and `recovery` says what to do, also when:
+
+- no dream can reach an extractor (`dreams`): notes are kept, but no facts
+  are drawn from them;
+- Codex has neither the plugin nor the folder of the installed hooks
+  (`pseudolife/hooks` in the Codex home), although you allowed them or its
+  configuration still names files in that folder (`codex_hooks`);
+- the folder of Claude Code's plugin is gone (`claude_code_hooks`).
+
+Without its hooks, an agent's sessions start without a memory briefing.
+
+A machine that you set up without an extractor or without hooks stays
+`"ok": true`, and the line says so. If an agent has no hooks and `doctor`
+cannot tell whether you wanted them, `ok` also stays `true`, and the line
+gives both ways on. For Codex you can record the choice: run the installer
+with `--codex-hooks skip` (`-CodexHooks skip` on Windows).
+
+`/health` needs no login. It reports the daemon's `version`, the
 schema version, the storage backend, whether a token is required, and
 `persist_errors`: the number of saves that failed to reach PostgreSQL. If
 that is not zero, read `docker logs pseudolife-mcp-daemon`.
@@ -24,12 +41,15 @@ An installer that stops names what it found and the fix:
 
 ## The daemon
 
-- **A port is already in use.** The stack needs `127.0.0.1:8765` (the
-  daemon) and `127.0.0.1:5433` (PostgreSQL), and neither number can be
-  changed. If the installer says that a port belongs to another service,
-  stop or reconfigure that service and rerun. If it says that no service
-  answers on the port, a service that stopped a moment ago most likely
-  held it: rerun in about a minute.
+- **A port is already in use.** The stack uses `127.0.0.1:8765` (the
+  daemon) and `127.0.0.1:5433` (PostgreSQL). The installer has no
+  setting for either number and checks both before it changes anything.
+  Where a Compose override publishes the daemon on another port, the
+  installer waits for it at the address that Docker reports. If the
+  installer says that a port belongs to another service, stop or
+  reconfigure that service and rerun. If it says that no service answers
+  on the port, a service that stopped a moment ago most likely held it:
+  rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB, which
@@ -45,6 +65,24 @@ An installer that stops names what it found and the fix:
   `ops/wslconfig.example` to `%USERPROFILE%\.wslconfig`, set `memory=`,
   then run `wsl --shutdown`
   ([Windows / WSL2 memory](configuration.md#windows--wsl2-memory-docker-tier)).
+- **A session starts with "some facts, world facts, lists or lessons are
+  still stored under names an older version gave them".** The Python daemon
+  (0.27.0 and older) stored names with a few characters, such as the micro
+  sign, differently. Each start corrects them; this one failed and changed nothing.
+  Your memory works as it did before the update. Restart the daemon to try
+  again. If the notice stays, report it with the line of the daemon's log that
+  begins with `old names:`. That line names no fact.
+- **Something you had removed shows once more after an update from an older
+  release.** This can happen once under a name with such a character, when the
+  correction succeeds. Forgetting it again removes it for good.
+- **Your computer uses a proxy.** A daemon at `127.0.0.1` or `localhost`
+  needs no `NO_PROXY`: the client, the installers, the session hooks and the
+  checkout restore scripts ask it directly. Up to 0.34.0 they asked through
+  the proxy, which cannot reach it. An app connected over HTTP instead of
+  through the client makes its own requests, by its own proxy rules, and so
+  does a `curl` that you run yourself. A daemon at any other address is asked
+  by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
+  says whether the proxy is used.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).

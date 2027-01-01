@@ -150,6 +150,7 @@ function Invoke-Unpacked([string]$command) { # it reads the SQL on its stdin
         ' > /dev/null; } 3>&1); status=$?; case $code in 0|2) exit $status ;; 1) test -r ' + $tmp + ' && exit 90; exit 91 ;; *) exit 91 ;; esac')
 }
 
+$safetyError = $null
 try {
     # The whole copy is read once before anything changes: it must unpack to
     # its end and hold pg_dump's last line outside the tables' data, where a
@@ -247,7 +248,46 @@ try {
             -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
-        docker stop $DaemonContainer | Out-Null
+        $safetyError = "Could not confirm that $DaemonContainer stopped. The bank is unchanged. Run 'docker stop $DaemonContainer'. Once it succeeds, retry with the same options and use -BackupFile to select this dump: $BackupFile"
+        try {
+            docker stop $DaemonContainer | Out-Null
+        } catch {
+            # A native error can throw when the caller has opted in.
+            throw "$safetyError $_"
+        }
+        if ($LASTEXITCODE -ne 0) { throw $safetyError }
+        $safetyError = $null
+
+        if ($StateArchive) {
+            # Keep this copy outside the daily rotation of pseudolife_state-*.tgz.
+            # The daily backup can skip /data. Before replacing it, save the
+            # stopped volume read-only and check the actual file on the host.
+            # Bind a fresh file so PowerShell never decodes the binary stream.
+            $prefix = Join-Path $repo "data/backups/pseudolife_safety_state-$stamp"
+            $created = $false
+            try {
+                if ($IsWindows) {
+                    $part = "$prefix-$([guid]::NewGuid().ToString('N'))"
+                    [IO.File]::Open($part, [IO.FileMode]::CreateNew).Dispose()
+                } else {
+                    $part = mktemp "$prefix-XXXXXXXX"
+                    if ($LASTEXITCODE -ne 0) { throw "mktemp failed" }
+                }
+                $created = $true
+                docker run --rm --network none --user 0 --log-driver none --entrypoint sh `
+                    --volumes-from "${DaemonContainer}:ro" -v "${part}:/pl_state" $img `
+                    -c 'tar czf /pl_state -C /data . && gzip -t /pl_state && tar tzf /pl_state > /dev/null'
+                if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $part).Length -eq 0) {
+                    throw "state archive failed"
+                }
+                [IO.File]::Move($part, "$part.tgz")
+            } catch {
+                if ($created) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+                $safetyError = "Could not save the current state. The bank was not replaced and the daemon is stopped. Check Docker's access to data/backups and free space there. Retry with the same options and use -BackupFile to select this dump: $BackupFile"
+                throw "$safetyError $_"
+            }
+            Write-Host "==> Safety state archive: $part.tgz"
+        }
 
         Write-Host "==> Dropping + recreating $Db..."
         # Evict leftover sessions first: DROP DATABASE fails outright while
@@ -279,20 +319,43 @@ try {
         Invoke-Unpacked "psql -q -v ON_ERROR_STOP=1 -U $User -d $Db"
         if ($LASTEXITCODE -ne 0) { throw "RESTORE FAILED mid-way: $Db now holds only a part of the backup, and the daemon was left stopped. To bring back the bank as it was when this restore started, run this script again with -Apply -BackupFile <the safety dump>, with the same container, database and user options, and with -NoStart if you used it. The line 'Dumping ...' above names the safety dump. If an earlier restore had failed before this one, take the safety dump of that run instead." }
 
+        $documentNotice = $null
         if ($StateArchive) {
             # Replace /data (the state volume) while the daemon is stopped.
             # Runs the daemon's own image (already local, has tar) with
             # --volumes-from, so no volume-name resolution or image pull is
-            # needed. The safety backup above already tarred the current state.
+            # needed.
             Write-Host "==> Restoring the state volume from $StateArchive..."
             docker run --rm --entrypoint sh --volumes-from $DaemonContainer `
                 -v "${dir}:/pl_backup:ro" $img `
                 -c 'set -f; IFS=; find /data -mindepth 1 -delete && tar xzf $1 -C /data' _ "/pl_backup/$name"
-            if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data\backups." }
+            if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The previous state is in $part.tgz." }
+
+            # The Python importer leaves the file behind. Only its marker confirms
+            # the import. Check before startup, but never block access to notes.
+            $documentNotice = "WARNING: Could not check whether this backup has documents awaiting import. See docs/guide/configuration.md#recover-documents-from-an-old-backup."
+            try {
+                $store = docker run --rm --network none --user 0 --entrypoint sh --volumes-from "${DaemonContainer}:ro" $img `
+                    -c 'test -d /data || exit 1; if [ -f /data/chromadb/chroma.sqlite3 ]; then echo present; else echo absent; fi' 2>$null
+                if ($LASTEXITCODE -eq 0 -and $store -is [string] -and $store -ceq "absent") {
+                    $documentNotice = $null
+                } elseif ($LASTEXITCODE -eq 0 -and $store -is [string] -and $store -ceq "present") {
+                    $imported = docker exec $Container timeout -k 2 10 psql -XAt -U $User -d $Db `
+                        -c "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'reference_chroma_import' AND value::jsonb->>'status' = 'done')" 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $imported -is [string] -and $imported -ceq "t") {
+                        $documentNotice = $null
+                    } elseif ($LASTEXITCODE -eq 0 -and $imported -is [string] -and $imported -ceq "f") {
+                        $documentNotice = "WARNING: Your notes are back. Documents in this backup's old store are not readable yet. Nothing was lost. Keep the original dump and state archive. See docs/guide/configuration.md#recover-documents-from-an-old-backup."
+                    }
+                }
+            } catch {
+                # A native command may throw. Keep the check-failed notice.
+            }
         }
 
         if ($NoStart) {
-            Write-Host "==> Restore complete; the daemon was left stopped (-NoStart). Start it with 'docker start $DaemonContainer' (or ops\update.ps1) once the restored bank has been checked."
+            Write-Host "==> Restore complete; the daemon was left stopped (-NoStart). Start it with 'docker start $DaemonContainer' once the restored bank has been checked."
+            if ($documentNotice) { Write-Host $documentNotice }
             return
         }
 
@@ -308,8 +371,14 @@ try {
         }
         if (-not $h) { throw "daemon did not report healthy after restore - check docker logs $DaemonContainer" }
         Write-Host "==> Restore complete. /health: status=$($h.status) schema=$($h.schema) db=$($h.db)"
+        if ($documentNotice) { Write-Host $documentNotice }
     }
 }
 finally {
-    docker exec $Container rm -rf -- $stage
+    try {
+        docker exec $Container rm -rf -- $stage
+    } catch {
+        # An outage can also break cleanup. Keep the original safety error.
+        if (-not $safetyError) { throw }
+    }
 }

@@ -681,6 +681,10 @@ pub struct UpdatesConfig {
 /// extractor is configured (`memory/dream.py:1984-2038`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DreamConfig {
+    /// A new identity on each live settings change, even if the next save
+    /// restores the old values. The unit value keeps settings equality
+    /// independent of the identity used by the extractor retry timer.
+    pub(crate) revision: std::sync::Arc<()>,
     pub enabled: bool,
     pub extractor_source: String,
     pub extractor_base_url: Option<String>,
@@ -962,6 +966,10 @@ impl Default for Bm25Config {
     }
 }
 
+/// How many notes the default `flat` preset holds. Releases up to 0.34 held
+/// 5,250; `migrate_flat_config` keeps that number for its record.
+pub(crate) const FLAT_MAX_ENTRIES: usize = 10_000;
+
 impl Default for MemoryConfig {
     fn default() -> Self {
         MemoryConfig {
@@ -974,7 +982,7 @@ impl Default for MemoryConfig {
             bands: vec!["flat".to_string()],
             band_specs: vec![StartupBandSpec {
                 name: "flat".into(),
-                max_entries: 5250,
+                max_entries: FLAT_MAX_ENTRIES,
                 retention_policy: "balanced".into(),
                 update_interval: Value::from(1_000_000_000),
             }],
@@ -1082,6 +1090,7 @@ impl Default for UpdatesConfig {
 impl Default for DreamConfig {
     fn default() -> Self {
         DreamConfig {
+            revision: Default::default(),
             enabled: true,
             extractor_source: "env".to_string(),
             extractor_base_url: None,
@@ -2838,12 +2847,11 @@ fn read_startup_bands(
     preset: &str,
     names: &[String],
 ) -> Result<Vec<StartupBandSpec>, ConfigError> {
-    // presets.py: the flat capacity is the 2026-08-15 ablation's retained
-    // 5,250-entry total; continuum keeps the same published tier capacities.
+    // continuum keeps the tier capacities presets.py published.
     if preset == "flat" {
         return Ok(vec![StartupBandSpec {
             name: "flat".into(),
-            max_entries: 5250,
+            max_entries: FLAT_MAX_ENTRIES,
             retention_policy: "balanced".into(),
             update_interval: Value::from(1_000_000_000),
         }]);
@@ -2937,6 +2945,7 @@ fn read_dream(d: &[(Node, Node)]) -> Result<DreamConfig, ConfigError> {
     let p = "memory.dream";
     let def = DreamConfig::default();
     let dream = DreamConfig {
+        revision: Default::default(),
         enabled: want_bool(d, "enabled", p, def.enabled)?,
         extractor_source: want_str(d, "extractor_source", p, &def.extractor_source)?,
         extractor_base_url: want_opt_str(d, "extractor_base_url", p)?,
@@ -3620,6 +3629,22 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn the_default_limit_is_ten_thousand_and_a_set_limit_stays() {
+        let limit = |text: &str| cfg(text).memory.band_specs[0].max_entries;
+        assert_eq!(Config::default().memory.band_specs[0].max_entries, 10_000);
+        for text in ["", "memory: {}\n", "memory: {miras: {preset: flat}}\n"] {
+            assert_eq!(limit(text), 10_000, "{text:?}");
+        }
+        // Lower, exactly the previous default, and higher.
+        for set in [3000, 5250, 20_000] {
+            let text = format!(
+                "memory: {{miras: {{preset: custom, bands: [{{name: flat, max_entries: {set}}}]}}}}\n"
+            );
+            assert_eq!(limit(&text), set);
+        }
     }
 
     #[test]

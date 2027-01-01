@@ -794,3 +794,53 @@ fn a_python_watchers_macos_start_time_reads_as_ps_wrote_it() {
         Some("1700000000.0")
     ));
 }
+
+/// Claude's session state can be occupied by another owner's watcher. Fake
+/// the live records and owner lock so no other process or real digest is used.
+#[test]
+fn stop_by_owner_checks_both_the_session_and_the_owners_state() {
+    let session = Path::new("session.json");
+    let elsewhere = Path::new("other.json");
+    let choose = |args: &[&str], here: Option<&str>, there: Option<&str>| {
+        let argv = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args::Parsed::Args(args) = args::parse(&argv) else {
+            panic!("invalid fixture");
+        };
+        let record = |owner: Option<&str>| {
+            let mut fields = vec![(J::from("agent_id"), J::from("watcher"))];
+            if let Some(id) = owner {
+                fields.push((J::from("owner"), J::from(id)));
+            }
+            fields
+        };
+        stop_target(
+            session,
+            &args,
+            Some(OWNER),
+            |path| Ok(Some(record(if path == session { here } else { there }))),
+            |_| Some(elsewhere.to_owned()),
+        )
+        .unwrap()
+        .map(|(path, _)| path)
+    };
+    let by_owner = ["--stop", "--owner", OWNER];
+    assert_eq!(
+        choose(&by_owner, Some(OTHER), Some(OWNER)),
+        Some(elsewhere.to_owned())
+    );
+    assert_eq!(
+        choose(&by_owner, Some(OWNER), Some(OWNER)),
+        Some(session.to_owned())
+    );
+    assert_eq!(choose(&by_owner, Some(OTHER), Some(OTHER)), None);
+    assert_eq!(choose(&by_owner, None, None), None);
+    for args in [
+        &["--stop"][..],
+        &["--stop", "--owner", OWNER, "--state", "session.json"],
+    ] {
+        assert_eq!(
+            choose(args, Some(OTHER), Some(OWNER)),
+            Some(session.to_owned())
+        );
+    }
+}

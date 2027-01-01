@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=10
+NATIVE_INSTALLER_PROTOCOL=11
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1665,18 +1665,26 @@ if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
 fi
 # <<< engine flag <<<
 # >>> daemon architecture >>>
-# The daemon and PostgreSQL images are published for linux/amd64 only, so an
-# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
-# every client-only inference and before anything on the host changes. A
-# client-only install there (the native client runs on arm64) goes on.
-if [ -z "$CLIENT_ONLY" ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
-    case "$(uname -m 2>/dev/null)" in
-        aarch64|arm64)
-            # A rerun stages the client before this check; its download stays.
-            arch_left="Nothing was changed."
-            [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
-            echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux $(uname -m 2>/dev/null). Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
-            exit 1 ;;
+# A client-only install needs no server images. Ask the verified client
+# for this release before changing the host. Older clients do not know
+# this helper action (exit 2) and their releases have only amd64 images.
+if [ -z "$CLIENT_ONLY" ]; then
+    arch_host="$(uname -s 2>/dev/null) $(uname -m 2>/dev/null)"
+    case "$arch_host" in
+        "Linux aarch64"|"Linux arm64"|"Darwin arm64")
+            [ -n "${NATIVE_STAGED:-}" ] || native_stage
+            arch_status=0
+            arch_images="$(native_helper engine arm-images --repo "$repo" 2>&1)" || arch_status=$?
+            if [ "$arch_status" = 2 ] || [ "$arch_images" = unsupported ]; then
+                arch_left="Nothing was changed."
+                [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $arch_host. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
+                exit 1
+            fi
+            if [ "$arch_status" != 0 ] || [ "$arch_images" != ready ]; then
+                echo "Cannot verify this release's ARM images. $arch_images" >&2
+                exit 1
+            fi ;;
     esac
 fi
 # <<< daemon architecture <<<
@@ -1955,7 +1963,8 @@ retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is th
 }
 retired_has_container() {  # status 0 when the daemon container exists, 1 when docker says there is none
     retired_inspect="$(docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1)" && return 0
-    case "$retired_inspect" in *"No such"*|*"no such"*) return 1 ;; esac
+    # Not any "no such": of a missing socket Docker says "no such file".
+    case "$retired_inspect" in *"o such container"*|*"o such object"*) return 1 ;; esac
     echo "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started." >&2
     exit 1
 }
@@ -2454,6 +2463,9 @@ if [ -z "$CLIENT_ONLY" ]; then
     for volume in "$bank_vol" "$state_vol"; do
         if ! printf '%s\n' "$existing_volumes" | grep -Fxq -- "$volume"; then
             NATIVE_HOST_CHANGING=1
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if [ "$volume" = "$bank_vol" ]; then native_helper backup-job new-bank || true; fi
             docker volume create --label org.pseudolife.created-by=installer "$volume" >/dev/null
             volumes_changed=1
         fi
@@ -4630,6 +4642,25 @@ if [ -z "$CLIENT_ONLY" ]; then
         setup_test_login
     fi
 fi
+
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    native_helper keep-volumes ensure | while IFS= read -r volume_line; do step "$volume_line"; done || true
+fi
+# <<< bank volumes <<<
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    ensure_shim
+    native_helper backup-job ensure | while IFS= read -r backup_line; do step "$backup_line"; done || true
+fi
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.

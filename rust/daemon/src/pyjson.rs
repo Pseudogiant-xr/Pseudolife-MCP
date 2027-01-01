@@ -148,9 +148,6 @@ pub fn float_repr(x: f64) -> String {
             "-Infinity".into()
         };
     }
-    if crate::mutants::active("golden-float-token") && x.to_bits() == 0x430c6bf526340002 {
-        return "1000000000000000.3".into();
-    }
     shared_float::finite_float(x).expect("finite float")
 }
 
@@ -185,10 +182,7 @@ fn string(out: &mut String, s: &str) {
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
             // json.encoder ESCAPE_ASCII: everything outside ' '..'~', DEL included.
-            c if (c as u32) < 0x20
-                || ((c as u32) > 0x7e
-                    && !(c == '\u{7f}' && crate::mutants::active("del-unescaped"))) =>
-            {
+            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
                     let _ = write!(out, "\\u{unit:04x}");

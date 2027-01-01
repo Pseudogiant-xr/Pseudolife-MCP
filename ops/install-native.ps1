@@ -364,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 10
+$NativeInstallerProtocol = 11
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -417,8 +417,8 @@ function Get-NativeTarget {
     return $null
 }
 function Get-DaemonHostPlatform {
-    # "Linux <architecture>" on Linux, as .NET names it (X64, Arm64), for the
-    # daemon's architecture check, else $null; no program is run for it.
+    # .NET names the architecture without running another program.
+    if ($IsMacOS) { return "macOS $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" }
     if ($IsLinux) { return "Linux $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" }
     return $null
 }
@@ -1493,20 +1493,26 @@ if ($Engine -eq 'rust' -and -not $rustBearer) {
 }
 # <<< engine flag <<<
 # >>> daemon architecture >>>
-# The daemon and PostgreSQL images are published for linux/amd64 only, so an
-# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
-# every client-only inference and before anything on the host changes. A
-# client-only install there (the native client runs on arm64) goes on.
+# A client-only install needs no server images. Ask the verified client
+# for this release before changing the host. Older clients do not know
+# this helper action (exit 2) and their releases have only amd64 images.
 $daemonPlatform = Get-DaemonHostPlatform
-if (-not $ClientOnly -and ($daemonPlatform -ceq "Linux Arm64")) {
-    # A rerun stages the client before this check; its download stays.
-    $archLeft = "Nothing was changed."
-    if ($script:nativeStaged -and $script:nativeDownloads) {
-        $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+if (-not $ClientOnly -and ($daemonPlatform -cin @("Linux Arm64", "macOS Arm64"))) {
+    if (-not $script:nativeStaged) { Initialize-NativeClient }
+    $archImages = "$(Invoke-NativeHelper engine arm-images --repo $repo 2>&1)".Trim()
+    if ($LASTEXITCODE -eq 2 -or $archImages -ceq "unsupported") {
+        $archLeft = "Nothing was changed."
+        if ($script:nativeStaged -and $script:nativeDownloads) {
+            $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+        }
+        [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
+        Remove-NativeStage
+        exit 1
     }
-    [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
-    if (Get-Command Remove-NativeStage -CommandType Function -ErrorAction SilentlyContinue) { Remove-NativeStage }
-    exit 1
+    if ($LASTEXITCODE -ne 0 -or $archImages -cne "ready") {
+        [Console]::Error.WriteLine("Cannot verify this release's ARM images. $archImages")
+        exit 1
+    }
 }
 # <<< daemon architecture <<<
 # -- 1. provider selection (before preflight, so it checks what you picked) ------
@@ -1804,7 +1810,8 @@ function Test-RetiredContainer {
     $ErrorActionPreference = 'Continue'
     $said = docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1
     if ($LASTEXITCODE -eq 0) { return $true }
-    if ("$said" -match '(?i)no such') { return $false }
+    # Not any "no such": of a missing socket or pipe Docker says "no such file".
+    if ("$said" -match '(?i)no such (container|object)') { return $false }
     [Console]::Error.WriteLine("Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started.")
     exit 1
 }
@@ -2296,6 +2303,11 @@ if (-not $ClientOnly) {
     foreach ($volume in @($bankVol, $stateVol)) {
         if ($existingVolumes -notcontains $volume) {
             $script:nativeHostChanging = $true
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if ($volume -eq $bankVol) {
+                & { $PSNativeCommandUseErrorActionPreference = $false; Invoke-NativeHelper backup-job new-bank }
+            }
             docker volume create --label org.pseudolife.created-by=installer $volume | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Could not create volume $volume; fix Docker access and rerun." }
             $volumesChanged = $true
@@ -4413,6 +4425,31 @@ if (-not $ClientOnly) {
     Invoke-EndpointContainerProbe
     if ($TestLogin) { Invoke-TestLoginSetup }
 }
+
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if (-not $ClientOnly) {
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($volumeLine in @(Invoke-NativeHelper keep-volumes ensure)) { if ($volumeLine) { Step $volumeLine } }
+    }
+}
+# <<< bank volumes <<<
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if (-not $ClientOnly) {
+    $null = Install-ShimOnce
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($backupLine in @(Invoke-NativeHelper backup-job ensure)) { if ($backupLine) { Step $backupLine } }
+    }
+}
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.

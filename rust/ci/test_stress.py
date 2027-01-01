@@ -47,7 +47,7 @@ def test_a_selection_names_pytest_nodes(selection, parsed):
 
 @pytest.mark.parametrize("selection", [
     "row:hook", " row:hook/briefing-https-hook-json ", "scenario:security-open",
-    "row:mail row:hook", "tests/test_a.py row:hook", "cargo:pseudolife-stdio/board scenario:tokenless",
+    "row:mail row:hook", "tests/test_a.py row:hook", "cargo:pseudolife-stdio/board scenario:security-closed",
     "row:", "scenario:",
 ])
 def test_the_retired_row_and_scenario_selections_name_their_replacements(selection):
@@ -68,7 +68,7 @@ def test_the_retired_row_and_scenario_selections_name_their_replacements(selecti
 
 
 @pytest.mark.parametrize("selection, why", [("row:audit", "not a row a parity shard replays"),
-                                            ("scenario:trust-bind", "not a scenario a parity step replays")])
+                                            ("scenario:lease-held", "not a scenario a parity step replays")])
 def test_a_retired_item_with_no_golden_replay_is_told_so_at_once(selection, why):
     with pytest.raises(ValueError, match="has no golden replay either") as refused:
         stress.parse(selection)
@@ -218,6 +218,26 @@ def test_archive_runs_cargo_in_the_rust_workspace(tmp_path, monkeypatch, target)
     assert stress.main(["archive", "--selection", f"cargo:pseudolife-stdio/{target}",
                         "--archive-file", str(archive)]) == 0
     assert calls[0][1] == "rust" and calls[0][0][:3] == ["cargo", "nextest", "archive"]
+
+
+def test_no_default_features_apply_to_the_whole_archive(tmp_path, monkeypatch):
+    names = ["pseudolife-stdio/board_without_delivery", "pseudolife-stdio/lib::case"]
+    selection = " " + " ".join("cargo-no-default:" + name for name in names)
+    assert stress.token_kind(selection.split()[0]) == "cargo"
+    assert stress.parse(selection) == ("cargo", names)
+    with pytest.raises(ValueError, match="separately"):
+        stress.parse(selection + " cargo:pseudolife-stdio/lib")
+    for suffix in ("", "/../bad", "/bin/lib"):
+        with pytest.raises(ValueError, match="cargo-no-default:<package>/") as error:
+            stress.parse("cargo-no-default:pseudolife-stdio" + suffix)
+        assert "cargo:<package>/" not in str(error.value)
+    calls = []
+    monkeypatch.setattr(stress.subprocess, "run",
+                        lambda argv, cwd: calls.append(argv) or SimpleNamespace(returncode=0))
+    archive = tmp_path / "no-default.tar.zst"
+    assert stress.main(["archive", "--selection", selection, "--archive-file", str(archive)]) == 0
+    default = stress.archive_command(names, archive)
+    assert calls == [default[:4] + ["--no-default-features"] + default[4:]]
 
 
 def test_archive_refuses_a_selection_that_is_not_cargo(tmp_path, capsys):
@@ -1103,7 +1123,8 @@ def test_every_database_profile_names_its_setup():
     assert stress.CARGO_DATABASE_PROFILES["shadow-refresh"] == {
         "target": DAEMON_BIN,
         "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
-                     "service::shadow_refresh_tests::storable::db_"),
+                     "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
+                     "service::shadow_refresh_tests::repeat::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         "env": {"CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
@@ -1365,8 +1386,8 @@ def test_a_linux_only_row_is_refused_until_the_loop_can_set_it_up(item):
 
 
 def test_an_unknown_scenario_is_refused_with_the_scenarios_a_step_replays():
-    # trust-bind needed the debug loopback-bind build and has no golden replay.
-    for scenario in ("nope", "trust-bind"):
+    # lease-held runs live only: it holds its expected values itself.
+    for scenario in ("nope", "lease-held"):
         with pytest.raises(ValueError, match="not a scenario a parity step replays") as refused:
             stress.parse(f"golden-scenario:{scenario}")
         assert ", ".join(sorted(stress.GOLDEN_SCENARIOS)) in str(refused.value)

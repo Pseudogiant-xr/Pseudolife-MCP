@@ -501,3 +501,89 @@ async fn an_expired_pointer_yields_to_request_session_headers() {
     f.expect_count(8, "SELECT count(*) FROM retrieval_events")
         .await;
 }
+
+/// Times and numbers another program stored leave a search exactly as Python
+/// wrote them: shortest floats, and no spelling that only jsonb keeps.
+#[tokio::test]
+#[ignore = "startup_ci.py with an isolated bank"]
+async fn stored_numbers_leave_a_search_as_python_wrote_them() {
+    let yaml = "memory:\n  search_confidence_floor: 0.0\n  search:\n    min_score: 0.0\n";
+    let f = open("stored-numbers", yaml).await;
+    for text in ["The server runs.", "The backup runs.", "The mail runs."] {
+        note(&f, text).await;
+    }
+    execute(
+        &f.ready,
+        r#"UPDATE entries SET ts = CASE text WHEN 'The server runs.' THEN -847044394961070.2
+             WHEN 'The backup runs.' THEN 93026504287663.12 ELSE 1000000000000000.2 END;
+           UPDATE entries SET slots = '[["daemon", "port", 1.10, true],
+             ["daemon", "ratio", 2.50, true], ["daemon", "hundred", 1E2, true],
+             ["daemon", "tiny", 1e-7, true], ["daemon", "huge", 12345678901234567890, true]]'
+             WHERE text = 'The server runs.'"#,
+    )
+    .await;
+    let f = Box::pin(f.reopen()).await;
+    let path = "/api/search?q=runs&top_k=3&disable_recency_boost=true";
+    let found = read(&f, path).await;
+    let mut times = Vec::new();
+    for entry in found["entries"].as_array().unwrap() {
+        // The numbers of a parsed answer keep the spelling they came with.
+        times.push(entry["timestamp"].to_string());
+        if entry["text"] == "The server runs." {
+            let values = entry["slots"].as_array().unwrap().iter();
+            let values: Vec<_> = values.map(|slot| slot["value"].to_string()).collect();
+            assert_eq!(
+                values,
+                ["1.1", "2.5", "100", "1e-07", "12345678901234567890"]
+            );
+        }
+    }
+    times.sort();
+    let stored = [
+        "-847044394961070.2",
+        "1000000000000000.2",
+        "93026504287663.12",
+    ];
+    assert_eq!(times, stored, "{found}");
+}
+
+/// A search takes only the bands of the settings and their number of hits
+/// when it asks for none; the board takes no call without a board address.
+#[tokio::test]
+#[ignore = "startup_ci.py with an isolated bank"]
+async fn a_search_keeps_to_the_settings_and_the_board_wants_an_address() {
+    let f = open(
+        "custom-bands",
+        "memory:\n  top_k: 2\n  search_confidence_floor: 0.0\n  search:\n    min_score: 0.0\n  \
+         miras:\n    preset: custom\n    bands:\n      - name: hot\n",
+    )
+    .await;
+    let none =
+        |query: &str| json!({"entries": [], "query": query, "count": 0, "low_confidence": true});
+    assert_eq!(read(&f, "/api/search?q=runs").await, none("runs"));
+    for text in ["The server runs.", "The backup runs.", "The mail runs."] {
+        note(&f, text).await;
+    }
+    let runs = "/api/search?q=runs";
+    assert_eq!(read(&f, runs).await["count"], 3);
+    assert_eq!(read(&f, &format!("{runs}&band=hot")).await["count"], 3);
+    assert_eq!(read(&f, &format!("{runs}&top_k=1")).await["count"], 1);
+    assert_eq!(read(&f, &format!("{runs}&top_k=0")).await["count"], 2);
+    assert_eq!(read(&f, "/api/search?q=").await, none(""));
+    for path in [&format!("{runs}&band=flat"), "/api/search?band=flat"] {
+        let (status, body) = get(&f.app, path).await;
+        let error = "unknown band name(s) ['flat'] \u{2014} this preset has ['hot']";
+        assert_eq!((status, body), (400, json!({"error": error})), "{path}");
+    }
+
+    let app = app(&f.svc, Some(TOKEN));
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [
+        ("authorization", bearer.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let receive = "/api/coordination/receive";
+    let answer = Box::pin(send(&app, "POST", receive, &headers, "{}")).await;
+    let error = json!({"error": "instance_authentication_required"});
+    assert_eq!(answer, (401, error));
+}
