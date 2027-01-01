@@ -591,7 +591,8 @@ rerun the installer as you installed it and add the flags that follow
 
 - **Bank on this computer:** name every app you use in `--client`, because the
   list replaces the saved one. `--instructions append` then applies to each
-  listed app that has a standing file.
+  listed app that has a standing file, except Claude Code while its plugin is
+  switched on for all projects.
 - **Bank on another computer (client-only install):** name `codex` alone, [with
   its own token file](remote-bank.md#with-the-installer-client-only-path).
 
@@ -1189,8 +1190,12 @@ and reflect at the end (`memory_outcome`, with `used_ids` naming the hits
 that you really used).
 
 `ops/install.sh --instructions append` writes it where it is not already
-present. By hand, first check that the file has no such block, then, from
-a checkout:
+present, but not for Claude Code while its plugin is switched on for all
+projects: the plugin then gives each session a short version. With
+[`memory_policy.variant: none`](configuration.md#startup-memory-policy-memory_policy)
+it gives none, and with `full_separate_hook` the full text, which then needs
+no block. To add the block by hand, first check that the file has no such
+block, then, from a checkout:
 
 ```bash
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md

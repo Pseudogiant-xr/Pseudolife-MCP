@@ -8,8 +8,8 @@
 # PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python choice.
 # Prompt, rerun and refusal behaviour follow docs/dev/install-ux.md; read it
 # before changing what this script asks or prints.
-# One-shot idempotent installer for the Pseudolife-MCP stack (issue #13
-# tier 2). Everything downstream of Docker: provider selection -> preflight ->
+# One-shot idempotent installer for the Pseudolife-MCP stack.
+# Everything downstream of Docker: provider selection -> preflight ->
 # extractor choice -> compose up -> client hooks -> standing instructions ->
 # MCP registration -> health. Re-running is safe; re-running with a different
 # -Extractor is the supported way to switch modes.
@@ -45,12 +45,16 @@
 # -ClaudeLegacyHooks ask|remove|keep: with the plugin installed, remove the
 #   hooks an earlier install wrote to ~/.claude/settings.json (default: ask -
 #   prompts; unattended runs keep them).
+# -Instructions append|skip|auto: standing memory block (default: auto -
+#   prompts only where no briefing hook exists). Claude Code's file is left
+#   alone while its plugin is switched on for all projects. -ClaudeMd
+#   append|skip is a compatibility alias with the same rule.
 # -Yes: no prompts; take documented defaults, not broad consent.
 # PSEUDOLIFE_UNATTENDED=1 is the explicit agent-under-pty signal; redirected
 # stdin also enables it. Omitted -Client detects installed CLIs (else generic);
 # omitted -Extractor uses sidecar, the local CPU default.
-# -NoToken (switch): open-loopback install - mint no bearer token, so the
-#   agent board stays off. -NoToken:$false clears one an earlier run recorded.
+# -NoToken (switch): refused, because it asked for an install without a bearer
+#   token and the daemon needs one. -NoToken:$false clears one an earlier run recorded.
 # -Engine rust: the Docker daemon, the release's published Rust image (the
 #   default; the Python daemon is retired, and a host still on it moves to
 #   Rust through pseudolife-mcp update).
@@ -94,9 +98,8 @@
 # per-client attribution on the board, run the installer once per client,
 # each run with that client's own token file.
 #
-# Extractor modes (spec: docs/superpowers/specs/
-# 2026-07-14-installer-extractor-choice-design.md; the modes and models:
-# docs/guide/dreaming.md, "Extractor modes and dreamer models"):
+# Extractor modes (the modes and models: docs/guide/dreaming.md,
+# "Extractor modes and dreamer models"):
 #   claude-only      Claude CLI shim only — the sidecar and its 5.3 GB model are never downloaded
 #   claude-fallback  Claude CLI shim primary, sidecar fallback
 #   openai-only      Codex CLI (ChatGPT-plan) shim only — no sidecar
@@ -152,7 +155,7 @@ param(
     [string]$ClaudeLegacyHooks = "ask",
     [switch]$Yes,
     [switch]$NoArt,
-    # Open-loopback install: mint no bearer token, so the agent board stays off.
+    # Refused: it asked for an install without a bearer token (see the header).
     [switch]$NoToken,
     # Client-only install against a daemon running elsewhere (see the header).
     [string]$DaemonUrl = "",
@@ -907,7 +910,7 @@ function Show-QuestionsForTheUser {
     Write-Host "  3. Which apps share the memory? -Client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: $(if ($found) { $found } else { 'none' })), or generic: any other app, for which the installer prints a configuration to paste."
     Write-Host "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
     Write-Host "     Yes: -CodexHookTrust yes. Later updates then approve the hooks of each release too."
-    Write-Host "     No: -CodexHooks skip -Instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
+    Write-Host "     No: -CodexHooks skip -Instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code without its plugin (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
     Write-Host ""
     Write-Host "For example: ops\install.ps1 -Yes -Client $(if ($found) { "'$found'" } else { 'generic' }) -Extractor sidecar"
     Write-Host "If the user leaves all of it to the defaults: ops\install.ps1 -Yes (the local model, every app found here, no Codex hooks)."
@@ -1630,7 +1633,8 @@ if (-not $Client) {
         Write-Host "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         Write-Host "                      prints ready-to-paste config, offers the standing block"
         Write-Host "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
-        if (Test-Path -LiteralPath $antigravityDir -PathType Container) { Write-Host "  6) Google Antigravity (stdio shim)" }
+        $antigravityMenu = if (Test-Path -LiteralPath $antigravityDir -PathType Container) { "" } else { "; not set up here yet: open Antigravity once first" }
+        Write-Host "  6) Google Antigravity   MCP entry (no hook system$antigravityMenu)"
         Write-Host ""
         while (-not $Client) {
             $selection = Read-Host 'Select one or more - e.g. "1 2" or "1,3" (Enter = 1)'
@@ -1776,7 +1780,7 @@ function Invoke-ClientOnlyPreflight {
         $emptyTokenFile = $tokenItem -and $tokenItem.Length -eq 0 -and
             -not ($tokenItem.Attributes -band [IO.FileAttributes]::ReparsePoint)
         if (-not $tokenItem -or $tokenItem.PSIsContainer -or $emptyTokenFile) {
-            throw "client-only install: the token file is missing or empty: $($script:TokenFile). Pair this machine instead: remove it if it is empty, then re-run with -PairingCode <code> from pseudolife-mcp invite <name> on the daemon's host; or, as the fallback, create it with -ReadToken or write the daemon's token into it owner-only, then re-run"
+            throw "client-only install: the token file is missing or empty: $($script:TokenFile). Pair this machine instead: remove it if it is empty, then re-run with -PairingCode <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own); or, as the fallback, create it with -ReadToken or write the daemon's token into it owner-only, then re-run"
         }
         Assert-ClientTokenFile
     }
@@ -2227,8 +2231,8 @@ if ($claudeShimMode -and -not $Model) {
         Write-Host "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
         Write-Host "  1) claude-opus-5-6   - the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
-        Write-Host "  2) claude-opus-5-5   - the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        Write-Host "  3) claude-opus-5     - an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        Write-Host "  2) claude-opus-5-5   - the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        Write-Host "  3) claude-opus-5     - an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
         Write-Host "  4) claude-sonnet-5-5 - the previous Sonnet"
         Write-Host "  5) claude-sonnet-5   - an earlier Sonnet"
         Write-Host "  6) claude-haiku-5-5  - fastest / lightest on plan usage"
@@ -2511,9 +2515,8 @@ if (-not $ClientOnly) {
 # -- 5b. bearer token (the agent board needs one) --------------------------------
 # A default install mints one, so the board is on; every client wired below
 # then carries it in an owner-only token file. The value is never printed.
-# Open loopback (docs/guide/configuration.md) stays available: -NoToken, and
-# -Transport http, whose registrations cannot carry a token file; a host with
-# no Python for the shim falls back to HTTP, so it mints none.
+# -NoToken and -Transport http, whose registrations cannot carry a token
+# file, mint none; the Rust daemon is then refused below.
 # >>> mint token >>>
 $tokenState = $null
 # A client-only install never mints: the remote daemon's token is the file
@@ -3189,7 +3192,7 @@ function Invoke-ClientOnlyPair {
     if ($pairExit -ne 0) {
         $pairError = Get-PairReportField $report "error"
         $meaning = switch ($pairExit) {
-            4 { "the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host), then re-run" }
+            4 { "the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own), then re-run" }
             5 { "the outcome is unknown, or the check after it failed. The token file was kept at $($script:TokenFile) and may hold a token the daemon now accepts: re-run with -TokenFile $($script:TokenFile) to use it, or remove it and ask for a new code" }
             default { "see its message above" }
         }
@@ -3220,12 +3223,24 @@ if ($clients -contains "claude" -and $script:pluginClaude -ne "failed") {
     }
 }
 $instructionChoice = if ($Instructions) { $Instructions } elseif ($ClaudeMd) { $ClaudeMd } else { "auto" }
+$claudeBlockWanted = $false
 if ($claudePluginInstalled -and ($clients -contains "claude")) {
-    Step "pseudolife-memory Claude Code plugin detected - skipping Claude"
     if ($instructionChoice -eq "append") {
-        Write-Host "    hook (the plugin provides it, serving a compact memory core); the full"
-        Write-Host "    CLAUDE.md block is still appended, as requested. The plugin no longer"
-        Write-Host "    bundles an MCP server, so the transport is still wired below."
+        # As in ops/install-native.sh: a plugin that is switched off, or
+        # installed for one project, and a Claude Code that runs no hooks give
+        # sessions no rules.
+        $savedSettingsPath = $env:SETTINGS_PATH
+        try {
+            $env:SETTINGS_PATH = Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }) "settings.json"
+            Invoke-NativeHelper hook-settings plugin-active *> $null
+            $claudeBlockWanted = $LASTEXITCODE -ne 0
+        } catch { $claudeBlockWanted = $true } finally { $env:SETTINGS_PATH = $savedSettingsPath }
+    }
+    Step "pseudolife-memory Claude Code plugin detected - skipping Claude"
+    if ($claudeBlockWanted) {
+        Write-Host "    hook. It is not certain that the plugin gives its rules to every"
+        Write-Host "    session here, so the full CLAUDE.md block is added, as requested. The"
+        Write-Host "    plugin bundles no MCP server, so the transport is still wired below."
     } else {
         Write-Host "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
         Write-Host "    compact memory core; the full block stays optional). The plugin no"
@@ -3474,14 +3489,13 @@ foreach ($selectedClient in $clients) {
         # only briefing channel.
         continue
     }
-    if (($selectedClient -eq "claude") -and $claudePluginInstalled) {
-        # The plugin's SessionStart hook serves a compact memory core, not
-        # this block: auto and skip leave CLAUDE.md alone (the summary says
-        # so), and an explicit append still writes it.
-        if ($instructionChoice -ne "append") {
-            $instrState["claude"] = "covered-by-plugin"
-            continue
-        }
+    if (($selectedClient -eq "claude") -and $claudePluginInstalled -and -not $claudeBlockWanted -and
+        -not (Select-String -LiteralPath (Join-Path $env:USERPROFILE ".claude\CLAUDE.md") -Pattern "pseudolife-memory" -Quiet -ErrorAction SilentlyContinue)) {
+        # As in ops/install-native.sh: an append is asked for the apps without
+        # hooks, so CLAUDE.md stays as it is beside the plugin. A file that
+        # already has the block is reported below.
+        $instrState["claude"] = "covered-by-plugin"
+        continue
     }
     $choice = $instructionChoice
     if ($choice -eq 'auto' -and -not $PSBoundParameters.ContainsKey('Instructions') -and -not $PSBoundParameters.ContainsKey('ClaudeMd')) {

@@ -7,8 +7,8 @@
 # Python client is retired, and ops/install.sh refuses
 # PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python choice.
 #
-# One-shot idempotent installer for the Pseudolife-MCP stack (issue #13
-# tier 2). Everything downstream of Docker: provider selection -> preflight ->
+# One-shot idempotent installer for the Pseudolife-MCP stack.
+# Everything downstream of Docker: provider selection -> preflight ->
 # extractor choice -> compose up -> client hooks -> standing instructions ->
 # MCP registration -> health. Re-running is safe; re-running with a different
 # --extractor is the supported way to switch modes.
@@ -63,12 +63,15 @@
 #                                    unattended runs skip it and print the
 #                                    command)
 #   --instructions append|skip|auto  standing memory block (default: auto -
-#                                    prompts only where no briefing hook exists)
-#   --claude-md append|skip          compatibility alias for --instructions
+#                                    prompts only where no briefing hook exists).
+#                                    Claude Code's file is left alone while its
+#                                    plugin is switched on for all projects
+#   --claude-md append|skip          compatibility alias for --instructions,
+#                                    with the same rule for Claude Code's file
 #   --agents-file <path>             standing-file target for generic agents
 #   --no-art                         plain output (no banner, no color)
-#   --no-token                       open-loopback install: mint no bearer
-#                                    token, so the agent board stays off
+#   --no-token                       refused: it asked for an install without a
+#                                    bearer token, and the daemon needs one
 #   --no-token=0                     clear a --no-token an earlier run
 #                                    recorded, so this run mints a token
 #   --engine rust                    the Docker daemon: the release's published
@@ -138,9 +141,8 @@
 # per-client attribution on the board, run the installer once per client,
 # each run with that client's own token file.
 #
-# Extractor modes (spec: docs/superpowers/specs/
-# 2026-07-14-installer-extractor-choice-design.md; the modes and models:
-# docs/guide/dreaming.md, "Extractor modes and dreamer models"):
+# Extractor modes (the modes and models: docs/guide/dreaming.md,
+# "Extractor modes and dreamer models"):
 #   claude-only      Claude CLI shim only — the sidecar and its 5.3 GB model are
 #                    never downloaded; dreams pause while the shim is down
 #   claude-fallback  Claude CLI shim primary, sidecar as automatic fallback
@@ -239,7 +241,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -n "$NO_TOKEN" ] && [ -n "$NO_TOKEN_CLEARED" ]; then
-    echo "--no-token and --no-token=0 contradict each other: pass --no-token to install without a bearer token, or --no-token=0 to clear a recorded one. Nothing was changed." >&2
+    echo "--no-token and --no-token=0 contradict each other. The daemon needs a bearer token: pass only --no-token=0, which clears a recorded --no-token. Nothing was changed." >&2
     exit 2
 fi
 if [ -n "$TUNNEL" ]; then
@@ -1092,7 +1094,7 @@ questions_for_the_user() {
     echo "  3. Which apps share the memory? --client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: ${found:-none}), or generic: any other app, for which the installer prints a configuration to paste."
     echo "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
     echo "     Yes: --codex-hook-trust yes. Later updates then approve the hooks of each release too."
-    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
+    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code without its plugin (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
     echo ""
     echo "For example: ops/install.sh --yes --client ${found:-generic} --extractor sidecar"
     echo "If the user leaves all of it to the defaults: ops/install.sh --yes (the local model, every app found here, no Codex hooks)."
@@ -1800,7 +1802,8 @@ if [ -z "$CLIENT" ]; then
         echo "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         echo "                      prints ready-to-paste config, offers the standing block"
         echo "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
-        [ ! -d "$HOME/.gemini/config" ] || echo "  6) Google Antigravity (stdio shim)"
+        if [ -d "$HOME/.gemini/config" ]; then antigravity_note=""; else antigravity_note="; not set up here yet: open Antigravity once first"; fi
+        echo "  6) Google Antigravity   MCP entry (no hook system$antigravity_note)"
         echo ""
         while [ -z "$CLIENT" ]; do
             printf 'Select one or more - e.g. "1 2" or "1,3" (Enter = 1): '
@@ -1948,7 +1951,7 @@ client_only_preflight() {
     else
         # The client validator can report a link even if the target is empty or missing.
         if [ ! -L "$TOKEN_FILE" ] && { [ ! -f "$TOKEN_FILE" ] || [ ! -s "$TOKEN_FILE" ]; }; then
-            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host; or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
+            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own); or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
             exit 1
         fi
         check_client_token_file
@@ -2391,8 +2394,8 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
         echo "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
         echo "  1) claude-opus-5-6   — the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
-        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
         echo "  4) claude-sonnet-5-5 — the previous Sonnet"
         echo "  5) claude-sonnet-5   — an earlier Sonnet"
         echo "  6) claude-haiku-5-5  — fastest / lightest on plan usage"
@@ -2685,8 +2688,8 @@ fi
 # ── 5b. bearer token (the agent board needs one) ──────────────────────────
 # A default install mints one, so the board is on; every client wired below
 # then carries it in an owner-only token file. The value is never printed.
-# Open loopback (docs/guide/configuration.md) stays available: --no-token,
-# and --transport http, whose registrations cannot carry a token file.
+# --no-token and --transport http, whose registrations cannot carry a token
+# file, mint none; the Rust daemon is then refused below.
 # >>> mint token >>>
 TOKEN_STATE=""
 # A client-only install never mints: the remote daemon's token is the file
@@ -3334,7 +3337,7 @@ pair_with_code() {
     if [ "$pair_rc" -ne 0 ]; then
         pair_error=$(printf '%s' "$pair_report" | pair_report_field error) || pair_error=""
         case "$pair_rc" in
-            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host), then re-run" ;;
+            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own), then re-run" ;;
             5) pair_meaning="the outcome is unknown, or the check after it failed. The token file was kept at $TOKEN_FILE and may hold a token the daemon now accepts: re-run with --token-file $TOKEN_FILE to use it, or remove it and ask for a new code" ;;
             *) pair_meaning="see its message above" ;;
         esac
@@ -3351,14 +3354,23 @@ pair_with_code() {
 
 instruction_choice="${INSTRUCTIONS:-${CLAUDE_MD:-auto}}"
 plugin_registry="${CLAUDE_PLUGIN_DIR:-$HOME/.claude/plugins}/installed_plugins.json"
+CLAUDE_BLOCK_WANTED=""
 if [ -f "$plugin_registry" ] && grep -q "pseudolife-memory@pseudolife-mcp" "$plugin_registry" 2>/dev/null; then
     CLAUDE_PLUGIN_INSTALLED=1
     case " $CLIENTS " in *" claude "*)
+        # A plugin that is switched off, or installed for one project, and a
+        # Claude Code that runs no hooks give sessions no rules, so there a
+        # requested append is written.
+        if [ "$instruction_choice" = append ] &&
+            ! SETTINGS_PATH="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
+                native_helper hook-settings plugin-active >/dev/null 2>&1; then
+            CLAUDE_BLOCK_WANTED=1
+        fi
         step "pseudolife-memory Claude Code plugin detected — skipping Claude"
-        if [ "$instruction_choice" = append ]; then
-            echo "    hook (the plugin provides it, serving a compact memory core); the full"
-            echo "    CLAUDE.md block is still appended, as requested. The plugin no longer"
-            echo "    bundles an MCP server, so the transport is still wired below."
+        if [ -n "$CLAUDE_BLOCK_WANTED" ]; then
+            echo "    hook. It is not certain that the plugin gives its rules to every"
+            echo "    session here, so the full CLAUDE.md block is added, as requested. The"
+            echo "    plugin bundles no MCP server, so the transport is still wired below."
         else
             echo "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
             echo "    compact memory core; the full block stays optional). The plugin no"
@@ -3591,14 +3603,14 @@ for selected_client in $CLIENTS; do
         # only briefing channel.
         continue
     fi
-    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ]; then
-        # The plugin's SessionStart hook serves a compact memory core, not
-        # this block: auto and skip leave CLAUDE.md alone (the summary says
-        # so), and an explicit append still writes it.
-        if [ "$instruction_choice" != append ]; then
-            record_instr claude "covered-by-plugin"
-            continue
-        fi
+    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ] && [ -z "$CLAUDE_BLOCK_WANTED" ] &&
+        ! grep -q "pseudolife-memory" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+        # The plugin's SessionStart hook serves a compact memory core. An
+        # append is asked for the apps without hooks, so CLAUDE.md stays as it
+        # is; the summary names the block for whoever wants the full text. A
+        # file that already has the block is reported below.
+        record_instr claude "covered-by-plugin"
+        continue
     fi
     choice="$instruction_choice"
     if [ "$choice" = auto ]; then

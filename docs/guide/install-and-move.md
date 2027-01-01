@@ -1359,7 +1359,8 @@ configuration.
 instructions, delete that block from `~/.codex/AGENTS.md` (or
 `~/.codex/AGENTS.override.md`, which the installer uses when it has text),
 `~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
-the comment `<!-- The full standing memory-loop instructions.`, is a copy of
+the comment `<!-- Pseudolife's standing memory instructions, in full.` (up to
+0.34.0: `<!-- The full standing memory-loop instructions.`), is a copy of
 `examples/CLAUDE.memory.md`, and ends with the line `the repo installer
 (...), which wires it.` Keep anything that you wrote after it.
 

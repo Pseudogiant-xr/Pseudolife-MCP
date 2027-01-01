@@ -1,14 +1,11 @@
-<!-- The full standing memory-loop instructions. By default
-     (memory_policy.variant: compact) the SessionStart hook (plugin or
-     verified Codex hooks) does not serve this block: it serves a compact
-     core and a bounded briefing, and <data_dir>/hook-instructions.md adds
-     text after that core (the full_separate_hook variant serves this block
-     in a separate hook). For the
-     full guidance, for subagents (they read CLAUDE.md, not hook output),
-     or for setups without hooks, copy this block into your CLAUDE.md
-     (Claude Code), AGENTS.md, or the equivalent standing-instructions file.
-     Kept byte-identical to MEMORY_LOOP_BLOCK in
-     rust/daemon/src/session_hook.rs (guard-tested). -->
+<!-- Pseudolife's standing memory instructions, in full. Where Pseudolife's
+     hooks run (the Claude Code plugin, or Codex hooks you approved), each
+     session gets a short version of them, or what `memory_policy` on the
+     daemon says instead: the full text, or none. This copy is then only
+     needed for the full text or for subagents, which read this file and no
+     hooks.
+     Without hooks it belongs in the file your agent reads at its start:
+     CLAUDE.md, AGENTS.md, GEMINI.md or the like. -->
 
 ## Memory — your long-term memory; use it every session (tools: `mcp__pseudolife-memory__*`)
 One shared memory bank across all sessions. Treat it as a loop with three

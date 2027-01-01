@@ -132,7 +132,7 @@ Not yet measured on the extraction ladder.'''
 id = "claude-opus-5-5"
 label = "Opus 5.5"
 console = "the previous default — clears the extraction-ladder gate with no regression against Opus 5"
-menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
 guide = '''
 the previous default, from 2026-09-29 until 2026-12-23.
 It clears the extraction-ladder gate with no regression against Opus 5
@@ -143,7 +143,7 @@ It clears the extraction-ladder gate with no regression against Opus 5
 id = "claude-opus-5"
 label = "Opus 5"
 console = "an earlier default — chosen over Sonnet on 2026-08-02 (best measured)"
-menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
 guide = '''
 an earlier default, until 2026-09-29. The 2026-08-02 judged
 comparison that chose Opus over Sonnet (best measured extraction quality) ran on it

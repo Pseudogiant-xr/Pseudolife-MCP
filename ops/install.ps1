@@ -48,7 +48,7 @@ param(
     [string]$ClaudeLegacyHooks = "ask",
     [switch]$Yes,
     [switch]$NoArt,
-    # Open-loopback install: mint no bearer token, so the agent board stays off.
+    # Refused: it asked for an install without a bearer token, and the daemon needs one.
     [switch]$NoToken,
     # Client-only install against a daemon running elsewhere (see the header).
     [string]$DaemonUrl = "",
