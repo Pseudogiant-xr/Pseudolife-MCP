@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
+use crate::dream::run::journal::{Journal, Pending};
 use crate::episodes::{self, Caller};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
@@ -75,17 +76,11 @@ impl LabelArg {
     }
 }
 
-/// A look at the cortex that a fact writer (`cortex_write`, `set_add`,
-/// `set_remove`, `cortex_resolve`) runs under the write lock, immediately
-/// before it changes the store, so nothing else can change the slot in
-/// between: the dream journals its rollback pre-image this way.
-pub(crate) type BeforeWrite = Arc<dyn Fn(&crate::stores::cortex::CortexStore) + Send + Sync>;
-
 /// The arguments of `service.cortex_write` (`service.py:3916-3933`) but
 /// `now`, which no caller passes: `memory_fact_set` binds its MCP
 /// arguments (`Self::bind`); the dream's claim writes pass `support`,
 /// `stance`, both labels, `dream=True`, their pre-image capture
-/// (`before_write`) and, to park, `provenance` and `force_contend`
+/// (`journal`) and, to park, `provenance` and `force_contend`
 /// (`service_dream.py:2106-2208`).
 pub(crate) struct CortexWriteArgs {
     pub entity: String,
@@ -107,7 +102,11 @@ pub(crate) struct CortexWriteArgs {
     pub authority: LabelArg,
     pub distortion_tolerance: LabelArg,
     pub dream: bool,
-    pub before_write: Option<BeforeWrite>,
+    /// `FactWrite::said_at`: the dream's note's time.
+    pub said_at: Option<f64>,
+    /// `FactWrite::deliberate`: true only from the MCP and REST bindings.
+    pub deliberate: bool,
+    pub journal: Option<Journal>,
 }
 
 impl CortexWriteArgs {
@@ -131,7 +130,9 @@ impl CortexWriteArgs {
             authority: LabelArg::auto(),
             distortion_tolerance: LabelArg::auto(),
             dream: false,
-            before_write: None,
+            said_at: None,
+            deliberate: false,
+            journal: None,
         }
     }
 
@@ -155,6 +156,7 @@ impl CortexWriteArgs {
         w.authority = LabelArg::Requested(Some(text("authority", "auto")));
         w.distortion_tolerance = LabelArg::Requested(Some(text("distortion_tolerance", "auto")));
         w.source = crate::stores::sources::Source::Hand;
+        w.deliberate = true;
         w
     }
 }
@@ -479,24 +481,20 @@ pub(crate) async fn cortex_write(
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,
+        said_at: a.said_at,
+        deliberate: a.deliberate,
     };
-    let outcome = ready
-        .cortex
-        .write(|s| {
-            if let Some(look) = &a.before_write {
-                look(s);
-            }
-            s.write_fact(&w)
-        })
-        .map_err(|_| ToolError::Invalid(SET_SLOT_REFUSAL.into()))?;
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| s.write_fact(&w))?;
+    let outcome = outcome.map_err(|_| ToolError::Invalid(SET_SLOT_REFUSAL.into()))?;
+    let index = Pending::resident_index(&pending, ready, outcome.record);
     if !crate::mutants::active("mcp-fact-set-no-entity-mint") {
         ensure_subject_entity(db, &a.entity)
             .await
             .map_err(internal_cause)?;
     }
-    save_cortex(svc, ready).await?;
+    Pending::save(pending, svc, ready, outcome.action, w.now).await?;
     let snap = ready.cortex.snapshot();
-    let record = &snap.records[outcome.record];
+    let record = &snap.records[index];
     // A handoff rewrite is the session's own progress, not a correction.
     if outcome.action == "superseded"
         && !a.dream
@@ -527,10 +525,48 @@ pub(crate) async fn cortex_write(
             });
         out.insert("current".into(), current);
     }
+    if let Some(note) = replaced_note(&a, outcome.action, record, w.now) {
+        out.insert("note".into(), json!(note));
+    }
     if let Some(warning) = warning {
         out.insert("episode_warning".into(), json!(warning));
     }
     Ok(Value::Object(out))
+}
+
+/// The note of a write that parked in the place of another parked value.
+pub(crate) const PUSHED_OUT: &str = "Parked. A slot holds one parked value, so this one took the \
+                                     place of another: supersedes_value, kept in memory_history.";
+
+/// What a deliberate write replaced that its caller may not have meant to:
+/// a longer value it shares most of its words with, or another parked value.
+/// Both stay in the history, and `supersedes_value` names them.
+fn replaced_note(
+    a: &CortexWriteArgs,
+    action: &str,
+    record: &crate::stores::cortex::CortexRecord,
+    now: f64,
+) -> Option<&'static str> {
+    let old = record
+        .supersedes_value
+        .as_deref()
+        .filter(|_| a.deliberate)?;
+    match action {
+        "superseded"
+            if !record.is_session_handoff()
+                && crate::stores::cortex_write::is_compression_echo(&a.value, old) =>
+        {
+            Some(
+                "This value replaced a longer one that shares most of its words. If you only \
+                 meant to confirm the longer one, write it again: supersedes_value, whole in \
+                 memory_history.",
+            )
+        }
+        // A contender parked before and confirmed now keeps the link of the
+        // write that parked it.
+        "contested" if record.asserted_at == now => Some(PUSHED_OUT),
+        _ => None,
+    }
 }
 
 /// `_ensure_subject_entity` (`service.py:1859`): mint the subject's graph
@@ -557,6 +593,47 @@ pub(crate) async fn ensure_subject_entity(
             .map(Some);
     }
     Ok(None)
+}
+
+/// Save the slot copy and its audit together, adding the undo row for a
+/// dream in that transaction. Callers hold the write lock and have saved
+/// earlier edits before this copy can publish their audit entries.
+pub(crate) async fn save_copy(
+    svc: &Service,
+    ready: &Ready,
+    copy: &mut crate::stores::cortex_rollback::SlotCopy,
+    journal: Option<Journal>,
+) -> Result<(), ToolError> {
+    let db = ready.storage.client();
+    let fail = |e| crate::fact_set::not_saved(svc, e);
+    let slots = &copy.store.dirty_slots;
+    let linked = crate::stores::cortex_sync::linked_rows(db, &copy.store, slots)
+        .await
+        .map_err(fail)?;
+    let log = copy
+        .store
+        .meta_dirty
+        .then(|| ready.cortex.snapshot().log_with(&copy.store));
+    let ids = crate::txn::run(db, |c| {
+        let linked = &linked;
+        async move {
+            let ids = crate::stores::cortex_sync::replace_slot_rows(c, slots, linked).await?;
+            if let Some(log) = log {
+                crate::stores::cortex_sync::save_log(c, &log).await?;
+            }
+            if let Some(journal) = journal {
+                journal.insert(c).await?;
+            }
+            Ok::<_, anyhow::Error>(ids)
+        }
+    })
+    .await
+    .map_err(fail)?;
+    drop(linked);
+    for (i, id) in ids {
+        copy.store.records[i].id = id;
+    }
+    Ok(())
 }
 
 /// The slot half of [`save_cortex`]: rewrite every dirty slot (or only
@@ -668,6 +745,10 @@ async fn emit_correction_signal(
 mod echo_tests;
 
 #[cfg(test)]
+#[path = "fact_set_deliberate_tests.rs"]
+mod deliberate_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -682,6 +763,7 @@ mod tests {
         assert_eq!(a.confidence, 0.6);
         assert!(a.provenance.is_empty() && a.stance.is_none());
         assert!(!a.force_contend && !a.dream);
+        assert!(a.deliberate);
         assert_eq!(a.freshness_class, "auto");
         for label in [&a.authority, &a.distortion_tolerance] {
             assert!(matches!(label, LabelArg::Requested(Some(v)) if v == "auto"));

@@ -36,7 +36,7 @@ PLATFORM = sys.platform
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
                      "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
                      "service::shadow_refresh_tests::repeat::db_")
-SHADOW_DB_TESTS = 55
+SHADOW_DB_TESTS = 58
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -124,6 +124,9 @@ BANK_IDENTITY_CHECKS = (
     "store::lost_answer_tests::a_restored_duplicate_whose_session_ends_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
+    # A replaced note whose text is live again is found through the live one.
+    "search::live_copy_tests::a_note_corrected_there_and_back_is_found_again",
+    "search::live_copy_tests::a_replaced_note_saved_again_is_found_again",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
@@ -177,11 +180,22 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_the_members_it_never_supplied",
     "dream::run::preimage_tests::forgetting_the_only_source_of_dreamed_members_retires_them",
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand",
+    "dream::run::preimage_tests::forget_sources::fact_copies::an_uncited_confirmation_does_not_block_a_later_add_after_forget",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_oak_keeps_another_entitys_records",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_oak_keeps_maples_records",
+    "dream::run::preimage_tests::forget_sources::fact_copies::the_journal_uses_the_same_slot_name_as_undo_after_an_upgrade",
+    "dream::run::preimage_tests::forget_sources::fact_copies::only_surviving_facts_block_reinstating_a_corrected_source",
+    "dream::run::preimage_tests::forget_sources::fact_copies::fact_forget_erases_matching_corrections_including_identical_signals",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_reused_slot_has_no_old_evidence_but_the_dream_remembers_the_read",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_refused_signal_delete_keeps_the_fact_and_log",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_trace_waiting_to_be_written_cannot_attach_to_a_reused_slot",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_a_list_blocks_replay_without_losing_a_second_member",
+    "dream::run::preimage_tests::forget_sources::fact_copies::an_undo_cannot_apply_a_forgotten_journal_to_a_new_value",
     "dream::run::preimage_tests::forget_sources::copies::forget_removes_the_event_and_undo_tolerates_its_absence",
     "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
     "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
     "dream::run::preimage_tests::forget_sources::copies::a_refused_event_delete_leaves_the_note_and_event_together",
-    "dream::run::preimage_tests::forget_sources::copies::a_forget_between_event_and_journal_leaves_no_actor_or_description",
+    "dream::run::preimage_tests::forget_sources::copies::a_forget_after_the_event_commits_strips_its_journal_row",
     "dream::run::preimage_tests::forget_sources::copies::an_undo_waiting_on_a_forget_never_names_the_actor",
     "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
     "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
@@ -210,9 +224,21 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",
+    # A dream promotes only the parked value it looked at.
+    "dream::run::preimage_tests::rollback_recorded::a_dream_does_not_promote_a_spelling_written_after_it_looked",
+    "dream::run::preimage_tests::rollback_recorded::a_dream_promotes_the_parked_value_nobody_changed_meanwhile",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
+    # Issue #2842: a correction outlives an older note.
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_correction_made_after_the_note_stays",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_note_newer_than_the_correction_still_updates_it",
+    "dream::run::preimage_tests::rollback_recorded::older_note::an_older_note_promotes_no_parked_value_over_a_correction",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_newer_note_still_promotes_a_parked_value",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_promotion_shuts_out_no_newer_note",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_correction_holds_over_a_restart_while_older_notes_wait",
     # Issue #2721: an undo keeps what came after the dream.
+    "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_keeps_a_later_value_beside_the_list",
+    "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back",
     "dream::run::preimage_tests::rollback_recorded::later::a_skip_never_quotes_a_forgotten_value_with_an_older_copy",
     "dream::run::preimage_tests::rollback_recorded::later::a_direct_removal_counts_even_when_undo_takes_the_last_member",
     "dream::run::preimage_tests::rollback_recorded::later::only_a_recorded_direct_removal_here_after_the_replacement_counts",
@@ -222,6 +248,21 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_a_list_the_user_emptied_alone",
     "dream::run::preimage_tests::rollback_recorded::later::undo_does_not_mistake_an_undone_replacement_for_a_later_edit",
     "dream::run::preimage_tests::rollback_recorded::later::an_undone_list_conversion_does_not_block_an_older_undo",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_saves_a_pending_hand_edit_before_its_audit_survives_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_stops_if_a_pending_hand_edit_still_cannot_be_saved_at_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_waits_for_an_earlier_hand_edit_before_reading_notes",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_waits_for_an_earlier_hand_edit_at_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_history_over_an_unanswered_commit",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_slot_over_an_unanswered_commit",
+    "dream::run::preimage_tests::rollback_recorded::later::a_named_empty_failure_is_the_only_run_undone",
+    "dream::run::preimage_tests::rollback_recorded::later::an_event_only_pass_never_undoes_the_previous_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::an_orphan_with_work_is_undoable_past_atomic_empty_runs",
+    "dream::run::preimage_tests::rollback_recorded::later::an_empty_legacy_failure_warns_and_never_undoes_another_run",
+    "dream::run::preimage_tests::rollback_recorded::later::a_legacy_undo_never_guesses_a_value_after_compaction",
+    "dream::run::preimage_tests::rollback_recorded::later::a_hand_add_just_after_the_dreams_add_is_later_than_its_journal_row",
+    "dream::run::preimage_tests::rollback_recorded::later::a_refused_journal_row_leaves_the_next_dream_the_original_value",
+    "dream::run::preimage_tests::rollback_recorded::later::a_refused_journal_row_saves_neither_member_changes_nor_events",
+    "dream::run::preimage_tests::rollback_recorded::later::a_failed_dream_can_be_undone_to_finish_an_older_undo",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_corrected_after_the_dream_filled_the_slot",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_never_overrules_a_correction_of_the_dreams_value",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_correction_of_a_value_promoted_onto_an_empty_slot",
@@ -292,7 +333,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_promotion_from_a_forgotten_note_resolves_nothing",
     "dream::run::preimage_tests::forget_sources::a_compaction_before_a_forget_keeps_what_a_rollback_restores_from",
     "dream::run::preimage_tests::forget_sources::a_compaction_after_a_forget_keeps_what_a_rollback_restores_from",
-    "dream::run::preimage_tests::forget_sources::compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach",
+    "dream::run::preimage_tests::forget_sources::compaction_preserves_history_across_failures",
     "dream::run::preimage_tests::forget_sources::a_rollback_under_way_keeps_its_history_through_a_compaction",
     "dream::run::preimage_tests::forget_sources::with_traces_off_a_claim_whose_note_was_forgotten_mid_pass_writes_nothing",
     "dream::run::preimage_tests::forget_sources::a_quarantine_promotion_from_a_note_forgotten_mid_pass_promotes_nothing",
@@ -312,6 +353,12 @@ BANK_IDENTITY_CHECKS = (
     "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
+    # A deliberate correction counts: another spelling, a shorter value.
+    "fact_set::deliberate_tests::a_deliberate_correction_of_a_fact_counts",
+    "fact_set::deliberate_tests::a_correction_replaces_a_value_said_many_times",
+    "fact_set::deliberate_tests::a_weaker_writers_near_repeat_parks_and_names_what_it_pushed_out",
+    "fact_set::deliberate_tests::a_dream_promotes_only_the_parked_value_it_looked_at",
+    "fact_set::deliberate_tests::a_member_takes_a_new_spelling_and_keeps_it_after_a_restart",
     # Issue #1517: the dream status names what waits for a person.
     "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
     # Issue #1516: a merge keeps the folded entity's review rows.

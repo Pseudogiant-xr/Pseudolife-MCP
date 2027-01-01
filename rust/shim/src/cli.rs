@@ -15,6 +15,7 @@ mod doorbell_seen;
 mod entries;
 mod episode;
 mod expose;
+mod extractor_model;
 mod hook_http;
 mod hook_json;
 mod host_connection;

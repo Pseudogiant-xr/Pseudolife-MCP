@@ -12,6 +12,7 @@ STACK = ROOT / "ops/docker-compose.stack.yml"
 SIDECAR = ROOT / "ops/docker-compose.stack-extractor.yml"
 DAEMON = "pseudolife-daemon"
 EXTRACTOR = "pseudolife-extractor"
+EXTRACTOR_MODEL = "pseudolife_extractor_model"
 
 
 class _ComposeLoader(yaml.SafeLoader):
@@ -36,6 +37,7 @@ def expected_stack():
     base = load(ROOT / "ops/docker-compose.yml")
     expected = copy.deepcopy(base)
     del expected["services"][EXTRACTOR]
+    del expected["volumes"][EXTRACTOR_MODEL]
     for service in expected["services"].values():
         # The daemon has none since the Python image retired.
         service.pop("build", None)
@@ -53,7 +55,7 @@ def expected_stack():
     expected["services"]["pseudolife-pg"]["image"] = ghcr["services"]["pseudolife-pg"]["image"]
     daemon = expected["services"][DAEMON]
     daemon["image"] = ghcr["services"][DAEMON]["image"]
-    # Only the extractor defaults differ: the unpublished sidecar is opt-in.
+    # Only the extractor defaults differ: the local extractor is opt-in.
     daemon["environment"].update({
         "PSEUDOLIFE_DREAM_BASE_URL": "${PSEUDOLIFE_DREAM_BASE_URL:-}",
         "PSEUDOLIFE_DREAM_EXTRACTOR_MODE": "${PSEUDOLIFE_DREAM_EXTRACTOR_MODE:-primary}",
@@ -63,7 +65,7 @@ def expected_stack():
     # accounted for here, so a new one cannot be silently lost.
     rust = load(ROOT / "ops/docker-compose.rust-ghcr.yml")
     assert set(rust) == {"services", "volumes"}, "unhandled Rust overlay top-level settings"
-    assert set(rust["services"]) == {DAEMON, EXTRACTOR}, "unhandled Rust overlay services"
+    assert set(rust["services"]) == {DAEMON}, "unhandled Rust overlay services"
     overlay = rust["services"][DAEMON]
     assert set(overlay) == {"pull_policy", "build", "image", "labels", "environment", "volumes"},         "unhandled Rust overlay runtime settings"
     # The overlay requires an explicit tag the updater supplies; the stack is
@@ -116,7 +118,8 @@ def test_stack_matches_every_upstream_runtime_setting():
 def test_opt_in_sidecar_accounts_for_the_remaining_upstream_service():
     base = load(ROOT / "ops/docker-compose.yml")
     sidecar = load(SIDECAR)
-    assert sidecar == {"services": {EXTRACTOR: base["services"][EXTRACTOR]}}
+    assert sidecar == {"services": {EXTRACTOR: base["services"][EXTRACTOR]},
+                       "volumes": {EXTRACTOR_MODEL: base["volumes"][EXTRACTOR_MODEL]}}
     assert set(load(STACK)["services"]) | set(sidecar["services"]) == set(base["services"])
 
 

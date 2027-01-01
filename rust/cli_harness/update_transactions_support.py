@@ -76,7 +76,15 @@ PG_FACTS="os=debian\nos_version=12\nlibc=glibc 2.36\nicu=libicuuc.so.72\npg_majo
 def release_files(a):
  # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
  return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
-if a[:1]==["info"] and s.get("arm"):out="aarch64"
+# The local extractor in the image an older release built (cli/extractor_model.rs),
+# on a disk with no room for a second copy of its model.
+if s.get("old_extractor") and (a[-1].startswith("pseudolife-extractor:") or "pseudolife-extractor" in a or a[-1]=="fixture-extractor"):
+ if a[:2]==["image","inspect"]:out="sha256:old-extractor"
+ elif "ps" in a:out="fixture-extractor"
+ elif a[0]=="inspect":out=json.dumps([{"State":{"Running":s["old_extractor"]!="stopped"}}])
+ elif a[-1]=="copy":code=11;sys.stderr.write("extractor model: fixture disk is small\n")
+ else:code=1;sys.stderr.write("unexpected extractor call\n")
+elif a[:1]==["info"] and s.get("arm"):out="aarch64"
 elif a[:2]==["image","inspect"] and s.get("arm") and "RepoDigests" in " ".join(a):
  repo=a[-1].split("@")[0].split(":")[0]
  arch="amd64" if a[-1]==s.get("emulated") else "arm64"

@@ -313,11 +313,11 @@ artifact).
 
 ## The CPU extractor sidecar (batteries-included default)
 
-The stack ships a llama.cpp sidecar with a model baked in (the bespoke
-Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since the v3 bake:
+The stack runs a llama.cpp sidecar with a model of its own (the bespoke
+Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since v3:
 one adapter serves both the claims pass and the chronicle events pass —
-see "Upgrading the extractor"
-below for the lighter E2B bake), and `ops/docker-compose.yml` starts it by
+see [the sidecar's model](#the-sidecars-model) for the lighter E2B), and
+`ops/docker-compose.yml` starts it by
 default and routes dream consolidation to it. It's internal-only (never
 published to the host). Single-writer cortex relies on it: with no
 extractor configured, the cortex is populated only by `memory_fact_set` and
@@ -437,18 +437,63 @@ Per-runtime defaults (all serve the same `/v1/chat/completions` shape):
 
 The unused sidecar can be stopped (`docker compose -f ops/docker-compose.yml
 stop pseudolife-extractor`) or left running as a fallback to switch back to.
-The default bake is the bespoke
-[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
-(Gemma 4 E4B QLoRA — the v3 bake is multi-task, claims + dated events;
-the v2 claims-only GGUF stays published on the same repo for rollback);
-constrained machines can bake the lighter **Gemma 4 E2B QAT** instead (also
-ladder-verified) — see the `MODEL_URL` and `MODEL_SHA256` build-args in
-`ops/Dockerfile.extractor` (the build checks the GGUF against that hash, so
-a different model needs both), or mount any GGUF over
-`/models/extractor.gguf` via a machine-local
-`ops/docker-compose.override.yml` (gitignored; example in the compose
-file). A local or LAN model keeps all memory text on your network; the same
+A local or LAN model keeps all memory text on your network; the same
 env triple pointed at a hosted endpoint does not.
+
+## The sidecar's model
+
+The default is the bespoke
+[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
+(Gemma 4 E4B QLoRA — v3 is multi-task, claims + dated events;
+the v2 claims-only GGUF stays published on the same repo for rollback).
+The sidecar downloads it once, checks its SHA-256 and keeps it in the Docker
+volume `pseudolife-mcp_pseudolife_extractor_model`. A download that stops goes
+on where it was. If the volume is gone, the next start downloads the model
+again and the container's log says so (`docker logs pseudolife-mcp-extractor`);
+notes are kept meanwhile, and dreams wait.
+
+**Another model.** Put both lines into `ops/.env` and rerun the installer (or
+recreate the `pseudolife-extractor` service). This is the lighter
+**Gemma 4 E2B QAT** (2.4 GB, also ladder-verified), for constrained machines:
+
+```
+PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf
+PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889
+```
+
+The earlier model's file stays in the volume, which makes switching back quick.
+Or mount a GGUF file of your own over `/models/extractor.gguf` in a
+machine-local `ops/docker-compose.override.yml` (gitignored; example in the
+compose file): it is used as it is, and nothing is downloaded.
+
+**From a release up to 0.35.0**, whose image was built on your computer with
+the model inside: `pseudolife-mcp update` and the installer move the model into
+the volume. They copy it out of the old image instead of downloading it again,
+start the sidecar on the new image, ask it for one real extraction, and only
+then remove the old image. The old sidecar works on until the new one starts.
+Docker's build cache may still hold 10 GB or more from building the old image,
+so the disk space comes back only when you clear it with
+`docker builder prune -a`. Pseudolife leaves that to you, because Docker does
+not say whose a cache entry is, and the command clears this computer's whole
+unused build cache, also what other projects left there.
+
+An image from a release up to 0.12.0 holds an earlier model; there the current
+one is downloaded. Nothing moves, and the run says why, when the disk has no
+room for a second copy (7.3 GB free), when the new sidecar does not answer (the
+old one is started again), or when the image holds any other model, such as one
+of your own. A `build:` for `pseudolife-extractor` in your override file keeps
+working while the image it built is there.
+
+**An image of your own.** For another model alone use the two lines above. To
+run a recipe of your own, give the image a name beside the `build:`
+(`image: my-extractor:1`), or name a finished one with `image:`. The Compose
+file sets an `entrypoint:` for this service that starts `/app/llama-server`, as
+the llama.cpp image has it. An image that starts in another way needs its own
+`entrypoint:` in your override file too, or it does not start.
+
+If another model cannot be downloaded while a sidecar works, that sidecar
+stays as it is and the run says so. Once it runs on the new image, the installer
+also stops there, before it starts or replaces anything.
 
 ## Extractor modes and dreamer models
 
@@ -459,25 +504,25 @@ re-running with another mode switches it.
 <!-- >>> extractor catalogue: mode table >>> -->
 | Mode | Primary extractor | Bundled sidecar |
 |---|---|---|
-| `sidecar` | the bundled CPU sidecar | built and run |
-| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | never built |
+| `sidecar` | the bundled CPU sidecar | downloaded and run |
+| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | not installed |
 | `claude-fallback` | a Claude model through the Claude CLI shim (Max plan) | automatic fallback |
-| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | never built |
+| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | not installed |
 | `openai-fallback` | a GPT model through the Codex CLI shim (ChatGPT plan) | automatic fallback |
-| `endpoint` | any OpenAI-compatible server you name | never built |
+| `endpoint` | any OpenAI-compatible server you name | not installed |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
 <!-- <<< extractor catalogue: mode table <<< -->
 
 What each choice costs:
 
-- **The sidecar** is a local CPU model: its image is ~11.8 GB
+- **The sidecar** is a local CPU model: it takes 6.5 GB of disk
   ([What it takes on disk](install-and-move.md#what-it-takes-on-disk)), and
   it needs the memory for a local model
   ([memory](install-and-move.md#daemon-engine)). It keeps every note on the
   machine and needs no plan.
-- **An `-only` mode** never builds or pulls the sidecar. Its dreams pause
+- **An `-only` mode** downloads no sidecar. Its dreams pause
   while the CLI shim or the endpoint is down.
-- **A `-fallback` mode** builds the sidecar too and falls back to it.
+- **A `-fallback` mode** installs the sidecar too and falls back to it.
 
 The earlier mode names `sonnet-*` and `codex-*` still work as deprecated
 spellings.
@@ -1241,8 +1286,11 @@ stall record and reports it:
   dream runs on the primary, and `last_error` ends `fallback does not
   resolve`. With no usable primary, or in `fallback` mode, it is still
   dialled, so the dream fails and holds its batch. A temporary DNS failure,
-  or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
-  `all_proxy`), is never judged. `memory_dream(action="status")` carries
+  or a fallback that the daemon asks through a proxy (`http_proxy`,
+  `https_proxy`, `all_proxy`, unless `no_proxy` excludes it), is never judged.
+  The daemon uses no proxy for a model server on its own computer:
+  `127.0.0.1`, `localhost`, `host.docker.internal` and the stack's own
+  `pseudolife-extractor`. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
   remove the fallback, or start the extractor it names. The daemon also
   logs it once, the first time a dream skips it.
@@ -1361,25 +1409,45 @@ engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
-Every dream pass that produces claims records a **run row** and a per-claim
-**pre-image journal** — what each touched slot held before the write. The
-journal lives outside the facts supersession chain on purpose: superseded-row
-compaction purges that chain in steady state, so it was never durable enough
-to revert from. Passes that write nothing (outages, zero-claim batches)
-leave no row.
+Before it reads any notes, a dream saves the fact edits that the database
+refused earlier and that still wait in memory. If the database refuses them
+again, the dream does not start: it answers `pending_save_failed` with the
+database's own words and reads no note. Run it again once the database
+accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
+at once: the daemon first reads what was saved.
+
+A dream opens a **run row** when it has claims or events to process.
+It saves each fact change together with a **journal** entry recording
+what was there before. A new chronicle event and its journal entry also
+commit together. If the database refuses the journal entry, the change
+does not go through. An outage before extraction can leave no run row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, which writes nothing), and lifecycle status
+  ran, and `older_note` for one whose note is older than somebody's correction;
+  both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
-- `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse: the value a dream replaced is current
-  again (history preserved, nothing deleted), a dream-inserted slot is
-  retired, member adds/removes are mirrored.
+- `memory_dream(action="rollback")` undoes the **newest remaining run**,
+  including a failed run or one interrupted by a restart. It restores replaced
+  values, retires inserted facts, reverses list changes and removes events the
+  run inserted. The journal and fact history remain.
+  Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
+  check `latest` and undo that run first. A failed or interrupted run proven
+  to have saved nothing is listed in `empty_runs` and skipped in the same call.
+  Naming that empty run explicitly ends the call there.
+  If a retry only confirmed or skipped a value saved before a failure,
+  the first undo leaves it in place. Check `memory_dream(action="runs")`
+  for earlier failed or interrupted runs. Increase `limit` to see older runs.
+  **Older banks.** A failed or interrupted run from before these writes were
+  saved together may have one unrecorded change. Rollback warns you even
+  when the journal is empty and stops at that run. It cannot identify the
+  missing change. Check `memory_history` for any fact that looks wrong.
+  If compaction removed the record needed to check the previous value's
+  sources, rollback leaves that slot alone (`skipped:history_gone`).
   **What came after the dream stays.** A slot the user or an agent has
   written since is left alone, and the answer's `details` name it with a
   `why`: `skipped:superseded_by_later` (another value is there now),
@@ -1391,13 +1459,12 @@ leave no row.
   the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
-  `outcome: "partial:..."` for what is still to do; the pass stays
-  `committed`, is kept from the retention prune, and running the rollback
-  again with its `run_id` does the rest. If only the answer to its last step
-  was lost, that call says `already_undone`, or `run_not_on_record` once the
-  retention prune has taken the run. If a later dream fails first, the
-  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
-  that failed run is on record; no command clears it.
+  `outcome: "partial:..."` for what is still to do. The run keeps its
+  original status and is protected from pruning. Repeat the rollback with
+  its `run_id` to finish. An earlier edit that the database refused is saved
+  first here too; while that fails, the slot is not undone. If only the answer to its last step was lost, that
+  call says `already_undone`, or `run_not_on_record` after pruning.
+  Undo newer runs first, even if they failed.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
@@ -1410,23 +1477,24 @@ leave no row.
   wrote over it is still retired. A value another remaining note supplies,
   a direct write backs, or a daemon before 0.30.0 recorded, is restored as
   before.
-  Rollback covers fact writes only (not relations/lessons/graph), keeps the
-  source traces, and does not reset input acknowledgement or the display
-  cursor. It refuses when a newer
-  run is `failed`/`running` (unjournaled uncertainty) and on double
-  rollback. Both actions are full-tier tools — expand with
+  Rollback leaves relations, lessons, the graph and source traces alone.
+  It keeps the display cursor and input acknowledgement where they are.
+  The next dream may read unacknowledged notes again. Both actions are
+  full-tier tools. Expand with
   `memory_toolset(action="expand")` from a core-tier session.
 - `memory_history(entity, attribute, as_of=...)` answers "what did this slot
   say on date X?" from the version chain (ISO or epoch). Compaction keeps
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, committed after the last failed run, or whose rollback
-  is unfinished), because only that version records which notes supplied it.
+  that is running, committed or failed), because only that version records which notes supplied it.
+  While a note waits for a dream, it also keeps the last removal by hand of
+  each list entry since that note was saved, so the note cannot put the
+  entry back.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
-older rows and their journals are pruned on the sweep tick beside
-superseded-row compaction. Design doc:
+the sweep prunes older rows and their journals beside superseded-row
+compaction. It spares runs still in progress and unfinished rollbacks. Design doc:
 `docs/superpowers/specs/2026-08-01-dream-run-journal-design.md`.
 
 ## Consolidation quarantine — the two-man rule (opt-in)

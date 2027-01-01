@@ -92,6 +92,10 @@ fn try_lock(file: &File) -> io::Result<bool> {
         Err(e) => Err(e.into()),
     }
 }
+#[cfg(unix)]
+fn unlock(file: &File) {
+    let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
+}
 pub struct Lock {
     pub path: PathBuf,
     file: Option<File>,
@@ -196,11 +200,19 @@ impl Lock {
     pub fn file(&self) -> Option<&File> {
         self.file.as_ref()
     }
+    /// Frees the lock, also when a child still has the open file: closing
+    /// this process's copy alone would leave it held on Unix.
     pub fn release(&mut self) {
-        #[cfg(windows)]
-        if let Some(file) = &self.file {
-            unlock(file);
+        if let Some(file) = self.file.take() {
+            unlock(&file);
         }
+    }
+    /// Closes this process's copy only, as its death would: a child that
+    /// inherited the open file keeps the lock. On Windows no child has it,
+    /// so this is [`Lock::release`].
+    pub fn leave_to_children(&mut self) {
+        #[cfg(windows)]
+        self.release();
         self.file = None;
     }
 }
@@ -283,7 +295,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[path = "lock_release_tests.rs"]
 mod release_tests;
 

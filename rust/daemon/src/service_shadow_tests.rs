@@ -500,6 +500,8 @@ async fn db_autosave_saves_dirty_canonical_slots() {
         stance: None,
         force_contend: false,
         dream: false,
+        said_at: None,
+        deliberate: false,
     };
     // A current value, saved as `memory_fact_set` saves it.
     ready
@@ -854,6 +856,8 @@ async fn db_compaction_stops_after_a_save_loses_its_commit() {
                 stance: None,
                 force_contend: false,
                 dream: false,
+                said_at: None,
+                deliberate: false,
             })
         })
         .unwrap();
@@ -938,4 +942,102 @@ async fn db_refresh_reseeds_the_clock_from_each_store() {
         assert_eq!(clock.hlc_highwater, expected, "{change}");
     }
     shadow.close().await;
+}
+
+/// The database has committed the cursor but the caller has not received
+/// the answer. Cancelling here leaves the abandoned COMMIT marker set.
+async fn abandon_cursor(ready: &Ready) {
+    let (reached, _go) = crate::dream::rollback::gap::install("commit-reply");
+    let cursor = serde_json::json!(987.0);
+    let mut call = Box::pin(crate::txn::set_meta(
+        ready.storage.client(),
+        "cortex_dream_cursor",
+        &cursor,
+    ));
+    tokio::select! {
+        _ = reached.notified() => {}
+        result = &mut call => panic!("missed the COMMIT: {result:?}"),
+    }
+    drop(call);
+    assert!(crate::txn::commit_outcome_unknown());
+}
+
+async fn retry_after_abandoned_commit(fail_first: bool) {
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let shadow = Shadow::open_writer(&test_dsn(), &fixture_model()).await;
+    let ready = shadow.service.ensure_init_inner().await.unwrap();
+    abandon_cursor(&ready).await;
+    if fail_first {
+        shadow
+            .service
+            .reread_fails
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(shadow.service.ensure_init_inner().await.is_err());
+        assert!(crate::txn::commit_outcome_unknown());
+        assert_ne!(ready.cortex.snapshot().dream_cursor, 987.0);
+    }
+    let after = shadow.service.ensure_init_inner().await.unwrap();
+    assert_eq!(after.cortex.snapshot().dream_cursor, 987.0);
+    crate::txn::run(after.storage.client(), |_| async {
+        Ok::<_, tokio_postgres::Error>(())
+    })
+    .await
+    .unwrap();
+    let refused = crate::txn::commit_outcome_unknown();
+    crate::txn::set_commit_outcome_unknown_for_test(false);
+    drop((ready, after));
+    shadow.close().await;
+    assert!(
+        !refused,
+        "the first transaction after recovery raised the old doubt again"
+    );
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+async fn db_abandoned_commit_allows_the_first_repeat_after_recovery() {
+    retry_after_abandoned_commit(false).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+async fn db_abandoned_commit_survives_a_failed_reread_then_allows_the_repeat() {
+    retry_after_abandoned_commit(true).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+async fn db_recovery_waits_for_a_second_commit_before_taking_the_flag() {
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let shadow = Shadow::open_writer(&test_dsn(), &fixture_model()).await;
+    let ready = shadow.service.ensure_init_inner().await.unwrap();
+    abandon_cursor(&ready).await;
+    let (reached, go) = crate::dream::rollback::gap::install("commit-reply");
+    let cursor = serde_json::json!(988.0);
+    let mut next = Box::pin(crate::txn::set_meta(
+        ready.storage.client(),
+        "cortex_dream_cursor",
+        &cursor,
+    ));
+    tokio::select! {
+        _ = reached.notified() => {}
+        result = &mut next => panic!("missed the second COMMIT: {result:?}"),
+    }
+    let inner = shadow.service.inner.lock().await;
+    let mut read = Box::pin(shadow.service.reread_after_commit_unknown(&inner));
+    assert!(futures::poll!(&mut read).is_pending());
+    let protected = crate::txn::commit_outcome_unknown();
+    go.notify_one();
+    next.await.unwrap();
+    read.await.unwrap();
+    assert_eq!(ready.cortex.snapshot().dream_cursor, 988.0);
+    drop(inner);
+    drop(ready);
+    shadow.close().await;
+    assert!(
+        protected,
+        "the reread took the flag while another COMMIT was in flight"
+    );
 }

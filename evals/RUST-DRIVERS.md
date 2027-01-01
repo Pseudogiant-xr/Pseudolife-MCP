@@ -50,14 +50,14 @@ judging behavior. The Rust regression gate's first measured baseline,
   with the two abstention rates. The Rust gate refuses `-Replicates 1` and
   records the source digests of its acquisition, rendering, and scoring
   code. The default projected gate fixture is an ignored local file.
-- **Gate fixture replay.** The daemon keeps its standing value in two cases.
-  One is a shorter rewrite that repeats most of its words (its
-  compression-echo rule, issue #1924). The other is a value equal to it after
-  case and space normalisation. The gate accepts a fixture write that does
-  not become a version only when `memory_fact_set` answers `confirmed` on
-  the same entity and attribute and returns the slot's previous value
-  unchanged. The response does not name
-  the rule, so both cases are listed the same way: in `contexts.json` and the
+- **Gate fixture replay.** `memory_fact_set` keeps its standing value only
+  over the same text, outer spaces aside. Until a deliberate write counted by
+  its exact text, it also kept the value over other capitals and over a
+  shorter rewrite (its compression-echo rule, issue #1924), and a baseline
+  recorded before then lists such writes. The gate accepts a fixture write
+  that does not become a version only when `memory_fact_set` answers
+  `confirmed` on the same entity and attribute and returns the slot's
+  previous value unchanged. It lists it in `contexts.json` and the
   candidate under `echo_confirmed`, with the question, slot, written value
   and kept value. Any other difference from the fixture's history still
   makes the run incomplete. A changed list is reported as a warning against

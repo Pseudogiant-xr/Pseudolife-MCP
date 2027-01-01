@@ -30,7 +30,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_search(query, top_k?, filters..., rerank?, bm25?, explain?, verbose?)` | Associative retrieval; canonical `cortex` facts surface ahead of recall hits, each dated (`asserted_at` / `last_confirmed` / human `age`, plus `stale` when it has rotted); `explain=True` attaches a ranking trace |
 | `memory_recent(n?, sources?, episodes?, tags?, verbose?)` | Newest stores, timestamp-ordered (debug + session catch-up) |
 | `memory_supersede(old_text?, new_text, entry_id?)` | Correct the selected entry by ID, or one unique exact-text match; ambiguous/missing targets fail closed. Keep the old entry as history; `derived_flagged` names canonical facts built on it (flagged, never rewritten) |
-| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses any trace invalidation and never confirms derived cortex facts |
+| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses outstanding source corrections and never confirms derived cortex facts |
 | `memory_forget(scope, ...)` | Forget from one store: `memory` and `fact` hard-delete; `world` and `lesson` retire the slot with an audit row, reversibly (filters and the bulk-delete confirmation: details below the table) |
 | `memory_stats()` | Store occupancy, hit rates, totals |
 | `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](configuration.md#experimental-agent-coordination)): `list` peers, `update` your own row, `claim`/`release` an advisory lease or file claim (details below the table) |
@@ -147,7 +147,7 @@ Five rows above are summaries. The rest of what those tools do follows.
   refused (`legacy_cursor_unsupported`).
 - `run` uses the server-side extractor.
 - `runs` is the audit trail of recent passes.
-- `rollback` reverts the latest committed pass from its pre-image journal.
+- `rollback` reverts the newest remaining pass, including a failed or interrupted one.
   What you or an agent wrote after that pass stays, and the answer names it
   ([details](dreaming.md#dream-runs--audit-and-rollback-schema-v27)).
 - `deep` is the full-corpus graph consolidation. It is a dry run unless
@@ -281,6 +281,22 @@ when it hides any.
     `memory_set_remove` for a list member, `memory_fact_set` for a value
     (check that the answer's `action` is `superseded`, not `confirmed`), or
     `memory_forget(scope="fact", entity, attribute)` for the slot.
+- **Forgetting a personal fact** removes the requested slot's history,
+  dream undo rows, source links, correction warnings and supersession
+  log entries. Omitting the attribute covers that entity's slots.
+  - With tracing on, the bank keeps the note numbers from the slot's
+    saved traces. If a retry attributes a claim for that slot to one of
+    those notes, the dream skips the claim. These numbers alone neither
+    warn on a new value nor prevent reinstating the note.
+  - A correction signal is deleted when the slot and the complete change
+    match the saved facts or the log. Identical signals, even those
+    entered by hand, go too. A signal can outlive both records of the
+    change and then cannot be matched. Earlier lessons, prompts already
+    selected for a dream and backups can still contain the values.
+  - The result reports positive counts in `log_entries_deleted_count`,
+    `signals_deleted_count`, `traces_deleted_count` and
+    `journal_entries_deleted_count`. These changes apply to new deletions.
+    An older daemon may refuse to reinstate the note or process it again.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.

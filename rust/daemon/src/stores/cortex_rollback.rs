@@ -15,6 +15,17 @@ pub(crate) struct SlotCopy {
     at: Vec<usize>,
 }
 
+impl SlotCopy {
+    /// The index a record in this copy has after publication. New records
+    /// append in order after the existing resident records.
+    pub(crate) fn resident_index(&self, i: usize, len: usize) -> usize {
+        self.at
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| len + (i - self.at.len()))
+    }
+}
+
 impl CortexStore {
     /// This slot alone, to be changed, saved and then published
     /// ([`CortexStore::publish_slot`]) under one hold of the write lock.
@@ -165,13 +176,23 @@ impl CortexStore {
             let Some(at) = r.superseded_at else {
                 continue;
             };
+            let others = at_slot.iter().filter(|&&o| o != i);
+            let beside: Vec<_> = others
+                .map(|&o| &self.records[o])
+                .filter(|o| o.asserted_at == at)
+                .collect();
+            // A single value that took the place of this very value, in
+            // another spelling, shows that it was in force and not parked.
+            let was_current = beside.iter().any(|by| {
+                by.kind != "member"
+                    && norm_value(by.supersedes_value.as_deref().unwrap_or("")) == want
+            });
             let settled = r.status == "superseded"
                 && norm_value(r.superseded_by_value.as_deref().unwrap_or("")) == want
                 && at >= since
                 && until.is_none_or(|u| at <= u)
-                && at_slot
-                    .iter()
-                    .any(|&o| o != i && self.records[o].asserted_at == at);
+                && !beside.is_empty()
+                && !was_current;
             // `max(..., key=superseded_at)`: the first of equal maxima.
             if settled && best.is_none_or(|b| at > self.records[b].superseded_at.unwrap_or(0.0)) {
                 best = Some(i);

@@ -182,6 +182,26 @@ impl CortexRecord {
         crate::session_handoff::is_handoff_key(&self.key)
     }
 
+    /// The spelling a list entry had before somebody gave it this one. An
+    /// entry the old-names migration made of a single value can keep that
+    /// value's own link, to other words.
+    pub fn respelled_from(&self) -> Option<&str> {
+        self.other_spelling(&self.supersedes_value)
+    }
+
+    /// The spelling somebody gave this list entry next, on the row that
+    /// keeps the old one (`respell_member`).
+    pub fn respelled_to(&self) -> Option<&str> {
+        self.other_spelling(&self.superseded_by_value)
+    }
+
+    fn other_spelling<'a>(&self, link: &'a Option<String>) -> Option<&'a str> {
+        use super::cortex_write::norm_value;
+        let other = link.as_deref()?;
+        let same = other != self.value && norm_value(other) == norm_value(&self.value);
+        (self.kind == "member" && same).then_some(other)
+    }
+
     /// `CortexRecord.origin`: the strongest tier in `support`, or "".
     pub fn origin(&self) -> &'static str {
         SUPPORT_PRECEDENCE
@@ -306,20 +326,33 @@ impl CortexStore {
     /// `dream::rollback::replayable_windows`) is kept: a rollback restores
     /// from it, and only it says which notes supplied the value and whether
     /// a forget left it with none (#2377).
+    ///
+    /// Of the entries somebody took out of a list after `unread`, when the
+    /// oldest note no dream has read yet was saved, the newest removal of each
+    /// is kept too: it is what keeps such a note from putting the entry back
+    /// (#2842).
     pub(crate) fn compact(
         &mut self,
         keep: i64,
         min_age_days: f64,
         now: f64,
         replayable: &[(f64, f64)],
+        unread: Option<f64>,
     ) -> usize {
+        use super::cortex_write::norm_value;
         let before = self.records.len();
         let replayed = |at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi);
         // A direct removal can be later than every dream. Keep the most
         // recent one if an undo could put back an earlier scalar.
         let mut removals = HashMap::<SlotKey, f64>::new();
+        let mut taken_out = HashMap::<(SlotKey, String), f64>::new();
         for r in &self.records {
             if let Some(at) = r.removed_by_hand_at() {
+                if unread.is_some_and(|note| at > note) {
+                    let last =
+                        (taken_out.entry((r.key.clone(), norm_value(&r.value)))).or_insert(at);
+                    *last = last.max(at);
+                }
                 let last = removals.entry(r.key.clone()).or_insert(at);
                 *last = last.max(at);
             }
@@ -357,6 +390,7 @@ impl CortexStore {
                 r.superseded_at.is_some_and(replayed)
                     || r.removed_by_hand_at().is_some_and(|at| {
                         needed.contains(r.key()) && removals.get(r.key()) == Some(&at)
+                            || taken_out.get(&(r.key.clone(), norm_value(&r.value))) == Some(&at)
                     })
             },
         );
@@ -883,7 +917,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         store.reindex();
-        let purged = store.compact(2, 30.0, now, &[]);
+        let purged = store.compact(2, 30.0, now, &[], None);
         // Kept: the two newest non-live (11.5 and 11); 10 and 9 are old.
         assert_eq!(purged, 2);
         let values: Vec<&str> = store.records.iter().map(|r| r.value.as_str()).collect();
@@ -894,8 +928,46 @@ pub(crate) mod tests {
         assert_eq!(store.current[&server], 2, "the index follows the shift");
         // A second pass finds nothing.
         store.dirty_slots.clear();
-        assert_eq!(store.compact(2, 30.0, now, &[]), 0);
+        assert_eq!(store.compact(2, 30.0, now, &[], None), 0);
         assert!(store.dirty_slots.is_empty());
+    }
+
+    /// While a note that is older than the removal waits for a dream, the
+    /// newest removal of an entry stays; without one it goes as before.
+    #[test]
+    fn compaction_keeps_a_removal_an_unread_note_is_older_than() {
+        let taken = |value: &str, at: f64| {
+            let mut r = rec("Team", "tools", value);
+            (r.kind, r.status) = ("member".into(), "removed".into());
+            r.superseded_at = Some(at);
+            r.provenance = vec![super::super::sources::REMOVED_BY_HAND.into()];
+            r
+        };
+        for (unread, left) in [
+            (None, vec![]),
+            (
+                Some(50.0),
+                vec![("Jenkins", 40.0 * 86400.0), ("forge", 60.0)],
+            ),
+            (Some(100.0), vec![("Jenkins", 40.0 * 86400.0)]),
+        ] {
+            let mut store = CortexStore {
+                records: vec![
+                    taken("Jenkins", 30.0),
+                    taken("jenkins", 70.0),
+                    taken("Jenkins", 40.0 * 86400.0),
+                    taken("forge", 60.0),
+                ],
+                ..Default::default()
+            };
+            store.reindex();
+            store.compact(0, 30.0, 100.0 * 86400.0, &[], unread);
+            let kept = store.records.iter();
+            let kept: Vec<_> = kept
+                .map(|r| (r.value.as_str(), r.superseded_at.unwrap()))
+                .collect();
+            assert_eq!(kept, left, "{unread:?}");
+        }
     }
 
     /// A row whose stored norm columns differ from its key (written by a
@@ -916,7 +988,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         store.reindex();
-        assert_eq!(store.compact(1, 30.0, now, &[]), 1);
+        assert_eq!(store.compact(1, 30.0, now, &[], None), 1);
         let dirty: Vec<&SlotKey> = store.dirty_slots.iter().collect();
         assert_eq!(dirty, [store.records[0].key()]);
     }

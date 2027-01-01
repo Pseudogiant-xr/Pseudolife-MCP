@@ -63,8 +63,8 @@ pub struct Ready {
     pub dream: Arc<tokio::sync::Mutex<crate::dream::service::Tracking>>,
     /// The dream pass's process-local state (`dream::run::RunState`): the
     /// single-flight guard, the per-batch failure counter, the alias-name
-    /// memo, the stall tracker and the last extractor record. Never held
-    /// across an await that takes `write`.
+    /// memo, the stall tracker and the last extractor record. Only the
+    /// claim journal guard may be held while waiting for `write`.
     pub dream_run: Arc<crate::dream::run::RunState>,
 }
 
@@ -211,6 +211,15 @@ pub struct Service {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     >,
+    /// Test seam: a dream that is about to promote a parked value signals
+    /// the first channel, then waits for the second before it does (taken).
+    #[cfg(test)]
+    pub(crate) promote_gate: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     /// Test seam: the next commit-unknown re-read fails after its read.
     #[cfg(test)]
     pub(crate) reread_fails: std::sync::atomic::AtomicBool,
@@ -285,6 +294,8 @@ impl Service {
             preread_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            promote_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_fails: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -597,6 +608,26 @@ impl Service {
     #[cfg(test)]
     pub(crate) async fn use_embedder(&self, embedder: Arc<Embedder>) {
         self.inner.lock().await.embedder = Some(embedder);
+    }
+
+    /// Test seam: end this service's session, and with it the writer lease,
+    /// so that a test can open the same bank again.
+    #[cfg(test)]
+    pub(crate) async fn release_bank(&self) {
+        let storage = {
+            let mut inner = self.inner.lock().await;
+            inner.ready = None;
+            inner.storage.take().expect("an open session")
+        };
+        self.update(|s| {
+            s.storage = None;
+            s.ready = None;
+            s.startup = None;
+        });
+        let Ok(storage) = Arc::try_unwrap(storage) else {
+            panic!("something still holds the session");
+        };
+        storage.close().await;
     }
 
     pub async fn ensure_init(self: &Arc<Self>) -> Result<Arc<Ready>, String> {
@@ -1114,11 +1145,14 @@ impl Service {
                     .into(),
             );
         };
-        if !crate::txn::take_commit_outcome_unknown() {
-            return Ok(());
-        }
-        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let client = ready.storage.client();
+        let Some(recovery) = crate::txn::begin_reread(client)
+            .await
+            .map_err(|e| format!("settling the writer before re-reading the bank failed: {e}"))?
+        else {
+            return Ok(());
+        };
+        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let dim = ready.embedder.embedding_dim();
         let read = async {
             let metadata = crate::startup::metadata(client)
@@ -1177,14 +1211,12 @@ impl Service {
                 ws.active_session = episodes.active_session;
                 ws.entity_kinds = None;
                 *ready.dream.lock().await = Default::default();
+                recovery.published();
                 Ok(())
             }
-            Err(e) => {
-                crate::txn::restore_commit_outcome_unknown();
-                Err(format!(
-                    "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
-                ))
-            }
+            Err(e) => Err(format!(
+                "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
+            )),
         }
     }
 
@@ -1241,7 +1273,7 @@ impl Service {
     /// purged rows. Under the write lock, as every canonical write is, so no
     /// write sees the records shift under it. A failed save is logged and
     /// counted (`persist_errors`); the slots stay dirty for the next save.
-    async fn compact_superseded(&self, ready: &Ready, keep: i64, min_age: f64) {
+    pub(crate) async fn compact_superseded(&self, ready: &Ready, keep: i64, min_age: f64) {
         if crate::mutants::active("compaction-off") {
             return;
         }
@@ -1269,9 +1301,13 @@ impl Service {
         // The history a dream rollback can still restore from is kept;
         // unread, the cortex is left alone this tick rather than purge it.
         let facts = match crate::dream::rollback::replayable_windows(ready).await {
-            Ok(replayable) => ready
-                .cortex
-                .write(|s| s.compact(keep, min_age, now, &replayable)),
+            Ok(replayable) => {
+                let unread =
+                    crate::dream::service::oldest_unread(ready, &self.runtime_config().dream);
+                ready
+                    .cortex
+                    .write(|s| s.compact(keep, min_age, now, &replayable, unread))
+            }
             Err(e) => {
                 eprintln!("compaction: cortex skipped, dream runs unread: {e}");
                 0

@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::dream::run::journal::{Journal, Pending};
 use crate::episodes::{self, Caller};
-use crate::fact_set::{BeforeWrite, embed, ensure_subject_entity, internal, save_cortex};
+use crate::fact_set::{embed, ensure_subject_entity, internal};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::service::{Ready, Service};
 use crate::store::py_strip;
@@ -82,6 +83,7 @@ impl Args {
     fn add(self) -> SetAddArgs {
         let mut a = SetAddArgs::new(&self.entity, &self.attribute, &self.member);
         a.source = crate::stores::sources::Source::Hand;
+        a.deliberate = true;
         a
     }
 
@@ -140,6 +142,10 @@ pub(crate) struct SetAddArgs {
     pub origin: Option<String>,
     pub confidence: f64,
     pub dream: bool,
+    /// `MemberWrite::said_at`.
+    pub said_at: Option<f64>,
+    /// `MemberWrite::deliberate`: true only from `memory_set_add`.
+    pub deliberate: bool,
     /// Confirm an existing current member or write nothing, decided under
     /// the write lock (`MemberWrite::confirm_only`). Internal: only the
     /// dream's literal-gate exemption sets it; `memory_set_add`, the REST
@@ -148,7 +154,7 @@ pub(crate) struct SetAddArgs {
     /// The call's `episode` handle, resolved under the write lock: a call
     /// refused before it reopens no closed episode.
     pub handle: Option<String>,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
 }
 
 impl SetAddArgs {
@@ -164,9 +170,11 @@ impl SetAddArgs {
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
+            said_at: None,
+            deliberate: false,
             confirm_only: false,
             handle: None,
-            before_write: None,
+            journal: None,
         }
     }
 }
@@ -180,7 +188,9 @@ pub(crate) struct SetRemoveArgs {
     pub member: String,
     pub origin: Option<String>,
     pub dream: bool,
-    pub before_write: Option<BeforeWrite>,
+    /// When the dream retraction's note was saved.
+    pub said_at: Option<f64>,
+    pub journal: Option<Journal>,
     /// The dream retraction's note (#2377): settled under the write lock,
     /// so a retraction whose note was forgotten mid-pass removes nothing.
     /// `Source::None` (every other caller) is never checked.
@@ -195,7 +205,8 @@ impl SetRemoveArgs {
             member: member.into(),
             origin: None,
             dream: false,
-            before_write: None,
+            said_at: None,
+            journal: None,
             source: crate::stores::sources::Source::None,
         }
     }
@@ -291,6 +302,8 @@ pub(crate) async fn set_add(
         provenance: a.provenance.clone(),
         source,
         dream: a.dream,
+        said_at: a.said_at,
+        deliberate: a.deliberate,
         confirm_only: a.confirm_only,
     };
     // Refused before the handle reopens a closed session.
@@ -299,12 +312,16 @@ pub(crate) async fn set_add(
     w.session_id = ws
         .resolve_session(&stamp.caller)
         .map_err(ToolError::Invalid)?;
-    let outcome = ready.cortex.write(|s| {
-        if let Some(look) = &a.before_write {
-            look(s);
-        }
-        s.add_member(&w)
-    });
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| {
+        let outcome = s.add_member(&w);
+        // Parked now, in the place of another parked value.
+        let parked = outcome.record.filter(|_| outcome.action == "contested");
+        let parked = parked.map(|i| &s.records[i]);
+        let parked = parked.filter(|r| a.deliberate && r.asserted_at == w.now);
+        let pushed_out = parked.and_then(|r| r.supersedes_value.clone());
+        (outcome, pushed_out)
+    })?;
+    let (outcome, pushed_out) = outcome;
     // Every outcome, invalid and capped included, may mint the subject,
     // except a confirm-only add's: it confirms a member the slot holds or
     // writes nothing, and graph names fold differently from slot keys.
@@ -313,14 +330,14 @@ pub(crate) async fn set_add(
             .await
             .map_err(crate::fact_set::internal_cause)?;
     }
-    save_cortex(svc, ready).await?;
+    Pending::save(pending, svc, ready, outcome.action, w.now).await?;
     let count = ready
         .cortex
         .snapshot()
         .members(&a.entity, &a.attribute)
         .len();
     drop(ws);
-    let out = answer(
+    let mut out = answer(
         &a.entity,
         &a.attribute,
         &a.member,
@@ -328,6 +345,13 @@ pub(crate) async fn set_add(
         count,
         &outcome.contained,
     );
+    if let Some(old) = &outcome.replaced {
+        out["replaced"] = json!(old);
+    }
+    if let Some(old) = &pushed_out {
+        out["supersedes_value"] = json!(old);
+        out["note"] = json!(crate::fact_set::PUSHED_OUT);
+    }
     Ok(crate::episode_tools::warned(out, stamp.warning))
 }
 
@@ -392,9 +416,12 @@ pub(crate) async fn set_remove(
         ));
     }
     let now = episodes::now();
-    let outcome = ready.cortex.write(|s| {
-        if let Some(look) = &a.before_write {
-            look(s);
+    let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| {
+        if a.dream
+            && let Some(ignored) =
+                s.older_removal(&a.entity, &a.attribute, &a.member, now, a.said_at)
+        {
+            return ignored;
         }
         let removed = s.remove_member(
             &a.entity,
@@ -415,8 +442,8 @@ pub(crate) async fn set_remove(
                 .push(crate::stores::sources::REMOVED_BY_HAND.into());
         }
         removed
-    });
-    save_cortex(svc, ready).await?;
+    })?;
+    Pending::save(pending, svc, ready, outcome.action, now).await?;
     let count = ready
         .cortex
         .snapshot()

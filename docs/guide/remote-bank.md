@@ -1425,5 +1425,5 @@ The daemon host does not have to be your workstation. Plan for:
   `ops/restore.*` also remain available
   ([confirmation, safety backups and disk checks](configuration.md#backups)).
 - **Images:** pull the GHCR images or build from the checkout; the
-  extractor sidecar always builds locally
+  extractor sidecar runs the llama.cpp project's own image
   ([Install and move](install-and-move.md)).
