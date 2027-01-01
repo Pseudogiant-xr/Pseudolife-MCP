@@ -4863,7 +4863,7 @@ BACKUP_JOB_FAILURE=""
 if [ -z "$CLIENT_ONLY" ]; then
     ensure_shim
     backup_said="$(native_helper backup-job ensure)" ||
-        BACKUP_JOB_FAILURE="${backup_said:-Daily backup: NOT set up: the client gave no reason.}"
+        BACKUP_JOB_FAILURE="${backup_said:-Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule}"
     while IFS= read -r backup_line; do [ -z "$backup_line" ] || step "$backup_line"; done <<<"$backup_said"
 fi
 # <<< daily backup <<<
@@ -5298,7 +5298,8 @@ client_setup_warnings() {
     fi
     if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
     if [ -n "${BACKUP_JOB_FAILURE:-}" ]; then
-        printf '%s. Until then, run pseudolife-mcp backup by hand or from a scheduler of your own; pseudolife-mcp backup --unschedule ends this reminder.\n' "${BACKUP_JOB_FAILURE%.}"
+        update_command
+        printf '%s%s\n' "$BACKUP_JOB_FAILURE" "$upd_path"
     fi
     if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
     if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi

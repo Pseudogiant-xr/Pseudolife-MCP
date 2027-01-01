@@ -262,17 +262,18 @@ def test_the_daily_backup_step_runs_where_the_bank_is(tmp_path, client_only, ans
     ("'Daily backup: already on; nothing changed'; $global:LASTEXITCODE = 0", None),
     ("'Daily backup: NOT set up: no task. Then run: X'; $global:LASTEXITCODE = 1",
      "Daily backup: NOT set up: no task. Then run: X"),
-    ("$global:LASTEXITCODE = 101", "Daily backup: NOT set up: the client gave no reason"),
+    ("$global:LASTEXITCODE = 101", "Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule"),
 ], ids=["on", "refused", "no-answer"])
 def test_the_end_names_a_daily_backup_that_could_not_be_set_up(tmp_path, answer, named):
     # Issue #2931: the run ended with "Done." while nothing backed the bank up.
     ps = _PowerShell(tmp_path)
     proc = ps.run(
         "$ClientOnly = $false; $clients = @('generic'); $instrState = @{}; $hookState = @{}; $Extractor = 'sidecar'\n"
+        f"$script:shimInstallPath = '{tmp_path / 'client' / 'pseudolife-mcp'}'\n"
         "$PSNativeCommandUseErrorActionPreference = $true\n"
         "function Step($text) { }\nfunction Install-ShimOnce { return $true }\n"
         "function Invoke-NativeHelper { " + answer + " }\n"
-        + _block("client registration state") + _block("daily backup") + _block("client setup result"))
+        + _block("client registration state") + _block("daily backup") + _block("update line") + _block("client setup result"))
     if named is None:
         assert proc.returncode == 0 and "Done." in proc.stdout, _output(proc)
         return
@@ -280,8 +281,8 @@ def test_the_end_names_a_daily_backup_that_could_not_be_set_up(tmp_path, answer,
     assert "Done." not in proc.stdout
     points = proc.stdout.split("This needs you:")[1].splitlines()
     [line] = [line for line in points if line.startswith("  - ")]
-    assert line.startswith(f"  - {named}"), _output(proc)
-    assert "pseudolife-mcp backup by hand" in line and "pseudolife-mcp backup --unschedule" in line
+    # The client is on no PATH after a first install, so its commands need the folder.
+    assert line == f"  - {named} (add {tmp_path / 'client'} to PATH to run it as plain pseudolife-mcp)", _output(proc)
 
 
 @pytest.mark.parametrize("existing,noted", [("", ["new-bank"]), ("fixture-bank", [])],

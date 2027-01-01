@@ -55,6 +55,7 @@ steps the user asked for included;
 2 when it refused and changed nothing (a client download already made is kept
 in `~/.pseudolife-mcp/downloads`); 1 when it failed after something may
 have changed. What the user chose not to have is not on the list, nor is what
-this computer cannot do (client updates by schedule on a Mac), and what the
+this computer cannot do (client updates by schedule on a Mac); a daily backup
+that cannot be set up is on it, because without one the notes can be lost. What the
 installer cannot check itself stands above it and does not count. `needs_you` in
 `tests/installer_fragments.py` reads the list for the tests.

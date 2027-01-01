@@ -3575,11 +3575,32 @@ def test_a_release_update_gives_the_bank_its_daily_backup_once_and_keeps_a_no(tm
         old.mkdir(parents=True, exist_ok=True)
         for name in ("pseudolife_memory-20261101-000000-0a1b2c3d.sql.gz", "pseudolife_state-20261101-000000-0a1b2c3d.tgz"):
             (old / name).write_bytes(b"x")
+            os.utime(old / name, (time.time() - 60 * 86400,) * 2)
         said, there = update()
         assert there and "--unschedule" in said[0] and "enable-linger" in said[1], said
         assert len(said) == 3 and f"1 earlier backup in {old} does not say whose it is" in said[2], said
         assert f"{launcher} backup --due" in unit.read_text().replace('"', "")
         assert update() == (["Daily backup: already on; nothing changed"], True)
+
+        # A login that cannot ask the user's systemd, as after `su`. The timer
+        # stays and is not called missing, and a good backup speaks for it.
+        (programs / "systemctl").unlink()
+        _program(programs / "systemctl", "raise SystemExit(1)")
+        before = unit.read_text()
+        for hours, sign in ((3, "Daily backup: its timer is there"), (50, "WARNING: Daily backup: NOT checked")):
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(time.time() - hours * 3600))
+            pair = [old / f"pseudolife_memory-{stamp}-0a1b2c3e.sql.gz", old / f"pseudolife_state-{stamp}-0a1b2c3e.tgz"]
+            for path in pair:
+                path.write_bytes(b"x")
+                os.utime(path, (time.time() - hours * 3600,) * 2)
+            said, there = update()
+            for path in pair:
+                path.unlink()
+            assert there and unit.read_text() == before, said
+            assert len(said) == 1 and said[0].startswith(sign) and "--unschedule" not in said[0], said
+        assert json.loads((home / "data/backup-job.json").read_text())["wanted"] == "on"
+        (programs / "systemctl").unlink()
+        _program(programs / "systemctl", _SCHEDULER)
 
         # Disabled with systemctl itself: that stands too.
         (programs / "timer-on").unlink()

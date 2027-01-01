@@ -4608,7 +4608,7 @@ if (-not $ClientOnly) {
         $PSNativeCommandUseErrorActionPreference = $false
         $backupSaid = @(Invoke-NativeHelper backup-job ensure | Where-Object { $_ })
         if ($LASTEXITCODE) {
-            $script:backupJobFailure = if ($backupSaid) { $backupSaid -join " " } else { "Daily backup: NOT set up: the client gave no reason." }
+            $script:backupJobFailure = if ($backupSaid) { $backupSaid -join " " } else { "Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule" }
         }
         foreach ($backupLine in $backupSaid) { Step $backupLine }
     }
@@ -5076,7 +5076,7 @@ function Get-ClientSetupWarnings {
         "The model that reads the notes (${Extractor}): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer."
     }
     if ($script:backupJobFailure) {
-        "$($script:backupJobFailure.TrimEnd('.')). Until then, run pseudolife-mcp backup by hand or from a scheduler of your own; pseudolife-mcp backup --unschedule ends this reminder."
+        "$($script:backupJobFailure)$((Get-UpdateCommand $script:shimInstallPath)[1])"
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the line about them above." }
     $script:optionalStepsOpen | Where-Object { $_ }

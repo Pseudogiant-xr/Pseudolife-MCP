@@ -228,16 +228,16 @@ def test_the_daily_backup_step_runs_where_the_bank_is(bash, tmp_path, client_onl
     ("echo 'Daily backup: already on; nothing changed'", None),
     ("echo 'Daily backup: switched off here; nothing changed.'", None),
     ("echo 'Daily backup: NOT set up: no timer. Then run: X'; return 1", "Daily backup: NOT set up: no timer. Then run: X"),
-    ("return 101", "Daily backup: NOT set up: the client gave no reason"),
+    ("return 101", "Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule"),
 ], ids=["on", "switched-off", "refused", "no-answer"])
 def test_the_end_names_a_daily_backup_that_could_not_be_set_up(bash, tmp_path, answer, named):
     # Issue #2931: the run ended with "Done." while nothing backed the bank up.
     shell = _Shell(bash, tmp_path)
     proc = shell.run(
-        "set -e; CLIENT_ONLY=''; CLIENTS=generic\nstep() { :; }; ensure_shim() { :; }\n"
+        "set -e; CLIENT_ONLY=''; CLIENTS=generic; SHIM_PATH=/opt/client/pseudolife-mcp\nstep() { :; }; ensure_shim() { :; }\n"
         f"native_helper() {{ {answer}; }}\n"
         + _block("install-native.sh", "client registration state") + _block("install-native.sh", "daily backup")
-        + _block("install-native.sh", "client setup result"))
+        + _block("install-native.sh", "update line") + _block("install-native.sh", "client setup result"))
     if named is None:
         assert proc.returncode == 0 and "Done." in proc.stdout, proc.stdout + proc.stderr
         return
@@ -245,5 +245,5 @@ def test_the_end_names_a_daily_backup_that_could_not_be_set_up(bash, tmp_path, a
     assert "Done." not in proc.stdout
     points = proc.stdout.split("This needs you:\n")[1].splitlines()
     [line] = [line for line in points if line.startswith("  - ")]
-    assert line.startswith(f"  - {named}")
-    assert "pseudolife-mcp backup by hand" in line and "pseudolife-mcp backup --unschedule" in line
+    # The client is on no PATH after a first install, so its commands need the folder.
+    assert line == f"  - {named} (add /opt/client to PATH to run it as plain pseudolife-mcp)"

@@ -671,6 +671,7 @@ exits with status 5. Its last lines name each open point and what to do about
 it: an app that could not be connected (named by you or detected), its plugin
 or hooks, Codex hooks that await approval, a model that the daemon cannot
 reach or that wants a key, an extractor shim that does not start by itself,
+[a daily backup](configuration.md#the-daily-backup) that could not be set up,
 and a step you asked for besides (`pseudolife-mcp expose tailscale`, the
 passkeys, `--test-login`, `--client-update-schedule` except on a Mac, which
 has no scheduler for it). What the installer

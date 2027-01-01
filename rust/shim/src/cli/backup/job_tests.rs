@@ -203,7 +203,7 @@ fn an_older_bank_gets_a_job_unless_one_runs_or_it_was_switched_off() {
         let other = other.map(str::to_owned);
         plan(wanted, script, move || standing, move || other)
     };
-    use Standing::{Absent, Active, Disabled, Foreign, Stale};
+    use Standing::{Absent, Active, Disabled, Foreign, Stale, Unseen};
     for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
         assert_eq!(
             ask(wanted, None, Absent, None),
@@ -220,6 +220,11 @@ fn an_older_bank_gets_a_job_unless_one_runs_or_it_was_switched_off() {
     assert_eq!(ask(Wanted::On, None, Stale, None), Plan::Schedule);
     // Disabled where the scheduler keeps it: the user's word, not a fault.
     assert_eq!(ask(Wanted::On, None, Disabled, None), Plan::Disabled);
+    // There, and this login cannot ask for it: never replaced or called missing.
+    for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
+        assert_eq!(ask(wanted, None, Unseen, None), Plan::Unseen, "{wanted:?}");
+    }
+    assert_eq!(ask(Wanted::Off, None, Unseen, None), Plan::SwitchedOff);
     // Somebody else's entry of the same name is never replaced.
     for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
         assert_eq!(ask(wanted, None, Foreign, None), Plan::NameTaken);
