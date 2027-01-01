@@ -475,17 +475,20 @@ def fake_gh(monkeypatch, recorded: Recorded, *, fault=None):
         assert command[:2] == ["gh", "api"] and capture_output, command
         commands.append(list(command))
         if "--paginate" in command:
-            path = command[command.index("--paginate") + 1]
+            assert "--slurp" in command and "--jq" not in command, command
+            path = command[-1]
             attempts[path] = attempts.get(path, 0) + 1
             if fault is not None:
                 failed = fault("GET", path, attempts[path])
                 if failed is not None:
                     return Done(*failed)
-            jq = command[command.index("--jq") + 1]
-            key = jq.removeprefix(".").removesuffix("[]")
+            key = ("workflow_runs" if "/workflows/" in path else
+                   "jobs" if "/jobs?" in path else
+                   "artifacts" if "/artifacts?" in path else "")
             items = recorded.pages(path, key)
-            payload = "".join(json.dumps(item) + "\n" for item in items).encode("utf-8")
-            return Done(0, payload)
+            chunks = [items[:1], items[1:]] if len(items) > 1 else [items]
+            slurped = chunks if not key else [{key: chunk} for chunk in chunks]
+            return Done(0, json.dumps(slurped).encode("utf-8"))
         if "-X" in command:
             method = command[command.index("-X") + 1]
             path = command[command.index("-X") + 2]
@@ -540,7 +543,7 @@ def test_a_server_error_is_retried_and_recovers_without_partial_duplicates(monke
     # of jobs to stdout); the third succeeds and yields clean, unduplicated data.
     recorded = Recorded()
     target_run = runs("rust.yml")[0]
-    partial = (json.dumps(target_run["jobs"][0]) + "\n").encode("utf-8")
+    partial = json.dumps([{"jobs": [target_run["jobs"][0]]}]).encode("utf-8")
 
     def fault(method, path, attempt):
         if f"/runs/{target_run['id']}/jobs?" in path and attempt < 3:
@@ -565,7 +568,7 @@ def test_a_run_whose_jobs_keep_returning_5xx_is_skipped_named_and_never_written_
     # issue on an incomplete pass.
     recorded = Recorded()
     failing = next(run for run in runs("rust.yml") if run["id"] == 45533353153)
-    partial_with_finding = "".join(json.dumps(job) + "\n" for job in failing["jobs"]).encode("utf-8")
+    partial_with_finding = json.dumps([{"jobs": failing["jobs"]}]).encode("utf-8")
     seen_attempts = 0
 
     def fault(method, path, attempt):
@@ -607,17 +610,32 @@ def test_a_run_whose_jobs_keep_returning_5xx_is_skipped_named_and_never_written_
     assert "could not be read" not in issue["body"]
     assert ci_headroom.parse_missed(issue["body"]) == 0
 
-    # An open issue is never closed when a run was missed (all older findings aged out).
+    # An open issue is never closed when a run was missed (all older findings aged out);
+    # instead it is updated to clear stale findings and show the incomplete notice,
+    # stays unchanged on a repeated incomplete pass, and closes on the next complete pass.
     later = datetime(2026, 12, 11, 9, 0, tzinfo=timezone.utc)
+    action = ci_headroom.sync(github, bounds(TWO_BOUNDS), [], later, missed=1)
+    assert action == "updated #900 with 0 findings; 1 run unreadable"
+    assert issue["state"] == "open"
+    assert ci_headroom.parse_state(issue["body"]) == []
+    assert ci_headroom.parse_missed(issue["body"]) == 1
+    assert "1 run could not be read" in issue["body"]
+    assert "stays open until a complete check" in issue["body"]
+    assert "test-lite-windows" not in issue["body"]
+
     writes_before = len(recorded.writes)
     action = ci_headroom.sync(github, bounds(TWO_BOUNDS), [], later, missed=1)
-    assert "left open" in action and "1 run unreadable" in action
-    assert issue["state"] == "open" and len(recorded.writes) == writes_before
+    assert action == "#900 unchanged (0 findings; 1 run unreadable)"
+    assert len(recorded.writes) == writes_before
+
+    action = ci_headroom.sync(github, bounds(TWO_BOUNDS), [], later, missed=0)
+    assert action == "closed #900" and issue["state"] == "closed"
 
 
 @pytest.mark.parametrize("stderr, match", [
     (b"HTTP 403: API rate limit exceeded for installation\n", "rate limit"),
     (b"gh: Forbidden (HTTP 403)\n", "403"),
+    (b"gh: HTTP 403\n", "403"),
     (b"gh: Not Found (HTTP 404)\n", "404"),
     (b"gh: Too Many Requests (HTTP 429)\n", "429"),
     (b"gh: Bad credentials (HTTP 401)\n", "401"),

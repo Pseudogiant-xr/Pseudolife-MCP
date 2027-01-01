@@ -582,19 +582,28 @@ def render(findings: list[Finding], now: datetime, unlisted: int = 0, missed: in
         f"Incomplete check: {missed} {'run' if missed == 1 else 'runs'} could not be read due to "
         "GitHub server errors; the run log names them.",
     ] if missed else [])
+    if rows:
+        lead = [
+            f"`rust/ci/ci_headroom.py` found hosted runs that used {THRESHOLD:.0%} or more of a time "
+            "bound in the last "
+            f"{RETENTION_DAYS} days. A slower runner CPU can push such a job over its bound and fail "
+            "a run that would have passed. Raise the bound with headroom over the slowest run (its comment "
+            "names the measurement), or make the job faster.",
+            "",
+            "A row leaves this issue when its bound no longer has it above the threshold or after "
+            f"{RETENTION_DAYS} days; the issue closes itself when no row is left.",
+            "",
+            "| Workflow | Job | Bound | Run | Runner CPU | Used | Share | Conclusion | Date (UTC) |",
+            "|---|---|---|---|---|---|---|---|---|",
+            *rows,
+        ]
+    else:
+        lead = [
+            f"`rust/ci/ci_headroom.py` found no hosted runs at {THRESHOLD:.0%} or more of a time bound "
+            "among the runs it could read. This issue stays open until a complete check confirms none remain.",
+        ]
     return "\n".join([
-        f"`rust/ci/ci_headroom.py` found hosted runs that used {THRESHOLD:.0%} or more of a time "
-        "bound in the last "
-        f"{RETENTION_DAYS} days. A slower runner CPU can push such a job over its bound and fail "
-        "a run that would have passed. Raise the bound with headroom over the slowest run (its comment "
-        "names the measurement), or make the job faster.",
-        "",
-        "A row leaves this issue when its bound no longer has it above the threshold or after "
-        f"{RETENTION_DAYS} days; the issue closes itself when no row is left.",
-        "",
-        "| Workflow | Job | Bound | Run | Runner CPU | Used | Share | Conclusion | Date (UTC) |",
-        "|---|---|---|---|---|---|---|---|---|",
-        *rows,
+        *lead,
         *(["", unlisted_line(unlisted)] if unlisted else []),
         *missed_lines,
         "",
@@ -630,7 +639,7 @@ class GitHub:
             if done.returncode == 0:
                 return done.stdout
             said = done.stderr.decode("utf-8", "replace").strip() or f"exit {done.returncode}"
-            error = GitHubError(f"{' '.join(command[:4])} failed: {said}")
+            error = GitHubError(f"{' '.join(command[:5])} failed: {said}")
             if attempt >= tries or not is_server_error(error):
                 raise error
             self.sleep(self.wait * attempt)
@@ -645,8 +654,13 @@ class GitHub:
         return json.loads(out) if out.strip() else None
 
     def pages(self, path: str, key: str) -> list[dict]:
-        out = self.call(["gh", "api", "--paginate", path, "--jq", f".{key}[]"], retry=True).decode("utf-8")
-        return [json.loads(line) for line in out.splitlines() if line.strip()]
+        # --slurp avoids --jq, which tries to parse non-JSON HTTP 5xx error
+        # bodies (such as an HTML 502/503 page) and hides the HTTP status (#2943).
+        out = self.call(["gh", "api", "--paginate", "--slurp", path], retry=True).decode("utf-8")
+        pages = json.loads(out) if out.strip() else []
+        if not key:
+            return [item for page in pages for item in page]
+        return [item for page in pages for item in (page.get(key) or [])]
 
     def bytes(self, path: str) -> bytes:
         return self.call(["gh", "api", path], retry=True)
@@ -762,19 +776,17 @@ def sync(github, bounds: Bounds, current: list[Finding], now: datetime, missed: 
     more = f"; {unlisted} more bounds not listed" if unlisted else ""
     run_word = "run" if missed == 1 else "runs"
     incomplete = f"; {missed} {run_word} unreadable" if missed else ""
-    if not findings:
+    if not findings and not missed:
         if issue is None:
-            if missed:
-                return f"no finding; no issue open ({missed} {run_word} unreadable; figures incomplete)"
             return "no finding; no issue open"
-        if missed:
-            return f"#{issue['number']} left open ({missed} {run_word} unreadable; figures incomplete)"
         github.json(f"repos/{REPOSITORY}/issues/{issue['number']}/comments", method="POST",
                     fields={"body": "Every job is back under the threshold, or its near miss is older than "
                                     f"{RETENTION_DAYS} days. Closing."})
         github.json(f"repos/{REPOSITORY}/issues/{issue['number']}", method="PATCH",
                     fields={"state": "closed", "state_reason": "completed"})
         return f"closed #{issue['number']}"
+    if not findings and issue is None:
+        return f"no finding; no issue open ({missed} {run_word} unreadable; figures incomplete)"
     body = render(findings, now, unlisted, missed=missed)
     if issue is None:
         created = github.json(f"repos/{REPOSITORY}/issues", method="POST", fields={"title": TITLE, "body": body})
