@@ -2295,22 +2295,27 @@ const NO_CLAIMS_LIST: &str = "NoClaimsList";
 /// Whether an answer without a readable item says that the notes hold no
 /// facts: its claims list is empty (or, without one, its events list), or it
 /// is an empty list itself. A dream marks the notes as read on that word, so
-/// an answer of any other form is no answer, and neither is an empty example
-/// that a refusal quotes mid-sentence (#2503): the JSON begins its line, as
-/// [`answer_may_follow`] has it.
+/// an answer of any other form is no answer, and neither is the empty example
+/// that a refusal quotes ([`mid_sentence`], #2503).
 fn says_nothing(content: &str, parsed: &Value) -> bool {
-    let start = content.find(['{', '[']).unwrap_or_default();
-    let line = content[..start].rfind('\n').map_or(0, |n| n + 1);
-    if !line_lead(&content[line..start]) {
-        return false;
-    }
     let list = match parsed {
+        Value::Object(_) if mid_sentence(content.split('{').next().unwrap_or_default()) => None,
         Value::Object(m) => ["claims", "events"]
             .into_iter()
             .find_map(|k| m.get(k).filter(|v| !v.is_null())),
         other => Some(other),
     };
     matches!(list, Some(Value::Array(items)) if items.is_empty())
+}
+
+/// Whether `before`, the text in front of a reply's object, breaks off in
+/// the middle of a sentence on the object's own line (`The format is {...}`).
+/// A sentence or a label that ended (`Output: {...}`) does not, nor does a
+/// fence with its tag.
+fn mid_sentence(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    let text = line.trim_end_matches([' ', '\t', '\r', '`', '"']);
+    !text.ends_with("```json") && text.ends_with(|c: char| c.is_alphanumeric() || c == ',')
 }
 
 /// The events pass's reading of a reply's content.
@@ -5899,7 +5904,12 @@ mod tests {
             r#"{"events": []}"#,
             "[]",
             "```json\n{\"claims\": []}\n```",
+            "```json {\"claims\": []}```",
             "No facts here.\n\n  {\"claims\": []}",
+            // The notes are numbered, and the prompt's examples say `Output:`.
+            "Note [1] holds no durable fact.\n\n```json\n{\"claims\": []}\n```",
+            "Notes [1] and [2] hold nothing. {\"claims\": []}",
+            "Output: {\"claims\": []}",
             // The claims list decides: an event without a description is
             // dropped, as beside a readable claim.
             r#"{"claims": [], "events": [{"date": "2026-01-12"}]}"#,
@@ -5911,6 +5921,10 @@ mod tests {
             ("I found no facts.", "StopIteration"),
             (
                 r#"I can't process this note. The requested format is {"claims":[]}."#,
+                NO_CLAIMS_LIST,
+            ),
+            (
+                r#"I can't read note [1]; you asked for `{"claims": []}`."#,
                 NO_CLAIMS_LIST,
             ),
             (r#"I can't. An empty answer would be []."#, "StopIteration"),
