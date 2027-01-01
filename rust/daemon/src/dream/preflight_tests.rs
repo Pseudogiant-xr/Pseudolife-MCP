@@ -330,38 +330,42 @@ async fn unbuildable_is_the_builders_configuration_error() {
     }
 }
 
+/// The failure to read a reply's content, with the error class it left.
+fn unreadable(class: &str) -> ExtractFailure {
+    use crate::dream::extractor::{Cause, ExtractorError, ReadPart};
+    ExtractFailure::Extractor(ExtractorError {
+        message: "extract failed".into(),
+        auth_failure: false,
+        redacted_auth_words: false,
+        cause: Cause::Other(class.into()),
+        detail: None,
+        model_unserved: None,
+        codex_refused: false,
+        input_too_long: false,
+        read: Some(ReadPart::Content),
+        connected: false,
+    })
+}
+
 /// An unreadable answer counts against the memory only once the same service,
 /// under the same settings, read another one.
 #[test]
 fn a_service_is_vouched_for_by_another_memory_alone() {
-    use crate::dream::extractor::{Compat, ExtractorError};
     let service = |url: &str, model: &str| {
         Extractor::Compat(Box::new(Compat::new(url, model, None, 512, 10.0, None)))
-    };
-    let failure = |class: &str| {
-        ExtractFailure::Extractor(ExtractorError {
-            message: "extract failed".into(),
-            auth_failure: false,
-            redacted_auth_words: false,
-            cause: super::super::extractor::Cause::Other(class.into()),
-            detail: None,
-            model_unserved: None,
-            codex_refused: false,
-            input_too_long: false,
-            read: Some(super::super::extractor::ReadPart::Content),
-            connected: false,
-        })
     };
     let state = RunState::default();
     let mut cfg = DreamConfig::default();
     let x = service("http://a/v1", "m");
     let blame = |cfg: &DreamConfig, x: &Extractor, ids: &[i64]| {
-        state.blame(cfg, x, &failure("JSONDecodeError"), ids)
+        state.blame(cfg, x, &unreadable("JSONDecodeError"), ids)
     };
     assert_eq!(blame(&cfg, &x, &[7]), Fault::Ambiguous);
     // Read, not acknowledged (its write failed), and pulled again.
     state.read(&cfg, &x, &[7]);
     assert_eq!(blame(&cfg, &x, &[7]), Fault::Ambiguous);
+    // For several at once it is enough: the service can answer.
+    assert_eq!(blame(&cfg, &x, &[7, 8]), Fault::Input);
     assert_eq!(blame(&cfg, &x, &[8]), Fault::Input);
     state.read(&cfg, &x, &[8, 9]);
     assert_eq!(blame(&cfg, &x, &[7]), Fault::Input);
@@ -369,7 +373,7 @@ fn a_service_is_vouched_for_by_another_memory_alone() {
         assert_eq!(blame(&cfg, &other, &[3]), Fault::Ambiguous);
     }
     assert_eq!(
-        state.blame(&cfg, &x, &failure("NewError"), &[3]),
+        state.blame(&cfg, &x, &unreadable("NewError"), &[3]),
         Fault::Service,
         "an unknown failure stays the service's"
     );
@@ -381,10 +385,48 @@ fn a_service_is_vouched_for_by_another_memory_alone() {
     assert_eq!(blame(&cfg, &x, &[3]), Fault::Ambiguous);
 }
 
-/// A save ends the stall over a missing setting, or names the one that is
-/// missing now. Any other stall is not its business.
+/// A model that never answered is asked about one memory an attempt: the
+/// newest that it did not fail on alone yet.
 #[test]
-fn a_save_ends_only_the_stall_over_a_missing_setting() {
+fn a_service_that_read_nothing_is_asked_about_one_memory_at_a_time() {
+    let state = RunState::default();
+    let mut cfg = DreamConfig::default();
+    let compat = Compat::new("http://a/v1", "m", None, 8, 1.0, None);
+    let x = Extractor::Compat(Box::new(compat));
+    let prose =
+        |cfg: &DreamConfig, ids: &[i64]| state.blame(cfg, &x, &unreadable("StopIteration"), ids);
+    let all = [1, 2, 3];
+    assert_eq!(state.ask_alone(&cfg, &x, &all), None, "nothing failed yet");
+    prose(&cfg, &all);
+    assert_eq!(state.ask_alone(&cfg, &x, &[1]), None, "one memory waits");
+    for (ids, want) in [
+        (&all[..], 3),
+        (&all, 2),
+        // A newer one comes first.
+        (&[1, 2, 3, 4], 4),
+        (&[1, 2, 3, 4], 1),
+        // Each failed alone: again from the newest.
+        (&[1, 2, 3, 4], 4),
+        (&[1, 2], 2),
+    ] {
+        let i = state.ask_alone(&cfg, &x, ids).unwrap();
+        assert_eq!(ids[i], want, "{ids:?}");
+        prose(&cfg, &ids[i..=i]);
+    }
+    state.read(&cfg, &x, &[1]);
+    assert_eq!(state.ask_alone(&cfg, &x, &all), None, "it reads");
+
+    cfg.revision = Arc::new(());
+    prose(&cfg, &all);
+    assert!(state.ask_alone(&cfg, &x, &all).is_some());
+    cfg.revision = Arc::new(());
+    assert_eq!(state.ask_alone(&cfg, &x, &all), None, "other settings");
+}
+
+/// A save ends the stall over a missing setting, or names the one that is
+/// missing now. Any other stall it ends only by taking the extractor away.
+#[test]
+fn a_save_ends_the_stall_that_it_answers() {
     let set = |url: Option<&str>, model: Option<&str>, fallback: Option<&str>| DreamConfig {
         extractor_source: "config".into(),
         extractor_mode: "primary".into(),
@@ -401,7 +443,7 @@ fn a_save_ends_only_the_stall_over_a_missing_setting() {
         (set(None, Some("m"), Some("http://b/v1")), false),
     ] {
         let mut tracker = StallTracker::default();
-        assert!(record_missing(&mut tracker, &half));
+        record_missing(&mut tracker, &half);
         let since = tracker.snapshot().0["since"].clone();
         assert_eq!(tracker.snapshot().0["cause"], "missing_model");
         let (kind, sent) = tracker.take_notice(3600.0).unwrap();
@@ -419,10 +461,7 @@ fn a_save_ends_only_the_stall_over_a_missing_setting() {
         let (kind, sent) = tracker.take_notice(3600.0).unwrap();
         assert_eq!(kind, "clear");
         let text = stall_notice_text(kind, &sent);
-        assert!(
-            text.contains("ended the stall over a missing one"),
-            "{text}"
-        );
+        assert!(text.contains("settings changed"), "{text}");
     }
 
     let failed = json!({"extractor_failed": true, "extractor_error": {"cause": "timeout"}});
@@ -434,9 +473,12 @@ fn a_save_ends_only_the_stall_over_a_missing_setting() {
         tracker.settings_changed(saved);
         assert_eq!(tracker.snapshot().0["cause"], "timeout");
     }
+    tracker.settings_changed(&set(None, None, None));
+    assert!(tracker.snapshot().0.is_null());
+    assert_eq!(tracker.snapshot().1["recovered_by"], "settings");
 
     let mut tracker = StallTracker::default();
-    assert!(!record_missing(&mut tracker, &set(None, None, None)));
+    record_missing(&mut tracker, &set(None, None, None));
     assert!(tracker.snapshot().0.is_null());
 }
 

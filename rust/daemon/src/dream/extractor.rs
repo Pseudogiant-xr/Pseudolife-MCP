@@ -2277,7 +2277,7 @@ fn claims_reply(content: &str, n: usize) -> Result<Vec<Extracted>, ExtractFailur
         .map(Extracted::Claim)
         .collect();
     out.extend(events.into_iter().map(Extracted::Event));
-    if out.is_empty() && !says_nothing(&parsed) {
+    if out.is_empty() && !says_nothing(content, &parsed) {
         return Err(Raised::other(
             NO_CLAIMS_LIST,
             "the answer holds neither a readable claim nor an empty claims list",
@@ -2295,8 +2295,15 @@ const NO_CLAIMS_LIST: &str = "NoClaimsList";
 /// Whether an answer without a readable item says that the notes hold no
 /// facts: its claims list is empty (or, without one, its events list), or it
 /// is an empty list itself. A dream marks the notes as read on that word, so
-/// an answer of any other form is no answer (#2503).
-fn says_nothing(parsed: &Value) -> bool {
+/// an answer of any other form is no answer, and neither is an empty example
+/// that a refusal quotes mid-sentence (#2503): the JSON begins its line, as
+/// [`answer_may_follow`] has it.
+fn says_nothing(content: &str, parsed: &Value) -> bool {
+    let start = content.find(['{', '[']).unwrap_or_default();
+    let line = content[..start].rfind('\n').map_or(0, |n| n + 1);
+    if !line_lead(&content[line..start]) {
+        return false;
+    }
     let list = match parsed {
         Value::Object(m) => ["claims", "events"]
             .into_iter()
@@ -4103,13 +4110,6 @@ mod tests {
                     .await
                     .map(|v| v.iter().map(RelationClaim::to_json).collect()),
             };
-            // Python read JSON without a claims list as "no facts", and the
-            // dream marked its notes as read (#2503).
-            if ["claims_not_list", "claims_array_top"].contains(&name) {
-                assert_eq!(case["ok"], "[]", "{name}");
-                assert_eq!(got.unwrap_err().fault(), Fault::Unreadable, "{name}");
-                continue;
-            }
             match (&case["ok"], got) {
                 (Value::String(want), Ok(items)) => {
                     assert_eq!(&pyjson::dumps(&Value::Array(items)), want, "{name}");
@@ -5899,6 +5899,7 @@ mod tests {
             r#"{"events": []}"#,
             "[]",
             "```json\n{\"claims\": []}\n```",
+            "No facts here.\n\n  {\"claims\": []}",
             // The claims list decides: an event without a description is
             // dropped, as beside a readable claim.
             r#"{"claims": [], "events": [{"date": "2026-01-12"}]}"#,
@@ -5908,6 +5909,11 @@ mod tests {
         for (other, class) in [
             ("", "StopIteration"),
             ("I found no facts.", "StopIteration"),
+            (
+                r#"I can't process this note. The requested format is {"claims":[]}."#,
+                NO_CLAIMS_LIST,
+            ),
+            (r#"I can't. An empty answer would be []."#, "StopIteration"),
             ("null", NO_CLAIMS_LIST),
             ("{}", NO_CLAIMS_LIST),
             ("[1, 2]", NO_CLAIMS_LIST),

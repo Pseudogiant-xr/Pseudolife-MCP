@@ -168,7 +168,19 @@ async fn an_incomplete_extractor_takes_no_memory_and_a_save_recovers() {
         }
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let old = f.svc.runtime_config();
     f.svc.publish_config((*good).clone());
+    // A dream that began before the save ends after it.
+    let late = run_auto(
+        &f.svc,
+        old,
+        f.ready.clone(),
+        caller(),
+        "fixture".into(),
+        None,
+        Trigger::SessionEnd,
+    );
+    assert!(late.await.unwrap()["error"].is_string());
     let fixed = status(&f).await;
     assert!(fixed["stall"].is_null(), "{fixed}");
     assert!(fixed["stall_line"].is_null(), "{fixed}");
@@ -224,6 +236,27 @@ async fn without_any_extractor_memories_wait_and_nothing_is_a_failure() {
         assert!(line.contains("`PSEUDOLIFE_DREAM_BASE_URL`"), "{line}");
     }
     assert_eq!(health(&f).await["extractor"], "none");
+
+    // An extractor that failed and was then removed is not reported for ever,
+    // also where a dream that outlived the save records one more failure.
+    let failed = json!({"extractor_failed": true, "extractor_error": {"cause": "timeout"}});
+    let fail = || {
+        let mut tracker = f.ready.dream_run.stall.lock().unwrap();
+        for _ in 0..2 {
+            tracker.record(failed.as_object().unwrap(), false, None, None);
+        }
+    };
+    let none = f.svc.runtime_config();
+    f.svc.publish_config((*good).clone());
+    fail();
+    assert_eq!(status(&f).await["stall"]["cause"], "timeout");
+    f.svc.publish_config((*none).clone());
+    assert!(status(&f).await["stall"].is_null());
+    fail();
+    crate::dream::ticks::sweep(&f.svc, &f.ready, &stopped)
+        .await
+        .unwrap();
+    assert!(status(&f).await["stall"].is_null());
     f.svc.publish_config((*good).clone());
     assert_eq!(run(&f, Trigger::Sweep).await["pulled"], 1);
     assert_eq!(f.facts().await, ["Alpha Server|north"]);
@@ -309,12 +342,15 @@ async fn a_lone_bad_memory_is_set_aside_only_by_a_service_seen_working() {
         assert!(out["retry_at"].is_f64(), "restarted: {out}");
     }
     waits(&f, &[last]).await;
-    // The memories after it are read all the same.
+    // A newer one shows that the service works, so it is read soon.
     f.note(WEST).await;
+    f.ready.dream_run.wait(3600);
     for _ in 0..2 {
-        assert_eq!(run(&f, Trigger::Mcp).await["hold_phase"], "extract");
+        let out = run(&f, Trigger::Sweep).await;
+        assert_eq!(out["hold_phase"], "extract");
+        assert!(out.get("retry_at").is_none(), "the pause is over: {out}");
     }
-    let out = run(&f, Trigger::Mcp).await;
+    let out = run(&f, Trigger::Sweep).await;
     assert_eq!(out["quarantined_ids"], json!([last]), "{out}");
     waits(&f, &[]).await;
 }
@@ -337,9 +373,10 @@ async fn calls_by_hour(f: &Fixture, calls: &AtomicUsize) -> Vec<usize> {
     by_hour
 }
 
-/// A model that only writes prose. Until #2503 one memory cost 3 calls and
-/// was then marked as read; forty cost 412 calls in the first hour and 492
-/// in each later one.
+/// A model that only writes prose costs one call an attempt, however many
+/// memories wait. Until #2503 each one that came alone cost 3 calls and was
+/// then marked as read; forty at once cost 412 calls in the first hour and
+/// 492 in the next.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_model_that_never_answers_is_asked_less_and_less() {
@@ -351,18 +388,20 @@ async fn a_model_that_never_answers_is_asked_less_and_less() {
     })
     .await;
     let mut ids = vec![f.note(BETA).await];
-    // The third attempt on forty tries each alone, and so does every later
-    // one, also the three that follow in the hour after a changed setting.
-    for (notes, restarted, changed) in [(1, [3, 1], [3, 1]), (40, [43, 41], [123, 41])] {
+    for notes in [1, 40] {
         for n in ids.len()..notes {
             let text = format!("Test garden report number {n} recorded a different plant.");
             ids.push(f.note(&text).await);
         }
         f = restart(f).await;
-        assert_eq!(calls_by_hour(&f, &calls).await, restarted, "{notes}");
+        assert_eq!(calls_by_hour(&f, &calls).await, [3, 1], "{notes}");
         // From a model on this computer to one behind a key.
         change(&f, |d| d.extractor_api_key = Some("fixture-key".into()));
-        assert_eq!(calls_by_hour(&f, &calls).await, changed, "{notes}");
+        assert_eq!(calls_by_hour(&f, &calls).await, [3, 1], "{notes}");
+        // Memories that come in later add no calls.
+        let text = format!("The {notes} reports were filed in the green binder.");
+        ids.push(f.note(&text).await);
+        assert_eq!(calls_by_hour(&f, &calls).await, [1, 1], "{notes}");
         waits(&f, &ids).await;
         change(&f, |d| d.extractor_api_key = None);
     }

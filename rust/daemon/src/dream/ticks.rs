@@ -202,6 +202,8 @@ pub async fn sweep(
         // Taken before the status reads whether a pass is due, so a store in
         // between still counts as one for the stall probe.
         let due_mark = DueMark::take(ready, &config.dream);
+        // A dream that outlived a save can record its failure after it.
+        svc.settle_stall();
         let status = super::service::status(ready, &config)
             .await
             .map_err(|e| error_text(&e))?;

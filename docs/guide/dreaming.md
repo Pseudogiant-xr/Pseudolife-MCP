@@ -80,8 +80,9 @@ signals, `/health` reports `"extractor": "none"`, and `pseudolife-mcp doctor`
 treats it as your choice. Populate the cortex with deliberate
 `memory_fact_set` calls, or configure tier 1 or 2.
 
-An address without a model name, or the other way round, is no choice but a
-setting that is missing. No dream takes a memory then either, and the
+Where an address is set and the rest is not (the endpoint has no model name,
+or the extractor mode needs the other endpoint), a setting is missing. No
+dream takes a memory then either, and the
 [stall record](#when-dreaming-stalls), `doctor` and the Console name the
 setting. The next dream after you fill it in in the Console runs. A restart is
 needed only where the panel asks for one.
@@ -114,9 +115,9 @@ backlog+quiescence trigger and, if it fires, runs a dream with the
 configured extractor. Under the single-writer cortex a *successful* pass
 that finds no canonical facts (an empty `claims` list) writes no facts and
 acknowledges the input batch. If the extractor is unavailable, refuses a
-login or model, times out or returns an unrecognisable response envelope, the memories stay
-**pending**. The next automatic attempt waits one sweep interval (normally
-10 minutes). The delay doubles on consecutive service failures up to one
+login or model, times out or returns an unrecognisable response envelope, the
+memories stay **pending**. The next automatic attempt waits one sweep interval
+(normally 10 minutes). The delay doubles on consecutive service failures up to one
 hour. If the dream learns between two service failures that a memory was at
 fault, the second failure restarts the delay at one interval (normally 10
 minutes).
@@ -126,11 +127,15 @@ clears it. A manual run can try straight away. The stall notice gives the
 earliest retry time. A sweep still needs a due backlog.
 
 An answer is unreadable when it holds no list of claims: no text, prose, a
-refusal, or JSON of another form. It counts against the memory only if the
+refusal (also one that quotes an empty list mid-sentence), or JSON of another
+form. It counts against the memory only if the
 same service, with the same model and settings, has read another memory since
 the daemon started or the dream settings last changed. Until then the model
 may be one that never answers in the asked form, so the dream marks nothing
-as read and pauses as for a service failure. A refusal the daemon recognises
+as read and pauses as for a service failure. Each later attempt then asks
+about a single memory, the newest first, so the attempt costs one call
+however many memories wait. Once the model reads one, the dream goes on with
+all of them. A refusal the daemon recognises
 as an input length error always counts against the memory. After
 three such failures on a lone memory the dream sets it aside and moves on.
 It reports the count in `quarantined` and the memory IDs in
@@ -138,15 +143,12 @@ It reports the count in `quarantined` and the memory IDs in
 
 With several memories, the third input failure on the same batch triggers
 a separate try for each note. An unexplained HTTP 400 or 500 also counts
-towards this check, and so does an unreadable answer from a service that has
-read nothing yet. On its own, a note that gets such a response stays
+towards this check. On its own, a note that gets this response stays
 pending. With vLLM 0.19's HTTP 400 message about the prompt's token count,
 a lone overlong note can wait for another note to arrive and then for up
 to three more refusals on the same batch before the dream tries each note
-separately. The same goes for a note that the model never answers for, when
-the daemon has just started: newer notes wait for up to three attempts, with
-the pauses between them. During these individual tries the dream keeps going
-past unexplained refusals to reach later notes. A definite service failure
+separately. During these individual tries the dream keeps going past
+unexplained refusals to reach later notes. A definite service failure
 stops the check immediately.
 
 If no note works, the whole batch stays pending. The automatic delay
@@ -1099,8 +1101,8 @@ stall record and reports it:
   600 s. A claim write that fails holds the cursor too, but it is the
   database, not the extractor, and never opens a stall.
 - **When it closes.** A stall over a missing setting closes with the save that
-  fills it in, as `recovered_by: "settings"`. Any other closes at the next
-  dream the primary serves that pulled at least one memory and extracted any of them, which records `recovered_at`
+  fills it in, and every stall with one that leaves no extractor set up, as
+  `recovered_by: "settings"`. Any other closes at the next dream the primary serves that pulled at least one memory and extracted any of them, which records `recovered_at`
   and `recovered_by: "dream"`. An empty pull says nothing about the
   extractor and closes nothing. The primary answering its health check
   (HTTP 200 from `/health`, or from `/models` where `/health` is a 404)

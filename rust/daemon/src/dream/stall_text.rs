@@ -538,7 +538,7 @@ pub(crate) fn stall_notice_text_with(
             == Some(super::run::RECOVERED_BY_SETTINGS)
         {
             return format!(
-                "The dream settings changed at {at}, which ended the stall over a missing one (since {since}); no dream has run with them yet."
+                "The dream settings changed at {at}, which ended the stall (was {reason} since {since}); no dream has run with them yet."
             );
         }
         return format!("Dream extraction recovered at {at} (was {reason} since {since}).");

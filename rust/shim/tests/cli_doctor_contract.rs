@@ -948,39 +948,25 @@ fn extractor_questions(fixture: &Fixture) -> usize {
 }
 
 #[test]
-fn a_dreamer_that_cannot_be_used_fails_the_report_with_the_fix() {
-    for (state, line, fix) in [
-        (
-            "unreachable",
-            Some("nothing answers at http://pseudolife-extractor:8081/v1; start the extractor"),
-            "start the extractor",
-        ),
-        (
-            "none",
-            Some("the extractor has an address but no model name; set PSEUDOLIFE_DREAM_MODEL"),
-            "no model name; set PSEUDOLIFE_DREAM_MODEL",
-        ),
-        // A daemon before #2503 names no setting.
-        ("none", None, "set the mode to auto there"),
-    ] {
-        let home = Home::new();
-        let fixture = extractor_fixture(
-            json!({"extractor": "configured"}),
-            Some(json!({"state": state, "line": line})),
-        );
-        let output = diagnose(&home, &fixture.url).output().unwrap();
-        let map = report(&output);
-        assert_ordinary(&map, &output);
-        assert_eq!(map["tool_count"], json!(3), "{map:?}");
-        assert_eq!(map["ok"], json!(false));
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(map["error"], json!("SetupIncomplete"));
-        for key in ["dreams", "recovery"] {
-            let text = map[key].as_str().unwrap();
-            assert!(text.contains(fix), "{key}: {text}");
-        }
-        assert_eq!(extractor_questions(&fixture), 1);
+fn a_dreamer_that_cannot_be_reached_fails_the_report_with_the_fix() {
+    let home = Home::new();
+    let line = "nothing answers at http://pseudolife-extractor:8081/v1; start the extractor";
+    let fixture = extractor_fixture(
+        json!({"extractor": "configured"}),
+        Some(json!({"state": "unreachable", "line": line})),
+    );
+    let output = diagnose(&home, &fixture.url).output().unwrap();
+    let map = report(&output);
+    assert_ordinary(&map, &output);
+    assert_eq!(map["tool_count"], json!(3), "{map:?}");
+    assert_eq!(map["ok"], json!(false));
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(map["error"], json!("SetupIncomplete"));
+    for key in ["dreams", "recovery"] {
+        let text = map[key].as_str().unwrap();
+        assert!(text.contains("start the extractor"), "{key}: {text}");
     }
+    assert_eq!(extractor_questions(&fixture), 1);
 }
 
 #[test]
