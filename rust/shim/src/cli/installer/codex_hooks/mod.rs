@@ -43,6 +43,9 @@ pub use verify::{Codex, Daemon, Session};
 
 pub(super) const USAGE: &str = "usage: pseudolife-mcp installer codex-hooks --checkout DIR [--source auto|manual|plugin|skip] [--trust ask|yes|no] [--instructions auto|append|skip] [--non-interactive]";
 
+/// The flag that approves the hooks, and what it allows.
+const TRUST_YES: &str = "--codex-hook-trust yes (install.ps1: -CodexHookTrust yes), which installs them, lets them run outside Codex's sandbox, now and after each update, and lets Codex handle mail from other agents (memory_message) without asking";
+
 const RECOVERY: &str = "Open Codex /hooks to review PseudoLife hooks; rerun the installer after correcting the reported problem.";
 
 /// A refusal: fixed text and locally chosen paths only, never a credential
@@ -714,10 +717,9 @@ async fn hook_setup<H: Host>(
     }
     let chosen: Vec<&Hook> = selected.iter().collect();
     if !manual::complete_set(&chosen, &source) {
-        report.recovery = Some(
-            "Hooks are not installed. Rerun the installer interactively or with --codex-hook-trust yes (install.ps1: -CodexHookTrust yes); --instructions append adds the standing-instructions fallback."
-                .into(),
-        );
+        report.recovery = Some(format!(
+            "{NOT_INSTALLED} The user decides: rerun the installer with {TRUST_YES}; --instructions append adds written instructions instead."
+        ));
         return Ok(());
     }
     let (config, hooks, selected) = {
@@ -738,9 +740,9 @@ async fn hook_setup<H: Host>(
     let chosen: Vec<&Hook> = selected.iter().collect();
     vet(&chosen, true)?;
     if chosen.iter().any(|h| h.trust_status != "trusted") {
-        report.recovery = Some(
-            "PseudoLife hooks await approval. Rerun the installer with --codex-hook-trust yes (install.ps1: -CodexHookTrust yes), which also approves the memory_message board tool, or review the hooks alone in Codex /hooks.".into(),
-        );
+        report.recovery = Some(format!(
+            "PseudoLife hooks await approval. The user decides: review them in Codex /hooks, or rerun the installer with {TRUST_YES}."
+        ));
         return Ok(());
     }
     let (environment, url, token) = connection(host, home, report)?;
@@ -885,6 +887,34 @@ pub(super) fn release_checkout_with(
     }
 }
 
+/// The first words of the report for hooks that are not there.
+const NOT_INSTALLED: &str = "Hooks are not installed.";
+
+/// Hooks that the user said no to are not missing: in the run that said it,
+/// and later as long as they are not installed. Installed hooks that await
+/// approval after an earlier no are open all the same, because that no was to
+/// the installer's approval, not to reviewing them in Codex. The installers
+/// match the first words and ask for nothing then.
+fn as_chosen(home: &Path, answer: Option<Consent>, report: &mut Report) {
+    use crate::setup::codex_hook_consent::{Recorded, read};
+    let missing = report
+        .recovery
+        .as_deref()
+        .is_some_and(|why| why.starts_with(NOT_INSTALLED));
+    if report.status == "pending"
+        && (answer == Some(Consent::No) || (missing && read(home) == Recorded::Answer(Consent::No)))
+    {
+        let instructions = report
+            .instructions_error
+            .as_ref()
+            .map(|(_, error)| format!(" Standing instructions could not be written: {error}"))
+            .unwrap_or_default();
+        report.recovery = Some(format!(
+            "PseudoLife hooks stay off in Codex, as the user chose, so its sessions start without a memory briefing. To turn them on, review them in Codex /hooks, or rerun the installer with {TRUST_YES}.{instructions}"
+        ));
+    }
+}
+
 pub(super) fn run(arguments: &[String]) -> u8 {
     let mut options = match parse(arguments) {
         Ok(Some(options)) => options,
@@ -910,13 +940,17 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         let _ = writeln!(io::stderr().lock(), "{line}");
     }
     let report = match (home, super::codex_config::runtime()) {
-        (Ok(home), Some(runtime)) => runtime.block_on(setup(
-            &options,
-            &home,
-            &RealHost,
-            approved,
-            fallback_allowed,
-        )),
+        (Ok(home), Some(runtime)) => {
+            let mut report = runtime.block_on(setup(
+                &options,
+                &home,
+                &RealHost,
+                approved,
+                fallback_allowed,
+            ));
+            as_chosen(&home, answer, &mut report);
+            report
+        }
         (Err(error), _) => Report {
             source: if options.source == "auto" {
                 "skip".into()

@@ -138,14 +138,20 @@ fn main(arguments: Vec<OsString>) -> ExitCode {
     };
     match with_update_lock(&directory, || locked(&args, &directory, state_size)) {
         Ok(code) => code,
-        Err(LockRefusal::Busy(pid)) => refuse(&format!(
-            "another pseudolife-mcp update, restore or backup is running (pid {pid}); nothing was changed. Run this again when it has finished"
-        )),
+        Err(LockRefusal::Busy(pid)) => refuse(&lock_held(&pid)),
         Err(LockRefusal::Unavailable(error)) => refuse(&format!(
             "cannot take the update lock in {} ({error}); make that directory writable, then retry. Nothing was restored",
             directory.display()
         )),
     }
+}
+
+/// Unattended updates recognize a busy lock by this prefix.
+pub(super) const LOCK_HELD: &str =
+    "another pseudolife-mcp update, restore, backup or move is running (pid ";
+
+pub(super) fn lock_held(pid: &str) -> String {
+    format!("{LOCK_HELD}{pid}); nothing was changed. Run this again when it has finished")
 }
 
 /// Why the update lock was not taken.

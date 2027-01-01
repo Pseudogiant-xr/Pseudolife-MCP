@@ -9,6 +9,9 @@
 //! programs, and code they still take in by path.
 #![forbid(unsafe_code)]
 
+/// Default flat band size and minimum capacity for a newly flattened bank.
+pub const FLAT_MAX_ENTRIES: usize = 10_000;
+
 pub mod claim_name;
 pub mod float_repr;
 pub mod py_repr;

@@ -440,12 +440,7 @@ fn run_with(request: &Request, host: &mut impl Host) -> u8 {
         Ok(code) => code,
         Err(super::LockRefusal::Busy(pid)) => {
             host.soon();
-            failed(
-                host,
-                &format!(
-                    "another pseudolife-mcp update, restore or backup is running (pid {pid}); nothing was changed. Run this again when it has finished"
-                ),
-            );
+            failed(host, &super::lock_held(&pid));
             2
         }
         Err(super::LockRefusal::Unavailable(error)) => {

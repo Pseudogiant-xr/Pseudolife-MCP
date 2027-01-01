@@ -40,10 +40,21 @@ the release that carries it, not one update later. It reaches an updater
 older than 0.26.0 only after that host's client has moved
 (`update --clients-only`).
 
-The native installers finish the remaining work and exit 5 when setup fails
-for a requested client's connection, plugin, or hooks, with one final line
-per failure and warning-only guidance for hooks awaiting approval.
-They also exit 5 at completion when native shim autostart fails for an
-extractor selected by flag or typed prompt answer, in this run or restored
-from one, with warnings on platforms without native autostart and exit 5
-for locked Windows tasks only when the choice was made in this run.
+**An agent's run asks the user first.** A first install without a terminal
+and without `--yes`, `PSEUDOLIFE_UNATTENDED=1` or an extractor choice changes
+nothing, prints the questions with a flag for each answer, and exits 2. A rerun on the
+bank's computer, a client-only install and a run that names its choices go
+through. `PSEUDOLIFE_MCP_DAEMON_URL` with an address of this computer counts
+as unset there, because Claude Code hands on the one the installer wrote. So a new question of
+weight (disk, privacy, permissions) joins that list in both installers.
+
+**The end of a run is one list on stdout**, and its exit status agrees with
+it: 0 when everything is set up; 5 when it is set up and the list names what
+still needs the user, detected clients, hooks awaiting approval and optional
+steps the user asked for included;
+2 when it refused and changed nothing (a client download already made is kept
+in `~/.pseudolife-mcp/downloads`); 1 when it failed after something may
+have changed. What the user chose not to have is not on the list, nor is what
+this computer cannot do (client updates by schedule on a Mac), and what the
+installer cannot check itself stands above it and does not count. `needs_you` in
+`tests/installer_fragments.py` reads the list for the tests.

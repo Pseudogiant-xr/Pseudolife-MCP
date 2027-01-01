@@ -878,9 +878,9 @@ def test_the_staging_folder_is_gone_when_the_installer_returns_to_an_open_sessio
     temp.mkdir()
     installer = repo / "ops" / "install.ps1"
     # A pairing code: the token file is made only after the daemon answers.
-    # The first run stops on a thrown error (a missing token file); the
-    # second reaches the health check and exits 1 (port 9 answers nothing).
-    # A throw is caught, so the check after it runs in the same session.
+    # The first run stops at a missing token file, the second reaches the
+    # health check (port 9 answers nothing). Both refuse with a status, and the
+    # session they return to goes on without a thrown error.
     def run(client: str, credential: str) -> str:
         return (f"try {{ & '{installer}' -ClientOnly -DaemonUrl http://127.0.0.1:9 {credential} "
                 f"-Client {client} -ClaudePlugin skip -Instructions skip -NoArt -ClientUpdateSchedule no }} "
@@ -913,10 +913,10 @@ def test_the_staging_folder_is_gone_when_the_installer_returns_to_an_open_sessio
                                 capture_output=True, text=True, env=env, timeout=300, stdin=subprocess.DEVNULL)
     output = result.stdout + result.stderr
     assert (home / ".pseudolife-mcp" / "downloads" / VERSION / ASSET).is_file(), output
-    # Each run stops after staging (an exit or a thrown error, not a native
-    # refusal), and the session it returns to holds no staged copy.
-    assert "THREW" in output and re.search(r"FIRST=[0-9]+ LEFT=0", output), output
-    assert re.search(r"SECOND=[1-9][0-9]* LEFT=0", output), output
+    # Each run stops after staging (not by a native refusal), and the session
+    # it returns to holds no staged copy.
+    assert "THREW" not in output and "absent.token" in output, output
+    assert "FIRST=2 LEFT=0" in output and "SECOND=2 LEFT=0" in output, output
     assert "SUBSCRIBERS=0" in output, output
 
 
@@ -1017,9 +1017,9 @@ def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_pag
           [f"[Console]::OutputEncoding = [Text.Encoding]::GetEncoding({code_page})"]),
         f"{install} {bank} -TokenFile '{token}'", note,
         f"{install} {bank} -TokenFile '{token}'", note,
-        # No daemon answers here: the run exits 1.
+        # No daemon answers here: the run refuses.
         f"{install} -DaemonUrl http://127.0.0.1:9 -TokenFile '{token}'", note,
-        # No such token file: the run throws.
+        # No such token file: the run refuses too.
         f"try {{ {install} {bank} -TokenFile '{home / 'absent.token'}' }} catch {{ }}", note,
     ])
     try:
@@ -1035,7 +1035,7 @@ def test_an_account_name_with_a_letter_outside_ascii_installs(tmp_path, code_pag
     assert "could not be installed" not in output, output
     first, rerun, refused, stopped = seen.read_text(encoding="utf-8").splitlines()
     assert (first, rerun) == (f"0 {code_page}", f"0 {code_page}"), output
-    assert refused == f"1 {code_page}" and stopped.endswith(f" {code_page}"), output
+    assert refused == f"2 {code_page}" and stopped.endswith(f" {code_page}"), output
     [entry] = json.loads(config.read_text(encoding="utf-8"))["mcpServers"].values()
     assert Path(entry["command"]) == launcher and launcher.is_file(), entry
     assert "Google Antigravity: registered" in output and "Google Antigravity: unchanged" in output, output

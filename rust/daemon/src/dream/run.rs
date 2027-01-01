@@ -40,7 +40,9 @@ use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
 use crate::storage::py_strip;
 use crate::stores::cortex::{CortexRecord, CortexStore, dot_f32, norm_key, unit_f32};
-use crate::stores::cortex_write::{OLDER_NOTE, direct_backed, is_compression_echo, norm_value};
+use crate::stores::cortex_write::{
+    OLDER_NOTE, SaidAt, direct_backed, is_compression_echo, norm_value,
+};
 
 /// `max_batch_failures` (`service_dream.py:1561`).
 const MAX_BATCH_FAILURES: u32 = 3;
@@ -1920,12 +1922,16 @@ impl Pass<'_> {
     }
 
     /// When what a claim says was said: its note's time, or for a claim tied
-    /// to no note the time of the newest one this pass reads.
-    fn said_at(&self, src: Option<usize>) -> Option<f64> {
-        match src {
-            Some(i) => self.entries[i].saved_at,
-            None => (self.entries.iter().filter_map(|e| e.saved_at)).reduce(f64::max),
+    /// to no note the times of the oldest and the newest one this pass reads.
+    fn said_at(&self, src: Option<usize>) -> Option<SaidAt> {
+        if let Some(i) = src {
+            return self.entries[i].saved_at.map(SaidAt::from);
         }
+        let times = || self.entries.iter().filter_map(|e| e.saved_at);
+        Some(SaidAt {
+            oldest: times().reduce(f64::min)?,
+            newest: times().reduce(f64::max)?,
+        })
     }
 
     /// `_mark_carried`.

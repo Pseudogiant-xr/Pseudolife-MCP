@@ -623,7 +623,10 @@ fn hooks_without_approval_install_nothing_and_report_pending() {
     assert_eq!(body["source"], "manual");
     assert_eq!(body["instructions"], "skipped");
     assert!(
-        body["recovery"].as_str().unwrap().contains("not installed"),
+        body["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("stay off in Codex, as the user chose"),
         "{body}"
     );
     assert!(!home.codex().join("hooks.json").exists());

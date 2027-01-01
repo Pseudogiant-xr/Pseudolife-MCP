@@ -148,7 +148,7 @@ pub(crate) fn recent(
 }
 
 /// `_FADED_NOTE` (`mcp_server.py:718`).
-pub(crate) const FADED_NOTE: &str = "No entry with this id: a wrong id, a forgotten or evicted entry, or a bank without Postgres (file mode cannot read ids). Search again for a current id.";
+pub(crate) const FADED_NOTE: &str = "No entry with this id: a wrong id, or a forgotten or evicted entry. Search again for a current id.";
 /// `_SUPERSESSION_SERVICE_KEYS` (`mcp_server.py:910`).
 const SUPERSESSION_SERVICE_KEYS: [&str; 5] = [
     "superseded_at",

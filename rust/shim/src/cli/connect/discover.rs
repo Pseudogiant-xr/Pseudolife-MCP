@@ -1009,9 +1009,11 @@ fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
 
 /// The manual row for a Desktop entry this client's registrar wrote under the
 /// old server name.
+/// How this computer reaches its bank is the user's to say: a loopback address
+/// can be a daemon here or a tunnel, so the note names no address.
 fn legacy_desktop_note() -> String {
     format!(
-        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native); re-run connect after that"
+        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun the installer as you installed it, with the same address and mode, and with ops/install.sh --client claude-desktop or, on Windows, ops\\install.ps1 -Client claude-desktop); re-run connect after that"
     )
 }
 
@@ -1330,9 +1332,9 @@ mod tests {
     fn the_legacy_desktop_note_names_the_installer_step() {
         let note = legacy_desktop_note();
         assert!(
-            note.contains(
-                "(rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native)"
-            ),
+            note.contains("as you installed it, with the same address and mode")
+                && note.contains("ops/install.sh --client claude-desktop")
+                && note.contains("ops\\install.ps1 -Client claude-desktop"),
             "{note}"
         );
         assert!(!note.contains("register_claude_desktop.py"), "{note}");
