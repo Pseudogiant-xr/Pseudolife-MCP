@@ -181,6 +181,11 @@ def test_the_published_stack_is_accepted_beside_the_container_that_keeps_its_vol
     assert not linux.stock_images([*stack, {**keeper, "container": "<unrecognized container>"}], release, updated=False)
     assert not linux.stock_images([stack[0], keeper], release, updated=False)
     assert not linux.stock_images([*stack, None], release, updated=False)
+    # An installer that names the release's PostgreSQL image: that image, not any other.
+    pg = image(linux.POSTGRES, "ghcr.io/pseudogiant-xr/pseudolife-pg:18-1.2.3")
+    assert not linux.stock_images([stack[0], pg], release, updated=False)
+    pg["repository_digests"] = [f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}"]
+    assert linux.stock_images([stack[0], pg], release, updated=False)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
@@ -1746,9 +1751,12 @@ def test_arm_stack_requires_both_release_indexes_for_the_same_tag():
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
 @pytest.mark.parametrize("fault", [
     "", "emulated", "wrong-daemon", "collation", "left", "missing-backup", "same-container",
-    "wrong-postgres", "missing-postgres", "emulated-after",
+    "wrong-postgres", "missing-postgres", "emulated-after", "release-image-replaced", "release-image-other-state",
 ])
-def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize("built_here", [True, False], ids=["postgres-built-here", "postgres-of-the-release"])
+def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypatch, fault, built_here):
+    if built_here == fault.startswith("release-image") or (fault == "same-container" and not built_here):
+        pytest.skip("this fault belongs to the other way to get PostgreSQL")
     from ops.acceptance import hosted_linux as linux
     from rust.ci import pg_image_identity as identity
 
@@ -1759,6 +1767,8 @@ def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypat
     local_pg = {"container": linux.POSTGRES, "architecture": "arm64", "os": "linux", "image": "pseudolife-pg:18",
                 "repository_digests": []}
     pg = local_pg | {"repository_digests": [f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}"]}
+    if not built_here:
+        local_pg = pg | {"image": "ghcr.io/pseudogiant-xr/pseudolife-pg:18-1.2.3"}
     if fault == "wrong-daemon":
         daemon["repository_digests"] = []
     if fault == "emulated":
@@ -1778,7 +1788,8 @@ def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypat
             assert not updated
             return hosted.Result(0, "\n".join(f"{k}={v}" for k, v in facts.items()).encode(), 0)
         assert args == ("inspect", "--format", "{{.Id}}", linux.POSTGRES)
-        return hosted.Result(0, b"new" if updated and fault != "same-container" else b"old", 0)
+        return hosted.Result(0, b"new" if updated and (fault == "release-image-replaced" if not built_here
+                                                                else fault != "same-container") else b"old", 0)
 
     def command(argv, **kwargs):
         assert argv == ["launcher", "update", "--daemon-only", "--tag", "1.2.3", "--reinstall", "--json"]
@@ -1787,12 +1798,15 @@ def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypat
         dump = tmp_path / "backup.sql.gz"
         if fault != "missing-backup":
             dump.write_bytes(b"dump")
-        report = {"postgres": {"state": "left" if fault == "left" else "recreated"},
+        report = {"postgres": {"state": "left" if fault == "left" else
+                               "recreated" if built_here or fault == "release-image-other-state" else "current"},
                   "rollback": {"backup": {"dump": str(dump)}}}
         return hosted.Result(0, json.dumps(report).encode(), 0)
 
     def observed(name, existing):
-        assert updated
+        if not updated:
+            assert name == linux.POSTGRES
+            return local_pg
         return daemon if name == linux.DAEMON else None if fault == "missing-postgres" else pg
 
     monkeypatch.setattr(linux, "docker", docker)

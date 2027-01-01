@@ -403,8 +403,12 @@ def native_images(images):
     )
 
 
+LOCAL_POSTGRES = "pseudolife-pg:18"  # the name the checkout's Compose files build it under
+
+
 def stock_images(images, release, *, updated):
-    """The installer builds PostgreSQL locally. Only update pulls its release image."""
+    """The installers of release 0.35.0 and earlier build PostgreSQL locally; later ones,
+    and every update, run its release image."""
     if not all(image and image["architecture"] == "arm64" and image["os"] == "linux" for image in images):
         return False
     images = [image for image in images if image["container"] != KEEPER]
@@ -416,8 +420,8 @@ def stock_images(images, release, *, updated):
     if (daemon["build_source"] != "release" or daemon["engine_from_image"] != "rust"
             or daemon_ref not in daemon["repository_digests"]):
         return False
-    if not updated:
-        return pg["image"] == "pseudolife-pg:18"
+    if not updated and pg["image"] == LOCAL_POSTGRES:
+        return True
     return f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}" in pg["repository_digests"]
 
 
@@ -439,6 +443,7 @@ def update_stock_images(receipt, peer, release):
         return result.output.strip()
 
     previous = postgres_id()
+    built_here = image_observation(POSTGRES, set())["image"] == LOCAL_POSTGRES
     # Reinstall at the same version so the update records its backup in the
     # daemon rollback report, even when only PostgreSQL differs.
     result = command([peer.owner_executable, "update", "--daemon-only", "--tag", release.version,
@@ -446,12 +451,14 @@ def update_stock_images(receipt, peer, release):
     report = result.json()
     try:
         dump = Path(report["rollback"]["backup"]["dump"])
-        recreated = report["postgres"]["state"] == "recreated" and dump.is_file() and dump.stat().st_size > 0
+        expected = "recreated" if built_here else "current"
+        reported = report["postgres"]["state"] == expected and dump.is_file() and dump.stat().st_size > 0
     except (TypeError, KeyError, ValueError):
-        recreated = False
+        reported = False
     receipt.observe(f"{CLIENT} update --daemon-only --tag <release> --reinstall --json", result,
-                    result.code == 0 and recreated and postgres_id() != previous,
-                    "The update saved a database dump and replaced the PostgreSQL container.")
+                    result.code == 0 and reported and (postgres_id() != previous) == built_here,
+                    "The update saved a database dump and replaced a PostgreSQL container that the installer had "
+                    "built, and left one that already ran the release image.")
     images = [image_observation(name, set()) for name in (DAEMON, POSTGRES)]
     require(stock_images(images, release, updated=True) and peer.sample()["status"] == 200,
             "After update both running arm64 images matched the published indexes and the daemon accepted a read.")
@@ -1125,7 +1132,7 @@ def probe_stock(release, provenance, result, repo, profile, scratch, by_name, ou
         return
     if release.pg_digest:
         if not stock_images(provenance["running_containers"], release, updated=False):
-            clean.status, clean.note = "fail", "Expected the published arm64 Rust daemon and a native local PostgreSQL image."
+            clean.status, clean.note = "fail", "Expected the published arm64 Rust daemon and a native PostgreSQL image."
             return
     elif not native_images(provenance["running_containers"]):
         clean.note = "The stock installer did not produce the identified native arm64 checkout stack."
