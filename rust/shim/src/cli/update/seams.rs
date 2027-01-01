@@ -161,6 +161,16 @@ pub(crate) fn set_cut_off(cut: bool) {
     CUT_OFF.set(cut);
 }
 
+/// Runs `command` on this process's own terminal and says whether it
+/// succeeded. One that died by a signal may have left a program at work.
+pub(crate) fn run_attended(command: &mut std::process::Command) -> bool {
+    let status = command.status();
+    if status.as_ref().is_ok_and(|status| status.code().is_none()) {
+        set_cut_off(true);
+    }
+    status.is_ok_and(|status| status.success())
+}
+
 fn run_cli_output(
     argv: &[String],
     env: Option<&Environment>,
