@@ -1091,7 +1091,10 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     let fixture = Fixture::new();
     let home = &fixture.path;
     let found = || registrations::antigravity_unconnected(home);
-    let provider = home.join(".t3/userdata/providers/antigravity/0123/config");
+    // As the system writes a path: the messages are compared with these.
+    let under = |parts: &[&str]| home.join(parts.iter().collect::<PathBuf>());
+    let copies = [".t3", "userdata", "providers", "antigravity"];
+    let provider = under(&copies).join("0123").join("config");
     fs::create_dir_all(&provider).unwrap();
     assert_eq!(found(), None, "T3 Code, whose Antigravity never started");
     let own = provider.join("mcp_config.json");
@@ -1106,12 +1109,12 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     fs::write(&own, entry).unwrap();
     assert_eq!(found(), None);
     // With two of them, the one without is named.
-    let second = home.join(".t3/userdata/providers/antigravity/4567/config");
+    let second = under(&copies).join("4567").join("config");
     fs::create_dir_all(&second).unwrap();
     fs::write(second.join("mcp_config.json"), "{}").unwrap();
     assert!(found().unwrap().contains("here, in T3 Code"));
 
-    let config = home.join(".gemini/config");
+    let config = under(&[".gemini", "config"]);
     fs::create_dir_all(&config).unwrap();
     assert!(
         found()
@@ -1125,7 +1128,9 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     fs::write(&own, other).unwrap();
     fs::remove_dir_all(second.parent().unwrap()).unwrap();
     let said = found().unwrap();
-    assert!(said.contains(&own.display().to_string()), "{said}");
+    for path in [&own, &file] {
+        assert!(said.contains(&path.display().to_string()), "{said}");
+    }
     fs::write(&file, "{").unwrap();
     assert_eq!(found(), None, "no advice to copy from a broken file");
     fs::write(&file, entry).unwrap();

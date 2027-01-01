@@ -563,11 +563,15 @@ pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Reg
 /// start T3 Code takes `~/.gemini/config/mcp_config.json` over, unless its own
 /// file has other contents (issue #2752). Both installers look there too.
 fn antigravity_in_t3(home: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(home.join(".t3/userdata/providers/antigravity"))
+    // Part by part: the messages print these paths, on Windows too.
+    let copies: PathBuf = [".t3", "userdata", "providers", "antigravity"]
+        .iter()
+        .collect();
+    std::fs::read_dir(home.join(copies))
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| entry.path().join("config/mcp_config.json"))
+        .map(|entry| entry.path().join("config").join("mcp_config.json"))
         .filter(|file| file.is_file())
         .collect()
 }
@@ -576,7 +580,7 @@ fn antigravity_in_t3(home: &Path) -> Vec<PathBuf> {
 /// Pseudolife entry. Nothing where it is not here, has one, or its file
 /// cannot be read.
 pub(crate) fn antigravity_unconnected(home: &Path) -> Option<String> {
-    let folder = home.join(".gemini/config");
+    let folder = home.join(".gemini").join("config");
     // None: the file is there and cannot be read.
     let entry = |path: &Path| match std::fs::read(path) {
         Ok(bytes) => antigravity_json(path, &bytes)
