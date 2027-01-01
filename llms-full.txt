@@ -331,7 +331,7 @@ fit is refused, with both numbers and the modes that need less.
 | What is still to be installed | Free disk asked for | Peak use |
 |---|---|---|
 | The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
-| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.8 GB |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.5 GB |
 
 - The daemon's figures were measured on 28 December 2026 on Ubuntu 24.04 with
   Docker 29.1.3, the local extractor's on 1 January 2027 with Docker 29.
@@ -1452,29 +1452,22 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | 24 GB, of which it uses about 21 GB | 9 GB, of which it uses about 5 GB |
+| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 5 GB |
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
-| Time to install | More than 7 minutes | About 3 minutes |
+| Time to install | About 4 minutes | About 3 minutes |
 
-The times and the 5 GB of `claude-only` come from one test install of each
-mode, release 0.33.0 on Ubuntu 24.04 on 28 December 2026, and the time
-depends on your connection. Neither install was complete. The `claude-only`
-one set up the database, the daemon and the agents, but could not start the
-helper that reaches the
-`claude` CLI on the test machine, and the installer said so (exit 5); its
-numbers cover everything else. The `sidecar` one ran out of space on a
-disk with 24 GB free after about seven minutes, in its last step
-([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)),
-so its time is the least it needs. Since then the build needs 5.3 GB less.
-The 21 GB are calculated from an install with a smaller model, because no
-test machine had room for the real one.
+The `sidecar` figures come from a complete install of this version on a clean
+Ubuntu 24.04 on 1 January 2027. Its time depends on your connection, as it
+downloads more than 8 GB. The `claude-only` ones come from a test install of
+release 0.33.0 on 28 December 2026, which set up the database, the daemon and
+the agents but could not start the helper that reaches the `claude` CLI on the
+test machine, and the installer said so (exit 5); its numbers cover everything
+else.
 
 Before it pulls or builds an image, the installer compares what the mode
 needs with the free space where Docker keeps its data. If a first install
 does not fit, it stops with both numbers. Where it cannot measure that
-space, as with Docker Desktop, it says what it needs and goes on. The
-`sidecar` figures are for Docker 29; a host that was upgraded from an older
-Docker stores images in another way and needs less
+space, as with Docker Desktop, it says what it needs and goes on
 ([what the installer asks for, part by part](docs/guide/install-and-move.md#daemon-engine)).
 
 The memory sizes are the ones that were tested and held, in November 2026;

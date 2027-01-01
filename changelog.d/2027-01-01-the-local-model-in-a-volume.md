@@ -4,7 +4,7 @@
   image with its 5.3 GB model inside, which Docker stored up to three times. It
   runs the llama.cpp project's own image, pinned by digest, and downloads the
   model once into the Docker volume `pseudolife-mcp_pseudolife_extractor_model`.
-  A first install now needs 13 GB of free disk instead of 24.
+  A first install now needs 13 GB of free disk instead of 24, and takes about 11.
 - `pseudolife-mcp update` and the installer move an existing extractor over
   without downloading the model again: they copy it out of the old image, start
   the extractor on the new one, ask it for one real extraction, and only then

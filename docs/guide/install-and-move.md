@@ -325,7 +325,7 @@ fit is refused, with both numbers and the modes that need less.
 | What is still to be installed | Free disk asked for | Peak use |
 |---|---|---|
 | The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
-| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.8 GB |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.5 GB |
 
 - The daemon's figures were measured on 28 December 2026 on Ubuntu 24.04 with
   Docker 29.1.3, the local extractor's on 1 January 2027 with Docker 29.

@@ -194,7 +194,7 @@ impl Move<'_> {
     /// A first install downloads here, where the progress shows. The service
     /// gets the model by itself if this fails.
     fn first_model(&self, u: &mut Update, image: &str) {
-        self.say(u, "Local extractor: getting its image and its model (5.3 GB, once; a download that stops goes on where it was)");
+        self.say(u, "Local extractor: making sure that its image and its model are here (5.3 GB, downloaded once; a download that stops goes on where it was)");
         if !self.pull(u, image) || self.model_step(u, None, "fetch", true).0 != 0 {
             self.warn(u, "the local extractor's model is not here yet. The extractor tries again by itself while it runs (docker logs pseudolife-mcp-extractor); notes are kept, and dreams start once it has the model");
         }
@@ -401,7 +401,7 @@ fn extraction() -> Value {
     json!({
         "messages": [
             {"role": "system", "content": "You consolidate numbered notes into canonical facts. Extract durable, current-state facts as JSON: {\"claims\":[{\"entity\":..,\"attribute\":..,\"value\":..,\"confidence\":0..1,\"source\":<number of the note the fact came from>}]}."},
-            {"role": "user", "content": "[1] we moved the deploy target from staging to prod-eu."},
+            {"role": "user", "content": "[1] the deploy target is prod-eu."},
         ],
         "response_format": {"type": "json_object"},
         "max_tokens": 200,
